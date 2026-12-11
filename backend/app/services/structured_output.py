@@ -409,6 +409,119 @@ def _prose_fragment(extracted: str, *, log_context: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
+_JSON_NUMBER_OR_LITERAL_CHARS = frozenset("0123456789+-.eEtruefalsn")
+
+
+def _json_string_end(text: str, i: int) -> int:
+    """Index just past the JSON string opening at ``i`` (a ``"``), backslash
+    escapes honoured; the end of ``text`` when it is not closed."""
+    n, j = len(text), i + 1
+    while j < n:
+        ch = text[j]
+        if ch == "\\":
+            j += 2
+            continue
+        if ch == '"':
+            return j + 1
+        j += 1
+    return n
+
+
+def insert_missing_commas(text: str) -> str:
+    """``text`` with a comma inserted wherever a value ends (a string, a number,
+    a literal, ``}`` or ``]``) and the next token is an object key (a string
+    followed by ``:``) with no comma between them (#4755).
+
+    ``"description": "..." "main_observable_type": ""`` is one missing
+    comma, a fix that keeps every character the model wrote; json-repair
+    instead drops part of the payload on that shape. One pass, strings read
+    as JSON strings, nothing else changed. The caller strict-parses the
+    result and keeps it only when it parses.
+    """
+    out: list[str] = []
+    n = len(text)
+    i = 0
+    value_ended = False
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            end = _json_string_end(text, i)
+            k = end
+            while k < n and text[k].isspace():
+                k += 1
+            is_key = k < n and text[k] == ":"
+            if is_key and value_ended:
+                out.append(",")
+            out.append(text[i:end])
+            value_ended = not is_key
+            i = end
+        elif ch in "}]":
+            out.append(ch)
+            value_ended = True
+            i += 1
+        elif ch.isspace():
+            out.append(ch)
+            i += 1
+        elif ch in "-0123456789tfn":
+            end = i
+            while end < n and text[end] in _JSON_NUMBER_OR_LITERAL_CHARS:
+                end += 1
+            end = max(end, i + 1)
+            out.append(text[i:end])
+            value_ended = True
+            i = end
+        else:
+            out.append(ch)
+            value_ended = False
+            i += 1
+    return "".join(out)
+
+
+def lossless_json_payload(raw: str) -> str | None:
+    """The JSON payload of ``raw`` made valid by ``insert_missing_commas``
+    alone, or ``None`` when the payload already parses or that fix does not
+    make it parse (#4755). Tried on the text inside one outer fence, then on
+    the outermost block, then on what ``extract_json_text`` takes."""
+    if not raw or not raw.strip():
+        return None
+    text = raw.strip()
+    seen: set[str] = set()
+    for candidate in (_outer_fence_body(text), _outermost_block(text), extract_json_text(raw)):
+        if candidate is None or candidate in seen:
+            continue
+        seen.add(candidate)
+        candidate = candidate.strip()
+        if _parses_as_payload(candidate):
+            return None
+        fixed = insert_missing_commas(candidate)
+        if fixed != candidate and _parses_as_payload(fixed):
+            return fixed
+    return None
+
+
+#: Characters of the answer shown on each side of a JSON syntax error.
+_SYNTAX_EXCERPT_CHARS = 40
+
+
+def json_syntax_error(raw: str) -> str | None:
+    """Where the JSON payload of ``raw`` breaks, as the decoder says it
+    (message, line and column, a short excerpt), or ``None`` when it parses
+    (#4755). Read on the text inside one outer fence when the answer is
+    fenced, else on what ``extract_json_text`` takes."""
+    if not raw or not raw.strip():
+        return None
+    source = (_outer_fence_body(raw.strip()) or extract_json_text(raw)).strip()
+    try:
+        json.loads(source)
+    except json.JSONDecodeError as exc:
+        start = max(0, exc.pos - _SYNTAX_EXCERPT_CHARS)
+        excerpt = source[start : exc.pos + _SYNTAX_EXCERPT_CHARS]
+        return f"{exc.msg}: line {exc.lineno} column {exc.colno} (char {exc.pos}), near {excerpt!r}"
+    except (ValueError, TypeError, RecursionError) as exc:
+        return f"{type(exc).__name__}: {str(exc)[:200]}"
+    return None
+
+
 def repair_json_text(broken: str) -> str:
     """Fix common JSON syntax errors using json-repair.
 
@@ -967,6 +1080,9 @@ class JsonDelivery:
     #: for a payload off its schema, OUTPUT_INVALID_STOP_REASON for a payload a
     #: repair cut (#3376), None when clean.
     stop_reason: str | None = None
+    #: Where the model's JSON breaks, as the decoder says it (#4755), when the
+    #: answer is delivered as written for OUTPUT_INVALID_STOP_REASON.
+    syntax_error: str | None = None
 
 
 def deliver_json_answer_checked(
@@ -986,21 +1102,28 @@ def deliver_json_answer_checked(
     A payload that only parsed after a repair that dropped part of it, with or
     without a schema, is not delivered: the model's text is, with that error
     and OUTPUT_INVALID_STOP_REASON, so the run stores itself partial (#3376).
+
+    A payload that only misses commas between members is made valid first,
+    keeping every character the model wrote (``lossless_json_payload``,
+    #4755), before any lossy repair is tried.
     """
     if output_format != "json" or not content:
         return JsonDelivery(content)
+    source = lossless_json_payload(content) or content
     if output_schema:
-        repaired, errors = emit_repaired_json_checked(content, output_schema, log_context=log_context)
+        repaired, errors = emit_repaired_json_checked(source, output_schema, log_context=log_context)
     else:
-        repaired, errors = emit_bare_json(content, log_context=log_context), []
+        repaired, errors = emit_bare_json(source, log_context=log_context), []
     if repaired is None:
         return JsonDelivery(content, errors, SCHEMA_VIOLATION_STOP_REASON if errors else None)
-    lossy = lossy_repair_error(content, repaired)
+    lossy = lossy_repair_error(source, repaired)
     if lossy is None and output_schema:
-        lossy = repaired_undeclared_key_error(content, output_schema)
+        lossy = repaired_undeclared_key_error(source, output_schema)
     if lossy is not None:
         logger.warning("JSON answer of %s only parsed after a lossy repair: delivered as written", log_context)
-        return JsonDelivery(content, [lossy, *errors], OUTPUT_INVALID_STOP_REASON)
+        return JsonDelivery(
+            content, [lossy, *errors], OUTPUT_INVALID_STOP_REASON, syntax_error=json_syntax_error(content)
+        )
     return JsonDelivery(repaired, errors, SCHEMA_VIOLATION_STOP_REASON if errors else None)
 
 
@@ -1026,6 +1149,18 @@ class SchemaContractDelivery:
     schema_errors: list[str] = field(default_factory=list)
     reprompted: bool = False
     stop_reason: str | None = None
+    #: What the one corrective call did, for the run's trace (#4755): the
+    #: stop reason that asked for it and its outcome; None when none ran.
+    corrective: dict[str, str] | None = None
+
+
+#: How a corrective call ended: no answer, or the answer delivered.
+CORRECTIVE_NO_ANSWER = "no_answer"
+CORRECTIVE_CLEAN = "clean"
+
+
+def _corrective_record(reason: str | None, outcome: str, kept: str) -> dict[str, str]:
+    return {"reason": reason or SCHEMA_VIOLATION_STOP_REASON, "outcome": outcome, "kept": kept}
 
 
 #: The corrective call: given the re-prompt and the answer it corrects, the
@@ -1050,17 +1185,27 @@ async def deliver_json_answer_with_contract(
     second answer is delivered clean; otherwise the payload with the fewer
     errors is delivered with its errors, for the run to mark itself partial.
     A valid first answer is never re-prompted.
+
+    An answer that is not valid JSON (OUTPUT_INVALID_STOP_REASON) is asked
+    again with the decoder's error and position (#4755), with or without a
+    schema.
     """
     first = await deliver_json_answer_checked_in_thread(content, output_format, output_schema, log_context=log_context)
-    if not first.schema_errors or reprompt is None or not output_schema:
+    invalid_json = first.stop_reason == OUTPUT_INVALID_STOP_REASON
+    if not first.schema_errors or reprompt is None or not (output_schema or invalid_json):
         return SchemaContractDelivery(first.content, first.schema_errors, stop_reason=first.stop_reason)
     logger.info(
         "Answer of %s is off its output schema (%d error(s)): one corrective re-prompt",
         log_context,
         len(first.schema_errors),
     )
+    corrective = (
+        json_syntax_corrective_message(first.syntax_error, first.schema_errors)
+        if invalid_json
+        else schema_corrective_message(first.schema_errors)
+    )
     try:
-        again = await reprompt(schema_corrective_message(first.schema_errors), first.content)
+        again = await reprompt(corrective, first.content)
     except Exception as exc:
         logger.warning(
             "Corrective re-prompt of %s failed (%s): delivering the first answer",
@@ -1070,11 +1215,23 @@ async def deliver_json_answer_with_contract(
         again = None
     if not again:
         return SchemaContractDelivery(
-            first.content, first.schema_errors, reprompted=True, stop_reason=first.stop_reason
+            first.content,
+            first.schema_errors,
+            reprompted=True,
+            stop_reason=first.stop_reason,
+            corrective=_corrective_record(first.stop_reason, CORRECTIVE_NO_ANSWER, "first"),
         )
     second = await deliver_json_answer_checked_in_thread(again, output_format, output_schema, log_context=log_context)
     best = second if len(second.schema_errors) <= len(first.schema_errors) else first
-    return SchemaContractDelivery(best.content, best.schema_errors, reprompted=True, stop_reason=best.stop_reason)
+    outcome = CORRECTIVE_CLEAN if not best.schema_errors else (best.stop_reason or SCHEMA_VIOLATION_STOP_REASON)
+    logger.info("Corrective re-prompt of %s ended %s", log_context, outcome)
+    return SchemaContractDelivery(
+        best.content,
+        best.schema_errors,
+        reprompted=True,
+        stop_reason=best.stop_reason,
+        corrective=_corrective_record(first.stop_reason, outcome, "second" if best is second else "first"),
+    )
 
 
 @dataclass(frozen=True)
@@ -1091,6 +1248,8 @@ class RunJsonOutcome:
     stop_reason: str | None = None
     error: str | None = None
     reprompted: bool = False
+    #: What the corrective call did (SchemaContractDelivery.corrective).
+    corrective: dict[str, str] | None = None
 
 
 async def deliver_run_json_answer(
@@ -1121,12 +1280,13 @@ async def deliver_run_json_answer(
         except (ValueError, TypeError, RecursionError):
             payload = None
     if not delivery.schema_errors:
-        return RunJsonOutcome(payload, reprompted=delivery.reprompted)
+        return RunJsonOutcome(payload, reprompted=delivery.reprompted, corrective=delivery.corrective)
     return RunJsonOutcome(
         payload,
         stop_reason=delivery.stop_reason or SCHEMA_VIOLATION_STOP_REASON,
         error=schema_errors_block(delivery.schema_errors),
         reprompted=delivery.reprompted,
+        corrective=delivery.corrective,
     )
 
 
@@ -1152,6 +1312,17 @@ def schema_corrective_message(errors: list[str]) -> str:
         "Answer again with the full JSON object only, every required key present "
         "and every array at its required size, using what you already found. "
         f"{OMIT_OPTIONAL_RULE}"
+    )
+
+
+def json_syntax_corrective_message(syntax_error: str | None, errors: list[str]) -> str:
+    """The one corrective re-prompt of an answer that is not valid JSON (#4755):
+    where the decoder stopped, then the ask for the whole object, bare."""
+    where = f"\n- {syntax_error}" if syntax_error else f"\n{_shown_errors(errors)}"
+    return (
+        f"Your answer is not valid JSON:{where}\n"
+        "Answer again with the full JSON object only: no markdown fence and no text "
+        "around it, every member separated by a comma, keeping everything you wrote."
     )
 
 

@@ -2,13 +2,13 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, within } from "@testing-library/react";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 
 import { api } from "@/lib/api";
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
-import { SignalSourcesPanel } from "./SignalSourcesPanel";
-import { TriggerPathsCard } from "./TriggerPathsCard";
+import SignalPathPage from "./SignalPathPage";
+import { SignalPathsTab } from "./SignalPathsTab";
 import {
   connectHref,
   connectNeedsAdmin,
@@ -151,60 +151,10 @@ function Probe() {
   return <output data-testid="location">{`${location.pathname}${location.search}`}</output>;
 }
 
-describe("SignalSourcesPanel", () => {
-  it("lists every path from the endpoint by lens, with status, sources and the Connect action", async () => {
-    renderWithProviders(
-      <MemoryRouter>
-        <SignalSourcesPanel />
-      </MemoryRouter>,
-    );
-    const rows = await screen.findAllByTestId("ctem-signal-sources-path");
-    expect(rows.map((r) => r.getAttribute("data-path")).sort()).toEqual(["blind_spot", "code_flaw", "new_vulnerability"]);
-    expect(screen.queryByRole("dialog")).toBeNull();
-
-    // Grouped by lens: a group header row per lens, with its help line.
-    expect(screen.getByTestId("ctem-signal-sources-lens-world").textContent).toContain("World");
-    const vulnRow = rows.find((r) => r.getAttribute("data-path") === "new_vulnerability") as HTMLElement;
-    expect(within(vulnRow).getByText("Enabled")).toBeTruthy();
-    expect(within(vulnRow).queryByText("Connected")).toBeNull();
-    expect(within(vulnRow).getByTestId("ctem-signal-sources-30d").textContent).toBe("4");
-    // The status chip sits in its own column: one cell per row (Sam, 23 Nov 2026, #1344).
-    expect(within(vulnRow).getAllByTestId("ctem-signal-sources-status")).toHaveLength(1);
-
-    const agents = rows.find((r) => r.getAttribute("data-path") === "blind_spot") as HTMLElement;
-    expect(within(agents).getByText("Agents and API only")).toBeTruthy();
-    expect(within(agents).queryByText("Enabled")).toBeNull();
-    expect(within(agents).queryByRole("button", { name: "Connect" })).toBeNull();
-
-    const code = rows.find((r) => r.getAttribute("data-path") === "code_flaw") as HTMLElement;
-    expect(within(code).getByText("Not connected")).toBeTruthy();
-    expect(within(code).getByRole("button", { name: "Connect" })).toBeTruthy();
-  });
-
-  it("agrees with the Discovery card on every path, whatever `configured` says (UX round 1 B1 on #1194)", async () => {
-    const mixed: CtemSignalPath[] = [
-      path({ id: "code_flaw", label: "Code flaw", configured: true, status: "not_connected", sources: [{ provider: "aikido", kind: "listener", event: "", bound: false }] }),
-      path({ id: "third_party_event", label: "Third party", default_lens: "world", configured: false, status: "enabled", sources: [{ provider: "opencti", kind: "listener", event: "", bound: true }] }),
-      path({ id: "blind_spot", label: "Blind spot", default_lens: "outside", configured: false, status: "agents_api", sources: [] }),
-    ];
-    get.mockResolvedValue({ paths: mixed });
-    renderWithProviders(
-      <MemoryRouter>
-        <TriggerPathsCard />
-        <SignalSourcesPanel />
-      </MemoryRouter>,
-    );
-    const panelRows = await screen.findAllByTestId("ctem-signal-sources-path");
-    const cardRows = await screen.findAllByTestId("ctem-trigger-path");
-    const statusOf = (rows: HTMLElement[]) => Object.fromEntries(rows.map((r) => [r.getAttribute("data-path"), r.getAttribute("data-status")]));
-    expect(statusOf(cardRows)).toEqual(statusOf(panelRows));
-    expect(statusOf(cardRows)).toEqual({ code_flaw: "not_connected", third_party_event: "enabled", blind_spot: "agents_api" });
-  });
-
-  it("draws every source of a path as a chip with its state, never +N more (#2736, Sam 28 Nov 2026)", async () => {
+describe("source states and their integrations (kept from the former Paths panel, #2736, #3934, #2642)", () => {
+  it("reads a source's state and names the integrations it runs on, never None beside On", () => {
     const outside = path({
       id: "new_exposure",
-      label: "New exposure",
       default_lens: "outside",
       status: "enabled",
       sources: [
@@ -212,39 +162,8 @@ describe("SignalSourcesPanel", () => {
         { provider: "gti", kind: "pass", event: "A new host or port", bound: false },
       ],
     });
-    const leak = path({
-      id: "credential_leak",
-      label: "Credential or secret leak",
-      default_lens: "world",
-      status: "enabled",
-      sources: [
-        { provider: "aikido", kind: "listener", event: "A leaked secret issue", bound: false },
-        { provider: "opencti", kind: "listener", event: "A leak", bound: true },
-        { provider: "github", kind: "listener", name: "secret_scanning", event: "A secret scanning alert", bound: true },
-      ],
-      // The backend counts what could be on here only: the row counts every source (#2736).
-      sources_enabled: 2,
-      sources_available: 2,
-    });
-    const code = path({
-      id: "code_flaw",
-      label: "Code or dependency flaw before production",
-      status: "enabled",
-      sources: [
-        { provider: "aikido", kind: "listener", event: "A new issue", bound: false },
-        { provider: "github", kind: "listener", event: "A Dependabot alert", bound: true },
-        { provider: "github", kind: "listener", name: "code_scanning", event: "A code scanning alert", bound: true },
-      ],
-    });
-    const decay = path({
-      id: "control_decay",
-      label: "Control or evidence decay",
-      status: "off",
-      sources: [{ provider: "opencrq", kind: "pass", event: "", bound: false, off: true }],
-    });
     const vuln = path({
       id: "new_vulnerability",
-      label: "New vulnerability on a running version",
       default_lens: "world",
       status: "enabled",
       sources: [
@@ -252,11 +171,9 @@ describe("SignalSourcesPanel", () => {
         { provider: "opencti", kind: "pir_playbook", event: "A PIR match", bound: false },
       ],
     });
-    const all = [outside, leak, decay, vuln, code];
-    const connected = connectedProviders(all);
+    const connected = connectedProviders([outside, vuln]);
     expect(sourceState(vuln.sources![1], connected)).toBe("not_set_up");
     expect(sourceState(outside.sources![1], connected)).toBe("not_connected");
-    // UX advisory A2 of #2592: the cases recompute names the integrations it reads, never "None".
     const lines = [
       { provider: "opencti", kind: "listener", integration_name: "OpenCTI prod" },
       { provider: "opencti", kind: "pir_playbook", integration_name: "OpenCTI prod" },
@@ -265,10 +182,8 @@ describe("SignalSourcesPanel", () => {
     expect(sourceIntegrationNames({ provider: "opencti", kind: "cases_reader" }, lines)).toBe("OpenCTI prod");
     expect(sourceIntegrationNames({ provider: "opencti", kind: "pir_playbook" }, lines)).toBe("OpenCTI prod");
     expect(sourceIntegrationNames({ provider: "opencti", kind: "webhook" }, lines)).toBe("");
-    // #2736: a GitHub listener is named by every connected GitHub integration, never "None" beside "On".
     expect(sourceIntegrationNames({ provider: "github", kind: "listener" }, lines, INTEGRATIONS)).toBe("GitHub Filigran, GitHub Labs");
     expect(sourceIntegrationNames({ provider: "opencti", kind: "listener" }, [], INTEGRATIONS)).toBe("");
-    // #3934: a scheduled pass is named by the integrations its pass runs on, kept on its provider.
     const passIntegrations = [
       { id: "sh-1", provider: "shodan", name: "Shodan prod", status: "connected" },
       { id: "sh-2", provider: "shodan", name: "Shodan labs", status: "connected" },
@@ -280,190 +195,17 @@ describe("SignalSourcesPanel", () => {
     expect(sourceIntegrationList({ provider: "censys", kind: "pass" }, [], passIntegrations, { attack_surface: surface })).toEqual(["Censys"]);
     expect(sourceIntegrationList({ provider: "shodan", kind: "pass" }, [], passIntegrations, { attack_surface: { ...surface, integration: "", integrations: [] } })).toEqual([]);
     expect(sourceIntegrationList({ provider: "shodan", kind: "pass" }, [], passIntegrations)).toEqual([]);
-    // The evidence health pass: the declared OpenCRQ, else the single connected one (#1937).
     expect(sourceIntegrationList({ provider: "opencrq", kind: "pass" }, [], passIntegrations, {})).toEqual(["OpenCRQ risk"]);
     expect(passSourceRunsOn({ provider: "opencrq", kind: "pass" }, { evidence_health: { integration: "crq-1" } }, passIntegrations)).toEqual(["OpenCRQ risk"]);
     expect(
       passSourceRunsOn({ provider: "opencrq", kind: "pass" }, {}, [...passIntegrations, { id: "crq-2", provider: "opencrq", name: "OpenCRQ two", status: "connected" }]),
     ).toEqual([]);
-    get.mockResolvedValue({ paths: all });
-    renderWithProviders(
-      <MemoryRouter>
-        <SignalSourcesPanel />
-      </MemoryRouter>,
-    );
-    const rows = await screen.findAllByTestId("ctem-signal-sources-path");
-    const row = (id: string) => rows.find((r) => r.getAttribute("data-path") === id) as HTMLElement;
-    const chips = (id: string) =>
-      within(row(id))
-        .getAllByTestId("ctem-signal-source")
-        .map((s) => `${within(s).getByTestId("ctem-signal-source-name").textContent}:${s.getAttribute("data-state")}`);
-
-    // No "+N more" and no "+N not used here" anywhere in the view.
-    expect(screen.queryByTestId("ctem-signal-sources-more")).toBeNull();
-    expect(screen.queryByTestId("ctem-signal-sources-unused")).toBeNull();
-    expect(document.body.textContent).not.toMatch(/\+\d+ more/);
-    // Every source, the sources that are on first, a provider with no integration here last (dashed, muted).
-    expect(chips("code_flaw")).toEqual(["GitHub Dependabot:bound", "GitHub Code scanning:bound", "Aikido Security:not_connected"]);
-    expect(chips("credential_leak")).toEqual(["OpenCTI:bound", "GitHub Secret scanning:bound", "Aikido Security:not_connected"]);
-    // The kind is in the tooltip, never on the chip, so a name fits whole (UX round 1 on #2741, B1, B2).
-    expect(chips("new_exposure")).toEqual(["Shodan:bound", "Google Threat Intelligence:not_connected"]);
-    expect(chips("new_vulnerability")).toEqual(["OpenCTI:bound", "OpenCTI PIR playbook:not_set_up"]);
-    expect(chips("control_decay")).toEqual(["OpenCRQ:off"]);
-    // The legend, once above the table (drawn from 8xl only, where the Sources column is: UX round 2 on #2741, A2).
-    expect(screen.getAllByTestId("ctem-signal-sources-legend")).toHaveLength(1);
-    // The Sources column holds the widest path (four chips) on two lines at 1728: 420 px, from 8xl (UX round 2 on #2741, B1).
-    const sourcesHeader = screen.getAllByRole("columnheader").find((th) => th.textContent?.trim().startsWith("Sources") && !th.textContent?.includes("on"));
-    expect(sourcesHeader?.style.width).toBe("420px");
-    // A chip's icon is one a legend entry shows (UX round 1 on #2741, B3).
-    const legendIcons = screen.getAllByTestId("ctem-signal-sources-legend-item").map((li) => li.getAttribute("data-icon"));
-    expect(new Set(legendIcons).size).toBe(legendIcons.length);
-
-    // "Sources on" counts every source of the path, the one not connected named in its tooltip.
-    const leakCount = within(row("credential_leak")).getByTestId("ctem-signal-sources-on-count");
-    expect(leakCount.textContent).toBe("2 of 3");
-    expect(leakCount.getAttribute("data-missing-tip")).toBe("1 not connected: Aikido Security");
-    expect(within(row("code_flaw")).getByTestId("ctem-signal-sources-on-count").textContent).toBe("2 of 3");
-    expect(within(row("control_decay")).getByTestId("ctem-signal-sources-on-count").textContent).toBe("0 of 1");
-
-    // The GitHub chip names the integrations that feed it in its tooltip.
-    const dependabot = within(row("code_flaw")).getAllByTestId("ctem-signal-source")[0];
-    expect(dependabot.getAttribute("aria-label")).toBe("GitHub Dependabot: On");
-  });
-
-  it("keeps a path with nine sources on two lines: the sources that are on as chips, every other one named on line 2 (UX round 1 on #3996, B1)", async () => {
-    const vuln = path({
-      id: "new_vulnerability",
-      label: "New vulnerability on a running version",
-      default_lens: "world",
-      status: "enabled",
-      sources: [
-        { provider: "opencti", kind: "listener", event: "A new vulnerability", bound: true },
-        { provider: "opencti", kind: "pir_playbook", event: "A PIR match", bound: false },
-        { provider: "defender", kind: "sync", event: "A device vulnerability", bound: true },
-        { provider: "tenable", kind: "sync", event: "A scanner finding", bound: false },
-        { provider: "qualys", kind: "sync", event: "A scanner finding", bound: false },
-        { provider: "rapid7", kind: "sync", event: "A scanner finding", bound: false },
-        { provider: "crowdstrike", kind: "sync", event: "A device vulnerability", bound: false },
-        { provider: "sentinelone", kind: "sync", event: "A device vulnerability", bound: false },
-        { provider: "wiz", kind: "sync", event: "A cloud vulnerability", bound: false },
-      ],
-    });
-    get.mockResolvedValue({ paths: [vuln] });
-    renderWithProviders(
-      <MemoryRouter>
-        <SignalSourcesPanel />
-      </MemoryRouter>,
-    );
-    const [row] = await screen.findAllByTestId("ctem-signal-sources-path");
-    const split = within(row).getByTestId("ctem-signal-sources-split");
-    // Two lines, never a third: line 1 the chips (three at most fit one line), line 2 one cut sentence.
-    expect(split.children).toHaveLength(2);
-    const first = within(split).getByTestId("ctem-signal-sources-line");
-    const chips = within(first).getAllByTestId("ctem-signal-source");
-    expect(chips.length).toBeLessThanOrEqual(3);
-    expect(chips.length).toBeGreaterThan(0);
-    for (const c of chips) expect(["bound", "error", "waiting"]).toContain(c.getAttribute("data-state"));
-    // Every other source is named on line 2, the whole list in its tooltip trigger, never "+N more".
-    const rest = within(split).getByTestId("ctem-signal-sources-rest");
-    expect(rest.textContent).toContain("OpenCTI PIR playbook");
-    for (const name of ["Tenable", "Qualys", "Rapid7"]) expect(rest.textContent).toContain(name);
-    expect(rest.textContent?.split(", ")).toHaveLength(9 - chips.length);
-    expect(document.body.textContent).not.toMatch(/\+\d+ more/);
-    // Line 1 may cut a chip's name with an ellipsis (UX round 2 on #3996, B1): the line 2 tooltip names all nine
-    // sources with their state, so a name cut on line 1 is still read whole.
-    const tip = rest.getAttribute("data-tip") ?? "";
-    expect(tip.split(", ")).toHaveLength(9);
-    for (const name of ["OpenCTI", "OpenCTI PIR playbook", "Microsoft Defender", "Tenable", "Qualys", "Rapid7", "CrowdStrike", "SentinelOne", "Wiz"]) {
-      expect(tip).toContain(name);
-    }
-  });
-
-  it("draws four sources or fewer as wrapping chips, with no split row", async () => {
-    const leak = path({
-      id: "credential_leak",
-      label: "Credential or secret leak",
-      status: "enabled",
-      sources: [
-        { provider: "aikido", kind: "listener", event: "A leaked secret issue", bound: false },
-        { provider: "opencti", kind: "listener", event: "A leak", bound: true },
-        { provider: "github", kind: "listener", name: "secret_scanning", event: "A secret scanning alert", bound: true },
-        { provider: "opencti", kind: "pir_playbook", event: "A PIR match", bound: false },
-      ],
-    });
-    get.mockResolvedValue({ paths: [leak] });
-    renderWithProviders(
-      <MemoryRouter>
-        <SignalSourcesPanel />
-      </MemoryRouter>,
-    );
-    const [row] = await screen.findAllByTestId("ctem-signal-sources-path");
-    expect(within(row).queryByTestId("ctem-signal-sources-split")).toBeNull();
-    expect(within(within(row).getByTestId("ctem-signal-sources-line")).getAllByTestId("ctem-signal-source")).toHaveLength(4);
-  });
-
-  it("opens the path's sources on a click anywhere on the row, the Sources and count cells included (#2736)", async () => {
-    const leak = path({
-      id: "credential_leak",
-      label: "Credential or secret leak",
-      status: "enabled",
-      count_30d: 3,
-      sources: [
-        { provider: "aikido", kind: "listener", event: "A leaked secret issue", bound: false },
-        { provider: "opencti", kind: "listener", event: "A leak", bound: true },
-      ],
-    });
-    get.mockResolvedValue({ paths: [leak] });
-    renderWithProviders(
-      <MemoryRouter>
-        <SignalSourcesPanel />
-      </MemoryRouter>,
-    );
-    const [row] = await screen.findAllByTestId("ctem-signal-sources-path");
-    fireEvent.click(within(row).getAllByTestId("ctem-signal-source-name")[1]);
-    expect(screen.getByTestId("ctem-path-sources").getAttribute("data-path")).toBe("credential_leak");
-    fireEvent.click(screen.getByTestId("ctem-path-sources-close"));
-    fireEvent.click(within(row).getByTestId("ctem-signal-sources-30d"));
-    expect(screen.getByTestId("ctem-path-sources").getAttribute("data-path")).toBe("credential_leak");
-  });
-
-  it("says why a path that is on records nothing beside its 0 count, and nothing on a path with signals (#2642)", async () => {
-    get.mockResolvedValue({
-      paths: [
-        PATHS[0],
-        path({
-          id: "stale_asset",
-          label: "Stale or orphaned asset",
-          status: "enabled",
-          sources: [{ provider: "openaev", kind: "listener", event: "", bound: true }],
-          count_30d: 0,
-          silent_reason: {
-            code: "upstream_sync_failed",
-            detail: "An inventory sync failed",
-            evaluation: { at: "2026-11-27T10:00:00+00:00", evaluated: 312, failed_syncs: 2 },
-          },
-        }),
-      ],
-    });
-    renderWithProviders(
-      <MemoryRouter>
-        <SignalSourcesPanel />
-      </MemoryRouter>,
-    );
-    const rows = await screen.findAllByTestId("ctem-signal-sources-path");
-    const row = (id: string) => rows.find((r) => r.getAttribute("data-path") === id) as HTMLElement;
-    const mark = within(row("stale_asset")).getByTestId("ctem-signal-sources-silent-reason");
-    expect(mark.getAttribute("aria-label")).toContain("An inventory sync failed: its assets are not judged stale until it reads again");
-    expect(mark.getAttribute("aria-label")).toContain("312 assets checked");
-    expect(within(row("new_vulnerability")).queryByTestId("ctem-signal-sources-silent-reason")).toBeNull();
   });
 
   it("reads each silent reason code in plain words, never the API's English detail (#2642)", () => {
     const t = ((key: string) => key) as Parameters<typeof silentReasonText>[1];
     const fmt = (iso: string) => iso;
-    expect(silentReasonText({ code: "never_evaluated", detail: "x" }, t, fmt)).toBe(
-      "The inventory has not been evaluated yet: it is evaluated daily",
-    );
+    expect(silentReasonText({ code: "never_evaluated", detail: "x" }, t, fmt)).toBe("The inventory has not been evaluated yet: it is evaluated daily");
     expect(silentReasonText({ code: "listener_never_fired", detail: "x" }, t, fmt)).toBe("No source of this path has sent an event yet");
     expect(silentReasonText({ code: "no_asset_past_threshold", detail: "x" }, t, fmt)).toBe(
       "No asset is past the threshold and every synced asset still has its sync",
@@ -474,34 +216,103 @@ describe("SignalSourcesPanel", () => {
     const unknown = { code: "some_future_code", detail: "English detail" } as unknown as Parameters<typeof silentReasonText>[0];
     expect(silentReasonText(unknown, t, fmt)).toBe("This path records no signal yet");
   });
+});
 
-  it("keeps the open path in the URL and reopens it from there, back from a page left from a source (UX round 1 on #3041, B1)", async () => {
+/** The added sources and routes an administrator reads (#4686 slice 3a). */
+const ADDED = [
+  { provider: "opencti", integration_id: "o1", name: "OpenCTI prod", status: "connected", state: "reading", paused: false, paths: ["new_vulnerability"], kinds: [], findings_30d: 3 },
+  { provider: "aikido", integration_id: "a1", name: "Aikido main", status: "connected", state: "reading", paused: false, paths: ["code_flaw"], kinds: [], findings_30d: 0 },
+  { provider: "aikido", integration_id: "a2", name: "Aikido labs", status: "connected", state: "reading", paused: false, paths: ["code_flaw"], kinds: [], findings_30d: 0 },
+];
+const CATALOG = [
+  { provider: "aikido", needs_integration: true, kinds: [], paths: ["code_flaw"], sources: [{ source_key: "aikido:listener", kind: "listener", paths: ["code_flaw"], suggested_paths: ["code_flaw"] }] },
+];
+
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: true, user: { id: "u1" } }) }));
+
+function mockAdminReads(routes: { trigger_path: string; source_key: string; integration_id: string }[] = []) {
+  get.mockImplementation(async (url: string) => {
+    if (url.startsWith("/ctem-signals/added-sources/catalog")) return { providers: CATALOG };
+    if (url.startsWith("/ctem-signals/added-sources")) return { total: ADDED.length, offset: 0, limit: 200, sources: ADDED };
+    if (url.startsWith("/ctem-signals/routes")) return { routes };
+    return { paths: PATHS };
+  });
+}
+
+describe("the Paths tab (#4686 slice 3a)", () => {
+  it("lists every path by lens with a plain integration count, never a pre-built on/off list, and opens the path page", async () => {
+    mockAdminReads();
     renderWithProviders(
-      <MemoryRouter initialEntries={["/ctem/signals/sources?path=code_flaw&source=aikido%3Alistener"]}>
-        <SignalSourcesPanel />
+      <MemoryRouter initialEntries={["/ctem/signals/configuration/paths"]}>
+        <SignalPathsTab />
         <Probe />
       </MemoryRouter>,
     );
-    await screen.findAllByTestId("ctem-signal-sources-path");
-    expect(screen.getByTestId("ctem-path-sources").getAttribute("data-path")).toBe("code_flaw");
-    fireEvent.click(screen.getByTestId("ctem-path-sources-close"));
-    expect(screen.getByTestId("location").textContent).toBe("/ctem/signals/sources");
-    const rows = screen.getAllByTestId("ctem-signal-sources-path");
-    fireEvent.click(within(rows.find((r) => r.getAttribute("data-path") === "new_vulnerability") as HTMLElement).getByTestId("ctem-signal-sources-30d"));
-    expect(screen.getByTestId("location").textContent).toBe("/ctem/signals/sources?path=new_vulnerability");
+    const rows = await screen.findAllByTestId("ctem-signal-paths-row");
+    expect(rows.map((r) => r.getAttribute("data-path")).sort()).toEqual(["blind_spot", "code_flaw", "new_vulnerability"]);
+    expect(screen.getByTestId("ctem-signal-paths-lens-world").textContent).toContain("World");
+    const code = rows.find((r) => r.getAttribute("data-path") === "code_flaw") as HTMLElement;
+    expect((await within(code).findByTestId("ctem-signal-path-integrations")).textContent).toContain("2 integrations");
+    const blind = rows.find((r) => r.getAttribute("data-path") === "blind_spot") as HTMLElement;
+    expect(within(blind).getByTestId("ctem-signal-path-integrations-none").textContent).toBe("None");
+    expect(screen.queryByText(/ of /)).toBeNull();
+    fireEvent.click(within(code).getByTestId("ctem-signal-path-name"));
+    expect(screen.getByTestId("location").textContent).toBe("/ctem/signals/configuration/paths/code_flaw");
   });
 
-  it("opens the Signals tab on the path clicked, never the whole list (davidloiret review on #1194)", async () => {
+  it("redirects the former ?path= link to the path page", async () => {
+    mockAdminReads();
     renderWithProviders(
-      <MemoryRouter initialEntries={["/ctem/signals/sources"]}>
-        <SignalSourcesPanel />
+      <MemoryRouter initialEntries={["/ctem/signals/configuration/paths?path=code_flaw"]}>
+        <SignalPathsTab />
         <Probe />
       </MemoryRouter>,
     );
-    const rows = await screen.findAllByTestId("ctem-signal-sources-path");
-    const vuln = rows.find((r) => r.getAttribute("data-path") === "new_vulnerability") as HTMLElement;
-    fireEvent.click(within(vuln).getByTestId("ctem-signal-sources-path-open"));
-    expect(screen.getByTestId("location").textContent).toBe("/ctem/signals?s_f_path=new_vulnerability");
+    await screen.findAllByTestId("ctem-signal-paths-row");
+    expect(screen.getByTestId("location").textContent).toBe("/ctem/signals/configuration/paths/code_flaw");
+  });
+});
+
+describe("the path page (#4686 slice 3a)", () => {
+  const renderPage = (id: string) =>
+    renderWithProviders(
+      <MemoryRouter initialEntries={[`/ctem/signals/configuration/paths/${id}`]}>
+        <Routes>
+          <Route path="/ctem/signals/configuration/paths/:pathId" element={<SignalPathPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+  it("lists only the integrations routed to the path", async () => {
+    mockAdminReads();
+    renderPage("code_flaw");
+    // The shared entity header (B1 of UX round 1 on #4753).
+    expect(await screen.findByRole("heading", { level: 1, name: "Code or dependency flaw before production" })).toBeInTheDocument();
+    const rows = await screen.findAllByTestId("ctem-signal-path-source");
+    expect(rows).toHaveLength(2);
+    expect(rows.some((r) => r.textContent?.includes("Aikido labs"))).toBe(true);
+    expect(rows.some((r) => r.textContent?.includes("Aikido main"))).toBe(true);
+    expect(screen.queryByText("OpenCTI prod")).toBeNull();
+  });
+
+  it("removes one integration from a route on every integration by rewriting it for the other one", async () => {
+    mockAdminReads([{ trigger_path: "code_flaw", source_key: "aikido:listener", integration_id: "" }]);
+    const post = vi.mocked(api.post);
+    post.mockResolvedValue({ removed: 1, added: 1 });
+    renderPage("code_flaw");
+    const rows = await screen.findAllByTestId("ctem-signal-path-source");
+    const main = rows.find((r) => r.textContent?.includes("Aikido main")) as HTMLElement;
+    fireEvent.click(within(main).getByTestId("ctem-signal-path-remove"));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect(post.mock.calls[0]).toEqual(["/ctem-signals/routes/remove", { routes: [{ trigger_path: "code_flaw", source_key: "aikido:listener", integration_id: "" }] }]);
+    expect(post.mock.calls[1]).toEqual(["/ctem-signals/routes", { routes: [{ trigger_path: "code_flaw", source_key: "aikido:listener", integration_id: "a2" }] }]);
+  });
+
+  it("says when the path does not exist", async () => {
+    mockAdminReads();
+    renderPage("nope");
+    expect(await screen.findByTestId("ctem-signal-path-missing")).toBeTruthy();
   });
 });
 

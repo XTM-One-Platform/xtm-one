@@ -5,8 +5,9 @@
  * unit-tested: which routes adding a source writes, which paths the dialog ticks, how the catalog is searched, the
  * state a row reads and the words a path count reads (a plain count, never N/N).
  */
-import type { CtemAddedSource, CtemCatalogProvider, CtemRouteRef, CtemSourceRef } from "@/hooks/api/useCtemSignalsApi";
+import type { CtemAddedSource, CtemCatalogProvider, CtemRouteRef, CtemSignalPath, CtemSourceRef } from "@/hooks/api/useCtemSignalsApi";
 import { CTEM_PRODUCT_INFO, INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
+import { listenerWaitsForWebhook } from "./signal-sources";
 
 /** The name a provider reads by: its product name, its integration name, else its key. */
 export function providerDisplayName(provider: string): string {
@@ -105,6 +106,151 @@ export function sourcesApiSort(sort: { key: string; direction: "asc" | "desc" } 
 /** The stable key of an added source row. */
 export function addedSourceKey(row: Pick<CtemAddedSource, "provider" | "integration_id">): string {
   return `${row.provider}:${row.integration_id}`;
+}
+
+/** The provider a route's source key names (`provider:kind`, `provider:kind:name`, `webhook:webhook:<id>`). */
+export function routeProvider(sourceKey: string): string {
+  const at = sourceKey.indexOf(":");
+  return at < 0 ? sourceKey : sourceKey.slice(0, at);
+}
+
+/** Whether *route* carries signals of the added *source*: its provider, and its integration or every integration. */
+export function routeCarries(route: CtemRouteRef, source: Pick<CtemAddedSource, "provider" | "integration_id">): boolean {
+  if (routeProvider(route.source_key) !== source.provider) return false;
+  if (source.provider === "webhook") return route.source_key === `webhook:webhook:${source.integration_id}`;
+  return route.integration_id === "" || route.integration_id === source.integration_id;
+}
+
+/** The added sources routed to *pathId* (the path page's list): the API names the paths each one feeds. */
+export function sourcesOfPath<T extends Pick<CtemAddedSource, "paths">>(sources: readonly T[], pathId: string): T[] {
+  return sources.filter((s) => s.paths.includes(pathId));
+}
+
+/** One row of what feeds a path: an added source, or an integration the path's status reads as feeding it. */
+export type PathFeed = CtemAddedSource & {
+  /** XTM One's own pass (a source with no integration): built in, never counted as an integration nor removed. */
+  builtIn: boolean;
+  /** It feeds the path through a webhook listener that waits for its webhook (the path's status reads Not set up). */
+  waiting: boolean;
+};
+
+/** The state of a row of the path page: an added source's state, or Waiting for webhook when its listener waits. */
+export type PathFeedState = AddedSourceState | "waiting";
+
+/** @i18n-keys */
+export const PATH_FEED_STATE_LABEL = {
+  reading: "Reading signals",
+  waiting: "Waiting for webhook",
+  paused: "Paused",
+  error: "Error",
+  not_connected: "Not connected",
+} as const satisfies Record<PathFeedState, string>;
+
+/**
+ * A path page row's state (B3 of UX round 2 on #4753): the row reads the same webhook listener check as the path's
+ * status, so a path whose header says Not set up never lists its integrations as Reading signals.
+ */
+export function pathFeedState(feed: Pick<PathFeed, "paused" | "status" | "state" | "waiting">): PathFeedState {
+  const state = addedSourceState(feed);
+  return state === "reading" && feed.waiting ? "waiting" : state;
+}
+
+/**
+ * What really feeds *path*, from the data its status reads (B2 of UX round 1 on #4753): every integration a bound,
+ * not excluded source of `path.sources` uses, merged with the added sources routed to the path (their row wins, it
+ * carries the findings and the state). A source with no integration is the built-in pass. The count, the list and the
+ * status of a path read this one model, so they never disagree on one row.
+ */
+export function feedsOfPath(path: Pick<CtemSignalPath, "id" | "sources">, added: readonly CtemAddedSource[]): PathFeed[] {
+  const out = new Map<string, PathFeed>();
+  // The integrations a waiting webhook listener uses: the ones the path's status demotes to Not set up (B3).
+  const waiting = new Set<string>();
+  for (const src of path.sources ?? []) {
+    if (!listenerWaitsForWebhook(src)) continue;
+    for (const i of src.integrations ?? []) if (i.used) waiting.add(addedSourceKey({ provider: src.provider, integration_id: i.id }));
+  }
+  for (const row of sourcesOfPath(added, path.id)) {
+    const key = addedSourceKey(row);
+    out.set(key, { ...row, builtIn: !row.integration_id, waiting: waiting.has(key) });
+  }
+  for (const src of path.sources ?? []) {
+    if (!src.bound || src.excluded) continue;
+    const integrations = (src.integrations ?? []).filter((i) => i.used);
+    const refs = integrations.length > 0 ? integrations.map((i) => ({ id: i.id, name: i.name, status: i.status, last: i.last_delivery_at })) : [{ id: "", name: "", status: "", last: null }];
+    for (const ref of refs) {
+      const key = addedSourceKey({ provider: src.provider, integration_id: ref.id });
+      if (out.has(key)) continue;
+      out.set(key, {
+        provider: src.provider,
+        integration_id: ref.id,
+        name: ref.name || src.provider,
+        status: ref.status,
+        paused: false,
+        state: ref.status === "error" ? "error" : ref.status && ref.status !== "connected" && ref.status !== "active" ? "not_connected" : "reading",
+        kinds: [],
+        // The path's own count of the source, when the source reads one integration (else not split per integration).
+        findings_30d: refs.length === 1 ? (src.count_30d ?? 0) : 0,
+        last_seen_at: (refs.length === 1 ? src.last_signal_at : null) ?? ref.last ?? null,
+        origin: "path",
+        created_by: null,
+        created_at: null,
+        paths: [path.id],
+        builtIn: !ref.id,
+        waiting: waiting.has(key),
+      });
+    }
+  }
+  return [...out.values()];
+}
+
+/** The integrations of a path's feeds: the built-in pass is not one. */
+export function integrationFeeds<T extends { builtIn: boolean }>(feeds: readonly T[]): T[] {
+  return feeds.filter((f) => !f.builtIn);
+}
+
+/**
+ * The added sources the path page's picker offers for *pathId*: not feeding it yet (*fed*: the keys of its feeds, or
+ * the source's own routes when absent), and of a provider the catalog says can feed it; the ones whose provider feeds
+ * it by default first, then by name.
+ */
+export function pickableForPath<T extends Pick<CtemAddedSource, "provider" | "integration_id" | "paths" | "name">>(
+  sources: readonly T[],
+  catalog: readonly CtemCatalogProvider[],
+  pathId: string,
+  fed?: ReadonlySet<string>,
+): { source: T; suggested: boolean }[] {
+  const byProvider = new Map(catalog.map((p) => [p.provider, p]));
+  const out: { source: T; suggested: boolean }[] = [];
+  for (const source of sources) {
+    const provider = byProvider.get(source.provider);
+    if (!provider || !provider.paths.includes(pathId) || source.paths.includes(pathId) || fed?.has(addedSourceKey(source))) continue;
+    out.push({ source, suggested: suggestedPaths(provider).includes(pathId) });
+  }
+  return out.sort((a, b) => Number(b.suggested) - Number(a.suggested) || a.source.name.localeCompare(b.source.name));
+}
+
+/**
+ * The route writes that stop *source* feeding *pathId*: its own routes there are removed; a route there that covers
+ * every integration of its provider is removed too and rewritten for each *sibling* (another added source of that
+ * provider still routed to the path), so removing one integration never stops the others.
+ */
+export function removeFromPathChanges(
+  pathId: string,
+  source: Pick<CtemAddedSource, "provider" | "integration_id">,
+  routes: readonly CtemRouteRef[],
+  siblings: readonly Pick<CtemAddedSource, "provider" | "integration_id">[],
+): { remove: CtemRouteRef[]; add: CtemRouteRef[] } {
+  const remove: CtemRouteRef[] = [];
+  const add: CtemRouteRef[] = [];
+  const others = siblings.filter((s) => s.provider === source.provider && s.integration_id !== source.integration_id);
+  for (const r of routes) {
+    if (r.trigger_path !== pathId || !routeCarries(r, source)) continue;
+    remove.push({ trigger_path: r.trigger_path, source_key: r.source_key, integration_id: r.integration_id });
+    if (r.integration_id === "" && source.integration_id !== "") {
+      for (const s of others) add.push({ trigger_path: pathId, source_key: r.source_key, integration_id: s.integration_id });
+    }
+  }
+  return { remove, add };
 }
 
 /** Parse an added source row key back into its reference. */
