@@ -72,30 +72,42 @@ PATCH_CLOSING = " Its pass closes the case."
 PATCH_AGENT_NOT_CLOSING = " Its pass does not close the case: a patch case closes on remediation evidence only."
 #: What a cleanup option of a patch case says: it runs no validation (#2749).
 PATCH_CLEANUP = " No validation runs: this does not close the case."
+#: "build" as the noun of an installed build (#4908): the installed build, a build check, read or report, or
+#: the object right after a read ("Reads the Office build"). Never the verb of a completion ("builds
+#: payloads", "Records the gaps and builds payloads"): the read must sit at most two words before the noun.
+_BUILD_NOUN = (
+    r"\binstalled\s+(?:\w+\s+)?builds?\b"
+    r"|\bbuilds?\s+(?:check|checks|read|reads|reading|readings|inventory|report|reports)\b"
+    r"|\b(?:read|reads|reading|report|reports|reporting|record|records)\s+"
+    r"(?:\w+\s+){0,2}?builds?\b(?!\s+(?:\w+\s+)?payloads?\b)"
+)
 #: An option that brings remediation evidence on a patch case: a version read, installed, reported or checked (#2749).
 _REMEDIATION = re.compile(
     r"\bremediation evidence\b"
     r"|\b(?:installed|fixed|product|running|patched|software)\s+(?:\w+\s+)?versions?\b"
     r"|\bversions?\s+(?:check|checks|read|reading|readings|report|reports)\b"
     r"|\b(?:read|reads|reading|report|reports|reporting|record|records|check|checks|checking)\b[^.;]{0,60}\bversions?\b"
-    # #4908: a read of the installed build is the same version read.
-    r"|\binstalled\s+(?:\w+\s+)?builds?\b"
-    r"|\bbuilds?\s+(?:check|checks|read|reads|reading|readings|inventory|report|reports)\b"
-    r"|\b(?:read|reads|reading|report|reports|reporting|record|records)\b[^.;]{0,60}\bbuilds?\b",
+    # #4908: a read of the installed build is the same version read. "build" is read as the noun only (the
+    # installed build, a build check or number, the object right after a read): never the verb of "builds
+    # payloads", which is a completion.
+    r"|" + _BUILD_NOUN,
     re.I,
 )
 #: What an option does when it reads the installed version or build (#4908): the version-check intent, read
 #: from its key and label, whatever closure words the agent wrote (never the platform's own outcome sentence).
 _VERSION_READ = re.compile(
-    r"\b(?:installed|fixed|product|running|patched|software)\s+(?:\w+\s+)?(?:versions?|builds?)\b"
-    r"|\b(?:versions?|builds?)\s+(?:check|checks|read|reads|reading|readings|inventory|report|reports)\b"
+    r"\b(?:installed|fixed|product|running|patched|software)\s+(?:\w+\s+)?versions?\b"
+    r"|\bversions?\s+(?:check|checks|read|reads|reading|readings|inventory|report|reports)\b"
     r"|\b(?:read|reads|reading|report|reports|reporting|record|records|check|checks|checking)\b[^.;]{0,60}"
-    r"\b(?:versions?|builds?)\b",
+    r"\bversions?\b"
+    r"|" + _BUILD_NOUN,
     re.I,
 )
-#: A read that reached part of its scope, written in its note ("1 of 6 endpoints", #4908).
+#: A read that reached part of its scope, written in its note ("reached 1 of 6 endpoints", #4908). The count
+#: follows wording that states reach: a result count ("4 of 6 endpoints are on the fixed build") is no partial read.
 _PARTIAL_READ = re.compile(
-    r"\b(\d{1,6})\s*(?:\s(?:of|out of)\s|/)\s*(\d{1,6})\s+(?:in\s+scope\s+)?"
+    r"\b(?:reached|reaches|reaching|answered|responded|covered|covers|covering|read|reads|reading|reporting)"
+    r"\s+(?:only\s+)?(\d{1,6})\s*(?:\s(?:of|out of)\s|/)\s*(\d{1,6})\s+(?:in\s+scope\s+)?"
     r"(?:endpoints?|assets?|hosts?|devices?|machines?|agents?)\b",
     re.I,
 )
