@@ -1707,7 +1707,7 @@ async def note_event(
     from app.core.database import async_session
     from app.services import ctem_signals
     from app.services.ctem_loop_stream import publish_signal_update
-    from app.services.organizations import get_primary
+    from app.services.organizations import primary_for_signal
 
     open_session = session_factory or async_session
     from app.services.ctem_signal_sources import (
@@ -1733,13 +1733,15 @@ async def note_event(
 
     try:
         async with open_session() as db:
-            primary = await get_primary(db)
+            # #5043: created when missing, the organization context is optional; a failure is logged.
+            primary = await primary_for_signal(db, f"a {provider} {event_key} delivery")
             if primary is None:
                 return False
             from app.services.exposure_findings import intake_enabled
 
             # #4642: an integration whose intake is off keeps nothing: no finding, no signal.
             if not await intake_enabled(db, integration_id):
+                logger.info("CTEM %s %s delivery not kept: the integration's intake is off", provider, event_key)
                 return False
             lap = record_step("session and organization", lap)
             if routed and (cached is None or cached[0] != primary.id):
@@ -1865,13 +1867,13 @@ async def note_tracked_organizations(
     from app.core.database import async_session
     from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
     from app.services.ctem_loop_stream import publish_signal_update
-    from app.services.organizations import get_organization, get_primary
+    from app.services.organizations import get_organization, primary_for_signal
 
     recorded = 0
     internal_id = opencti_internal_id(data)
     try:
         async with (session_factory or async_session)() as db:
-            primary = await get_primary(db)
+            primary = await primary_for_signal(db, "an OpenCTI tracked-organization delivery")
             if primary is None:
                 return 0
             from app.services.ctem_signal_sources import excluded_sources, is_excluded
@@ -2036,11 +2038,11 @@ async def _contradict_at_source(provider: str, external_id: str, reason: str, fa
     """Record a ``source_contradiction`` on the cases of *external_id*'s signals; never raises (#4207)."""
     from app.core.database import async_session
     from app.services import ctem_case_loop
-    from app.services.organizations import get_primary
+    from app.services.organizations import primary_for_signal
 
     try:
         async with async_session() as db:
-            primary = await get_primary(db)
+            primary = await primary_for_signal(db, f"a {provider} source contradiction")
             if primary is None:
                 return 0
             written = await ctem_case_loop.record_source_contradiction(
@@ -2066,11 +2068,11 @@ async def _reopen_at_source(
         return 0
     from app.core.database import async_session
     from app.services import ctem_case_loop
-    from app.services.organizations import get_primary
+    from app.services.organizations import primary_for_signal
 
     try:
         async with (session_factory or async_session)() as db:
-            primary = await get_primary(db)
+            primary = await primary_for_signal(db, f"a {provider} reopening at source")
             if primary is None:
                 return 0
             pending = ctem_case_loop.PendingEvents()
@@ -2100,11 +2102,11 @@ async def _close_at_source(provider: str, external_id: str, *, note: str | None 
         return 0
     from app.core.database import async_session
     from app.services import ctem_case_loop
-    from app.services.organizations import get_primary
+    from app.services.organizations import primary_for_signal
 
     try:
         async with async_session() as db:
-            primary = await get_primary(db)
+            primary = await primary_for_signal(db, f"a {provider} closing at source")
             if primary is None:
                 return 0
             pending = ctem_case_loop.PendingEvents()

@@ -1827,6 +1827,14 @@ async def _bootstrap_platform_data() -> None:
     async with async_session() as db:
         await record_running_build(db)
 
+    # #5043: the primary organization every CTEM signal, finding and case belongs to exists out
+    # of the box, whatever the organization context holds (it is optional, #5020). XTM One mode
+    # only, where the listeners record; idempotent across replicas; never stops startup.
+    if not settings.is_copilot_like:
+        from app.services.organizations import provision_primary_at_startup
+
+        await provision_primary_at_startup()
+
     # Built-in AI content. Lives in ``services/provisioning.py`` because the
     # runtime AI toggle must create exactly the same thing (FR-012).
     from app.services.ai_state import is_ai_enabled_strict

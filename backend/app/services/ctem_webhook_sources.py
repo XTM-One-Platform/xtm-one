@@ -254,7 +254,7 @@ async def receive(db: AsyncSession, row: CtemWebhookSource, body: bytes, signatu
     import json
 
     from app.services import ctem_signals
-    from app.services.organizations import get_primary
+    from app.services.organizations import primary_for_signal
 
     if len(body) > MAX_BODY_BYTES:
         raise WebhookSourceError(f"the body is larger than {MAX_BODY_BYTES} bytes")
@@ -277,9 +277,11 @@ async def receive(db: AsyncSession, row: CtemWebhookSource, body: bytes, signatu
     except WebhookSourceError as exc:
         row.last_error = str(exc)[:300]
         return {"status": "unmapped", "reason": str(exc), "recorded": False}
-    primary = await get_primary(db)
+    # #5043: the primary organization is created when missing; a failure is logged by primary_for_signal.
+    primary = await primary_for_signal(db, f"webhook source {row.id}")
     if primary is None:
-        return {"status": "ignored", "reason": "no organization set up yet", "recorded": False}
+        row.last_error = "the primary organization could not be read or created"
+        return {"status": "ignored", "reason": row.last_error, "recorded": False}
     evidence: dict[str, Any] = {ctem_signals.SOURCE_KEY_EVIDENCE: source_key(row.id), "webhook_source": row.name}
     if mapped.severity:
         evidence["severity"] = mapped.severity
