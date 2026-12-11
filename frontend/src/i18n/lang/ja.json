@@ -24048,6 +24048,7 @@
   "Destination": "送信先",
   "Last good push": "最後に成功した送信",
   "Findings pushed": "送信済み",
+  "Findings refreshed": "更新済み",
   "Findings rejected": "却下",
   "Findings withdrawn": "取り下げ",
   "Never pushed": "未送信",
@@ -24241,9 +24242,7 @@
   "{count, plural, one {and # more asset} other {and # more assets}}": "{count, plural, other {ほか # 件の資産}}",
   "{count, plural, one {On # asset the sources disagree: the newest reading counts, the older one is not counted} other {On # assets the sources disagree: the newest reading counts, the older ones are not counted}}": "{count, plural, other {# 件の資産でソースの読み取りが一致しません。最新の読み取りを集計し、以前の読み取りは集計しません}}",
   "{asset}: {source} read {version} on {date}; {olderSource} read {olderVersion} on {olderDate}": "{asset}：{source} は {date} に {version} を読み取り、{olderSource} は {olderDate} に {olderVersion} を読み取りました",
-  "None chosen: every source.": "未選択: すべてのソース。",
-  "Every source": "すべてのソース",
-  "Reading the sources...": "ソースを読み込んでいます...",
-  "No source added yet": "ソースはまだ追加されていません",
-  "No matching sources.": "一致するソースはありません。"
+  "The next run pushes {push, plural, one {# finding} other {# findings}} and refreshes the last seen of {refresh, plural, one {# finding} other {# findings}} already pushed.": "次回の実行で {push, plural, other {# 件の検出事項}}を送信し、送信済みの{refresh, plural, other {# 件の検出事項}}の最終確認日時を更新します。",
+  "Its findings are no longer refreshed from the next run.": "次回の実行から、その検出事項は更新されなくなります。",
+  "XTM One stops refreshing the findings it pushed to {module}: they age there by their last seen.": "XTM One は {module} に送信した検出事項の更新を停止します。検出事項は最終確認日時に従って古くなります。"
 }
