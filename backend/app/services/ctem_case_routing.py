@@ -34,6 +34,7 @@ enabled "Case opened or reopened" automation. Exactly one fleet runs a case:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import time
@@ -512,7 +513,13 @@ async def catch_up_places(
 
 #: How long a worker reuses the catch-up backlog order for the case reads (#3164).
 BACKLOG_READ_TTL_SECONDS = 20.0
+#: Past the window, how long a held order is still served while one refresh reads the next (#4671).
+BACKLOG_STALE_SECONDS = 300.0
 _backlog_memo: dict[str, tuple[float, list[tuple[str, int]]]] = {}
+#: The one read of the order in flight on this worker (#4671): concurrent list pages await it.
+_backlog_inflight: dict[str, asyncio.Future[list[tuple[str, int]]]] = {}
+#: The background refresh of a stale order, held so it is not collected mid-run.
+_backlog_refresh: set[asyncio.Task[None]] = set()
 
 
 async def _backlog_order(db: AsyncSession, *, now: datetime | None = None) -> list[tuple[str, int]]:
@@ -523,15 +530,72 @@ async def _backlog_order(db: AsyncSession, *, now: datetime | None = None) -> li
     for :data:`BACKLOG_READ_TTL_SECONDS`: the backlog moves on the scheduled sweep
     (hourly by default) and on an ask, so a place read a few seconds late is still
     the place. A read with its own *now* (a test, a pass) is never memoized.
+
+    On ctem.one the five pages of one list load each read it when the window had
+    passed, 0.4 to 1.9 s each on the web loop (#4671). Now one read is in flight per
+    worker and the concurrent pages await it; past the window a held order younger
+    than :data:`BACKLOG_STALE_SECONDS` is answered at once while one background read
+    refreshes it, so a list read never waits on the backlog it read minutes ago.
     """
-    if now is None:
-        held = _backlog_memo.get("order")
-        if held is not None and time.monotonic() - held[0] < BACKLOG_READ_TTL_SECONDS:
+    if now is not None:
+        return await _read_backlog_order(db, now=now)
+    held = _backlog_memo.get("order")
+    if held is not None:
+        age = time.monotonic() - held[0]
+        if age < BACKLOG_READ_TTL_SECONDS:
             return held[1]
-    order = [(str(case.id), attempt) for case, _owner, attempt in await plan_catch_up_asks(db, limit=SCAN_MAX, now=now)]
-    if now is None:
-        _backlog_memo["order"] = (time.monotonic(), order)
+        if age < BACKLOG_STALE_SECONDS:
+            _refresh_backlog_in_background()
+            return held[1]
+    return await _shared_backlog_read(db)
+
+
+async def _read_backlog_order(db: AsyncSession, *, now: datetime | None = None) -> list[tuple[str, int]]:
+    """One read of the catch-up backlog order (never memoized here)."""
+    return [(str(case.id), attempt) for case, _owner, attempt in await plan_catch_up_asks(db, limit=SCAN_MAX, now=now)]
+
+
+async def _shared_backlog_read(db: AsyncSession) -> list[tuple[str, int]]:
+    """The order read once for every caller waiting at the same time on this worker, then memoized."""
+    pending = _backlog_inflight.get("order")
+    if pending is not None:
+        return await asyncio.shield(pending)
+    future: asyncio.Future[list[tuple[str, int]]] = asyncio.get_running_loop().create_future()
+    _backlog_inflight["order"] = future
+    try:
+        order = await _read_backlog_order(db)
+    except BaseException as exc:
+        if not future.done():
+            future.set_exception(exc if isinstance(exc, Exception) else RuntimeError("backlog read cancelled"))
+            # A waiter that never came must not leave an unretrieved exception behind.
+            future.exception()
+        raise
+    finally:
+        if _backlog_inflight.get("order") is future:
+            del _backlog_inflight["order"]
+    _backlog_memo["order"] = (time.monotonic(), order)
+    if not future.done():
+        future.set_result(order)
     return order
+
+
+def _refresh_backlog_in_background() -> None:
+    """Start one read of a stale order on a session of its own, unless one is already running."""
+    if _backlog_refresh or "order" in _backlog_inflight:
+        return
+
+    async def refresh() -> None:
+        from app.core.database import async_session
+
+        try:
+            async with async_session() as db:
+                await _shared_backlog_read(db)
+        except Exception:
+            logger.warning("CTEM case catch-up backlog refresh failed; the held order is served", exc_info=True)
+
+    task = asyncio.get_running_loop().create_task(refresh(), name="ctem-catch-up-backlog-refresh")
+    _backlog_refresh.add(task)
+    task.add_done_callback(_backlog_refresh.discard)
 
 
 async def asks_spent(db: AsyncSession, case_ids: Iterable[object]) -> set[str]:

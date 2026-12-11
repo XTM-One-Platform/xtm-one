@@ -10,6 +10,7 @@ import {
   pirNamesOf,
   splitList,
   isSupportedRecordType,
+  mapsTicketResolutions,
   ticketingDefaults,
   ticketingSyncOf,
   toForm,
@@ -151,10 +152,17 @@ describe("organization profile form", () => {
     assert.ok("profile" in kept);
     assert.deepEqual(kept.profile.ticketing, withSync.ticketing);
     const form = toForm(withSync);
-    form.ticketing.sync = { ...sync, record_type: " Bug ", labels: ["ctem", " ctem", ""], priority_map: { P1: " ", P2: "High" }, status_map: { " ": "done", " QA ": "in_progress" } };
+    form.ticketing.sync = {
+      ...sync,
+      record_type: " Bug ",
+      labels: ["ctem", " ctem", ""],
+      priority_map: { P1: " ", P2: "High" },
+      status_map: { " ": "done", " QA ": "in_progress" },
+      resolution_map: { "": "cancelled", " Out of scope ": "cancelled" },
+    };
     const cleaned = fromForm(form);
     assert.ok("profile" in cleaned);
-    assert.deepEqual(cleaned.profile.ticketing.sync, { ...sync, record_type: "Bug", labels: ["ctem"], priority_map: { P2: "High" }, status_map: { QA: "in_progress" } });
+    assert.deepEqual(cleaned.profile.ticketing.sync, { ...sync, record_type: "Bug", labels: ["ctem"], priority_map: { P2: "High" }, status_map: { QA: "in_progress" }, resolution_map: { "Out of scope": "cancelled" } });
     const none = fromForm(toForm(PROFILE));
     assert.ok("profile" in none);
     assert.equal("sync" in none.profile.ticketing, false);
@@ -162,6 +170,7 @@ describe("organization profile form", () => {
 
   it("fills a partial stored sync with the program defaults, and names the backend default per provider (#917)", () => {
     assert.deepEqual(ticketingSyncOf({ on_reopen: "linked" }), { ...DEFAULT_TICKETING_SYNC, on_reopen: "linked" });
+    assert.deepEqual(ticketingSyncOf({ on_reopen: "off" }).resolution_map, {});
     assert.deepEqual(ticketingSyncOf(undefined), DEFAULT_TICKETING_SYNC);
     assert.equal(ticketingDefaults("servicenow").record_type, "incident");
     assert.equal(ticketingDefaults("jira").priority.P1, "Highest");
@@ -172,6 +181,11 @@ describe("organization profile form", () => {
     for (const table of ["sc_task", "Incident", "task"]) assert.equal(isSupportedRecordType("servicenow", table), false, table);
     assert.equal(isSupportedRecordType("jira", "sc_task"), true);
     assert.equal(isSupportedRecordType("", "Bug"), true);
+  });
+
+  it("shows the resolution mapping for Jira alone, never GitHub, GitLab, ServiceNow or no integration (#4935)", () => {
+    assert.equal(mapsTicketResolutions("jira"), true);
+    for (const provider of ["github", "gitlab", "servicenow", ""]) assert.equal(mapsTicketResolutions(provider), false, provider);
   });
 
   it("names the field when an amount is not a number", () => {
