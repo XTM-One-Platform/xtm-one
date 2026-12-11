@@ -355,26 +355,28 @@ OPERATIONS: dict[str, tuple[str, str]] = {
         "Unregister a platform (or one tenant) from the Hub; it loses its Hub services.",
     ),
     "registeredProductVersions": ("list_xtm_hub_product_versions", "List the versions of a product the Hub knows."),
-    "newProductVersion": ("add_xtm_hub_product_version", "Declare a new released version of a product."),
     "xtmonePlatformIntegrationStatus": (
         "get_xtm_hub_xtmone_integration_status",
         "Read the XTM One integration status of a platform service.",
     ),
     "saasManagerPlatforms": (
         "list_xtm_hub_saas_platforms",
-        "List the SaaS platforms the SaaS Manager runs, with plan, contract end, storage and health (READ_SAAS_METRICS).",
+        "List the SaaS platforms the SaaS Manager runs, with plan, contract end, storage and health"
+        " (admin-scope token, READ_SAAS_METRICS).",
     ),
     "saasManagerPlatformFacets": (
         "get_xtm_hub_saas_platform_facets",
-        "Count the SaaS platforms each filter value of list_xtm_hub_saas_platforms keeps (READ_SAAS_METRICS).",
+        "Count the SaaS platforms each filter value of list_xtm_hub_saas_platforms keeps"
+        " (admin-scope token, READ_SAAS_METRICS).",
     ),
     "saasManagerPlatformQuickFilterCounts": (
         "get_xtm_hub_saas_platform_quick_filter_counts",
-        "Count the SaaS platforms each quick filter keeps (READ_SAAS_METRICS).",
+        "Count the SaaS platforms each quick filter keeps (admin-scope token, READ_SAAS_METRICS).",
     ),
     "registeredSaasPlatformData": (
         "get_xtm_hub_saas_platform_metrics",
-        "Read a SaaS platform's metadata, metrics, storage and SLA over a period (READ_SAAS_METRICS).",
+        "Read a SaaS platform's metadata, metrics, storage and SLA over a period"
+        " (admin-scope token: READ_SAAS_METRICS, or administering the platform's organization).",
     ),
 }
 
@@ -423,6 +425,7 @@ NOT_EXPOSED: dict[str, str] = {
     "updateDeploymentRequest": _SYSTEM_CREDENTIAL_REASON,
     "ingestManifestFragments": _SYSTEM_CREDENTIAL_REASON,
     "updateOpenCTIManifest": _SYSTEM_CREDENTIAL_REASON,
+    "newProductVersion": _SYSTEM_CREDENTIAL_REASON,
     "upsertSaasManagerInstances": _SYSTEM_CREDENTIAL_REASON,
     "purgeSaasManagerInstances": _SYSTEM_CREDENTIAL_REASON,
     "consumeProvisionedNewsFeedItems": "a registered platform's own call, with the platform credential",

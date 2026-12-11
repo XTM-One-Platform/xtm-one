@@ -151,6 +151,7 @@ def test_system_and_platform_credential_operations_are_never_tools() -> None:
         "consumeProvisionedNewsFeedItems",
         "createApiToken",
         "enrollPlatformKey",
+        "newProductVersion",
         "upsertSaasManagerInstances",
         "purgeSaasManagerInstances",
         # BYPASS only: the Hub strips it from every API token.
@@ -216,6 +217,17 @@ def test_the_saas_platform_list_pages_by_cursor() -> None:
     assert schema["required"] == []
     body = api.selection(root.type.named)
     assert "edges { cursor node { " in body and "pageInfo {" in body
+
+
+def test_the_organization_members_and_saas_facets_take_their_hub_arguments() -> None:
+    root = api.root_fields("Query")["organizationMembers"]
+    schema = api.input_schema("organizationMembers", root)
+    assert schema["required"] == ["organizationId"]
+    assert schema["properties"]["first"]["maximum"] == api._MAX_FIRST
+    root = api.root_fields("Query")["saasManagerPlatformFacets"]
+    schema = api.input_schema("saasManagerPlatformFacets", root)
+    assert schema["required"] == []
+    assert {"products", "plans", "contractEnds", "health", "quickFilter"} <= set(schema["properties"])
 
 
 def test_a_connection_selects_its_nodes_and_page_info() -> None:
