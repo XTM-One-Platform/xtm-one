@@ -33,7 +33,7 @@ def _persona_step3() -> str:
 def test_every_gate_names_its_assets_on_its_first_line(name):
     prompt = _seeded(name)["prompt"]
     assert f"starts its description with the line {pir.ASSETS_LINE}" in prompt
-    for key in ("host:<name>", "account:<name>", "url:<value>", "ip:<value>"):
+    for key in ("host:", "account:", "url:", "ip:", "domain:", "hash:", "host:srv-web-01"):
         assert key in prompt, (name, key)
 
 
