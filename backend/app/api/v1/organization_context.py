@@ -472,6 +472,29 @@ def _stored_rows(submitted: dict[str, Any], stored: dict[str, Any]) -> tuple[dic
     return kept, ignored
 
 
+async def _audit_default_owner(db: AsyncSession, admin: User, before: Any, profile: Any) -> None:
+    """One audit entry when the default case owner changes (#4963); the caller commits.
+
+    The owner fingerprint of the case routing includes it, so the next sweep routes the open
+    fallback cases again (never a case a person assigned).
+    """
+    old = str((before or {}).get("case_default_owner") or "").strip()
+    new = str(getattr(profile, "case_default_owner", "") or "").strip()
+    if old == new:
+        return
+    from app.services.audit import log_audit
+
+    await log_audit(
+        db,
+        user=admin,
+        action="update",
+        entity_type="ctem_settings",
+        entity_name="Default case owner",
+        summary=f"Default case owner: {old or '(none)'} -> {new or '(none)'}",
+        details={"field": "case_default_owner", "old": old, "new": new},
+    )
+
+
 @router.patch("", response_model=OrganizationContextResponse)
 async def patch_organization_context(
     body: PatchOrganizationContextRequest,
@@ -506,6 +529,7 @@ async def patch_organization_context(
     profile = await _checked_profile(db, admin, stored if current is not None else None, profile)
     try:
         row = await org_context.save_version(db, profile, source="form", author_user_id=admin.id)
+        await _audit_default_owner(db, admin, stored, profile)
         await db.commit()
     except IntegrityError:
         await db.rollback()
@@ -538,6 +562,9 @@ async def save_organization_context(
     # #4305: the reachability controls too (set by API or an agent; the form does not send them yet).
     if "validation_reachability_controls" not in submitted:
         kept.append("validation_reachability_controls")
+    # #4963: the default case owner is set from the CTEM settings; a profile form save that leaves it out keeps it.
+    if "case_default_owner" not in submitted:
+        kept.append("case_default_owner")
     if kept:
         current = await org_context.current_version(db)
         for key in kept:
@@ -573,6 +600,7 @@ async def save_organization_context(
             author_user_id=admin.id,
             sources=org_context.accepted_sources(body.sources) if body.source == "ai_draft" else None,
         )
+        await _audit_default_owner(db, admin, current.profile if current is not None else None, profile)
         await db.commit()
     except IntegrityError:
         await db.rollback()

@@ -516,7 +516,11 @@ async def test_the_sweep_skips_a_signal_it_cannot_open_and_goes_on(monkeypatch):
     async def none_owned(_db, **_k) -> int:
         return 0
 
+    async def no_default(_db: object, _org: object) -> str:
+        return ""
+
     monkeypatch.setattr(ctem_case_owner, "decider_owner", no_decider)
+    monkeypatch.setattr(ctem_case_owner, "default_owner", no_default)  # #4963: the stored setting read
     monkeypatch.setattr(ctem_case_owner, "backfill_owners", none_owned)
     from app.services import ctem_case_demo
 

@@ -169,6 +169,8 @@ EXPOSURE_FIELDS: tuple[str, ...] = (
     "validation_sample_groups",
     # Reachability controls (#4305): read by the CTEM orchestrators by category, never dumped into the always-on block.
     "validation_reachability_controls",
+    # Default case owner (#4963): read by the case routing, never dumped into the always-on block.
+    "case_default_owner",
 )
 #: Profile fields read by a CTEM page only (#11547 S2e), never dumped into the
 #: always-on block and not contract fields, like the parts above.
@@ -1227,6 +1229,9 @@ class OrganizationProfile(BaseModel):
     #: The known-reachable endpoints a port exposure check scans with its target (#4305); empty: none declared,
     #: an all-filtered result stays inconclusive. Set by API or an agent; a form save that leaves it out keeps it.
     validation_reachability_controls: list[ReachabilityControl] = Field(default_factory=list, max_length=5)
+    #: The default case owner (#4963): an account email or a platform group name, the third step of the
+    #: case routing (``services/ctem_case_owner.py``). Empty: the ``CTEM_CASE_DEFAULT_OWNER`` seed.
+    case_default_owner: str = Field(default="", max_length=320)
     #: The Exposure Posture score (0-100) the organization aims for, drawn as the
     #: target line of the CTEM Governance & Risk page (#11547 S2e). Empty: no target,
     #: the page asks for one. Not a contract field and never preloaded.
