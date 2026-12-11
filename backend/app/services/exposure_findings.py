@@ -401,6 +401,17 @@ async def record(
                         .values(state="fixed", fixed_at=at, updated_at=at)
                     )
                     result.fixed += int(getattr(gone, "rowcount", 0) or 0)
+            if iid and close_gone and result.skipped == 0:
+                # #5062: a complete read that names its integration replaces the rows of the same assets an older
+                # build wrote without one, so a finding is never held twice nor pushed twice.
+                await db.execute(
+                    delete(ExposureFinding).where(
+                        ExposureFinding.organization_id == organization_id,
+                        ExposureFinding.source_provider == provider[:40],
+                        ExposureFinding.integration_id == "",
+                        ExposureFinding.asset_key.in_(list(rows)),
+                    )
+                )
             for items in rows.values():
                 for row in items:
                     if row.external_id:

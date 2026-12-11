@@ -36,12 +36,10 @@ from app.services import exposure_distribution as distribution
 
 #: The sync filter key that switches each module's findings push on.
 SWITCH: dict[str, str] = {"opencrq": "findings", "opencti": "push_findings", "openaev": "findings"}
-#: The finding kinds each module accepts (a secret never leaves; OpenCTI pushes CVE vulnerabilities only).
-KINDS: dict[str, tuple[str, ...]] = {
-    "opencrq": ("vulnerability", "code_flaw"),
-    "opencti": ("vulnerability",),
-    "openaev": ("vulnerability", "code_flaw"),
-}
+#: The finding kinds a card may select (a secret never leaves). #5062: every other kind, on every module; a
+#: finding a module cannot receive yet (no CVE, a kind it has no object for) is counted as a skip with its reason.
+_ALL_KINDS: tuple[str, ...] = ("vulnerability", "code_flaw", "misconfiguration", "exposure")
+KINDS: dict[str, tuple[str, ...]] = {"opencrq": _ALL_KINDS, "opencti": _ALL_KINDS, "openaev": _ALL_KINDS}
 #: The ``finding_*`` filter keys the Enable dialog may write; every module reads them (OpenCTI since #4944).
 FILTER_KEYS: tuple[str, ...] = (
     "finding_kinds",
@@ -315,6 +313,8 @@ async def preview(db: AsyncSession, module: str, *, run_as: uuid.UUID, finding: 
         "withdraw": stats.withdrawn,
         "matched": stats.matched,
         "partial": stats.partial,
+        "in_scope": stats.in_scope,
+        "skipped": dict(stats.skipped),
         "error": stats.error,
         "status_text": distribution.NOT_SUPPORTED if stats.outcome == "not_supported" else "",
     }

@@ -168,6 +168,8 @@ class FindingPlan:
     #: The destination state: ``ready``, or :data:`NOT_SUPPORTED` (nothing pushed, never an error).
     state: str = "ready"
     error: str = ""
+    #: The findings the card's filters selected (#5062), before the asset match.
+    in_scope: int = 0
 
     def skip(self, reason: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -185,6 +187,7 @@ class FindingPlan:
             "withdraw": len(self.withdraw),
             "skipped": dict(sorted(self.skipped.items())),
             "complete": self.complete,
+            "in_scope": self.in_scope,
             "sample": sample,
             "error": self.error,
         }
@@ -269,6 +272,7 @@ async def run_findings(
         return FindingPlan(), out
     findings, complete = await shared.read_findings(db, organization_id, filters)
     plan = plan_findings(findings, assets, previous, complete=complete)
+    plan.in_scope = len(findings)
     if not apply:
         return plan, out
     errors: list[str] = []

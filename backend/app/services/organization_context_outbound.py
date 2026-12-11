@@ -165,6 +165,9 @@ class OutboundPlan:
     findings_matched: int = 0
     #: OpenCTI findings (#4944): the read stopped at its cap, so no ``has`` is withdrawn by this run.
     findings_partial: bool = False
+    #: OpenCTI findings (#5062): the open findings the card's filters selected, and why each one stayed home.
+    findings_in_scope: int = 0
+    findings_skipped: dict[str, int] = field(default_factory=dict)
     #: OpenCRQ assets with findings on (#4646): the evidence push's summary (push, withdraw, skipped, sample).
     evidence: dict[str, Any] | None = None
 
@@ -194,6 +197,8 @@ class OutboundPlan:
                     "findings_delete": [k for k, _ in self.findings_delete],
                     "findings_matched": self.findings_matched,
                     "findings_partial": self.findings_partial,
+                    "findings_in_scope": self.findings_in_scope,
+                    "findings_skipped": dict(self.findings_skipped),
                 }
                 if self.platform == "opencti"
                 else {}

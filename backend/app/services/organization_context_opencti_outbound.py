@@ -45,6 +45,7 @@ the next read.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import uuid
 from collections.abc import Iterable, Mapping
@@ -54,6 +55,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.organization_context import OrganizationProfile
 from app.services.organization_context_outbound import OutboundPlan, outbound_row_matches
+
+logger = logging.getLogger(__name__)
 
 #: The relationship of an installation: System ``uses`` Software (OpenCTI's propagation rule reads it).
 INSTALLATION_RELATIONSHIP = "uses"
@@ -296,15 +299,14 @@ def pushes_findings(filters: Mapping[str, Any] | None) -> bool:
 def finding_filter(filters: Mapping[str, Any] | None) -> Any:
     """The read filter of the findings push (#4944): the ``finding_*`` keys every destination takes.
 
-    Open vulnerabilities only (a CVE is what OpenCTI receives); ``finding_providers``, ``finding_severities``,
-    ``finding_kev``, ``finding_min_cvss`` and ``finding_min_epss`` as the OpenCRQ and OpenAEV pushes read them.
-    The asset is matched on the pushed Systems by name or identity key, so no stable-asset rule applies.
+    Every open finding the card's ``finding_*`` keys select, as the OpenCRQ and OpenAEV pushes read them
+    (#5062): what OpenCTI cannot receive yet (a finding without a CVE, a code flaw) is read so the run counts
+    it as a skip with its reason, never dropped unseen. The asset is matched on the pushed Systems by name or
+    identity key, so no stable-asset rule applies.
     """
-    from dataclasses import replace
-
     from app.services import exposure_distribution_opencrq as shared
 
-    return replace(shared.finding_filter(filters), kinds=("vulnerability",), stable_assets_only=False)
+    return shared.finding_filter(filters)
 
 
 def plan_opencti_findings(
@@ -330,14 +332,27 @@ def plan_opencti_findings(
     wanted: set[str] = set()
     plan.markings = finding_markings(filters)
     plan.findings_partial = partial
+    skipped: dict[str, int] = {}
+    in_scope = 0
     if pushes_findings(filters):
         for finding in findings:
+            if finding.get("state", "open") != "open":
+                continue
+            in_scope += 1
             cve = str(finding.get("finding_key") or "").strip().upper()
-            if finding.get("state", "open") != "open" or finding.get("kind") != "vulnerability" or not _CVE.match(cve):
+            # #5062: each finding that stays home is counted with its reason, the card says why.
+            reason = ""
+            if finding.get("kind") != "vulnerability":
+                reason = "kind_not_supported"
+            elif not _CVE.match(cve):
+                reason = "no_cve"
+            if reason:
+                skipped[reason] = skipped.get(reason, 0) + 1
                 continue
             keys = [str(finding.get("asset_key") or ""), *(str(k) for k in finding.get("identity_keys") or [])]
             name = next((selected[_fold(k)] for k in keys if _fold(k) in selected), "")
             if not name:
+                skipped["asset_not_pushed"] = skipped.get("asset_not_pushed", 0) + 1
                 continue
             key = finding_key(name, cve)
             if key in wanted:
@@ -347,6 +362,10 @@ def plan_opencti_findings(
             if not (f_id and f_id in current):
                 plan.findings.append((key, system_key(name), {**dict(finding), "cve": cve}))
     plan.findings_matched = len(wanted)
+    plan.findings_in_scope = in_scope
+    plan.findings_skipped = dict(sorted(skipped.items()))
+    if skipped:
+        logger.info("OpenCTI findings push: %d in scope, skipped %s", in_scope, plan.findings_skipped)
     if partial:
         return plan
     # A System deleted takes its relationships with it: only the others are withdrawn one by one.

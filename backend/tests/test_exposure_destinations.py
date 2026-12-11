@@ -89,7 +89,7 @@ def test_clean_filters_keeps_the_kinds_the_module_accepts_and_bounds_the_numbers
         },
     )
     assert got == {
-        "finding_kinds": ["vulnerability"],
+        "finding_kinds": ["exposure", "vulnerability"],  # #5062: every kind but a secret
         "finding_providers": ["defender", "tenable"],
         "finding_kev": True,
         "finding_min_cvss": 7.5,
@@ -114,7 +114,7 @@ def test_opencti_takes_the_same_filters_and_its_markings_4944() -> None:
     )
     assert got == {
         "markings": [TLP_AMBER],
-        "finding_kinds": ["vulnerability"],
+        "finding_kinds": ["code_flaw", "vulnerability"],  # #5062: OpenCTI counts what it cannot receive
         "finding_severities": ["critical", "high"],
         "finding_kev": True,
         "finding_min_cvss": 7.0,

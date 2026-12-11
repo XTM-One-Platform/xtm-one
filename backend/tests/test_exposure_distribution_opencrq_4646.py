@@ -38,14 +38,15 @@ def finding(
     }
 
 
-def test_findings_are_off_by_default_and_the_filter_keeps_stable_open_cve_kinds() -> None:
+def test_findings_are_off_by_default_and_the_filter_keeps_open_findings_of_any_asset() -> None:
     assert not ev.enabled({})
     assert ev.enabled({"findings": True}) and ev.enabled({"findings": ["true"]})
     flt = ev.finding_filter(
         {"finding_kinds": ["secret", "vulnerability"], "finding_min_cvss": "7", "finding_kev": "yes"}
     )
     assert flt.kinds == ("vulnerability",)  # a secret never leaves
-    assert flt.states == ("open",) and flt.stable_assets_only
+    # #5062: no stable-key pre-filter; the asset match of plan_evidence decides and counts its skips.
+    assert flt.states == ("open",) and not flt.stable_assets_only
     assert flt.min_cvss == 7.0 and flt.kev is True
     assert ev.finding_filter({}).kinds == ev.DEFAULT_KINDS
 
