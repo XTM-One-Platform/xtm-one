@@ -430,6 +430,7 @@ async def record_running_build(db: AsyncSession, *, claim: bool = True) -> None:
         return
     if deployed is None:
         return
+    from app.services.ctem_pass_release import schedule_ctem_pass_release
     from app.services.platform_events import publish
 
     if deployed.get("follow_up"):
@@ -439,6 +440,8 @@ async def record_running_build(db: AsyncSession, *, claim: bool = True) -> None:
             deployed,
             event_id=release_complete_event_id(str(deployed["version"]), str(deployed["git_sha"] or "")),
         )
+        # #4996: a mixed rollout gives the CTEM pass slots back once it completes, never before.
+        schedule_ctem_pass_release(deployed)
         return
     await publish(
         RELEASE_DEPLOYED_EVENT,
@@ -457,6 +460,8 @@ async def record_running_build(db: AsyncSession, *, claim: bool = True) -> None:
     from app.services.work_item_ask_backfill import schedule_readable_ask_backfill
 
     schedule_readable_ask_backfill(deployed)
+    # #4996: the scheduled CTEM passes run once at the next tick with this build's logic (complete rollouts only).
+    schedule_ctem_pass_release(deployed)
 
 
 async def refresh_running_build_if_due(*, claim: bool = True) -> bool:
