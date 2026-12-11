@@ -104,7 +104,7 @@ router.dependencies.append(Depends(_require_ctem_right))
 
 
 #: Why no attack surface pass ran when the organization context was never filled (#5020).
-NO_ORGANIZATION_PASS_REASON = "No organization context is set up, so the outside lens has no scope to read."
+NO_ORGANIZATION_SURFACE_REASON = "No organization context is set up, so the outside lens has no scope to read."
 
 
 async def _organization_id(db: AsyncSession) -> uuid.UUID:
@@ -1264,7 +1264,7 @@ async def list_attack_surface_passes(
     primary = await get_primary(db)
     if primary is None:
         # No organization context (optional, #5020): no scope, so no pass ran.
-        return {"passes": [], "why_empty": NO_ORGANIZATION_PASS_REASON}
+        return {"passes": [], "why_empty": NO_ORGANIZATION_SURFACE_REASON}
     organization_id = primary.id
     rows = await surface.list_passes(db, organization_id, limit=limit)
     answer: dict[str, Any] = {"passes": [surface.pass_to_dict(r) for r in rows]}

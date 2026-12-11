@@ -90,7 +90,7 @@ async def test_the_added_sources_are_empty_without_an_organization() -> None:
 async def test_the_attack_surface_passes_say_why_empty_without_an_organization() -> None:
     answer = await signals_route.list_attack_surface_passes(limit=10, db=None, _admin=None)  # type: ignore[arg-type]
     assert answer["passes"] == []
-    assert answer["why_empty"] == signals_route.NO_ORGANIZATION_PASS_REASON
+    assert answer["why_empty"] == signals_route.NO_ORGANIZATION_SURFACE_REASON
 
 
 @pytest.mark.usefixtures("no_organization")
