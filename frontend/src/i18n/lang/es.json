@@ -24168,5 +24168,22 @@
   "Top trigger paths, 30 days": "Principales rutas de activación, 30 días",
   "No source recorded a signal in 30 days": "Ninguna fuente registró una señal en 30 días",
   "No trigger path recorded a signal in 30 days": "Ninguna ruta de activación registró una señal en 30 días",
-  "Type the value for “{option}” (required)": "Escriba el valor para «{option}» (obligatorio)"
+  "Type the value for “{option}” (required)": "Escriba el valor para «{option}» (obligatorio)",
+  "A field of your Jira project set on every ticket from the case severity. Example: the project's Severity field set to 0 - Urgent impact for P1 cases. Used by the CTEM case sync on create and update. Empty: no project field is set.": "Un campo de su proyecto Jira que se rellena en cada ticket a partir de la severidad del caso. Ejemplo: el campo Severity del proyecto con 0 - Urgent impact para los casos P1. Lo usa la sincronización de casos CTEM al crear y al actualizar. Vacío: no se rellena ningún campo del proyecto.",
+  "The Jira user every new ticket is assigned to. Example: the on-call engineer of the security team. Used by the CTEM case sync when it opens a ticket, never on an update. Empty: new tickets are unassigned.": "El usuario de Jira al que se asigna cada ticket nuevo. Ejemplo: el ingeniero de guardia del equipo de seguridad. Lo usa la sincronización de casos CTEM al abrir un ticket, nunca al actualizarlo. Vacío: los tickets nuevos quedan sin asignar.",
+  "Project fields by severity": "Campos del proyecto por severidad",
+  "Default assignee": "Responsable predeterminado",
+  "No project field is set": "No se rellena ningún campo del proyecto",
+  "A field of the Jira project's create screen, set on every ticket from the case severity.": "Un campo de la pantalla de creación del proyecto Jira, que se rellena en cada ticket a partir de la severidad del caso.",
+  "The project's fields could not be read. Check the integration and the project, then try again.": "No se pudieron leer los campos del proyecto. Compruebe la integración y el proyecto y vuelva a intentarlo.",
+  "Jira field": "Campo de Jira",
+  "Value for {severity} cases": "Valor para los casos {severity}",
+  "Empty: the field is not set.": "Vacío: el campo no se rellena.",
+  "Map a field": "Asociar un campo",
+  "New tickets are assigned to this Jira user. Empty: unassigned.": "Los tickets nuevos se asignan a este usuario de Jira. Vacío: sin asignar.",
+  "No assignable user matches": "Ningún usuario asignable coincide",
+  "The project's users could not be read. Check the integration and the project, then try again.": "No se pudieron leer los usuarios del proyecto. Compruebe la integración y el proyecto y vuelva a intentarlo.",
+  "This account cannot be assigned issues of the project. Pick a user from the list.": "A esta cuenta no se le pueden asignar incidencias del proyecto. Elija un usuario de la lista.",
+  "The Jira field does not offer this value. Pick one of the values listed.": "El campo de Jira no ofrece este valor. Elija uno de los valores de la lista.",
+  "The project's create screen has no such field. Pick one of the fields listed.": "La pantalla de creación del proyecto no tiene este campo. Elija uno de los campos de la lista."
 }
