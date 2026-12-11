@@ -103,6 +103,10 @@ async def _require_ctem_right(
 router.dependencies.append(Depends(_require_ctem_right))
 
 
+#: Why no attack surface pass ran when the organization context was never filled (#5020).
+NO_ORGANIZATION_PASS_REASON = "No organization context is set up, so the outside lens has no scope to read."
+
+
 async def _organization_id(db: AsyncSession) -> uuid.UUID:
     primary = await get_primary(db)
     if primary is None:
@@ -123,14 +127,25 @@ async def count_ctem_signals(
     stage nests in the one before it (``dev-docs/ctem-signals.md``). 422 on an unknown dimension.
     *recorded_since* keeps the signals created at or after it: the number tiles read their hourly
     buckets over the last 7 days only, never the whole history.
+
+    No primary organization (the organization context is optional, #5020): every signal belongs
+    to one, so none exists yet and the answer is an empty count, never a 404 the home cards would
+    show as a failed read. An unknown dimension still answers 422.
     """
     _require_xtm_one()
-    organization_id = await _organization_id(db)
+    primary = await get_primary(db)
+    if primary is None:
+        unknown = [d for d in group_by if d not in signals.COUNT_DIMENSIONS]
+        if unknown or not group_by:
+            raise HTTPException(
+                status_code=422, detail=f"group_by takes one or more of: {', '.join(signals.COUNT_DIMENSIONS)}"
+            )
+        return {"total": 0, "group_by": list(dict.fromkeys(group_by)), "rows": []}
     reader = await _reader(db, user)
     try:
         total, rows = await signals.count_signals(
             db,
-            organization_id=organization_id,
+            organization_id=primary.id,
             recorded_by=reader,
             group_by=group_by,
             recorded_since=recorded_since,
@@ -562,7 +577,11 @@ async def list_ctem_signal_routes(
     _require_xtm_one()
     from app.services import ctem_signal_route_store as store
 
-    return {"routes": await store.list_rows(db, await _organization_id(db))}
+    primary = await get_primary(db)
+    if primary is None:
+        # No organization context (optional, #5020): no route exists yet.
+        return {"routes": []}
+    return {"routes": await store.list_rows(db, primary.id)}
 
 
 @router.post("/routes")
@@ -679,9 +698,13 @@ async def list_ctem_added_sources(
     _require_xtm_one()
     from app.services import ctem_added_sources as added
 
+    primary = await get_primary(db)
+    if primary is None:
+        # No organization context (optional, #5020): no source was added yet.
+        return {"total": 0, "offset": offset, "limit": limit, "sources": []}
     return await added.list_sources(
         db,
-        await _organization_id(db),
+        primary.id,
         q=q,
         providers=[p[:40] for p in provider],
         integration_id=integration_id,
@@ -1238,7 +1261,11 @@ async def list_attack_surface_passes(
     _require_xtm_one()
     from app.services import ctem_attack_surface as surface
 
-    organization_id = await _organization_id(db)
+    primary = await get_primary(db)
+    if primary is None:
+        # No organization context (optional, #5020): no scope, so no pass ran.
+        return {"passes": [], "why_empty": NO_ORGANIZATION_PASS_REASON}
+    organization_id = primary.id
     rows = await surface.list_passes(db, organization_id, limit=limit)
     answer: dict[str, Any] = {"passes": [surface.pass_to_dict(r) for r in rows]}
     if not rows:
