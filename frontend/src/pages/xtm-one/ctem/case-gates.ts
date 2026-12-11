@@ -76,6 +76,20 @@ export function isGateOutcome(value: string | null | undefined): value is GateOu
   return value === "passed_automatically" || value === "waited" || value === "answered" || value === "cancelled";
 }
 
+/**
+ * The detail of a gate row of the History (Table and Timeline): the gate in words, and for a
+ * gate that ended with no answer its outcome on the row itself, "Cancelled", so it never reads
+ * as a gate the system passed (#4777, UX round 1 on #4813, B1). Empty for a gate with no key.
+ */
+export function gateRowDetail(
+  e: Pick<CtemCaseEvent, "from" | "to">,
+  t_i18n: (id: string, values?: Record<string, string | number>) => string,
+): string {
+  if (!e.from) return "";
+  const gate = t_i18n(GATE_LABEL[e.from] ?? e.from);
+  return e.to === "cancelled" ? t_i18n("{name} · {reason}", { name: gate, reason: t_i18n(GATE_OUTCOME_LABEL.cancelled) }) : gate;
+}
+
 /** A user id as the case history stores it (a gate answered by a person names them by id). */
 export function isUserId(value: string | null | undefined): value is string {
   return !!value && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);

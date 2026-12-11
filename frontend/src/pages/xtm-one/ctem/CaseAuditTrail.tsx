@@ -140,7 +140,7 @@ export function CaseAuditTrail({
       </span>
     );
   };
-  const rowIcon = (row: AuditRow) => caseEventIcon(row.kind === "run" ? "run" : row.event.kind);
+  const rowIcon = (row: AuditRow) => (row.kind === "run" ? caseEventIcon("run") : caseEventIcon(row.event.kind, row.event.to));
   const change = (r: AuditRow, forCsv = false) => (r.kind === "event" && r.event.kind !== "gate" ? changeText(r.event, forCsv) : null);
 
   const columns: DataTableColumn<AuditRow>[] = [
