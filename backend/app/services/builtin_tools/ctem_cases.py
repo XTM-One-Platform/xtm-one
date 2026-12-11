@@ -1083,6 +1083,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         risk: dict[str, Any] | None = None,
         request_loop: bool = False,
         expected_state: str = "",
+        scoping: dict[str, Any] | None = None,
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
@@ -1265,6 +1266,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     )
                 if risk is not None:
                     case_loop.record_risk(db, case, risk, actor=agent_id)
+                if scoping is not None and not case_loop.record_scoping(db, case, scoping, before, actor=agent_id):
+                    # The same end-of-scoping record again (a retry, #4954): written once.
+                    unchanged.append("scoping")
                 if request_loop:
                     # #4353: the supported way to run the loop again on one open case.
                     if case.state in CLOSED_STATES:
@@ -1335,6 +1339,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                     ("scenario", scenario),
                                     ("evidence_request", evidence_request),
                                     ("risk", risk),
+                                    ("scoping", scoping),
                                     ("request_loop", request_loop or None),
                                 )
                                 if value not in (None, "") and name not in unchanged
@@ -3136,6 +3141,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "type": "boolean",
                         "description": "Open case: rerun the loop; needs reason.",
                     },
+                    "scoping": {"type": "object"},
                     "expected_state": {"type": "string", "description": "State read; refused if moved"},
                 },
                 "required": ["case_id"],
