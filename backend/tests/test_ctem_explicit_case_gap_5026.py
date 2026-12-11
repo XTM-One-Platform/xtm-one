@@ -99,14 +99,19 @@ async def test_an_explicit_case_id_records_the_gap_like_the_path_without_it(
     validated: SimpleNamespace,  # noqa: F811
     filed: list[dict[str, Any]],  # noqa: F811
 ) -> None:
-    env = validated
-    env.case.validations = [_active_exposure(SIMULATION)]
+    case_env = validated
+    case_env.case.validations = [_active_exposure(SIMULATION)]
     body = json.loads(
         await _propose(
-            env, case_id=str(env.case.id), inject_id="inj-1", asset_id="host-1", root_cause="no_rule", remediation="x"
+            case_env,
+            case_id=str(case_env.case.id),
+            inject_id="inj-1",
+            asset_id="host-1",
+            root_cause="no_rule",
+            remediation="x",
         )
     )
-    assert body["case_id"] == str(env.case.id)
+    assert body["case_id"] == str(case_env.case.id)
     assert len(filed) == 1
 
 
@@ -115,29 +120,39 @@ async def test_a_raw_provider_ref_counts_even_when_not_a_simulation_entry(
     filed: list[dict[str, Any]],  # noqa: F811
 ) -> None:
     """The definition case_ids_for_validation_ref applies: provider and raw ref."""
-    env = validated
-    env.case.validations = [{"provider": "openaev", "kind": "retest", "ref": SIMULATION, "source_mode": "passive"}]
+    case_env = validated
+    case_env.case.validations = [{"provider": "openaev", "kind": "retest", "ref": SIMULATION, "source_mode": "passive"}]
     body = json.loads(
         await _propose(
-            env, case_id=str(env.case.id), inject_id="inj-1", asset_id="host-1", root_cause="no_rule", remediation="x"
+            case_env,
+            case_id=str(case_env.case.id),
+            inject_id="inj-1",
+            asset_id="host-1",
+            root_cause="no_rule",
+            remediation="x",
         )
     )
-    assert body["case_id"] == str(env.case.id)
+    assert body["case_id"] == str(case_env.case.id)
 
 
 async def test_another_case_simulation_is_refused_with_the_refs_recorded(
     validated: SimpleNamespace,  # noqa: F811
     filed: list[dict[str, Any]],  # noqa: F811
 ) -> None:
-    env = validated
-    env.case.validations = [_active_exposure("sim-of-this-case")]
+    case_env = validated
+    case_env.case.validations = [_active_exposure("sim-of-this-case")]
     answer = await _propose(
-        env, case_id=str(env.case.id), inject_id="inj-1", asset_id="host-1", root_cause="no_rule", remediation="x"
+        case_env,
+        case_id=str(case_env.case.id),
+        inject_id="inj-1",
+        asset_id="host-1",
+        root_cause="no_rule",
+        remediation="x",
     )
-    assert answer.startswith(f"Simulation {SIMULATION} is not a validation of case {env.case.id}")
+    assert answer.startswith(f"Simulation {SIMULATION} is not a validation of case {case_env.case.id}")
     assert "openaev/validation/sim-of-this-case" in answer and "none" not in answer
-    assert filed == [] and env.db.commits == 0
-    assert not [e for e in env.db.added if isinstance(e, CtemCaseEvent)]
+    assert filed == [] and case_env.db.commits == 0
+    assert not [e for e in case_env.db.added if isinstance(e, CtemCaseEvent)]
 
 
 @pytest.mark.parametrize("validations", [[], [{"provider": "openaev", "kind": "validation"}]])
@@ -146,9 +161,14 @@ async def test_a_case_with_no_ref_still_answers_none(
     filed: list[dict[str, Any]],  # noqa: F811
     validations: list[dict[str, Any]],
 ) -> None:
-    env = validated
-    env.case.validations = validations
+    case_env = validated
+    case_env.case.validations = validations
     answer = await _propose(
-        env, case_id=str(env.case.id), inject_id="inj-1", asset_id="host-1", root_cause="no_rule", remediation="x"
+        case_env,
+        case_id=str(case_env.case.id),
+        inject_id="inj-1",
+        asset_id="host-1",
+        root_cause="no_rule",
+        remediation="x",
     )
     assert "provider/kind/ref: none" in answer
