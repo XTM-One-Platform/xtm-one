@@ -24164,5 +24164,6 @@
   "Top sources, 30 days": "Top sources, 30 days",
   "Top trigger paths, 30 days": "Top trigger paths, 30 days",
   "No source recorded a signal in 30 days": "No source recorded a signal in 30 days",
-  "No trigger path recorded a signal in 30 days": "No trigger path recorded a signal in 30 days"
+  "No trigger path recorded a signal in 30 days": "No trigger path recorded a signal in 30 days",
+  "Type the value for “{option}” (required)": "Type the value for “{option}” (required)"
 }

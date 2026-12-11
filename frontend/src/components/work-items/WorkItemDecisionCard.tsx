@@ -72,17 +72,27 @@ import type { WorkItem, WorkItemAskOption } from "@/types";
 
 type Translate = ReturnType<typeof useFormatter>["t_i18n"];
 
-/** The ask's options as tiles: one marked `confirm` asks for a second click (#2150). Pure. */
-export function askOptions(options: readonly WorkItemAskOption[], t_i18n: Translate): DecisionOption[] {
-  return options.map(({ confirm, ...option }) =>
-    confirm
+/**
+ * The ask's options as tiles: one marked `confirm` asks for a second click (#2150); one marked `needs_text` opens
+ * a required text field, worded by the ask's `text_label` or from the option (#4794). Pure.
+ */
+export function askOptions(
+  options: readonly WorkItemAskOption[],
+  t_i18n: Translate,
+  textLabel?: string | null,
+): DecisionOption[] {
+  return options.map(({ confirm, needs_text: needsText, ...option }) => ({
+    ...option,
+    ...(confirm
       ? {
-          ...option,
           confirm: t_i18n("The agent acts on this answer as soon as it is sent, and it cannot be changed afterwards."),
           warning: true,
         }
-      : option,
-  );
+      : {}),
+    ...(needsText
+      ? { needsText: textLabel?.trim() || t_i18n("Type the value for “{option}” (required)", { option: option.label }) }
+      : {}),
+  }));
 }
 
 /** The option of the current ask *key* names when it keeps its item waiting (#1719); null otherwise. Pure. */
@@ -136,7 +146,7 @@ export function workItemDecisionView(item: WorkItem, t_i18n: Translate, { inCase
     context: (ask?.context ?? "").split("\n"),
     // The whole context when the card's cap cut it (#2800).
     fullContext: ask?.context_full ?? null,
-    options: askOptions(ask?.options ?? [], t_i18n),
+    options: askOptions(ask?.options ?? [], t_i18n, ask?.text_label),
     recommendation: ask?.recommendation ?? null,
     deadline: ask?.deadline ?? null,
     // The case the item is about leads the card (#2370); an agent link to the same case is not shown twice.

@@ -24164,5 +24164,6 @@
   "Top sources, 30 days": "Principales fuentes, 30 días",
   "Top trigger paths, 30 days": "Principales rutas de activación, 30 días",
   "No source recorded a signal in 30 days": "Ninguna fuente registró una señal en 30 días",
-  "No trigger path recorded a signal in 30 days": "Ninguna ruta de activación registró una señal en 30 días"
+  "No trigger path recorded a signal in 30 days": "Ninguna ruta de activación registró una señal en 30 días",
+  "Type the value for “{option}” (required)": "Escriba el valor para «{option}» (obligatorio)"
 }
