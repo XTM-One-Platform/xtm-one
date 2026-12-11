@@ -386,6 +386,15 @@ _DRAFT_CARDS_CHECK = (
     f"result '{DRAFT_GONE_RESULT}'. A draft that reads gone is never asked about again. "
 )
 
+#: #4922: a delegate reads an OpenCTI object only by its full id; the short-id guard
+#: (integrations/short_id.py) refuses an 8-hex prefix, so a brief must never shorten one.
+FULL_ID_RULE = (
+    "Every OpenCTI object a brief or a result names to another agent (entity, standing case, "
+    "draft, report, indicator) is given by its full id, the UUID or the STIX id, never a short "
+    "prefix; the brief to the PIR Triage Analyst carries the full id of each PIR's standing case "
+    "it mentions, read from the state.\n"
+)
+
 #: #3256: read at the start of every desk run, so a lost draft is named instead of silently
 #: rebuilt.
 _CASE_CHECK = (
@@ -400,6 +409,7 @@ _CASE_CHECK = (
     "(read list_work_items with that correlation key first, any status); do not rebuild it "
     "silently. When the draft was validated and the case is in the live data, keep the case id, "
     "clear the draft id and reuse the live case: no person card for it.\n"
+    + FULL_ID_RULE
 )
 
 _COMMON = {
