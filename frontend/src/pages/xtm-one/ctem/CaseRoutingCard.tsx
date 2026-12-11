@@ -30,7 +30,7 @@ type Translate = ReturnType<typeof useFormatter>["t_i18n"];
 export const ROUTING_STEPS = CTEM_CASE_ROUTING_BASES.slice(0, 4) as readonly CtemCaseRoutingBasis[];
 
 /** The name of a routing step. */
-export function stepLabel(step: CtemCaseRoutingBasis, t: Translate): string {
+function stepLabel(step: CtemCaseRoutingBasis, t: Translate): string {
   switch (step) {
     case "asset_group":
       return t("Asset group owner");
@@ -44,7 +44,7 @@ export function stepLabel(step: CtemCaseRoutingBasis, t: Translate): string {
 }
 
 /** Where a routing step is set, in one line. */
-export function stepSource(step: CtemCaseRoutingBasis, routing: CtemCaseRouting, t: Translate, list: (names: string[]) => string): string {
+function stepSource(step: CtemCaseRoutingBasis, routing: CtemCaseRouting, t: Translate, list: (names: string[]) => string): string {
   switch (step) {
     case "asset_group":
       return t("The owner of the asset group holding the most affected assets, set in CTEM > Inventory.");
