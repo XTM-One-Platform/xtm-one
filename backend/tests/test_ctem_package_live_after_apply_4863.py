@@ -53,7 +53,7 @@ def _opencti(
     async def placed(db: Any, user_id: str, grouping_id: str, *, draft_first: bool = False) -> Any:
         return package_live.Placement(package_live.LIVE, BASE)
 
-    async def creds(db: Any, user_id: str, provider: str) -> Any:
+    async def creds(db: Any, user_id: str, provider: str, **_: Any) -> Any:
         return BASE, {"Authorization": "Bearer t"}
 
     async def graphql(client: Any, base_url: str, headers: dict[str, str], query: str, variables: dict, **_: Any):
@@ -168,7 +168,7 @@ async def test_the_fallback_refuses_an_open_draft_or_no_previous_package(monkeyp
 async def test_no_opencti_access_keeps_the_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
     _opencti(monkeypatch, standard={(GROUPING_A, DRAFT_D): STANDARD, (GROUPING_B, ""): STANDARD})
 
-    async def no_creds(db: Any, user_id: str, provider: str) -> Any:
+    async def no_creds(db: Any, user_id: str, provider: str, **_: Any) -> Any:
         return None
 
     monkeypatch.setattr(package_live, "_user_creds", no_creds)
