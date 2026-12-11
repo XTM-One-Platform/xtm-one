@@ -2558,6 +2558,19 @@ migration. Both prefixes sit under
 with `apply_opencti_draft` when the run offers it, else say it must be
 validated in OpenCTI; discard; rebuild or leave a lost case).
 
+Cards filed before the case join (`ctem-pir-desk-case-fold`, `pir_desk_case_fold`):
+once per version at boot, every waiting `approval:draft:`, `followup:hits:` and
+`followup:` card is resolved to its CTEM case through the desk's OpenCTI
+signals naming its draft, rule or entity id (the oldest case wins, one case per
+OpenCTI id). On an open case the card names it as `ctem_case_id`, or folds
+into that case's open decision for the same person (platform cancel citing the
+case and decision). On a case closed `not_relevant` a draft card is ended by the
+platform citing the case; a hits card is a new fact, kept and noted on the case.
+On another closed case the card is kept and noted. A card with no case yet is
+left open and the version marker is not written, so the next boot folds it. No
+draft is applied and no card is answered. It runs before `ctem-case-decision-fold`.
+Tests: `tests/test_pir_desk_case_fold_4968.py`.
+
 PIR criteria: today's PIRs carry sectors and regions; the personas use any
 other criteria type a PIR carries and never require one, so the fleet gets
 richer when the Q1 2027 PIR types ship without a code change.

@@ -1804,6 +1804,53 @@ def risk_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     }
 
 
+#: Earlier scoping verdicts a case read names, newest first (#4954).
+SCOPING_EARLIER_MAX = 10
+
+
+def scoping_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
+    """The case's scoping record (#4954): its newest ``scoping`` event, as the loop wrote it.
+
+    ``{verdict, relevance, factors, assets, hunts, context_fields, refs, summary, source, at,
+    earlier_count, earlier[{verdict, at, source}]}``. A case scoped before the record existed reads
+    its newest ``Verdict scoping:`` note instead, ``source`` ``note`` (the backfill, whatever the case
+    status): the figures the note states verbatim, parsed into the same fields, the rest of the text
+    as ``summary``. ``None`` when the case has neither. Never recomputed; a read writes nothing.
+    """
+    from app.services import ctem_case_loop as loop
+
+    entries: list[dict[str, Any]] = []
+    for row in events:
+        if row.kind != loop.SCOPING_KIND or row.at is None or not row.evidence:
+            continue
+        try:
+            record = json.loads(row.evidence)
+        except ValueError:
+            continue
+        if isinstance(record, dict) and record.get("verdict"):
+            entries.append({**record, "at": _aware(row.at).isoformat()})
+    notes = [row for row in events if row.kind == "note" and row.at is not None and loop.scoping_verdict(row.reason)]
+    newest_note = max(notes, key=lambda row: _aware(row.at), default=None)
+    newest_record_at = max((entry["at"] for entry in entries), default=None)
+    if newest_note is not None and (newest_record_at is None or _aware(newest_note.at).isoformat() > newest_record_at):
+        # No record yet, or a newer verdict written as a note alone: the note holds, as for the SLA (#4312).
+        from_note = loop.scoping_from_note(newest_note.reason)
+        if from_note is not None:
+            entries.append({**from_note, "at": _aware(newest_note.at).isoformat()})
+    if not entries:
+        return None
+    entries.sort(key=lambda entry: entry["at"], reverse=True)
+    newest, earlier = entries[0], entries[1:]
+    return {
+        **newest,
+        "earlier_count": len(earlier),
+        "earlier": [
+            {"verdict": e.get("verdict"), "at": e["at"], "source": e.get("source"), "summary": e.get("summary")}
+            for e in earlier[:SCOPING_EARLIER_MAX]
+        ],
+    }
+
+
 def _data_context_for(events: Any) -> dict[str, Any] | None:
     """The data context of a post-quantum case (#3879): the newest suggestion and confirmation."""
     from app.services import ctem_data_context_loop as data_loop
@@ -2062,6 +2109,8 @@ def hydrate(
         # The data behind the case's asset groups and the owner's confirmation (#3879).
         "data_context": _data_context_for(events),
         "threat_package": threat_package_for(events, view, sla_due_at=case.sla_due_at),
+        # The end-of-scoping record, newest first, read from a note on an older case (#4954).
+        "scoping": scoping_of(events),
         "scenario": case_scenario.scenario_for(events, view, case.validations),
     }
 
