@@ -8131,6 +8131,7 @@
   "Not company-managed: only the users who can see it reach it": "会社管理ではありません：このエージェントを表示できるユーザーだけが利用できます",
   "Disabled: the General Assistant skips it": "無効：ジェネラルアシスタントはこのエージェントをスキップします",
   "Remove {name}": "{name} を削除",
+  "Remove mapped field {row}": "対応付けたフィールド {row} を削除",
   "No company-managed agents yet": "会社管理のエージェントはまだありません",
   "Make an agent company-managed from its configuration to let the General Assistant hand over to it.": "エージェントの設定で会社管理にすると、ジェネラルアシスタントがそのエージェントにハンドオーバーできるようになります。",
   "Search company-managed agents...": "会社管理のエージェントを検索...",
