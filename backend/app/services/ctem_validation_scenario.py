@@ -64,6 +64,11 @@ _MAX_TESTS_CHARS = 2000
 _MAX_FIGURES_CHARS = 300
 #: What separates the scenario name from its playable tests in the ``reason`` of a scenario event (#4842).
 _TESTS_MARK = "\nPlayable tests: "
+#: What opens the reasons of the untested techniques no scoped platform can run, after the name and the tests
+#: in the ``reason`` of a scenario event: one ``ids: reason`` line per reason, kept whole (#5075).
+_WHY_MARK = "\nNot runnable:\n"
+#: One reason is kept up to this many characters, cut on a word with the cut mark beyond (#5075).
+_MAX_REASON_CHARS = 300
 #: The not-playable line names at most this many tests, in at most this many characters, then "and K more".
 _LINE_TESTS = 3
 _LINE_TESTS_CHARS = 200
@@ -240,6 +245,9 @@ def _technique_ids(raw: object, field: str) -> list[str]:
         raise rules.CaseRuleError(f"scenario.{field} must be a list of ATT&CK technique ids (T1059.004)")
     ids: list[str] = []
     for item in items:
+        if isinstance(item, Mapping):
+            # #5075: a technique given as ``{id, reason}`` carries its own reason.
+            item = item.get("id") or item.get("technique_id")
         value = str(item or "").strip().upper()
         if not value:
             continue
@@ -250,15 +258,68 @@ def _technique_ids(raw: object, field: str) -> list[str]:
     return ids
 
 
-def _gap_segment(incompatible: list[str], missing: list[str], reason: str) -> str:
+def _gap_segment(incompatible: list[str], missing: list[str]) -> str:
     parts = []
     if incompatible:
         parts.append("inc=" + ",".join(incompatible))
     if missing:
         parts.append("miss=" + ",".join(missing))
-    if reason:
-        parts.append("why=" + reason)
     return ";".join(parts)
+
+
+def _one_line(raw: object) -> str:
+    return " ".join(str(raw or "").split())
+
+
+def _own_reasons(raw: object) -> dict[str, str]:
+    """The reason each technique given as ``{id, reason}`` carries, by technique id (pure, #5075)."""
+    out: dict[str, str] = {}
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, Mapping):
+            continue
+        technique = str(item.get("id") or item.get("technique_id") or "").strip().upper()
+        why = _one_line(item.get("reason"))
+        if technique and why and technique not in out:
+            out[technique] = why
+    return out
+
+
+def _reason_groups(ids: list[str], own: Mapping[str, str], shared: str) -> list[tuple[str, list[str]]]:
+    """``(reason, ids)`` per reason, in the order of *ids* (pure, #5075).
+
+    A technique's own reason first, else the reason shared by every incompatible technique; a technique
+    with neither is in no group. Each reason is kept whole up to :data:`_MAX_REASON_CHARS`, then cut on a
+    word with the cut mark, never silently. A shared reason with no id recorded is one group without ids.
+    """
+    from app.services.decision_ask import fit
+
+    groups: dict[str, list[str]] = {}
+    for technique in ids:
+        why = own.get(technique) or shared
+        if why:
+            groups.setdefault(why, []).append(technique)
+    if shared and not ids:
+        groups[shared] = []
+    return [(fit(why, _MAX_REASON_CHARS), techniques) for why, techniques in groups.items()]
+
+
+def _why_text(groups: list[tuple[str, list[str]]]) -> str:
+    return "\n".join(f"{', '.join(ids)}: {why}" if ids else why for why, ids in groups)
+
+
+def _parse_why(text: str) -> list[dict[str, Any]]:
+    """The ``{reason, ids}`` groups :func:`_why_text` wrote (pure, #5075)."""
+    groups: list[dict[str, Any]] = []
+    for line in text.split("\n"):
+        head, colon, rest = line.partition(": ")
+        ids = [part.strip() for part in head.split(",")] if colon else []
+        if ids and all(_TECHNIQUE.match(part) for part in ids):
+            why = rest.strip()
+        else:
+            ids, why = [], line.strip()
+        if why:
+            groups.append({"reason": why, "ids": ids})
+    return groups
 
 
 def _parse_gap(raw: str | None) -> dict[str, Any]:
@@ -328,16 +389,22 @@ def record_scenario(
         )
     if set(incompatible_ids) & set(missing_ids):
         raise rules.CaseRuleError("a technique is either incompatible with the scoped platforms or missing, not both")
-    reason = " ".join(str(scenario.get("incompatible_reason") or "").replace("|", " ").replace(";", ",").split())
+    # #5075: each reason is kept whole in the event's reason, never cut into the 300-character figures.
+    groups = _reason_groups(
+        incompatible_ids,
+        _own_reasons(scenario.get("incompatible_techniques")),
+        _one_line(scenario.get("incompatible_reason")),
+    )
+    why = _why_text(groups) or None
     completed = scenario.get("completion_ran") is True
     items = _fit(playable_items(scenario.get("playable_tests")), _MAX_TESTS_CHARS)
     tests = "; ".join(items) or None
     head = f"{playable}/{total}" + (f"/{incompatible}" if incompatible else "") + ("+c" if completed else "")
-    gap = _gap_segment(incompatible_ids, missing_ids, reason[:60])
+    gap = _gap_segment(incompatible_ids, missing_ids)
     room = _MAX_FIGURES_CHARS - len(head) - len(gap) - 2
     if room < 0:
         # The ids never cost the figures: a list too long for the event is cut to its counts.
-        gap = _gap_segment([], [], reason[:60])
+        gap = _gap_segment([], [])
         room = _MAX_FIGURES_CHARS - len(head) - len(gap) - 2
     # The ``from`` value keeps the tests that fit whole; the ``reason`` keeps every one (#4842).
     shown = "; ".join(_fit(items, max(room, 0)))
@@ -349,6 +416,7 @@ def record_scenario(
         "url": url or None,
         "figures": figures,
         "playable_tests": tests,
+        "incompatible_why": why,
     }
     if previous and all(previous.get(k) == v for k, v in stored.items()):
         return case
@@ -360,7 +428,8 @@ def record_scenario(
             now or datetime.now(UTC),
             from_value=stored["figures"],
             to_value=scenario_id,
-            reason=((name or "") + _TESTS_MARK + tests) if tests else name,
+            reason=(((name or "") + _TESTS_MARK + tests if tests else name or "") + (_WHY_MARK + why if why else ""))
+            or None,
             evidence=stored["url"],
         )
     )
@@ -401,16 +470,21 @@ def scenario_of(events: list[Any]) -> dict[str, Any] | None:
     newest = max(rows, key=lambda row: row.at)
     figures, tests = _figures(newest.from_value)
     # Every test is in the reason after the name since #4842; an older event keeps them in ``from`` only.
-    name, marked, full = str(newest.reason or "").partition(_TESTS_MARK)
+    # #5075: the reasons of the techniques no scoped platform can run follow, whole, after their mark.
+    body, why_marked, why = str(newest.reason or "").partition(_WHY_MARK)
+    name, marked, full = body.partition(_TESTS_MARK)
     if marked:
         tests = full.strip() or tests
+    if why_marked:
+        figures["incompatible_reasons"] = _parse_why(why)
     return {
         "scenario_id": newest.to_value,
-        "name": (name.strip() or None) if marked else newest.reason,
+        "name": (name.strip() or None) if marked or why_marked else newest.reason,
         "url": newest.evidence,
         "figures": newest.from_value,
         **figures,
         "playable_tests": tests,
+        "incompatible_why": (why.strip() or None) if why_marked else None,
         "at": newest.at.isoformat() if newest.at else None,
     }
 
@@ -548,10 +622,7 @@ def untested(found: Mapping[str, Any]) -> dict[str, Any]:
         named = _ids_text(missing_ids, emulable)
         parts.append(f"{emulable} without a payload" + (f" ({named})" if named else ""))
     if incompatible:
-        named = _ids_text(incompatible_ids, incompatible)
-        reason = _plain(found.get("incompatible_reason"))
-        detail = ", ".join(p for p in (named, reason) if p)
-        parts.append(f"{incompatible} not runnable on the scoped platforms" + (f" ({detail})" if detail else ""))
+        parts.extend(_incompatible_parts(found, incompatible, incompatible_ids))
     return {
         "count": emulable + incompatible,
         "ids": missing_ids + incompatible_ids,
@@ -559,6 +630,40 @@ def untested(found: Mapping[str, Any]) -> dict[str, Any]:
         "incompatible": incompatible,
         "text": "; ".join(parts),
     }
+
+
+def _incompatible_groups(found: Mapping[str, Any], ids: list[str]) -> list[tuple[str, list[str]]]:
+    """The readable ``(reason, ids)`` groups of the techniques no scoped platform can run (pure, #5075).
+
+    The groups recorded since #5075, else the one reason an older event kept for all of them.
+    """
+    recorded = found.get("incompatible_reasons")
+    if isinstance(recorded, list):
+        raw = [(str(g.get("reason") or ""), list(g.get("ids") or [])) for g in recorded if isinstance(g, Mapping)]
+    else:
+        raw = [(str(found.get("incompatible_reason") or ""), list(ids))]
+    return [(why, techniques) for reason, techniques in raw if (why := _plain(reason))]
+
+
+def _incompatible_parts(found: Mapping[str, Any], count: int, ids: list[str]) -> list[str]:
+    """The phrases of the *count* techniques no scoped platform can run, one per reason (pure, #5075).
+
+    Each technique is named with its own reason; "on the scoped platforms" is said only of the techniques
+    no reason was recorded for, never of one whose reason says otherwise.
+    """
+    parts: list[str] = []
+    grouped: list[str] = []
+    for why, techniques in _incompatible_groups(found, ids):
+        if not techniques:
+            # No id was recorded: the reason speaks for every one of them.
+            return [*parts, f"{count} not runnable: {why}"] if not grouped else [*parts, why]
+        parts.append(f"{len(techniques)} not runnable ({_ids_text(techniques, len(techniques))}): {why}")
+        grouped.extend(techniques)
+    left = count - len(grouped)
+    if left > 0:
+        named = _ids_text([technique for technique in ids if technique not in grouped], left)
+        parts.append(f"{left} not runnable on the scoped platforms" + (f" ({named})" if named else ""))
+    return parts
 
 
 def partial_line(found: Mapping[str, Any]) -> str:
@@ -601,9 +706,23 @@ def _launch_effect(effect: str, found: Mapping[str, Any]) -> str:
 
     if PARTIAL_RUN in effect:
         return effect
+    effect = effect.strip()
     gap = untested(found)
-    suffix = f" Not tested: {gap['text']}. {PARTIAL_RUN}" if gap["text"] else f" {PARTIAL_RUN}"
-    return f"{fit(effect.strip(), max(MAX_EFFECT_CHARS - len(suffix), 40))}{suffix}".strip()
+    # #5075: the option's own effect is never cut to fit the list: the suffix is shortened first, the full
+    # list staying in the card's context.
+    named = _ids_text(gap["ids"], gap["count"])
+    noun = "technique" if gap["count"] == 1 else "techniques"
+    suffixes = [f" Not tested: {gap['text']}. {PARTIAL_RUN}"] if gap["text"] else []
+    if gap["count"]:
+        if named:
+            suffixes.append(f" Not tested: {named} (see the context). {PARTIAL_RUN}")
+        suffixes.append(f" Not tested: {gap['count']} {noun} (see the context). {PARTIAL_RUN}")
+    suffixes.append(f" {PARTIAL_RUN}")
+    suffix = next((s for s in suffixes if len(effect) + len(s) <= MAX_EFFECT_CHARS), suffixes[-1])
+    if len(effect) + len(suffix) <= MAX_EFFECT_CHARS:
+        return f"{effect}{suffix}".strip()
+    # Even the shortest suffix leaves too little room: the effect keeps its whole sentences first.
+    return _with_outcome(effect, suffix) or fit(effect, MAX_EFFECT_CHARS)
 
 
 def runs_scenario(provider: str | None) -> bool:
