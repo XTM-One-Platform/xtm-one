@@ -28,7 +28,8 @@ describe("OrganizationTicketingSync form standard", () => {
 
   it("gives every tile an info bubble in read mode", () => {
     const tiles = SOURCE.match(/<SettingsReadField\b[\s\S]*?\/>/g) ?? [];
-    expect(tiles.length).toBe(8);
+    // the eight settings plus the Jira resolution mapping (#4935)
+    expect(tiles.length).toBe(9);
     for (const tile of tiles) expect(tile).toMatch(/info=\{info\("/);
   });
 
@@ -53,5 +54,16 @@ describe("OrganizationTicketingSync form standard", () => {
 
   it("explains the status mapping with an info bubble", () => {
     expect(SOURCE).toMatch(/<InfoTip content=\{[\s\S]*?info\("status_map"\)/);
+  });
+
+  it("maps a Jira resolution with its own rows and info bubble, on the Jira provider alone (#4935)", () => {
+    expect(SOURCE).toMatch(/const jira = mapsTicketResolutions\(provider\)/);
+    expect(SOURCE).not.toMatch(/provider !== "servicenow"/);
+    expect(SOURCE).toMatch(/\{jira && \(\s*<div[^>]*data-testid="settings\.organization\.ticketing-resolution-map"/);
+    expect(SOURCE).toMatch(/<InfoTip content=\{[\s\S]*?info\("resolution_map"\)/);
+  });
+
+  it("offers on_reopen off, reopening nothing (#4935)", () => {
+    expect(SOURCE).toMatch(/\n {2}off: "Reopen nothing, note it on the case",/);
   });
 });

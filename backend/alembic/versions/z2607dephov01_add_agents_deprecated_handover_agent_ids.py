@@ -19,7 +19,7 @@ and run reads it). Canonical pre-flight: idempotency probe ->
 terminate_lock_holders -> set_lock_timeout -> guarded DDL.
 
 Revision ID: z2607dephov01
-Revises: h3597hubconn01
+Revises: s4972gateclk01
 """
 
 from collections.abc import Sequence
@@ -33,7 +33,7 @@ from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 revision: str = "z2607dephov01"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase
 # (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | None = "h3597hubconn01"
+down_revision: str | None = "s4972gateclk01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

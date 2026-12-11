@@ -310,7 +310,7 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    the pass's own stop), the OpenCRQ scenario read of that step bounded by the
    same decision bound (on the pass deadline it would get no time once the
    prefetch ran past it, and every prepared row would be deferred), and
-   `recheck_new` moves the `updated_at` of the rows it reached but left `new`,
+   `recheck_new` moves the recheck clock of the rows it reached but left `new`,
    so the next pass reaches the rows behind them instead
    of reading the same oldest rows again. #4409 reopen: inside the prefetch,
    `resolve_off_loop` (the CPU-bound resolve in a worker thread) waits no longer
@@ -321,6 +321,11 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    `recheck_new` commits its decisions every `DECIDE_CHECKPOINT_ROWS` (10) rows
    and counts them in the pass progress, so a pass stopped at its own limit
    keeps and reports what it decided instead of rolling the batch back.
+   #4972: `recheck_new` and `count_new_backlog` select and order on the
+   recheck clock, `coalesce(gate_attempted_at, updated_at)`
+   (`recheck_clock`), moved only by a decision attempt (`mark_gate_attempt`):
+   a re-sighting moves `updated_at`, so a signal seen again more often than
+   the grace never aged into the recheck and stayed `new` while it was seen.
    #4409 second reopen: on a production profile one row's decision took seconds
    (the resolve ran up to four times per row, and the threads a deadline cut kept
    the executor busy), so no pass reached its tenth row. Now `resolve_off_loop`

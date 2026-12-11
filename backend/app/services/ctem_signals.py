@@ -657,6 +657,8 @@ async def record_signal(
         "recorded_by_run_id": _clean(recorded_by_run_id, 64) or None,
         "created_at": at,
         "updated_at": at,
+        # #4972: the recheck clock starts at the first sighting; the re-sighting below never moves it.
+        "gate_attempted_at": at,
     }
     insert = pg_insert(CtemSignal).values(**values)
     row = CtemSignal.__table__.c

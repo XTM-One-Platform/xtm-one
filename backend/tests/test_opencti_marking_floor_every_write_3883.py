@@ -283,7 +283,7 @@ def _seeded(name: str) -> dict[str, Any]:
 def test_the_desk_checks_markings_before_filing_a_draft_approval(name: str) -> None:
     prompt = _seeded(name)["prompt"]
     check = prompt.index("run check_opencti_draft_markings on that draft")
-    assert check < prompt.index(f"{pir.DRAFT_APPROVAL_PREFIX} followed by the draft id")
+    assert check < prompt.index(f"{pir.DRAFT_APPROVAL_PREFIX} followed by the draft id, created with dedupe true")
     assert "add_opencti_marking" in prompt
     assert "file the item only once the check says no downgrade" in prompt
     assert "markings checked: no downgrade" in prompt
