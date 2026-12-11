@@ -48,6 +48,8 @@ PASS_NAMES: tuple[str, ...] = (
     # #4703: the case sweep, the pass ``get_fleet_health`` most often reports cancelled.
     "case_sweep",
     "evidence_health",
+    # #5083: the signal side of an inventory sync run (held and source recheck, left-out repositories).
+    "inventory_signal_recheck",
     "inventory_staleness",
     "lookup_retry",
     "new_signal_recheck",
@@ -457,6 +459,10 @@ async def pass_settings(db: Any, name: str) -> dict[str, Any]:
         return signal_inbox_settings()
     if name == "case_sweep":
         return case_sweep_settings()
+    if name == "inventory_signal_recheck":
+        from app.services import organization_context_sync as osync
+
+        return {"batch": osync.RECHECK_SYNC_BATCH, "max_rounds": osync.RECHECK_MAX_ROUNDS}
     primary = await get_primary(db)
     if primary is None:
         return {}

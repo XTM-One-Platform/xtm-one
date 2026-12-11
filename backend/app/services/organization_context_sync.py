@@ -593,42 +593,134 @@ def recheck_truncated(rechecked: Any) -> bool:
     return isinstance(rechecked, dict) and bool(rechecked.get("truncated"))
 
 
-def note_recheck_left(result: dict[str, Any], rechecked: Any) -> None:
-    """#4206: the signals a capped recheck left for the next run, summed on the result for the Syncs page."""
-    if not recheck_truncated(rechecked):
-        return
-    result["recheck_truncated"] = True
-    remaining = rechecked.get("remaining")
-    if isinstance(remaining, int):
-        result["recheck_remaining"] = int(result.get("recheck_remaining") or 0) + remaining
-
-
 def record_source_recheck(result: dict[str, Any], unmatched: dict[str, Any]) -> None:
     """#3509, #4206: the source recheck of an assets run written on its *result*.
 
     A failed recheck (#3509) or one cut by the round cap (#4206) leaves ``source_recheck_pending``,
     so every following run keeps draining until one ends short; a complete one leaves nothing owed.
+
+    #5083: the counts stay on the signal side (``ctem_source_rechecked``); the inventory's own fields
+    (``warning``, ``recheck_truncated``) are never written by a recheck.
     """
     if unmatched:
         result["ctem_source_rechecked"] = unmatched
-    if unmatched.get("error"):
+    if unmatched.get("error") or recheck_truncated(unmatched):
         result["source_recheck_pending"] = True
-    elif recheck_truncated(unmatched):
-        result["source_recheck_pending"] = True
-        note_recheck_left(result, unmatched)
+
+
+def _gained(result: dict[str, Any]) -> bool:
+    """#5083: whether a run's inventory gained an asset (an added row written), the only change a waiting
+    "not in your inventory" signal can newly match."""
+    return bool(result.get("rows_written") and result.get("added"))
 
 
 def source_recheck_due(result: dict[str, Any], previous: dict[str, Any]) -> bool:
     """#3509: whether an inbound assets run decides its source's unmatched signals again.
 
-    When this run wrote asset rows, or the previous run of the same sync did: a signal the live
-    listener decided while that previous run was between its writes and its commit (it read the
-    inventory before them) is taken by this run. Two runs in a row that write nothing never
-    re-gate the same backlog (Aikido review of #3510). A run that owed the recheck and did not
-    complete it (a provider error, a failed recheck, an exception) leaves ``source_recheck_pending``
-    on its result, so the obligation survives until a run decides the backlog.
+    #5083: when this run's inventory gained an asset, or the previous run of the same sync did: a signal
+    the live listener decided while that previous run was between its writes and its commit (it read the
+    inventory before them) is taken by this run. A run that only updated assets (every GitHub run moves
+    ``last_seen``) never re-decides the backlog: nothing new could match it. A run that owed the recheck
+    and did not complete it (a provider error, a failed recheck, a round cap, an exception) leaves
+    ``source_recheck_pending`` on its result, so the obligation survives until a run decides the backlog.
     """
-    return bool(result.get("rows_written") or previous.get("rows_written") or previous.get("source_recheck_pending"))
+    return bool(_gained(result) or _gained(previous) or previous.get("source_recheck_pending"))
+
+
+#: #5083: the tracked pass of the signal side of an inventory run (``get_ctem_pass_outcomes``).
+SIGNAL_RECHECK_NAME = "inventory_signal_recheck"
+
+
+def _left_out_due(sync: OrganizationContextSync, plan: Any) -> bool:
+    """#5083: a GitHub assets read that left repositories out: their waiting signals are discarded."""
+    return bool(
+        not plan.error and sync.section == "assets" and sync.source == "github" and getattr(plan, "left_out", None)
+    )
+
+
+async def _discard_left_out(db: AsyncSession, left_out: dict[str, str]) -> dict[str, Any]:
+    """#5083: the waiting signals of the repositories the GitHub read left out, discarded in a savepoint."""
+    from app.services import ctem_scope_gate_store
+    from app.services.organizations import get_primary
+
+    try:
+        async with db.begin_nested():
+            primary = await get_primary(db)
+            if primary is None:
+                return {}
+            count = await ctem_scope_gate_store.discard_left_out_repositories(
+                db, organization_id=primary.id, left_out=left_out
+            )
+    except Exception as exc:
+        if _cut(exc):
+            raise  # #4329
+        logger.warning("CTEM signals of left-out repositories not discarded after the sync", exc_info=True)
+        return {"error": format_exception_message(exc)[:300]}
+    return {"discarded": count}
+
+
+async def _signal_recheck(
+    db: AsyncSession,
+    sync: OrganizationContextSync,
+    plan: Any,
+    result: dict[str, Any],
+    previous: dict[str, Any],
+    *,
+    held: bool,
+    source: bool,
+) -> None:
+    """#5083: the signal side of an inventory run, on its own tracked pass (:data:`SIGNAL_RECHECK_NAME`).
+
+    Its outcome goes to ``result["signal_recheck"]`` and to the pass outcomes, never to the inventory's
+    ``warning`` or counters: a recheck backlog or failure never turns an inventory sync orange. What it
+    could not finish stays owed (``held_recheck_pending``, ``source_recheck_pending``) for the next run.
+    """
+    from app.services import ctem_pass_runs
+
+    async def _work() -> dict[str, Any]:
+        outcome: dict[str, Any] = {"sync": f"{sync.section} from {sync.source}"}
+        if _left_out_due(sync, plan):
+            discarded = await _discard_left_out(db, dict(getattr(plan, "left_out", None) or {}))
+            if discarded.get("discarded"):
+                outcome["left_out_discarded"] = discarded["discarded"]
+            if discarded.get("error"):
+                outcome["left_out_error"] = discarded["error"]
+        if held:
+            # #1591 S3: a link or a device's software changed: the watchlist signals held for scope are decided again.
+            rechecked = await _recheck_held_signals(db)
+            outcome["held"] = rechecked
+            if recheck_truncated(rechecked):
+                result["held_recheck_pending"] = True
+            elif recheck_warning(rechecked) and previous.get("held_recheck_pending"):
+                result["held_recheck_pending"] = True  # a failed recheck never clears what an earlier cap owed
+        if source:
+            # #3509: the unmatched signals this source recorded before its assets reached the inventory.
+            unmatched = await _recheck_source_unmatched(db, str(sync.source or ""))
+            outcome["source"] = unmatched
+            if unmatched.get("error") or recheck_truncated(unmatched):
+                result["source_recheck_pending"] = True
+        remaining = sum(
+            int(part.get("remaining") or 0)
+            for part in (outcome.get("held"), outcome.get("source"))
+            if isinstance(part, dict)
+        )
+        if any(recheck_truncated(outcome.get(k)) for k in ("held", "source")):
+            outcome["stopped"] = True
+            if remaining:
+                outcome["remaining"] = remaining
+        errors = [
+            str(part.get("error"))
+            for part in (outcome.get("held"), outcome.get("source"))
+            if isinstance(part, dict) and part.get("error")
+        ]
+        if outcome.get("left_out_error"):
+            errors.append(str(outcome["left_out_error"]))
+        if errors:
+            outcome["error"] = "; ".join(errors)[:500]
+        return outcome
+
+    settings = {"batch": RECHECK_SYNC_BATCH, "max_rounds": RECHECK_MAX_ROUNDS, "held": held, "source": source}
+    result["signal_recheck"] = await ctem_pass_runs.track(SIGNAL_RECHECK_NAME, settings, _work())
 
 
 def keep_source_recheck_owed(section: str | None, result: dict[str, Any], previous: dict[str, Any]) -> None:
@@ -792,31 +884,26 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
         if not plan.error and plan.software:
             # An endpoint source (#1251): the software follows its devices even when no device row changed.
             result["software_changed"] = await imp.store_endpoint_software(db, plan, user_id=owner.id)
-        if not plan.error and (
+        if not plan.error and sync.section == "assets" and sync.source == "github":
+            # #5083: the repositories this read left out (forks, archived), read by the CTEM gate.
+            from app.services.ctem_scope_gate_store import LEFT_OUT_REPOSITORIES_KEY
+
+            result[LEFT_OUT_REPOSITORIES_KEY] = dict(getattr(plan, "left_out", None) or {})
+        held_due = not plan.error and bool(
             _links_changed(result.get("links"))
             or result.get("software_changed")
             or previous.get("held_recheck_pending")
-        ):
-            # #1591 S3: a link or a device's software changed: the watchlist signals held for scope are decided again.
-            # #4206: a run whose held recheck stopped on the round cap owes the rest to the next run.
-            result["ctem_rechecked"] = await _recheck_held_signals(db)
-            warning = recheck_warning(result["ctem_rechecked"])
-            if warning:
-                result["warning"] = warning
-            if recheck_truncated(result["ctem_rechecked"]):
-                result["held_recheck_pending"] = True
-                note_recheck_left(result, result["ctem_rechecked"])
-            elif warning and previous.get("held_recheck_pending"):
-                result["held_recheck_pending"] = True  # a failed recheck never clears what an earlier cap owed
-        elif plan.error and previous.get("held_recheck_pending"):
+        )
+        if plan.error and previous.get("held_recheck_pending"):
             result["held_recheck_pending"] = True
-        if plan.on_records and sync.section == "assets" and source_recheck_due(result, previous):
-            if plan.error:
-                # #3509: a provider failure keeps the recheck owed by an earlier write for the next run.
-                result["source_recheck_pending"] = True
-            else:
-                # #3509: the unmatched signals this source recorded before its assets reached the inventory.
-                record_source_recheck(result, await _recheck_source_unmatched(db, str(sync.source or "")))
+        source_due = bool(plan.on_records and sync.section == "assets" and source_recheck_due(result, previous))
+        if source_due and plan.error:
+            # #3509: a provider failure keeps the recheck owed by an earlier write for the next run.
+            result["source_recheck_pending"] = True
+            source_due = False
+        if held_due or source_due or _left_out_due(sync, plan):
+            # #5083: the signal side of the run, on its own tracked pass, never on the inventory's status.
+            await _signal_recheck(db, sync, plan, result, previous, held=held_due, source=source_due)
         if plan.software_rows:
             result["software_rows"] = plan.software_rows
         if plan.software_error:

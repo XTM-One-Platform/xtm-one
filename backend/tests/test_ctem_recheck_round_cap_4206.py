@@ -67,7 +67,7 @@ def _patch(monkeypatch: pytest.MonkeyPatch, backlog: _Backlog) -> None:
 
 async def _assets_run(previous: dict[str, Any], *, rows_written: int) -> dict[str, Any]:
     """The source recheck part of one inbound assets run, as run_sync writes it."""
-    result: dict[str, Any] = {"rows_written": rows_written}
+    result: dict[str, Any] = {"rows_written": rows_written, "added": rows_written}
     if osync.source_recheck_due(result, previous):
         osync.record_source_recheck(result, await osync._recheck_source_unmatched(_SavepointDb(), "github"))  # type: ignore[arg-type]
     return result
@@ -84,7 +84,8 @@ async def test_a_backlog_over_the_cap_is_drained_by_the_following_runs(monkeypat
     rechecked = first["ctem_source_rechecked"]
     assert rechecked == {"to_validate": 5000, "truncated": True, "remaining": 45}
     assert first["source_recheck_pending"] is True
-    assert first["recheck_truncated"] is True and first["recheck_remaining"] == 45
+    # #5083: the inventory's own fields never carry the recheck backlog.
+    assert "recheck_truncated" not in first and "recheck_remaining" not in first and "warning" not in first
 
     # Run 2 writes nothing: still due through rows_written, it decides the 45 and ends short.
     second = await _assets_run(first, rows_written=0)
@@ -103,7 +104,8 @@ async def test_a_capped_run_followed_by_quiet_runs_keeps_draining(monkeypatch: p
     _patch(monkeypatch, backlog)
     first = await _assets_run({}, rows_written=1)
     second = await _assets_run(first, rows_written=0)
-    assert second["source_recheck_pending"] is True and second["recheck_remaining"] == 2000
+    assert second["source_recheck_pending"] is True
+    assert second["ctem_source_rechecked"]["remaining"] == 2000
     third = await _assets_run(second, rows_written=0)
     assert third["ctem_source_rechecked"] == {"to_validate": 2000}
     assert "source_recheck_pending" not in third
@@ -142,7 +144,7 @@ async def test_a_failed_count_still_says_truncated(monkeypatch: pytest.MonkeyPat
     result = await _assets_run({}, rows_written=2)
     assert result["ctem_source_rechecked"] == {"to_validate": 5000, "truncated": True}
     assert result["source_recheck_pending"] is True
-    assert result["recheck_truncated"] is True and "recheck_remaining" not in result
+    assert "recheck_truncated" not in result and "recheck_remaining" not in result
 
 
 @pytest.mark.asyncio
