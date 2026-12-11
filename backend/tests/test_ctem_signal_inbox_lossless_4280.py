@@ -258,7 +258,9 @@ def test_only_a_recorded_or_folded_row_is_ever_deleted() -> None:
     #4671: the rows of a batch recorded, folded or settled ``recorded_noop`` are deleted together by
     ``_delete_many`` (one statement, one transaction a batch), called by ``drain`` and by the shielded
     step of a cut batch only, on the ``settled`` list. ``_record_row`` deletes nothing: it answers True
-    on its success path only, after the try, never in an except.
+    on its success path only, after the try, never in an except. ``absorb_waiting`` deletes the waiting
+    deliveries of a batch's software signals only after their versions are written on the batch's row, in
+    the same transaction: the row that records carries them, so none is lost.
     """
     source = inspect.getsource(inbox)
     tree = ast.parse(source)
@@ -268,7 +270,11 @@ def test_only_a_recorded_or_folded_row_is_ever_deleted() -> None:
         if isinstance(node, ast.AsyncFunctionDef | ast.FunctionDef)
         and any(isinstance(call, ast.Call) and getattr(call.func, "id", "") == "delete" for call in ast.walk(node))
     }
-    assert deleters == {"_delete_many"}
+    assert deleters == {"_delete_many", "absorb_waiting"}
+    absorb = inspect.getsource(inbox.absorb_waiting)
+    written = absorb.index("update(Row)")
+    deleted = absorb.index("delete(Row)")
+    assert written < deleted < absorb.index("await db.commit()")
     many = {
         node.name
         for node in ast.walk(tree)
