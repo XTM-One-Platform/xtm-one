@@ -420,3 +420,116 @@ describe("CaseRunningVersions with vulnerable ranges (#4360)", () => {
     expect(manifest).not.toHaveTextContent("apps/admin/yarn.lock");
   });
 });
+
+// #4871: the card counts the case's own assets, names the assets of each row, the other assets running the
+// product apart, and the assets whose sources disagree (the newest reading counts, the older one is named with its date).
+const CASE_SCOPED: CtemCaseRunningVersions = {
+  product_label: "Google Chrome",
+  fixed_version: "131.0.6778.86",
+  versions: [
+    { version: "131.0.6778.86", asset_count: 2, sources: ["defender"], status: "fixed", asset_ids: ["a1", "a2"], asset_names: ["LAPTOP-01", "LAPTOP-02"] },
+    { version: "129.0.6668.59", asset_count: 1, sources: ["intune"], status: "below_fixed", asset_ids: ["a3"], asset_names: ["LAPTOP-03"] },
+  ],
+  more_versions: 0,
+  version_count: 2,
+  asset_count: 3,
+  sources: ["defender", "intune"],
+  assets_below_fixed: 1,
+  assets_on_fixed: 2,
+  inventory_scope: "case",
+  same_product_elsewhere: { asset_count: 4, asset_ids: ["b1", "b2"], asset_names: ["SRV-01", "SRV-02"] },
+  disagreements: [
+    {
+      asset_id: "a1",
+      asset_name: "LAPTOP-01",
+      versions: ["131.0.6778.86"],
+      sources: ["defender"],
+      synced_at: "2026-12-10T08:00:00Z",
+      older: { sources: ["intune"], synced_at: "2026-11-02T08:00:00Z", versions: ["129.0.6668.59"] },
+    },
+  ],
+  more_disagreements: 0,
+};
+
+describe("CaseRunningVersions scoped to the case (#4871)", () => {
+  it("counts the case's assets and says so", () => {
+    draw({ productLabel: "Google Chrome", fixedVersion: "131.0.6778.86", versions: CASE_SCOPED });
+    expect(screen.getByTestId("ctem-case-running-versions-summary").textContent).toBe(
+      "Among the case's assets, the asset inventory reports Google Chrome on 3 assets in 2 versions.",
+    );
+  });
+
+  it("says the read is product-wide when the case's signals name no asset", () => {
+    draw({ productLabel: "Google Chrome", fixedVersion: "131.0.6778.86", versions: { ...CASE_SCOPED, inventory_scope: "product", same_product_elsewhere: undefined } });
+    expect(screen.getByTestId("ctem-case-running-versions-summary").textContent).toBe(
+      "The case's signals name no asset: across the organization, the asset inventory reports Google Chrome on 3 assets in 2 versions.",
+    );
+    expect(screen.queryByTestId("ctem-case-running-versions-elsewhere")).toBeNull();
+  });
+
+  it("names the assets of each row on one line with +N for the others", () => {
+    draw({ productLabel: "Google Chrome", fixedVersion: "131.0.6778.86", versions: CASE_SCOPED });
+    const rows = screen.getAllByTestId("ctem-case-running-version-row");
+    const fixed = rows.find((r) => r.textContent?.includes("131.0.6778.86"))!;
+    const names = within(fixed).getByTestId("ctem-case-version-assets");
+    expect(names).toHaveTextContent("LAPTOP-01");
+    expect(names).toHaveTextContent("+1");
+    const below = rows.find((r) => r.textContent?.includes("129.0.6668.59"))!;
+    expect(within(below).getByTestId("ctem-case-version-assets")).toHaveTextContent("LAPTOP-03");
+    expect(screen.getByRole("columnheader", { name: /Asset names/ })).toBeInTheDocument();
+  });
+
+  it("draws no Asset names column when the API names no asset", () => {
+    draw({ productLabel: "Microsoft Windows", fixedVersion: "10.0.22631.4317", versions: WITH_FIX });
+    expect(screen.queryByRole("columnheader", { name: /Asset names/ })).toBeNull();
+  });
+
+  it("says the other assets running the product are not counted, at 1 and at several", () => {
+    draw({ productLabel: "Google Chrome", fixedVersion: "131.0.6778.86", versions: CASE_SCOPED });
+    expect(screen.getByTestId("ctem-case-running-versions-elsewhere")).toHaveTextContent("4 other assets run Google Chrome outside this case and are not counted");
+    expect(screen.getByLabelText("Assets outside this case")).toBeInTheDocument();
+  });
+
+  it("says one other asset in the singular", () => {
+    draw({ productLabel: "Google Chrome", fixedVersion: "131.0.6778.86", versions: { ...CASE_SCOPED, same_product_elsewhere: { asset_count: 1, asset_ids: ["b1"] } } });
+    expect(screen.getByTestId("ctem-case-running-versions-elsewhere")).toHaveTextContent("1 other asset runs Google Chrome outside this case and is not counted");
+    expect(screen.queryByLabelText("Assets outside this case")).toBeNull();
+  });
+
+  it("names a disagreement with both sources and dates, the newest counting", () => {
+    draw({ productLabel: "Google Chrome", fixedVersion: "131.0.6778.86", versions: CASE_SCOPED });
+    const block = screen.getByTestId("ctem-case-running-versions-disagreements");
+    expect(block).toHaveTextContent("On 1 asset the sources disagree: the newest reading counts, the older one is not counted");
+    const line = within(block).getByTestId("ctem-case-running-versions-disagreement");
+    expect(line.textContent).toBe("LAPTOP-01: Microsoft Defender XDR read 131.0.6778.86 on Dec 10, 2026; Microsoft Intune read 129.0.6668.59 on Nov 2, 2026");
+    // The stale reading is shown, never counted below the fix.
+    expect(screen.getByText("1 asset still below 131.0.6778.86")).toBeInTheDocument();
+  });
+
+  it("counts the disagreements past the served list in a last line, 2 listed and 3 more (UX r1 B1 on #4919)", () => {
+    const second = { ...CASE_SCOPED.disagreements![0], asset_id: "a2", asset_name: "LAPTOP-02" };
+    draw({ productLabel: "Google Chrome", fixedVersion: "131.0.6778.86", versions: { ...CASE_SCOPED, disagreements: [CASE_SCOPED.disagreements![0], second], more_disagreements: 3 } });
+    const block = screen.getByTestId("ctem-case-running-versions-disagreements");
+    expect(block).toHaveTextContent("On 5 assets the sources disagree");
+    expect(within(block).getAllByTestId("ctem-case-running-versions-disagreement")).toHaveLength(2);
+    expect(within(block).getByTestId("ctem-case-running-versions-disagreement-more").textContent).toBe("and 3 more assets");
+  });
+
+  it("draws no 'more' line when every disagreement is listed", () => {
+    draw({ productLabel: "Google Chrome", fixedVersion: "131.0.6778.86", versions: CASE_SCOPED });
+    expect(screen.queryByTestId("ctem-case-running-versions-disagreement-more")).toBeNull();
+  });
+
+  it("draws no disagreement block when the sources agree", () => {
+    draw({ productLabel: "Google Chrome", fixedVersion: "131.0.6778.86", versions: { ...CASE_SCOPED, disagreements: [], more_disagreements: 0 } });
+    expect(screen.queryByTestId("ctem-case-running-versions-disagreements")).toBeNull();
+  });
+
+  it("reads the French copy with its no-break spaces", () => {
+    draw({ productLabel: "Google Chrome", fixedVersion: "131.0.6778.86", versions: CASE_SCOPED }, "fr");
+    expect(screen.getByTestId("ctem-case-running-versions-summary").textContent).toBe(
+      "Parmi les actifs du cas, l'inventaire des actifs signale Google Chrome sur 3 actifs en 2 versions.",
+    );
+    expect(screen.getByTestId("ctem-case-running-versions-elsewhere")).toHaveTextContent("4 autres actifs exécutent Google Chrome hors de ce cas et ne sont pas comptés");
+  });
+});
