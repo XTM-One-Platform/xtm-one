@@ -27,6 +27,7 @@ import app.models  # noqa: F401 - registers every mapper
 from app.api import deps
 from app.api.v1 import xtm_hub_registration as routes
 from app.api.v1.platform_settings_helpers import get_platform_settings
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import decrypt_value
 from app.integrations.providers import xtm_hub as hub
@@ -43,6 +44,7 @@ from app.services import xtm_hub_registration as registration
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
+
 
 _HUB = "https://hub.example.com"
 # Computed, so no literal looks like a credential to a secret scanner.
@@ -62,20 +64,36 @@ def _xtm_one_mode(monkeypatch):
 
 
 class _FakeHub:
-    """Answers every registration check with ``status`` (or ``err``) and records the calls."""
+    """Answers every registration check with ``status`` (or ``err``) and records the calls.
 
-    def __init__(self, status: str | None = "active", err: str | None = None):
+    ``organization`` is the name the Hub gives in its answer (none when ``None``); ``extra`` is
+    whatever else it sends back with it.
+    """
+
+    def __init__(
+        self,
+        status: str | None = "active",
+        err: str | None = None,
+        organization: str | None = None,
+        extra: dict | None = None,
+    ):
         self.status, self.err, self.calls = status, err, []
+        self.organization, self.extra = organization, extra or {}
+        self.queries: list[str] = []
         self.during_call = None
 
     async def __call__(self, base_url, query, variables, action):
         self.calls.append((base_url, variables))
+        self.queries.append(query)
         if self.during_call is not None:
             hook, self.during_call = self.during_call, None
             await hook()
         if self.err:
             return None, self.err
-        return {"refreshPlatformRegistrationConnectivityStatus": {"status": self.status}}, None
+        answer: dict = {"status": self.status, **self.extra}
+        if self.organization is not None:
+            answer["organizationName"] = self.organization
+        return {"refreshPlatformRegistrationConnectivityStatus": answer}, None
 
 
 @asynccontextmanager
@@ -537,12 +555,23 @@ async def test_registering_serves_the_registration_but_never_the_token(monkeypat
 
 
 class _FakeAutoRegisterHub:
-    """Answers ``autoRegisterPlatform`` with ``success`` (or ``err``) and records each call and its credential."""
+    """Answers ``autoRegisterPlatform`` with ``success`` (or ``err``) and records each call and its credential.
 
-    def __init__(self, success: bool = True, err: str | None = None):
+    The registration check that follows a stored registration is answered ``active`` (naming
+    ``organization``) and recorded apart, in ``refreshes``.
+    """
+
+    def __init__(self, success: bool = True, err: str | None = None, organization: str | None = None):
         self.success, self.err, self.calls = success, err, []
+        self.organization, self.refreshes = organization, []
 
     async def __call__(self, base_url, query, variables, action, **credentials):
+        if "refreshPlatformRegistrationConnectivityStatus" in query:
+            self.refreshes.append(variables)
+            answer: dict = {"status": "active"}
+            if self.organization is not None:
+                answer["organizationName"] = self.organization
+            return {"refreshPlatformRegistrationConnectivityStatus": answer}, None
         self.calls.append((base_url, query, variables, credentials))
         if self.err:
             return None, self.err
@@ -654,3 +683,412 @@ async def test_an_automatic_registration_is_refused_before_any_call(monkeypatch)
         )
         assert fake.calls == []
         assert await _registration(sessions) is None
+
+
+# ---------------------------------------------------------------------------
+# Who connected the platform and the Hub organization (XTM One mode)
+# ---------------------------------------------------------------------------
+
+_NEW_FIELDS = ("connected", "not_connected_reason", "connected_by_name", "connected_by_id", "hub_organization_name")
+
+
+async def _connect(client, fake) -> dict:
+    """Register through the route as the client's administrator; the response body."""
+    response = await client.post("/api/v1/xtm-hub/registration", json={"hub_url": _HUB, "token": _TOKEN})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+@pytest.mark.asyncio
+async def test_the_administrator_who_registers_is_recorded_from_the_session_and_served_to_admins(monkeypatch):
+    async with _database() as sessions:
+        admin = await _admin(sessions)
+        monkeypatch.setattr(hub, "xtm_hub_graphql", _FakeHub("active", organization="Acme Corp"))
+        async with _client(admin) as client:
+            created = await _connect(client, None)
+            read = (await client.get("/api/v1/xtm-hub/registration")).json()
+
+        stored = await _registration(sessions)
+        assert stored is not None
+        assert (stored.connected_by_id, stored.connected_by_name) == (admin.id, "Ada Admin")
+        for body in (created, read):
+            assert (body["connected_by_id"], body["connected_by_name"]) == (str(admin.id), "Ada Admin")
+            assert (body["connected"], body["not_connected_reason"]) == (True, None)
+            assert body["registered_at"] is not None
+            assert body["last_check_at"] is not None
+
+
+@pytest.mark.asyncio
+async def test_a_body_or_hub_message_naming_another_user_or_organization_is_never_stored(monkeypatch):
+    async with _database() as sessions:
+        admin = await _admin(sessions)
+        other = uuid.uuid4()
+        # The Hub answers with extra keys of its own, as the page's message could carry.
+        fake = _FakeHub(
+            "active",
+            organization="Acme Corp",
+            extra={"connectedBy": "Mallory", "connected_by_id": str(other), "userName": "Mallory"},
+        )
+        monkeypatch.setattr(hub, "xtm_hub_graphql", fake)
+        async with _client(admin) as client:
+            response = await client.post(
+                "/api/v1/xtm-hub/registration",
+                json={
+                    "hub_url": _HUB,
+                    "token": _TOKEN,
+                    "connected_by_id": str(other),
+                    "connected_by_name": "Mallory",
+                    "organization_name": "Evil Corp",
+                    "hub_organization_name": "Evil Corp",
+                    "organizationName": "Evil Corp",
+                },
+            )
+
+        assert response.status_code == 200, response.text
+        stored = await _registration(sessions)
+        assert stored is not None
+        assert (stored.connected_by_id, stored.connected_by_name) == (admin.id, "Ada Admin")
+        # Only the Hub's own named organization, never the one the body carried.
+        assert stored.hub_organization_name == "Acme Corp"
+        assert "Mallory" not in json.dumps(response.json())
+        assert "Evil Corp" not in json.dumps(response.json())
+
+
+@pytest.mark.asyncio
+async def test_a_registration_without_a_hub_organization_stores_none(monkeypatch):
+    async with _database() as sessions:
+        admin = await _admin(sessions)
+        monkeypatch.setattr(hub, "xtm_hub_graphql", _FakeHub("active"))
+        async with _client(admin) as client:
+            body = await _connect(client, None)
+            # A body naming one does not give it one.
+            again = await client.post(
+                "/api/v1/xtm-hub/registration",
+                json={"hub_url": _HUB, "token": _TOKEN, "hub_organization_name": "Evil Corp"},
+            )
+        assert body["hub_organization_name"] is None
+        assert again.json()["hub_organization_name"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_manual_registration_names_the_organization_from_its_own_confirmation(monkeypatch):
+    async with _database() as sessions:
+        admin = await _admin(sessions)
+        fake = _FakeHub("active", organization="Acme Corp")
+        monkeypatch.setattr(hub, "xtm_hub_graphql", fake)
+        async with _client(admin) as client:
+            body = await _connect(client, fake)
+
+        # The confirmation asks for the organization and stores it: no second Hub call.
+        assert len(fake.calls) == 1
+        assert all("organizationName" in query for query in fake.queries)
+        assert body["hub_organization_name"] == "Acme Corp"
+        stored = await _registration(sessions)
+        assert stored is not None
+        assert stored.hub_organization_name == "Acme Corp"
+
+
+@pytest.mark.asyncio
+async def test_a_check_follows_the_organization_the_hub_names_and_keeps_the_last_one_when_it_names_none(
+    monkeypatch,
+):
+    async with _database() as sessions:
+        admin = await _admin(sessions)
+        monkeypatch.setattr(hub, "xtm_hub_graphql", _FakeHub("active", organization="Acme Corp"))
+        async with _client(admin) as client:
+            await _connect(client, None)
+
+            monkeypatch.setattr(hub, "xtm_hub_graphql", _FakeHub("active", organization="Globex"))
+            renamed = (await client.post("/api/v1/xtm-hub/registration/check")).json()
+
+            # No name (and a blank one) in the answer: the last known one stays.
+            monkeypatch.setattr(hub, "xtm_hub_graphql", _FakeHub("active"))
+            omitted = (await client.post("/api/v1/xtm-hub/registration/check")).json()
+            monkeypatch.setattr(hub, "xtm_hub_graphql", _FakeHub("active", organization="   "))
+            blank = (await client.post("/api/v1/xtm-hub/registration/check")).json()
+
+            # An answer that is not an active one does not rename it either.
+            monkeypatch.setattr(hub, "xtm_hub_graphql", _FakeHub("inactive", organization="Initech"))
+            lost = (await client.post("/api/v1/xtm-hub/registration/check")).json()
+
+        assert renamed["hub_organization_name"] == "Globex"
+        assert omitted["hub_organization_name"] == "Globex"
+        assert blank["hub_organization_name"] == "Globex"
+        assert (lost["status"], lost["hub_organization_name"]) == (STATUS_LOST_CONNECTIVITY, "Globex")
+        assert (lost["connected"], lost["not_connected_reason"]) == (False, "connectivity_lost")
+
+
+@pytest.mark.asyncio
+async def test_the_heartbeat_follows_the_organization_the_hub_names(monkeypatch):
+    async with _database() as sessions:
+        await _register(sessions, monkeypatch)
+        monkeypatch.setattr(hub, "xtm_hub_graphql", _FakeHub("active", organization="Globex"))
+
+        assert await registration.heartbeat() == STATUS_REGISTERED
+
+        stored = await _registration(sessions)
+        assert stored is not None
+        assert stored.hub_organization_name == "Globex"
+
+
+@pytest.mark.asyncio
+async def test_registering_again_drops_the_previous_organization_and_person_until_the_refresh_names_them(
+    monkeypatch,
+):
+    async with _database() as sessions:
+        admin = await _admin(sessions)
+        monkeypatch.setattr(hub, "xtm_hub_graphql", _FakeHub("active", organization="Acme Corp"))
+        await _register(sessions, monkeypatch)
+        async with sessions() as db:
+            await db.execute(
+                update(XtmHubRegistration).values(
+                    connected_by_id=uuid.uuid4(), connected_by_name="Previous", hub_organization_name="Old Org"
+                )
+            )
+            await db.commit()
+        # The Hub names no organization for the new registration.
+        monkeypatch.setattr(hub, "xtm_hub_graphql", _FakeHub("active"))
+        async with _client(admin) as client:
+            body = await _connect(client, None)
+
+        assert (body["connected_by_name"], body["hub_organization_name"]) == ("Ada Admin", None)
+
+
+@pytest.mark.asyncio
+async def test_forgetting_the_registration_clears_who_connected_and_the_organization(monkeypatch):
+    async with _database() as sessions:
+        admin = await _admin(sessions)
+        monkeypatch.setattr(hub, "xtm_hub_graphql", _FakeHub("active", organization="Acme Corp"))
+        async with _client(admin) as client:
+            await _connect(client, None)
+            forgotten = (await client.delete("/api/v1/xtm-hub/registration")).json()
+            registered_again = (await client.get("/api/v1/xtm-hub/registration")).json()
+
+        assert await _registration(sessions) is None
+        for body in (forgotten, registered_again):
+            assert body["status"] == "unregistered"
+            assert (body["connected"], body["not_connected_reason"]) == (False, None)
+            assert (body["connected_by_id"], body["connected_by_name"], body["hub_organization_name"]) == (
+                None,
+                None,
+                None,
+            )
+
+
+@pytest.mark.asyncio
+async def test_a_registration_the_hub_no_longer_knows_loses_who_connected_and_the_organization(monkeypatch):
+    async with _database() as sessions:
+        admin = await _admin(sessions)
+        monkeypatch.setattr(hub, "xtm_hub_graphql", _FakeHub("active", organization="Acme Corp"))
+        async with _client(admin) as client:
+            await _connect(client, None)
+            # The Hub still names an organization in its not_found answer: it is not stored.
+            monkeypatch.setattr(hub, "xtm_hub_graphql", _FakeHub("not_found", organization="Acme Corp"))
+            checked = (await client.post("/api/v1/xtm-hub/registration/check")).json()
+
+        assert await _registration(sessions) is None
+        assert checked["status"] == "unregistered"
+        assert (checked["connected_by_name"], checked["hub_organization_name"]) == (None, None)
+
+
+@pytest.mark.asyncio
+async def test_a_platform_id_change_is_reported_as_not_connected_with_its_reason(monkeypatch):
+    async with _database() as sessions:
+        admin = await _admin(sessions)
+        monkeypatch.setattr(hub, "xtm_hub_graphql", _FakeHub("active", organization="Acme Corp"))
+        async with _client(admin) as client:
+            await _connect(client, None)
+            async with sessions() as db:
+                await db.execute(update(XtmHubRegistration).values(platform_id=uuid.uuid4()))
+                await db.commit()
+            fake = _FakeHub("active", organization="Globex")
+            monkeypatch.setattr(hub, "xtm_hub_graphql", fake)
+            checked = (await client.post("/api/v1/xtm-hub/registration/check")).json()
+            read = (await client.get("/api/v1/xtm-hub/registration")).json()
+
+        assert fake.calls == []
+        for body in (checked, read):
+            assert body["status"] == STATUS_NEEDS_REREGISTRATION
+            assert (body["connected"], body["not_connected_reason"]) == (False, "platform_id_changed")
+            # Nothing was asked, so the stored organization is the last known one.
+            assert body["hub_organization_name"] == "Acme Corp"
+
+
+@pytest.mark.asyncio
+async def test_the_member_wide_status_stays_coarse(monkeypatch):
+    async def reachable(_base_url):
+        return True
+
+    monkeypatch.setattr(hub, "xtm_hub_is_reachable", reachable)
+    async with _database() as sessions:
+        admin = await _admin(sessions)
+        member = SimpleNamespace(id=uuid.uuid4(), is_admin=False, role="user", email="member@acme.one.test")
+        monkeypatch.setattr(hub, "xtm_hub_graphql", _FakeHub("active", organization="Acme Corp"))
+        async with _client(admin) as client:
+            await _connect(client, None)
+        async with _client(member) as client:
+            status = (await client.get("/api/v1/xtm-hub/registration/status")).json()
+            forbidden = await client.get("/api/v1/xtm-hub/registration")
+
+        assert status == {
+            "status": "registered",
+            "hub_url": _HUB,
+            "default_hub_url": hub.xtm_hub_default_url(),
+            "hub_reachable": True,
+        }
+        assert forbidden.status_code == 403
+        assert "Ada Admin" not in json.dumps(status)
+
+
+@pytest.mark.asyncio
+async def test_the_trial_deployer_registration_has_no_person_and_names_the_organization(monkeypatch):
+    async with _database() as sessions:
+        admin = await _admin(sessions)
+        _auto_settings(monkeypatch)
+        fake = _FakeAutoRegisterHub(organization="Trial Org")
+        monkeypatch.setattr(hub, "xtm_hub_graphql", fake)
+        async with _client(admin) as client:
+            response = await client.put("/api/v1/xtm-hub/registration/auto", json={"token": _TOKEN})
+            read = (await client.get("/api/v1/xtm-hub/registration")).json()
+
+        assert response.status_code == 204
+        assert len(fake.refreshes) == 1
+        stored = await _registration(sessions)
+        assert stored is not None
+        assert (stored.connected_by_id, stored.connected_by_name) == (None, None)
+        assert stored.hub_organization_name == "Trial Org"
+        assert (read["connected_by_name"], read["hub_organization_name"], read["connected"]) == (
+            None,
+            "Trial Org",
+            True,
+        )
+
+
+@pytest.mark.asyncio
+async def test_copilot_mode_serves_the_legacy_response_and_never_touches_the_new_columns(monkeypatch):
+    async with _database() as sessions:
+        admin = await _admin(sessions)
+        monkeypatch.setattr(settings, "platform_mode", "copilot")
+        fake = _FakeHub("active", organization="Acme Corp")
+        monkeypatch.setattr(hub, "xtm_hub_graphql", fake)
+        async with _client(admin) as client:
+            created = await _connect(client, fake)
+            # Columns an XTM One install may have written: never read in Copilot mode.
+            async with sessions() as db:
+                await db.execute(
+                    update(XtmHubRegistration).values(
+                        connected_by_id=uuid.uuid4(), connected_by_name="Previous", hub_organization_name="Old Org"
+                    )
+                )
+                await db.commit()
+            read = (await client.get("/api/v1/xtm-hub/registration")).json()
+            checked = (await client.post("/api/v1/xtm-hub/registration/check")).json()
+
+        # The confirmation only: Copilot mode's check sends nothing, and no organization is asked.
+        assert len(fake.calls) == 1
+        assert all("organizationName" not in query for query in fake.queries)
+        for body in (created, read, checked):
+            assert body["status"] == "registered"
+            assert [body[field] for field in _NEW_FIELDS] == [None] * len(_NEW_FIELDS)
+        stored = await _registration(sessions)
+        assert stored is not None
+        # What the registration wrote of its own is untouched by the checks, and was never filled.
+        assert (stored.connected_by_name, stored.hub_organization_name) == ("Previous", "Old Org")
+
+
+@pytest.mark.asyncio
+async def test_copilot_mode_registration_writes_neither_a_person_nor_an_organization(monkeypatch):
+    async with _database() as sessions:
+        admin = await _admin(sessions)
+        monkeypatch.setattr(settings, "platform_mode", "copilot")
+        monkeypatch.setattr(hub, "xtm_hub_graphql", _FakeHub("active", organization="Acme Corp"))
+        async with _client(admin) as client:
+            await _connect(client, None)
+            status = (await client.get("/api/v1/xtm-hub/registration/status")).json()
+
+        stored = await _registration(sessions)
+        assert stored is not None
+        assert (stored.connected_by_id, stored.connected_by_name, stored.hub_organization_name) == (None, None, None)
+        # Copilot mode sends nothing to the Hub: no reachability to report.
+        assert status == {
+            "status": "registered",
+            "hub_url": _HUB,
+            "default_hub_url": hub.xtm_hub_default_url(),
+            "hub_reachable": None,
+        }
+
+
+class _SequenceHub:
+    """Answers each registration check with the next ``(status, err, organization)``; the last one repeats."""
+
+    def __init__(self, *answers):
+        self.answers, self.calls = list(answers), 0
+
+    async def __call__(self, base_url, query, variables, action, **credentials):
+        status, err, organization = self.answers[min(self.calls, len(self.answers) - 1)]
+        self.calls += 1
+        if err:
+            return None, err
+        answer: dict = {"status": status}
+        if organization is not None:
+            answer["organizationName"] = organization
+        return {"refreshPlatformRegistrationConnectivityStatus": answer}, None
+
+
+@pytest.mark.parametrize(
+    ("refresh", "expected_name"),
+    [
+        (("active", None, "Trial Org"), "Trial Org"),
+        (("active", hub._UNREACHABLE, None), None),
+        (("inactive", None, "Trial Org"), None),
+        (("not_found", None, None), None),
+        (("active", hub._REFUSED, None), None),
+        (("active", None, None), None),
+    ],
+    ids=["named", "unreachable", "inactive", "not-found", "refused", "no-name"],
+)
+@pytest.mark.asyncio
+async def test_the_refresh_after_an_automatic_registration_only_fills_in_the_organization(
+    monkeypatch, refresh, expected_name
+):
+    async with _database() as sessions:
+        admin = await _admin(sessions)
+        _auto_settings(monkeypatch)
+        auto = _FakeAutoRegisterHub()
+        refreshes = _SequenceHub(refresh)
+
+        async def _hub(base_url, query, variables, action, **credentials):
+            if "autoRegisterPlatform" in query:
+                return await auto(base_url, query, variables, action, **credentials)
+            return await refreshes(base_url, query, variables, action)
+
+        monkeypatch.setattr(hub, "xtm_hub_graphql", _hub)
+        async with _client(admin) as client:
+            response = await client.put("/api/v1/xtm-hub/registration/auto", json={"token": _TOKEN})
+
+        assert response.status_code == 204
+        assert refreshes.calls == 1
+        stored = await _registration(sessions)
+        assert stored is not None
+        assert (stored.status, stored.hub_organization_name) == (STATUS_REGISTERED, expected_name)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_refresh_after_an_automatic_registration_never_fails_the_204(monkeypatch, caplog):
+    async with _database() as sessions:
+        admin = await _admin(sessions)
+        _auto_settings(monkeypatch)
+        monkeypatch.setattr(hub, "xtm_hub_graphql", _FakeAutoRegisterHub())
+
+        async def _broken(_db):
+            raise RuntimeError("database unavailable")
+
+        monkeypatch.setattr(registration, "refresh_after_registration", _broken)
+        async with _client(admin) as client:
+            response = await client.put("/api/v1/xtm-hub/registration/auto", json={"token": _TOKEN})
+            assert response.status_code == 204, response.text
+
+        stored = await _registration(sessions)
+        assert stored is not None
+        assert "the organization refresh failed" in caplog.text
+        assert (stored.status, stored.last_check_result) == (STATUS_REGISTERED, "active")
