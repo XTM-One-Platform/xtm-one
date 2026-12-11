@@ -854,6 +854,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         await case_assets.enrich_source_ids(db, rendered.get("assets"))
         # The hosts the issues name, resolved to their inventory id and module ids in one lookup (#2492).
         await case_assets.resolve_named_rows(db, getattr(case, "organization_id", None), rendered.get("assets"))
+        # #4829: each inventory row's owner, read at answer time, so an owner notice never names from a note.
+        await case_assets.enrich_owners(db, rendered.get("assets"))
         if rendered.get("assets_not_in_inventory"):
             # #4417: a host several inventory assets carry is held, never listed as not in the inventory.
             rendered["assets_not_in_inventory"] = await case_assets.drop_ambiguous_names(
@@ -2895,7 +2897,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "state": state_enum,
                     "priority": {"type": "string", "enum": ["critical", "high", "medium", "low"]},
                     "owner_user_id": {"type": "string", "description": "Only the cases this user owns."},
-                    "asset": {"type": "string", "description": "Cases with an issue on this asset."},
+                    "asset": {"type": "string", "description": "Only the cases with an issue on this asset name."},
                     "signal_type": {
                         "type": "array",
                         "items": {"type": "string", "enum": list(_SIGNAL_TYPE_VALUES)},
@@ -2965,17 +2967,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "case_id": {"type": "string"},
                     "state": state_enum,
                     "owner_user_id": {"type": "string"},
-                    "due_at": {"type": "string", "description": "ISO-8601; UTC if no offset."},
+                    "due_at": {"type": "string", "description": "ISO-8601; UTC without an offset."},
                     "reason": {"type": "string"},
                     "evidence": {"type": "string"},
                     "note": {"type": "string"},
                     "resolution_kind": {
                         "type": "string",
-                        "description": "resolved: not_relevant closes out of scope.",
+                        "description": "With resolved: not_relevant for an out-of-scope close.",
                     },
                     "exploitation": {
                         "type": "array",
-                        "description": "Per asset, techniques in attack order; replaces.",
+                        "description": "Per asset, techniques in attack order. Replaces it.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -2990,7 +2992,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "attack_path": {
                         "type": "object",
-                        "description": "From get_opencrq_attack_path_reach; replaces.",
+                        "description": "From get_opencrq_attack_path_reach; replaces it.",
                         "properties": {
                             "origin": {"type": "object"},
                             "hops": {"type": "array", "items": {"type": "object"}},
@@ -3061,14 +3063,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "evidence_request": {
                         "type": "object",
-                        "description": "Fact scoping lacks.",
+                        "description": "A fact scoping could not read; answered once read.",
                         "properties": {
                             "what": {"type": "string"},
                             "assets": {"type": "string"},
                             "status": {"type": "string", "enum": ["open", "answered"]},
-                            "reader": {"type": "string", "enum": ["person", "agent"]},
-                            "agent": {"type": "string"},
-                            "next_try_at": {"type": "string"},
                         },
                         "required": ["what"],
                     },
@@ -3193,7 +3192,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                 },
                                 "sources": {
                                     "type": "object",
-                                    "description": "Figure to its what-if or plan; expected_loss: one source.",
+                                    "description": "Figure to its what-if or plan; expected_loss: the pair's one source.",
                                     "additionalProperties": {"type": "string", "maxLength": _rd.SOURCE_LIMIT},
                                 },
                                 "version_source": {
@@ -3238,7 +3237,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "steps": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Approved steps, in order (create/recreate).",
+                        "description": "Approved remediation steps, in order (create/recreate).",
                     },
                 },
                 "required": ["case_id"],
