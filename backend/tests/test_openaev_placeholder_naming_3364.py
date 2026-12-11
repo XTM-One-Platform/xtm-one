@@ -147,7 +147,7 @@ async def test_replacing_an_enabled_inject_keeps_it_enabled(monkeypatch):
 def test_the_tool_documents_enabled_for_replace():
     [tool] = [t for t in build_tools(TOKEN, CallableToolExecutor()) if t.name == "manage_openaev_inject"]
     assert "enabled state unless enabled is passed" in tool.description
-    enabled = tool.parameters["properties"]["enabled"]["description"]
+    enabled = tool.input_schema["properties"]["enabled"]["description"]
     assert "replace" in enabled
     assert "update" in enabled
 
