@@ -39,6 +39,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 GATE_KEY = "ctem.remediation.decision"
@@ -801,6 +802,7 @@ def decision_ask(
     sla_due_at: Any = None,
     rate_line: str = "",
     summary: str = "",
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     """The ask of the unified decision system for a waiting remediation decision, validated by ``normalize_ask``.
 
@@ -816,11 +818,18 @@ def decision_ask(
     words (*reason*: a sentence of its own when it opens with a capital, e.g.
     :data:`GATE_WAITS_PLAIN`), and the reference rate last, once, only when an
     option carries a figure.
+
+    A *sla_due_at* already past at *now* is never the deadline (#4975): the card
+    would be born overdue. The deadline is then :func:`decision_deadline` (a
+    forward one from the severity's SLA hours) and the context states the breach.
     """
     from app.services.decision_ask import normalize_ask
 
     choice = recommended(options, recommendation)
+    deadline, breached = decision_deadline(sla_due_at, severity, now=now)
     lead = f"{severity.strip()} case. " if severity and severity.strip() else ""
+    if breached is not None:
+        lead += f"SLA breached on {breached.date().isoformat()}. "
     facts = " ".join(str(summary or "").split())
     if facts and facts[-1] not in ".!?":
         facts += "."
@@ -845,8 +854,8 @@ def decision_ask(
     }
     if case_url:
         ask["links"] = [{"label": "The case", "url": case_url}]
-    if sla_due_at:
-        ask["deadline"] = sla_due_at
+    if deadline is not None:
+        ask["deadline"] = deadline
     try:
         normalized = normalize_ask(ask)
     except ValueError as exc:
@@ -855,6 +864,44 @@ def decision_ask(
     if normalized is None:  # pragma: no cover - the ask above is never empty
         raise DecisionInputError("the decision could not be built")
     return normalized
+
+
+def _utc(value: Any) -> datetime | None:
+    """*value* (a datetime or an ISO-8601 text) in UTC; ``None`` when absent or unreadable."""
+    if value in (None, ""):
+        return None
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        try:
+            parsed = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    return (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).astimezone(UTC)
+
+
+def decision_deadline(
+    sla_due_at: Any, severity: str = "", *, now: datetime | None = None
+) -> tuple[datetime | None, datetime | None]:
+    """The remediation decision's deadline and the breached SLA, ``(deadline, breached)`` (#4975).
+
+    A SLA still ahead is the deadline (#2174) and nothing is breached. A SLA
+    already past is returned as *breached*, and the deadline is *now* plus the
+    severity's SLA hours (``DEFAULT_SLA_HOURS``, the case severity policy), or
+    ``None`` for a severity outside it: the waiting list then falls back to the
+    item's due date (#2453). Never a deadline in the past.
+    """
+    sla = _utc(sla_due_at)
+    if sla is None:
+        return None, None
+    current = now or datetime.now(UTC)
+    current = current if current.tzinfo else current.replace(tzinfo=UTC)
+    if sla > current:
+        return sla, None
+    from app.services.ctem_case_loop import DEFAULT_SLA_HOURS
+
+    hours = DEFAULT_SLA_HOURS.get(str(severity or "").strip().upper())
+    return (current + timedelta(hours=hours) if hours else None), sla
 
 
 def decision_description(summary: str, case_url: str, case_id: Any, decision: Decision) -> str:
