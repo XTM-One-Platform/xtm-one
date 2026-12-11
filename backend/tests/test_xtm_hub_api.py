@@ -162,6 +162,13 @@ def test_system_and_platform_credential_operations_are_never_tools() -> None:
         assert op not in api.OPERATIONS, op
 
 
+def test_hub_administrator_operations_are_never_tools() -> None:
+    # BYPASS only on the Hub, which never lets an API token carry it.
+    for op in ("adminAddUser", "deleteOrganization", "rolePortals", "votingRounds", "generateManifest"):
+        assert api.NOT_EXPOSED.get(op) == api._BYPASS_ONLY_REASON, op
+        assert op not in api.OPERATIONS, op
+
+
 def test_the_vendored_schema_is_the_api_token_era_hub() -> None:
     types = api.schema()
     assert "currentApiToken" in api.root_fields("Query")
@@ -261,19 +268,20 @@ async def test_a_read_sends_the_token_and_defaults_and_quarantines_the_answer(fa
 
 
 async def test_a_write_runs_as_a_mutation_with_its_input(fake_hub: _Install) -> None:
-    fake = fake_hub({"editOrganization": {"id": "o1", "name": "Acme", "domains": ["acme.io"]}})
+    fake = fake_hub({"updateEpic": {"id": "e1", "title": "Graph view"}})
     executor, _ = _executor()
-    out = await _call(executor, "update_xtm_hub_organization", id="o1", input={"name": "Acme", "domains": ["acme.io"]})
+    epic = {"title": "Graph view", "edition_type": "community_edition"}
+    out = await _call(executor, "update_xtm_hub_epic", id="e1", input=epic)
     call = fake.calls[-1]
-    assert call["query"].startswith("mutation XtmOneHub_editOrganization($id: ID!, $input: OrganizationInput!)")
-    assert call["variables"] == {"id": "o1", "input": {"name": "Acme", "domains": ["acme.io"]}}
-    assert "acme.io" in out
+    assert call["query"].startswith("mutation XtmOneHub_updateEpic($id: ID!, $input: UpdateEpicInput!)")
+    assert call["variables"] == {"id": "e1", "input": epic}
+    assert "Graph view" in out
 
 
 async def test_a_missing_required_argument_is_refused_before_any_request(fake_hub: _Install) -> None:
     fake = fake_hub({})
     executor, _ = _executor()
-    out = await _call(executor, "delete_xtm_hub_organization")
+    out = await _call(executor, "delete_xtm_hub_epic")
     assert out == "Error: id is required."
     assert fake.calls == []
 
