@@ -289,6 +289,25 @@ fix of its own and still carries the case's `manifests` (the ranges it left,
 else all of them), so the card states the target once and every row names its
 lockfile.
 
+Each repository package row names its own manifest (#4827): the GitHub and
+GitLab code syncs store the manifest or lockfile paths that pin a version on
+`organization_asset_software.manifest_path` (one per line; GitHub from the
+dependency graph manifests' pinned requirements, GitLab from
+`dependency_file_path`), and the row's `manifests` are those, with the scope of
+an advisory range of the same file. Its `advisories` are only the ranges it
+falls in on its own manifests, so a version that one manifest's constraint
+cannot resolve to is never attributed to it. A row synced before the column
+names none: it carries the advisory manifests above marked
+`manifests_inferred: true`, until the next sync fills the column (no
+backfill).
+
+The case's `version_unverified` reads the inventory too (#4827,
+`ctem_version_match.inventory_reports_version`): a parsed running version the
+inventory reads for the case's product on its in-scope assets (a row whose
+sources are not only `validation` or `signal`) clears "no running version
+reported" on the case page and `get_ctem_case`, the way a conclusive
+validation does; "not known" outcomes are unchanged.
+
 A patch case whose fix is known (#3885) reads its running versions too: each
 product of its `fixed_versions` (`{product: version}`, #2883), or its
 `product_label` with its single `fixed_version`, is read against its own fix
@@ -511,6 +530,17 @@ version to type in the tech stack. A row with `in_inventory` and an `asset_id`
 opens the asset overview (`/ctem/inventory/assets/:id`: its software with every
 version and source, SBOM included, its source records and its cases); a row
 outside the inventory is no link (CTEM-20-UI).
+
+**The ticket lists the case's own assets.** The affected-assets line of a patch case's
+ticket (`ctem_case_versions.ticket_scope`, called by `ctem_ticketing.ensure_ticket`) is
+built as the case page builds `affected_assets`: `assets_for_case` over the case's members (the
+assets its signals name when no rendered issue is at hand), then `set_apart_unaffected`. It
+lists every member not read on the fix, a member with no product reading included (doubt counts
+as exposure), never an inventory asset the version read joined (`joined_from` `inventory`):
+the organization-wide `running_versions` read never feeds the ticket. When the read joined a
+non-member or a member has no reading, one `note` event (reason `SCOPE_DISAGREEMENT_REASON`)
+names them. `sync_ctem_case_ticket(create: true)` answers the `description` it wrote, so the
+loop reads the line back against the case.
 
 **Detail reads gathered.** The case read runs its independent detail reads
 concurrently: the audit trail and the gate records on the request's session,

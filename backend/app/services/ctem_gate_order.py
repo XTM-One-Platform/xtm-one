@@ -41,6 +41,7 @@ import logging
 import re
 import uuid
 from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime
 from typing import Any
 
 from app.services.ctem_case_gate_records import GATE_ITEM_PREFIXES
@@ -433,6 +434,34 @@ def open_evidence_requests(events: Iterable[Any]) -> list[str]:
         elif key:
             pending[key] = what
     return list(pending.values())
+
+
+def open_evidence_requests_asked_by(events: Iterable[Any], bound: datetime | None) -> list[str]:
+    """The open evidence requests of *events* last asked at or before *bound* (#3560, #4847). Pure.
+
+    :func:`open_evidence_requests`, less every request whose newest ``open`` event is after *bound*:
+    a question asked later is new and stays open. *bound* ``None``: every open request.
+    """
+    history = list(events)
+    pending = open_evidence_requests(history)
+    if bound is None:
+        return pending
+    limit = _utc(bound)
+    opened: dict[str, datetime | None] = {}
+    for event in history:
+        if getattr(event, "kind", None) == "evidence_request" and getattr(event, "to_value", None) != "answered":
+            opened[" ".join(str(getattr(event, "reason", "") or "").lower().split())] = _utc(getattr(event, "at", None))
+    return [
+        what
+        for what in pending
+        if (at := opened.get(" ".join(what.lower().split()))) is None or limit is None or at <= limit
+    ]
+
+
+def _utc(value: Any) -> datetime | None:
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
 def evidence_pending_refusal(gate: str, state: str | None, pending: list[str]) -> str | None:

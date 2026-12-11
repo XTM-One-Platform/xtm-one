@@ -2930,6 +2930,21 @@ def build_tools(
     # 8. ENTITY INVESTIGATION — File / IP / Domain (Defender for Endpoint)
     # ══════════════════════════════════════════════════════════════════════
 
+    def _no_defender_record(resp: Any, indicator: str) -> str | None:
+        """The answer to an indicator lookup Defender has no record of (HTTP 404).
+
+        A 404 on a file, IP or domain lookup is a valid outcome, not a failure:
+        it is returned as a plain result (no ``Error:`` prefix), so it records
+        no tool error and no failure brake counts it. Any other status is None.
+        """
+        if resp is None or resp.status_code != 404:
+            return None
+        return (
+            f"No Defender record for {indicator} in this tenant (org prevalence: 0). "
+            "A missing record is not proof the indicator never ran: "
+            "Defender keeps a limited history."
+        )
+
     async def get_defender_file_info(file_hash: str) -> str:
         """Get file reputation/metadata by SHA1 or SHA256 (Defender for Endpoint)."""
         access_token = await _mde_token()
@@ -2944,9 +2959,10 @@ def build_tools(
                 _PROVIDER,
                 f"get file info {file_hash}",
                 headers=_headers(access_token),
+                expected_statuses={404},
             )
             if err:
-                return err
+                return _no_defender_record(resp, file_hash) or err
             f = resp.json()
             lines = [
                 f"File: {f.get('sha256', f.get('sha1', file_hash))}",
@@ -2979,9 +2995,10 @@ def build_tools(
                 _PROVIDER,
                 f"get file stats {file_hash}",
                 headers=_headers(access_token),
+                expected_statuses={404},
             )
             if err:
-                return err
+                return _no_defender_record(resp, file_hash) or err
             s = resp.json()
             top_names = ", ".join(s.get("topFileNames", []) or []) or "—"
             return (
@@ -3009,9 +3026,10 @@ def build_tools(
                 _PROVIDER,
                 f"get IP stats {ip_address}",
                 headers=_headers(access_token),
+                expected_statuses={404},
             )
             if err:
-                return err
+                return _no_defender_record(resp, ip_address) or err
             s = resp.json()
             return (
                 f"IP stats for {s.get('ipAddress', ip_address)}:\n"
@@ -3034,9 +3052,10 @@ def build_tools(
                 _PROVIDER,
                 f"get domain stats {domain}",
                 headers=_headers(access_token),
+                expected_statuses={404},
             )
             if err:
-                return err
+                return _no_defender_record(resp, domain) or err
             s = resp.json()
             return (
                 f"Domain stats for {s.get('host', domain)}:\n"
@@ -4300,7 +4319,8 @@ def build_tools(
             name="get_defender_file_info",
             description=(
                 "Get file metadata and reputation by SHA1 or SHA256: type, size, "
-                "signer, publisher, prevalence, and Microsoft determination."
+                "signer, publisher, prevalence, and Microsoft determination. "
+                "A not-found answer means no Defender record, not a failure."
             ),
             input_schema={
                 "type": "object",
@@ -4314,10 +4334,14 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_defender_file_stats",
-            description="Get organization + global prevalence statistics for a file (by SHA1).",
+            description=(
+                "Get organization + global prevalence statistics for a file by SHA1 "
+                "(resolve a SHA256 with get_defender_file_info first). "
+                "A not-found answer means no Defender record, not a failure."
+            ),
             input_schema={
                 "type": "object",
-                "properties": {"file_hash": {"type": "string", "description": "SHA1"}},
+                "properties": {"file_hash": {"type": "string", "description": "SHA1 only"}},
                 "required": ["file_hash"],
             },
             source=src,
@@ -4325,7 +4349,10 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_defender_ip_stats",
-            description="Get organization prevalence statistics for an IP address.",
+            description=(
+                "Get organization prevalence statistics for an IP address. "
+                "A not-found answer means no Defender record, not a failure."
+            ),
             input_schema={
                 "type": "object",
                 "properties": {"ip_address": {"type": "string"}},
@@ -4336,7 +4363,10 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_defender_domain_stats",
-            description="Get organization prevalence statistics for a domain.",
+            description=(
+                "Get organization prevalence statistics for a domain. "
+                "A not-found answer means no Defender record, not a failure."
+            ),
             input_schema={
                 "type": "object",
                 "properties": {"domain": {"type": "string"}},

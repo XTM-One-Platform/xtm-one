@@ -41,6 +41,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DisclosureSummary } from "@/components/ui/disclosure";
 import { Label } from "@/components/ui/label";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import { useFormatter } from "@/i18n";
 import { formatShortDateTimeIntl } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
@@ -56,6 +57,11 @@ export interface DecisionOption {
   asksReason?: boolean;
   /** The confirm panel reads as a warning (an irreversible action, a standing grant). */
   warning?: boolean;
+  /**
+   * The option is answered by a value the person types (#4794): the label of the required text field its panel
+   * opens; the option is never sent without the value.
+   */
+  needsText?: string;
 }
 
 /** A decision as a person reads it, whatever asks it. */
@@ -296,9 +302,10 @@ export function DecisionCard({
   const links = view.links ?? [];
 
   const pick = (option: DecisionOption) => {
-    if (option.confirm || option.asksReason) {
+    if (option.confirm || option.asksReason || option.needsText) {
       setChosen((current) => (current === option.key ? null : option.key));
-      setReason("");
+      // Words already typed under "Answer differently" are the value of an option that needs one (#4794).
+      setReason(option.needsText ? text.trim() : "");
       return;
     }
     // Words typed under "Answer differently" go with the option.
@@ -360,7 +367,24 @@ export function DecisionCard({
               {confirming.confirm}
             </p>
           )}
-          {confirming.asksReason && (
+          {confirming.needsText && (
+            <div className="space-y-1.5">
+              <Label htmlFor={`${textId}-value`} className="text-default-secondary">
+                {confirming.needsText}
+              </Label>
+              <Textarea
+                id={`${textId}-value`}
+                aria-label={confirming.needsText}
+                aria-required
+                required
+                data-testid={`${testId}-needs-text`}
+                value={reason}
+                rows={2}
+                onChange={(e) => setReason(e.target.value)}
+              />
+            </div>
+          )}
+          {confirming.asksReason && !confirming.needsText && (
             <div className="space-y-1.5">
               <Label htmlFor={`${textId}-reason`} className="text-default-secondary">
                 {t_i18n("Why not? (optional: the agent sees this and can adapt)")}
@@ -371,18 +395,21 @@ export function DecisionCard({
                 value={reason} rows={2} onChange={(e) => setReason(e.target.value)} />
             </div>
           )}
-          <div className="flex items-center justify-end gap-2">
-            <Button variant="ghost" size="sm" className="h-9" disabled={pending} onClick={() => setChosen(null)}>
+          {/* A long option label never pushes Back out of the card: the row wraps and the Send label truncates with its tooltip (UX r1 B1 of #4826). */}
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+            <Button variant="ghost" size="sm" className="h-9 shrink-0" disabled={pending} onClick={() => setChosen(null)}>
               {t_i18n("Back")}
             </Button>
             <Button
               size="sm"
-              className="h-9"
-              disabled={disabled}
+              // The design-system Button wraps its children in an inline-flex span: without min-w-0 on it the
+              // label never truncates and overflows the button (lab, UX r2 self-check of #4826).
+              className="h-9 min-w-0 max-w-full [&>span]:min-w-0 [&>span]:max-w-full"
+              disabled={disabled || (!!confirming.needsText && !reason.trim())}
               data-testid={`${testId}-confirm-send`}
               onClick={() => onAnswer({ option: confirming.key, text: reason.trim() || undefined })}
             >
-              {t_i18n("Confirm: {option}", { option: confirming.label })}
+              <TruncatedText text={t_i18n("Confirm: {option}", { option: confirming.label })} />
             </Button>
           </div>
         </div>
