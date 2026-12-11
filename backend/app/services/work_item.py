@@ -4924,6 +4924,46 @@ async def _open_ux_gates(db: Any, item: WorkItem, bindings: list[dict]) -> dict[
     return found
 
 
+#: The CTEM re-test items whose run stops at the case's validation gate (#4920).
+_CTEM_RETEST_KEY = re.compile(r"^ctem:f[12]:retest:(?P<case>[0-9a-fA-F-]{36})$")
+#: The validation gate a re-test waits on, keyed by the case id.
+CTEM_VALIDATION_GATE_PREFIX = "ctem:validation:"
+
+
+async def _open_validation_gate(db: Any, item: WorkItem) -> str | None:
+    """The open ``ctem:validation:`` decision of a CTEM re-test item's case, else ``None`` (#4920).
+
+    A "Re-test due" run that stops at the gate files that decision (or finds it
+    open) and ends: released to the queue, the item would be dispatched again
+    while the gate still waits, run after run. Never raises: an unreadable gate
+    is no gate.
+    """
+    match = _CTEM_RETEST_KEY.match(str(getattr(item, "correlation_key", None) or ""))
+    if match is None or getattr(item, "user_id", None) is None:
+        return None
+    case_id = safe_uuid(match.group("case"))
+    if case_id is None:
+        return None
+    try:
+        gate_id = (
+            await db.execute(
+                select(WorkItem.id)
+                .where(
+                    WorkItem.user_id == item.user_id,
+                    WorkItem.correlation_key == f"{CTEM_VALIDATION_GATE_PREFIX}{case_id}",
+                    WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
+                    WorkItem.id != item.id,
+                )
+                .order_by(WorkItem.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+    except Exception as exc:
+        logger.info("Validation gate of work item %s not read at run end: %s", item.id, format_exception_message(exc))
+        return None
+    return str(gate_id) if gate_id is not None else None
+
+
 async def settle_inbox_work_item(
     work_item_id: str,
     *,
@@ -4980,6 +5020,10 @@ async def settle_inbox_work_item(
       is ``blocked`` with a reason naming the runs, never re-dispatched in a
       loop. Its own status was never ``done``: the requester never reads done
       on an unanswered tasking.
+    * ``blocked`` (validation gate) - *may_complete* is false and the item is
+      a CTEM re-test (``ctem:f1:retest:`` / ``ctem:f2:retest:``) whose case
+      has an open ``ctem:validation:`` decision: blocked on that decision, not
+      released, so it is dispatched again only once the gate is answered (#4920).
     * ``completed`` - otherwise ``done`` with *result*.
 
     Returns ``None`` when the item is not found or not visible.
@@ -5038,6 +5082,11 @@ async def settle_inbox_work_item(
             # merge or a CI completion, is what the item waits for (#11730).
             gates = await _open_ux_gates(db, item, pending)
         deferred_until = getattr(item, "not_before", None)
+        validation_gate = (
+            await _open_validation_gate(db, item)
+            if item.status != "blocked" and not pending and not may_complete
+            else None
+        )
         outcome: InboxSettlement
         if item.status == "blocked":
             outcome = "blocked"
@@ -5216,6 +5265,28 @@ async def settle_inbox_work_item(
                 {
                     "at": now.isoformat(),
                     "text": f"The inbox run ended with {names} still open ({stamp}): {path}",
+                },
+            ]
+        elif validation_gate is not None:
+            # A re-test stopped at its case's validation gate waits for that answer, never
+            # back in the queue while it waits (#4920): one dispatch per gate wait.
+            outcome = "blocked"
+            item.status = "blocked"
+            item.not_before = None
+            item.blocked_on = normalize_blocked_on(
+                [*(getattr(item, "blocked_on", None) or []), validation_gate], own_id=item.id
+            )
+            item.blocked_reason = normalize_blocked_reason(
+                f"WAITS FOR: the validation decision {validation_gate} of this case; released by its answer"
+            )
+            item.claim_notes = [
+                *(item.claim_notes or []),
+                {
+                    "at": now.isoformat(),
+                    "text": (
+                        f"The inbox run {run_id or 'unknown'} ended at the case's validation gate: blocked on "
+                        f"decision {validation_gate}, not released to the queue"
+                    ),
                 },
             ]
         elif not may_complete and deferred_until is not None and deferred_until > now:
