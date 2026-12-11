@@ -828,7 +828,8 @@ export function useSyncDestinationNow() {
   const qc = useQueryClient();
   return useMutation<DestinationModuleView, Error, { module: string }>({
     mutationFn: ({ module }) => api.post(`/exposure-findings/destination-modules/${module}/sync-now`, {}),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["exposure-findings"] }),
+    // A refusal reads the cards again too: a destination paused or switched off elsewhere shows its true state.
+    onSettled: () => void qc.invalidateQueries({ queryKey: ["exposure-findings"] }),
     // The card toasts the server's reason itself (a 409 "paused: resume it first"): one toast, never two.
     meta: { suppressGlobalErrorToast: true },
   });

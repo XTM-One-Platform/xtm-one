@@ -157,13 +157,18 @@ describe("Sync now on a destination card (#5058)", () => {
 
   it("says why the sync did not start", async () => {
     serve({ ...opencti({ matched: 1 }), run_status: null });
-    api.post.mockRejectedValue(new Error("The findings push to opencti is paused: resume it first"));
+    api.post.mockRejectedValue(new Error("The findings push to OpenCTI is paused: resume it first"));
     renderWithProviders(<SignalsDestinationsTab />);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Sync OpenCTI now" }));
+    const button = await screen.findByRole("button", { name: "Sync OpenCTI now" });
+    const listReads = () => api.get.mock.calls.filter(([p]) => p === "/exposure-findings/destination-modules").length;
+    const before = listReads();
+    await user.click(button);
     expect(await screen.findByText("The sync did not start")).toBeInTheDocument();
     // The server's reason, never the generic "Request failed" (UX r1 B2 on #5061).
-    expect(screen.getByText("The findings push to opencti is paused: resume it first")).toBeInTheDocument();
+    expect(screen.getByText("The findings push to OpenCTI is paused: resume it first")).toBeInTheDocument();
+    // A refusal reads the cards again, so a destination paused elsewhere shows Paused at once (UX r2 B2 on #5061).
+    await waitFor(() => expect(listReads()).toBeGreaterThan(before));
   });
 
   it("keeps the four counts 2 by 2 before the first run: Matched reads Never (UX r1 B4 on #5061)", async () => {

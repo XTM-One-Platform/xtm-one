@@ -87,6 +87,8 @@ async def test_an_off_or_paused_destination_is_refused(clock: dict, over: dict, 
     with pytest.raises(dest.DestinationRefusedError) as refused:
         await dest.sync_now(_on(**over), "opencti")
     assert refused.value.status == 409 and word in refused.value.detail
+    # The person reads the product's name, never the module key (UX round 2, B1).
+    assert "OpenCTI" in refused.value.detail and "opencti" not in refused.value.detail
 
 
 async def test_a_paused_destination_never_reads_as_queued(clock: dict) -> None:

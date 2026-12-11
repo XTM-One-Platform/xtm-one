@@ -35,6 +35,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import exposure_distribution as distribution
+from app.services.dashboard_platform import PLATFORM_NAMES
 
 #: The sync filter key that switches each module's findings push on.
 SWITCH: dict[str, str] = {"opencrq": "findings", "opencti": "push_findings", "openaev": "findings"}
@@ -292,9 +293,9 @@ async def sync_now(sync: Any, module: str) -> bool:
     from app.services import organization_context_sync as syncs
 
     if not (sync.filters or {}).get(SWITCH[module]):
-        raise DestinationRefusedError(409, f"The findings push to {module} is off: enable it first")
+        raise DestinationRefusedError(409, f"The findings push to {PLATFORM_NAMES[module]} is off: enable it first")
     if not sync.enabled or sync.paused_reason:
-        raise DestinationRefusedError(409, f"The findings push to {module} is paused: resume it first")
+        raise DestinationRefusedError(409, f"The findings push to {PLATFORM_NAMES[module]} is paused: resume it first")
     if await run_status(sync) is not None:
         return False
     syncs.queue_now(sync, _now())
@@ -311,10 +312,10 @@ async def opencti_markings(db: AsyncSession, user_id: uuid.UUID) -> list[dict[st
 
     gql = await opencti_gql(db, str(user_id))
     if isinstance(gql, str):
-        raise DestinationRefusedError(400, f"opencti is not connected for the run-as user: {gql}")
+        raise DestinationRefusedError(400, f"OpenCTI is not connected for the run-as user: {gql}")
     nodes, err = await fetch_markings(gql)
     if err:
-        raise DestinationRefusedError(502, f"opencti did not answer: {err}"[:500])
+        raise DestinationRefusedError(502, f"OpenCTI did not answer: {err}"[:500])
     out: list[dict[str, str]] = []
     for node in nodes:
         stix_id = str(node.get("standard_id") or "")

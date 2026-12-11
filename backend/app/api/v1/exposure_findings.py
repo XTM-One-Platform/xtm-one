@@ -279,15 +279,17 @@ async def enable_destination_module(
     """Switch findings on for the module with these filters and run-as; the outbound assets sync is created when absent."""
     _require_xtm_one()
     from app.services import exposure_destinations as dest
+    from app.services.dashboard_platform import PLATFORM_NAMES
 
     async def go() -> Any:
         dest.check_module(module)
+        name = PLATFORM_NAMES[module]
         run_as = await _run_as(db, user, module, body.run_as_user_id)
         connected, supported, unreachable = await dest.readiness(db, module, run_as)
         if not connected:
-            raise dest.DestinationRefusedError(400, f"{module} is not connected for the run-as user")
+            raise dest.DestinationRefusedError(400, f"{name} is not connected for the run-as user")
         if unreachable:
-            raise dest.DestinationRefusedError(502, f"{module} did not answer: {unreachable}")
+            raise dest.DestinationRefusedError(502, f"{name} did not answer: {unreachable}")
         if not supported:
             raise dest.DestinationRefusedError(409, "Module does not support this push yet")
         return await dest.enable(db, module, run_as=run_as, finding=dest.clean_filters(module, body.filters))
