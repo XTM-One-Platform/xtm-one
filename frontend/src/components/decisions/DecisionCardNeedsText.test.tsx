@@ -49,4 +49,21 @@ describe("an option that needs the typed value (#4794)", () => {
     fireEvent.click(send);
     expect(onAnswer).toHaveBeenCalledWith({ option: "read", text: "7.12.4" });
   });
+
+  it("keeps Back in the card when the option label is long (UX r1 B1 of #4826)", () => {
+    const label = "I read the running version on every in-scope endpoint and typed it below ".repeat(3).trim();
+    renderWithProviders(
+      <DecisionCard
+        view={{ question: "Which version runs there?", options: [{ key: "read", label, needsText: "Type the version" }] }}
+        canAnswer
+        onAnswer={vi.fn()}
+        testId="lg"
+      />,
+    );
+    fireEvent.click(screen.getByTestId("lg-option"));
+    const send = screen.getByTestId("lg-confirm-send");
+    // The Send label keeps its full text (truncated on screen, whole in its tooltip), and Back stays in the card.
+    expect(send).toHaveTextContent(`Confirm: ${label}`);
+    expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
+  });
 });

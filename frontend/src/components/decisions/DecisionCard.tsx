@@ -41,6 +41,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DisclosureSummary } from "@/components/ui/disclosure";
 import { Label } from "@/components/ui/label";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import { useFormatter } from "@/i18n";
 import { formatShortDateTimeIntl } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
@@ -394,18 +395,19 @@ export function DecisionCard({
                 value={reason} rows={2} onChange={(e) => setReason(e.target.value)} />
             </div>
           )}
-          <div className="flex items-center justify-end gap-2">
-            <Button variant="ghost" size="sm" className="h-9" disabled={pending} onClick={() => setChosen(null)}>
+          {/* A long option label never pushes Back out of the card: the row wraps and the Send label truncates with its tooltip (UX r1 B1 of #4826). */}
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+            <Button variant="ghost" size="sm" className="h-9 shrink-0" disabled={pending} onClick={() => setChosen(null)}>
               {t_i18n("Back")}
             </Button>
             <Button
               size="sm"
-              className="h-9"
+              className="h-9 min-w-0 max-w-full"
               disabled={disabled || (!!confirming.needsText && !reason.trim())}
               data-testid={`${testId}-confirm-send`}
               onClick={() => onAnswer({ option: confirming.key, text: reason.trim() || undefined })}
             >
-              {t_i18n("Confirm: {option}", { option: confirming.label })}
+              <TruncatedText text={t_i18n("Confirm: {option}", { option: confirming.label })} />
             </Button>
           </div>
         </div>
