@@ -24205,5 +24205,10 @@
   "Waiting {wait}": "Esperando desde hace {wait}",
   "Deadline {date}": "Fecha límite {date}",
   "Hide details": "Ocultar detalles",
-  "Production change": "Cambio en producción"
+  "Production change": "Cambio en producción",
+  "Agent read, next try {date}, {agent}: {what}": "Lectura de un agente, próximo intento el {date}, {agent}: {what}",
+  "Agent read by {agent}: {what}": "Lectura del agente {agent}: {what}",
+  "Agent read, next try {date}: {what}": "Lectura de un agente, próximo intento el {date}: {what}",
+  "Agent read: {what}": "Lectura de un agente: {what}",
+  "Agent read (list cell)": "Lectura de agente"
 }
