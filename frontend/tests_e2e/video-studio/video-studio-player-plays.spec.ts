@@ -249,6 +249,9 @@ interface Sample {
   /** The voice or the bed element is seeking at the read: a drift read then is the seek's, recorded with the peak. */
   voiceSeeking: boolean;
   bedSeeking: boolean;
+  /** The voice and the bed elements' readyState at the read (-1: none): the player moves a sound only from 3 (#3507). */
+  voiceReady: number;
+  bedReady: number;
 }
 
 /** Picture, voice and bed read in ONE synchronous task of the page, so the three are compared at one instant. */
@@ -280,6 +283,8 @@ async function sample(page: Page, lines: Line[]): Promise<Sample> {
         bedPaused: track.paused,
         voiceSeeking: track.seeking,
         bedSeeking: track.seeking,
+        voiceReady: track.readyState,
+        bedReady: track.readyState,
       };
     }
     const bed = bedNode as HTMLAudioElement;
@@ -297,10 +302,34 @@ async function sample(page: Page, lines: Line[]): Promise<Sample> {
       bedPaused: bed.paused,
       voiceSeeking: voice?.seeking ?? false,
       bedSeeking: bed.seeking,
+      voiceReady: voice?.readyState ?? -1,
+      bedReady: bed.readyState,
     };
   }, lines);
   if (!read) throw new Error('the preview frame or the bed is not on the page');
   return read;
+}
+
+interface DriftPeak {
+  picture: number;
+  seeking: boolean;
+  ready: [number, number];
+  lead: number;
+  step: number | null;
+  ms: number;
+}
+
+/** One held drift peak, read at sample `s` against the sample before it. */
+function driftPeak(s: Sample, prev: Sample, picture: number, lead: number, lane: 'voice' | 'bed'): DriftPeak {
+  const round = (v: number) => Math.round(v * 1000) / 1000;
+  return {
+    picture: Math.round(picture * 100) / 100,
+    seeking: lane === 'voice' ? s.voiceSeeking : s.bedSeeking,
+    ready: lane === 'voice' ? [prev.voiceReady, s.voiceReady] : [prev.bedReady, s.bedReady],
+    lead: round(lead),
+    step: prev.picture === null ? null : round(picture - prev.picture),
+    ms: Math.round(s.wall - prev.wall),
+  };
 }
 
 interface Metrics {
@@ -323,9 +352,14 @@ interface Metrics {
    */
   maxVoiceDriftS: number;
   maxBedDriftS: number;
-  /** Where each held peak was read (picture time) and whether its sound was seeking then. */
-  maxVoiceDriftAt: { picture: number; seeking: boolean } | null;
-  maxBedDriftAt: { picture: number; seeking: boolean } | null;
+  /**
+   * Where each held peak was read (picture time), whether its sound was seeking then, and why the player did not close
+   * it (#3507: nightly 48709038259 held 0.11 s on the one soundtrack, not seeking): the sound's readyState at this
+   * sample and the one before, the sound minus the picture (positive: the sound ahead), and the picture's step and the
+   * page ms since the sample before (a picture that jumps reads as a sound left behind).
+   */
+  maxVoiceDriftAt: DriftPeak | null;
+  maxBedDriftAt: DriftPeak | null;
   /** The largest drift read at one sample, recorded as evidence only. */
   maxVoiceSpikeS: number;
   maxBedSpikeS: number;
@@ -440,7 +474,7 @@ function measure(name: string, from: number, pressed: number, samples: Sample[],
         const held = lastVoice?.at === i - 1 ? Math.min(drift, lastVoice.drift) : 0;
         if (held > m.maxVoiceDriftS) {
           m.maxVoiceDriftS = held;
-          m.maxVoiceDriftAt = { picture: Math.round(picture * 100) / 100, seeking: s.voiceSeeking };
+          m.maxVoiceDriftAt = driftPeak(s, prev, picture, s.voice.time - offset, 'voice');
         }
         lastVoice = { at: i, drift };
       }
@@ -457,7 +491,7 @@ function measure(name: string, from: number, pressed: number, samples: Sample[],
         const held = lastBed?.at === i - 1 ? Math.min(drift, lastBed.drift) : 0;
         if (held > m.maxBedDriftS) {
           m.maxBedDriftS = held;
-          m.maxBedDriftAt = { picture: Math.round(picture * 100) / 100, seeking: s.bedSeeking };
+          m.maxBedDriftAt = driftPeak(s, prev, picture, s.bed - picture, 'bed');
         }
         lastBed = { at: i, drift };
       }

@@ -1656,6 +1656,9 @@ class SendMessageRequest(BaseModel):
     # from the @ menu (``GET /chat/conversation-references``). Those the sender
     # can open reach the agent as a brief and through ``read_conversation``.
     referenced_conversation_ids: list[str] | None = None
+    # The work items the message is about, named in its text by title only
+    # (#4884): the agent reads their ids in a brief, never the person.
+    referenced_work_item_ids: list[str] | None = None
 
     @model_validator(mode="after")
     def _content_or_decisions(self) -> SendMessageRequest:
@@ -3647,6 +3650,65 @@ async def turn_offers_code_interpreter(db: AsyncSession, conv: Conversation | No
         return False
 
 
+async def turn_offers_file_reader(db: AsyncSession, conv: Conversation | None, user_id: object) -> bool:
+    """Whether the next turn of *conv* offers ``read_file_content``; ``True`` on any doubt.
+
+    Every resume entry point passes it to ``turn_checkpoint.load_replay``, so
+    a cut result and the resume note never tell a turn without the files group
+    to call it (#4858). On a doubt the tool is named, as before the fix.
+    """
+    if conv is None:
+        return True
+    try:
+        user = await db.get(User, user_id)
+        if user is None:
+            return True
+        surface = await _turn_builtin_surface(db, conv, user)
+    except Exception as exc:
+        logger.debug("File reader offer not resolved for a resume: %s", format_exception_message(exc))
+        return True
+    if surface is None:
+        return True
+    from app.services.turn_checkpoint import file_reader_callable
+
+    builtin_ids, deny_list, allowed_map = surface
+    return file_reader_callable(builtin_ids, deny_list, allowed_map)
+
+
+async def _turn_builtin_surface(
+    db: AsyncSession, conv: Conversation, user: User
+) -> tuple[list[str], list[str] | None, dict[str, list[str] | None] | None] | None:
+    """The built-in selection, deny list and allow list the next turn of *conv* wires from; ``None`` for no turn.
+
+    The selection the conversation saved, else the agent's own list (or the
+    General Assistant's with the user's profile override); ``None`` when the
+    conversation's agent is missing or disabled (nothing will run a turn).
+    """
+    selection: list[str] | None = None
+    saved = (saved_tool_selection(conv) or {}).get("builtin_tool_ids")
+    if isinstance(saved, list):
+        selection = [str(tool_id) for tool_id in saved]
+    if conv.agent_id:
+        from app.models.agent import Agent
+
+        agent = (await db.execute(select(Agent).where(Agent.id == conv.agent_id))).scalar_one_or_none()
+        if agent is None or not agent.enabled:
+            # A disabled agent runs no turn: nothing will offer the tool.
+            return None
+        builtin_ids = selection if selection is not None else list(agent.builtin_tool_ids or [])
+        allowed = getattr(agent, "builtin_allowed_tools", None)
+        return builtin_ids, agent.tool_deny_list, allowed if isinstance(allowed, dict) else None
+    from app.models.general_assistant_config import GeneralAssistantConfig, general_assistant_builtin_tool_ids
+
+    ga_config = (await db.execute(select(GeneralAssistantConfig).limit(1))).scalar_one_or_none()
+    builtin_ids = (
+        selection
+        if selection is not None
+        else general_assistant_builtin_tool_ids(ga_config.builtin_tool_ids if ga_config else None, user)
+    )
+    return list(builtin_ids or []), None, None
+
+
 async def _upload_offers_code_interpreter(db: AsyncSession, conv: Conversation, user: User) -> bool:
     """Whether the turn that reads an upload message offers the code interpreter.
 
@@ -3664,29 +3726,10 @@ async def _upload_offers_code_interpreter(db: AsyncSession, conv: Conversation, 
     """
     if security_option("disable_code_interpreter"):
         return False
-    selection: list[str] | None = None
-    saved = (saved_tool_selection(conv) or {}).get("builtin_tool_ids")
-    if isinstance(saved, list):
-        selection = [str(tool_id) for tool_id in saved]
-    deny_list: list[str] | None = None
-    if conv.agent_id:
-        from app.models.agent import Agent
-
-        agent = (await db.execute(select(Agent).where(Agent.id == conv.agent_id))).scalar_one_or_none()
-        if agent is None or not agent.enabled:
-            # A disabled agent runs no turn: nothing will offer the tool.
-            return False
-        builtin_ids = selection if selection is not None else list(agent.builtin_tool_ids or [])
-        deny_list = agent.tool_deny_list
-    else:
-        from app.models.general_assistant_config import GeneralAssistantConfig, general_assistant_builtin_tool_ids
-
-        ga_config = (await db.execute(select(GeneralAssistantConfig).limit(1))).scalar_one_or_none()
-        builtin_ids = (
-            selection
-            if selection is not None
-            else general_assistant_builtin_tool_ids(ga_config.builtin_tool_ids if ga_config else None, user)
-        )
+    surface = await _turn_builtin_surface(db, conv, user)
+    if surface is None:
+        return False
+    builtin_ids, deny_list, _allowed = surface
     if "code_interpreter" not in builtin_ids:
         return False
     from app.services.builtin_tools import apply_tool_deny_list, build_code_interpreter_tool
@@ -5142,6 +5185,10 @@ async def send_message(
         db, user, body.referenced_conversation_ids, current_conversation_id=conv.id
     )
     reference_brief = await build_reference_brief(db, reference_resolution)
+    # Work items the message names by title (#4884): their ids in a brief.
+    from app.services.work_item_references import build_work_item_brief, join_briefs
+
+    reference_brief = join_briefs(reference_brief, await build_work_item_brief(user.id, body.referenced_work_item_ids))
     attachment_meta_json = with_conversation_refs(attachment_meta_json, reference_resolution)
     # Video Studio: the scene on screen stays with the request (get_video feedback reads it).
     if conv.video_project_id is not None:
@@ -5581,7 +5628,11 @@ async def send_message(
 
         # Same resume and checkpoint as the web chat turn.
         _rest_resumed, _rest_replay = await turn_checkpoint.load_replay(
-            db, conv_id, user_id=user.id, code_interpreter=await _upload_offers_code_interpreter(db, conv, user)
+            db,
+            conv_id,
+            user_id=user.id,
+            code_interpreter=await _upload_offers_code_interpreter(db, conv, user),
+            file_reader=await turn_offers_file_reader(db, conv, user.id),
         )
         if _rest_replay:
             history = [*history, *_rest_replay]
@@ -8701,6 +8752,17 @@ async def run_chat_connection(
                 current_conversation_id=conv.id,
             )
             turn_reference_brief = await build_reference_brief(db, turn_reference_resolution)
+            # Work items the message names by title (#4884): the REST path's rule.
+            from app.services.work_item_references import (
+                REFERENCED_WORK_ITEMS_FIELD,
+                build_work_item_brief,
+                join_briefs,
+            )
+
+            turn_reference_brief = join_briefs(
+                turn_reference_brief,
+                await build_work_item_brief(user_id, data.get(REFERENCED_WORK_ITEMS_FIELD)),
+            )
             turn_attachment_meta_json = with_conversation_refs(
                 turn_attachment_meta_json, turn_reference_resolution
             )
@@ -9239,6 +9301,7 @@ async def run_chat_connection(
                 conv_id,
                 user_id=user_id,
                 code_interpreter=await turn_offers_code_interpreter(db, conv, user_id),
+                file_reader=await turn_offers_file_reader(db, conv, user_id),
             )
             if _turn_replay:
                 history = [*history, *_turn_replay]

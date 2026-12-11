@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: Apache-2.0
+// The signals configuration Overview as a small dashboard (#4786): no flow, a banner only when something needs action,
+// five number tiles, the signals per day by lens, the busiest sources and trigger paths; the first-run state unchanged.
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+
+import { api } from "@/lib/api";
+import { renderWithProviders } from "@/testing/providers";
+import type { CtemAddedSource, CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
+import { SignalsOverviewTab } from "./SignalsOverviewTab";
+
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn(), postForm: vi.fn() },
+}));
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: true }) }));
+vi.mock("@/hooks/api/useIntegrationApi", () => ({ useIntegrations: () => ({ data: [] }) }));
+
+const get = vi.mocked(api.get);
+
+const source = (provider: string, integration: string, over: Partial<CtemAddedSource> = {}): CtemAddedSource => ({
+  provider,
+  integration_id: integration,
+  name: provider,
+  status: "connected",
+  paused: false,
+  state: "reading",
+  kinds: [],
+  findings_30d: 0,
+  last_seen_at: null,
+  origin: "person",
+  created_by: null,
+  created_at: null,
+  paths: [],
+  ...over,
+});
+
+const fedPath = (id: string, count: number): CtemSignalPath =>
+  ({
+    id,
+    label: id,
+    default_lens: "inside",
+    listener: true,
+    counts: {},
+    total: count,
+    configured: true,
+    count_30d: count,
+    sources: [{ provider: "github", kind: "listener", event: "", bound: true }],
+  }) as CtemSignalPath;
+
+function serve(sources: CtemAddedSource[], paths: CtemSignalPath[], destinations: unknown[] = []) {
+  const today = new Date();
+  const day = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate())).toISOString();
+  get.mockImplementation(async (raw: unknown) => {
+    const url = typeof raw === "string" ? raw : "";
+    if (url.startsWith("/ctem-signals/added-sources?")) return { total: sources.length, offset: 0, limit: 200, sources };
+    if (url === "/ctem-signals/paths") return { paths };
+    if (url === "/exposure-findings/destinations") return { destinations };
+    if (url.includes("group_by=recorded_day")) return { total: 5, group_by: ["recorded_day", "lens"], rows: [{ recorded_day: day, lens: "inside", count: 5 }] };
+    if (url.includes("group_by=source")) return { total: 5, group_by: ["source"], rows: [{ source: "github", count: 5 }] };
+    return {};
+  });
+}
+
+function renderTab() {
+  return renderWithProviders(
+    <MemoryRouter>
+      <SignalsOverviewTab />
+    </MemoryRouter>,
+  );
+}
+
+describe("signals configuration Overview dashboard (#4786)", () => {
+  beforeEach(() => get.mockReset());
+
+  it("keeps the first-run state with no source added", async () => {
+    serve([], [fedPath("new_vulnerability", 0)]);
+    renderTab();
+    expect(await screen.findByTestId("ctem-signals-overview-first-run")).toBeTruthy();
+    expect(screen.getByTestId("ctem-signals-overview-add-source")).toBeTruthy();
+  });
+
+  it("shows the tiles, the chart and the top lists, and no banner when nothing needs action", async () => {
+    serve([source("github", "gh-1", { findings_30d: 4 }), source("aikido", "a1", { state: "paused", findings_30d: 2 })], [fedPath("new_vulnerability", 5), fedPath("code_flaw", 0)]);
+    renderTab();
+    expect(await screen.findByTestId("ctem-signals-overview-tiles")).toBeTruthy();
+    expect(screen.queryByTestId("ctem-signals-overview-needs-action")).toBeNull();
+    expect(screen.getByTestId("ctem-number-tile-overview-sources-value").textContent).toBe("2");
+    expect(screen.getByTestId("ctem-number-tile-overview-paths-value").textContent).toBe("2");
+    expect(screen.getByTestId("ctem-number-tile-overview-findings-value").textContent).toBe("6");
+    expect(screen.getByTestId("ctem-number-tile-overview-destinations-value").textContent).toBe("0");
+    expect(screen.getByTestId("ctem-number-tile-overview-destinations").textContent).toContain("none on");
+    expect(await screen.findByTestId("ctem-signals-overview-chart")).toBeTruthy();
+    expect((await screen.findByTestId("ctem-number-tile-overview-signals-value")).textContent).toBe("5");
+    expect(screen.getByTestId("ctem-signals-overview-top-paths").textContent).toContain("new_vulnerability");
+    expect(screen.getByTestId("ctem-signals-overview-top-paths").textContent).not.toContain("code_flaw");
+    expect(screen.getByTestId("ctem-signals-overview-top-sources").textContent).toContain("GitHub");
+    expect(screen.queryByText("Coming")).toBeNull();
+  });
+
+  it("links a top source with no added source to the signals list filtered on it, over the window (#4786 retest C5)", async () => {
+    serve([source("aikido", "a1")], [fedPath("new_vulnerability", 5)]);
+    renderTab();
+    const top = await screen.findByTestId("ctem-signals-overview-top-sources");
+    const row = await within(top).findByRole("link", { name: /GitHub/ });
+    const target = new URL(row.getAttribute("href") ?? "", "http://x");
+    expect(target.pathname).toBe("/ctem/signals");
+    expect(target.searchParams.get("s_f_source")).toBe("github");
+    expect(target.searchParams.get("recorded_since")).toBeTruthy();
+  });
+
+  it("links a top source with one added source to that source's page", async () => {
+    serve([source("github", "gh-1")], [fedPath("new_vulnerability", 5)]);
+    renderTab();
+    const top = await screen.findByTestId("ctem-signals-overview-top-sources");
+    const row = await within(top).findByRole("link", { name: /GitHub/ });
+    expect(row.getAttribute("href")).not.toContain("/ctem/signals?");
+  });
+
+  it("raises the banner for a source in error, an unfed path and a failing destination", async () => {
+    const unfed = { ...fedPath("code_flaw", 0), sources: [] } as CtemSignalPath;
+    serve(
+      [source("github", "gh-1", { state: "error" })],
+      [fedPath("new_vulnerability", 1), unfed],
+      [{ sync_id: "s1", destination: "opencti", enabled: true, state: "error", last_run_at: null, last_success_at: null }],
+    );
+    renderTab();
+    expect(await screen.findByTestId("ctem-signals-overview-needs-action")).toBeTruthy();
+    expect(screen.getByTestId("ctem-signals-overview-sources-error")).toBeTruthy();
+    expect(screen.getByTestId("ctem-signals-overview-paths-unfed")).toBeTruthy();
+    expect(await screen.findByTestId("ctem-signals-overview-destinations-failing")).toBeTruthy();
+  });
+});

@@ -21,6 +21,7 @@ const AUTH_METHOD_LABELS = {
   none: "None (unauthenticated)",
   client_credentials: "OAuth 2.0 client credentials",
   oauth_password: "OAuth 2.0 password grant",
+  device_sign_in: "Sign-in with a code",
 } as const;
 const AUTH_METHOD_LABEL_BY_TYPE: Readonly<Record<string, string>> = AUTH_METHOD_LABELS;
 
@@ -41,7 +42,12 @@ export function StatusCard({ integration, catalogEntry, onAuthorize }: { integra
   const hasClientCertificate = typeof integration.extra_config?.client_certificate === "string";
   // Its validity comes with the spec (shared with the API Spec tab's query).
   const certificate = useIntegrationOpenAPISpec(integration.id, hasClientCertificate && integration.provider === "openapi").data?.client_certificate;
-  const authMethod = integration.auth_type === "none" && hasClientCertificate ? "Client certificate (mutual TLS)" : AUTH_METHOD_LABEL_BY_TYPE[integration.auth_type];
+  // A provider whose own app signs each person in with a code has no OAuth
+  // client: no client ID or secret to set, only the token the sign-in gives.
+  const signsInWithCode = integration.auth_type === "oauth" && Boolean(catalogEntry?.device_sign_in);
+  const authMethod = integration.auth_type === "none" && hasClientCertificate
+    ? "Client certificate (mutual TLS)"
+    : AUTH_METHOD_LABEL_BY_TYPE[signsInWithCode ? "device_sign_in" : integration.auth_type];
   // Spec-imported APIs often use public OAuth clients: a missing secret is not an error there.
   const missingSecretClass = catalogEntry?.spec_import ? "h-3 w-3 text-default-secondary" : "h-3 w-3 text-feedback-error-primary";
 
@@ -88,7 +94,13 @@ export function StatusCard({ integration, catalogEntry, onAuthorize }: { integra
         <div className="rounded-sm bg-elevation-hover p-3">
           <div className="content-compact font-medium text-default-secondary mb-2">{t_i18n("Credentials")}</div>
           <div className="grid grid-cols-2 gap-2 content-compact">
-            {integration.auth_type === "oauth" && (
+            {signsInWithCode && (
+              <div className="flex items-center gap-1.5">
+                {integration.has_access_token ? <CheckCircle2 className="h-3 w-3 text-feedback-success-primary" /> : <XCircle className="h-3 w-3 text-default-secondary" />}
+                {t_i18n("Access token (via sign-in)")}
+              </div>
+            )}
+            {integration.auth_type === "oauth" && !signsInWithCode && (
               <>
                 <div className="flex items-center gap-1.5">
                   {integration.has_client_id ? <CheckCircle2 className="h-3 w-3 text-feedback-success-primary" /> : <XCircle className="h-3 w-3 text-feedback-error-primary" />}

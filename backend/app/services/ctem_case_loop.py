@@ -31,7 +31,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -328,6 +328,19 @@ def fix_of(signal: CtemSignal) -> CaseFix:
     # #4418: an OpenAEV finding that names no asset keys on the finding, never on the asset axis.
     axis = "finding" if finding else signal.subject_kind
     key = _bounded_key(f"{kind}:{axis}/{_norm(finding or signal.subject_ref)}")
+    threat = opencti_threat_key(signal, kind)
+    if threat:
+        # #4953: one OpenCTI threat is one case whatever name or alias it is delivered under, keyed on its
+        # internal id; an open case on the former name key (its name, its label or one of its aliases) is
+        # still joined, and gets the id key added there.
+        names = [signal.subject_ref, signal.subject_label, *(evidence.get("threat_aliases") or [])]
+        former = [_bounded_key(f"{kind}:{axis}/{_norm(n)}") for n in names if isinstance(n, str) and _norm(n)]
+        return CaseFix(
+            key=threat,
+            kind=kind,
+            title=_TITLES.get(kind, "Remediate {subject}").format(subject=subject)[:COLUMN_MAX],
+            aliases=tuple(dict.fromkeys(k for k in former if k != threat)),
+        )
     if kind == "manual" and signal.subject_kind == "vulnerability":
         exposure = _manual_exposure_key(signal)
         if exposure:
@@ -359,6 +372,29 @@ def fix_of(signal: CtemSignal) -> CaseFix:
         return CaseFix(key=key, kind=kind, title=decay.format(asset=asset)[:COLUMN_MAX])
     title = _TITLES.get(kind, "Remediate {subject}").format(subject=subject)[:COLUMN_MAX]
     return CaseFix(key=key, kind=kind, title=title)
+
+
+#: #4953: the OpenCTI types of a threat object (the relevant_threat listener's types), keyed on their internal id.
+OPENCTI_THREAT_TYPES = frozenset({"intrusion-set", "threat-actor", "threat-actor-group", "campaign", "malware"})
+
+
+def opencti_threat_key(signal: Any, kind: str) -> str:
+    """#4953: the case key of an OpenCTI threat object on its internal id, ``""`` for any other signal (pure).
+
+    The signal's ``source_external_id`` is the OpenCTI internal id (#2505), which a rename, a
+    merge or a delivery under another alias keeps; its name is not. An indicator sighting is
+    not a threat object (its external id is the sighting's own) and keeps its subject key.
+    """
+    if str(getattr(signal, "source_provider", "") or "").lower() != "opencti":
+        return ""
+    if getattr(signal, "subject_kind", None) != "threat":
+        return ""
+    evidence = getattr(signal, "evidence", None)
+    stix_type = str(evidence.get("stix_type") or "").lower() if isinstance(evidence, dict) else ""
+    internal = str(getattr(signal, "source_external_id", "") or "").strip()
+    if stix_type not in OPENCTI_THREAT_TYPES or not internal:
+        return ""
+    return _bounded_key(f"{kind}:threat/opencti:{internal.lower()}")
 
 
 def first_measurement_group(signal: Any) -> str:
@@ -1406,6 +1442,84 @@ async def join_case(
     return True
 
 
+#: #4840: the watchlist reasons an open case that already covers the fix overrides: admission thresholds
+#: decide whether a fix deserves a case, not whether a CVE belongs to a case that is already open.
+ADMISSION_HOLD_CODES: frozenset[str] = frozenset({"score_missing", "score_below_policy", "dev_dependency"})
+#: #4840: the ``reason_code`` of a held signal that joined the open case covering its fix.
+JOINED_OPEN_CASE_CODE = "joined_open_case"
+
+
+async def covering_case(db: AsyncSession, signal: CtemSignal, *, vertical: str = "cyber") -> CtemCase | None:
+    """The open upgrade case that already covers *signal*'s fix, ``None`` when none does (#4840).
+
+    The case holds the fix's key, one of its aliases, or a key of its family (the same package in
+    the same repository, #3197), and its target ``fixed_version`` is at or above the version the
+    signal needs: upgrading to the case's target fixes the signal too. A version that cannot be
+    compared never matches (doubt opens nothing). Reads only; the caller joins.
+    """
+    fix = fix_of(signal)
+    if fix.kind != "upgrade" or not fix.fixed_version:
+        return None
+    from app.services.ctem_fixed_version import compare_versions
+
+    wanted = {fix.key, canonical_key(fix.key), *fix.aliases}
+    for case in await _open_cases(db, signal.organization_id, vertical):
+        if case.remediation_kind != "upgrade" or not case.fixed_version:
+            continue
+        keys = case.keys or []
+        same = any(k in wanted or canonical_key(k) in wanted for k in keys)
+        if not same and not (fix.family and any(k.startswith(fix.family) for k in keys)):
+            continue
+        if compare_versions(fix.fixed_version, case.fixed_version) in (-1, 0):
+            return case
+    return None
+
+
+async def join_held_signal(
+    db: AsyncSession,
+    signal: CtemSignal,
+    *,
+    vertical: str = "cyber",
+    events: PendingEvents | None = None,
+    now: datetime | None = None,
+) -> CtemCase | None:
+    """Join a signal the gate held on an admission threshold to the open case covering its fix (#4840).
+
+    A signal held only on ``score_missing``, ``score_below_policy`` or ``dev_dependency`` whose fix an
+    open upgrade case already covers (:func:`covering_case`) is the same remediation: it joins that
+    case (its CVE then shows among the case's CVEs through the signal row) instead of the watchlist,
+    and its decision says so. Any other hold, a signal already in a case, no covering case, or case
+    opening paused for *vertical* (#1951) leaves the signal as the gate decided it. The caller commits.
+    """
+    decision = signal.decision if isinstance(signal.decision, dict) else {}
+    held = decision.get("reason_code")
+    # A gate row the caller built without a case link (a recheck or test stand-in) reads as not in a case.
+    in_case = getattr(signal, "case_id", None) is not None
+    if in_case or decision.get("outcome") != "watchlist" or held not in ADMISSION_HOLD_CODES:
+        return None
+    from app.services import ctem_case_opening as case_opening
+
+    if not await case_opening.is_on(db, vertical):
+        return None
+    case = await covering_case(db, signal, vertical=vertical)
+    if case is None:
+        return None
+    fix = fix_of(signal)
+    if fix.key not in (case.keys or []):
+        case.keys = [*(case.keys or []), fix.key]
+    held_key = (case.keys or [fix.key])[0]
+    signal.decision = {
+        **decision,
+        "outcome": "case",
+        "state": "confirmed",
+        "reason": f"joined open case {held_key}; admission thresholds not applied"[:COLUMN_MAX],
+        "reason_code": JOINED_OPEN_CASE_CODE,
+        "reason_params": {"case_key": held_key[:COLUMN_MAX], "held_on": held},
+    }
+    _link(db, signal, case, vertical=vertical, events=events, now=now or datetime.now(UTC), created=False)
+    return case
+
+
 def _link(
     db: AsyncSession,
     signal: CtemSignal,
@@ -1744,12 +1858,25 @@ async def record_validation(
     scope_label: str | None = None,
     source_mode: str | None = None,
     observed_at: datetime | str | None = None,
+    weakness: bool | None = None,
+    control: dict[str, Any] | None = None,
     actor: str = rules.SYSTEM_ACTOR,
     actor_kind: str = "system",
     events: PendingEvents | None = None,
     now: datetime | None = None,
 ) -> CtemCase:
     """Write a validation reference on *case* and move it: a pass proves, a fail reopens.
+
+    ``weakness`` (#4790), set by the agent that read the check: false when the check confirms
+    the observation but finds no weakness in it (TLS 1.2 accepted beside TLS 1.3, under a rule
+    that does not count TLS 1.2 as one). Such a check is written ``not_exposed`` with
+    ``validation`` evidence: a ``failed`` result is refused with it, naming that path, so a
+    benign confirmation never sends the case to remediation and its decision gate. Kept on the
+    entry when given.
+
+    ``control`` (#4772): the reachability control of a port check as
+    ``ctem_reachability_control.parse_control`` returns it, kept on the entry; ``answered`` is
+    ``None`` on a pending entry, and the final write of the same reference reads its target back.
 
     ``source_mode`` and ``observed_at`` (#4303): how the evidence was read (``active`` or
     ``passive``) and the source's own observation time, kept on the entry and named in the
@@ -1782,9 +1909,10 @@ async def record_validation(
     inject is (#1810). ``evidence_type`` (#1500):
     ``remediation`` (the fix in place: a version inventory showing every
     in-scope endpoint at or above the fixed build) or ``validation`` (a
-    detection or behaviour test) or ``exposure`` (#2118: a passive read that
-    confirms the case affected, written as ``failed``; ``conclusive`` then says
-    the read proves its claim). A pass that proves nothing is stored as
+    detection or behaviour test) or ``exposure`` (#2118: a read that confirms
+    a weakness on the case, written as ``failed``; ``conclusive`` then says the
+    read proves its claim; a read that confirms the observation but finds no
+    weakness is ``validation`` evidence written ``not_exposed``, #4790). A pass that proves nothing is stored as
     ``inconclusive`` (``reported_result`` keeps the word given), in the entry
     and the history event (#1692); one entry per ``(provider, ref)`` replaces a
     pending one, and the same outcome repeated only refreshes it. A patch or upgrade case resolves only on
@@ -1829,6 +1957,14 @@ async def record_validation(
         raise rules.CaseRuleError(
             "exposure evidence confirms the exposure: write it as failed (still exposed), never as a pass"
         )
+    if weakness is False and result == "failed":
+        # #4790: a check that confirms the observation but finds no weakness is not a failure.
+        raise rules.CaseRuleError(
+            "the check found no weakness: write it as not_exposed with evidence_type validation "
+            "and a note naming what it confirmed, never as failed"
+        )
+    if weakness is not None:
+        entry["weakness"] = bool(weakness)
     mode = (source_mode or "").strip().lower() or None
     if mode is not None and mode not in SOURCE_MODES:
         raise rules.CaseRuleError(f"unknown source_mode {source_mode!r}: active or passive")
@@ -1839,6 +1975,12 @@ async def record_validation(
         entry["source_mode"] = mode
     if observed is not None:
         entry["observed_at"] = observed.isoformat()
+    if control and str(control.get("target") or "").strip():
+        entry["control"] = {
+            "target": str(control["target"]).strip()[:200],
+            "answered": control.get("answered") if isinstance(control.get("answered"), bool) else None,
+            "source": str(control.get("source") or "profile")[:40],
+        }
     stale_reason = (
         passive_exposure_reason(observed, now, passive_exposure_max_age_days())
         if evidence_type == EXPOSURE_EVIDENCE and mode == PASSIVE_SOURCE
@@ -1954,6 +2096,7 @@ def record_ticket(
     actor: str = rules.SYSTEM_ACTOR,
     now: datetime | None = None,
     sync: dict[str, Any] | None = None,
+    gated: bool = False,
 ) -> CtemCase:
     """Write or update a ticket reference on *case* (#891).
 
@@ -1966,6 +2109,9 @@ def record_ticket(
     *sync* (#917) is the sync record of a ticket the sync layer manages:
     ``{state, since, error, fix, provider, correlation, external_status}``; it
     replaces the stored one and alone never raises a ``ticket`` event.
+
+    *gated* (#4974): the case waits on an open gate (``ctem_gate_order.waits_on_gate``); the
+    ``ticket`` event is still written, the case stays in ``waiting_decision``.
     """
     integration = (integration or "").strip()[:80]
     key = (key or "").strip()[:120]
@@ -2016,7 +2162,9 @@ def record_ticket(
             evidence=f"{integration}:{key}",
         )
     )
-    moved = case_status.after_ticket(case, now, status=status, actor=actor, evidence=f"{integration}:{key}")
+    moved = case_status.after_ticket(
+        case, now, status=status, actor=actor, evidence=f"{integration}:{key}", gated=gated
+    )
     if moved is not None:
         db.add(moved)
     return case
@@ -2238,8 +2386,9 @@ def record_attack_path(
     return case
 
 
-#: What happened at a gate of the fleet's approval catalog (CTEM-34, #916).
-GATE_OUTCOMES: tuple[str, ...] = ("passed_automatically", "waited", "answered")
+#: What happened at a gate of the fleet's approval catalog (CTEM-34, #916). ``cancelled``: the wait ended
+#: without an answer, its decision withdrawn or the case closed (#4777); it moves no status.
+GATE_OUTCOMES: tuple[str, ...] = ("passed_automatically", "waited", "answered", "cancelled")
 
 #: The gate whose outcome is bound to the threat package it was filed for (#4177).
 REVIEW_GATE_KEY = "ctem.analyst_review"
@@ -2251,8 +2400,14 @@ def package_ref(package: dict[str, Any] | None) -> str | None:
     """The reference of a threat package a review gate is bound to (#4177), ``None`` without a Grouping.
 
     ``package:<grouping uuid>`` then ``@<draft id>`` when the package sits in a
-    draft (its page is the draft page). The Grouping is read by its UUID, so its
-    internal id and its STIX id (``grouping--<uuid>``) name the same package.
+    draft (its page is the draft page). The UUID is the one *package* names,
+    its internal id or the UUID of a ``grouping--<uuid>`` it was given as. In
+    OpenCTI these are not the same Grouping identity: the standard id is a
+    UUIDv5 of the Grouping's contributing properties, and a Grouping created in
+    a draft can get another internal id once the draft is validated (#4863).
+    The reference is therefore only compared as written here; whether a live
+    Grouping of another UUID is the approved one is read in OpenCTI by
+    ``ctem_threat_package_live.verify_package`` (its standard id).
     """
     if not isinstance(package, dict):
         return None
@@ -2276,10 +2431,12 @@ def parse_package_ref(ref: str | None) -> tuple[str, str] | None:
 def same_package(ref: str | None, package: dict[str, Any] | None) -> bool:
     """Whether *package* is the package *ref* was filed for (#4177).
 
-    The same Grouping, and, when both sit in a draft, the same draft: a
+    The same Grouping UUID, and, when both sit in a draft, the same draft: a
     package rebuilt in another draft is another package, even under an equal
-    Grouping id. A package validated into the live graph keeps its Grouping and
-    loses its draft page, so it stays the package its review approved.
+    Grouping id. A package validated into the live graph loses its draft page
+    and may get another internal id (#4863): this pure comparison then answers
+    ``False``; the record-time check (``ctem_threat_package_live.verify_package``)
+    accepts that live Grouping when its standard id is the approved one's.
     """
     bound = parse_package_ref(ref)
     current = parse_package_ref(package_ref(package))
@@ -2388,6 +2545,7 @@ def record_gate(
     actor: str = rules.SYSTEM_ACTOR,
     now: datetime | None = None,
     package: str | None = None,
+    history: Iterable[Any] | None = None,
 ) -> CtemCase:
     """Write a loop gate on the case's history (CTEM-34, #916): passed automatically, waited or answered.
 
@@ -2399,15 +2557,22 @@ def record_gate(
     status (``ctem_case_status.after_gate``, #1503). *package* is the
     :func:`package_ref` a review gate is bound to (#4177), kept in ``issue``
     (a gate names no member): the package the decision was filed for, passed
-    or answered for. The caller commits.
+    or answered for. *history* (the case events before this write) makes a ``waited``
+    idempotent (#4839): when the newest event of the gate already waits, unanswered, the
+    gate is not asked a second time (the loop, then the SLA breach path, 44 s apart). The
+    caller commits.
     """
     from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
+    from app.services.ctem_gate_answer import unpaired_waited
 
     key = (key or "").strip()
     if key not in CTEM_GATE_KEYS:
         raise rules.CaseRuleError(f"unknown gate {key!r}: one of {', '.join(CTEM_GATE_KEYS)}")
     if outcome not in GATE_OUTCOMES:
         raise rules.CaseRuleError(f"unknown gate outcome {outcome!r}: one of {', '.join(GATE_OUTCOMES)}")
+    if outcome == "waited" and history is not None and unpaired_waited(history, key) is not None:
+        # Already asked and not answered yet: one ask, one answer.
+        return case
     db.add(
         _event(
             case.id,
@@ -2443,14 +2608,22 @@ def record_evidence_request(
 ) -> CtemCase:
     """Write an evidence request on the case (#2798): a fact scoping could not read, asked instead of a close.
 
-    *request* is ``{what, assets, status}``: what to confirm, on which assets, and ``open`` (asked,
-    the default) or ``answered`` (the fact was read or confirmed; *what* names the request it answers).
-    One ``evidence_request`` event: ``to`` the status, ``reason`` what, ``evidence`` the assets. While a
+    *request* is ``{what, assets, status, reader, agent, next_try_at}``: what to confirm, on which assets,
+    and ``open`` (asked, the default) or ``answered`` (the fact was read or confirmed; *what* names the
+    request it answers). ``reader`` (#4849) says who answers an open request: ``person`` (the default) or
+    ``agent``, a fleet member reading it through a bound integration, with that ``agent`` and the loop's
+    ``next_try_at``; an agent read never parks the case on a decision. ``none`` (#4877): no connected source
+    reads the fact; it names the ``sources`` checked and the ``remediation`` proposed (what to do and the
+    readable proof of it), never parks the case on a person and goes to the ``ctem.mobilize`` gate instead.
+    One ``evidence_request`` event: ``to`` the status, ``reason`` what, ``evidence`` the assets, ``from``
+    the reader of an agent read (``ctem_gate_order.evidence_reader_value``). While a
     request is open, the case goes to no close gate at scoping (``ctem_gate_order.close_at_scoping_refusal``).
     With *history* (the case events before this write), the request also moves the case status
     (``ctem_case_status.after_evidence_request``): an open request parks a case in scoping on the person
     asked (``waiting_decision``), the last answer sends it back to ``analyzing``. The caller commits.
     """
+    from app.services.ctem_gate_order import EVIDENCE_READERS, NO_READER, evidence_reader_value
+
     if not isinstance(request, dict):
         raise rules.CaseRuleError("evidence_request must be an object with what, assets and status")
     what = str(request.get("what") or "").strip()[:2000]
@@ -2462,9 +2635,48 @@ def record_evidence_request(
         raise rules.CaseRuleError("evidence_request needs what to confirm")
     if status == "open" and not assets:
         raise rules.CaseRuleError("an open evidence_request names the assets the fact is confirmed on")
+    reader = str(request.get("reader") or "person").strip()
+    if reader not in EVIDENCE_READERS:
+        raise rules.CaseRuleError(f"evidence_request.reader must be one of {', '.join(EVIDENCE_READERS)}")
+    next_try = request.get("next_try_at")
+    if next_try and rules.as_utc(_parse_when(next_try)) is None:
+        raise rules.CaseRuleError("evidence_request.next_try_at must be an ISO-8601 date and time")
+    remediation = str(request.get("remediation") or "").strip()
+    if status == "open" and reader == NO_READER and not remediation:
+        raise rules.CaseRuleError(
+            "an evidence_request no connected source reads (reader none) names the remediation proposed and the "
+            "readable proof of it; file it as the ctem.mobilize gate, never as a person's question"
+        )
+    from_value = (
+        evidence_reader_value(
+            reader,
+            str(request.get("agent") or "").strip() or None,
+            _iso(_parse_when(next_try)) if next_try else None,
+            sources=str(request.get("sources") or "").strip() or None,
+            remediation=remediation or None,
+        )
+        if status == "open"
+        else None
+    )
     at = now or datetime.now(UTC)
-    row = _event(case.id, actor, "evidence_request", at, to_value=status, reason=what, evidence=assets or None)
+    row = _event(
+        case.id,
+        actor,
+        "evidence_request",
+        at,
+        from_value=from_value,
+        to_value=status,
+        reason=what,
+        evidence=assets or None,
+    )
     db.add(row)
+    if status == "open" and reader == NO_READER:
+        # The case says it in plain words on its history (#4877): not readable, sources checked, remediation.
+        from app.services.ctem_gate_order import evidence_reader, unreadable_reason
+
+        db.add(
+            _event(case.id, actor, "note", at, reason=unreadable_reason({"what": what, **evidence_reader(from_value)}))
+        )
     if history is not None:
         moved = _evidence_move(case, [*history, row], at, actor=actor)
         if moved is not None:
@@ -2472,17 +2684,85 @@ def record_evidence_request(
     return case
 
 
-def _evidence_move(case: CtemCase, events: list[Any], at: datetime, *, actor: str) -> CtemCaseEvent | None:
-    """The status move the case's evidence requests imply, from its whole history (*events*); ``None``: none."""
-    from app.services.ctem_gate_order import open_evidence_requests
+def _parse_when(value: object) -> datetime | None:
+    """An ISO-8601 date and time (a ``Z`` suffix read as UTC), else ``None``."""
+    if isinstance(value, datetime):
+        return value
+    try:
+        return datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
 
+
+def _iso(value: datetime | None) -> str | None:
+    at = rules.as_utc(value)
+    return at.isoformat() if at else None
+
+
+def _evidence_move(case: CtemCase, events: list[Any], at: datetime, *, actor: str) -> CtemCaseEvent | None:
+    """The status move the case's evidence requests imply, from its whole history (*events*); ``None``: none.
+
+    Only the requests a person answers park a case (#4849); a case parked while its open requests are
+    all agent reads goes back to ``analyzing``, its reason naming the read, the agent and the next try.
+    """
+    from app.services.ctem_gate_order import agent_evidence_wait, person_evidence_requests, unreadable_evidence
+
+    ordered = sorted(events, key=lambda e: rules.as_utc(e.at) or at)
     return case_status.after_evidence_request(
         case,
         at,
-        pending=open_evidence_requests(sorted(events, key=lambda e: rules.as_utc(e.at) or at)),
+        pending=person_evidence_requests(ordered),
         parked=case_status.parked_on_evidence(case, events),
         actor=actor,
+        agent_read=agent_evidence_wait(ordered),
+        unreadable=unreadable_evidence(ordered),
     )
+
+
+#: The result an evidence question item is cancelled with once no person is asked anything (#4877).
+UNREADABLE_QUESTION_RESULT = (
+    "cancelled: no connected source reads the fact and no person is asked to collect it; "
+    "the case goes to the remediation proposed (ctem.mobilize)"
+)
+
+
+async def cancel_unreadable_evidence_question(
+    db: AsyncSession, case: CtemCase, events: list[Any], *, now: datetime | None = None
+) -> int:
+    """Cancel the open ``ctem:evidence:<case>`` item once no open request is a person's (#4877); how many.
+
+    A request no connected source reads is answered by a remediation, never by a person: the card that
+    asked the person is withdrawn, its decision rows cancelled. A case still holding a person's request
+    keeps its card. The caller commits.
+    """
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from app.services.ctem_gate_order import person_evidence_requests, unreadable_evidence
+    from app.services.ctem_mobilize_premise import _cancel_decision_rows
+
+    ordered = sorted(events, key=lambda e: rules.as_utc(e.at) or datetime.now(UTC))
+    if person_evidence_requests(ordered) or unreadable_evidence(ordered) is None:
+        return 0
+    at = now or datetime.now(UTC)
+    items = (
+        (
+            await db.execute(
+                select(WorkItem).where(
+                    WorkItem.correlation_key == f"{EVIDENCE_ITEM_PREFIX}{case.id}",
+                    WorkItem.status.notin_(list(WORK_ITEM_TERMINAL_STATUSES)),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for item in items:
+        item.status = "cancelled"
+        item.needs_human = False
+        item.completed_at = at
+        item.last_activity_at = at
+        item.result = UNREADABLE_QUESTION_RESULT
+        await _cancel_decision_rows(db, item.id, "no connected source reads the fact (#4877)")
+    return len(items)
 
 
 #: Most cases one sweep moves on their evidence requests.
@@ -2492,10 +2772,20 @@ EVIDENCE_WAIT_BATCH = 200
 async def sweep_evidence_waits(db: AsyncSession, *, now: datetime | None = None) -> int:
     """Move the open cases their evidence requests disagree with; how many. The caller commits.
 
-    A case in scoping (``new``, ``analyzing``) with an open evidence request waits on the person
-    asked (``waiting_decision``); a case parked there by evidence requests that are all answered
-    goes back to ``analyzing``. It migrates the cases parked before the move existed and catches
-    an answer written by any other path. No platform event: the board reads the status.
+    A case in scoping (``new``, ``analyzing``) with an open evidence request a person answers waits
+    on the person asked (``waiting_decision``); a case parked there by evidence requests that are all
+    answered, or all agent reads (#4849), goes back to ``analyzing``. It migrates the cases parked
+    before the move existed, repairs the cases an agent read parked before #4849 (idempotent: a case
+    back in ``analyzing`` is never parked again by a read) and catches an answer written by any other
+    path. No platform event: the board reads the status. A case whose open requests are all facts no
+    connected source reads (#4877) has its open ``ctem:evidence:<case>`` card cancelled: no person collects.
+
+    A question nobody holds any more is answered first (#4847): when the case has no open
+    ``ctem:evidence:<case>`` item but one ended (cancelled or done without an answer event),
+    every request asked at or before that item was filed gets ``answered`` with
+    :data:`WITHDRAWN_EVIDENCE_REQUEST`, so the case is never parked on it again and a case
+    parked on it goes back to ``analyzing``. A request asked after it, or with no item ever
+    filed, is untouched.
     """
     now = now or datetime.now(UTC)
     asked = exists().where(CtemCaseEvent.case_id == CtemCase.id, CtemCaseEvent.kind == "evidence_request")
@@ -2515,14 +2805,89 @@ async def sweep_evidence_waits(db: AsyncSession, *, now: datetime | None = None)
         .scalars()
         .all()
     )
+    withdrawn_by = await _withdrawn_evidence_bounds(db, cases)
     moved_count = 0
     for case in cases:
-        events = (await db.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id))).scalars().all()
-        moved = _evidence_move(case, list(events), now, actor=rules.SYSTEM_ACTOR)
+        events = list((await db.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id))).scalars().all())
+        if case.id in withdrawn_by:
+            events += answer_withdrawn_evidence_requests(db, case, events, withdrawn_by[case.id], now=now)
+        else:
+            await cancel_unreadable_evidence_question(db, case, events, now=now)
+        moved = _evidence_move(case, events, now, actor=rules.SYSTEM_ACTOR)
         if moved is not None:
             db.add(moved)
             moved_count += 1
     return moved_count
+
+
+#: The answer written on an evidence request whose question item ended unanswered (#4847).
+WITHDRAWN_EVIDENCE_REQUEST = "obsolete: question withdrawn"
+
+#: The correlation key prefix of a case's evidence question item (#2876).
+EVIDENCE_ITEM_PREFIX = "ctem:evidence:"
+
+
+async def _withdrawn_evidence_bounds(db: AsyncSession, cases: list[CtemCase]) -> dict[uuid.UUID, datetime]:
+    """Per case of *cases* with no open evidence question item but an ended one: when the newest ended was filed.
+
+    A requeue stamped on the payload counts as the filing (``ctem_case_delete.filed_at``). A case
+    with an open ``ctem:evidence:<case>`` item, or with none ever filed, is absent (#4847).
+    """
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from app.services.ctem_case_delete import filed_at
+
+    keys = {f"{EVIDENCE_ITEM_PREFIX}{case.id}": case.id for case in cases}
+    if not keys:
+        return {}
+    rows = (
+        await db.execute(
+            select(WorkItem.correlation_key, WorkItem.status, WorkItem.payload, WorkItem.created_at).where(
+                WorkItem.correlation_key.in_(list(keys))
+            )
+        )
+    ).all()
+    open_cases: set[uuid.UUID] = set()
+    ended: dict[uuid.UUID, datetime] = {}
+    for key, status, payload, created in rows:
+        case_id = keys.get(key)
+        if case_id is None:
+            continue
+        if status not in WORK_ITEM_TERMINAL_STATUSES:
+            open_cases.add(case_id)
+            continue
+        filed = filed_at(created, payload)
+        if filed is not None and (case_id not in ended or filed > ended[case_id]):
+            ended[case_id] = filed
+    return {case_id: at for case_id, at in ended.items() if case_id not in open_cases}
+
+
+def answer_withdrawn_evidence_requests(
+    db: AsyncSession, case: CtemCase, events: list[Any], filed: datetime, *, now: datetime
+) -> list[CtemCaseEvent]:
+    """Answer the open requests of *case* asked at or before *filed*, as withdrawn (#4847); the rows added.
+
+    *events* is the case history; *filed* when its ended evidence question item was filed. One
+    ``evidence_request`` ``answered`` event per request, actor system, evidence
+    :data:`WITHDRAWN_EVIDENCE_REQUEST`. The caller commits.
+    """
+    from app.services.ctem_gate_order import open_evidence_requests_asked_by
+
+    ordered = sorted(events, key=lambda e: rules.as_utc(e.at) or now)
+    rows = [
+        _event(
+            case.id,
+            rules.SYSTEM_ACTOR,
+            "evidence_request",
+            now,
+            to_value="answered",
+            reason=what,
+            evidence=WITHDRAWN_EVIDENCE_REQUEST,
+        )
+        for what in open_evidence_requests_asked_by(ordered, filed)
+    ]
+    for row in rows:
+        db.add(row)
+    return rows
 
 
 #: How an applied change was carried out (#2061): the ``kind`` of an ``applied_change`` event.

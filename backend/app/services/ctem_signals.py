@@ -377,6 +377,17 @@ def normalize(inp: SignalInput) -> SignalInput:
     ref = _clean(inp.subject_ref, 300)
     if not ref:
         raise SignalError("subject_ref is required (hostname, IP, URL, CPE, CVE id, account, organization...)")
+    from app.services.ctem_signal_sources import signal_provider_named_as_inventory_gap
+
+    named = signal_provider_named_as_inventory_gap(inp.trigger_path, ref)
+    if named:
+        # #4815: a source bound as a signal provider is no inventory source: what it sees and the
+        # inventory lacks is no blind spot, and the case it would open could only ask for a Settings change.
+        raise SignalError(
+            f"blind_spot refused: {named} is a signal source, not an inventory source; software or devices it "
+            "sees that the inventory lacks are no coverage gap. Record the finding on its own path (cite related "
+            "cases as related_case text)"
+        )
     external_id = _clean(inp.source_external_id, 300) or None
     evidence = dict(inp.evidence or {})
     if inp.trigger_path == "credential_leak":
@@ -457,6 +468,8 @@ def _merge_versions(before: dict[str, Any], incoming: dict[str, Any], merged: di
 
     The total counts the distinct versions the kept list saw plus every version past the cap a sighting
     brought (a version past the cap seen twice counts twice: the total is a floor of the deliveries).
+    #4888: a sighting the signal inbox folded from many deliveries carries its own total: the deliveries
+    past its kept versions count too, so 5,000 folded deliveries read 5,000, never the 50 versions kept.
     """
     kept: list[str] = []
     for value in (*(before.get(SOFTWARE_VERSIONS_EVIDENCE) or []), *(incoming.get(SOFTWARE_VERSIONS_EVIDENCE) or [])):
@@ -468,8 +481,12 @@ def _merge_versions(before: dict[str, Any], incoming: dict[str, Any], merged: di
     added = [
         v for v in incoming.get(SOFTWARE_VERSIONS_EVIDENCE) or [] if isinstance(v, str) and v and v not in stored_kept
     ]
+    incoming_kept = [v for v in incoming.get(SOFTWARE_VERSIONS_EVIDENCE) or [] if isinstance(v, str) and v]
+    incoming_total = incoming.get(SOFTWARE_VERSIONS_TOTAL_EVIDENCE)
+    incoming_total = incoming_total if isinstance(incoming_total, int) and not isinstance(incoming_total, bool) else 0
+    beyond = max(0, incoming_total - len(incoming_kept))
     merged[SOFTWARE_VERSIONS_EVIDENCE] = kept[:SOFTWARE_VERSIONS_KEPT]
-    merged[SOFTWARE_VERSIONS_TOTAL_EVIDENCE] = max(stored_total, len(stored_kept)) + len(added)
+    merged[SOFTWARE_VERSIONS_TOTAL_EVIDENCE] = max(stored_total, len(stored_kept)) + len(added) + beyond
 
 
 #: #4282: the evidence keys the scope gate reads: a sighting that changes one of them is decided again.
@@ -586,6 +603,22 @@ async def record_signal(
     # #2528: every source records through here, so one check pauses them all while a purge deletes;
     # #2820: the pause ends with the delete step, so live intake runs during the resync.
     clean = normalize(signal)
+    if recorded_via in ("tool", "api") and clean.trigger_path == "blind_spot":
+        # #4803: a coverage gap whose sensor stopped with every other source of the device is a staleness
+        # question the stale-asset policy answers, never a coverage case: refused with the reason.
+        from app.services.ctem_case_rescope import refused_premise
+
+        why = await refused_premise(
+            db,
+            organization_id,
+            trigger_path=clean.trigger_path,
+            dedupe_key=clean.dedupe_key or "",
+            evidence=clean.evidence,
+            observed_at=clean.observed_at,
+            now=now,
+        )
+        if why:
+            raise SignalError(f"blind_spot refused, its premise does not hold (#4803): {why}")
     if not purge.RESYNC_BYPASS.get() and await purge.intake_paused():
         # #2821: the refused signal is kept, normalized, and recorded once intake reopens.
         from app.services import ctem_signal_refused
@@ -624,6 +657,8 @@ async def record_signal(
         "recorded_by_run_id": _clean(recorded_by_run_id, 64) or None,
         "created_at": at,
         "updated_at": at,
+        # #4972: the recheck clock starts at the first sighting; the re-sighting below never moves it.
+        "gate_attempted_at": at,
     }
     insert = pg_insert(CtemSignal).values(**values)
     row = CtemSignal.__table__.c

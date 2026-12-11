@@ -71,6 +71,7 @@ from app.api.v1.schemas.integration_openapi import (
 from app.core.database import get_db
 from app.core.rate_limit import enforce_rate_limit
 from app.core.security import decrypt_value, encrypt_value
+from app.integrations.app_device_sign_in import app_name_of, device_sign_in_of, device_sign_in_urls
 from app.integrations.client_certificate import (
     CERTIFICATE_KEY,
     CERTIFICATE_KEYS,
@@ -85,8 +86,10 @@ from app.integrations.granted_scopes import record_granted_scopes
 from app.integrations.oauth import apply_oauth_token_expiry, get_state_data
 from app.integrations.oauth_device import (
     STATUS_CONNECTED,
+    EndpointUnreachableError,
     cancel_device_authorization,
     poll_device_authorization,
+    start_app_device_authorization,
     start_device_authorization,
 )
 from app.integrations.oauth_token_grants import TokenGrantError, check_bearer
@@ -417,7 +420,9 @@ async def _openapi_integration(
     integration = await get_user_integration(
         db, user.id, integration_id, user_group_ids, is_admin=user.is_admin
     )
-    if integration.provider != OPENAPI_PROVIDER:
+    # A provider whose catalog declares a device sign-in shares the sign-in
+    # routes (poll, cancel), never the spec ones (*manage*).
+    if integration.provider != OPENAPI_PROVIDER and (manage or device_sign_in_of(integration.provider) is None):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="This integration is not an OpenAPI integration.",
@@ -1010,12 +1015,46 @@ def _grant_error(exc: TokenGrantError) -> HTTPException:
     )
 
 
+def _app_sign_in_error(exc: TokenGrantError, provider: str | None, code_url: str, code_path: str) -> HTTPException:
+    """An app's own sign-in that could not start, as a 400 whose detail the person reads.
+
+    Never a 502: the frontend reads a 502 as XTM One being down, when it is the
+    app that did not answer or refused. Unreachable names the URL to check.
+    """
+    if isinstance(exc, EndpointUnreachableError):
+        base = code_url[: -len(code_path)] if code_url.endswith(code_path) else code_url
+        detail = f"{app_name_of(provider)} did not answer on {base}: check the Base URL."
+    else:
+        detail = f"{app_name_of(provider)} refused the sign-in: {exc}."
+    return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
+
+
 async def start_device_sign_in(integration: Integration, user: User) -> DeviceAuthorizationInfo:
     """Ask the API's device authorization endpoint for a sign-in code.
 
     The integration's ``authorize_url`` holds the device authorization
-    endpoint for this kind of option.
+    endpoint for this kind of option. A provider whose catalog declares its
+    own device sign-in (``device_sign_in``) is asked at the URLs it declares.
     """
+    declared = device_sign_in_of(integration.provider)
+    if declared is not None:
+        urls = device_sign_in_urls(integration.provider, decrypt_extra(integration))
+        if urls is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Set the integration's base URL first.",
+            )
+        try:
+            flow = await start_app_device_authorization(
+                user_id=str(user.id),
+                integration_id=str(integration.id),
+                code_url=urls[0],
+                token_url=urls[1],
+                client_name=declared.get("client_name") or "XTM One",
+            )
+        except TokenGrantError as exc:
+            raise _app_sign_in_error(exc, integration.provider, urls[0], declared["code_path"]) from None
+        return DeviceAuthorizationInfo(**flow.to_dict())
     client_id, client_secret = await _client(integration)
     if not integration.authorize_url or not integration.token_url:
         raise HTTPException(
@@ -1121,11 +1160,12 @@ async def poll_device_sign_in(
     """
     integration = await _signing_in_integration(db, user, integration_id)
     client_id, client_secret = await _client(integration)
+    urls = device_sign_in_urls(integration.provider, decrypt_extra(integration))
     result = await poll_device_authorization(
         body.flow_id,
         user_id=str(user.id),
         integration_id=str(integration.id),
-        token_url=integration.token_url or "",
+        token_url=urls[1] if urls else integration.token_url or "",
         client_id=client_id,
         client_secret=client_secret,
         ssl_context=_ssl_context_or_400(integration),

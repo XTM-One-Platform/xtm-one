@@ -73,7 +73,7 @@ def test_every_staging_run_files_one_approval_item_per_draft(name: str) -> None:
     assert f"{pir.DRAFT_APPROVAL_PREFIX} followed by the draft id" in prompt
     assert "dedupe true" in prompt and "needs_human true" in prompt
     # A second run on the same draft emits none: the key is read first, any status.
-    assert "a draft that already has its item gets no second one" in prompt
+    assert "never create a second item for a draft" in prompt
     assert "Read list_work_items with that correlation key first, any status" in prompt
     assert "approval_items" in prompt
     # The draft id is stored next to the case id.
@@ -81,6 +81,64 @@ def test_every_staging_run_files_one_approval_item_per_draft(name: str) -> None:
     # The unfinished-package rule of #2659 is kept on both triage prompts.
     if name != pir.FOLLOWUP_DUE:
         assert pir.FOLLOWUP_PREFIX in prompt
+
+
+@pytest.mark.parametrize("name", _STAGING_RUNS)
+def test_a_run_that_extends_a_draft_refreshes_its_open_card_4764(name: str) -> None:
+    """#4764: the open approval card of an extended draft is rewritten, marking re-checked."""
+    prompt = _seeded(name)
+    flat = prompt["prompt"].replace("\n", " ")
+    refresh = flat.index("When the draft already has an open approval item, refresh it instead")
+    # The marking check runs again on the draft as it stands, before the card is rewritten.
+    rerun = flat.index("run the marking check again on the draft as it stands now, after this run's additions")
+    rewrite = flat.index("rewrite that item's card with update_work_item and ask")
+    assert refresh < rerun < rewrite
+    assert "Before you file or refresh a draft's approval item, run check_opencti_draft_markings" in flat
+    # The card names the draft now, everything added since it was created and the marking result.
+    assert "the question unchanged" in flat
+    assert "what the draft holds now (counts by object type) and every object added since the card was created" in flat
+    assert "the marking check result" in flat
+    assert (
+        "the options validate and discard with their effect (the validate effect names those objects), and your recommendation"
+        in flat
+    )
+    assert "a note alone never changes the card" in flat
+    # Never a second item; an answered or closed item follows the #4382 rules.
+    assert "never create a second item for a draft" in flat
+    assert "When its item is no longer open (answered or closed), file nothing for it here" in flat
+    # The refresh is counted in the run JSON, declared by the orchestrator's schema.
+    assert "each item you refreshed in approval_items_refreshed" in flat
+    orchestrator = next(a for a in pir.PIR_DESK_AGENTS if a["slug"] == pir.ORCHESTRATOR)
+    assert "approval_items_refreshed" in orchestrator["output_schema"]["properties"]
+
+
+@pytest.mark.parametrize("name", _STAGING_RUNS)
+def test_the_refresh_rebuilds_the_card_from_the_draft_read_at_write_time_4928(name: str) -> None:
+    """#4928: two runs on one draft: the card names the draft's content, read just before the write."""
+    flat = _seeded(name)["prompt"].replace("\n", " ")
+    reread = flat.index("immediately before the write, read the draft again with get_opencti_draft_info")
+    rewrite = flat.index("rewrite that item's card with update_work_item and ask")
+    assert reread < rewrite
+    # A conditional write: a card another run refreshed in between is never overwritten blind.
+    assert "passing expect_updated_at as the item's updated_at you just read" in flat
+    assert "never only from this run's additions" in flat
+    assert "the validate effect names those objects" in flat
+    assert "read the draft and the item again, rebuild the card from both and write once more" in flat
+    assert "what this run added" not in flat
+
+
+def test_the_persona_refreshes_the_card_from_the_draft_with_a_conditional_write_4928() -> None:
+    text = _persona()
+    assert "`expect_updated_at`" in text
+    assert "never only from this run's additions" in text
+    assert "what this run added" not in text
+
+
+def test_the_persona_refreshes_the_open_card_of_an_extended_draft_4764() -> None:
+    text = _persona()
+    assert "`approval_items_refreshed`" in text
+    assert "`update_work_item` with `ask`" in text
+    assert "run the marking check again" in text
 
 
 def test_the_gate_answered_listener_applies_a_draft_and_a_lost_case() -> None:

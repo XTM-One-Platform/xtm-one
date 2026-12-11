@@ -55,12 +55,15 @@ def _builtin_code_interpreter() -> ToolDefinition:
 
 
 def test_cut_marker_names_the_mount_only_on_a_surface_offering_the_code_interpreter() -> None:
-    with offering_tools([]):
+    reader = ToolDefinition(
+        name="read_file_content", description="d", input_schema={"type": "object", "properties": {}}
+    )
+    with offering_tools([reader]):
         bare = turn_checkpoint._cut_note(40_000, "f-1", "r.txt")
     assert 'read_file_content(file_id="f-1") reads it.' in bare
     assert "code_interpreter" not in bare and "attachments/" not in bare
 
-    with offering_tools([_builtin_code_interpreter()]):
+    with offering_tools([reader, _builtin_code_interpreter()]):
         mounted = turn_checkpoint._cut_note(40_000, "f-1", "r.txt")
     assert "and code_interpreter opens it as attachments/" in mounted
 

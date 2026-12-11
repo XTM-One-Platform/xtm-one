@@ -7,7 +7,7 @@ import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemSignalPath, CtemWebhookSource } from "@/hooks/api/useCtemSignalsApi";
-import { SignalPathSourcesSheet } from "./SignalPathSourcesSheet";
+import { SignalPathSettings } from "./SignalPathSettings";
 import { signedRequestExample, sourceDisplayState } from "./signal-sources";
 
 const state = vi.hoisted(() => ({
@@ -93,7 +93,7 @@ const EXPOSURE: CtemSignalPath = {
 function open(path: CtemSignalPath = EXPOSURE) {
   return renderWithProviders(
     <MemoryRouter>
-      <SignalPathSourcesSheet path={path} paths={[path]} connected={new Set()} onClose={() => undefined} />
+      <SignalPathSettings path={path} paths={[path]} connected={new Set()} />
     </MemoryRouter>,
   );
 }

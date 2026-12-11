@@ -1220,7 +1220,7 @@ async def bind_fleet_member_slot(
     if integration is None:
         raise HTTPException(status_code=404, detail="Integration not found or not connected")
     try:
-        agent.integration_bindings = bindings_with(
+        bindings = bindings_with(
             row.role_label,
             capability,
             agent.integration_bindings,
@@ -1230,6 +1230,8 @@ async def bind_fleet_member_slot(
         )
     except SlotBindingRefusedError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
+    _apply_slot_read_only(agent, capability, agent.integration_bindings, bindings)
+    agent.integration_bindings = bindings
     await _audit_slot_change(
         db, user, agent, verb="Bound", capability=capability, integration_id=integration.integration_id
     )
@@ -1256,16 +1258,42 @@ async def unbind_fleet_member_slot(
     row, agent = await _slot_member_agent(db, user, user_group_ids, fleet_id, member_id)
     target = str(parse_path_id(integration_id, not_found_detail="This integration is not bound to that slot."))
     try:
-        agent.integration_bindings = bindings_without(
-            row.role_label, capability, agent.integration_bindings, target, PROVIDER_CATALOG
-        )
+        bindings = bindings_without(row.role_label, capability, agent.integration_bindings, target, PROVIDER_CATALOG)
     except SlotBindingRefusedError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
+    _apply_slot_read_only(agent, capability, agent.integration_bindings, bindings)
+    agent.integration_bindings = bindings
     await _audit_slot_change(db, user, agent, verb="Unbound", capability=capability, integration_id=target)
     await db.commit()
     await db.refresh(agent)
     connected = await _connected_integrations(db, user, user_group_ids)
     return await _member_slots(db, user, user_group_ids, row, agent, connected)
+
+
+def _apply_slot_read_only(agent: Agent, capability: str, before: Any, after: Any) -> None:
+    """Mark what a slot write newly bound read-only, and drop the mark of what it unbound (#4771).
+
+    Only a capability declared ``read_only_by_default`` (Device management)
+    moves the mark; a binding already held keeps the operator's choice.
+    """
+    from app.services.fleet_capability_slots import (
+        IntegrationRef,
+        bound_ids,
+        read_only_after_bind,
+        read_only_after_unbind,
+    )
+
+    old, new = bound_ids(before), bound_ids(after)
+    added = [
+        IntegrationRef(integration_id=iid, provider=provider, name="")
+        for provider, ids in new.items()
+        for iid in sorted(ids - old.get(provider, set()))
+    ]
+    removed = [iid for provider, ids in old.items() for iid in ids - new.get(provider, set())]
+    current = agent.integration_read_only if isinstance(agent.integration_read_only, dict) else None
+    marked = read_only_after_bind(capability, read_only_after_unbind(capability, current, removed), added)
+    if marked != (current or None):
+        agent.integration_read_only = marked
 
 
 def _wanted_integrations(integration_ids: list[str], connected: list[Any]) -> list[Any]:
@@ -1303,7 +1331,7 @@ async def set_fleet_member_slot(
     connected = await _connected_integrations(db, user, user_group_ids)
     wanted = _wanted_integrations(body.integration_ids, connected)
     try:
-        agent.integration_bindings = bindings_set(
+        bindings = bindings_set(
             row.role_label,
             capability,
             agent.integration_bindings,
@@ -1313,6 +1341,8 @@ async def set_fleet_member_slot(
         )
     except SlotBindingRefusedError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
+    _apply_slot_read_only(agent, capability, agent.integration_bindings, bindings)
+    agent.integration_bindings = bindings
     await _audit_slot_change(
         db, user, agent, verb="Set", capability=capability, integration_id=",".join(i.integration_id for i in wanted)
     )
@@ -1378,6 +1408,7 @@ async def set_fleet_capability(
             raise HTTPException(status_code=exc.status_code, detail=f"{agent.name}: {exc.detail}") from None
     joined = ",".join(i.integration_id for i in wanted)
     for agent, bindings in planned:
+        _apply_slot_read_only(agent, capability, agent.integration_bindings, bindings)
         agent.integration_bindings = bindings
         await _audit_slot_change(db, user, agent, verb="Set", capability=capability, integration_id=joined)
     await db.commit()

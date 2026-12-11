@@ -71,10 +71,12 @@ from app.tools.base import CallableToolExecutor, ToolDefinition
 from ._shared import logger
 from .id_prefix import (
     MAX_CANDIDATES,
+    distinct_ids_by_prefix,
     id_prefix,
     id_prefix_clause,
     ids_by_prefix,
     resolved_or_refused,
+    unknown_prefix_text,
 )
 
 if TYPE_CHECKING:
@@ -538,13 +540,36 @@ async def _own_run_root_traces(
             .where(
                 run_clause,
                 LLMTrace.agent_id == uuid.UUID(own_agent_id),
-                LLMTrace.parent_trace_id.is_(None),
+                _run_root_clause(),
             )
             .order_by(LLMTrace.started_at, LLMTrace.id)
             .limit(RUN_ROOT_TRACES_MAX + 1)
         )
     ).all()
     return [(row[0], row[1] or "") for row in rows]
+
+
+def _run_root_clause() -> Any:
+    """A root trace of its run: no parent, or a parent recorded by another run.
+
+    A delegated task's turn opens its trace under the spawning run's trace, so
+    it carries a parent although it is the first trace of its own run (#4781):
+    ``parent_trace_id IS NULL`` alone missed it. A trace nested in a trace of
+    the same run (a consult inside the run's turn) is still not a root.
+    """
+    from sqlalchemy import exists, or_
+    from sqlalchemy.orm import aliased
+
+    from app.models.llm_trace import LLMTrace
+
+    parent = aliased(LLMTrace)
+    return or_(
+        LLMTrace.parent_trace_id.is_(None),
+        ~exists().where(
+            parent.id == LLMTrace.parent_trace_id,
+            parent.assignment_run_id == LLMTrace.assignment_run_id,
+        ),
+    )
 
 
 def _run_id_clause(value: str) -> Any:
@@ -596,7 +621,7 @@ async def _supervised_run_root_traces(
     )
     query = (
         trace_visible_query(viewer, group_ids)
-        .where(run_clause, agent_clause, LLMTrace.parent_trace_id.is_(None))
+        .where(run_clause, agent_clause, _run_root_clause())
         .options(load_only(LLMTrace.id, LLMTrace.name))
         .order_by(LLMTrace.started_at, LLMTrace.id)
         .limit(RUN_ROOT_TRACES_MAX + 1)
@@ -2284,6 +2309,35 @@ def build_trace_tools(
             return None
         return sorted(await _readable_allowlist(_db, user, group_ids))
 
+    async def _target_agent_of_prefix(
+        _db: AsyncSession, user: User, group_ids: list[str], value: str, prefix: str
+    ) -> tuple[str | None, str | None]:
+        """The one agent an 8+ hex *prefix* of ``target_agent_id`` names, among
+        the agents this caller may supervise: every agent for an admin (a
+        deleted one found by its traces when no live agent matches), else the
+        calling agent and the readable allow-list. ``(None, refusal)`` for
+        several or none: a prefix is never dropped or widened."""
+        candidates: list[tuple[Any, str]]
+        if agent_tool_admin_bypass(user):
+            from app.models.agent import Agent
+
+            candidates = list(await ids_by_prefix(_db, Agent, prefix))
+            if not candidates:
+                from app.models.llm_trace import LLMTrace
+
+                candidates = list(await distinct_ids_by_prefix(_db, LLMTrace.agent_id, prefix))
+        else:
+            scope = set(await _readable_allowlist(_db, user, group_ids))
+            if own_agent_id is not None:
+                scope.add(own_agent_id)
+            candidates = [(agent, "") for agent in sorted(scope) if agent.startswith(prefix)]
+        resolved, refusal = resolved_or_refused(value, "agents", candidates)
+        if refusal is not None:
+            return None, refusal
+        if not candidates:
+            return None, unknown_prefix_text(value, "agent")
+        return str(uuid.UUID(str(resolved))), None
+
     async def _supervised_trace_of_run(
         _db: AsyncSession, user: User, group_ids: list[str], value: str
     ) -> tuple[uuid.UUID | None, str | None]:
@@ -2417,17 +2471,25 @@ def build_trace_tools(
 
         raw_target = (target_agent_id or "").strip()
         target_uuid: str | None = None
-        if raw_target:
+        target_prefix = id_prefix(raw_target) if raw_target else None
+        if raw_target and target_prefix is None:
             try:
                 target_uuid = str(uuid.UUID(raw_target))
             except Exception:
-                return "Error: target_agent_id must be a valid UUID."
+                return "Error: target_agent_id must be a valid UUID, or its first 8+ hexadecimal characters."
 
         try:
             async with async_session() as _db:
                 user, group_ids = await _load_user_context(_db, user_id)
                 if user is None:
                     return "Error: calling user not found."
+
+                if target_prefix is not None:
+                    target_uuid, refusal = await _target_agent_of_prefix(
+                        _db, user, group_ids, raw_target, target_prefix
+                    )
+                    if refusal is not None:
+                        return refusal
 
                 try:
                     agent_ids = _supervision_scope(
@@ -2843,7 +2905,7 @@ def build_trace_tools(
                     "target_agent_id": {
                         "type": "string",
                         "description": (
-                            "Target agent UUID, a deleted agent's included. Omit to list "
+                            "Target agent UUID or its 8+ hex prefix, a deleted agent's included. Omit to list "
                             "traces across every supervised agent (admins: the whole instance)."
                         ),
                     },

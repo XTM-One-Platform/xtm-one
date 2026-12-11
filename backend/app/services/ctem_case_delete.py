@@ -186,12 +186,72 @@ async def _events(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[uuid.UUID
     return out
 
 
+#: The providers whose validation references name a simulation (#4802).
+SIMULATION_PROVIDERS = frozenset({"openaev", "openbas"})
+#: An entry field that names its simulation explicitly, whatever the entry's provider or kind (#4802).
+SIMULATION_FIELD = "simulation"
+#: Validation kinds that read an inventory or a source, never a simulation (#4802).
+NON_SIMULATION_KINDS = frozenset(
+    {"inventory", "rescan", "agent_status", "agent-status", "first_measurement", "source", "scanner"}
+)
+#: Evidence types a simulation never writes: a passive read or a version inventory (#4802).
+NON_SIMULATION_EVIDENCE = frozenset({"exposure", "remediation"})
+
+
+def _asset_source_ids(entry: dict[str, Any]) -> set[str]:
+    """The module ids of the assets an entry attached (``assets[].source_ids[].external_id``)."""
+    found: set[str] = set()
+    for asset in entry.get("assets") or ():
+        if not isinstance(asset, dict):
+            continue
+        for pair in asset.get("source_ids") or ():
+            if isinstance(pair, dict) and pair.get("external_id"):
+                found.add(str(pair["external_id"]).strip())
+    return found
+
+
+def simulation_of(entry: Any) -> str | None:
+    """The simulation a validation *entry* names, ``None`` for an asset or inventory read (#4802).
+
+    An explicit ``simulation`` field wins. Else the ``ref`` of an OpenAEV entry whose kind is not
+    an inventory or source read, whose evidence is not an exposure or remediation read, that is not
+    a ``scheme:id`` reference and is not the module id of an asset the entry itself attached: an
+    agent-status read records the OpenAEV asset id as its ref, and that id is shared by every case
+    on the asset, so it never ties a work item to one case.
+    """
+    if not isinstance(entry, dict):
+        return None
+    explicit = str(entry.get(SIMULATION_FIELD) or "").strip()
+    if explicit:
+        return explicit
+    if str(entry.get("provider") or "").strip().lower() not in SIMULATION_PROVIDERS:
+        return None
+    if str(entry.get("kind") or "").strip().lower() in NON_SIMULATION_KINDS:
+        return None
+    if str(entry.get("evidence_type") or "").strip().lower() in NON_SIMULATION_EVIDENCE:
+        return None
+    # A passive read (an agent status, an inventory) or a version read runs no simulation.
+    if str(entry.get("source_mode") or "").strip().lower() == "passive" or entry.get("running_versions"):
+        return None
+    ref = str(entry.get("ref") or "").strip()
+    if not ref or ":" in ref or ref in _asset_source_ids(entry):
+        return None
+    return ref
+
+
 def case_simulations(case: Any) -> list[str]:
-    """The simulation ids *case* records: its validation references and its attack-path hops (#2389)."""
+    """The simulation ids *case* records: its simulation validations and its attack-path hops (#2389, #4802).
+
+    A validation reference counts only when it names a simulation (:func:`simulation_of`): an
+    asset id, an inventory read or another provider's reference is never one.
+    """
+    entries = [e for e in getattr(case, "validations", None) or [] if isinstance(e, dict)]
+    # An asset any entry attached is never a simulation, whichever entry names it as its ref.
+    assets = set().union(*(_asset_source_ids(e) for e in entries)) if entries else set()
     found: list[str] = []
-    for entry in getattr(case, "validations", None) or []:
-        ref = str((entry or {}).get("ref") or "").strip() if isinstance(entry, dict) else ""
-        if ref:
+    for entry in entries:
+        ref = simulation_of(entry)
+        if ref and ref not in assets:
             found.append(ref)
     path = getattr(case, "attack_path", None) or {}
     for hop in (path.get("hops") or []) if isinstance(path, dict) else []:
@@ -209,22 +269,51 @@ def _uuid_like(value: str) -> bool:
     return True
 
 
+#: A ``ctem:`` key whose last segment is a case id (``work_item_ctem_case.case_id_of``), as a regex.
+CASE_KEY_PATTERN = r"^ctem:.+:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+#: The payload field ``work_item_ctem_case.case_id_of`` reads first.
+PAYLOAD_CASE_FIELD = "case_id"
+
+
+def _names_another_case(column: Any, payload: Any, case_id: str) -> Any:
+    """SQL: the row's key or payload names a case other than *case_id* (#4802).
+
+    A ``ctem:<...>:<case id>`` key, a payload ``ctem_case_id`` or ``case_id``: each says whose
+    work the row is, so it is never matched to another case by a simulation or a free-text hit.
+    NULL-safe: a row that names no case answers false.
+    """
+    from sqlalchemy import and_
+
+    linked = payload[CASE_LINK_FIELD].as_string()
+    named = payload[PAYLOAD_CASE_FIELD].as_string()
+    return or_(
+        and_(linked.is_not(None), linked != "", linked != case_id),
+        and_(named.is_not(None), named != "", named != case_id),
+        and_(column.is_not(None), column.regexp_match(CASE_KEY_PATTERN), ~column.contains(case_id)),
+    )
+
+
 def _belongs_to(column: Any, payload: Any, case: Any, *, text_column: Any = None) -> Any:
     """The rows of *case*: its id in the key, its id in the payload case link, or one of its simulations.
 
     A simulation matches the payload ``simulation_id``; on a work item filed before
-    any link field existed, a simulation UUID written in its description matches too
-    (a UUID names one simulation only, so a free-text hit cannot belong to another case).
+    any link field existed, a simulation UUID written in its description matches too.
+    Both indirect paths skip a row whose key or payload names another case (#4802):
+    an item that says whose work it is is never another case's work, whatever UUID
+    its text or its payload shares with this case.
     """
+    from sqlalchemy import and_
+
     case_id = str(case.id)
     clauses = [column.contains(case_id), payload[CASE_LINK_FIELD].as_string() == case_id]
     # A demo case copies its source's validations (#3475): their simulations name the source's
     # items, so a demo case owns only the rows that name its own id.
     simulations = [] if getattr(case, "demo", False) else case_simulations(case)
     if simulations:
-        clauses.append(payload[SIMULATION_LINK_FIELD].as_string().in_(simulations))
+        indirect = [payload[SIMULATION_LINK_FIELD].as_string().in_(simulations)]
         if text_column is not None:
-            clauses.extend(text_column.contains(sim) for sim in simulations if _uuid_like(sim))
+            indirect.extend(text_column.contains(sim) for sim in simulations if _uuid_like(sim))
+        clauses.append(and_(or_(*indirect), ~_names_another_case(column, payload, case_id)))
     return or_(*clauses)
 
 
@@ -586,7 +675,8 @@ async def _release_signals(db: AsyncSession, case_ids: list[uuid.UUID], *, now: 
         await db.execute(
             update(CtemSignal)
             .where(CtemSignal.id.in_(ids))
-            .values(case_id=None, state="new", decision=None, updated_at=now)
+            # #4972: the recheck clock restarts too, so the background re-decision gets its grace first.
+            .values(case_id=None, state="new", decision=None, updated_at=now, gate_attempted_at=now)
             .execution_options(synchronize_session=False)
         )
     return ids

@@ -30,6 +30,7 @@ from fastapi.responses import JSONResponse
 from app.api.v1 import agents as agents_api
 from app.api.v1 import mcp_servers as mcp_servers_api
 from app.api.v1.schemas.mcp_server import ImportMCPServerRequest
+from app.core.config import settings as _stdio_settings
 from app.models.agent import Agent
 from app.models.agent_skill import AgentSkill
 from app.models.assignment import Assignment
@@ -254,6 +255,8 @@ async def test_a_non_manager_agentschema_export_is_the_same_projection(monkeypat
 async def test_a_projected_export_still_imports(monkeypatch):
     """The installer re-enters the masked values and fills in the variables, as
     after a catalog download."""
+    # A stdio server is this test's vehicle: DISABLE_STDIO_MCP_SERVERS (on by default) is covered apart.
+    monkeypatch.setattr(_stdio_settings, "disable_stdio_mcp_servers", False)
     agent, db, visible = _agent_and_db(company_managed=True)
     _stub_visibility(monkeypatch, visible)
     response, _audit = await _export(monkeypatch, agent, db, _user())
@@ -393,6 +396,8 @@ async def test_a_caller_who_manages_the_server_keeps_the_full_bundle_byte_for_by
 
 
 async def test_a_masked_server_export_still_imports(monkeypatch):
+    # A stdio server is this test's vehicle: DISABLE_STDIO_MCP_SERVERS (on by default) is covered apart.
+    monkeypatch.setattr(_stdio_settings, "disable_stdio_mcp_servers", False)
     response = await _export_server(monkeypatch, _server(), _user())
 
     async def _noop(*_args, **_kwargs):

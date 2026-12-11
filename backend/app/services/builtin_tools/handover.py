@@ -617,6 +617,28 @@ def build_sub_agent_tools(
             f"Use check_task_status(task_ids) or get_task_result(task_ids) to monitor."
         )
 
+    async def _resolved_task_ids(ids: list[str]) -> list[tuple[str, str | None]]:
+        """Each id as ``(full id, None)`` or ``(as given, refusal)`` (#4949).
+
+        A full UUID is kept; an 8+ hex prefix stands for the one task of
+        this agent and user it starts (``sub_agent.resolve_task_id_prefix``),
+        an unknown or ambiguous one is refused naming it; anything else gets
+        the invalid-format message.
+        """
+        from app.services.sub_agent import resolve_task_id_prefix
+
+        out: list[tuple[str, str | None]] = []
+        for tid in ids:
+            if _is_uuid_like(tid):
+                out.append((tid, None))
+                continue
+            full, refusal = await resolve_task_id_prefix(tid, user_id, spawned_by=str(parent_agent_id))
+            if full is not None:
+                out.append((full, None))
+            else:
+                out.append((tid, refusal or _invalid_task_id_message(tid)))
+        return out
+
     async def _check_task_status(task_ids: str) -> str:
         """Wait for one or more background tasks and report their status.
 
@@ -636,10 +658,11 @@ def build_sub_agent_tools(
         if not ids:
             return "No task IDs provided."
 
-        valid = [tid for tid in ids if _is_uuid_like(tid)]
+        resolved = await _resolved_task_ids(ids)
+        valid = [tid for tid, refusal in resolved if refusal is None]
         # If EVERY supplied ID is malformed there is nothing real to wait on.
         if not valid:
-            return "\n".join(_invalid_task_id_message(tid) for tid in ids)
+            return "\n".join(refusal or "" for _tid, refusal in resolved)
 
         # Adaptive wait: returns immediately when the tasks already finished,
         # or as soon as they do (no more blind 15s sleeps on completed work).
@@ -647,9 +670,9 @@ def build_sub_agent_tools(
 
         lines: list[str] = []
         finished_file_ids: list[str] = []
-        for tid in ids:
-            if not _is_uuid_like(tid):
-                lines.append(_invalid_task_id_message(tid))
+        for tid, refusal in resolved:
+            if refusal is not None:
+                lines.append(refusal)
                 continue
             status = statuses.get(tid)
             if not status:
@@ -759,9 +782,9 @@ def build_sub_agent_tools(
             return "No task IDs provided."
         parts: list[str] = []
         finished_file_ids: list[str] = []
-        for tid in ids:
-            if not _is_uuid_like(tid):
-                parts.append(_invalid_task_id_message(tid))
+        for tid, refusal in await _resolved_task_ids(ids):
+            if refusal is not None:
+                parts.append(refusal)
                 continue
             result = await get_task_result(db, tid, user_id)
             if not result:
@@ -838,8 +861,11 @@ def build_sub_agent_tools(
         """
         from app.services.sub_agent import get_task_result
 
-        if not _is_uuid_like(task_id):
+        if not isinstance(task_id, str) or not task_id.strip():
             return _invalid_task_id_message(task_id)
+        [(task_id, refusal)] = await _resolved_task_ids([task_id.strip()])
+        if refusal is not None:
+            return refusal
 
         result = await get_task_result(db, task_id, user_id)
         if not result:
@@ -875,6 +901,11 @@ def build_sub_agent_tools(
             return await _with_result_files("Task completed with no output.", _result_file_ids(result))
         window = answer_window(stored, offset, max_chars)
         text = window.text if window.is_whole else f"{window.header(task_id)}\n\n{window.text}"
+        # A completed answer off its output schema or not valid JSON says so
+        # above the first window, as check_task_status does (#4755).
+        violation = _schema_violation_line(result).strip() if offset <= 0 else ""
+        if violation:
+            text = f"{violation}\n\n{text}"
         return await _with_result_files(text, _result_file_ids(result))
 
     async def _list_background_tasks(status: str = "") -> str:
@@ -939,9 +970,9 @@ def build_sub_agent_tools(
         if not ids:
             return "No task IDs provided."
         lines: list[str] = []
-        for tid in ids:
-            if not _is_uuid_like(tid):
-                lines.append(_invalid_task_id_message(tid))
+        for tid, refusal in await _resolved_task_ids(ids):
+            if refusal is not None:
+                lines.append(refusal)
                 continue
             result = await cancel_sub_agent_task(
                 tid, user_id, spawned_by=str(parent_agent_id), cancelled_by_run_id=parent_run_id

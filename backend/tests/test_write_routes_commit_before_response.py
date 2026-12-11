@@ -140,6 +140,12 @@ EXEMPTIONS: dict[str, tuple[frozenset[str], str]] = {
 # pattern of an escape site -> why the session cannot hold a write past the
 # response there.
 REVIEWED_ESCAPES: dict[str, str] = {
+    r"depth limit at member_of_disabled_group in "
+    r"app\.services\.group_ai_access\.member_of_disabled_group_isolated": (
+        "member_of_disabled_group only reads (the AI-disabled groups and one membership "
+        "row); the isolated form runs it under no_autoflush in a savepoint. Past the "
+        "depth since the platform flow route (#4749) deepened the shared summaries"
+    ),
     r"db\.run_sync\(\) in app\.a2a\.hooks\.converge_exposures": (
         "the A2A exposure converge (#11786) adds exposures and notices on the caller's "
         "session; its route callers, create_integration (provision_settings) and "

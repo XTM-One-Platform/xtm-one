@@ -195,8 +195,9 @@ Common rules:
   answer records when to ask again and arms `ctem-loop-reminder:<case id>`. A
   case opened from a signal starts with an owner (`services/ctem_case_owner.py`):
   the owner of an affected asset's records, else of one of their asset groups,
-  else `CTEM_CASE_DEFAULT_OWNER`, matched to an active account by email only;
-  else the CTEM decider (#2452): an active member of a group granting `decide`
+  else the default case owner (`case_default_owner` of the organization profile,
+  seeded by `CTEM_CASE_DEFAULT_OWNER`; an account email or a platform group, #4963);
+  else the CTEM decider (#2452; the decide group as a team when only one decides): an active member of a group granting `decide`
   with notify on, else an active administrator, the seed account only when it
   is the sole one, the first by account creation then id; an `owner` case event
   records how it was found. The owner is set at the opening by this code, never
@@ -2531,7 +2532,13 @@ detection set live only in a draft until a person validates it. Every draft a
 run created or extended gets one `needs_human` item keyed
 `opencti:pir-desk:approval:draft:<draft id>` (`DRAFT_APPROVAL_PREFIX`), read
 first and created with dedupe so a draft is asked about once, and counted in
-`approval_items`; `opencti:pir-desk:state` stores the draft id next to the case
+`approval_items`. A run that extends a draft whose item is still open (#4764)
+files no second item: it runs the marking check again on the draft as it
+stands, then rewrites that item's ask card with `update_work_item(ask=...)`
+(question unchanged, current contents by type, this run's additions, the
+marking result, options and recommendation), counted in
+`approval_items_refreshed`, so a validate answer never covers content the
+person was not shown; `opencti:pir-desk:state` stores the draft id next to the case
 id of each PIR. Every desk prompt starts with the case check (`_CASE_CHECK`):
 the stored draft is read with `get_opencti_draft_info` and the case in the
 live data; a validated draft keeps the live case and clears the draft id; a

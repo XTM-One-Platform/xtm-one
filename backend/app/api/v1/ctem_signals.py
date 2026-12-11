@@ -623,6 +623,171 @@ async def remove_ctem_signal_routes(
     return {"removed": removed, "routes": await store.list_rows(db, organization_id)}
 
 
+class AddedSourceIn(BaseModel):
+    """One added source (#4686): an integration of *provider*, ``oauth_default``, a webhook source id, or ``""``."""
+
+    provider: str = Field(min_length=1, max_length=40)
+    integration_id: str = Field(default="", max_length=64)
+
+
+class AddedSourcesChange(BaseModel):
+    """Sources a person adds, pauses, resumes or removes in one call."""
+
+    sources: list[AddedSourceIn] = Field(min_length=1, max_length=200)
+
+
+def _refs_of(body: AddedSourcesChange) -> list[Any]:
+    from app.services.ctem_added_sources import SourceRef
+
+    return [SourceRef(s.provider, s.integration_id) for s in body.sources]
+
+
+@router.get("/added-sources/catalog")
+async def ctem_added_source_catalog(
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """The providers that produce signals (#4686): their sources and the paths each can feed, the suggested ones."""
+    _require_xtm_one()
+    from app.services import ctem_added_sources as added
+
+    return {"providers": added.catalog()}
+
+
+@router.get("/added-sources")
+async def list_ctem_added_sources(
+    q: str = Query(default="", max_length=200),
+    provider: list[str] = Query(default=[], max_length=50),
+    integration_id: str = Query(default="", max_length=200),
+    paused: bool | None = None,
+    state: list[str] = Query(default=[], max_length=6),
+    kind: list[str] = Query(default=[], max_length=10),
+    sort: str = Query(default="name:asc", max_length=20),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=200),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """One page of the signal sources a person added (#4686), searched, filtered and sorted on the server.
+
+    ``provider`` may repeat (the Provider filter is multi-select); ``integration_id`` with one ``provider``
+    reads one source (its page). Each row carries the paths it feeds, its
+    computed ``state`` (``state`` filters on it: reading, paused,
+    error, not_connected, pass_not_set_up, unrouted), the ``kinds`` of finding its provider produces (``kind`` filters on them), its
+    open findings of 30 days and its last sighting. ``sort`` is ``key:asc|desc`` (name, kinds, paths,
+    findings, last_seen, state, created).
+    """
+    _require_xtm_one()
+    from app.services import ctem_added_sources as added
+
+    return await added.list_sources(
+        db,
+        await _organization_id(db),
+        q=q,
+        providers=[p[:40] for p in provider],
+        integration_id=integration_id,
+        paused=paused,
+        states=[s for s in state if s in added.SOURCE_STATES],
+        kinds=kind,
+        sort=sort,
+        offset=offset,
+        limit=limit,
+    )
+
+
+async def _audit_sources(db: AsyncSession, user: User, action: str, summary: str, refs: list[Any]) -> None:
+    from app.services.audit import log_audit
+
+    await log_audit(
+        db,
+        user=user,
+        action=action,
+        entity_type="ctem_added_source",
+        summary=summary,
+        details={"sources": [[r.provider, r.integration_id] for r in refs]},
+    )
+
+
+@router.post("/added-sources")
+async def add_ctem_added_sources(
+    body: AddedSourcesChange,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Add signal sources (#4686): each must be an integration of a provider that produces signals; one refused
+    source writes nothing (422). Adding one twice is not an error."""
+    _require_xtm_one()
+    from app.services import ctem_added_sources as added
+
+    try:
+        new = await added.add_sources(db, await _organization_id(db), _refs_of(body), created_by=str(user.id))
+    except added.AddedSourceError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if new:
+        await _audit_sources(db, user, "create", f"Added {len(new)} signal source(s)", new)
+    await db.commit()
+    return {"added": len(new)}
+
+
+async def _pause(body: AddedSourcesChange, db: AsyncSession, user: User, paused: bool) -> dict[str, Any]:
+    from app.services import ctem_added_sources as added
+
+    refs = _refs_of(body)
+    try:
+        changed = await added.set_paused(db, await _organization_id(db), refs, paused)
+    except added.AddedSourceError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if changed:
+        verb = "Paused" if paused else "Resumed"
+        await _audit_sources(db, user, "update", f"{verb} {changed} signal source(s)", refs)
+    await db.commit()
+    return {"changed": changed}
+
+
+@router.post("/added-sources/pause")
+async def pause_ctem_added_sources(
+    body: AddedSourcesChange,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Pause signal sources (#4686): intake off, their routes and destinations kept."""
+    _require_xtm_one()
+    return await _pause(body, db, user, True)
+
+
+@router.post("/added-sources/resume")
+async def resume_ctem_added_sources(
+    body: AddedSourcesChange,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Resume paused signal sources (#4686)."""
+    _require_xtm_one()
+    return await _pause(body, db, user, False)
+
+
+@router.post("/added-sources/remove")
+async def remove_ctem_added_sources(
+    body: AddedSourcesChange,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Remove signal sources and the routes that name them (#4686); a source not added is not an error."""
+    _require_xtm_one()
+    from app.services import ctem_added_sources as added
+
+    refs = _refs_of(body)
+    try:
+        out = await added.remove_sources(db, await _organization_id(db), refs)
+    except added.AddedSourceError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if out["sources"] or out["routes"]:
+        await _audit_sources(
+            db, user, "delete", f"Removed {out['sources']} signal source(s) and {out['routes']} route(s)", refs
+        )
+    await db.commit()
+    return {"removed": out["sources"], "routes_removed": out["routes"]}
+
+
 @router.get("")
 async def list_ctem_signals(
     state: SignalListFilter | None = Query(default=None),

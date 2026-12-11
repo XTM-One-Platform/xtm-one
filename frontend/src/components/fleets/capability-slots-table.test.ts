@@ -176,6 +176,7 @@ describe("capability types table (#1201)", () => {
       "easm",
       "vulnerability_intelligence",
       "asset_inventory",
+      "device_management",
       "siem",
       "search_engine",
     ])
@@ -206,6 +207,7 @@ describe("capability types table (#1201)", () => {
     "External attack surface",
     "Vulnerability intelligence",
     "Asset inventory",
+    "Device management",
     "SIEM",
     "Search engine",
   ];

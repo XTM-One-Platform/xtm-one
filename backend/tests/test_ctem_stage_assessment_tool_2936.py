@@ -220,5 +220,8 @@ def test_the_loop_orchestrator_and_the_stage_analysts_hold_it_scoped() -> None:
     assert _holds_the_tool(loop)
     for analyst in _STAGE_AGENTS:
         assert _holds_the_tool(analyst), analyst["slug"]
-        assert analyst["builtin_allowed_tools"] == {"ctem": [STAGE_ASSESSMENT_TOOL]}
+        expected = [STAGE_ASSESSMENT_TOOL]
+        if analyst["slug"] == "ctem-discovery-analyst":  # the outside lens too (#4880)
+            expected.append("list_ctem_attack_surface_passes")
+        assert analyst["builtin_allowed_tools"] == {"ctem": expected}
         assert STAGE_ASSESSMENT_TOOL in analyst["persona"]

@@ -256,12 +256,13 @@ async def test_the_delegated_run_event_carries_the_reason(stop_reason, partial):
     db = SimpleNamespace(execute=AsyncMock(return_value=_Result(run)))
     snapshots: list = []
 
-    def _snapshot(_db, snap_run, status, error):
+    def _snapshot(_db, snap_run, status, error, **_kwargs):
         snapshots.append(SimpleNamespace(stop_reason=snap_run.stop_reason, status=status))
 
     with (
         patch("app.services.sub_agent._publish_delegated_run_ended_after_commit", new=_snapshot),
         patch("app.services.sub_agent._record_delegated_run_roi", new=AsyncMock()),
+        patch("app.services.sub_agent._delegated_task_prior_work", new=AsyncMock(return_value=None)),
     ):
         await sub_agent.update_assignment_run(db, str(run.id), "completed", stop_reason=stop_reason)
 

@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import quote
 
@@ -48,6 +49,7 @@ from ._common import (
     FINDINGS_KEPT_AS_HISTORY,
     _aev_link,
     _api,
+    _relation_ids,
     _require_response,
     _scope_path,
     _search_body,
@@ -55,10 +57,14 @@ from ._common import (
     _simulation_state_lines,
     _with_scope_hint,
     aev_ui_url,
+    asset_agent_facts,
     delete_with_read_back,
     destructive_without_cleanup,
     json_answer,
+    overlapping_cleanup_roots,
     read_contract_payload,
+    recursive_cleanup_roots,
+    session_context_lines,
     simulation_results_answer,
     tool_client,
 )
@@ -109,6 +115,214 @@ def _scenario_inject_rows(payload: Any) -> list[dict[str, Any]]:
     """The injects of a GET /api/scenarios/{id}/injects answer (list or page)."""
     rows = payload.get("content") if isinstance(payload, dict) else payload
     return [r for r in rows if isinstance(r, dict) and r.get("inject_id")] if isinstance(rows, list) else []
+
+
+#: Injects whose start delays differ by less than this may run side by side.
+_CONCURRENT_WINDOW_SECONDS = 300
+
+
+def _inject_targets(row: dict[str, Any]) -> set[str]:
+    """The assets and asset groups an inject row targets, as ``asset:ID`` / ``group:ID``."""
+    return {f"asset:{a}" for a in _relation_ids(row.get("inject_assets"), "asset_id")} | {
+        f"group:{g}" for g in _relation_ids(row.get("inject_asset_groups"), "asset_group_id")
+    }
+
+
+def _inject_delay(row: dict[str, Any]) -> int:
+    try:
+        return int(row.get("inject_depends_duration") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _overlapping_cleanup_errors(read: list[tuple[dict[str, Any], str, dict[str, Any]]]) -> list[str]:
+    """ERROR lines for an enabled inject whose cleanup recursively removes a folder
+    another enabled inject on the same targets uses at an overlapping delay
+    (xtm-one #4900): run side by side, the cleanup deletes the other inject's
+    files and its result is wrong with no error anywhere."""
+    lines: list[str] = []
+    for row, label, payload in read:
+        cleanup = str(payload.get("payload_cleanup_command") or "")
+        if not recursive_cleanup_roots(cleanup):
+            continue
+        targets = _inject_targets(row)
+        for other_row, other_label, other_payload in read:
+            if other_row is row or not (targets & _inject_targets(other_row)):
+                continue
+            if abs(_inject_delay(row) - _inject_delay(other_row)) >= _CONCURRENT_WINDOW_SECONDS:
+                continue
+            roots = overlapping_cleanup_roots(cleanup, str(other_payload.get("command_content") or ""))
+            if roots:
+                lines.append(
+                    f"ERROR overlapping_cleanup: inject {label} cleans up {', '.join(roots)} recursively while "
+                    f"inject {other_label} uses that folder on the same targets at an overlapping delay; "
+                    "the cleanup deletes its files mid-run. Scope the cleanup to this payload's own folder "
+                    "or stagger the delays before any launch."
+                )
+    return lines
+
+
+#: Executors that deliver one action per device at a time (#4997, OpenAEV-Platform/openaev#10532): an
+#: asset served only by them queues its implant injects one by one. Extend it here for another executor.
+SINGLE_ACTION_EXECUTOR_TYPES: frozenset[str] = frozenset({"openaev_mde_executor"})
+
+#: More implant injects than this on one such asset within one concurrency window draw the warning.
+EXECUTOR_CONCURRENCY_THRESHOLD = 3
+
+#: The spacing the warning recommends between same-asset implant injects, in seconds.
+RECOMMENDED_STAGGER_SECONDS = 600
+
+#: Assets the executor concurrency check reads the agents of at most, so a wide group stays bounded.
+_CONCURRENCY_CHECK_MAX_ASSETS = 50
+
+#: The longest stagger a sample launch accepts (a day), so a typo never parks a copy for weeks.
+_MAX_STAGGER_SECONDS = 86400
+
+
+def contract_needs_executor(contract: Any) -> bool | None:
+    """Whether an injector contract runs through an executor on the asset (#4997, pure).
+
+    ``injector_contract_needs_executor`` when the record carries it; else a contract that holds a
+    payload is an implant one. ``None`` when the record says neither (it is read again).
+    """
+    if not isinstance(contract, dict):
+        return None
+    flag = contract.get("injector_contract_needs_executor")
+    if isinstance(flag, bool):
+        return flag
+    if "injector_contract_payload" in contract:
+        return isinstance(contract.get("injector_contract_payload"), dict)
+    return None
+
+
+def single_action_executors(agents: Any) -> list[str]:
+    """The executors of an asset whose every active agent runs one action at a time (#4997, pure).
+
+    Empty when the asset has no active agent or any active agent of another executor (a native
+    OpenAEV agent, in session or service mode, serves injects side by side).
+    """
+    active = [f for f in asset_agent_facts(agents) if f["active"]]
+    if not active or any(f["executor_type"].lower() not in SINGLE_ACTION_EXECUTOR_TYPES for f in active):
+        return []
+    return sorted({f["executor_name"] or f["executor_type"] for f in active})
+
+
+def _max_in_window(delays: list[int]) -> int:
+    """The most delays of *delays* that fall within one ``_CONCURRENT_WINDOW_SECONDS`` window (pure)."""
+    ordered = sorted(delays)
+    best = start = 0
+    for end, delay in enumerate(ordered):
+        while delay - ordered[start] >= _CONCURRENT_WINDOW_SECONDS:
+            start += 1
+        best = max(best, end - start + 1)
+    return best
+
+
+async def executor_rows(
+    get_json: Callable[[str, str], Awaitable[tuple[Any, str | None]]],
+    rows: list[dict[str, Any]],
+    cache: dict[str, bool | None] | None = None,
+) -> list[dict[str, Any]]:
+    """The enabled injects of *rows* that need an executor on their targets (#4997).
+
+    Read from the inject's embedded contract, else from ``GET /api/injector_contracts/{id}`` (one read
+    per contract, kept in *cache*). An inject whose contract cannot be read is left out, never guessed.
+    """
+    known = cache if cache is not None else {}
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict) or row.get("inject_enabled") is False:
+            continue
+        raw = row.get("inject_injector_contract")
+        needs = contract_needs_executor(raw)
+        if needs is None:
+            contract_id = _contract_ref(raw)
+            if not contract_id:
+                continue
+            if contract_id not in known:
+                data, _ = await get_json(f"/api/injector_contracts/{contract_id}", "read injector contract")
+                known[contract_id] = contract_needs_executor(data)
+            needs = known[contract_id]
+        if needs:
+            out.append(row)
+    return out
+
+
+async def executor_concurrency_lines(
+    get_json: Callable[[str, str], Awaitable[tuple[Any, str | None]]],
+    rows: list[dict[str, Any]],
+    cache: dict[str, bool | None] | None = None,
+) -> list[str]:
+    """One WARN executor_concurrency line per asset that more than ``EXECUTOR_CONCURRENCY_THRESHOLD``
+    implant injects of *rows* reach within one concurrency window while only a one-action executor
+    serves it (#4997).
+
+    The targets are each inject's assets plus the static and dynamic members of its asset groups; an
+    asset's agents are read from its endpoint only when it is crowded. Never raises: an asset whose
+    agents cannot be read is named in a line, never a reason to fail the caller.
+    """
+    if len(rows) <= EXECUTOR_CONCURRENCY_THRESHOLD:
+        return []  # the implants are a subset of the rows: no contract read can change the answer
+    implants = await executor_rows(get_json, rows, cache)
+    if len(implants) <= EXECUTOR_CONCURRENCY_THRESHOLD:
+        return []
+    groups: dict[str, list[str]] = {}
+    delays_of: dict[str, list[int]] = {}
+    for row in implants:
+        assets = _relation_ids(row.get("inject_assets"), "asset_id")
+        for group_id in _relation_ids(row.get("inject_asset_groups"), "asset_group_id"):
+            if group_id not in groups:
+                data, _ = await get_json(f"/api/asset_groups/{group_id}", "read asset group")
+                members: list[str] = []
+                if isinstance(data, dict):
+                    for key in ("asset_group_assets", "asset_group_dynamic_assets"):
+                        members.extend(_relation_ids(data.get(key), "asset_id"))
+                groups[group_id] = members
+            assets.extend(groups[group_id])
+        for asset_id in dict.fromkeys(assets):
+            delays_of.setdefault(asset_id, []).append(_inject_delay(row))
+    crowded = [(a, _max_in_window(d)) for a, d in delays_of.items()]
+    crowded = [(a, n) for a, n in crowded if n > EXECUTOR_CONCURRENCY_THRESHOLD][:_CONCURRENCY_CHECK_MAX_ASSETS]
+    lines: list[str] = []
+    unread: list[str] = []
+    for asset_id, count in crowded:
+        data, _ = await get_json(f"/api/endpoints/{asset_id}", "read target agents")
+        agents = data.get("asset_agents") if isinstance(data, dict) else None
+        if not isinstance(agents, list):
+            unread.append(asset_id)
+            continue
+        names = single_action_executors(agents)
+        if names:
+            lines.append(
+                f"WARN executor_concurrency: {count} implant injects at overlapping delays on asset {asset_id}, "
+                f"served only by {', '.join(names)}: they queue one at a time and the later ones may hit the "
+                f"execution threshold; stagger them (about {RECOMMENDED_STAGGER_SECONDS} s apart, stagger_seconds "
+                "on a sample launch), prefer an asset with a native OpenAEV agent, or spread the techniques "
+                "across several assets."
+            )
+    if unread:
+        lines.append(
+            f"Executor concurrency not checked on asset(s) {', '.join(unread)}: their agents could not be read."
+        )
+    return lines
+
+
+def staggered_delays(rows: list[dict[str, Any]], stagger_seconds: int) -> dict[str, int]:
+    """New start delays that space *rows* at least *stagger_seconds* apart, order kept (#4997, pure).
+
+    The rows are taken by their current delay; the first keeps it and each next one starts at its own
+    delay or *stagger_seconds* after the previous one, whichever is later. Keyed by ``inject_id``.
+    """
+    ordered = sorted(enumerate(rows), key=lambda pair: (_inject_delay(pair[1]), pair[0]))
+    out: dict[str, int] = {}
+    previous: int | None = None
+    for _, row in ordered:
+        delay = _inject_delay(row)
+        if previous is not None:
+            delay = max(delay, previous + stagger_seconds)
+        out[str(row["inject_id"])] = delay
+        previous = delay
+    return out
 
 
 def sample_targets_change(stored: dict[str, Any], asset_ids: list[str]) -> dict[str, Any]:
@@ -313,9 +527,11 @@ def register(
         rows_json, err = await _get_json(f"/api/scenarios/{scenario_id}/injects", "list scenario injects")
         if err:
             return [f"Cleanup check not run: the scenario's injects could not be read ({err})."]
-        errors: list[str] = []
+        errors: list[str] = await session_context_lines(_get_json, _scenario_inject_rows(rows_json))
+        errors.extend(await executor_concurrency_lines(_get_json, _scenario_inject_rows(rows_json)))
         unread: list[str] = []
         payloads: dict[str, dict[str, Any] | None] = {}
+        read: list[tuple[dict[str, Any], str, dict[str, Any]]] = []
         for row in _scenario_inject_rows(rows_json):
             if row.get("inject_enabled") is False:
                 continue
@@ -330,6 +546,7 @@ def register(
             if payload is None:
                 unread.append(label)
                 continue
+            read.append((row, label, payload))
             markers = destructive_without_cleanup(payload)
             if markers:
                 errors.append(
@@ -337,6 +554,7 @@ def register(
                     f"{', '.join(markers)} with no cleanup command; every run leaves that change on the targets. "
                     "Disable it or give its payload a cleanup command before any launch."
                 )
+        errors.extend(_overlapping_cleanup_errors(read))
         if unread:
             errors.append("Cleanup not checked (payload not read) for: " + ", ".join(unread) + ".")
         return errors
@@ -406,8 +624,15 @@ def register(
             )
         return rows, kept, excluded, ""
 
-    async def _sample_copy(scenario_id: str, asset_ids: list[str], inject_ids: list[str]) -> tuple[str, str]:
+    async def _sample_copy(
+        scenario_id: str, asset_ids: list[str], inject_ids: list[str], stagger_seconds: int = 0
+    ) -> tuple[str, str]:
         """A copy of the scenario holding only the injects the sample runs.
+
+        #4997: a sample that concentrates more implant injects than one-action executors serve on
+        an asset (``WARN executor_concurrency``) is refused before any copy, unless
+        *stagger_seconds* is set: then the copy's implant injects (chained ones excepted) start at
+        least that many seconds apart; the original keeps its delays.
 
         With *asset_ids* every kept inject targets exactly those assets (no
         group) and an inject whose contract platforms do not match them is
@@ -420,6 +645,27 @@ def register(
         rows, kept, excluded, refusal = await _sample_plan(scenario_id, asset_ids, inject_ids)
         if refusal:
             return "", f"Sample launch refused: {refusal} Nothing was launched."
+        contracts: dict[str, bool | None] = {}
+        planned = [
+            {**k["row"], **({"inject_assets": list(asset_ids), "inject_asset_groups": []} if asset_ids else {})}
+            for k in kept
+        ]
+        crowding = [
+            line for line in await executor_concurrency_lines(_get_json, planned, contracts) if line.startswith("WARN ")
+        ]
+        if crowding and stagger_seconds <= 0:
+            return "", (
+                "Sample launch refused: "
+                + " ".join(crowding)
+                + f" Pass stagger_seconds (about {RECOMMENDED_STAGGER_SECONDS}) to space them on the copy, "
+                "or sample assets with a native OpenAEV agent or more assets. Nothing was launched."
+            )
+        staggered: dict[str, int] = {}
+        chained: list[str] = []
+        if stagger_seconds > 0:
+            implants = await executor_rows(_get_json, [k["row"] for k in kept], contracts)
+            chained = [str(r["inject_id"]) for r in implants if r.get("inject_depends_on")]
+            staggered = staggered_delays([r for r in implants if not r.get("inject_depends_on")], stagger_seconds)
         resp, err = await _api(base_url, headers, "post", f"/api/scenarios/{scenario_id}", "duplicate scenario")
         if err:
             return "", f"Sample launch refused: the scenario could not be copied. {err} Nothing was launched."
@@ -463,7 +709,10 @@ def register(
             if err:
                 return await _drop(f"inject {row.get('inject_id')} could not be removed from the copy ({err}).")
         runs = [(k, copy_of[str(k["row"]["inject_id"])]) for k in kept]
-        for _, row in runs if asset_ids else []:
+        for k, row in runs:
+            delay = staggered.get(str(k["row"]["inject_id"]))
+            if not asset_ids and delay is None:
+                continue
             # The full inject, as the inject update reads it: a list row may
             # leave relations out, and the PUT would store them empty.
             one, err = await _api(
@@ -477,7 +726,10 @@ def register(
                 return await _drop(f"inject {row.get('inject_id')} could not be read ({err}).")
             stored = one.json() if one is not None else None
             stored = stored if isinstance(stored, dict) else {}
-            body, refusal = stored_inject_input(stored, sample_targets_change(stored, asset_ids))
+            change = sample_targets_change(stored, asset_ids) if asset_ids else {}
+            if delay is not None:
+                change["inject_depends_duration"] = delay
+            body, refusal = stored_inject_input(stored, change)
             if refusal:
                 return await _drop(f"inject {row.get('inject_id')}: {refusal}")
             _, err = await _api(
@@ -485,7 +737,7 @@ def register(
                 headers,
                 "put",
                 f"/api/scenarios/{copy_id}/injects/{row['inject_id']}",
-                "retarget sample inject",
+                "retarget sample inject" if asset_ids else "stagger sample inject",
                 json=body,
             )
             if err:
@@ -514,12 +766,36 @@ def register(
         if excluded:
             lines.append("Left out of the copy, never retargeted across platforms:")
             lines += [f"- {line}" for line in excluded]
+        if staggered:
+            values = sorted(staggered.values())
+            lines.append(
+                f"Staggered on the copy only (stagger_seconds={stagger_seconds}): {len(staggered)} implant "
+                f"inject(s) now start {values[0]} to {values[-1]} s after the launch, at least "
+                f"{stagger_seconds} s apart; scenario {scenario_id} keeps its delays."
+            )
+        if chained:
+            lines.append("Not staggered (their delay counts from a parent inject): " + ", ".join(chained) + ".")
+        if crowding and not staggered:
+            lines += crowding
         return copy_id, "\n".join(lines)
 
     async def _complete_in_place(
-        scenario_id: str, asset_ids: list[str], inject_ids: list[str], case_id: str
-    ) -> tuple[bool, str]:
-        """#4584: complete a case's own scenario in place before it is launched; ``(ok, note)``.
+        scenario_id: str, asset_ids: list[str], inject_ids: list[str], case_id: str, stagger_seconds: int = 0
+    ) -> tuple[bool, str, list[str], dict[str, int]]:
+        """#4584: complete a case's own scenario in place before it is launched.
+
+        Returns ``(ok, note, restore, delays)``. #5008: the executor concurrency check of the sample
+        copy runs on the planned in-place injects too; a ``WARN executor_concurrency`` refuses the
+        launch before any write unless *stagger_seconds* is set, and then the run implant injects
+        (chained ones excepted) start at least that many seconds apart. *delays* maps each inject
+        whose delay was changed to its original delay: the caller writes them back once the
+        simulation is created, as it re-enables *restore*.
+
+        *restore* (#4934 review) lists the deciding injects a sample (asset_ids or
+        inject_ids) disabled only because the sample does not run them: the caller
+        re-enables them once the simulation is created, so a later default or
+        full-scope launch runs every inject again and never records a pass over
+        injects that never ran.
 
         The case owns its scenario: no copy. Every enabled inject that is not run
         (outside *inject_ids*, or off the case assets' platforms) or that cannot
@@ -530,7 +806,7 @@ def register(
         """
         rows, kept, excluded, refusal = await _sample_plan(scenario_id, asset_ids, inject_ids)
         if refusal:
-            return False, f"Case validation refused: {refusal} Nothing was changed or launched."
+            return False, f"Case validation refused: {refusal} Nothing was changed or launched.", [], {}
         kept_ids = {str(k["row"]["inject_id"]) for k in kept}
         stored_of: dict[str, dict[str, Any]] = {}
         for row in rows:
@@ -539,18 +815,69 @@ def register(
                 continue
             stored, err = await _get_json(f"/api/scenarios/{scenario_id}/injects/{iid}", "read case inject")
             if err or not isinstance(stored, dict):
-                return False, (
-                    f"Case validation refused: inject {iid} could not be read ({err or 'no body'}). "
-                    "Nothing was changed or launched."
+                return (
+                    False,
+                    (
+                        f"Case validation refused: inject {iid} could not be read ({err or 'no body'}). "
+                        "Nothing was changed or launched."
+                    ),
+                    [],
+                    {},
                 )
             stored_of[iid] = stored
         runs = [i for i in stored_of if i in kept_ids and inject_decides(stored_of[i])]
         if not runs:
-            return False, (
-                "Case validation refused: no enabled inject of the case scenario can decide the case "
-                "(each one lacks an expectation or does not run on the case assets). Nothing was changed or launched."
+            return (
+                False,
+                (
+                    "Case validation refused: no enabled inject of the case scenario can decide the case "
+                    "(each one lacks an expectation or does not run on the case assets). Nothing was changed or launched."
+                ),
+                [],
+                {},
             )
+        # #5008: the same executor concurrency check as the sample copy, on the sample as launched
+        # (a full-scope case launch is checked by healthcheck, as a default launch).
+        sampled = bool(asset_ids or inject_ids)
+        contracts: dict[str, bool | None] = {}
+        planned = (
+            []
+            if not sampled
+            else [
+                {
+                    **stored_of[i],
+                    **({"inject_assets": list(asset_ids), "inject_asset_groups": []} if asset_ids else {}),
+                }
+                for i in runs
+            ]
+        )
+        crowding = [
+            line for line in await executor_concurrency_lines(_get_json, planned, contracts) if line.startswith("WARN ")
+        ]
+        if crowding and stagger_seconds <= 0:
+            return (
+                False,
+                (
+                    "Case validation refused: "
+                    + " ".join(crowding)
+                    + f" Pass stagger_seconds (about {RECOMMENDED_STAGGER_SECONDS}) to space them for this launch "
+                    "(the case scenario's delays are restored once the simulation is created), or sample assets "
+                    "with a native OpenAEV agent or more assets. Nothing was changed or launched."
+                ),
+                [],
+                {},
+            )
+        staggered: dict[str, int] = {}
+        chained: list[str] = []
+        if stagger_seconds > 0 and sampled:
+            implants = await executor_rows(_get_json, [stored_of[i] for i in runs], contracts)
+            chained = [str(r["inject_id"]) for r in implants if r.get("inject_depends_on")]
+            staggered = staggered_delays([r for r in implants if not r.get("inject_depends_on")], stagger_seconds)
+        original_delay = {i: _inject_delay(stored_of[i]) for i in staggered}
+        moved = {i: d for i, d in staggered.items() if d != original_delay[i]}
+        delays: dict[str, int] = {}
         off: list[str] = []
+        restore: list[str] = []
         for iid, stored in stored_of.items():
             if iid in runs:
                 continue
@@ -566,28 +893,41 @@ def register(
                 return (
                     False,
                     f"Case validation stopped: inject {iid} could not be disabled ({err}). Nothing was launched.",
+                    restore,
+                    delays,
                 )
-            why = (
-                "no expectation, cannot decide the case" if not inject_decides(stored) else "not run on the case assets"
-            )
+            if not inject_decides(stored):
+                why = "no expectation, cannot decide the case"
+            elif sampled:
+                why = "not run by this sample, re-enabled once the simulation is created"
+                restore.append(iid)
+            else:
+                why = "not run on the case assets"
             off.append(f"- {iid} ({stored.get('inject_title') or 'untitled'}): disabled, {why}")
-        for iid in runs if asset_ids else []:
-            body, bad = stored_inject_input(stored_of[iid], sample_targets_change(stored_of[iid], asset_ids))
+        for iid in [i for i in runs if asset_ids or i in moved]:
+            change = sample_targets_change(stored_of[iid], asset_ids) if asset_ids else {}
+            if iid in moved:
+                change["inject_depends_duration"] = moved[iid]
+            body, bad = stored_inject_input(stored_of[iid], change)
             if bad:
-                return False, f"Case validation stopped: inject {iid}: {bad} Nothing was launched."
+                return False, f"Case validation stopped: inject {iid}: {bad} Nothing was launched.", restore, delays
             _, err = await _api(
                 base_url,
                 headers,
                 "put",
                 f"/api/scenarios/{scenario_id}/injects/{iid}",
-                "target case inject at the case assets",
+                "target case inject at the case assets" if asset_ids else "stagger case inject for this launch",
                 json=body,
             )
             if err:
                 return (
                     False,
                     f"Case validation stopped: inject {iid} could not be retargeted ({err}). Nothing was launched.",
+                    restore,
+                    delays,
                 )
+            if iid in moved:
+                delays[iid] = original_delay[iid]
         target = (
             f"exactly {len(asset_ids)} case asset(s) [{', '.join(asset_ids)}], no asset group"
             if asset_ids
@@ -602,7 +942,76 @@ def register(
         if excluded:
             lines.append("Left out, never retargeted across platforms:")
             lines += [f"- {line}" for line in excluded]
-        return True, "\n".join(lines)
+        if asset_ids:
+            # #4934: in place, the case scenario now targets these assets; the case note says so.
+            lines.append(
+                f"Targets now on the case scenario: {', '.join(asset_ids)}. Write them in the case note "
+                "(update_ctem_case note); a later full-scope run of this case launches with case_id and "
+                "the case's assets as asset_ids, which resets the targets to them, and runs every inject "
+                "(the injects this sample disabled are re-enabled once its simulation is created)."
+            )
+        if staggered:
+            values = sorted(staggered.values())
+            lines.append(
+                f"Staggered for this launch (stagger_seconds={stagger_seconds}): {len(staggered)} implant "
+                f"inject(s) start {values[0]} to {values[-1]} s after the launch, at least {stagger_seconds} s "
+                "apart; the case scenario's own delays are restored once the simulation is created."
+            )
+        if chained:
+            lines.append("Not staggered (their delay counts from a parent inject): " + ", ".join(chained) + ".")
+        if crowding and not staggered:
+            lines += crowding
+        return True, "\n".join(lines), restore, delays
+
+    async def _restore_delays(scenario_id: str, delays: dict[str, int]) -> str:
+        """#5008: write back the delays a staggered case launch changed; a note line, empty when none."""
+        failed: list[str] = []
+        for iid, delay in delays.items():
+            stored, err = await _get_json(f"/api/scenarios/{scenario_id}/injects/{iid}", "read staggered case inject")
+            body, bad = stored_inject_input(stored, {"inject_depends_duration": delay}) if not err else ({}, err)
+            if not bad:
+                _, put_err = await _api(
+                    base_url,
+                    headers,
+                    "put",
+                    f"/api/scenarios/{scenario_id}/injects/{iid}",
+                    "restore case inject delay after a staggered launch",
+                    json=body,
+                )
+                bad = put_err or ""
+            if bad:
+                failed.append(f"{iid} (back to {delay} s: {bad})")
+        if not delays:
+            return ""
+        if failed:
+            return (
+                f"Delay restore after the staggered launch FAILED for {len(failed)} inject(s): {', '.join(failed)}. "
+                "Set those delays back on the case scenario before its next launch; write it on the case."
+            )
+        return f"Delays restored after the staggered launch: {len(delays)} inject(s) back to their own start delays."
+
+    async def _reenable_injects(scenario_id: str, inject_ids: list[str]) -> str:
+        """#4934 review: re-enable the injects a case sample disabled; a note line, empty when none."""
+        failed: list[str] = []
+        for iid in inject_ids:
+            _, err = await _api(
+                base_url,
+                headers,
+                "put",
+                f"/api/scenarios/{scenario_id}/injects/{iid}/activation",
+                "re-enable case inject after a sample",
+                json={"inject_enabled": True},
+            )
+            if err:
+                failed.append(f"{iid} ({err})")
+        if not inject_ids:
+            return ""
+        if failed:
+            return (
+                f"Re-enable after the sample FAILED for {len(failed)} inject(s): {', '.join(failed)}. "
+                "Enable them before the next full-scope launch, else it would not run them; write it on the case."
+            )
+        return f"Re-enabled after the sample: {len(inject_ids)} inject(s) ({', '.join(inject_ids)}); the scenario runs them again."
 
     async def manage_openaev_simulation(
         action: str = "",
@@ -766,7 +1175,13 @@ def register(
         if action == "results":
             if not exercise_id:
                 return "exercise_id is required for action 'results'."
-            return await simulation_results_answer(_api, base_url, headers, exercise_id)
+            answer = await simulation_results_answer(_api, base_url, headers, exercise_id)
+            # #4933: a user-session technique run only by service-mode agents proves nothing there.
+            rows_json, rows_err = await _get_json(f"/api/exercises/{exercise_id}/injects", "list simulation injects")
+            if rows_err:
+                return answer
+            context = await session_context_lines(_get_json, _scenario_inject_rows(rows_json), when="results")
+            return "\n".join([answer, *context])
 
         if action in ("add_teams", "remove_teams"):
             # `team_ids=[]` is meaningful for add_teams (maps to /teams/replace,
@@ -822,6 +1237,23 @@ def register(
             platform_url=aev_ui_url(base_url, "exercise", sim_id),
         )
 
+    async def _case_of_scenario(scenario_id: str) -> tuple[str, str]:
+        """#4934: ``(case id, refusal)`` of a sample launch without ``case_id`` on a case's scenario.
+
+        One case still validating *scenario_id*: its id (the launch runs in place). Several: a
+        refusal naming them, nothing written. None: ``("", "")``, the generic sample copy.
+        """
+        from app.services.ctem_copy_simulation import launching_cases
+
+        cases = await launching_cases(scenario_id)
+        if len(cases) > 1:
+            return "", (
+                f"Scenario {scenario_id} is the validation scenario of {len(cases)} CTEM cases "
+                f"({', '.join(cases)}): launch it with case_id set to the case this sample validates; "
+                "a case scenario is sampled in place, never copied (#4934). Nothing was launched."
+            )
+        return (cases[0] if cases else ""), ""
+
     async def manage_openaev_scenario(
         action: str = "",
         scenario_id: str = "",
@@ -835,10 +1267,17 @@ def register(
         inject_ids: list[str] | None = None,
         copy_purpose: str = "",
         case_id: str = "",
+        stagger_seconds: int = 0,
     ) -> str:
         action = (action or "").strip().lower()
         if not scenario_id:
             return "scenario_id is required."
+        try:
+            stagger = int(stagger_seconds or 0)
+        except (TypeError, ValueError):
+            stagger = -1
+        if action == "launch" and not 0 <= stagger <= _MAX_STAGGER_SECONDS:
+            return f"stagger_seconds must be a whole number from 0 to {_MAX_STAGGER_SECONDS}. Nothing was launched."
 
         if action == "launch":
             sample = [a.strip() for a in asset_ids or [] if isinstance(a, str) and a.strip()]
@@ -856,17 +1295,37 @@ def register(
             prefix = ""
             requested_id = scenario_id
             case_ref = (case_id or "").strip()
+            if not case_ref and (sample or chosen):
+                # #4934: a sample of a case's own validation scenario is a case launch, never a copy.
+                case_ref, guard_note = await _case_of_scenario(scenario_id)
+                if guard_note:
+                    return guard_note
+                if case_ref:
+                    prefix = (
+                        f"Scenario {scenario_id} is the validation scenario of CTEM case {case_ref}: "
+                        "launched as a case launch (case_id), in place, never a copy (#4934).\n"
+                    )
+            restore: list[str] = []
+            delays: dict[str, int] = {}
             if case_ref:
-                ok, case_note = await _complete_in_place(
-                    scenario_id, list(dict.fromkeys(sample)), list(dict.fromkeys(chosen)), case_ref
+                ok, case_note, restore, delays = await _complete_in_place(
+                    scenario_id, list(dict.fromkeys(sample)), list(dict.fromkeys(chosen)), case_ref, stagger
                 )
                 if not ok:
-                    return case_note
-                prefix = case_note + "\n"
+                    reset = "\n".join(
+                        line
+                        for line in (
+                            await _reenable_injects(scenario_id, restore),
+                            await _restore_delays(scenario_id, delays),
+                        )
+                        if line
+                    )
+                    return prefix + case_note + (f"\n{reset}" if reset else "")
+                prefix += case_note + "\n"
                 launched_id = scenario_id
             elif sample or chosen:
                 copy_id, sample_note = await _sample_copy(
-                    scenario_id, list(dict.fromkeys(sample)), list(dict.fromkeys(chosen))
+                    scenario_id, list(dict.fromkeys(sample)), list(dict.fromkeys(chosen)), stagger
                 )
                 if not copy_id:
                     return sample_note
@@ -879,6 +1338,12 @@ def register(
                 f"/api/scenarios/{launched_id}/exercise/running",
                 "launch scenario",
             )
+            if restore:
+                # The simulation holds its own copy of the injects: the case scenario is whole again.
+                prefix += await _reenable_injects(launched_id, restore) + "\n"
+            if delays:
+                # #5008: the same for the delays a staggered case launch changed.
+                prefix += await _restore_delays(launched_id, delays) + "\n"
             if err:
                 return prefix + err
             scenario_id = launched_id
@@ -1214,7 +1679,9 @@ def register(
                 "executes against live assets; without asset_ids the scenario's own targets, "
                 "the default scope; with asset_ids or inject_ids a sample: a copy of only those "
                 "injects on exactly those assets, never across platforms, the original "
-                "unchanged), 'schedule_recurrence' (recurrence_cron "
+                "unchanged; a CTEM case's own scenario is never copied: pass case_id, sample "
+                "included, and a sample of it without case_id runs in place as that case's launch), "
+                "'schedule_recurrence' (recurrence_cron "
                 "+ optional recurrence_start/recurrence_end), 'duplicate', "
                 "'healthcheck' (pre-flight checks), 'add_teams'/'remove_teams' "
                 "(team_ids), 'enable_players'/'disable_players' (team_id + player_ids)." + NAMING_RULE
@@ -1240,7 +1707,10 @@ def register(
                     "asset_ids": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "launch: sample scope, the assets a copy of the scenario targets.",
+                        "description": (
+                            "launch: sample scope, the assets targeted (in place with case_id, "
+                            "else on a copy of the scenario)."
+                        ),
                     },
                     "inject_ids": {
                         "type": "array",
@@ -1248,6 +1718,13 @@ def register(
                         "description": "launch: the only injects the copy runs.",
                     },
                     "copy_purpose": PURPOSE_PARAM,
+                    "stagger_seconds": {
+                        "type": "integer",
+                        "description": (
+                            "sample launch: space the implant injects this many seconds apart (about 600 for an "
+                            "EDR-only asset); a copy keeps the original, a case launch restores its delays."
+                        ),
+                    },
                     "case_id": {
                         "type": "string",
                         "description": (

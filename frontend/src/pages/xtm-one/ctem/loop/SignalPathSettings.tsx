@@ -1,38 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The sources of one trigger path, managed in place (#1445, dev-docs/ctem-signals.md section 2bis). A row's
+ * The settings of one trigger path, on the path page (#4686 slice 3b; the side panel of #1445 it replaces). A row's
  * opened configuration is `SourceConfig` (SourceConfigPanel.tsx, #2740): one sectioned skeleton per source kind.
  *
- * Opened from a row of the signal sources page, as a wide panel holding one paginated table (#2506): every
- * source of the path, connected or not, with its kind, integration, run-as, status (the path list's word, A4 of
- * #2436), 30-day signals and last signal, filtered by provider and status. A row opens its configuration, the
- * control that exists for it today:
+ * One paginated table of every source the path can be fed by, connected or not, with its kind, integration, run-as,
+ * status, 30-day signals and last signal, filtered by provider and status. A row opens its configuration in place:
  * - every connected source: "Use on this path", the per path exclusion of the organization profile
  *   (`signal_sources.excluded`); taking it off this path never turns it off for its other paths;
- * - a scheduled pass of the profile (attack surface, evidence health): its organization-wide switch
- *   (the same `enabled` its Settings card writes), the integrations it runs on, the paths it also
- *   feeds and, for the attack surface pass, a pointer when no owned domain or range is set;
- * - a live listener that needs nothing provisioned: its state only (it runs while its integration is
- *   connected);
- * - a source XTM One provisions in its platform (the OpenAEV and OpenCTI live listeners, the PIR
- *   playbook, #2434): per integration its switch, run-as, status and reason; "Set up" and the switch
- *   open its enable dialog, where the run-as is picked (`PlatformSourceControls`);
+ * - a scheduled pass of the profile (attack surface, evidence health): its organization-wide switch, the
+ *   integrations it runs on, the paths it also feeds and, for the attack surface pass, a pointer when no owned domain
+ *   or range is set;
+ * - a source XTM One provisions in its platform (the OpenAEV and OpenCTI live listeners, the PIR playbook, #2434):
+ *   per integration its switch, run-as, status and reason (`PlatformSourceControls`); the PIR playbook its PIRs;
  * - a provider with no integration here: Connect, the integration creation flow;
  * - a generic signed webhook source (#2506): its switch on the row, and its configure / rotate / test dialog
- *   (`WebhookSourceDialog`); "Add a signed webhook" creates one, off.
+ *   (`WebhookSourceDialog`); "Add a custom webhook source" creates one, off.
  *
- * Every write is an organization profile save, so administrators only: a reader sees the same states
- * without controls.
+ * Every write is an organization profile save, so administrators only: a reader sees the same states without
+ * controls.
  */
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
-import { Chip, Icon, type IconName } from "@filigran/design-system";
+import { Icon } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
 import { ProviderLogo } from "@/components/ui/provider-logo";
-import { SlideOver } from "@/components/ui/slide-over";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
@@ -58,13 +53,9 @@ import { sourceErrorLines, sourceReasonLine } from "./platform-sources";
 import { SourceConfig } from "./SourceConfigPanel";
 import { WebhookSourceDialog } from "./WebhookSourceDialog";
 import {
-  PATH_ICON,
-  PATH_STATUS_TONE,
   SOURCE_SHEET_COLUMN_WIDTH,
   SOURCE_KIND_LABEL,
   sourceKindText,
-  pathStatus,
-  pathStatusLabel,
   type SourceState,
   sourceShortName,
   sourceIntegrationList,
@@ -176,22 +167,20 @@ function SourceStatus({ row, platformSources }: { row: SourceTableRow; platformS
   return <Tip content={content}>{word}</Tip>;
 }
 
-/** The side panel of one trigger path's sources; `path` null closes it. */
-export function SignalPathSourcesSheet({
+/** The settings of one trigger path, a section of its page: every source it can be fed by, configured in place. */
+export function SignalPathSettings({
   path,
   paths,
   connected,
-  onClose,
   onOpenPath,
   initialSource,
 }: {
-  path: CtemSignalPath | null;
+  path: CtemSignalPath;
   paths: readonly CtemSignalPath[];
   connected: ReadonlySet<string>;
-  onClose: () => void;
-  /** The key of the source whose row opens with the panel (UX round 1 on #3041, B1): read from the page's URL. */
+  /** The key of the source whose row opens with the page (UX round 1 on #3041, B1): read from the page's URL. */
   initialSource?: string | null;
-  /** Shows another path in this panel: a path chip of an opened source (#2784). */
+  /** Opens the page of another path: a path chip of an opened source (#2784). */
   onOpenPath?: (pathId: string) => void;
 }) {
   const { t_i18n } = useFormatter();
@@ -203,11 +192,11 @@ export function SignalPathSourcesSheet({
   const profile = data?.profile;
   const labels = Object.fromEntries(paths.map((p) => [p.id, t_i18n(p.label)]));
   // The platform sources are an administrator's read (#2434): a reader reads the path states alone.
-  const { data: platform } = useCtemPlatformSources(isAdmin && !!path);
+  const { data: platform } = useCtemPlatformSources(isAdmin);
   const platformSources = platform?.sources ?? [];
   const [enabling, setEnabling] = useState<CtemPlatformSource | null>(null);
   // The webhook sources (#2506): an administrator's read, for the configure dialog and the switch.
-  const { data: hooks } = useCtemWebhookSources(isAdmin && !!path);
+  const { data: hooks } = useCtemWebhookSources(isAdmin);
   const webhookById = new Map((hooks?.sources ?? []).map((w) => [w.id, w]));
   const updateHook = useUpdateCtemWebhookSource();
   const [hookDialog, setHookDialog] = useState<{ source: CtemWebhookSource | null } | null>(null);
@@ -242,15 +231,14 @@ export function SignalPathSourcesSheet({
       },
     );
 
-  const status = path ? pathStatus(path) : null;
   const navigate = useNavigate();
   // Every source of the path, a provider with no integration here included: the detail is where it is found (#2506).
-  const rows: SourceTableRow[] = (path?.sources ?? []).map((source) => ({
+  const rows: SourceTableRow[] = (path.sources ?? []).map((source) => ({
     key: sourceKey(source),
     source,
     state: sourceDisplayState(source, connected, platformSources),
     // The name the list chip shows, so both say the same (UX advisory A1 on #2741); the kind word is its own column.
-    name: sourceShortName(source, path?.id ?? "", providerName, t_i18n),
+    name: sourceShortName(source, path.id, providerName, t_i18n),
     // A scheduled pass is named by the integrations its pass runs on, as its opened row's Runs on (#3934).
     integration: sourceIntegrationNames(source, platformSources, integrations, profile),
     integrations: sourceIntegrationList(source, platformSources, integrations, profile),
@@ -467,56 +455,46 @@ export function SignalPathSourcesSheet({
   };
 
   return (
-    <SlideOver open={!!path} onClose={onClose} label={t_i18n("Sources of this trigger path")} width="w-[min(1080px,80vw)]">
-      {path && status && (
-        <div className="flex h-full min-h-0 flex-col" data-testid="ctem-path-sources" data-path={path.id}>
-          <div className="flex items-start justify-between gap-3 border-b border-elevation-subtle p-4">
-            <div className="flex min-w-0 items-start gap-2.5">
-              <span className="flex size-7 shrink-0 items-center justify-center rounded-sm bg-elevation-hover text-accent" aria-hidden>
-                <Icon name={(PATH_ICON[path.id] ?? "activity") as IconName} size={16} />
-              </span>
-              <div className="flex min-w-0 flex-col gap-1">
-                <h2 className="title-sm">{t_i18n(path.label)}</h2>
-                {path.description && <p className="content-compact text-default-secondary">{t_i18n(path.description)}</p>}
-                <span className="flex flex-wrap items-center gap-2">
-                  <Chip label={pathStatusLabel(path, t_i18n)} severity={PATH_STATUS_TONE[status]} data-testid="ctem-path-sources-status" />
-                  {/* What is missing, in a few words, and where to start (#2822). */}
-                  {missing.length > 0 && (
-                    <span className="content-compact text-default-secondary" data-testid="ctem-path-sources-missing">
-                      {missing.join(", ")}
-                    </span>
-                  )}
-                  {firstToFix && isAdmin && (
-                    <Button variant="link" size="sm" onClick={() => setOpened((prev) => new Set([...prev, firstToFix.key]))} data-testid="ctem-path-sources-start">
-                      {t_i18n("Start with {source}", { source: firstToFix.name })}
-                    </Button>
-                  )}
+    <Card data-testid="ctem-path-sources" data-path={path.id}>
+      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0">
+        <div className="flex min-w-0 flex-col gap-1">
+          <CardTitle>{t_i18n("Path settings")}</CardTitle>
+          <p className="content-compact text-default-secondary">
+            {t_i18n("Every source that can feed this path: its intake, its run-as user, its webhooks and its schedule.")}
+          </p>
+          {/* What is missing, in a few words, and where to start (#2822). */}
+          {(missing.length > 0 || (firstToFix && isAdmin)) && (
+            <span className="flex flex-wrap items-center gap-2">
+              {missing.length > 0 && (
+                <span className="content-compact text-default-secondary" data-testid="ctem-path-sources-missing">
+                  {missing.join(", ")}
                 </span>
-              </div>
-            </div>
-            {/* The panel's own action sits in its header beside Close, out of the table toolbar (UX round 1 on #2509, B4). */}
-            <span className="flex shrink-0 items-center gap-2">
-              {isAdmin && (
-                <Tip content={t_i18n("A source of your own: any tool posts signed JSON to its own URL, mapped to this path.")}>
-                  <Button variant="ghost" size="sm" onClick={() => setHookDialog({ source: null })} data-testid="ctem-path-source-add-webhook">
-                    <Icon name="plus" size={16} aria-hidden />
-                    {t_i18n("Add a custom webhook source")}
-                  </Button>
-                </Tip>
               )}
-              <Button variant="ghost" size="sm" onClick={onClose} data-testid="ctem-path-sources-close">
-                <Icon name="x" size={16} aria-hidden />
-                {t_i18n("Close")}
-              </Button>
+              {firstToFix && isAdmin && (
+                <Button variant="link" size="sm" onClick={() => setOpened((prev) => new Set([...prev, firstToFix.key]))} data-testid="ctem-path-sources-start">
+                  {t_i18n("Start with {source}", { source: firstToFix.name })}
+                </Button>
+              )}
             </span>
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-4" data-testid="ctem-path-sources-scroll">
-            {!isAdmin && (
-              <p className="pt-3 content-compact text-default-secondary" data-testid="ctem-path-sources-read-only">
-                {t_i18n("Only an administrator can change the sources of a trigger path.")}
-              </p>
-            )}
-            <div className="py-3">
+          )}
+        </div>
+        {isAdmin && (
+          <Tip content={t_i18n("A source of your own: any tool posts signed JSON to its own URL, mapped to this path.")}>
+            {/* Default size, as the sibling card-header actions "Add integrations" and "Add paths" (B5 of UX round 1 on #4760). */}
+            <Button variant="secondary" onClick={() => setHookDialog({ source: null })} data-testid="ctem-path-source-add-webhook">
+              <Icon name="plus" size={16} aria-hidden />
+              {t_i18n("Add a custom webhook source")}
+            </Button>
+          </Tip>
+        )}
+      </CardHeader>
+      <CardContent className="@container">
+        {!isAdmin && (
+          <p className="pb-3 content-compact text-default-secondary" data-testid="ctem-path-sources-read-only">
+            {t_i18n("Only an administrator can change the sources of a trigger path.")}
+          </p>
+        )}
+        <div data-testid="ctem-path-sources-scroll">
               <DataTable
                 rows={rows}
                 columns={columns}
@@ -567,24 +545,20 @@ export function SignalPathSourcesSheet({
                 emptyLabel={t_i18n("Agents and the API record this path: it has no integration source.")}
                 noResultsLabel={t_i18n("No source matches the search and filters.")}
               />
-            </div>
-          </div>
         </div>
-      )}
-      {path && (
-        <WebhookSourceDialog
-          open={hookDialog !== null}
-          pathId={path.id}
-          pathLabel={t_i18n(path.label)}
-          source={hookDialog?.source ?? null}
-          onClose={() => setHookDialog(null)}
-        />
-      )}
+      </CardContent>
+      <WebhookSourceDialog
+        open={hookDialog !== null}
+        pathId={path.id}
+        pathLabel={t_i18n(path.label)}
+        source={hookDialog?.source ?? null}
+        onClose={() => setHookDialog(null)}
+      />
       <PlatformSourceEnableDialog
         source={enabling}
         label={enabling ? `${providerName(enabling.provider)} ${t_i18n(SOURCE_KIND_LABEL[enabling.kind])}` : ""}
         onClose={() => setEnabling(null)}
       />
-    </SlideOver>
+    </Card>
   );
 }

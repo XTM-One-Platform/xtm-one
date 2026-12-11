@@ -252,13 +252,15 @@ async def read_findings(
 ) -> tuple[list[dict[str, Any]], bool]:
     """Every finding the sync's filter selects, keyset-paged; ``(rows, complete)`` (a cut read is not complete)."""
     from app.services import exposure_findings as ef
+    from app.services.exposure_distribution import keep_finding
 
     flt = finding_filter(filters)
     rows: list[dict[str, Any]] = []
     cursor = None
     for _ in range(MAX_PAGES):
         page = await ef.list_findings(db, organization_id, flt, limit=PAGE_SIZE, cursor=cursor, with_total=False)
-        rows.extend(page["findings"])
+        # #4645: a source purged from this destination leaves its run, so what it pushed is withdrawn.
+        rows.extend(f for f in page["findings"] if keep_finding(f, filters))
         if not page.get("next_cursor"):
             return rows, True
         cursor = ef.parse_cursor(page["next_cursor"])

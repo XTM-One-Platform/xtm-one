@@ -137,6 +137,9 @@ _MAX_DELEGATION_DEPTH = 5
 #: for itself with no parent run (``own_run_trigger``, e.g. ``run_once``); a
 #: task without it runs under ``delegation``.
 RUN_TRIGGER_TYPE_KEY = "run_trigger_type"
+#: ``trigger_payload`` key of a delegated child run naming its background task, so
+#: the run's ending reads the task by primary key (#4860).
+SUB_AGENT_TASK_ID_KEY = "sub_agent_task_id"
 #: The ``trigger_type`` of the run ``run_agent_once`` creates for its task.
 RUN_ONCE_TRIGGER_TYPE = "run_once"
 #: Task metadata flag of a ``run_agent_once(dry_run=true)`` task (#1911): its
@@ -954,6 +957,8 @@ async def create_sub_agent_task(
                         "parent_agent_id": parent_agent_id,
                         "parent_run_id": parent_run_id,
                         "task": task_description[:TRUNCATE_ERROR],
+                        # Its ending reads the task by primary key (#4860).
+                        SUB_AGENT_TASK_ID_KEY: str(task.id),
                     },
                     status="pending",
                     # The task as given, in at creation rather than when the
@@ -1290,6 +1295,51 @@ async def get_task_statuses(
         if task is not None:
             statuses[tid] = _serialize_task_status(task)
     return statuses
+
+
+async def resolve_task_id_prefix(
+    value: str,
+    user_id: str,
+    *,
+    spawned_by: str | None = None,
+) -> tuple[str | None, str | None]:
+    """The full id of the one task an 8+ hex prefix *value* starts (#4949).
+
+    Looked up among *user_id*'s tasks spawned by the agent *spawned_by* (the
+    caller's own background tasks), never wider. Answers ``(full id, None)``
+    for one match and ``(None, refusal)`` for none or several, the refusal
+    naming the prefix (and the candidates). A value that is not an id prefix
+    answers ``(None, None)``: the caller keeps its own message for it.
+    """
+    from app.core.database import async_session
+    from app.services.builtin_tools.id_prefix import (
+        ambiguous_text,
+        id_prefix,
+        ids_by_prefix,
+        unknown_prefix_text,
+    )
+
+    prefix = id_prefix(value)
+    if prefix is None:
+        return None, None
+    user_uuid = safe_uuid(user_id)
+    if user_uuid is None:
+        return None, unknown_prefix_text(value, "background task")
+    clauses = [SubAgentTask.user_id == user_uuid]
+    parent = safe_uuid(spawned_by) if spawned_by else None
+    if spawned_by and parent is None:
+        return None, unknown_prefix_text(value, "background task")
+    if parent is not None:
+        clauses.append(SubAgentTask.parent_agent_id == parent)
+    async with async_session() as own_db:
+        candidates = await ids_by_prefix(
+            own_db, SubAgentTask, prefix, clauses, label=SubAgentTask.status
+        )
+    if len(candidates) == 1:
+        return str(candidates[0][0]), None
+    if not candidates:
+        return None, unknown_prefix_text(value, "background task")
+    return None, ambiguous_text(value, "background tasks", candidates)
 
 
 async def get_task_labels(
@@ -2063,7 +2113,14 @@ async def _cancel_child_run(
         if checkpointed.entries:
             child_run.messages = list(checkpointed.entries)
     if child_run.assignment_id is None:
-        _publish_delegated_run_ended_after_commit(db, child_run, "cancelled", error, completed_calls=completed_calls)
+        _publish_delegated_run_ended_after_commit(
+            db,
+            child_run,
+            "cancelled",
+            error,
+            completed_calls=completed_calls,
+            task_prior_work=task_prior_work_of(task.metadata_json),
+        )
     return True
 
 
@@ -2404,18 +2461,127 @@ async def adopting_work_item_ids(db: AsyncSession, task: Any) -> list[str]:
         return []
 
 
+async def adopting_timer_ids(db: AsyncSession, task: Any) -> list[str]:
+    """The armed timers that collect *task* after its parent run ended (#4785).
+
+    A run that ends while a task it spawned still runs may arm a timer to come
+    back for it (``arm_timer``), its payload or its correlation key naming the
+    task id; the timer's run then reads the result with ``get_task_result``.
+    Such a timer is a consumer of the task as an adopting work item is
+    (:func:`adopting_work_item_ids`): while it is ``armed``, the task is not
+    gone. Only timers armed by the agent that spawned the task count. Never
+    raises: a failed read adopts nothing.
+    """
+    owner = getattr(task, "parent_agent_id", None)
+    task_id = getattr(task, "id", None)
+    if owner is None or task_id is None:
+        return []
+    try:
+        from sqlalchemy import Text, cast
+
+        from app.models.platform_timer import TIMER_ARMED, PlatformTimer
+
+        needle = f"%{task_id}%"
+        rows = (
+            await db.execute(
+                select(PlatformTimer.id).where(
+                    PlatformTimer.agent_id == owner,
+                    PlatformTimer.state == TIMER_ARMED,
+                    or_(
+                        PlatformTimer.correlation_key.ilike(needle),
+                        cast(PlatformTimer.payload, Text).ilike(needle),
+                    ),
+                )
+            )
+        ).all()
+        return [str(row[0]) for row in rows]
+    except Exception as exc:
+        logger.debug("Timers adopting task %s not read: %s", task_id, format_exception_message(exc))
+        return []
+
+
+async def task_adopted(db: AsyncSession, task: Any) -> bool:
+    """Whether an open work item or an armed timer collects *task* once its parent ended (#4555, #4785)."""
+    if await adopting_work_item_ids(db, task):
+        return True
+    return bool(await adopting_timer_ids(db, task))
+
+
 async def task_collected_after_parent(db: AsyncSession, task: Any, parent_status: str | None) -> bool:
-    """Whether *task* keeps a consumer once its parent run reached *parent_status* (#3378, #4555).
+    """Whether *task* keeps a consumer once its parent run reached *parent_status* (#3378, #4555, #4785).
 
     :func:`parent_gone_for_task` false, or a ``completed`` parent whose wait an
-    open work item took over (:func:`adopting_work_item_ids`): such a task is
-    resumed from its checkpoint when its worker is lost, never cancelled.
+    open work item or an armed timer took over (:func:`task_adopted`): such a
+    task is resumed from its checkpoint when its worker is lost, never cancelled.
     """
     if not parent_gone_for_task(task, parent_status):
         return True
     if parent_status != "completed":
         return False
-    return bool(await adopting_work_item_ids(db, task))
+    return await task_adopted(db, task)
+
+
+async def uncollected_task_ids(task_ids: Iterable[str], user_id: str | None) -> list[str]:
+    """The ids of *task_ids* nothing collects once the run that spawned them ends (#4785).
+
+    A task is collected when a conversation receives its result
+    (:func:`_collected_by_conversation`), an open work item adopts it or an
+    armed timer names it (:func:`task_adopted`). The park message reads this
+    before it promises a pick-up: a run with no conversation and no collector
+    must not say its result will be picked up automatically. Only the tasks of
+    *user_id* are read; an unknown, foreign or unreadable id is never reported
+    (the caller keeps its default text). Never raises.
+    """
+    return await _tasks_by_collection(task_ids, user_id, want_collected=False)
+
+
+async def collected_task_ids(task_ids: Iterable[str], user_id: str | None) -> list[str]:
+    """The ids of *task_ids* an open work item or an armed timer collects after the run ends (#4905).
+
+    The positive twin of :func:`uncollected_task_ids`: the run that spawned
+    such a task has handed it off (#4555, #4785), so its implicit park on the
+    task is not needed. A conversation is not counted here (a chat turn keeps
+    its park). Only the tasks of *user_id* are read; an unknown, foreign or
+    unreadable id is never reported. Never raises.
+    """
+    return await _tasks_by_collection(task_ids, user_id, want_collected=True)
+
+
+async def _tasks_by_collection(task_ids: Iterable[str], user_id: str | None, *, want_collected: bool) -> list[str]:
+    """The ids of *task_ids* adopted (``want_collected``) or left with no collector; never raises."""
+    from app.core.database import async_session
+
+    user_uuid = safe_uuid(str(user_id or ""))
+    wanted = {str(t).strip(): safe_uuid(str(t).strip()) for t in task_ids if str(t).strip()}
+    wanted = {k: v for k, v in wanted.items() if v is not None}
+    if user_uuid is None or not wanted:
+        return []
+    try:
+        async with async_session() as db:
+            tasks = (
+                (
+                    await db.execute(
+                        select(SubAgentTask).where(
+                            SubAgentTask.id.in_(list(wanted.values())),
+                            SubAgentTask.user_id == user_uuid,
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            by_id = {str(task.id): task for task in tasks}
+            found: list[str] = []
+            for raw, parsed in wanted.items():
+                task = by_id.get(str(parsed))
+                if task is None or _collected_by_conversation(task):
+                    continue
+                if await task_adopted(db, task) == want_collected:
+                    found.append(raw)
+            return found
+    except Exception as exc:
+        logger.debug("Collectors of tasks %s not read: %s", list(wanted), format_exception_message(exc))
+        return []
 
 
 def task_had_started(task: Any) -> bool:
@@ -2565,7 +2731,7 @@ async def cancel_unstarted_tasks_of_ended_run(
     if spare_collected:
         tasks = [task for task in tasks if not _collected_by_conversation(task)]
     if spare_collected or spare_adopted:
-        tasks = [task for task in tasks if not await adopting_work_item_ids(db, task)]
+        tasks = [task for task in tasks if not await task_adopted(db, task)]
     if not tasks:
         return []
     now = datetime.now(UTC)
@@ -3819,6 +3985,36 @@ def task_turn_user_id(metadata: dict | None, user_id: str) -> str:
     return "" if (metadata or {}).get(HEALTH_ALONE_KEY) else user_id
 
 
+async def _target_offers_file_reader(target_agent_id: Any) -> bool:
+    """Whether the resumed attempt of a task run by *target_agent_id* can call ``read_file_content``.
+
+    Read from the target's built-in selection, allow list and deny list, as
+    ``turn_checkpoint.file_reader_callable`` decides it; ``True`` on any doubt
+    (no such agent, an unreadable row), so a cut result keeps its file (#4858).
+    Its own session: the task's session reads its rows in a fixed order.
+    """
+    from app.core.database import async_session
+    from app.services.turn_checkpoint import file_reader_callable
+
+    target = safe_uuid(target_agent_id)
+    if target is None:
+        return True
+    try:
+        async with async_session() as own_db:
+            row = (
+                await own_db.execute(
+                    select(Agent.builtin_tool_ids, Agent.tool_deny_list, Agent.builtin_allowed_tools).where(
+                        Agent.id == target
+                    )
+                )
+            ).first()
+        builtin_ids, deny_list, allowed_map = row
+    except Exception as exc:
+        logger.debug("Could not read the tools of agent %s for a resume: %s", target_agent_id, exc)
+        return True
+    return file_reader_callable(builtin_ids, deny_list, allowed_map)
+
+
 @known_secrets_scoped()
 @_outcome_error_redacted
 async def _execute_sub_agent_task(
@@ -4132,8 +4328,12 @@ async def _execute_sub_agent_task(
             if _earlier_attempt_ran:
                 from app.services import background_checkpoint
 
+                # The note and a cut result name read_file_content only to a target that can call it (#4858).
                 _task_replay = await background_checkpoint.load_task_replay(
-                    task_id, conversation_id=task.conversation_id, user_id=user_id
+                    task_id,
+                    conversation_id=task.conversation_id,
+                    user_id=user_id,
+                    file_reader=await _target_offers_file_reader(target_agent_id),
                 )
                 refused_resume = background_checkpoint.resume_refused(
                     task.metadata_json,
@@ -5995,7 +6195,9 @@ async def update_assignment_run(
             # engine: it raises run.completed / run.failed itself. An assignment
             # run is published by the engine at its own ending.
             if wr.assignment_id is None and status in ("completed", "failed") and previous_status != status:
-                _publish_delegated_run_ended_after_commit(db, wr, status, error)
+                _publish_delegated_run_ended_after_commit(
+                    db, wr, status, error, task_prior_work=await _delegated_task_prior_work(db, wr)
+                )
             if (
                 wr.assignment_id is None
                 and status in ("completed", "failed", "cancelled")
@@ -6050,8 +6252,12 @@ def _publish_delegated_run_ended_after_commit(
     error: str | None,
     *,
     completed_calls: int | None = None,
+    task_prior_work: tuple[int, int] | None = None,
 ) -> None:
     """Raise ``run.completed`` / ``run.failed`` for a delegated child run once *db* commits.
+
+    *task_prior_work* is ``(resumes, completed calls)`` its background task recorded
+    (:func:`task_prior_work_of`, #4860); the event keeps the larger of run and task values.
 
     The event carries ``parent_run_id`` (and the delegating run's agent in
     scope), as an assignment run's does. A snapshot of the row is taken now:
@@ -6082,6 +6288,9 @@ def _publish_delegated_run_ended_after_commit(
             cancelled_completed_calls=completed_calls if status == "cancelled" else None,
             # The tool calls of its stored log (#4547): run.completed says how much it did.
             actions_count=_logged_actions(run),
+            # The resumes its background task recorded (#4860): a delegated run's resume
+            # history lives on the task, not on the run's trigger_context.
+            task_prior_work=task_prior_work,
         )
         name = "run.failed" if status == "cancelled" else f"run.{status}"
         reason = status
@@ -6106,6 +6315,47 @@ def _publish_delegated_run_ended_after_commit(
             getattr(run, "id", None),
             format_exception_message(exc),
         )
+
+
+def task_prior_work_of(metadata: Any) -> tuple[int, int] | None:
+    """``(resumes, completed calls)`` a background task's ``metadata_json`` recorded (#4860).
+
+    A delegated task's resumes and hand-back live on the task, read with the same rule as a
+    run's (:func:`assignment_run_resume.prior_work`). ``None`` for no metadata.
+    """
+    from app.services.assignment_run_resume import prior_work
+
+    return prior_work(metadata) if isinstance(metadata, dict) else None
+
+
+async def _delegated_task_prior_work(db: AsyncSession, run: Any) -> tuple[int, int] | None:
+    """The :func:`task_prior_work_of` of the background task of delegated *run* (#4860).
+
+    The task is read by primary key, the id its creation wrote on the run's
+    ``trigger_payload`` (:data:`SUB_AGENT_TASK_ID_KEY`): never a scan of ``sub_agent_tasks``
+    on ``metadata_json``, whose only run-id index covers live tasks alone. In a savepoint of
+    *db* before its commit; ``None`` with no task id (a consult or transfer run, a run created
+    before the key) or when the read fails (the event then says the run's own counts). Never
+    raises.
+    """
+    payload = getattr(run, "trigger_payload", None)
+    raw_id = payload.get(SUB_AGENT_TASK_ID_KEY) if isinstance(payload, dict) else None
+    if not raw_id:
+        return None
+    try:
+        task_id = uuid.UUID(str(raw_id))
+        async with db.begin_nested():
+            meta = (
+                await db.execute(select(SubAgentTask.metadata_json).where(SubAgentTask.id == task_id))
+            ).scalar_one_or_none()
+        return task_prior_work_of(meta)
+    except Exception as exc:
+        logger.warning(
+            "Resumes of the task of delegated run %s unreadable: %s",
+            getattr(run, "id", None),
+            format_exception_message(exc),
+        )
+        return None
 
 
 def _sweep_delegated_run_tasks_after_commit(db: AsyncSession, run_id: Any, status: str) -> None:

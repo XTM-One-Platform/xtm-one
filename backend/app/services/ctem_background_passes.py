@@ -257,8 +257,29 @@ async def _lookup_retry(deadline: float) -> None:
         logger.info("CTEM signals decided again after a failed software read: %s", retried)
 
 
+#: #4671 slice 4b: seconds the worker's own drain loop (:func:`run_signal_inbox_loop`) sleeps after a pass that
+#: recorded nothing (the inbox empty, only retries left, or the gate reads still building).
+DRAIN_LOOP_IDLE_SECONDS = 10.0
+#: #4671 slice 4b: seconds it sleeps after a pass that recorded deliveries: the next batch starts at once,
+#: the loop still yields to the passes and the HTTP-free work beside it.
+DRAIN_LOOP_BUSY_SECONDS = 1.0
+#: #4671 slice 4b: whether this process runs the signal inbox on its own loop; the cycle's pass then stands aside.
+_drain_loop_running = False
+
+
 async def _signal_inbox(deadline: float) -> None:
-    """#2570, #2584: the verified deliveries the webhook accepted, recorded."""
+    """#2570, #2584: the verified deliveries the webhook accepted, recorded.
+
+    #4671 slice 4b: skipped while this process runs the inbox on its own loop (:func:`run_signal_inbox_loop`,
+    the worker); a web process that runs the passes without a worker still drains it here.
+    """
+    if _drain_loop_running:
+        return
+    await _drain_inbox(deadline)
+
+
+async def _drain_inbox(deadline: float) -> dict[str, int]:
+    """One drain of the signal inbox up to *deadline*, tracked as the ``signal_inbox`` pass; its counts."""
     from app.services import ctem_signal_inbox
 
     # #4172: its last run (counts recorded, retried, dropped, coalesced, deferred) is read by get_ctem_pass_outcomes.
@@ -276,6 +297,48 @@ async def _signal_inbox(deadline: float) -> None:
     await ctem_signal_inbox_metrics.check_baseline()
     # #4280: the dead-letter gauge follows the table, not only an administrator's read.
     await ctem_signal_inbox.refresh_dead_letter_gauge(dead_lettered=int(drained.get("dead_lettered", 0) or 0))
+    return dict(drained or {})
+
+
+def signal_inbox_loop_sleep(drained: dict[str, Any]) -> float:
+    """#4671 slice 4b: what the drain loop sleeps after a pass that answered *drained*.
+
+    :data:`DRAIN_LOOP_BUSY_SECONDS` when the pass settled deliveries (recorded, settled as no-op, folded or
+    dead-lettered), so a backlog drains pass after pass; otherwise :data:`DRAIN_LOOP_IDLE_SECONDS`.
+    Deliveries ``deferred`` by a pass that settled some are backlog the pass budget left, never idleness:
+    on ctem.one (build 794c71c, 10 Dec 2026) every pass under a 99k backlog deferred by
+    ``pass_budget_reached`` and the loop slept the idle 10 s after each one.
+    """
+    settled = sum(int(drained.get(key, 0) or 0) for key in ("recorded", "recorded_noop", "coalesced", "dead_lettered"))
+    if settled:
+        return DRAIN_LOOP_BUSY_SECONDS
+    return DRAIN_LOOP_IDLE_SECONDS
+
+
+async def run_signal_inbox_loop() -> None:
+    """#4671 slice 4b: the signal inbox drained on a loop of its own, in the worker.
+
+    In the cycle the inbox drained :data:`PASS_BUDGET_SECONDS` once per cycle, behind twenty other passes:
+    on ctem.one (10 Dec 2026) one pass every ~80 s recorded 35 to 144 deliveries while 95,792 waited. Here it
+    drains pass after pass under the same budget, grace and tracking (:func:`run_pass`), sleeping
+    :func:`signal_inbox_loop_sleep` between two, on its own database engine (``intake_session``) and its own
+    claim (``SKIP LOCKED``, so two workers drain side by side). The cycle's ``signal inbox`` pass stands
+    aside while it runs. Cancelled at the worker's stop.
+    """
+    global _drain_loop_running
+    _drain_loop_running = True
+    logger.info("CTEM signal inbox: drained on its own loop in this process")
+    try:
+        while True:
+            drained: dict[str, Any] = {}
+
+            async def _drain(deadline: float, into: dict[str, Any] = drained) -> None:
+                into.update(await _drain_inbox(deadline))
+
+            await run_pass("signal inbox", _drain)
+            await asyncio.sleep(signal_inbox_loop_sleep(drained))
+    finally:
+        _drain_loop_running = False
 
 
 async def _paced_opening(_deadline: float) -> None:
@@ -296,6 +359,17 @@ async def _drop_catch_up(_deadline: float) -> None:
     if await _paused():
         return
     await ctem_case_drop_catch_up.run_due()
+
+
+async def _atomic_test_watch(deadline: float) -> None:
+    """#4879: the atomic tests a case waits on, read by the platform; a finished one moves its case."""
+    from app.services import ctem_atomic_test_watch
+
+    if await _paused():
+        return
+    counts = await ctem_atomic_test_watch.check(deadline)
+    if counts.get("finished"):
+        logger.info("CTEM atomic test watch: %s", counts)
 
 
 #: #4084: the share of the time left after the catch-up the parked-signal recheck may spend; the rest is the sweep's.
@@ -328,7 +402,8 @@ async def _case_sweep(deadline: float) -> None:
     # #2528: no recheck and no case sweep while a purge of every signal runs.
     if await _paused() or not await ctem_case_loop.sweep_due():
         return
-    try:
+
+    async def _work() -> dict[str, Any]:
         # #4049: the catch-up first, in its own session: a recheck and sweep that spend the budget
         # on a large backlog never leave the cases the queue room left behind unasked for a cadence.
         caught_up = await catch_up(deadline=deadline)
@@ -371,7 +446,14 @@ async def _case_sweep(deadline: float) -> None:
             # complete one with nothing to do (``steps_done`` names how many steps ran), so a quiet log
             # never hides a sweep that does not run.
             logger.info("CTEM case sweep: %s", counts)
-        if stopped:
+        # #4703: a sweep stopped at its deadline is kept ``partial`` (``stopped``), a complete one ``completed``.
+        return {**counts, "stopped": True} if stopped else dict(counts)
+
+    try:
+        # #4703: its run (start, duration, settings with the budget, counts) is read by get_ctem_pass_outcomes;
+        # a cancellation past the budget is kept ``interrupted`` with the budget's reason.
+        outcome = await ctem_pass_runs.track("case_sweep", ctem_pass_runs.case_sweep_settings(), _work())
+        if outcome.get("stopped"):
             # #4063: a sweep stopped at its deadline kept what it did; the next cycle resumes it
             # from its cursor instead of waiting a cadence.
             await ctem_case_loop.release_sweep_slot()
@@ -629,6 +711,7 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("paced case opening", _paced_opening),
     ("case sweep", _case_sweep),
     ("dropped case catch-up", _drop_catch_up),
+    ("atomic test watch", _atomic_test_watch),
     ("cases recompute", _cases_refresh),
     ("attack surface", _attack_surface),
     ("wiz findings", _wiz_findings),
@@ -644,6 +727,21 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("prisma cloud alerts", _prisma_alerts),
     ("matcher stack warm-up", _matcher_stack_warm),
 )
+
+
+#: #4703: the tracked id of a pass whose display name does not spell it (``ctem_pass_runs.PASS_NAMES``).
+_PASS_ID_OVERRIDES = {"inventory evaluation": "inventory_staleness"}
+
+
+def pass_id(name: str) -> str:
+    """#4703: the stable snake_case id of pass *name* (a display name of :data:`PASSES`), shared by the
+    ``ctem_pass_cancelled`` evidence and ``get_ctem_pass_outcomes``; the run-history name when it is tracked."""
+    return _PASS_ID_OVERRIDES.get(name, name.replace("-", "_").replace(" ", "_"))
+
+
+def pass_ids() -> dict[str, str]:
+    """#4703: every pass of :data:`PASSES`, ``{id: display name}``, in run order."""
+    return {pass_id(name): name for name, _ in PASSES}
 
 
 def cancel_note(name: str) -> str:

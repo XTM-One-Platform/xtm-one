@@ -106,8 +106,7 @@ from app.services.evaluation.fingerprint import (
 )
 from app.services.event_bus import AGENT_CHAT_RESPONSE, event_bus
 from app.services.failure_causes import PipelineToolFailedError
-from app.services.frictions import binding_friction_scope, current_friction_scope
-from app.services.frictions import make_scope as make_friction_scope
+from app.services.frictions import binding_friction_scope, turn_friction_scope
 from app.services.health.identity import health_delegation_owner_id, is_health_agent
 from app.services.health.sandbox.turns import intercepted_agent_turn
 from app.services.health.turns import health_turn_scoped
@@ -3093,6 +3092,26 @@ async def run_agent_chat(
     mcp_manager = None
     integ_exec = None
     _trace_closed = False
+    # The turn's conversation log, bound before the setup window so every exit
+    # (an exception, a cancellation, a timeout cut by the caller) can hand what
+    # the turn did to ``messages_out`` (#4781).
+    messages: list[ChatMessage] = []
+    _messages_out_filled = False
+
+    def _fill_messages_out() -> None:
+        """Hand the turn's log to ``messages_out`` exactly once, whatever the exit.
+
+        A delegated run that worked then failed on a model call (or was cut by
+        its timeout) kept no log and counted no action: its caller records
+        ``messages_out`` on the run, and only the success and transfer exits
+        filled it (#4781). Synchronous, so it also runs on a cancellation.
+        """
+        nonlocal _messages_out_filled
+        if messages_out is None or _messages_out_filled:
+            return
+        _messages_out_filled = True
+        messages_out.extend(messages)
+
     # The transient states this turn answered in, published to an evaluation
     # (``DEGRADED_KEY``), which never reuses such an answer (#689).
     _eval_degraded: list[dict[str, Any]] = []
@@ -3271,6 +3290,9 @@ async def run_agent_chat(
                 # The messages one channel turn answers at once.
                 **_coalesced_trace_metadata(context),
             },
+            # The run this turn works for (a delegated task's own run): a
+            # lookup by run id finds the turn's trace (#4781).
+            run_id=parent_run_id,
             parent_trace_ctx=parent_trace_ctx,
         )
         if evaluation_mode:
@@ -5273,13 +5295,6 @@ async def run_agent_chat(
             )
             composite.add_tools(sx_defs, sx_exec)
 
-        # --- Decision model questions (built-in, opt-in) ---
-        if "decision" in agent_builtin_tool_ids:
-            from app.services.builtin_tools import build_decide_tool
-
-            dc_defs, dc_exec = build_decide_tool(user_id)
-            composite.add_tools(dc_defs, dc_exec)
-
         # --- Skill loader (built-in, IMPLICIT when skills are attached) ---
         # Deliberately not in ``builtin_tool_ids``: the catalog in the system
         # prompt tells the model to call ``load_skill``, so a user who forgot to
@@ -6022,6 +6037,7 @@ async def run_agent_chat(
                 else format_mcp_unavailable_prompt(
                     mcp_manager.failed_servers,
                     server_durations=mcp_manager.failed_server_durations,
+                    disabled_servers=mcp_manager.disabled_servers,
                 )
             )
             if _mcp_note:
@@ -6133,10 +6149,12 @@ async def run_agent_chat(
                 # Consecutive failed consults per peer in this turn:
                 # a parent re-asking a failing peer is logged and traced.
                 from app.services.consult_watchdog import (
+                    ConsultBudgetCutError,
                     ConsultCutError,
                     ConsultRetryLedger,
                     ConsultStalledError,
                     ConsultWatchdog,
+                    consult_budget_cut_reason,
                     consult_cancel_error,
                     durable_consult_after_cut,
                     finalize_consult_child,
@@ -6468,6 +6486,9 @@ async def run_agent_chat(
                                 # A rollout: stopped and answered at once, never
                                 # left to the drain's cancellation.
                                 cut_check=rollout_cut_reason,
+                                # Stopped before the caller's tool call times
+                                # out, and asked durably (#4784).
+                                budget_check=consult_budget_cut_reason,
                             )
                             _consult_retries.succeeded(str(target.id))
                             elapsed = int(
@@ -6686,8 +6707,9 @@ async def run_agent_chat(
                             if _asks_parent:
                                 log_parent_consult(_consult_parent, _target_id, question, "failed")
                             if isinstance(e, ConsultCutError) and not is_anonymous_user:
-                                # A rollout cut it: asked again as a durable
-                                # work item on the peer, never lost.
+                                # A rollout or the caller's budget cut it:
+                                # asked again as a durable work item on the
+                                # peer, never lost (#4784).
                                 _durable = await durable_consult_after_cut(
                                     user_id=user_id,
                                     caller_agent_id=str(agent.id),
@@ -6698,6 +6720,7 @@ async def run_agent_chat(
                                     question=question,
                                     cuts=1,
                                     parent_run_id=parent_run_id,
+                                    cause=e.cause if isinstance(e, ConsultBudgetCutError) else None,
                                 )
                                 if _durable:
                                     return _durable
@@ -7183,6 +7206,9 @@ async def run_agent_chat(
 
         _narrow_orchestrator = is_openaev_orchestrator_agent(agent.slug, is_builtin=agent.is_builtin)
         _strip_openaev_writes = restrict_openaev_writes
+        from app.services.persistent_memory import in_autonomous_run_context as _autonomous_marker
+
+        _in_autonomous_cycle = _autonomous_marker()
 
         def _narrow_tool_surface(tools: list[ToolDefinition]) -> list[ToolDefinition]:
             """The offered surface from the composite's tools: the one narrowing a
@@ -7216,6 +7242,13 @@ async def run_agent_chat(
                         _before - len(narrowed),
                         agent.name,
                     )
+            # Run-scoped OpenAEV autonomous tools only where a run id exists: the
+            # attack-path cycle (and the specialists it consults, which inherit
+            # the marker). Anywhere else they can only answer 404 (#4823).
+            if not _in_autonomous_cycle:
+                from app.services.builtin_tools import strip_openaev_run_scoped_tools
+
+                narrowed = strip_openaev_run_scoped_tools(narrowed)
             # Attack Path Orchestrator: keep manage_openaev_threat_arsenal for
             # list/get, but drop create/update/duplicate/delete from the schema
             # so it cannot author junk payloads itself and must consult_agent
@@ -8396,6 +8429,13 @@ async def run_agent_chat(
 
             if input_reference_for_run(_agent_config, user_message):
                 loop_kwargs["input_reference"] = True
+            # A filled Search engine slot of the member's role is on the wire
+            # from the first request, a delegated run included (#4699).
+            from app.services.fleet_runs import member_slot_preload_groups
+
+            _slot_preload = await member_slot_preload_groups(db, agent)
+            if _slot_preload:
+                loop_kwargs["preload_tool_groups"] = _slot_preload
             _has_temperature_override = (
                 evaluation_mode
                 and isinstance(evaluation_overrides, dict)
@@ -8625,12 +8665,10 @@ async def run_agent_chat(
                 with (
                     watch_slow_turn() as _slow_turn_heartbeats,
                     # The turn's frictions (tool errors...) are recorded with
-                    # no model call; a run the turn belongs to keeps the scope
-                    # its engine bound (services/frictions.py).
-                    binding_friction_scope(
-                        current_friction_scope()
-                        or make_friction_scope(agent.id, user_id=user_id, run_id=parent_run_id)
-                    ),
+                    # no model call; a run's own turn keeps the scope its
+                    # engine bound, a consulted or transferred turn records
+                    # under its own agent and child run (#4808).
+                    binding_friction_scope(turn_friction_scope(agent.id, user_id=user_id, run_id=parent_run_id)),
                 ):
                     async with asyncio.timeout(chat_loop_timeout) as _loop_deadline:
 
@@ -8907,13 +8945,12 @@ async def run_agent_chat(
                 # A schema is a contract (#2765): an answer still off it after
                 # the repair gets one corrective re-prompt, and an answer still
                 # off it after that is delivered marked partial, never as a
-                # clean completion. A cancelled turn is not re-prompted.
+                # clean completion. A JSON answer that is not valid JSON gets
+                # the same one call, schema or not, naming the syntax error
+                # (#4755). A cancelled turn is not re-prompted.
                 _schema_reprompt = None
-                if (
-                    _effective_output_format == "json"
-                    and isinstance(_effective_output_schema, dict)
-                    and _effective_output_schema
-                    and not await _turn_was_cancelled(db, parent_run_id, cancel_event)
+                if _effective_output_format == "json" and not await _turn_was_cancelled(
+                    db, parent_run_id, cancel_event
                 ):
                     _schema_reprompt = functools.partial(
                         _reprompt_for_schema,
@@ -8931,6 +8968,12 @@ async def run_agent_chat(
                     reprompt=_schema_reprompt,
                 )
                 response.content = _delivery.content
+                if _delivery.corrective is not None:
+                    # The corrective call is made aside from the loop: its
+                    # outcome goes on the turn's trace (#4755).
+                    from app.services.langfuse_tracing import enrich_trace_metadata as _enrich_trace
+
+                    _enrich_trace(trace_ctx, {"json_corrective": dict(_delivery.corrective)})
                 if _delivery.schema_errors:
                     # A payload a repair would have cut is output_invalid (#3376),
                     # schema-less answers included; one off its schema is
@@ -9449,8 +9492,7 @@ async def run_agent_chat(
 
                     # A transfer returns from here rather than through the
                     # loop's exit, the other place ``messages_out`` is filled.
-                    if messages_out is not None:
-                        messages_out.extend(messages)
+                    _fill_messages_out()
 
                     final_agent_id = _inner_transfer_id or target_agent_id
                     return transferred_text, final_agent_id
@@ -9529,8 +9571,7 @@ async def run_agent_chat(
                 )
 
             # ── Populate messages_out for callers that need tool traces ─
-            if messages_out is not None:
-                messages_out.extend(messages)
+            _fill_messages_out()
 
             # ── Inject code interpreter images into response ──────────
             if code_images:
@@ -9726,6 +9767,7 @@ async def run_agent_chat(
             if on_event:
                 await on_event({"status": "error", "error_type": overflow_error_type(coe)})
             await _fail_chat_parent_run(str(coe))
+            _fill_messages_out()
             # Pool-funded on purpose: the provider answered, the request
             # was too big for it.
             await _refund_failed_turn("context overflow")
@@ -9764,6 +9806,7 @@ async def run_agent_chat(
                 if on_event:
                     await on_event({"status": "error", "error_type": "request_too_large"})
                 await _fail_chat_parent_run(str(exc))
+                _fill_messages_out()
                 await _refund_failed_turn("request too large")
                 # The provider refused a real request: record it as a failed call.
                 _publish_eval_result(
@@ -9775,6 +9818,8 @@ async def run_agent_chat(
                 _finish_trace(error=str(exc))
                 return REQUEST_TOO_LARGE_STREAMING_MESSAGE, None
 
+            # The calls made before the failure reach the caller's run (#4781).
+            _fill_messages_out()
             # Mark chat parent run as failed if one was created
             await _fail_chat_parent_run(str(exc))
             await _refund_failed_turn("agent loop failure", exc)
@@ -9803,6 +9848,9 @@ async def run_agent_chat(
             # "we never reached a model" is a fact about where we are in the
             # turn, not a string in an error message.
             await _refund_failed_turn("setup failure", exc, free=True)
+        # A cancellation (a caller's timeout through ``asyncio.wait_for``) or
+        # any failure keeps the turn's log for the caller's run (#4781).
+        _fill_messages_out()
         _finish_trace(error=str(exc))
         raise
 

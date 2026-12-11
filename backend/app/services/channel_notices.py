@@ -876,6 +876,19 @@ NOTICES: dict[str, dict[str, str]] = {
         "fr": "Ajoutez un commentaire ou répondez avec vos mots (facultatif)",
         "ja": "コメントや自由回答を入力（任意）",
     },
+    # An option whose answer is a typed value (#4794): the text field says it is required for it.
+    "card_text_required": {
+        "en": "Required with “{option}”: type the value here",
+        "es": "Obligatorio con «{option}»: escriba el valor aquí",
+        "fr": "Obligatoire avec « {option} » : saisissez la valeur ici",
+        "ja": "「{option}」を選ぶ場合は必須：ここに値を入力",
+    },
+    "card_needs_text": {
+        "en": "This answer needs the value typed in the text field: type it, then send again.",
+        "es": "Esta respuesta necesita el valor escrito en el campo de texto: escríbalo y vuelva a enviar.",
+        "fr": "Cette réponse demande la valeur saisie dans le champ de texte : saisissez-la, puis renvoyez.",
+        "ja": "この回答にはテキスト欄への値の入力が必要です。入力してから再送してください。",
+    },
     "card_waiting_for": {
         "en": "Waiting for {name}.",
         "es": "Esperando a {name}.",

@@ -94,6 +94,7 @@ from app.api.v1 import (
     fleet_member_presets,
     fleets,
     flow_event_types,
+    flow_platform,
     flow_runs,
     flows,
     groups,
@@ -336,6 +337,8 @@ _startup_retrying: str | None = None
 _scheduler_task: asyncio.Task | None = None
 # The CTEM passes, off the scheduler tick (#2774, services/ctem_background_passes.py).
 _ctem_passes_task: asyncio.Task[None] | None = None
+# The case view's primary asset index, read at boot and kept warm (#4671, services/ctem_cases_source.py).
+_ctem_reach_warm_task: asyncio.Task[None] | None = None
 # The sweep resuming the chat turns a platform stop cut: every
 # worker, from its start, on its own short cadence.
 _cut_turn_sweep_task: asyncio.Task | None = None
@@ -2086,7 +2089,7 @@ async def _do_all_startup_work() -> None:
     """
     global _scheduler_task, _ann_index_task, _a2a_reaper_task, _a2a_client_sweep_task
     global _a2a_owed_cancel_task, _cut_turn_sweep_task, _work_item_wake_task
-    global _branding_refresh_task, _security_options_refresh_task, _ctem_passes_task
+    global _branding_refresh_task, _security_options_refresh_task, _ctem_passes_task, _ctem_reach_warm_task
 
     from app.core.database import async_session
     from app.core.db_availability import retry_while_database_unavailable
@@ -2248,6 +2251,12 @@ async def _do_all_startup_work() -> None:
     from app.services.ctem_background_passes import run_loop as run_ctem_passes
 
     _ctem_passes_task = asyncio.create_task(run_ctem_passes(), name="ctem-background-passes")
+
+    # The first case view of a pod read the primary asset index cold, 2.7 to 4.0 s (#4671): read at
+    # boot, beside the readiness gate, and kept warm while the pod lives.
+    from app.services.ctem_cases_source import keep_primary_asset_reach_warm
+
+    _ctem_reach_warm_task = asyncio.create_task(keep_primary_asset_reach_warm(), name="ctem-primary-asset-index-warm")
 
     # Resume the chat turns the rollout that started this pod cut: at
     # once and every few seconds, not at the next scheduler window.
@@ -2509,6 +2518,7 @@ async def lifespan(app: FastAPI):
     global _startup_error, _startup_retrying, _scheduler_task, _ann_index_task, _a2a_reaper_task
     global _a2a_client_sweep_task, _a2a_owed_cancel_task, _branding_refresh_task
     global _security_options_refresh_task, _cut_turn_sweep_task, _work_item_wake_task, _ctem_passes_task
+    global _ctem_reach_warm_task
 
     # Install the asyncio exception handler on uvicorn's running loop so
     # routine WebSocket keepalive-ping-timeout exceptions are demoted from
@@ -2616,6 +2626,7 @@ async def lifespan(app: FastAPI):
     _startup_retrying = None
     _scheduler_task = None
     _ctem_passes_task = None
+    _ctem_reach_warm_task = None
     _cut_turn_sweep_task = None
     _work_item_wake_task = None
     _ann_index_task = None
@@ -2698,6 +2709,11 @@ async def lifespan(app: FastAPI):
         _ctem_passes_task.cancel()
         with suppress(asyncio.CancelledError):
             _ = await _ctem_passes_task
+
+    if _ctem_reach_warm_task is not None:
+        _ctem_reach_warm_task.cancel()
+        with suppress(asyncio.CancelledError):
+            _ = await _ctem_reach_warm_task
 
     if _cut_turn_sweep_task is not None:
         _cut_turn_sweep_task.cancel()
@@ -4453,6 +4469,9 @@ application.include_router(
 )
 application.include_router(
     platform_access_notices.router, prefix="/api/v1/platform", tags=["platform"]
+)
+application.include_router(
+    flow_platform.router, prefix="/api/v1/platform", tags=["platform"]
 )
 application.include_router(
     metrics.router

@@ -139,6 +139,18 @@ export function useDeleteMyCredential() {
   });
 }
 
+/** Save the caller's own API key on a `per_user` API key integration (#4714); never readable back. */
+export function useSetMyApiKey() {
+  const qc = useQueryClient();
+  return useMutation<void, Error, { integrationId: string; apiKey: string }>({
+    mutationFn: ({ integrationId, apiKey }) => api.put(`/integrations/${integrationId}/my-credential`, { api_key: apiKey }),
+    onSuccess: (_data, { integrationId }) => {
+      qc.invalidateQueries({ queryKey: ["integrations"] });
+      qc.invalidateQueries({ queryKey: ["integration-credentials", integrationId] });
+    },
+  });
+}
+
 /** Who connected their own account to a `per_user` integration (its managers). */
 export function useIntegrationCredentials(integrationId: string, enabled = true) {
   return useQuery<IntegrationUserCredential[]>({

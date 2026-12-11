@@ -63,6 +63,7 @@ export const HEALTH_CHECK_TITLES = {
   "xtm_one.certificate_expiry": "Certificate expiring",
   "xtm_one.default_model": "No default model",
   "xtm_one.dependency_unreachable": "Dependency unreachable",
+  "xtm_one.distribution_destination": "Findings destination failing",
   "xtm_one.embedding_model": "No embedding model",
   "xtm_one.hub_registration": "XTM Hub registration failing",
   "xtm_one.integration_broken": "Integration broken",
@@ -94,6 +95,7 @@ const HEALTH_EVIDENCE_LABELS = {
   count: "Count",
   day: "Day",
   days_left: "Days left",
+  destination: "Destination",
   disk_used_percent: "Disk used (%)",
   documents: "Documents",
   error: "Error",
@@ -115,6 +117,7 @@ const HEALTH_EVIDENCE_LABELS = {
   last_completed_at: "Last completed",
   last_error: "Last error",
   last_heartbeat_at: "Last heartbeat",
+  last_success_at: "Last good push",
   last_triggered_at: "Last triggered",
   limit: "Run limit",
   missed_slots: "Missed slots",
@@ -135,9 +138,11 @@ const HEALTH_EVIDENCE_LABELS = {
   probe: "Probe",
   project: "Project",
   provider: "Provider",
+  pushed: "Findings pushed",
   queue_messages: "Queued messages",
   rate: "Rate",
   ratings: "Ratings",
+  rejected: "Findings rejected",
   running: "Running",
   runs: "Runs",
   schedule_resumed_at: "Last re-enabled",
@@ -158,6 +163,7 @@ const HEALTH_EVIDENCE_LABELS = {
   waiting: "Waiting",
   WARNING: "Warnings",
   window_hours: "Window (hours)",
+  withdrawn: "Findings withdrawn",
   works_in_error: "Works in error",
 } as const;
 
@@ -209,6 +215,7 @@ export const HEALTH_CHECK_RECOMMENDATIONS = {
   "xtm_one.certificate_expiry": "Renew the TLS certificate of the public URL, or fix its chain and host name.",
   "xtm_one.default_model": "Choose a default model in Settings > Platform.",
   "xtm_one.dependency_unreachable": "Check that the dependency is up and reachable from the backend and the worker.",
+  "xtm_one.distribution_destination": "Open the destination in the CTEM signals configuration, read its last error, fix the module connection or the run-as user's rights, then run the sync again.",
   "xtm_one.embedding_model": "Choose an embedding model in Settings > Platform.",
   "xtm_one.hub_registration": "Register this platform with XTM Hub from Settings, or register it again.",
   "xtm_one.integration_broken": "Re-authorize the integration or fix its credentials, then test its connection.",
@@ -266,6 +273,37 @@ export function findingTenant(finding: { evidence?: Record<string, unknown> | nu
   const values = finding.evidence?.values;
   const name = values && typeof values === "object" ? (values as Record<string, unknown>).tenant : undefined;
   return typeof name === "string" && name ? name : null;
+}
+/**
+ * The state of a findings destination (#4645), as `xtm_one.distribution_destination` records it: the cause
+ * of a failing row, never a bare "ok" (UX round 1 B2 on #4740).
+ * @i18n-keys
+ */
+const DESTINATION_STATE_LABELS = {
+  error: "Error",
+  lagging: "No good push in time",
+  never_run: "Never pushed",
+  not_supported: "Module does not support this push yet",
+  ok: "OK",
+  paused: "Paused",
+  rejected: "Findings rejected",
+} as const;
+
+/**
+ * An evidence value of a findings destination in words (UX round 1 B1 and B2 on #4740): the destination by its
+ * product name, the state by its cause; any other value, or an unknown one, as it is (null: not a destination value).
+ */
+export function destinationEvidenceValue(key: string, value: unknown, t: (key: string) => string): string | null {
+  if (typeof value !== "string") return null;
+  if (key === "destination") {
+    return Object.prototype.hasOwnProperty.call(HEALTH_MODULE_LABELS, value) ? t(HEALTH_MODULE_LABELS[value as HealthModule]) : value;
+  }
+  if (key === "state") {
+    return Object.prototype.hasOwnProperty.call(DESTINATION_STATE_LABELS, value)
+      ? t(DESTINATION_STATE_LABELS[value as keyof typeof DESTINATION_STATE_LABELS])
+      : value;
+  }
+  return null;
 }
 /** The translated label of a quota period; an unknown period as it is. */
 export const periodLabel = (period: string, t: (key: string) => string) =>

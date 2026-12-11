@@ -53,7 +53,7 @@ def validated(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNa
     """The case validated by SIMULATION; the case events read back what the run wrote."""
 
     async def _for_ref(
-        _db: object, *, organization_id: object, provider: str, ref: str, limit: int = 5
+        _db: object, *, organization_id: object, provider: str, ref: str, limit: int = 5, **_kw: object
     ) -> list[object]:
         return [env.case.id] if (provider, ref) == ("openaev", SIMULATION) else []
 

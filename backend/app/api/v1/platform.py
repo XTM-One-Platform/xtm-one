@@ -18,14 +18,16 @@ Admin endpoints (JWT auth):
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import contextlib
 import json
 import logging
 import os
 import re
+import time
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Annotated, Any, Literal
@@ -3549,6 +3551,13 @@ class PlatformChatRequest(BaseModel):
     # none is generated: a one-shot generation call ("Generate with AI") reads
     # to the end of the stream and must neither wait on one nor pay for it.
     supports_reply_suggestions: bool = False
+    # With ``stream: false``: hold the request open until the answer (the
+    # default), or answer 202 at once with a ``turn_id`` the caller polls on
+    # ``GET /chat/turns/{turn_id}``. A long turn held on one connection is cut
+    # by anything between the caller and the platform that drops connections
+    # older than its own limit (an ingress reloading its configuration closes
+    # them after its worker shutdown timeout), while the turn runs on unseen.
+    wait: bool = True
 
 
 class PlatformChatSessionRequest(BaseModel):
@@ -5463,6 +5472,137 @@ async def steer_platform_chat_message(
     return {"status": "steered", "conversation_id": str(conv_uuid)}
 
 
+#: How long a detached turn's caller waits between two polls.
+_DETACHED_TURN_POLL_SECONDS = 5
+
+
+def _detached_turn_running(turn_id: str, conversation_id: object, *, elapsed_s: float | None = None) -> JSONResponse:
+    """The 202 of a detached turn still running: where to poll, and when."""
+    poll = f"/api/v1/platform/chat/turns/{turn_id}"
+    content: dict[str, Any] = {
+        "turn_id": turn_id,
+        "conversation_id": str(conversation_id),
+        "status": "running",
+        "poll": poll,
+    }
+    if elapsed_s is not None:
+        content["elapsed_s"] = round(elapsed_s)
+    return JSONResponse(
+        status_code=202,
+        content=content,
+        headers={"Location": poll, "Retry-After": str(_DETACHED_TURN_POLL_SECONDS)},
+    )
+
+
+async def _start_detached_platform_turn(
+    *,
+    conversation_id: uuid.UUID,
+    user_id: str,
+    agent_id: uuid.UUID,
+    answer: Callable[[AsyncSession, Any, Any, Any], Awaitable[JSONResponse | dict]],
+) -> JSONResponse | None:
+    """Run a ``wait: false`` turn off the request and answer its 202 (#4705).
+
+    *answer* is the non-streaming answer of the turn, run on a session of its
+    own with the conversation, the agent and the user read in it: the
+    request's session closes with the 202. ``None`` when the turn's record
+    cannot be written (Redis down): the caller then answers on the request,
+    as a ``wait: true`` call would.
+    """
+    from app.core.database import async_session
+    from app.models.agent import Agent
+    from app.models.chat import Conversation
+    from app.services import chat_detached_turns
+
+    turn_id = str(uuid.uuid4())
+
+    async def _run() -> None:
+        heartbeat = asyncio.create_task(chat_detached_turns.keep_alive(turn_id))
+        status_code: int
+        content: Any
+        headers: dict[str, str] | None = None
+        try:
+            async with async_session() as session:
+                conv = await session.get(Conversation, conversation_id)
+                agent = await session.get(Agent, agent_id)
+                user = await session.get(User, uuid.UUID(user_id))
+                if conv is None or agent is None or user is None:
+                    raise LookupError(f"conversation {conversation_id}, its agent or its user is gone")
+                result = await answer(session, conv, agent, user)
+                await session.commit()
+            if isinstance(result, JSONResponse):
+                status_code = result.status_code
+                content = json.loads(bytes(result.body))
+                retry_after = result.headers.get("retry-after")
+                headers = {"Retry-After": retry_after} if retry_after else None
+            else:
+                status_code, content = 200, result
+        except Exception as exc:
+            logger.error(
+                "Detached platform chat turn %s of conversation %s failed: %s",
+                turn_id,
+                conversation_id,
+                format_exception_message(exc),
+            )
+            failure = classify_platform_turn_failure(exc)
+            status_code = failure.status_code
+            content = redact_known_secrets_for_display(failure.body(conversation_id))
+            headers = {"Retry-After": str(failure.retry_after)} if failure.retry_after is not None else None
+        finally:
+            heartbeat.cancel()
+        await chat_detached_turns.finish(turn_id, status_code=status_code, content=content, headers=headers)
+
+    try:
+        await chat_detached_turns.start(
+            turn_id, user_id=user_id, conversation_id=str(conversation_id), run=_run()
+        )
+    except Exception as exc:
+        logger.warning(
+            "Platform chat turn of conversation %s answered on the request: its detached record failed: %s",
+            conversation_id,
+            format_exception_message(exc),
+        )
+        return None
+    return _detached_turn_running(turn_id, conversation_id, elapsed_s=0)
+
+
+@router.get("/chat/turns/{turn_id}")
+async def get_platform_chat_turn(turn_id: str, user: User = Depends(get_current_user)):
+    """The answer of a ``wait: false`` turn, or 202 while it runs (#4705).
+
+    The caller's own turns only (404 otherwise). Once the turn ended, the same
+    status and body the synchronous call would have returned; a turn whose
+    process stopped before it answered is a retryable 503
+    ``platform_restarting``. A turn is readable for an hour after its start.
+    """
+    from app.api.v1.helpers import parse_path_id
+    from app.services import chat_detached_turns
+
+    turn_key = str(parse_path_id(turn_id, not_found_detail="Turn not found"))
+    turn = await chat_detached_turns.read(turn_key)
+    if turn is None or turn.user_id != str(user.id):
+        raise HTTPException(status_code=404, detail="Turn not found")
+    if turn.lost:
+        failure = PlatformTurnFailure(
+            503,
+            PLATFORM_CHAT_PLATFORM_RESTARTING,
+            True,
+            "This turn was cut before it answered: the platform process running it stopped. "
+            "Send the same request again.",
+            retry_after=PLATFORM_CHAT_RESTART_RETRY_AFTER_SECONDS,
+        )
+        return JSONResponse(
+            status_code=failure.status_code,
+            content=failure.body(turn.conversation_id),
+            headers={"Retry-After": str(failure.retry_after)},
+        )
+    if turn.state == chat_detached_turns.RUNNING:
+        return _detached_turn_running(
+            turn.turn_id, turn.conversation_id, elapsed_s=max(0.0, time.time() - turn.started_at)
+        )
+    return JSONResponse(status_code=turn.status_code or 200, content=turn.content, headers=turn.headers)
+
+
 @router.post("/chat/messages")
 @known_secrets_scoped()
 async def send_platform_chat_message(
@@ -5837,7 +5977,12 @@ async def send_platform_chat_message(
     }
 
     # ── Non-streaming mode: just run the agent and return plain JSON ─────
-    if not body.stream:
+    # One answer for both ways of waiting for it: on the request (``wait``),
+    # or detached from it (``wait: false``), where *db* is the turn's own
+    # session and *conv* the conversation read in it.
+    async def _answer_non_streaming(
+        db: AsyncSession, conv: Conversation, agent_obj: Any, user: User
+    ) -> JSONResponse | dict:
         from app.services.agent_chat import run_agent_chat
 
         # The same handover record the streaming path keeps: the
@@ -5998,6 +6143,16 @@ async def send_platform_chat_message(
             response["transfer_chain"] = _ns_chain
         # Read in another platform's chat, by people who cannot read the variables.
         return redact_known_secrets_for_display(response)
+
+    if not body.stream:
+        if not body.wait:
+            detached = await _start_detached_platform_turn(
+                conversation_id=conv_id, user_id=user_id_str, agent_id=agent_obj.id, answer=_answer_non_streaming
+            )
+            if detached is not None:
+                await db.commit()
+                return detached
+        return await _answer_non_streaming(db, conv, agent_obj, user)
 
     # ── Streaming mode (default): SSE with tool events + content chunks ──
     # Head+tail bounded accumulation mirrors the web chat (single source

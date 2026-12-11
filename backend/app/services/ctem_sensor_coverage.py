@@ -172,14 +172,16 @@ async def evaluate(
 ) -> dict[str, Any]:
     """Record the blind spots of the inventory's devices, committed page by page; the counts."""
     from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
-    from app.services.ctem_signal_sources import is_excluded, parse_excluded
+    from app.services.ctem_signal_sources import excluded_for, is_excluded
 
     at = now or datetime.now(UTC)
-    if is_excluded(parse_excluded(profile), PATH, PROVIDER, KIND):
+    if is_excluded(await excluded_for(db, organization_id, profile), PATH, PROVIDER, KIND):
         return {"recorded": 0, "skipped": "excluded"}
     if not await _edr_present(db, organization_id):
         return {"recorded": 0, "skipped": "no_edr_source"}
-    counts = {"devices": 0, "no_sensor": 0, "sensor_silent": 0, "recorded": 0}
+    from app.services.ctem_case_rescope import refused_premises
+
+    counts = {"devices": 0, "no_sensor": 0, "sensor_silent": 0, "silent_everywhere": 0, "recorded": 0}
     done: set[str] = set()
     after: uuid.UUID | None = None
     truncated = False
@@ -193,10 +195,25 @@ async def evaluate(
             break
         counts["devices"] += len(page)
         found = findings(page, await _sensor_seen(db, organization_id, page), now=at, stale_days=stale_days, done=done)
+        # #4803: a silent sensor whose device every other source stopped seeing too is not a coverage gap.
+        refused = await refused_premises(
+            db,
+            organization_id,
+            [
+                (f"{PATH}:{PROVIDER}:{detail}:{device_key(record)}", evidence, at)
+                for record, detail, evidence in found
+                if detail == "sensor_silent"
+            ],
+            now=at,
+            stale_days=stale_days,
+        )
         pending = ctem_case_loop.PendingEvents()
         for record, detail, evidence in found:
-            counts[detail] += 1
             key = device_key(record)
+            if f"{PATH}:{PROVIDER}:{detail}:{key}" in refused:
+                counts["silent_everywhere"] += 1
+                continue
+            counts[detail] += 1
             signal, created = await ctem_signals.record_signal(
                 db,
                 organization_id=organization_id,

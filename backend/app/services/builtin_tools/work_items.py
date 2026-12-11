@@ -642,7 +642,8 @@ _BLOCKED_WHY_SCHEMA: dict[str, dict] = {
     "ask": {
         "type": "object",
         "description": (
-            "{question, context, options:[{key,label,effect,keeps_waiting?,confirm?}], recommendation: option key, deadline, "
+            "{question, context, options:[{key,label,effect,keeps_waiting?,confirm?,needs_text?}], "
+            "recommendation: option key, deadline, "
             "links:[{label,url}]}. needs_human: all but deadline, links; 2+ options. "
             f"Max chars, cut past: question {MAX_QUESTION_CHARS}, context {MAX_CONTEXT_CHARS}, "
             f"label {MAX_LABEL_CHARS}, effect {MAX_EFFECT_CHARS}. "
@@ -1188,6 +1189,46 @@ def build_work_item_tools(
         except Exception as exc:
             logger.error("create_work_item tool failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: failed to create the work item. Please try again."
+        try:
+            return await _created_answer(
+                item,
+                terminal=terminal,
+                held=held,
+                status=status,
+                result=result,
+                needs_human=needs_human,
+                attached=attached,
+            )
+        except Exception as exc:
+            # The write ran: the answer says so with its cause, never a bare key name (#4931).
+            logger.error("create_work_item answer failed: %s", format_exception_message(exc), exc_info=True)
+            return (
+                f"Error: the work item call ran (answer id: `{item.get('id')}`), but its answer could not be "
+                f"written ({type(exc).__name__}: {format_exception_message(exc)}). Read it with get_work_item "
+                "before creating it again."
+            )
+
+    async def _created_answer(
+        item: dict,
+        *,
+        terminal: bool,
+        held: bool,
+        status: str,
+        result: str,
+        needs_human: bool,
+        attached: list,
+    ) -> str:
+        """The tool answer of a create_work_item call whose service call returned *item*."""
+        if item.get("folded_into"):
+            # One person, one open decision per case (#4388): nothing was created, the card is a
+            # note on the decision, whose title the caller may not be able to read (#4931).
+            named = f" **{item['title']}**" if item.get("title") else ""
+            state = f", status: {item['status']}" if item.get("status") else ""
+            return (
+                "Not created (#4388): this card was folded as a note into the open decision"
+                f"{named} (id: `{item['folded_into']}`{state}) of its case, which already waits "
+                "for the same person. Update that decision instead of filing another card."
+            )
         if item.get("deduplicated"):
             # Sweep idempotence: the same remainder is never split twice.
             matched = {
@@ -1196,8 +1237,8 @@ def build_work_item_tools(
                 "similar": "this correlation_key and title, or a near-duplicate key or title of the same owner",
             }.get(item.get("dedupe_by") or "", "this correlation_key and title")
             return (
-                f"Not created: work item **{item['title']}** (id: `{item['id']}`, status: "
-                f"{item['status']}) already exists with {matched}. "
+                f"Not created: work item **{item.get('title') or 'untitled'}** (id: `{item['id']}`, status: "
+                f"{item.get('status') or 'unknown'}) already exists with {matched}. "
                 "Use that item: update it instead of creating a second one."
             )
         if terminal:
@@ -1322,6 +1363,7 @@ def build_work_item_tools(
         attachment_file_ids: list[str] | str | None = None,
         remove_attachment_file_ids: list[str] | str | None = None,
         file_context: FileContext | None = None,
+        expect_updated_at: str = "",
     ) -> str:
         from app.services.work_item import update_work_item
         from app.services.work_item_files import (
@@ -1413,6 +1455,8 @@ def build_work_item_tools(
                 remove_attachment_file_ids=dropped_files or None,
                 # An agent parking an item for a person writes the card they read (#776).
                 require_person_ask=True,
+                # Compare-and-set: a write built from a stale read is refused (#4928).
+                expect_updated_at=expect_updated_at or None,
             )
         except CompanyManagedWriteRefusedError as exc:
             return _refused(exc, work_item_id)
@@ -1430,6 +1474,9 @@ def build_work_item_tools(
             f"Updated work item **{item['title']}** (id: `{item['id']}`, "
             f"status: {item['status']}, priority: {item['priority']})."
         )
+        if item.get("updated_at"):
+            # The revision the next conditional write passes as expect_updated_at (#4928).
+            msg += f"\n  - updated_at: {item['updated_at']}"
         for warning in item.get("warnings") or ():
             msg += f"\n  - Warning: {warning}"
         if needs_human and item.get("owner_agent_id"):
@@ -1861,7 +1908,7 @@ def build_work_item_tools(
             logger.error("get_work_item tool failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: failed to read the work item. Please try again."
         if item is None:
-            return f"Work item `{work_item_id}` not found or not accessible."
+            return await _unreadable_item_text(work_item_id)
         if outside:
             return f"Work item `{work_item_id}` is {outside}."
         item = await _with_recipient_line(item)
@@ -1876,6 +1923,32 @@ def build_work_item_tools(
             content=_full_item_text(item, refs, gone, registered, _own_run_ids(), offset, max_chars, field),
             structured=json.loads(json.dumps(item, default=str)),
         )
+
+    async def _unreadable_item_text(work_item_id: str) -> str:
+        """Why get_work_item read nothing: an item outside the readable workspaces, or no such id (#4947).
+
+        Only a company-managed run acting for an administrator is told that an
+        unreadable id exists: that run may read every live workspace, so the
+        answer discloses nothing it could not reach otherwise. Every other
+        reader keeps "not found or not accessible", so an id is never an
+        existence oracle across people and workspaces.
+        """
+        not_found = f"Work item `{work_item_id}` not found or not accessible."
+        if not (company_managed_agent and acting_admin):
+            return not_found
+        from app.services.work_item import work_item_exists
+
+        try:
+            exists = await work_item_exists(work_item_id)
+        except Exception as exc:
+            logger.warning("get_work_item existence read failed: %s", format_exception_message(exc))
+            exists = False
+        if exists:
+            return (
+                f"Work item `{work_item_id}` exists but is outside your readable workspaces: "
+                "it is filed in a workspace this agent's run may not read."
+            )
+        return not_found
 
     async def _outside_scope(item: dict, *, allow_all: bool) -> str | None:
         """Why *item* is outside this agent's default scope, else None.
@@ -2356,19 +2429,23 @@ def build_work_item_tools(
                     "work_item_id": {"type": "string", "description": "UUID of the work item"},
                     "status": {"type": "string", "enum": ["open", "claimed", "in_progress", "blocked", "done", "cancelled"]},
                     "priority": {"type": "string", "enum": ["low", "medium", "high", "urgent"]},
-                    "description": {"type": "string", "description": "Replaces the WHOLE description. To add a progress note, use `note` instead."},
-                    "note": {"type": "string", "description": "Note put on top of the description, rest kept, platform-stamped (UTC minute, run). Not with `description`."},
+                    "description": {"type": "string", "description": "Replaces the WHOLE text (a progress note: `note`)"},
+                    "note": {"type": "string", "description": "Note put on top, rest kept, platform-stamped. Not with `description`."},
                     "owner_agent_id": {"type": "string", "description": "Routing label for the agent expected to act (does not auto-trigger)"},
                     "correlation_key": {"type": "string"},
                     "due_at": {"type": ["string", "null"], "description": "ISO-8601 deadline; null clears it; does not defer pickup"},
                     "not_before": {"type": ["string", "null"], "description": "ISO-8601 time no inbox picks it up before; null clears it"},
-                    "title": {"type": "string", "description": "Stable label; never encode status in it (no '[DONE]'): use status or complete_work_item."},
+                    "title": {"type": "string", "description": "Stable label; never encode status in it"},
                     "blocked_on": {
                         "type": "array",
                         "items": {"type": "string"},
                         "description": "Items it waits for (replaces; [] clears): blocked until all are done; dropping an open one is refused. Wait cycles are refused.",
                     },
                     "drop_open_blockers": {"type": "boolean"},
+                    "expect_updated_at": {
+                        "type": "string",
+                        "description": "updated_at you read: refused if it changed since",
+                    },
                     "take_over": _TAKE_OVER_SCHEMA,
                     "attachment_file_ids": {
                         "type": "array",

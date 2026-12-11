@@ -114,6 +114,7 @@ In XTM One mode, AI switched off included, the health pass also checks the XTM O
 | Model failing | Warning | Over 5 % of a model's calls in the last hour failed, with at least 20 calls (one finding per model) |
 | Version behind | Info, Warning | A newer XTM One release is published (info), or two or more (warning). Read once a day from the public release list; an air-gapped platform records nothing |
 | Certificate expiry | Warning | The TLS certificate of the public URL (`FRONTEND_URL`) expires within 21 days or is refused (expired, untrusted, another host name). Read once a day; a URL the backend cannot reach records nothing |
+| Findings destination failing | Warning | An outbound sync that pushes exposure findings to OpenCRQ, OpenCTI or OpenAEV failed its last run, had findings rejected, is paused, or has not pushed successfully for 3 hours (hourly sync), 2 days (daily) or 8 days (weekly). A module that does not support the push yet is not a failure: the destination reads `Module does not support this push yet` (one finding per destination) |
 
 A finding resolves by itself after two passes in a row without its cause; fixing or deleting the integration, server or knowledge base it names resolves it too.
 

@@ -71,7 +71,8 @@ PAST_DUE_NOTED_KEY = "_case_loop_past_due_noted"
 SLA_FRAMING_NOTED_KEY = "_sla_framing_noted"
 #: The repair the boot pass last ran; a new rule bumps it so the next boot runs again.
 #: 4424: the unowned dated cards join the selection.
-UPGRADE_REPAIR_VERSION = "4424"
+#: 4950: a card naming its case by ``payload.ctem_case_id`` (the detection desk's gap card) folds.
+UPGRADE_REPAIR_VERSION = "4950"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:case-decision-fold:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-case-decision-fold"
@@ -238,10 +239,16 @@ async def _case_is_open(db: Any, case_id: uuid.UUID) -> bool:
 
 @dataclass(frozen=True)
 class Fold:
-    """The open decision a new card folds into, and the note it gets (``None``: already noted)."""
+    """The open decision a new card folds into, and the note it gets (``None``: already noted).
+
+    ``title`` and ``status`` are read off the decision row itself, so the answer to the folded
+    card names the decision whatever the caller can read (#4931).
+    """
 
     decision_id: uuid.UUID
     note: str | None
+    title: str | None = None
+    status: str | None = None
 
 
 def fold_note(title: str | None, description: str | None, key: str | None) -> str:
@@ -280,12 +287,12 @@ async def fold_into_open_decision(
     payload = dict(decision.payload or {})
     folded = [k for k in payload.get(FOLDED_KEYS_KEY) or [] if isinstance(k, str)]
     if key in folded:
-        return Fold(decision.id, None)
+        return Fold(decision.id, None, getattr(decision, "title", None), getattr(decision, "status", None))
     note = fold_note(title, description, key)
     prepend_note(decision, note, now)
     payload[FOLDED_KEYS_KEY] = [*folded, key][-FOLDED_KEYS_CAP:]
     decision.payload = payload
-    return Fold(decision.id, note)
+    return Fold(decision.id, note, getattr(decision, "title", None), getattr(decision, "status", None))
 
 
 async def case_decision_waited_on(db: Any, item: Any) -> Any | None:

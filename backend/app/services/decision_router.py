@@ -105,6 +105,11 @@ def run_response(ask: dict[str, Any] | None, option: str | None, text: str | Non
         chosen = next((o for o in options if str(o.get("key", "")).casefold() == key.casefold()), None)
         if options and chosen is None:
             raise HTTPException(status_code=400, detail=f"option {key!r} is not one of the ask's options")
+        from app.services.decision_ask import NEEDS_TEXT_MESSAGE, needs_text
+
+        if needs_text(chosen) and not (text and text.strip()):
+            # The option's answer is the typed value (#4794): a run never resumes without it.
+            raise HTTPException(status_code=400, detail=NEEDS_TEXT_MESSAGE)
         key = str(chosen["key"]) if chosen else key
         return f"{key}: {text.strip()}" if text and text.strip() else key
     return (text or "").strip()

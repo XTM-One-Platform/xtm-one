@@ -2114,13 +2114,18 @@ async def execute_task_run(task_id: uuid.UUID) -> None:
         if _handed_back(run.trigger_context) is not None:
             from app.services.builtin_tool_aliases import runtime_builtin_tool_ids
             from app.services.code_interpreter import code_interpreter_callable
+            from app.services.turn_checkpoint import file_reader_callable
 
-            # The resume note names attachments/ only to a run that can call the code interpreter (#2677).
+            # The resume note names attachments/ only to a run that can call the code interpreter (#2677),
+            # and read_file_content only to a run offered the files group (#4858).
             resume_replay = await assignment_run_resume.load_replay(
                 run.id,
                 code_interpreter=code_interpreter_callable(
                     runtime_builtin_tool_ids(agent.builtin_tool_ids, getattr(agent, "builtin_allowed_tools", None)),
                     agent.tool_deny_list,
+                ),
+                file_reader=file_reader_callable(
+                    agent.builtin_tool_ids, agent.tool_deny_list, getattr(agent, "builtin_allowed_tools", None)
                 ),
             )
             refused = assignment_run_resume.resume_refused(

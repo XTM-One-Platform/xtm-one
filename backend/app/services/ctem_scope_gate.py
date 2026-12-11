@@ -31,6 +31,8 @@ severity formula and the decision record are ``dev-docs/ctem-scope-gate.md``.
 from __future__ import annotations
 
 import re
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
@@ -394,6 +396,26 @@ def signal_scores(facts: SignalFacts) -> dict[str, Any]:
 #: #4125: the paths whose signal is a vulnerability of a product or a dependency, weighed on its own
 #: severity, dependency scope and scores before the asset's criticality can open a case.
 VULNERABILITY_PATHS: frozenset[str] = frozenset({"code_flaw", "new_vulnerability"})
+#: #4815: the paths whose signal is a coverage gap (a sensor, a source or a control that no longer sees),
+#: never a vulnerability: a CVE their evidence cites is context (``inputs.related_cves``), never weighed
+#: by the CVE score policy (KEV, CVSS, EPSS, version checks), never ``exploited_in_wild``.
+COVERAGE_PATHS: frozenset[str] = frozenset({"blind_spot", "stale_asset", "control_decay"})
+#: #4815: the name of the cap on a coverage gap whose primary asset link is inferred only.
+COVERAGE_INFERRED_CAP = "coverage_inferred_link"
+
+
+def is_coverage_path(facts: SignalFacts) -> bool:
+    """#4815: whether *facts* is a coverage gap signal (:data:`COVERAGE_PATHS`, pure)."""
+    return facts.trigger_path in COVERAGE_PATHS
+
+
+def matched_cve_ids(facts: SignalFacts) -> list[str]:
+    """#4815: the CVEs the gate matches and scores: :func:`signal_cve_ids`, none on a coverage path (pure)."""
+    if is_coverage_path(facts):
+        return []
+    return signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
+
+
 #: #4125: the dependency scopes of a package the product does not ship (Dependabot ``development``).
 DEV_DEPENDENCY_SCOPES: frozenset[str] = frozenset({"development", "dev", "test"})
 #: #4125: a source's severity word on the scope scale (GitHub advisories write ``moderate``).
@@ -678,12 +700,48 @@ def version_not_verified(facts: SignalFacts, resolution: Resolution) -> int:
     installed row with a version, nobody verified the running version, so it goes to
     ``to_validate``. A versioned installed row, a typed software row, an asset or
     repository the signal names, or a proving verdict keeps today's path to a case.
+
+    #4876: a signal whose evidence says its running version was inferred (``version_basis``
+    ``inferred``, or ``version_verified`` false) is not proven by the host it names either:
+    with no versioned installed row on the assets it reached, it goes to ``to_validate`` too.
     """
-    if not version_unverified_reach(facts, resolution):
-        return 0
     if _verdict(facts.evidence) in PROVING_VERDICTS:
         return 0
-    return max(1, sum(int(row.get("assets") or 0) for row in resolution.primary_asset_totals.values()))
+    if version_unverified_reach(facts, resolution):
+        return max(1, sum(int(row.get("assets") or 0) for row in resolution.primary_asset_totals.values()))
+    if inferred_version_reach(facts, resolution):
+        totals = sum(int(row.get("assets") or 0) for row in resolution.primary_asset_totals.values())
+        return max(1, len({a.name for a in resolution.assets}), totals)
+    return 0
+
+
+#: #4876: the ``version_basis`` values that say the running version was deduced, never read from the host.
+INFERRED_VERSION_BASES: frozenset[str] = frozenset({"inferred", "unverified", "deduced", "assumed"})
+
+
+def version_inferred(evidence: Any) -> bool:
+    """Whether *evidence* says its running version was inferred, not read (pure, #4876).
+
+    ``version_basis`` in :data:`INFERRED_VERSION_BASES`, or ``version_verified`` false. Free text
+    (a title saying "version inferred") is never read: the recorder sets the field.
+    """
+    if not isinstance(evidence, dict):
+        return False
+    basis = str(evidence.get("version_basis") or "").strip().lower()
+    if basis in INFERRED_VERSION_BASES:
+        return True
+    return evidence.get("version_verified") is False
+
+
+def inferred_version_reach(facts: SignalFacts, resolution: Resolution) -> bool:
+    """Whether a ``new_vulnerability`` signal with an inferred version reached no versioned installed row (#4876).
+
+    A host the evidence names proves the host, not the version: only a hop ``version_verified`` (an
+    installed row with a version on a reached asset) supersedes the recorder's own inference.
+    """
+    if facts.trigger_path not in VERSION_PATHS or not version_inferred(facts.evidence):
+        return False
+    return not any(hop.get("version_verified") for hop in resolution.primary_assets)
 
 
 def name_only_reach(resolution: Resolution, *, typed_products: bool = True) -> bool:
@@ -912,6 +970,8 @@ def resolve(
     they or their groups support.
     """
     out = Resolution()
+    # #4671: the profile's asset keys are read from its index, built once per profile, never per signal.
+    index = profile_keys(profile)
     evidence_keys = {k for k in (stable_key(v) for v in _evidence_list(facts.evidence, *ASSET_EVIDENCE_KEYS)) if k}
     keys = [stable_key(facts.subject_ref), stable_key(facts.source_external_id)]
     keys += [stable_key(v) for v in _evidence_list(facts.evidence, *ASSET_EVIDENCE_KEYS)]
@@ -924,9 +984,10 @@ def resolve(
     # #2701: whether an asset, group or primary asset was named by the evidence itself (not the subject).
     narrow = False
     identified = False
-    for asset in profile.assets_exposure:
-        names = {stable_key(asset.name), stable_key(asset.external_id), stable_key(asset.hostname)} - {""}
-        by_identity = bool(identity_keys & asset_identity_keys(asset)) if identity_keys else False
+    for position in index.assets_named(wanted, identity_keys):
+        asset = profile.assets_exposure[position]
+        names = index.names[position]
+        by_identity = bool(identity_keys & index.identity[position]) if identity_keys else False
         if names & wanted or by_identity:
             out.assets.append(asset)
             narrow = narrow or bool(names & evidence_keys) or by_identity
@@ -1001,12 +1062,112 @@ def resolve(
             refs, keys, keys_only=narrow, titles_by_word=by_word, fixed_version=fixes
         )
     if out.products and not narrow:
-        names = {p.lower() for p in out.products}
-        for asset in profile.assets_exposure:
-            if asset not in out.assets and names & {t.lower() for t in asset.products}:
+        # #4671: an asset already listed is found by its name, id and hostname first, then compared:
+        # ``asset not in out.assets`` compared every listed asset field by field, 10 million pydantic
+        # comparisons for 20 signals on 5,000 assets running a CVE's products (26 s of a 46 s profile).
+        listed: dict[tuple[str, str, str], list[Any]] = {}
+        for asset in out.assets:
+            listed.setdefault(_asset_bucket(asset), []).append(asset)
+        for position in index.assets_running({p.lower() for p in out.products}):
+            asset = profile.assets_exposure[position]
+            same = listed.setdefault(_asset_bucket(asset), [])
+            if asset not in same:
+                same.append(asset)
                 out.assets.append(asset)
                 out.product_assets.append(asset.name)
     return out
+
+
+def _asset_bucket(asset: Any) -> tuple[str, str, str]:
+    """#4671: the fields two equal assets share, so an equality test reads only the assets that hold them."""
+    return (str(asset.name or ""), str(asset.external_id or ""), str(asset.hostname or ""))
+
+
+@dataclass(frozen=True)
+class ProfileKeys:
+    """#4671: the keys of a profile's assets, by position in ``assets_exposure``, built once per profile.
+
+    :func:`resolve` read every asset of the profile three times per signal (its names and identity keys,
+    the inventory's names and addresses, the products it runs): 5,000 assets folded by :func:`stable_key`
+    on every decision, the largest part of the scope gate's resolve on ctem.one (11 to 28 s a pass of
+    the signal inbox, build a23c58a). The index answers the same assets, in the profile's order.
+    """
+
+    names: tuple[frozenset[str], ...]
+    identity: tuple[frozenset[str], ...]
+    by_name: dict[str, tuple[int, ...]]
+    by_identity: dict[str, tuple[int, ...]]
+    by_product: dict[str, tuple[int, ...]]
+    known: frozenset[str]
+
+    def assets_named(self, keys: set[str], identity_keys: set[str]) -> list[int]:
+        """The positions of the assets one of *keys* names or one of *identity_keys* identifies, in order."""
+        found = {i for key in keys for i in self.by_name.get(key, ())}
+        found |= {i for key in identity_keys for i in self.by_identity.get(key, ())}
+        return sorted(found)
+
+    def assets_running(self, products: set[str]) -> list[int]:
+        """The positions of the assets running one of *products* (lower-cased), in order."""
+        return sorted({i for product in products for i in self.by_product.get(product, ())})
+
+
+def _build_profile_keys(assets: list[AssetEntry]) -> ProfileKeys:
+    names: list[frozenset[str]] = []
+    identity: list[frozenset[str]] = []
+    by_name: dict[str, list[int]] = {}
+    by_identity: dict[str, list[int]] = {}
+    by_product: dict[str, list[int]] = {}
+    known: set[str] = set()
+    for position, asset in enumerate(assets):
+        named = frozenset({stable_key(asset.name), stable_key(asset.external_id), stable_key(asset.hostname)} - {""})
+        names.append(named)
+        for key in named:
+            by_name.setdefault(key, []).append(position)
+        keys = frozenset(asset_identity_keys(asset))
+        identity.append(keys)
+        for key in keys:
+            by_identity.setdefault(key, []).append(position)
+        for product in {t.lower() for t in asset.products}:
+            by_product.setdefault(product, []).append(position)
+        known |= {stable_key(asset.name), stable_key(asset.external_id), stable_key(asset.hostname)}
+        known |= {stable_key(ip) for ip in asset.ip}
+    return ProfileKeys(
+        names=tuple(names),
+        identity=tuple(identity),
+        by_name={k: tuple(v) for k, v in by_name.items()},
+        by_identity={k: tuple(v) for k, v in by_identity.items()},
+        by_product={k: tuple(v) for k, v in by_product.items()},
+        known=frozenset(known),
+    )
+
+
+#: #4671: how many profiles :func:`profile_keys` keeps an index for (the oldest dropped first).
+PROFILE_KEYS_KEPT = 8
+_PROFILE_KEYS: OrderedDict[int, tuple[Any, int, ProfileKeys]] = OrderedDict()
+_PROFILE_KEYS_LOCK = threading.Lock()
+
+
+def profile_keys(profile: OrganizationProfile) -> ProfileKeys:
+    """#4671: the :class:`ProfileKeys` of *profile*, built once and kept while the profile lives.
+
+    Keyed by the profile's identity (held, so an id is never reused under the entry) and its asset
+    count: a profile the drain keeps is read by every decision of its passes, from the CPU lane's
+    threads (hence the lock); a list grown in place is indexed again.
+    """
+    assets = profile.assets_exposure
+    key = id(profile)
+    with _PROFILE_KEYS_LOCK:
+        held = _PROFILE_KEYS.get(key)
+        if held is not None and held[0] is profile and held[1] == len(assets):
+            _PROFILE_KEYS.move_to_end(key)
+            return held[2]
+    built = _build_profile_keys(assets)
+    with _PROFILE_KEYS_LOCK:
+        _PROFILE_KEYS[key] = (profile, len(assets), built)
+        _PROFILE_KEYS.move_to_end(key)
+        while len(_PROFILE_KEYS) > PROFILE_KEYS_KEPT:
+            _PROFILE_KEYS.popitem(last=False)
+    return built
 
 
 def unmatched_assets_skipped(profile: OrganizationProfile) -> bool:
@@ -1026,12 +1187,8 @@ def _unmatched_evidence_assets(
     """
     if unmatched_assets_skipped(profile):
         return []
-    known: set[str] = set()
-    for asset in profile.assets_exposure:
-        known |= {stable_key(asset.name), stable_key(asset.external_id), stable_key(asset.hostname)}
-        # #4027: an address on an inventory record is in the inventory, even if a shared address
-        # never matches an asset by itself (it is not an identity key, only absence is told here).
-        known |= {stable_key(ip) for ip in asset.ip}
+    # #4671: the assets' names and addresses (#4027) from the profile's index, built once per profile.
+    known: set[str] = set(profile_keys(profile).known)
     for group in profile.asset_groups:
         known |= {stable_key(group.name), stable_key(group.external_id)}
     for pa in profile.primary_assets:
@@ -1367,6 +1524,24 @@ NO_EXPOSURE_SEVERITY = "P3"
 NO_EXPOSURE_CAP = "no_exposure_recorded"
 
 
+#: #4790: the name of the cap on a passive surface crypto drift (no CVE, not quantum-vulnerable).
+CRYPTO_DRIFT_CAP = "crypto_drift"
+
+
+def is_benign_crypto_drift(facts: SignalFacts) -> bool:
+    """#4790: a surface signal raised by a passive TLS posture drift, with no CVE and no quantum flag (pure).
+
+    The attack-surface pass writes ``crypto_change`` and ``passive`` on its crypto findings; a drift
+    that carries a CVE or flags quantum-vulnerable cryptography keeps the severity table.
+    """
+    if facts.trigger_path not in SURFACE_PATHS or not isinstance(facts.evidence, dict):
+        return False
+    evidence = facts.evidence
+    if not str(evidence.get("crypto_change") or "").strip() or evidence.get("quantum_vulnerable") is True:
+        return False
+    return not _cve_ids(facts)
+
+
 def records_no_exposure(facts: SignalFacts) -> bool:
     """#4243: a surface signal whose evidence records its ports and lists none (pure).
 
@@ -1483,7 +1658,10 @@ def decide(
         resolution = resolve(profile, facts, primary_assets)
     # #2542: every decision says how each OpenCTI software read went, never None; a read the subject
     # needed and OpenCTI did not answer leaves an unresolved decision incomplete (retried by the store).
-    cve_lookup = lookup_value(facts.cve_lookup, applicable=bool(_cve_ids(facts)), resolved=resolution.resolved)
+    coverage = is_coverage_path(facts)
+    # #4815: a coverage gap's cited CVEs are context: never matched, scored or read as KEV.
+    matched_cves = [] if coverage else _cve_ids(facts)
+    cve_lookup = lookup_value(facts.cve_lookup, applicable=bool(matched_cves), resolved=resolution.resolved)
     threat_lookup = lookup_value(
         facts.threat_lookup, applicable=bool(threat_opencti_id(facts)), resolved=resolution.resolved
     )
@@ -1492,9 +1670,12 @@ def decide(
     # #2685: KEV proves the organization runs nothing; an unresolved or name-only subject is not proven by it.
     # #2777: nor is a CVE reached through typed software rows when no hop is version_verified.
     unproven_reach = (
-        not resolution.resolved or name_only_reach(resolution) or version_unverified_reach(facts, resolution)
+        not resolution.resolved
+        or name_only_reach(resolution)
+        or version_unverified_reach(facts, resolution)
+        or inferred_version_reach(facts, resolution)
     )
-    confidence, lenses, proven = _confidence(facts, related, name_only=unproven_reach)
+    confidence, lenses, proven = _confidence(facts, related, name_only=unproven_reach or coverage)
     contradicted = [r.id for r in related if r.verdict in CONTRADICTING_VERDICTS]
     if _verdict(facts.evidence) in CONTRADICTING_VERDICTS:
         contradicted.insert(0, "this signal")
@@ -1506,7 +1687,13 @@ def decide(
             "subject": {"kind": facts.subject_kind, "ref": facts.subject_ref},
             "source_provider": facts.source_provider,
             "verdict": _verdict(facts.evidence) or None,
-            "cves": _cve_ids(facts),
+            "cves": matched_cves,
+            # #4815: the CVEs a coverage gap cites, kept as context (never matched, scored or KEV).
+            **(
+                {"related_cves": case_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)}
+                if coverage
+                else {}
+            ),
             # #3162: ids only, the first ones, and how many there are (contradicted_by names the dissenters).
             "related_signals": [r.id for r in related[:RELATED_SIGNALS_KEPT]],
             "related_signals_total": len(related),
@@ -1553,7 +1740,7 @@ def decide(
             "confidence": confidence,
             "proven": proven,
             # #2685: KEV says exploited in the wild, apart from whether the organization runs it.
-            "exploited_in_wild": bool(_kev(facts.evidence) or facts.cve_kev),
+            "exploited_in_wild": not coverage and bool(_kev(facts.evidence) or facts.cve_kev),
             "contradicted_by": contradicted,
         },
         "scope": None,
@@ -1629,6 +1816,17 @@ def decide(
         # #2829: when the OpenCTI fix read failed, the store retries it (``recheck_lookup_failed``).
         if facts.fix_lookup and facts.fix_lookup not in LOOKUP_SETTLED:
             record["incomplete"] = True
+        if version_inferred(facts.evidence):
+            # #4876: the recorder said the version was inferred, and no installed row reads it.
+            record["reconcile"]["version_basis"] = "inferred"
+        if version_inferred(facts.evidence) and not version_unverified_reach(facts, resolution):
+            # #4876: a host the evidence names proves the host, not the version: never a case, KEV or not.
+            return done(
+                "to_validate",
+                "version not verified: the signal says its running version was inferred, no installed row reads it",
+                code="version_not_verified",
+                params={"assets": unverified},
+            )
         return done(
             "to_validate",
             "version not verified: the CVE matched inventory software only, no running version proven",
@@ -1772,7 +1970,7 @@ def decide(
     score_cves = score_cve_ids(facts) if vulnerability_path else []
     if score_cves:
         record["inputs"]["score_cves"] = score_cves
-    if record["inputs"]["cves"] or facts.subject_kind == "vulnerability" or score_cves:
+    if not coverage and (record["inputs"]["cves"] or facts.subject_kind == "vulnerability" or score_cves):
         record["reconcile"]["score_lookup"] = facts.score_lookup or (
             LOOKUP_NOT_NEEDED if scores_in_evidence(facts.evidence) else LOOKUP_NOT_READ
         )
@@ -1897,6 +2095,12 @@ def decide(
         record["severity_uncapped"] = severity
         record["severity_capped_by"] = NO_EXPOSURE_CAP
         severity = NO_EXPOSURE_SEVERITY
+    if is_benign_crypto_drift(facts) and severity < NO_EXPOSURE_SEVERITY:
+        # #4790: a passive crypto drift with no CVE confirms no weakness: never P1 or P2 on the
+        # criticality of the asset alone until an active check confirms one, the cap named.
+        record.setdefault("severity_uncapped", severity)
+        record["severity_capped_by"] = CRYPTO_DRIFT_CAP
+        severity = NO_EXPOSURE_SEVERITY
     if found_class == "weakness" and record["scope"].get("primary_asset_basis") == "inferred":
         # #4557: an inferred primary asset link never lifts a finding above its own severity (none
         # stated: P3); the record names the cap and the severity it would have had.
@@ -1905,6 +2109,12 @@ def decide(
             record.setdefault("severity_uncapped", severity)
             record["severity_capped_by"] = INFERRED_LINK_CAP
             severity = cap
+    if coverage and record["scope"].get("primary_asset_basis") == "inferred" and severity < NO_EXPOSURE_SEVERITY:
+        # #4815: a coverage gap is scored on the gap: an inferred primary asset link alone never lifts
+        # it to P1 or P2 (as #4557 caps a finding stating no severity); the record names the cap.
+        record.setdefault("severity_uncapped", severity)
+        record["severity_capped_by"] = COVERAGE_INFERRED_CAP
+        severity = NO_EXPOSURE_SEVERITY
     record["severity"] = severity
     record["sla_hours"] = getattr(policy.sla_hours, severity.lower())
     return done(

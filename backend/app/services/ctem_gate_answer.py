@@ -26,10 +26,15 @@ The answer bookkeeping now does both, in the transaction that closes the item:
 before this fix; :func:`run_upgrade_repair` runs it once per
 :data:`UPGRADE_REPAIR_VERSION` at boot, one replica at a time.
 
-A closed case waits on nobody (#4677): :func:`pair_waits_on_close` answers every
+A closed case waits on nobody (#4677): :func:`pair_waits_on_close` ends every
 unpaired ``waited`` gate of a case at its close, as the platform, option
 :data:`CLOSED_WITH_CASE`, so the history tells the story the read model serves;
 :func:`repair` does the same for the closed cases already in the database.
+
+A wait that ended without an answer is never written ``answered`` (#4777): the
+close writes :data:`WITHDRAWN` (``cancelled``), and so does :func:`pair_withdrawn`
+when a gate's decision item is cancelled outside a close. Nobody answered, so the
+gate reads as an ended wait with no answer: no person, no option, no latency.
 """
 
 from __future__ import annotations
@@ -48,7 +53,7 @@ from app.core.utils import format_exception_message
 logger = logging.getLogger(__name__)
 
 #: The repair the boot pass last ran; a new rule bumps it so the next boot runs again.
-UPGRADE_REPAIR_VERSION = "4677"
+UPGRADE_REPAIR_VERSION = "4879"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:gate-answer-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-gate-answer-repair"
@@ -63,9 +68,13 @@ _STARTS_NOTHING: frozenset[str] = frozenset(
 )
 #: The decision statuses that end a gate's wait.
 _ANSWERED = "answered"
-#: The option of the answer a close writes on a gate still waiting (#4677): nobody answered, the case closed.
+#: The outcome of a gate wait that ended without an answer (#4777): its decision was withdrawn or the case closed.
+WITHDRAWN = "cancelled"
+#: The evidence of the end a close writes on a gate still waiting (#4677): nobody answered, the case closed.
 CLOSED_WITH_CASE = "closed_with_case"
-#: Who answers a gate a close ended (#4677).
+#: The evidence of the end written when a gate's decision item is cancelled outside a close (#4777).
+DECISION_WITHDRAWN = "decision_withdrawn"
+#: Who ends a gate a close or a withdrawal ended (#4677).
 _CLOSED_BY = "the platform"
 
 
@@ -123,11 +132,13 @@ def unpaired_gates(events: Iterable[Any]) -> list[Any]:
     return sorted(found, key=lambda e: _utc(getattr(e, "at", None)))
 
 
-def _closing_answer(case: Any, waited: Any, at: datetime) -> Any:
-    """The ``answered`` gate event a close writes on *waited* (#4677), option :data:`CLOSED_WITH_CASE`.
+def _closing_answer(case: Any, waited: Any, at: datetime, *, evidence: str = CLOSED_WITH_CASE) -> Any:
+    """The :data:`WITHDRAWN` gate event that ends *waited* with no answer (#4677, #4777).
 
+    *evidence* says why: :data:`CLOSED_WITH_CASE` at a close, :data:`DECISION_WITHDRAWN`
+    when the decision item was cancelled. Never ``answered``: nobody answered (#4777).
     Written as an event, never through ``ctem_case_loop.record_gate``: the gate key of an old
-    wait may have left the catalog, and an answer moves no status anyway.
+    wait may have left the catalog, and an ended wait moves no status anyway.
     """
     from app.models.ctem_case import CtemCaseEvent
     from app.services import ctem_cases as rules
@@ -137,18 +148,19 @@ def _closing_answer(case: Any, waited: Any, at: datetime) -> Any:
         actor=rules.SYSTEM_ACTOR,
         kind="gate",
         from_value=waited.from_value,
-        to_value=_ANSWERED,
+        to_value=WITHDRAWN,
         reason=_CLOSED_BY,
-        evidence=CLOSED_WITH_CASE,
+        evidence=evidence,
         at=max(at, _utc(getattr(waited, "at", None))),
     )
 
 
 async def pair_waits_on_close(db: AsyncSession, case: Any, *, now: datetime) -> int:
-    """Answer every gate of *case* still waiting, as its close does (#4677); answers how many.
+    """End every gate of *case* still waiting, as its close does (#4677); answers how many.
 
-    A closed case waits on nobody: each unpaired ``waited`` gate event gets an
-    ``answered`` event at *now*, by the platform, option :data:`CLOSED_WITH_CASE`,
+    A closed case waits on nobody: each unpaired ``waited`` gate event gets a
+    :data:`WITHDRAWN` event at *now*, by the platform, evidence :data:`CLOSED_WITH_CASE`
+    (never ``answered``: nobody answered, #4777); a gate already ended stays untouched,
     so ``ctem_case_audit.open_wait`` and the History tell the same story. The
     caller commits; a demo case is left as it is.
     """
@@ -163,6 +175,48 @@ async def pair_waits_on_close(db: AsyncSession, case: Any, *, now: datetime) -> 
     for waited in waits:
         db.add(_closing_answer(case, waited, now))
     return len(waits)
+
+
+async def pair_withdrawn(db: AsyncSession, item: Any, *, now: datetime | None = None) -> bool:
+    """End the wait of the gate whose decision *item* was just cancelled (#4777); ``True`` when written.
+
+    *item* is a CTEM gate decision (its ``correlation_key`` names the gate and the
+    case). When the newest event of that gate is an unpaired ``waited``, a
+    :data:`WITHDRAWN` event is written at *now*, evidence :data:`DECISION_WITHDRAWN`,
+    so the close never answers it later. Nothing is written when another item of the
+    same gate is still open (a gate asked again keeps waiting on it) or on a demo
+    case. The case status is left as it is. The caller commits.
+    """
+    from app.models.ctem_case import CtemCase, CtemCaseEvent
+    from app.services.ctem_gate_order import open_gate_item_keys, waited_item_keys
+
+    found = gate_key(getattr(item, "correlation_key", None))
+    if found is None:
+        return False
+    gate, case_ref = found
+    try:
+        case_id = uuid.UUID(case_ref)
+    except (ValueError, TypeError):
+        return False
+    case = (await db.execute(select(CtemCase).where(CtemCase.id == case_id))).scalar_one_or_none()
+    if case is None or getattr(case, "demo", False):
+        return False
+    own_key = getattr(item, "correlation_key", None)
+    still_open = {k for k in await open_gate_item_keys(db, str(case.id)) if k != own_key}
+    # No key list: the wait may rest on any ``ctem:`` key of the case (``waited_item_keys``).
+    rests_on = set(waited_item_keys(gate, str(case.id)) or ())
+    if still_open & rests_on if rests_on else still_open:
+        return False
+    events = (
+        (await db.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "gate")))
+        .scalars()
+        .all()
+    )
+    waited = unpaired_waited(events, gate)
+    if waited is None:
+        return False
+    db.add(_closing_answer(case, waited, now or datetime.now(UTC), evidence=DECISION_WITHDRAWN))
+    return True
 
 
 async def apply_answer(
@@ -260,6 +314,12 @@ async def repair(db: AsyncSession, *, now: datetime | None = None) -> dict[str, 
     above leaves unpaired gets the answer its close would write today
     (:func:`pair_waits_on_close`), at the close (``state_since``). The case status
     is left as it is (``answered`` moves nothing, ``ctem_case_status.after_gate``).
+    The ``answered`` events a close wrote before #4777 (by the platform, option
+    :data:`CLOSED_WITH_CASE`) are rewritten :data:`WITHDRAWN`: nobody answered them.
+    On an open case (#4879), a wait whose decision items are all ended, the newest
+    one ``cancelled``, gets the :data:`WITHDRAWN` end :func:`pair_withdrawn` writes
+    today (evidence :data:`DECISION_WITHDRAWN`), at the cancel: a decision cancelled
+    before #4777 shipped no longer leaves ``waiting_on`` naming it.
     The caller commits. Idempotent.
     """
     from app.models.ctem_case import CLOSED_STATES, CtemCase, CtemCaseEvent
@@ -268,6 +328,8 @@ async def repair(db: AsyncSession, *, now: datetime | None = None) -> dict[str, 
     now = now or datetime.now(UTC)
     paired = 0
     closed_paired = 0
+    relabelled = 0
+    withdrawn = 0
     cases_seen = 0
     case_ids = [
         row
@@ -301,6 +363,11 @@ async def repair(db: AsyncSession, *, now: datetime | None = None) -> dict[str, 
             if case is None or getattr(case, "demo", False):
                 continue
             cases_seen += 1
+            for event in events:
+                if _closed_as_answered(event):
+                    # Written answered by a close before #4777: nobody answered, the wait ended.
+                    event.to_value = WITHDRAWN
+                    relabelled += 1
             closed = case.state in CLOSED_STATES
             for waited in unpaired_gates(events):
                 if await _pair_with_answer(db, case, waited, now=now):
@@ -309,7 +376,26 @@ async def repair(db: AsyncSession, *, now: datetime | None = None) -> dict[str, 
                     # A closed case waits on nobody (#4677): the answer its close writes today, at the close.
                     db.add(_closing_answer(case, waited, rules.as_utc(case.state_since) or now))
                     closed_paired += 1
-    return {"cases_read": cases_seen, "waits_paired": paired, "closed_waits_paired": closed_paired}
+                elif await _end_withdrawn(db, case, waited, now=now):
+                    # #4879: a decision cancelled before #4777 shipped left its wait open on an open case.
+                    withdrawn += 1
+    return {
+        "cases_read": cases_seen,
+        "waits_paired": paired,
+        "closed_waits_paired": closed_paired,
+        "closing_answers_relabelled": relabelled,
+        "withdrawn_waits_ended": withdrawn,
+    }
+
+
+def _closed_as_answered(event: Any) -> bool:
+    """Whether *event* is the ``answered`` gate event a close wrote before #4777. Pure."""
+    return (
+        getattr(event, "kind", None) == "gate"
+        and getattr(event, "to_value", None) == _ANSWERED
+        and getattr(event, "evidence", None) == CLOSED_WITH_CASE
+        and getattr(event, "reason", None) == _CLOSED_BY
+    )
 
 
 async def _pair_with_answer(db: AsyncSession, case: Any, waited: Any, *, now: datetime) -> bool:
@@ -358,6 +444,39 @@ async def _pair_with_answer(db: AsyncSession, case: Any, waited: Any, *, now: da
         )
     except rules.CaseRuleError:
         return False
+    return True
+
+
+async def _end_withdrawn(db: AsyncSession, case: Any, waited: Any, *, now: datetime) -> bool:
+    """#4879: end *waited* :data:`WITHDRAWN` when its decision was cancelled; ``True`` when written.
+
+    Only when the gate has keys of its own (``waited_item_keys``), at least one item
+    carries them, none is still open, and the newest of them (by its end) is
+    ``cancelled``: an answered decision is :func:`_pair_with_answer`'s, a gate
+    asked again keeps waiting on its open item. Written at the cancel, never
+    before the wait.
+    """
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from app.services import ctem_cases as rules
+    from app.services.ctem_gate_order import waited_item_keys
+
+    keys = waited_item_keys(waited.from_value, str(case.id))
+    if not keys:
+        return False
+    items = (
+        await db.execute(
+            select(WorkItem.status, WorkItem.completed_at, WorkItem.updated_at).where(
+                WorkItem.correlation_key.in_(keys)
+            )
+        )
+    ).all()
+    if not items or any(status not in WORK_ITEM_TERMINAL_STATUSES for status, _done, _upd in items):
+        return False
+    newest = max(items, key=lambda row: _utc(row[1] or row[2]))
+    if newest[0] != "cancelled":
+        return False
+    ended_at = rules.as_utc(newest[1] or newest[2]) or now
+    db.add(_closing_answer(case, waited, ended_at, evidence=DECISION_WITHDRAWN))
     return True
 
 
@@ -413,6 +532,7 @@ __all__ = [
     "UPGRADE_REPAIR_VERSION",
     "apply_answer",
     "gate_key",
+    "pair_withdrawn",
     "repair",
     "run_upgrade_repair",
     "starts_work",

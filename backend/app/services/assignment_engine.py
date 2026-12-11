@@ -723,88 +723,7 @@ async def publish_run_event(run: Any, name: str, *, reason: str, error: str | No
     from app.services import platform_events
 
     try:
-        context = run.trigger_context if isinstance(run.trigger_context, dict) else {}
-        item_id = context.get("work_item_id")
-        # The item's workspace and agents, the scope every other run.* event
-        # carries: dispatch checks workspace visibility on them. A failed read
-        # leaves the event unpublished (the except below), never published
-        # without its workspace scope.
-        workspace_ids: list[object] = []
-        participant_agent_ids: list[object] = []
-        personal_owner_ids: list[object] = []
-        if item_id:
-            from app.models.work_item import WorkItem
-
-            async with async_session() as _db:
-                held = (
-                    await _db.execute(
-                        select(
-                            WorkItem.workspace_id,
-                            WorkItem.created_by_agent_id,
-                            WorkItem.owner_agent_id,
-                            WorkItem.user_id,
-                            WorkItem.is_company_managed,
-                        ).where(WorkItem.id == _uuid.UUID(str(item_id)))
-                    )
-                ).one_or_none()
-            if held is not None:
-                workspace_ids = [held.workspace_id]
-                participant_agent_ids = [held.created_by_agent_id, held.owner_agent_id]
-                # A personal item: only its owner's assignments see the event.
-                if not held.is_company_managed and held.workspace_id is None:
-                    personal_owner_ids = [held.user_id]
-        # A run not visible to everyone (a personal run, a hidden one) reaches only
-        # its owner's assignments, as run_visible_filter scopes it everywhere else.
-        if not run.is_company_managed and run.user_id is not None:
-            personal_owner_ids = [*personal_owner_ids, run.user_id]
-        parent_agent_id = None
-        if run.parent_run_id is not None:
-            # A delegated run: the agent of the run that delegated it is in scope.
-            # A failed lookup narrows the scope, it never drops the event.
-            try:
-                async with async_session() as _db:
-                    parent_agent_id = (
-                        await _db.execute(
-                            select(AssignmentRun.agent_id).where(AssignmentRun.id == run.parent_run_id)
-                        )
-                    ).scalar_one_or_none()
-            except Exception as exc:
-                logger.warning("%s: parent of run %s unreadable: %s", name, run.id, format_exception_message(exc))
-        await platform_events.publish(
-            name,
-            platform_events.run_data(
-                run_id=run.id,
-                agent_id=run.agent_id,
-                assignment_id=run.assignment_id,
-                parent_run_id=run.parent_run_id,
-                parent_agent_id=parent_agent_id,
-                work_item_ids=[item_id] if item_id else [],
-                reason=reason,
-                error=error,
-                # A run that completed partial (deadline, budget, iteration
-                # cap) says so: a listener tells it from a finished task.
-                stop_reason=getattr(run, "stop_reason", None) if reason == "completed" else None,
-                # A run failed on a deadline lost to restarts after it worked (#3378).
-                lost_to_restarts=(assignment_run_resume.lost_to_restarts_of(context) if reason == "failed" else None),
-                # The resumes and calls of its earlier attempts, whatever ended it (#4228, #4266).
-                prior_work=assignment_run_resume.prior_work(context),
-                # An event run expired before any worker started it, not replayed (#4347).
-                expired_before_start=(
-                    reason == "failed" and getattr(run, "stop_reason", None) == EXPIRED_NOT_STARTED_STOP_REASON
-                ),
-                # A delegated run cancelled after its task had worked (#3574).
-                cancelled_after_work=(
-                    assignment_run_resume.cancelled_after_work_of(context) if reason == "cancelled" else None
-                ),
-                # A delegated run cancelled after its task worked (#3568).
-                cancelled_completed_calls=getattr(run, "cancelled_completed_calls", None),
-                # Every tool call the run made, so a listener tells an idle run from a working one (#4547).
-                actions=_recorded_actions(run),
-                participant_agent_ids=participant_agent_ids,
-                workspace_ids=workspace_ids,
-                personal_owner_ids=personal_owner_ids,
-            ),
-        )
+        await platform_events.publish(name, await run_event_data(run, reason=reason, error=error, name=name))
     except Exception as exc:
         logger.warning(
             "%s platform event not published for run %s: %s",
@@ -812,6 +731,115 @@ async def publish_run_event(run: Any, name: str, *, reason: str, error: str | No
             getattr(run, "id", None),
             format_exception_message(exc),
         )
+
+
+async def run_event_data(run: Any, *, reason: str, error: str | None = None, name: str = "run.*") -> dict[str, Any]:
+    """The run keys of every ``run.*`` event of *run*: counters, stop reason and scope (#4797).
+
+    One builder for ``run.completed``, ``run.failed``, ``run.cancelled`` and
+    ``run.completed_with_undisposed_frictions``, so a run key added here reaches
+    each of them and no event states the false zeros of a run it did not read.
+    *reason* is how the run ended (``completed``, ``failed``, ``cancelled``).
+    Raises when the item scope cannot be read: the caller decides whether the
+    event goes out without it.
+    """
+    from app.services import platform_events
+
+    context = getattr(run, "trigger_context", None)
+    context = context if isinstance(context, dict) else {}
+    item_id = context.get("work_item_id")
+    # The item's workspace and agents, the scope every other run.* event
+    # carries: dispatch checks workspace visibility on them. A failed read
+    # raises (run.completed / run.failed then stay unpublished, never
+    # published without their workspace scope).
+    workspace_ids: list[object] = []
+    participant_agent_ids: list[object] = []
+    personal_owner_ids: list[object] = []
+    if item_id:
+        from app.models.work_item import WorkItem
+
+        async with async_session() as _db:
+            held = (
+                await _db.execute(
+                    select(
+                        WorkItem.workspace_id,
+                        WorkItem.created_by_agent_id,
+                        WorkItem.owner_agent_id,
+                        WorkItem.user_id,
+                        WorkItem.is_company_managed,
+                    ).where(WorkItem.id == _uuid.UUID(str(item_id)))
+                )
+            ).one_or_none()
+        if held is not None:
+            workspace_ids = [held.workspace_id]
+            participant_agent_ids = [held.created_by_agent_id, held.owner_agent_id]
+            # A personal item: only its owner's assignments see the event.
+            if not held.is_company_managed and held.workspace_id is None:
+                personal_owner_ids = [held.user_id]
+    # A run not visible to everyone (a personal run, a hidden one) reaches only
+    # its owner's assignments, as run_visible_filter scopes it everywhere else.
+    run_user_id = getattr(run, "user_id", None)
+    if not getattr(run, "is_company_managed", False) and run_user_id is not None:
+        personal_owner_ids = [*personal_owner_ids, run_user_id]
+    parent_run_id = getattr(run, "parent_run_id", None)
+    parent_agent_id = None
+    if parent_run_id is not None:
+        # A delegated run: the agent of the run that delegated it is in scope.
+        # A failed lookup narrows the scope, it never drops the event.
+        try:
+            async with async_session() as _db:
+                parent_agent_id = (
+                    await _db.execute(select(AssignmentRun.agent_id).where(AssignmentRun.id == parent_run_id))
+                ).scalar_one_or_none()
+        except Exception as exc:
+            logger.warning(
+                "%s: parent of run %s unreadable: %s", name, getattr(run, "id", None), format_exception_message(exc)
+            )
+    stop_reason = getattr(run, "stop_reason", None)
+    return platform_events.run_data(
+        run_id=run.id,
+        agent_id=run.agent_id,
+        assignment_id=getattr(run, "assignment_id", None),
+        parent_run_id=parent_run_id,
+        parent_agent_id=parent_agent_id,
+        work_item_ids=[item_id] if item_id else [],
+        reason=reason,
+        error=error,
+        # A run that completed partial (deadline, budget, iteration
+        # cap) says so: a listener tells it from a finished task.
+        stop_reason=stop_reason if reason == "completed" else None,
+        # A run failed on a deadline lost to restarts after it worked (#3378).
+        lost_to_restarts=(assignment_run_resume.lost_to_restarts_of(context) if reason == "failed" else None),
+        # The resumes and calls of its earlier attempts, whatever ended it (#4228, #4266).
+        prior_work=_prior_work_of(run, context),
+        # An event run expired before any worker started it, not replayed (#4347).
+        expired_before_start=(reason == "failed" and stop_reason == EXPIRED_NOT_STARTED_STOP_REASON),
+        # A delegated run cancelled after its task had worked (#3574).
+        cancelled_after_work=(
+            assignment_run_resume.cancelled_after_work_of(context) if reason == "cancelled" else None
+        ),
+        # A delegated run cancelled after its task worked (#3568).
+        cancelled_completed_calls=getattr(run, "cancelled_completed_calls", None),
+        # Every tool call the run made, so a listener tells an idle run from a working one (#4547).
+        actions=_recorded_actions(run),
+        participant_agent_ids=participant_agent_ids,
+        workspace_ids=workspace_ids,
+        personal_owner_ids=personal_owner_ids,
+    )
+
+
+def _prior_work_of(run: Any, context: dict[str, Any]) -> tuple[int, int]:
+    """``(resumes, completed calls)`` of *run*'s earlier attempts for its ``run.*`` event (#4266, #4860).
+
+    Read off the run's ``trigger_context``; a snapshot of a delegated child run also carries
+    ``task_prior_work``, the counts its background task recorded (where a delegated resume
+    lives), and the larger of each count is kept.
+    """
+    resumes, calls = assignment_run_resume.prior_work(context)
+    task_work = getattr(run, "task_prior_work", None)
+    if isinstance(task_work, tuple) and len(task_work) == 2:
+        resumes, calls = max(resumes, int(task_work[0])), max(calls, int(task_work[1]))
+    return resumes, calls
 
 
 def _recorded_actions(run: Any) -> int:
@@ -3667,11 +3695,18 @@ async def _skip_by_case_start(
     """
     from app.services import ctem_case_run_start as case_start_mod
 
-    case_id = case_start_mod.case_of(getattr(run, "trigger_context", None))
-    if case_id is None:
+    context = getattr(run, "trigger_context", None)
+    case_id = case_start_mod.case_of(context)
+    # A stalled run re-checks the stall: a case that gained a gate, a reminder, a re-test item,
+    # another loop run or a newer event since the sweep is not worked again (#4885).
+    stalled_case = None if case_id is not None else case_start_mod.case_of(context, case_start_mod.STALL_CHECKED_EVENTS)
+    if case_id is None and stalled_case is None:
         return False
     try:
-        verdict = await case_start_mod.case_start(db, case_id)
+        if stalled_case is not None:
+            verdict = await case_start_mod.stall_start(db, stalled_case, run_id=getattr(run, "id", None))
+        else:
+            verdict = await case_start_mod.case_start(db, case_id)
     except Exception as exc:  # the check never blocks a run
         logger.warning(
             "Assignment '%s': case start check failed (%s) - the run proceeds",
@@ -5316,14 +5351,19 @@ async def execute_assignment_run(
             from app.services import schedule_overlap
             from app.services.builtin_tool_aliases import runtime_builtin_tool_ids as _resume_builtin_ids
             from app.services.code_interpreter import code_interpreter_callable
+            from app.services.turn_checkpoint import file_reader_callable
 
-            # The resume note names attachments/ only to a run that can call the code interpreter (#2677).
+            # The resume note names attachments/ only to a run that can call the code interpreter (#2677),
+            # and read_file_content only to a run offered the files group (#4858).
             _run_replay = await assignment_run_resume.load_replay(
                 run.id,
                 user_id=getattr(run, "user_id", None),
                 code_interpreter=code_interpreter_callable(
                     _resume_builtin_ids(agent.builtin_tool_ids, getattr(agent, "builtin_allowed_tools", None)),
                     agent.tool_deny_list,
+                ),
+                file_reader=file_reader_callable(
+                    agent.builtin_tool_ids, agent.tool_deny_list, getattr(agent, "builtin_allowed_tools", None)
                 ),
             )
             # The timeout bounds the run's wall time across its resumes, from
@@ -6460,6 +6500,7 @@ async def execute_assignment_run(
                     else format_mcp_unavailable_prompt(
                         mcp_manager.failed_servers,
                         server_durations=mcp_manager.failed_server_durations,
+                        disabled_servers=mcp_manager.disabled_servers,
                     )
                 )
                 if _mcp_note:
@@ -7111,13 +7152,6 @@ async def execute_assignment_run(
                     llm, wf_resolved_model, platform_names=_platform_names, attack_sources=_attack_sources
                 )
                 composite.add_tools(sx_defs, sx_exec)
-
-            # --- Decision model questions (built-in, opt-in) ---
-            if "decision" in agent_builtin_tool_ids:
-                from app.services.builtin_tools import build_decide_tool
-
-                dc_defs, dc_exec = build_decide_tool(str(run.user_id) if run.user_id else None)
-                composite.add_tools(dc_defs, dc_exec)
 
             # --- Skill loader (built-in, IMPLICIT when skills are attached) ---
             # Mirrors agent_chat.py: the catalog in the system prompt tells the
@@ -7795,9 +7829,11 @@ async def execute_assignment_run(
                                         # no child run: nothing is left
                                         # "running" when it is cancelled.
                                         from app.services.consult_watchdog import (
+                                            ConsultBudgetCutError,
                                             ConsultCutError,
                                             ConsultStalledError,
                                             ConsultWatchdog,
+                                            consult_budget_cut_reason,
                                             durable_consult_after_cut,
                                             rollout_cut_reason,
                                             run_watched,
@@ -7857,6 +7893,9 @@ async def execute_assignment_run(
                                                 _watchdog,
                                                 child_run_id=None,
                                                 cut_check=rollout_cut_reason,
+                                                # Stopped before the caller's tool
+                                                # call times out (#4784).
+                                                budget_check=consult_budget_cut_reason,
                                             )
                                             _elapsed = int(
                                                 (
@@ -7962,9 +8001,10 @@ async def execute_assignment_run(
                                                 )
                                             await consult_db.commit()
                                             if isinstance(e, ConsultCutError):
-                                                # A rollout cut it: asked again as a
-                                                # durable work item on the peer, the
-                                                # run's own item waiting on it.
+                                                # A rollout or the run's budget cut
+                                                # it: asked again as a durable work
+                                                # item on the peer, the run's own
+                                                # item waiting on it (#4784).
                                                 _dispatched_item = _inbox_dispatched_work_item(run)
                                                 _durable = await durable_consult_after_cut(
                                                     user_id=(
@@ -7983,6 +8023,9 @@ async def execute_assignment_run(
                                                         _dispatched_item[0] if _dispatched_item else None
                                                     ),
                                                     parent_run_id=str(run.id),
+                                                    cause=(
+                                                        e.cause if isinstance(e, ConsultBudgetCutError) else None
+                                                    ),
                                                 )
                                                 if _durable:
                                                     return _durable
@@ -9124,6 +9167,12 @@ async def execute_assignment_run(
                 _preload_groups = assignment_dispatch.preload_tool_groups(
                     assignment.trigger_config
                 )
+                # A filled Search engine slot of the member's role too (#4699).
+                from app.services.fleet_runs import member_slot_preload_groups
+
+                for _slot_group in await member_slot_preload_groups(db, agent):
+                    if _slot_group not in _preload_groups:
+                        _preload_groups.append(_slot_group)
                 if _preload_groups:
                     loop_kwargs["preload_tool_groups"] = _preload_groups
                 # An event-driven run works in a bounded window (#2430).
@@ -9633,6 +9682,12 @@ async def execute_assignment_run(
                             loop_result.usage, _usage, run_model=loop_result.model, served_model=_served
                         )
                     apply_run_usage_accounting(run, loop_result.usage, wf_trace_ctx)
+                if _run_json.corrective is not None:
+                    # The corrective call is made aside from the loop: its
+                    # outcome goes on the run's trace (#4755).
+                    from app.services.langfuse_tracing import enrich_trace_metadata as _enrich_trace
+
+                    _enrich_trace(wf_trace_ctx, {"json_corrective": dict(_run_json.corrective)})
                 if _run_json.stop_reason and run.stop_reason is None:
                     run.stop_reason = _run_json.stop_reason
                 if _run_json.error:

@@ -118,9 +118,6 @@ async def test_the_drain_settles_noops_without_recording_them(monkeypatch: pytes
         recorded.append(payload)
         return True
 
-    async def delete_one(row_id: Any) -> None:
-        deleted.append(row_id)
-
     async def delete_many(row_ids: list[Any]) -> None:
         deleted.extend(row_ids)
 
@@ -134,7 +131,6 @@ async def test_the_drain_settles_noops_without_recording_them(monkeypatch: pytes
     monkeypatch.setattr(database, "async_session", lambda: _Session())
     monkeypatch.setattr(inbox, "claim", claim)
     monkeypatch.setattr(inbox, "record", record)
-    monkeypatch.setattr(inbox, "_delete", delete_one)
     monkeypatch.setattr(inbox, "_delete_many", delete_many)
     monkeypatch.setattr(inbox, "_superseded", nothing_superseded)
     monkeypatch.setattr(sources, "note_delivery", stamp)

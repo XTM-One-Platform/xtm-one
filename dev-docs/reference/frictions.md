@@ -44,9 +44,17 @@ numbers and whitespace normalised, so "timeout after 31 s" and "timeout after
 assignment, work item) in a context variable:
 
 - the assignment engine binds it around `run_agent_loop` for every run;
-- the chat turn binds it around its loop, keeping a scope its run already
-  bound (an assignment run's turn) and otherwise using the turn's agent,
-  person and `parent_run_id`.
+- the chat turn binds it around its loop (`turn_friction_scope`), keeping a
+  scope its run already bound when the turn is that run's own (same agent,
+  `parent_run_id` absent or the bound run) and otherwise using the turn's
+  agent, person and `parent_run_id`;
+- a consulted or transferred turn runs inside the caller's tool call and
+  inherits its scope, so it binds one of its own (#4808): the target agent and
+  the child run the caller made for it (chat consults and transfers), the
+  bound run kept as `parent_run_id` on the scope. A consult from an
+  assignment run makes no child run: its frictions are recorded under the
+  target agent with no run, the evidence prefixed "via delegation from run
+  <id>:", never under the consulting run, whose log holds no such call.
 
 `agent_loop._log_tool_result` calls `note_tool_error` for every result that is
 an error (`is_error`, or content starting with `Error`). With a scope bound,
@@ -163,6 +171,13 @@ flight, counts the run's frictions with no disposition and, when there are
 some, writes `assignment_runs.frictions_undisposed` (migration `f8528frict02`)
 and raises `run.completed_with_undisposed_frictions`. A run that left none is
 not written (the column stays NULL) and raises nothing.
+
+The event's run keys (`actions`, `acted`, `completed_calls`, `resumes`,
+`resumed`, `partial`, `stop_reason`, `lost_to_restarts`, the parent, work item,
+workspace and owner scope) are built by `assignment_engine.run_event_data`, the
+same builder as the run's `run.completed` / `run.failed` payload, so both say the
+same values for one run (#4797). A run whose record cannot be read still raises
+the event, with the bare run keys of `run_data`.
 
 ## Read-back in `inspect_my_traces`
 

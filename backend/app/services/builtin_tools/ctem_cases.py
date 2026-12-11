@@ -129,6 +129,19 @@ _NOTE_VERSION = re.compile(r"\b\d+\.\d+(?:\.[0-9x]+)*\b")
 NOTE_NOT_PARSED = "note not parsed: give running_versions to clear 'to validate'"
 
 
+def note_not_parsed_hint(remediation_kind: str | None, note: str | None) -> str | None:
+    """The hint that a validation note's version was not read, on a case that checks versions only (#4704).
+
+    A case whose fix is no version (``close_exposure``, ``config``, ``restore_control``) is never
+    "to validate" for a running version: an IP address or a scanner version in its note is no hint.
+    """
+    from app.services import ctem_remediation_decision as decision_rules
+
+    if not decision_rules.checks_versions(remediation_kind):
+        return None
+    return NOTE_NOT_PARSED if _NOTE_VERSION.search(note or "") else None
+
+
 def offers_ctem_case_tools(agent_slug: str | None, *, is_builtin: bool) -> bool:
     """Whether a turn or run of this agent is offered the case tools (XTM One mode only)."""
     from app.core.config import settings
@@ -569,12 +582,22 @@ def _same_gate(events: list[Any], gate: dict[str, Any]) -> bool:
     """Whether the newest ``gate`` event of this gate key already records this decision (#2092).
 
     An identical decision written again (a retried call after a timeout) is not
-    recorded twice.
+    recorded twice. An ``answered`` write is matched on the answer alone, never on
+    who answered (#4774): the platform records a person's answer with their user id
+    (``ctem_gate_answer.apply_answer``) and the "Gate answered" run writes it again
+    with a name or its own id. The newest event of the gate already ``answered``
+    (no ``waited`` after it) with the same option, or with no option (a free-text
+    answer the run maps to one), is that decision; another option is a new answer.
     """
     key = str(gate.get("key") or "").strip()
     newest = next((e for e in reversed(events) if e.kind == "gate" and e.from_value == key), None)
     if newest is None:
         return False
+    outcome = str(gate.get("outcome") or "")
+    if outcome == "answered" and newest.to_value == "answered":
+        recorded = (newest.evidence or "").strip().casefold()
+        option = str(gate.get("option") or "").strip()[:300].casefold()
+        return not recorded or recorded == option
     return (
         (newest.to_value or "") == str(gate.get("outcome") or "")
         and (newest.reason or "") == (str(gate.get("by") or "").strip()[:300])
@@ -644,6 +667,10 @@ async def case_read_extra(
         else None
     )
     extra: dict[str, Any] = {"running_versions": running, "version_match": match}
+    # #4827: the inventory's running versions clear "no running version reported", as the case page reads it.
+    unverified = {k: rendered.get(k) for k in ("version_unverified", "version_unverified_reason") if k in rendered}
+    matching.reconcile_unverified(unverified, running)
+    extra.update({k: v for k, v in unverified.items() if rendered.get(k) != v})
     # The case page on the XTM One host (#3063): an agent links it as served, never composes it.
     extra["url"] = case_page_url(case.id)
     # A case the catch-up has not asked yet names its place in the backlog (#2345).
@@ -739,6 +766,9 @@ def _recorded_validation(case: Any, provider: str, ref: str) -> dict[str, Any] |
                 shown["run_order"] = entry["run_order"]
             if entry.get("running_versions"):
                 shown["running_versions"] = entry["running_versions"]
+            if isinstance(entry.get("control"), dict):
+                # #4772: the reachability control, ``answered`` null while the check is pending.
+                shown["control"] = entry["control"]
             return {"index": index, **shown}
     return None
 
@@ -824,6 +854,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         await case_assets.enrich_source_ids(db, rendered.get("assets"))
         # The hosts the issues name, resolved to their inventory id and module ids in one lookup (#2492).
         await case_assets.resolve_named_rows(db, getattr(case, "organization_id", None), rendered.get("assets"))
+        # #4829: each inventory row's owner, read at answer time, so an owner notice never names from a note.
+        await case_assets.enrich_owners(db, rendered.get("assets"))
         if rendered.get("assets_not_in_inventory"):
             # #4417: a host several inventory assets carry is held, never listed as not in the inventory.
             rendered["assets_not_in_inventory"] = await case_assets.drop_ambiguous_names(
@@ -1219,6 +1251,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         option=str(gate.get("option") or ""),
                         actor=agent_id,
                         package=case_loop.gate_package_ref(before, gate, current_package),
+                        history=before,
                     )
                 if applied_change is not None:
                     case_loop.record_applied_change(db, case, applied_change, actor=agent_id)
@@ -1337,6 +1370,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         control: dict[str, Any] | None = None,
         source_mode: str = "",
         observed_at: str = "",
+        weakness: bool | None = None,
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
@@ -1344,25 +1378,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.services import ctem_exposure_rescan as rescan
         from app.services import ctem_reachability_control as reach
 
+        # #4623: control.ports names the ports the check read, number/protocol (161/udp).
+        checked_ports = control.get("ports") if isinstance(control, dict) else None
+        if isinstance(control, dict):
+            control = {k: v for k, v in control.items() if k != "ports"}
         try:
-            # #4623: control.ports names the ports the check read, number/protocol (161/udp).
-            checked_ports = control.get("ports") if isinstance(control, dict) else None
-            if isinstance(control, dict):
-                control = {k: v for k, v in control.items() if k != "ports"}
-            checked = reach.parse_control(control)
+            # #4772: a pending check keeps its control's target with no answer yet; the final write's
+            # target and source come from that pending entry, read under the case lock below.
+            checked = reach.parse_control(control, result=result) if result == reach.PENDING_RESULT else None
         except reach.ControlError as exc:
             return f"Refused: {exc}. Nothing was changed."
-        if checked is not None:
-            # #4305: the control names why the scan is or is not conclusive, on the case page.
-            note = reach.control_note(checked, note)
-            if checked["answered"] and result in rules.PASSING_RESULTS and conclusive is None:
-                conclusive = True
         untested = [str(i).strip() for i in (not_tested or []) if str(i).strip()]
-        if untested:
-            # #1458: an id with no template was not tested; no negative is ever recorded for it.
-            note = ("not tested (no template): " + ", ".join(untested) + ". " + (note or "")).strip()
-            if result in rules.PASSING_RESULTS:
-                conclusive = False
         bad_id = case_id_shape_error(case_id)
         if bad_id:
             return bad_id
@@ -1386,7 +1412,47 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 refused = await _view_only(db, shown[1], vertical)
                 if refused:
                     return refused
-                if checked is not None and not checked["answered"]:
+                if result != reach.PENDING_RESULT:
+                    known = reach.pending_control(shown[0].validations, provider, ref)
+                    if known is not None and not control and result in rules.PASSING_RESULTS:
+                        # #4772: a pass proven by the pending entry's control needs that control's answer.
+                        return (
+                            f"Refused: the pending entry of this reference carries reachability control "
+                            f"{known['target']}: pass control {{answered}} (true or false). Nothing was changed."
+                        )
+                    try:
+                        checked = reach.parse_control(control, result=result, known=known)
+                    except reach.ControlError as exc:
+                        return f"Refused: {exc}. Nothing was changed."
+                if checked is not None:
+                    # #4305: the control names why the scan is or is not conclusive, on the case page.
+                    note = reach.control_note(checked, note)
+                    if checked["answered"] is True and result in rules.PASSING_RESULTS and conclusive is None:
+                        conclusive = True
+                if untested:
+                    # #1458: an id with no template was not tested; no negative is ever recorded for it.
+                    note = ("not tested (no template): " + ", ".join(untested) + ". " + (note or "")).strip()
+                    if result in rules.PASSING_RESULTS:
+                        conclusive = False
+                partial = None
+                # The case history before the write, read once (#4817): the scenario's untested part and
+                # the events this call writes are both taken from it, so the post-commit read stays the
+                # only other history read and its failure never fails the answer (#2473).
+                history_before: list[Any] | None = None
+                from app.services import ctem_validation_scenario as scenario_mod
+
+                if scenario_mod.runs_scenario(provider):
+                    from app.services import ctem_cases_store as scenario_store
+
+                    # #4817: a run of a scenario playable in part names what it did not test and never
+                    # reads as a validation of the whole threat.
+                    history_before = (await scenario_store.events_of(db, [shown[0].id])).get(shown[0].id, [])
+                    partial = scenario_mod.partial_validation(history_before)
+                if partial is not None:
+                    note = f"{partial['note']} {note or ''}".strip()
+                    if partial["conclusive"] is False and result in rules.PASSING_RESULTS:
+                        conclusive = False
+                if checked is not None and checked["answered"] is False:
                     # #4305: a scanner egress fault is not a case result: the case is untouched.
                     alerted = await reach.alert_scanner_egress(db, provider=provider, control=checked)
                     await db.commit()
@@ -1408,7 +1474,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         conclusive = False
                         note = f"{mismatch}. {note or ''}".strip()
                 state_before = case.state
-                known = {e.id for e in (await store.events_of(db, [case.id])).get(case.id, [])}
+                if history_before is None:
+                    history_before = (await store.events_of(db, [case.id])).get(case.id, [])
+                known_ids: set[Any] = {e.id for e in history_before}
                 await case_loop.record_validation(
                     db,
                     shown[0],
@@ -1425,6 +1493,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     **_validation_scope(scope),
                     source_mode=(source_mode or "").strip() or None,
                     observed_at=(observed_at or "").strip() or None,
+                    weakness=weakness if isinstance(weakness, bool) else None,
+                    control=checked,
                     actor=agent_id,
                     actor_kind="agent",
                     events=pending,
@@ -1436,12 +1506,14 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 recorded = _recorded_validation(case, provider, ref)
                 answer: dict[str, Any] = {
                     "updated": await _compact_write(
-                        db, case, state_before=state_before, known=known, validation=recorded
+                        db, case, state_before=state_before, known=known_ids, validation=recorded
                     )
                 }
                 newest = recorded or {}
                 if untested:
                     answer["not_tested"] = untested
+                if partial is not None:
+                    answer["partial_scenario"] = {"not_tested": partial["ids"], "note": partial["note"]}
                 if mismatch:
                     answer["protocol_mismatch"] = mismatch
                 if newest.get("not_conclusive_reason"):
@@ -1465,8 +1537,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 kept_versions = newest.get("running_versions") or []
                 if kept_versions:
                     answer["running_versions_recorded"] = kept_versions
-                elif _NOTE_VERSION.search(note or ""):
-                    answer["note_not_parsed"] = NOTE_NOT_PARSED
+                elif hint := note_not_parsed_hint(case.remediation_kind, note):
+                    answer["note_not_parsed"] = hint
                 if result in rules.PASSING_RESULTS and newest.get("conclusive") is False:
                     answer["inconclusive"] = (
                         "recorded as inconclusive: the case stays open with its remediation; only a check "
@@ -1529,8 +1601,18 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
 
                 # The declared ticketing integration is stored by its id, so the sync adopts the ticket (#3112).
                 integration = await ctem_ticketing.declared_integration_key(db, case, integration)
+                from app.services.ctem_gate_order import waits_on_gate
+
+                # #4974: a ticket written under an open gate leaves the case in waiting_decision.
                 case_loop.record_ticket(
-                    db, case, integration=integration, key=key, url=url or None, status=status, actor=agent_id
+                    db,
+                    case,
+                    integration=integration,
+                    key=key,
+                    url=url or None,
+                    status=status,
+                    actor=agent_id,
+                    gated=await waits_on_gate(db, case),
                 )
                 await db.commit()
                 committed = True
@@ -1555,6 +1637,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         answered_by: str = "",
         answered_option: str = "",
         currency: str = "",
+        summary: str = "",
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
@@ -1566,6 +1649,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             return bad_id
         wanted = _uuid(case_id)
         try:
+            # The case facts lead the card a person decides on (#4793): required, before anything is read.
+            facts = decision_rules.case_summary(summary)
             parsed = decision_rules.parse_options(options)
             decision_rules.recommended(parsed, recommendation)
             decision_rules.figure_currency(currency, "")
@@ -1649,16 +1734,18 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     threshold_rate=money.rate,
                 )
                 item_id = ""
+                history: list[Any] | None = None
                 if decision.waits:
                     from app.services import ctem_cases_store as store
 
+                    history = (await store.events_of(db, [case.id])).get(case.id, [])
                     # A person's cancel or answer holds (#4312): the decision is not filed again until
                     # the case's facts change (a new validation result, signal or member, a reopen).
                     held = await case_loop.held_decision(
                         db,
                         case,
                         f"ctem:remediation:{case.id}",
-                        (await store.events_of(db, [case.id])).get(case.id, []),
+                        history,
                     )
                     if held is not None:
                         return (
@@ -1675,6 +1762,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         money.code,
                         await _gate_recipient(db),
                         money.line,
+                        facts,
                     )
                 case_loop.record_gate(
                     db,
@@ -1684,6 +1772,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     by=decision.case_reason[:300],
                     option=decision.chosen,
                     actor=agent_id,
+                    history=history,
                 )
                 db.add(
                     case_loop._event(
@@ -1850,10 +1939,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         currency: str = "",
         recipient: str | None = None,
         rate_line: str = "",
+        summary: str = "",
     ) -> str:
         """One work item for a person with the unified decision ask; the existing one when it is still open.
 
         *recipient* addresses it to the CTEM decide groups (#1748); ``None`` keeps today's routing.
+        *summary* is the case facts (#4793): they lead the card and the item description, the gate's
+        internals (its key, level and fleet) stay in one trailing references line.
         """
         from app.services import ctem_remediation_decision as decision_rules
         from app.services.company_managed_writes import agent_writer
@@ -1863,16 +1955,18 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             parsed,
             recommendation,
             figures=decision.figures_shown,
-            reason=decision.reason,
+            reason=decision.ask_reason,
             currency=currency,
             severity=str(getattr(case, "severity", None) or ""),
             sla_due_at=getattr(case, "sla_due_at", None),
             rate_line=rate_line,
+            summary=summary,
+            case_url=case_page_url(case.id),
         )
         item = await create_work_item(
             user_id=str(scope),
             title=f"Remediation decision: {case.title}"[:200],
-            description=f"CTEM case {case.id}. Gate {decision_rules.GATE_KEY}. {decision.reason}.",
+            description=decision_rules.decision_description(summary, case_page_url(case.id), case.id, decision),
             owner_agent_id=agent_id,
             created_by_agent_id=agent_id,
             priority="high",
@@ -1894,12 +1988,23 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             return {"relink_key": key}
         return {"recreate": True} if recreate else {}
 
-    async def _sync_ticket(case_id: str, create: bool = False, relink_key: str = "", recreate: bool = False) -> str:
+    async def _sync_ticket(
+        case_id: str,
+        create: bool = False,
+        relink_key: str = "",
+        recreate: bool = False,
+        steps: Any = None,
+        detach: bool = False,
+    ) -> str:
         """#917 slice 4: the Mobilization role works the ticket through the sync layer only.
 
         #3174: *relink_key* links an existing ticket of the declared integration in place of the managed one,
-        *recreate* opens a new one; the old ticket stays in the case history.
+        *recreate* opens a new one; the old ticket stays in the case history. #4801: a ticket the call opens
+        carries the steps approved at the case's Mobilize decision, else the *steps* given; a sync never.
+        #4935: *detach* takes the managed ticket out of the sync without linking or opening another.
         """
+        if detach and (create or recreate or str(relink_key or "").strip()):
+            return "Refused: detach goes alone, without create, relink_key or recreate."
         from app.core.config import settings as app_settings
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
@@ -1925,12 +2030,26 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if refused:
                     return refused
                 pending = case_loop.PendingEvents()
+                if detach:
+                    answer = await ctem_ticketing.sync_one(
+                        db,
+                        shown[0],
+                        events=pending,
+                        detach=True,
+                        actor=agent_id,
+                    )
+                    await db.commit()
+                    await case_loop.publish_pending(pending)
+                    return _dump(answer)
                 # #2901: create_on binds an agent's create (a recreate too, #3174), unless a person answered
                 # the case's Mobilize decision.
                 opens = bool(create) or (bool(recreate) and not str(relink_key or "").strip())
                 by_person = opens and await ctem_ticketing.mobilize_answered(db, shown[0].id)
                 # #2947: the chosen option's preconditions go into the ticket the create or recreate opens.
                 preconditions = await ctem_ticketing.remediation_preconditions(db, shown[0].id) if opens else []
+                # #4801: the steps the person approved at the Mobilize gate win; the argument is the fallback.
+                approved = await ctem_ticketing.approved_steps(db, shown[0].id) if opens else []
+                plan = approved or (ctem_ticketing.clean_steps(steps) if opens else [])
                 answer = await ctem_ticketing.sync_one(
                     db,
                     shown[0],
@@ -1939,6 +2058,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     base_url=getattr(app_settings, "frontend_url", "") or "",
                     by_person=by_person,
                     preconditions=preconditions,
+                    steps=plan,
                     **_relink_args(relink_key, recreate),
                 )
                 await db.commit()
@@ -2288,12 +2408,15 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         organization_id=org_id,
                         provider=str(validation_provider).strip(),
                         ref=str(simulation_id).strip(),
+                        # #4819: the loop often resolves the case before the desk reaches its gaps;
+                        # a closed case found here takes the closed-case branch below.
+                        include_closed=True,
                     )
                     wanted = found[0] if len(found) == 1 else None
                     if len(found) > 1:
                         return (
                             f"Simulation {simulation_id} validates several cases: "
-                            f"{', '.join(str(f) for f in found)}. Pass case_id."
+                            f"{', '.join(str(f) for f in found)}. Pass case_id; nothing was written."
                         )
                 copy_of: str | None = None
                 if wanted is None and str(simulation_id or "").strip():
@@ -2435,6 +2558,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     )
                 item_id = str(filed.get("id") or "")
                 deduplicated = bool(filed.get("deduplicated"))
+                folded_into = str(filed.get("folded_into") or "")
                 detail["item_id"] = item_id or None
                 event.evidence = json.dumps(detail, ensure_ascii=False)
                 await db.commit()
@@ -2451,6 +2575,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     # #4380: the gap was already open: this simulation is evidence on it, never a new card.
                     answer["deduplicated"] = True
                     answer["evidence_noted"] = noted
+                if folded_into:
+                    # #4950: the case already waits on this person's open decision: the gap is a note on it.
+                    answer["folded_into"] = folded_into
                 return _dump(answer)
         except Exception as exc:
             logger.warning("CTEM case detection gap failed", exc_info=True)
@@ -2727,7 +2854,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.services.work_item import complete_work_item
 
         item_id = str((filed or {}).get("id") or "")
-        if not item_id or (filed or {}).get("deduplicated"):
+        # A card folded into the case's open decision (#4950) answers that decision: never withdrawn.
+        if not item_id or (filed or {}).get("deduplicated") or (filed or {}).get("folded_into"):
             return ""
         try:
             await complete_work_item(
@@ -2824,12 +2952,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 "properties": {
                     "state": state_enum,
                     "priority": {"type": "string", "enum": ["critical", "high", "medium", "low"]},
-                    "owner_user_id": {"type": "string", "description": "Only the cases this user owns."},
-                    "asset": {"type": "string", "description": "Only the cases with an issue on this asset name."},
+                    "owner_user_id": {"type": "string", "description": "Cases this user owns."},
+                    "asset": {"type": "string", "description": "Cases with an issue on this asset."},
                     "signal_type": {
                         "type": "array",
                         "items": {"type": "string", "enum": list(_SIGNAL_TYPE_VALUES)},
-                        "description": "Signal trigger paths (OR); none: no signal.",
+                        "description": "Signal paths (OR); none: no signal.",
                     },
                     "limit": {"type": "integer", "description": "Cases a page (default 20, max 50)."},
                     "offset": {"type": "integer"},
@@ -2848,10 +2976,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             input_schema={
                 "type": "object",
                 "properties": {
-                    "case_id": {"type": "string", "description": "The id, or its first 8+ characters."},
+                    "case_id": {"type": "string", "description": "Id or its 8+ char prefix."},
                     "issues_offset": {
                         "type": "integer",
-                        "description": "First issue of the page (issues_next_offset).",
+                        "description": "First issue (issues_next_offset).",
                     },
                     "issues_limit": {"type": "integer", "description": "Issues a page, 1 to 100 (default 100)."},
                     "issue_fields": {
@@ -2895,17 +3023,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "case_id": {"type": "string"},
                     "state": state_enum,
                     "owner_user_id": {"type": "string"},
-                    "due_at": {"type": "string", "description": "ISO-8601; UTC without an offset."},
+                    "due_at": {"type": "string", "description": "ISO-8601; UTC if no offset."},
                     "reason": {"type": "string"},
                     "evidence": {"type": "string"},
                     "note": {"type": "string"},
                     "resolution_kind": {
                         "type": "string",
-                        "description": "With resolved: not_relevant for an out-of-scope close.",
+                        "description": "resolved: not_relevant closes out of scope.",
                     },
                     "exploitation": {
                         "type": "array",
-                        "description": "Per asset, techniques in attack order. Replaces it.",
+                        "description": "Per asset, techniques in attack order; replaces.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -2920,7 +3048,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "attack_path": {
                         "type": "object",
-                        "description": "From get_opencrq_attack_path_reach; replaces it.",
+                        "description": "From get_opencrq_attack_path_reach; replaces.",
                         "properties": {
                             "origin": {"type": "object"},
                             "hops": {"type": "array", "items": {"type": "object"}},
@@ -2951,7 +3079,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "threat_package": {
                         "type": "object",
-                        "description": "Grouping; refused until analyst review approves.",
+                        "description": "Grouping; refused before analyst approval.",
                         "properties": {
                             "grouping_id": {"type": "string"},
                             "name": {"type": "string"},
@@ -2963,8 +3091,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "scenario": {
                         "type": "object",
                         "description": (
-                            "Validation scenario: scenario_id, name, url, techniques_total, techniques_playable, "
-                            "playable_tests."
+                            "Scenario: scenario_id, name, url, techniques_total/_playable, playable_tests, "
+                            "incompatible_/missing_techniques, completion_ran"
                         ),
                     },
                     "applied_change": {
@@ -2985,17 +3113,22 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "risk": {
                         "type": "object",
                         "description": (
-                            "Expected loss: stage (priced|planned|repriced), scenario_id, plan_id, currency, "
-                            "expected_loss_before/after, sources."
+                            "Loss: stage (priced|planned|repriced), scenario_id, plan_id, currency, "
+                            "expected_loss_before/after, sources"
                         ),
                     },
                     "evidence_request": {
                         "type": "object",
-                        "description": "A fact scoping could not read; answered once read.",
+                        "description": "Fact scoping lacks; none: no source reads it.",
                         "properties": {
                             "what": {"type": "string"},
                             "assets": {"type": "string"},
                             "status": {"type": "string", "enum": ["open", "answered"]},
+                            "reader": {"type": "string", "enum": ["person", "agent", "none"]},
+                            "agent": {"type": "string"},
+                            "next_try_at": {"type": "string"},
+                            "sources": {"type": "string"},
+                            "remediation": {"type": "string"},
                         },
                         "required": ["what"],
                     },
@@ -3038,7 +3171,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "enum": ["remediation", "validation", "exposure"],
                         "description": (
                             "remediation: endpoints at/above the fixed build; validation: a test, "
-                            "never resolves a patch; exposure: below it (failed)."
+                            "never resolves a patch; exposure: a weakness confirmed (failed). "
+                            "Observation confirmed, no weakness: not_exposed + validation."
                         ),
                     },
                     "conclusive": {
@@ -3062,6 +3196,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "control": {"type": "object", "description": "Port check {target, answered, source}"},
                     "source_mode": {"type": "string", "enum": ["active", "passive"]},
                     "observed_at": {"type": "string"},
+                    "weakness": {"type": "boolean", "description": "false: check found no weakness; failed refused"},
                 },
                 "required": ["case_id", "provider", "ref", "result"],
             },
@@ -3087,7 +3222,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             name="decide_ctem_case_remediation",
             description=(
                 "Remediation decision of a CTEM case (gate ctem.remediation.decision); waits per gate, "
-                "threshold, tenant_wide, irreversible or preconditions."
+                "threshold, tenant_wide, irreversible or preconditions. summary (required) leads the card."
             ),
             input_schema={
                 "type": "object",
@@ -3118,7 +3253,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                 },
                                 "sources": {
                                     "type": "object",
-                                    "description": "Figure name to its scenario, what-if or plan.",
+                                    "description": "Figure to its what-if or plan; expected_loss: one source.",
                                     "additionalProperties": {"type": "string", "maxLength": _rd.SOURCE_LIMIT},
                                 },
                                 "version_source": {
@@ -3134,17 +3269,25 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         },
                     },
                     "recommendation": {"type": "string", "description": "The key of the recommended option."},
-                    "currency": {"type": "string", "description": "ISO code the figures were read in."},
+                    "summary": {
+                        "type": "string",
+                        "maxLength": _rd.SUMMARY_LIMIT,
+                        "description": (
+                            "The case facts in plain words, first on the card: what was observed (source, "
+                            "passive or active, when), what validation proved and how, why decide now."
+                        ),
+                    },
+                    "currency": {"type": "string", "description": "ISO code of the figures."},
                     "answered_by": {"type": "string"},
                     "answered_option": {"type": "string", "description": "The option key a person chose."},
                 },
-                "required": ["case_id", "options", "recommendation"],
+                "required": ["case_id", "options", "recommendation", "summary"],
             },
             source=_SOURCE,
         ),
         ToolDefinition(
             name="sync_ctem_case_ticket",
-            description=("Create (Mobilize gate), sync or replace (relink_key|recreate) a CTEM ticket."),
+            description=("Create (Mobilize gate), sync, relink/recreate or detach a CTEM ticket."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -3152,6 +3295,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "create": {"type": "boolean", "description": "First ticket."},
                     "relink_key": {"type": "string"},
                     "recreate": {"type": "boolean"},
+                    "detach": {"type": "boolean"},
+                    "steps": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Approved steps, in order (create/recreate).",
+                    },
                 },
                 "required": ["case_id"],
             },
@@ -3160,9 +3309,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="bulk_update_ctem_cases",
             description=(
-                "Apply one change (state with reason, owner, due date, note) to 1-200 CTEM cases as "
-                "update_ctem_case. Answers updated, failed {id, reason}, unchanged (already in that state), "
-                "pending (not reached in its 150 s budget: resend); close <=100 per call."
+                "One change (state+reason, owner, due, note) to 1-200 CTEM cases as "
+                "update_ctem_case. Answers updated, failed, unchanged, pending (150 s budget: resend); close <=100 per call."
             ),
             input_schema={
                 "type": "object",

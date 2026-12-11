@@ -81,7 +81,7 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -529,44 +529,90 @@ def cut_named_ids(content: str, *, exclude: Iterable[str] = ()) -> list[str]:
     return list(seen)[-MAX_CUT_NAMED_IDS:]
 
 
+#: The tool a cut result kept as a conversation file is read with.
+FILE_READER_TOOL = "read_file_content"
+
+
+def file_reader_offered(tools: Iterable[object] | None) -> bool:
+    """Whether :data:`FILE_READER_TOOL` is on *tools*, an offered surface (#4858)."""
+    return any(getattr(tool, "name", None) == FILE_READER_TOOL for tool in tools or ())
+
+
+def file_reader_callable(
+    builtin_tool_ids: Iterable[str] | None,
+    deny_list: Iterable[str] | None = None,
+    allowed_map: Mapping[str, list[str] | None] | None = None,
+) -> bool:
+    """Whether a run wired from *builtin_tool_ids* can call :data:`FILE_READER_TOOL` (#4858).
+
+    The decision a resume entry point makes before its loop binds a surface,
+    as ``code_interpreter.code_interpreter_callable`` is for the mount: the
+    ``files`` group selected (a former id folded into it), its allow list
+    keeping the reader, then the deny list.
+    """
+    from app.services.builtin_tool_aliases import canonical_builtin_selection
+
+    ids, allowed = canonical_builtin_selection(builtin_tool_ids, allowed_map)
+    if "files" not in ids:
+        return False
+    scoped = (allowed or {}).get("files")
+    if scoped is not None and FILE_READER_TOOL not in scoped:
+        return False
+    return FILE_READER_TOOL not in {str(name) for name in deny_list or ()}
+
+
 def _cut_note(
     total: int,
     file_id: str | None,
     filename: str,
     named_ids: Sequence[str] = (),
     call: str | None = None,
+    *,
+    file_reader: bool | None = None,
 ) -> str:
     """The marker ending a cut result: where the whole result is, or how to read its rest again.
 
     *call* is the call that returned it, as ``name(arguments)``: a result kept
     in no file names it, so the resumed turn knows which call to make again
     (#2689); never a bare "not kept" with no next step.
+
+    *file_reader*: the resumed turn can call :data:`FILE_READER_TOOL`; ``None``
+    reads it off ``offered_tools()`` (outside a loop: assumed). A run without
+    it is never told to call it (#4858): the code interpreter's mount when it
+    is offered, else the call to make again with a narrower page.
     """
+    from app.services.code_interpreter import code_interpreter_offered, mount_path_hint
+    from app.tools.base import offered_tools
+
     named = (
         f" Ids the part not shown names (a file among them stays readable by its id): {', '.join(named_ids)}."
         if named_ids
         else ""
     )
-    if file_id is None:
+    offered = offered_tools()
+    if file_reader is None:
+        file_reader = offered is None or file_reader_offered(offered)
+    # The mount is named only to a run that can call the code interpreter (#2677).
+    mounted = file_id is not None and code_interpreter_offered(offered)
+    if file_id is None or (not file_reader and not mounted):
         again = f"call {call} again" if call else "call the tool again"
+        kept = "was not kept in any file" if file_id is None else "is in no file this turn can read"
         return (
             f"\n\n[Result cut for the replay of an interrupted turn: the first {REPLAY_HEAD_CHARS:,} of "
-            f"{total:,} characters are shown; the rest was not kept in any file. To read it, {again} "
+            f"{total:,} characters are shown; the rest {kept}. To read it, {again} "
             f"with a narrower page (a smaller limit or an offset) or a workspace path.{named}]"
         )
-    from app.services.code_interpreter import code_interpreter_offered, mount_path_hint
-    from app.tools.base import offered_tools
-
-    # The mount is named only to a run that can call the code interpreter (#2677).
-    mount = (
-        f", and code_interpreter opens it as {mount_path_hint(filename, file_id)}"
-        if code_interpreter_offered(offered_tools())
-        else ""
-    )
+    mount = f"code_interpreter opens it as {mount_path_hint(filename, file_id)}" if mounted else ""
+    if not file_reader:
+        return (
+            f"\n\n[Result cut for the replay of an interrupted turn: the first {REPLAY_HEAD_CHARS:,} of "
+            f"{total:,} characters are shown. The whole result is conversation file {file_id}: {mount}.{named}]"
+        )
+    also = f", and {mount}" if mount else ""
     return (
         f"\n\n[Result cut for the replay of an interrupted turn: the first {REPLAY_HEAD_CHARS:,} of "
         f"{total:,} characters are shown. The whole result is conversation file {file_id}: "
-        f'read_file_content(file_id="{file_id}") reads it{mount}.{named}]'
+        f'{FILE_READER_TOOL}(file_id="{file_id}") reads it{also}.{named}]'
     )
 
 
@@ -734,6 +780,7 @@ async def keep_wholes(
     user_id: object,
     conversation_id: str | None = None,
     run_id: str | None = None,
+    file_reader: bool = True,
 ) -> ResumedWork:
     """*resumed* with every cut result whose whole text the checkpoint holds kept as a file of *user_id*.
 
@@ -742,6 +789,7 @@ async def keep_wholes(
     file in its scope (*conversation_id*, or the assignment run *run_id*),
     and the replayed result names that file, as if the stop had kept it.
     Without a user, or when the file cannot be stored, nothing changes.
+    *file_reader*: the resuming turn can call :data:`FILE_READER_TOOL` (#4858).
     """
     if user_id is None:
         return resumed
@@ -785,6 +833,8 @@ async def keep_wholes(
             spill["file_id"],
             spill["filename"],
             cut_named_ids(wholes[call_id], exclude=[spill["file_id"]]),
+            spill.get("call"),
+            file_reader=file_reader,
         )
 
     entries: list[dict[str, Any]] = []
@@ -848,7 +898,11 @@ def _arguments_line(arguments: object, limit: int = 160) -> str:
 
 
 def resume_note(
-    resumed: ResumedWork, *, workspace: str | None = None, code_interpreter: bool = False
+    resumed: ResumedWork,
+    *,
+    workspace: str | None = None,
+    code_interpreter: bool = False,
+    file_reader: bool = True,
 ) -> ChatMessage | None:
     """The line the resuming turn reads after the replayed rounds; ``None`` with nothing replayed.
 
@@ -858,7 +912,10 @@ def resume_note(
     *code_interpreter* says the resumed run can call the code interpreter
     (``code_interpreter.code_interpreter_callable``): only then does the note
     name ``attachments/`` (#2677); without it a cut result is read with
-    ``read_file_content`` alone.
+    ``read_file_content`` alone. *file_reader* says the resumed run can call
+    ``read_file_content`` (:func:`file_reader_callable`): without it the note
+    never names it (#4858), and a kept result with no other way in is named
+    with the call to make again, as a result kept in no file.
     """
     calls = [call for message in resumed.messages for call in message.tool_calls or ()]
     if not calls and not resumed.in_flight:
@@ -896,8 +953,10 @@ def resume_note(
             "runs again and answers what that call left."
         )
     if resumed.spilled:
-        kept = [s for s in resumed.spilled if s.get("file_id")]
-        lost = [s for s in resumed.spilled if not s.get("file_id")]
+        # A kept file is a way in only through a tool the run holds (#4858).
+        readable = file_reader or code_interpreter
+        kept = [s for s in resumed.spilled if s.get("file_id") and readable]
+        lost = [s for s in resumed.spilled if not (s.get("file_id") and readable)]
         if kept:
             named = [
                 f"{s.get('name') or 'tool'} ({int(s.get('chars') or 0):,} characters) -> conversation file "
@@ -909,6 +968,8 @@ def resume_note(
                 f"{len(kept)} result(s) are replayed cut and kept whole as conversation files "
                 + (
                     "(read_file_content, or attachments/ in code_interpreter): "
+                    if code_interpreter and file_reader
+                    else "(attachments/ in code_interpreter): "
                     if code_interpreter
                     else "(read_file_content): "
                 )
@@ -1192,12 +1253,14 @@ async def load_replay(
     user_id: object = None,
     now: datetime | None = None,
     code_interpreter: bool = False,
+    file_reader: bool = True,
 ) -> tuple[ResumedWork, list[ChatMessage]]:
     """:func:`load_resumable`, and the messages the resuming turn appends to its history.
 
     The replayed rounds, then :func:`resume_note` with the manifest of the
     conversation's sandbox workspace when it has one. *code_interpreter*: the
-    resuming turn can call the code interpreter (:func:`resume_note`).
+    resuming turn can call the code interpreter (:func:`resume_note`);
+    *file_reader*: it can call ``read_file_content`` (#4858).
     """
     resumed = await load_resumable(db, conversation_id, now=now)
     if not resumed.messages and not resumed.in_flight:
@@ -1212,11 +1275,14 @@ async def load_replay(
     # Whether each recording the cut segment started was created, so the note names it.
     await resume_landed.judge_for_resume(resumed.in_flight, conversation_id, user_id)
     # A cut result whose whole text the checkpoint holds becomes a file the resumed turn reads (#2689).
-    resumed = await keep_wholes(resumed, user_id=user_id, conversation_id=str(conversation_id))
+    resumed = await keep_wholes(resumed, user_id=user_id, conversation_id=str(conversation_id), file_reader=file_reader)
     # A file the note names is one the resumed turn can open (#11847).
     resumed = replace(resumed, spilled=await readable_spills(resumed.spilled, user_id))
     note = resume_note(
-        resumed, workspace=await manifest_for_resume(conversation_id, user_id), code_interpreter=code_interpreter
+        resumed,
+        workspace=await manifest_for_resume(conversation_id, user_id),
+        code_interpreter=code_interpreter,
+        file_reader=file_reader,
     )
     return resumed.with_note(note), [*resumed.messages, *([note] if note is not None else [])]
 

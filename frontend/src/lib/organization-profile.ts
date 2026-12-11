@@ -457,9 +457,16 @@ export interface TicketingSync {
   labels: string[];
   priority_map: Record<string, string>;
   status_map: Record<string, string>;
+  /** Jira only (#4935): the resolution name of a closed ticket to a case ticket status, read after status_map. */
+  resolution_map: Record<string, string>;
   done_starts_retest: boolean;
-  on_reopen: "reopen" | "linked";
+  /** #4935: off reopens nothing and writes a case note per failed re-test. */
+  on_reopen: "reopen" | "linked" | "off";
   due_date_from_sla: boolean;
+  /** #4483 (Jira only): a project custom field id to its value per case severity, e.g. customfield_10049 to {P1: "0 - Urgent impact"}. */
+  field_map: Record<string, Record<string, string>>;
+  /** #4483 (Jira only): the accountId every new ticket is assigned to; "" leaves new tickets unassigned. */
+  assignee: string;
 }
 
 /** The program defaults (doc 34 section 5), the backend's TicketingSync defaults. */
@@ -469,9 +476,12 @@ export const DEFAULT_TICKETING_SYNC: TicketingSync = {
   labels: [],
   priority_map: {},
   status_map: {},
+  resolution_map: {},
   done_starts_retest: true,
   on_reopen: "reopen",
   due_date_from_sla: true,
+  field_map: {},
+  assignee: "",
 };
 
 /** The case severities a priority is mapped for. */
@@ -485,6 +495,15 @@ export const CASE_TICKET_STATUSES = ["open", "in_progress", "done", "cancelled"]
  */
 export const SERVICENOW_RECORD_TYPES = ["incident", "change_request", "problem"] as const;
 export type ServiceNowRecordType = (typeof SERVICENOW_RECORD_TYPES)[number];
+
+/**
+ * Whether the case sync reads a ticket resolution for this provider (#4935): Jira alone
+ * (JiraAdapter reads resolution_map). Gated on the provider's own key, never by
+ * excluding the others, so GitHub, GitLab and no integration show no resolution rows.
+ */
+export function mapsTicketResolutions(provider: string): boolean {
+  return provider === "jira";
+}
 
 /** Whether a record type can be saved for this provider: free for Jira, one of the three tables for ServiceNow. */
 export function isSupportedRecordType(provider: string, recordType: string): boolean {
@@ -506,16 +525,39 @@ export function ticketingSyncOf(sync: Partial<TicketingSync> | undefined): Ticke
     labels: [...(sync?.labels ?? [])],
     priority_map: { ...(sync?.priority_map ?? {}) },
     status_map: { ...(sync?.status_map ?? {}) },
+    resolution_map: { ...(sync?.resolution_map ?? {}) },
+    field_map: Object.fromEntries(Object.entries(sync?.field_map ?? {}).map(([field, values]) => [field, { ...values }])),
+    assignee: sync?.assignee ?? "",
   };
+}
+
+/** A name-to-status map as saved: trimmed names, a row whose name stays empty dropped. */
+function cleanStatusMap(map: Record<string, string>): Record<string, string> {
+  const cleaned: Record<string, string> = {};
+  for (const [name, status] of Object.entries(map)) if (name.trim() && status) cleaned[name.trim()] = status;
+  return cleaned;
 }
 
 /** The sync as saved: trimmed, blank priorities and status rows dropped, labels deduplicated. */
 function cleanTicketingSync(sync: TicketingSync): TicketingSync {
   const priority_map: Record<string, string> = {};
   for (const [severity, value] of Object.entries(sync.priority_map)) if (value.trim()) priority_map[severity] = value.trim();
-  const status_map: Record<string, string> = {};
-  for (const [name, status] of Object.entries(sync.status_map)) if (name.trim() && status) status_map[name.trim()] = status;
-  return { ...sync, record_type: sync.record_type.trim(), labels: splitList(sync.labels.join(",")), priority_map, status_map };
+  // A field whose every severity is blank is dropped, as the backend does (#4899).
+  const field_map: Record<string, Record<string, string>> = {};
+  for (const [field, values] of Object.entries(sync.field_map)) {
+    const kept = Object.fromEntries(Object.entries(values).filter(([, value]) => value.trim()).map(([severity, value]) => [severity, value.trim()]));
+    if (field.trim() && Object.keys(kept).length > 0) field_map[field.trim()] = kept;
+  }
+  return {
+    ...sync,
+    record_type: sync.record_type.trim(),
+    labels: splitList(sync.labels.join(",")),
+    priority_map,
+    status_map: cleanStatusMap(sync.status_map),
+    resolution_map: cleanStatusMap(sync.resolution_map),
+    field_map,
+    assignee: sync.assignee.trim(),
+  };
 }
 
 export interface KnowledgeLink {

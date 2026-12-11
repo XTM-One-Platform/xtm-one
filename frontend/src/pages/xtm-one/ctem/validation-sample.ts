@@ -67,6 +67,40 @@ const SCOPE_WITH_LABEL = {
   custom: "assets named: {label}",
 } as const;
 
+/** A markdown list item line: "- ", "* " or "1. ". */
+const LIST_ITEM = /^\s*(?:[-*]|\d+\.)\s+/;
+
+/**
+ * A validation note split for the case page (#4805, change 9): a structured note (a bold outcome line or a list)
+ * shows its outcome and first `visible` bullets, the rest behind Details; a plain note (written before the
+ * contract) is `structured: false` and reads as it was typed.
+ */
+export function splitValidationNote(note: string, visible = 3): { structured: boolean; head: string; rest: string } {
+  const lines = note.split(/\r?\n/);
+  const structured = lines.some((line) => LIST_ITEM.test(line)) || /^\s*\*\*[^*]+\*\*/.test(note);
+  if (!structured) return { structured: false, head: note, rest: "" };
+  let bullets = 0;
+  let cut = lines.length;
+  for (let index = 0; index < lines.length; index += 1) {
+    if (LIST_ITEM.test(lines[index])) {
+      bullets += 1;
+      if (bullets > visible) {
+        cut = index;
+        break;
+      }
+    }
+  }
+  return { structured: true, head: lines.slice(0, cut).join("\n").trim(), rest: lines.slice(cut).join("\n").trim() };
+}
+
+/** A raw object id (a UUID), which the case page never prints (#4805). */
+const RAW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The named groups of a run, in order: blanks and raw ids left out (#4805). */
+export function namedRunGroups(order: readonly string[] | undefined): string[] {
+  return (order ?? []).map((g) => g.trim()).filter((g) => g && !RAW_ID.test(g));
+}
+
 /**
  * Where a validation ran: "Validated on 1 asset (sample: Windows sample)". A validation recorded before the scope
  * fields (#3050) that names its groups reads "Scope not recorded (groups: A, B)"; null when it names neither. The
@@ -77,13 +111,19 @@ export function validationScopeLine(
   t_i18n: (key: string, values?: Record<string, string | number>) => string,
 ): string | null {
   if (typeof v.asset_count !== "number") {
-    const groups = (v.run_order ?? []).map((g) => g.trim()).filter(Boolean);
+    const groups = namedRunGroups(v.run_order);
     return groups.length > 0 ? t_i18n("Scope not recorded (groups: {groups})", { groups: groups.join(", ") }) : null;
   }
   const known = v.scope && v.scope in SCOPE_LABEL ? (v.scope as keyof typeof SCOPE_LABEL) : null;
   let where = "";
-  if (v.scope_label) {
-    where = known && known !== "default" ? t_i18n(SCOPE_WITH_LABEL[known], { label: v.scope_label }) : v.scope_label;
+  // A label that already opens with its scope word ("Case assets: 3 laptops") reads alone, never "case assets: Case
+  // assets: 3 laptops" (#4805).
+  const label = (v.scope_label ?? "").trim();
+  const bare = known ? label.replace(new RegExp(`^${SCOPE_LABEL[known]}\\s*:\\s*`, "i"), "") : label;
+  if (label && bare !== label) {
+    where = bare;
+  } else if (label) {
+    where = known && known !== "default" ? t_i18n(SCOPE_WITH_LABEL[known], { label }) : label;
   } else if (known) {
     where = t_i18n(SCOPE_LABEL[known]);
   }

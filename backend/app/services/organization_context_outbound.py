@@ -159,8 +159,12 @@ class OutboundPlan:
     findings: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
     #: OpenCTI findings: the ``has`` relationships this sync created whose finding is fixed or gone.
     findings_delete: list[tuple[str, str]] = field(default_factory=list)
-    #: OpenCTI findings: the marking definitions (STIX ids) the administrator set on what is pushed.
+    #: OpenCTI: the marking definitions (STIX ids) the administrator set on every object pushed (#4944).
     markings: list[str] = field(default_factory=list)
+    #: OpenCTI findings (#4944): the open vulnerabilities matching the filters on a pushed System, new or not.
+    findings_matched: int = 0
+    #: OpenCTI findings (#4944): the read stopped at its cap, so no ``has`` is withdrawn by this run.
+    findings_partial: bool = False
     #: OpenCRQ assets with findings on (#4646): the evidence push's summary (push, withdraw, skipped, sample).
     evidence: dict[str, Any] | None = None
 
@@ -188,6 +192,8 @@ class OutboundPlan:
                     "software_released": list(self.released),
                     "findings_create": [k for k, _, _ in self.findings],
                     "findings_delete": [k for k, _ in self.findings_delete],
+                    "findings_matched": self.findings_matched,
+                    "findings_partial": self.findings_partial,
                 }
                 if self.platform == "opencti"
                 else {}
@@ -508,6 +514,7 @@ async def _run_ai_target_outbound(
 ) -> tuple[OutboundPlan, dict[str, str]]:
     """The AI target assets to OpenAEV (#1501): plan and, with *apply*, write with *user_id*'s token."""
     from app.integrations.providers.openaev._common import _api
+    from app.services import exposure_distribution_openaev as aev_findings
     from app.services import organization_context as org_context
     from app.services.ctem_metrics_collector import _user_creds
     from app.services.organization_context_import import _openaev_search
@@ -516,15 +523,19 @@ async def _run_ai_target_outbound(
     if creds is None:
         return OutboundPlan(platform="openaev", error="OpenAEV: not connected, or no token for this administrator"), ids
     base_url, headers = creds
+    all_ids = ids
+    ids, finding_ids = aev_findings.split_ids(all_ids)
     read = await _openaev_search(base_url, headers, "/api/ai_targets/search", None)
     if read.error:
-        return OutboundPlan(platform="openaev", error=read.error), ids
+        return OutboundPlan(platform="openaev", error=read.error), all_ids
     current = await org_context.current_version(db)
-    plan = plan_ai_target_outbound(
-        await org_context.hydrated_profile(db, current, whole=True), read.rows, ids, getattr(sync, "filters", None) or {}
-    )
+    filters = getattr(sync, "filters", None) or {}
+    plan = plan_ai_target_outbound(await org_context.hydrated_profile(db, current, whole=True), read.rows, ids, filters)
     if not apply:
-        return plan, ids
+        if aev_findings.enabled(filters):
+            aev_plan, _ = await _run_openaev_findings(db, current, filters, finding_ids, base_url, headers, apply=False)
+            plan.evidence = aev_plan.summary()
+        return plan, all_ids
 
     errors: list[str] = []
     for name, _ in plan.create:
@@ -548,7 +559,54 @@ async def _run_ai_target_outbound(
         else:
             ids.pop(key, None)
     plan.error = "; ".join(errors)[:500]
-    return plan, ids
+    if not errors and (aev_findings.enabled(filters) or finding_ids):
+        # #4647: the findings on the assets follow them as PASSIVE occurrences; switched off, XTM One stops
+        # refreshing what it pushed (an empty filter selects nothing): it ages in OpenAEV by its last seen (#4943).
+        aev_plan, finding_ids = await _run_openaev_findings(
+            db, current, filters, finding_ids, base_url, headers, apply=True
+        )
+        plan.evidence = aev_plan.summary()
+    return plan, {**ids, **finding_ids}
+
+
+async def _run_openaev_findings(
+    db: AsyncSession,
+    current: Any,
+    filters: dict[str, Any],
+    finding_ids: dict[str, str],
+    base_url: str,
+    headers: dict[str, str],
+    *,
+    apply: bool,
+) -> tuple[Any, dict[str, str]]:
+    """The OpenAEV distributor of exposure findings (#4647), bound to the sync owner's connection."""
+    from app.integrations.http import is_not_found_error
+    from app.integrations.providers.openaev._common import _api
+    from app.services import exposure_distribution_openaev as aev_findings
+    from app.services.organization_context_opencrq_outbound import _xtm_one_assets
+
+    async def call(method: str, path: str, action: str, body: Any) -> tuple[int, Any, str | None]:
+        resp, err = await _api(base_url, headers, method, path, action, json=body, scoped=path != "/api/settings")
+        if err:
+            status = 404 if is_not_found_error(err) else 405 if "HTTP 405" in err else 0
+            return status, None, err
+        try:
+            return resp.status_code if resp is not None else 0, resp.json() if resp is not None else None, None
+        except ValueError:
+            return resp.status_code if resp is not None else 0, None, None
+
+    organization_id = getattr(current, "organization_id", None) if current is not None else None
+    assets = await _xtm_one_assets(db, organization_id) if organization_id else {}
+    run_filters = filters if aev_findings.enabled(filters) else {**filters, "finding_kinds": ["none"]}
+    return await aev_findings.run_findings(
+        db,
+        organization_id=organization_id,
+        filters=run_filters,
+        assets=assets,
+        previous=finding_ids,
+        call=call,
+        apply=apply,
+    )
 
 
 async def run_outbound(

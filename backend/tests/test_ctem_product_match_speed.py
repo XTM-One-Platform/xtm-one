@@ -12,10 +12,11 @@ from __future__ import annotations
 
 import random
 import re
-import time
 from datetime import date
 from types import SimpleNamespace
 from typing import Any
+
+import pytest
 
 from app.services import ctem_primary_assets as pa
 from app.services.ctem_funnel import funnel_scope
@@ -160,13 +161,25 @@ def test_labels_match_a_full_scan_on_a_random_inventory() -> None:
         )
 
 
-def test_funnel_scope_on_a_large_inventory_stays_within_budget() -> None:
+def test_funnel_scope_on_a_large_inventory_stays_within_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     # Hundreds of supporting assets (thousands of installed products) against
     # thousands of stack rows: the former scan compiled tens of millions of patterns.
+    # The budget is the number of pair checks, not the wall clock: a shared CI runner
+    # slows the same work several times over, the count does not move.
     reachers, stack = _inventory(11, 400, 5000)
     index = pa.PrimaryAssetIndex(loaded=True, reachers=reachers)
-    started = time.perf_counter()
+    calls = 0
+    real = pa.product_matches
+
+    def counted(*args: Any, **kwargs: Any) -> bool:
+        nonlocal calls
+        calls += 1
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(pa, "product_matches", counted)
     scope = funnel_scope(profile=SimpleNamespace(primary_assets=[]), index=index, stack=stack, today=date(2026, 11, 25))
-    elapsed = time.perf_counter() - started
     assert scope["business"]["configured"] is True
-    assert elapsed < 5.0, f"funnel_scope took {elapsed:.2f}s"
+    labels = {p for r in reachers for p in r.products.values()}
+    full_scan = len(labels) * len({e["product"] for e in stack})
+    # The token index reads about 1.5% of the pairs on this inventory; a scan of every pair fails here.
+    assert 0 < calls < full_scan // 20, f"funnel_scope checked {calls} pairs of {full_scan}"

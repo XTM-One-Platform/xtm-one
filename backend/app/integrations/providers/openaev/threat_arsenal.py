@@ -56,6 +56,7 @@ from ._common import (
     json_answer,
 )
 from .copy_naming import NAMING_RULE, PURPOSE_PARAM, copy_answer, json_of, rename_copy
+from .payload_repoint import old_action_report
 
 logger = logging.getLogger(__name__)
 
@@ -448,27 +449,43 @@ def _action_payload_id(action: Any) -> str:
     return str(payload.get("payload_id") or "") if isinstance(payload, dict) else ""
 
 
-def _new_payload_version_line(before: Any, after: Any) -> str:
-    """A line naming the new payload version an update saved (xtm-one #3092, #3118).
+def _new_payload_version_line(before: Any, after: Any, requested_id: str = "") -> str:
+    """A line naming the new payload version an update saved (xtm-one #3092, #3118, #4878).
 
     With its catalogue preview on, OpenAEV saves a content change of a local
     payload as a new version with its OWN injector contract (a new action id):
     the old payload, its action and the injects using it are kept unchanged.
-    Empty when the action still runs the same payload.
+    The GET projection of an action carries no ``action_payload``, so the
+    action ids decide too: ``requested_id`` (the id the caller updated) stands
+    in for the id of ``before`` when it has none. Empty when the action id and
+    the payload are unchanged.
     """
     old_id, new_id = _action_payload_id(before), _action_payload_id(after)
-    if not old_id or not new_id or old_id == new_id:
-        return ""
-    old_action = _action_id(before) if isinstance(before, dict) else ""
+    old_action = (_action_id(before) if isinstance(before, dict) else "") or requested_id
     new_action = _action_id(after) if isinstance(after, dict) else ""
-    if new_action and new_action != old_action:
-        new_part = f"payload {new_id} runs on the new action {new_action} below"
+    action_changed = bool(old_action and new_action and new_action != old_action)
+    payload_changed = bool(old_id and new_id and old_id != new_id)
+    if not action_changed and not payload_changed:
+        return ""
+    if old_action and old_id:
+        old_part = f"action {old_action} and payload {old_id}"
+    elif old_action:
+        old_part = f"action {old_action} and its payload"
     else:
-        new_part = f"payload {new_id} runs on its own new action (search the arsenal for it)"
-    old_part = f"action {old_action} and payload {old_id}" if old_action else f"payload {old_id} and its action"
-    return (
-        f"Saved as a new payload version: {new_part}; {old_part} are kept unchanged, "
+        old_part = f"payload {old_id} and its action"
+    kept = (
+        f"{old_part} are kept unchanged and still hold the previous content, "
         "as are the injects already using them. To clean up, delete both.\n"
+    )
+    if action_changed:
+        runs = f"payload {new_id} runs on the new action {new_action} below; " if new_id else ""
+        return (
+            f"Saved as a new payload version: the action id changed from {old_action} to {new_action} "
+            f"(previous_action_id: {old_action}). Use {new_action} from now on: {runs}{kept}"
+        )
+    return (
+        f"Saved as a new payload version: payload {new_id} runs on its own new action "
+        f"(search the arsenal for it); {kept}"
     )
 
 
@@ -619,6 +636,7 @@ def register(
         limit: int = 20,
         output_types: list[str] | None = None,
         copy_purpose: str = "",
+        repoint_injects: bool = False,
     ) -> str:
         action = (action or "").strip().lower()
         from app.services.builtin_tools.filtering import (
@@ -1696,9 +1714,18 @@ def register(
                 return err
             answered = resp.json() if resp is not None else {}
             shown = await _written_action_view(base_url, headers, answered, merged, fallback_id=action_id)
+            # xtm-one #4965: a new action id leaves every inject on the old one.
+            lead, inventory = await old_action_report(
+                _api,
+                base_url,
+                headers,
+                (_action_id(current_action) if isinstance(current_action, dict) else "") or str(action_id),
+                _action_id(answered) if isinstance(answered, dict) else "",
+                bool(repoint_injects),
+            )
             return (
-                "Updated threat arsenal action.\n"
-                + _new_payload_version_line(current_action, answered)
+                (f"{lead}\n{inventory}\n" if inventory else f"{lead}\n" if lead else "Updated threat arsenal action.\n")
+                + _new_payload_version_line(current_action, answered, requested_id=str(action_id))
                 + _fmt_arsenal_action(shown, base_url, detailed=True)
             )
 
@@ -2230,6 +2257,7 @@ def register(
                         ),
                     },
                     "copy_purpose": PURPOSE_PARAM,
+                    "repoint_injects": {"type": "boolean", "description": "update: when saved as a new action id, move the scenario injects off the old one."},
                 },
                 "required": ["action"],
             },

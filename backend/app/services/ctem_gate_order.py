@@ -41,6 +41,7 @@ import logging
 import re
 import uuid
 from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime
 from typing import Any
 
 from app.services.ctem_case_gate_records import GATE_ITEM_PREFIXES
@@ -132,6 +133,17 @@ def waiting_state_refusal(case_id: str, open_keys: set[str]) -> str | None:
     )
 
 
+def decision_deadline_of(item: Mapping[str, Any]) -> Any:
+    """The deadline a decision item's card shows: ``ask.deadline``, else ``due_at`` (#4975).
+
+    One source for the card and ``pending_decisions``: the write already folds an
+    earlier ``due_at`` into ``ask.deadline`` (#2924), so the ask's deadline is the
+    one the card shows; an ask without one falls back to the due date (#2453).
+    """
+    ask = item.get("ask")
+    return ((ask if isinstance(ask, Mapping) else {}).get("deadline")) or item.get("due_at")
+
+
 async def pending_decisions(
     case_id: str, *, user_id: str, state: str | None = None, fixed_version: str | None = None
 ) -> list[dict[str, Any]]:
@@ -165,7 +177,7 @@ async def pending_decisions(
             "work_item_id": item.get("id"),
             "key": item.get("correlation_key"),
             "title": item.get("title"),
-            "deadline": item.get("due_at") or ((item.get("ask") or {}).get("deadline")),
+            "deadline": decision_deadline_of(item),
             **decision_version(item.get("payload"), fixed_version),
             "_at": item.get("created_at") or "",
         }
@@ -199,7 +211,7 @@ async def _open_execution_faults(case_id: str, *, user_id: str, fixed_version: s
             "work_item_id": item.get("id"),
             "key": item.get("correlation_key"),
             "title": item.get("title"),
-            "deadline": item.get("due_at") or ((item.get("ask") or {}).get("deadline")),
+            "deadline": decision_deadline_of(item),
             **decision_version(item.get("payload"), fixed_version),
             # The case's next re-run gate is parked behind it until it is answered fixed or accepted.
             "blocks": "validation",
@@ -237,6 +249,17 @@ async def open_gate_item_keys(db: Any, case_id: str) -> set[str]:
         )
     )
     return {str(key) for key in rows.scalars().all() if key}
+
+
+async def waits_on_gate(db: Any, case: Any) -> bool:
+    """Whether *case* waits on a person at an open gate (#4974): ``waiting_decision`` with an open decision item.
+
+    A ticket write reads it before moving the case: a ticket that moves under an open gate never
+    takes the case out of ``waiting_decision``. Any other state answers ``False`` with no read.
+    """
+    if getattr(case, "state", None) != "waiting_decision":
+        return False
+    return bool(await open_gate_item_keys(db, str(case.id)))
 
 
 def mobilize_blocked_message(waiting: list[str]) -> str:
@@ -433,6 +456,160 @@ def open_evidence_requests(events: Iterable[Any]) -> list[str]:
         elif key:
             pending[key] = what
     return list(pending.values())
+
+
+#: Who answers an evidence request (#4849): a person confirms the fact (the default, a decision owed), an agent of
+#: the fleet reads it through a bound integration (a machine read, retried by the loop: no decision owed), or none:
+#: no connected source reads it (#4877), so the loop proposes a remediation whose proof a source reads instead.
+EVIDENCE_READERS: tuple[str, ...] = ("person", "agent", "none")
+#: The ``from_value`` head of an ``evidence_request`` event an agent reads: ``agent|<agent>|<next try ISO>``.
+AGENT_READER = "agent"
+#: The ``from_value`` head of a request no connected source reads (#4877): ``none|<sources checked>|<remediation>``.
+NO_READER = "none"
+
+
+def _field(value: object, size: int) -> str:
+    return " ".join(str(value or "").replace("|", " ").split())[:size]
+
+
+def evidence_reader_value(
+    reader: str,
+    agent: str | None = None,
+    next_try_at: str | None = None,
+    *,
+    sources: str | None = None,
+    remediation: str | None = None,
+) -> str | None:
+    """The ``from_value`` an ``evidence_request`` event stores for its reader (#4849); ``None`` for a person. Pure.
+
+    A request no source reads (#4877) stores the sources checked and the remediation proposed, within the column's
+    300 characters.
+    """
+    if reader == NO_READER:
+        return f"{NO_READER}|{_field(sources, 120)}|{_field(remediation, 170)}"
+    if reader != AGENT_READER:
+        return None
+    name = _field(agent, 120)
+    when = str(next_try_at or "").strip()[:40]
+    return f"{AGENT_READER}|{name}|{when}" if (name or when) else AGENT_READER
+
+
+def evidence_reader(from_value: object) -> dict[str, str | None]:
+    """The reader an ``evidence_request`` event's ``from_value`` names (#4849): ``{reader, agent, next_try_at}``. Pure.
+
+    No value (every request written before #4849) is a person, today's behaviour. A request no source reads
+    (#4877) also carries ``sources`` (checked) and ``remediation`` (proposed).
+    """
+    text = str(from_value or "").strip()
+    if text.startswith(f"{NO_READER}|"):
+        parts = [*text.split("|"), "", ""][1:3]
+        return {
+            "reader": NO_READER,
+            "agent": None,
+            "next_try_at": None,
+            "sources": parts[0] or None,
+            "remediation": parts[1] or None,
+        }
+    if text != AGENT_READER and not text.startswith(f"{AGENT_READER}|"):
+        return {"reader": "person", "agent": None, "next_try_at": None}
+    parts = [*text.split("|"), "", ""][1:3]
+    return {"reader": AGENT_READER, "agent": parts[0] or None, "next_try_at": parts[1] or None}
+
+
+def open_evidence_reads(events: Iterable[Any]) -> list[dict[str, str | None]]:
+    """The case's open evidence requests with their reader (#4849), oldest first. Pure.
+
+    ``{what, reader, agent, next_try_at}`` each; the newest ``open`` event of a request names its reader, a later
+    ``answered`` one clears it, as :func:`open_evidence_requests` pairs them.
+    """
+    pending: dict[str, dict[str, str | None]] = {}
+    for event in (e for e in events if getattr(e, "kind", None) == "evidence_request"):
+        what = str(getattr(event, "reason", "") or "").strip()
+        key = " ".join(what.lower().split())
+        if getattr(event, "to_value", None) == "answered":
+            pending.pop(key, None)
+        elif key:
+            pending.pop(key, None)
+            pending[key] = {"what": what, **evidence_reader(getattr(event, "from_value", None))}
+    return list(pending.values())
+
+
+def person_evidence_requests(events: Iterable[Any]) -> list[str]:
+    """What the open evidence requests a person answers ask (#4849), oldest first: the ones that park a case. Pure.
+
+    A request no connected source reads (#4877) is never a person's: it goes to a remediation, not a question.
+    """
+    return [r["what"] or "" for r in open_evidence_reads(events) if r["reader"] not in (AGENT_READER, NO_READER)]
+
+
+def agent_evidence_wait(events: Iterable[Any]) -> dict[str, Any] | None:
+    """The agent read a case waits on (#4849): every open request is an agent read; ``None`` otherwise. Pure.
+
+    ``{what, agent, next_try_at, count}``: the oldest read, its agent and next attempt, and how many reads are open.
+    """
+    reads = open_evidence_reads(events)
+    if not reads or any(r["reader"] != AGENT_READER for r in reads):
+        return None
+    first = reads[0]
+    return {"what": first["what"], "agent": first["agent"], "next_try_at": first["next_try_at"], "count": len(reads)}
+
+
+def unreadable_evidence(events: Iterable[Any]) -> dict[str, Any] | None:
+    """The open requests no connected source reads (#4877), when no person is asked any; ``None`` otherwise. Pure.
+
+    ``{what, sources, remediation, count}``: the oldest such request, the sources checked, the remediation
+    proposed and how many are open. A case holding only these waits on its remediation, never on a person.
+    """
+    reads = open_evidence_reads(events)
+    unreadable = [r for r in reads if r["reader"] == NO_READER]
+    if not unreadable or any(r["reader"] not in (AGENT_READER, NO_READER) for r in reads):
+        return None
+    first = unreadable[0]
+    return {
+        "what": first["what"],
+        "sources": first.get("sources"),
+        "remediation": first.get("remediation"),
+        "count": len(unreadable),
+    }
+
+
+def unreadable_reason(read: dict[str, Any]) -> str:
+    """The plain line a case holding only unreadable facts shows (#4877). Pure."""
+    what = str(read.get("what") or "").strip()[:200]
+    sources = str(read.get("sources") or "").strip() or "none named"
+    remediation = str(read.get("remediation") or "").strip() or "none named"
+    return (
+        f"{what}: not readable by any connected source (sources checked: {sources}); "
+        f"remediation proposed: {remediation}"
+    )
+
+
+def open_evidence_requests_asked_by(events: Iterable[Any], bound: datetime | None) -> list[str]:
+    """The open evidence requests of *events* last asked at or before *bound* (#3560, #4847). Pure.
+
+    :func:`open_evidence_requests`, less every request whose newest ``open`` event is after *bound*:
+    a question asked later is new and stays open. *bound* ``None``: every open request.
+    """
+    history = list(events)
+    pending = open_evidence_requests(history)
+    if bound is None:
+        return pending
+    limit = _utc(bound)
+    opened: dict[str, datetime | None] = {}
+    for event in history:
+        if getattr(event, "kind", None) == "evidence_request" and getattr(event, "to_value", None) != "answered":
+            opened[" ".join(str(getattr(event, "reason", "") or "").lower().split())] = _utc(getattr(event, "at", None))
+    return [
+        what
+        for what in pending
+        if (at := opened.get(" ".join(what.lower().split()))) is None or limit is None or at <= limit
+    ]
+
+
+def _utc(value: Any) -> datetime | None:
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
 def evidence_pending_refusal(gate: str, state: str | None, pending: list[str]) -> str | None:

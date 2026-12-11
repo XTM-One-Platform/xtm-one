@@ -689,16 +689,369 @@ export function useExposureIntake(enabled = true) {
   });
 }
 
-/** Switch one integration's intake (`PUT /exposure-findings/intake/{id}`): off, it is never read (#4642). */
-export function useSetExposureIntake() {
+/** A destination module's card state, read live (#4787): its connection, the module's support of the push, the switch and the pause. */
+export type DestinationModuleState = "not_connected" | "unreachable" | "not_supported" | "off" | "on" | "paused";
+
+/** The `finding_*` filters of a module's push (#4787). */
+export interface DestinationFindingFilters {
+  finding_kinds?: string[];
+  finding_providers?: string[];
+  finding_severities?: string[];
+  finding_kev?: boolean;
+  finding_min_cvss?: number;
+  finding_min_epss?: number;
+  /** OpenCTI only (#4944): the marking definitions (STIX ids) set on every object of the push. */
+  markings?: string[];
+  /** OpenCTI only (UX r1 B1 on #4961): the label of each saved marking, by STIX id, as the dialog read it. */
+  marking_labels?: Record<string, string>;
+}
+
+/** The last run of a destination (`destination_view` of backend/app/services/exposure_distribution.py). */
+export interface DestinationRun {
+  sync_id: string;
+  state: string;
+  pushed: number;
+  /** Among the pushed, the findings already sent before: their last seen refreshed (OpenAEV, which withdraws nothing, #4943). */
+  refreshed?: number;
+  withdrawn: number;
+  rejected: number;
+  /** The findings the filters matched on the last run, already pushed or not (#4944); null when not counted. */
+  matched?: number | null;
+  /** The last run's read stopped at its cap, so it withdrew nothing (#4944). */
+  partial?: boolean;
+  error: string;
+  last_run_at: string | null;
+  last_success_at: string | null;
+  purged_providers: string[];
+}
+
+/** One card of the Destinations tab (`GET /exposure-findings/destination-modules`, #4787). */
+export interface DestinationModuleView {
+  module: "opencrq" | "opencti" | "openaev";
+  state: DestinationModuleState;
+  /** Why the module did not answer its capability read (state `unreachable`), "" otherwise. */
+  unreachable_cause?: string;
+  /** The finding kinds this module accepts. */
+  kinds: string[];
+  /** Whether the dialog offers the `finding_*` filters (every module since #4944). */
+  filterable: boolean;
+  /** OpenCTI (#4944): the dialog also sets the markings of what is pushed. */
+  markings_choosable?: boolean;
+  sync_id: string | null;
+  run_as_user_id: string | null;
+  filters: DestinationFindingFilters;
+  /** OpenCTI (UX r1 B1 on #4961): the saved markings with their saved label ("" when none was saved). */
+  saved_markings?: { id: string; label: string }[];
+  destination: DestinationRun | null;
+}
+
+/** What enabling would push and withdraw (`POST .../preview`, planned with apply=false); OpenAEV refreshes instead (#4943). */
+export interface DestinationPreview {
+  state: "ok" | "error" | "not_supported";
+  push: number;
+  refresh?: number;
+  withdraw: number;
+  error: string;
+}
+
+/** One OpenCTI marking definition the push can set (`id` is its STIX id). */
+export interface OpenCtiMarking {
+  id: string;
+  label: string;
+  type: string;
+}
+
+/** The OpenCTI marking definitions the run-as user reaches, administrators only (#4944). */
+export function useOpenCtiDestinationMarkings(runAsUserId: string, enabled = true) {
+  return useQuery<{ markings: OpenCtiMarking[] }>({
+    queryKey: ["exposure-findings", "destination-modules", "opencti", "markings", runAsUserId],
+    queryFn: () => api.get(`/exposure-findings/destination-modules/opencti/markings?run_as_user_id=${encodeURIComponent(runAsUserId)}`),
+    enabled: enabled && runAsUserId !== "",
+    retry: false,
+    throwOnError: false,
+  });
+}
+
+/** The three destination modules with their live state, administrators only (#4787). */
+export function useDestinationModules(enabled = true) {
+  return useQuery<{ modules: DestinationModuleView[]; not_supported_text: string }>({
+    queryKey: ["exposure-findings", "destination-modules"],
+    queryFn: () => api.get("/exposure-findings/destination-modules"),
+    // An answer without modules (an older backend, a stub) reads as no card state, never a crash of the page.
+    select: (data) => ({ modules: Array.isArray(data?.modules) ? data.modules : [], not_supported_text: data?.not_supported_text ?? "" }),
+    enabled,
+    retry: 1,
+    throwOnError: false,
+  });
+}
+
+interface DestinationBody {
+  module: string;
+  run_as_user_id: string;
+  filters: DestinationFindingFilters;
+}
+
+/** Plan the module's next run with these filters, nothing written (#4787). */
+export function usePreviewDestination() {
+  return useMutation<DestinationPreview, Error, DestinationBody>({
+    mutationFn: ({ module, ...body }) => api.post(`/exposure-findings/destination-modules/${module}/preview`, body),
+  });
+}
+
+/** Enable the findings push to a module, or change its filters and run-as (#4787). */
+export function useEnableDestination() {
   const qc = useQueryClient();
-  return useMutation<{ integration_id: string; enabled: boolean }, Error, { integrationId: string; enabled: boolean }>({
-    mutationFn: ({ integrationId, enabled }) =>
-      api.put(`/exposure-findings/intake/${encodeURIComponent(integrationId)}`, { enabled }),
-    onSettled: () => {
-      qc.invalidateQueries({ queryKey: ["exposure-findings"] });
-      qc.invalidateQueries({ queryKey: ["ctem-signals"] });
+  return useMutation<DestinationModuleView, Error, DestinationBody>({
+    mutationFn: ({ module, ...body }) => api.post(`/exposure-findings/destination-modules/${module}/enable`, body),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["exposure-findings"] }),
+  });
+}
+
+/** Pause, resume or disable (withdraw what was pushed) a module's findings push (#4787). */
+export function useSwitchDestination() {
+  const qc = useQueryClient();
+  return useMutation<DestinationModuleView, Error, { module: string; action: "pause" | "resume" | "disable" }>({
+    mutationFn: ({ module, action }) => api.post(`/exposure-findings/destination-modules/${module}/${action}`, {}),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["exposure-findings"] }),
+  });
+}
+
+/** Purge one source's findings from a destination, or restore them (#4645). */
+export function usePurgeDestinationSource() {
+  const qc = useQueryClient();
+  return useMutation<DestinationRun, Error, { syncId: string; provider: string; restore: boolean }>({
+    mutationFn: ({ syncId, provider, restore }) =>
+      api.post(`/exposure-findings/destinations/${syncId}/${restore ? "restore" : "purge"}`, { provider }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["exposure-findings"] }),
+  });
+}
+
+/** One source of a provider in the signal catalog (#4686): its key, the kind it produces and the paths it can feed. */
+interface CtemCatalogSource {
+  source_key: string;
+  kind: string;
+  paths: string[];
+  /** The paths it feeds by default: the Add source dialog ticks them. */
+  suggested_paths: string[];
+}
+
+/** A provider that produces signals (`GET /ctem-signals/added-sources/catalog`, #4686). */
+export interface CtemCatalogProvider {
+  provider: string;
+  /** false: the provider is added without an integration (a platform pass). */
+  needs_integration: boolean;
+  kinds: string[];
+  paths: string[];
+  sources: CtemCatalogSource[];
+}
+
+/** One destination a finding is pushed to (`GET /exposure-findings/destinations`, `destination_view` of exposure_distribution.py). */
+export interface ExposureDestination {
+  sync_id: string;
+  /** The module it pushes to (`opencrq`, `opencti`, `openaev`). */
+  destination: string;
+  /** Switched on and not paused. */
+  enabled: boolean;
+  /** `ok`, `error`, `never_run` or `not_supported`. */
+  state: string;
+  last_run_at: string | null;
+  last_success_at: string | null;
+}
+
+/** The destinations findings are pushed to, administrators only (the signals configuration Overview, #4786). */
+export function useExposureDestinations(enabled = true) {
+  return useQuery<{ destinations: ExposureDestination[] }>({
+    queryKey: ["exposure-findings", "destinations"],
+    queryFn: () => api.get("/exposure-findings/destinations"),
+    enabled,
+    retry: false,
+    throwOnError: false,
+  });
+}
+
+/** One signal source a person added (`GET /ctem-signals/added-sources`, #4686). */
+export interface CtemAddedSource {
+  provider: string;
+  /** The integration, `oauth_default`, a webhook source id, or "" for a provider that takes none. */
+  integration_id: string;
+  name: string;
+  /** The integration's own status (`connected`, `error`...), "" when it has none. */
+  status: string;
+  /** Paused: intake off, its routes and destinations kept. */
+  paused: boolean;
+  /**
+   * The state the Sources tab shows and filters on, computed by the API (`unrouted`: it feeds no trigger path;
+   * `pass_not_set_up`: fed only by a scheduled pass that does not run on its integration).
+   */
+  state: "reading" | "paused" | "error" | "not_connected" | "pass_not_set_up" | "unrouted";
+  /** The kinds of finding its provider produces (`vulnerability`, `code_flaw`...). */
+  kinds: string[];
+  /** Its open findings seen in the last 30 days. */
+  findings_30d: number;
+  /** Its last sighting, null when none in 30 days. */
+  last_seen_at: string | null;
+  /** `person` or `migration` (written at upgrade from the routes effective then). */
+  origin: string;
+  created_by: string | null;
+  created_at: string | null;
+  /** The trigger paths a route of this source feeds. */
+  paths: string[];
+  /** The paths of `paths` the path settings take this source off: routed there, it records nothing (Not used here). */
+  excluded_paths?: string[];
+}
+
+export interface CtemAddedSourcesQuery {
+  q?: string;
+  /** The providers kept (the Provider filter is multi-select). */
+  providers?: readonly string[];
+  /** The row states kept (`reading`, `paused`, `error`, `not_connected`, `unrouted`). */
+  states?: readonly string[];
+  /** With one provider: the one source of that integration (a source page reads its source by key). */
+  integrationId?: string;
+  /** The kinds of finding kept. */
+  kinds?: readonly string[];
+  /** `key:asc|desc`: name, kinds, paths, findings, last_seen, state, created. */
+  sort?: string;
+  offset: number;
+  limit: number;
+}
+
+export interface CtemSourceRef {
+  provider: string;
+  integration_id: string;
+}
+
+export interface CtemRouteRef {
+  trigger_path: string;
+  source_key: string;
+  integration_id: string;
+}
+
+/** The providers that produce signals, for the Add source dialog (#4686). Administrators only. */
+export function useCtemSourceCatalog(enabled = true) {
+  return useQuery<{ providers: CtemCatalogProvider[] }>({
+    queryKey: ["ctem-signals", "added-sources", "catalog"],
+    queryFn: () => api.get("/ctem-signals/added-sources/catalog"),
+    enabled,
+    staleTime: 5 * 60_000,
+    retry: 1,
+    throwOnError: false,
+  });
+}
+
+/** One page of the added signal sources, searched, filtered and paged on the server (#4686). Administrators only. */
+export function useCtemAddedSources(query: CtemAddedSourcesQuery, enabled = true) {
+  const params = new URLSearchParams({ offset: String(query.offset), limit: String(query.limit) });
+  if (query.q?.trim()) params.set("q", query.q.trim());
+  for (const provider of query.providers ?? []) params.append("provider", provider);
+  for (const state of query.states ?? []) params.append("state", state);
+  for (const kind of query.kinds ?? []) params.append("kind", kind);
+  if (query.integrationId !== undefined) params.set("integration_id", query.integrationId);
+  if (query.sort) params.set("sort", query.sort);
+  return useQuery<{ total: number; offset: number; limit: number; sources: CtemAddedSource[] }>({
+    queryKey: ["ctem-signals", "added-sources", "list", params.toString()],
+    queryFn: () => api.get(`/ctem-signals/added-sources?${params.toString()}`),
+    enabled,
+    placeholderData: keepPreviousData,
+    retry: 1,
+    throwOnError: false,
+  });
+}
+
+/** The page size of the added sources API (`limit` le=200 in backend/app/api/v1/ctem_signals.py). */
+const ADDED_SOURCES_PAGE = 200;
+
+/**
+ * Every added signal source, read 200 at a time until the total (#4756 review): the routing matrix lists every source
+ * and rebuilds a provider-wide route from the whole list, never from one page of the Sources table.
+ */
+export async function readEveryAddedSource(): Promise<CtemAddedSource[]> {
+  const out: CtemAddedSource[] = [];
+  for (let offset = 0; ; offset += ADDED_SOURCES_PAGE) {
+    const page: { total: number; sources: CtemAddedSource[] } = await api.get(
+      `/ctem-signals/added-sources?offset=${offset}&limit=${ADDED_SOURCES_PAGE}&sort=name%3Aasc`,
+    );
+    out.push(...page.sources);
+    if (page.sources.length === 0 || out.length >= page.total) return out;
+  }
+}
+
+/** Every added signal source, unfiltered and unpaged, for the routing matrix (#4686 slice 3c). Administrators only. */
+export function useEveryCtemAddedSource(enabled = true) {
+  return useQuery<CtemAddedSource[]>({
+    queryKey: ["ctem-signals", "added-sources", "every"],
+    queryFn: readEveryAddedSource,
+    enabled,
+    retry: 1,
+    throwOnError: false,
+  });
+}
+
+function invalidateSources(qc: ReturnType<typeof useQueryClient>) {
+  void qc.invalidateQueries({ queryKey: ["ctem-signals"] });
+  void qc.invalidateQueries({ queryKey: ["exposure-findings"] });
+}
+
+/**
+ * Add signal sources, then the routes the person picked (#4686): one call per write, the routes only once the
+ * sources are added, so a refused source writes no route.
+ */
+export function useAddCtemSources() {
+  const qc = useQueryClient();
+  return useMutation<{ added: number; routes: number }, Error, { sources: CtemSourceRef[]; routes: CtemRouteRef[] }>({
+    mutationFn: async ({ sources, routes }) => {
+      const out = await api.post<{ added: number }>("/ctem-signals/added-sources", { sources });
+      if (routes.length === 0) return { added: out.added, routes: 0 };
+      const written = await api.post<{ added: number }>("/ctem-signals/routes", { routes });
+      return { added: out.added, routes: written.added };
     },
+    onSettled: () => invalidateSources(qc),
+    meta: { suppressGlobalErrorToast: true },
+  });
+}
+
+/** Pause (intake off, routes kept), resume or remove (routes removed with them) added sources (#4686). */
+export function useChangeCtemSources() {
+  const qc = useQueryClient();
+  return useMutation<Record<string, number>, Error, { action: "pause" | "resume" | "remove"; sources: CtemSourceRef[] }>({
+    mutationFn: ({ action, sources }) => api.post(`/ctem-signals/added-sources/${action}`, { sources }),
+    onSettled: () => invalidateSources(qc),
+    meta: { suppressGlobalErrorToast: true },
+  });
+}
+
+/** One stored signal route (`GET /ctem-signals/routes`, #4686): `integration_id` "" covers every integration. */
+export interface CtemSignalRoute extends CtemRouteRef {
+  origin: string;
+  created_by: string | null;
+  created_at: string | null;
+}
+
+/** The explicit signal routes of the organization (#4686). Administrators only. */
+export function useCtemSignalRoutes(enabled = true) {
+  return useQuery<{ routes: CtemSignalRoute[] }>({
+    queryKey: ["ctem-signals", "routes"],
+    queryFn: () => api.get("/ctem-signals/routes"),
+    enabled,
+    retry: 1,
+    throwOnError: false,
+  });
+}
+
+/**
+ * Change the routes of a path (#4686): the removals first, then the additions, so replacing a route that covers every
+ * integration by one route per remaining integration never leaves the path with both.
+ */
+export function useChangeCtemRoutes() {
+  const qc = useQueryClient();
+  return useMutation<{ removed: number; added: number }, Error, { remove: CtemRouteRef[]; add: CtemRouteRef[] }>({
+    mutationFn: async ({ remove, add }) => {
+      const removed = remove.length ? (await api.post<{ removed: number }>("/ctem-signals/routes/remove", { routes: remove })).removed : 0;
+      const added = add.length ? (await api.post<{ added: number }>("/ctem-signals/routes", { routes: add })).added : 0;
+      return { removed, added };
+    },
+    onSettled: () => invalidateSources(qc),
+    meta: { suppressGlobalErrorToast: true },
   });
 }
 

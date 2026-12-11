@@ -15,8 +15,12 @@ import asyncio
 import json
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 import pytest
+
+if TYPE_CHECKING:
+    from app.services.platform_builds import ReleaseWindow
 
 SUITE = "platform_insights"
 TOOLS = {
@@ -475,6 +479,113 @@ def test_a_rollout_is_complete_once_the_newest_build_answers_and_the_previous_on
     # Nothing recorded: nothing known.
     nothing = rollout([], ("1.1.0", "bbbbbbb2"))
     assert nothing.state == ROLLOUT_UNKNOWN and nothing.payload()["release"] is None
+
+
+def _previous_seen_after(minutes: float) -> tuple[list[ReleaseWindow], datetime]:
+    """The previous build last seen *minutes* after the newest one's first boot, the newest answering."""
+    from app.services.platform_builds import ReleaseWindow
+
+    old, newest = _windows()  # type: ignore[no-untyped-call]
+    new = newest.first_seen_at
+    late = ReleaseWindow(old.label, old.version, old.git_sha, old.first_seen_at, new + timedelta(minutes=minutes), new)
+    return [late, newest], late.last_seen_at
+
+
+def test_a_previous_build_seen_past_the_settle_limit_is_the_mixed_state() -> None:
+    """#4843: 11 minutes after the newest build's first boot, the previous build still seen within the grace is
+    mixed-version serving in the state itself, not only in the words."""
+    from app.services.platform_builds import ROLLOUT_MIXED, rollout
+
+    windows, last_seen = _previous_seen_after(11)
+    found = rollout(windows, ("1.1.0", "bbbbbbb2"), now=last_seen + timedelta(seconds=30))
+    assert found.state == ROLLOUT_MIXED
+    assert found.words().startswith("mixed versions: 1.1.0 (bbbbbbb)")
+    assert found.payload()["state"] == "mixed" and found.payload()["words"] == found.words()
+
+
+def test_a_previous_build_seen_under_the_settle_limit_is_still_draining() -> None:
+    """#4843: at 9 minutes the same rows are a drain, with the 'may still be draining' sentence."""
+    from app.services.platform_builds import ROLLOUT_DRAINING, rollout
+
+    windows, last_seen = _previous_seen_after(9)
+    found = rollout(windows, ("1.1.0", "bbbbbbb2"), now=last_seen + timedelta(seconds=30))
+    assert found.state == ROLLOUT_DRAINING
+    assert "may still be draining" in found.words() and "mixed versions" not in found.words()
+
+
+def test_no_rollout_reads_draining_beside_a_mixed_versions_sentence() -> None:
+    """#4843: the state and the words are decided once; no path pairs ``draining`` with "mixed versions"."""
+    from app.services.platform_builds import DRAIN_GRACE, ROLLOUT_DRAINING, ROLLOUT_MIXED, rollout
+
+    for minutes in (0.5, 2, 5, 9, 9.99, 10, 10.01, 11, 30, 240):
+        windows, last_seen = _previous_seen_after(minutes)
+        for after in (timedelta(0), timedelta(seconds=30), DRAIN_GRACE - timedelta(seconds=1), DRAIN_GRACE):
+            for running in (("1.1.0", "bbbbbbb2"), ("1.0.0", "aaaaaaa1"), ("1.1.0", "")):
+                found = rollout(windows, running, now=last_seen + after)
+                mixed_words = found.words().startswith("mixed versions")
+                assert not (found.state == ROLLOUT_DRAINING and mixed_words), (minutes, after, running)
+                assert (found.state == ROLLOUT_MIXED) == mixed_words, (minutes, after, running)
+
+
+def _newest_seen(first_boot_minutes_ago: float, last_seen_ago: timedelta) -> tuple[list[ReleaseWindow], datetime]:
+    """#4986: the previous build answering, the newest booted *first_boot_minutes_ago* and last seen *last_seen_ago*."""
+    from app.services.platform_builds import ReleaseWindow
+
+    old, newest = _windows()  # type: ignore[no-untyped-call]
+    now = newest.first_seen_at + timedelta(minutes=first_boot_minutes_ago)
+    seen = ReleaseWindow(newest.label, newest.version, newest.git_sha, newest.first_seen_at, now - last_seen_ago, None)
+    return [old, seen], now
+
+
+def test_an_older_build_answering_past_the_settle_limit_is_the_mixed_state() -> None:
+    """#4986: the mirror of #4843. 15 minutes after the newest build's first boot, the previous build answering
+    while the newest is still seen reads mixed, as the same rollout reads from a pod on the newest build."""
+    from app.services.platform_builds import ROLLOUT_MIXED, rollout
+
+    windows, now = _newest_seen(15, timedelta(seconds=30))
+    found = rollout(windows, ("1.0.0", "aaaaaaa1"), now=now, running_carries_newest=False)
+    assert found.state == ROLLOUT_MIXED
+    assert found.words() == (
+        "mixed versions: 1.1.0 (bbbbbbb) serves since 2026-10-01T09:00:00+00:00; this answer comes from "
+        "1.0.0 (aaaaaaa), an older build still serving more than 10 minutes later"
+    )
+    assert found.payload()["state"] == "mixed" and found.payload()["words"] == found.words()
+
+
+def test_an_older_build_answering_under_the_settle_limit_is_still_in_progress() -> None:
+    """#4986: at 5 minutes the same rows are a rollout in progress."""
+    from app.services.platform_builds import ROLLOUT_IN_PROGRESS, rollout
+
+    windows, now = _newest_seen(5, timedelta(seconds=30))
+    found = rollout(windows, ("1.0.0", "aaaaaaa1"), now=now, running_carries_newest=False)
+    assert found.state == ROLLOUT_IN_PROGRESS and found.words().startswith("rollout in progress: 1.1.0 (bbbbbbb)")
+
+
+def test_an_older_build_answering_with_the_newest_gone_is_rolled_back_past_the_settle_limit() -> None:
+    """#4986: the newest not seen for longer than the grace stays a rollback, whatever the time since its boot."""
+    from app.services.platform_builds import DRAIN_GRACE, ROLLOUT_ROLLED_BACK, rollout
+
+    windows, now = _newest_seen(15, DRAIN_GRACE + timedelta(seconds=1))
+    found = rollout(windows, ("1.0.0", "aaaaaaa1"), now=now, running_carries_newest=False)
+    assert found.state == ROLLOUT_ROLLED_BACK
+
+
+def test_the_older_build_reading_mixed_still_reads_the_commit_order(monkeypatch) -> None:
+    """#4986: a mixed answer from an older build keeps the commit-order read: the newest an ancestor is superseded."""
+    from app.services import platform_builds
+    from app.services.platform_builds import ROLLOUT_MIXED, ROLLOUT_SUPERSEDED, read_rollout
+
+    windows, now = _newest_seen(15, timedelta(seconds=30))
+    carries: bool | None = True
+
+    async def _carries(_db, _user, _newest, _running_sha):
+        return carries
+
+    monkeypatch.setattr(platform_builds, "running_carries", _carries)
+    running = ("1.0.0", "aaaaaaa1")
+    assert asyncio.run(read_rollout(None, windows, running, user_id="u", now=now)).state == ROLLOUT_SUPERSEDED
+    carries = False
+    assert asyncio.run(read_rollout(None, windows, running, user_id="u", now=now)).state == ROLLOUT_MIXED
 
 
 def test_a_process_without_its_commit_reads_its_own_build_as_complete():

@@ -272,6 +272,19 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    decision records `version_rule` (`ctem_scope_gate.VERSION_RULE`); the retry
    pass decides once more any one recorded under an older rule, so a change to
    the version check reaches the held backlog, 500 per pass, oldest first.
+   **An inferred version is never proven** (#4876): a `new_vulnerability`
+   signal whose evidence carries `version_basis: inferred` (or `unverified`,
+   `deduced`, `assumed`), or `version_verified: false`, goes `to_validate`
+   with `version_not_verified` and `reconcile.version_basis: inferred` unless
+   a reached hop is `version_verified` (a versioned installed row) or a
+   proving verdict holds, even when the evidence names the host: a named host
+   proves the host, not the version, so KEV never opens a case on it. Free
+   text such as a title saying "version inferred" is never read. The signal
+   tool documents the field. The vulnerability policy backfill
+   (`ctem_scope_gate_backfill`, repair version `4876`) closes at the next boot
+   an open `new`, `analyzing` or `waiting_decision` case whose every signal
+   leaves on that recorded inference (a gate held by a person gets the close
+   proposed instead), cancelling its pending decision.
    **A read that did not answer is retried** (#2542): an unresolved decision
    whose `cve_lookup` or `threat_lookup` is not `read`, `not needed` or
    `not applicable` is written with `incomplete: true`, `lookup_attempts` (the
@@ -297,7 +310,7 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    the pass's own stop), the OpenCRQ scenario read of that step bounded by the
    same decision bound (on the pass deadline it would get no time once the
    prefetch ran past it, and every prepared row would be deferred), and
-   `recheck_new` moves the `updated_at` of the rows it reached but left `new`,
+   `recheck_new` moves the recheck clock of the rows it reached but left `new`,
    so the next pass reaches the rows behind them instead
    of reading the same oldest rows again. #4409 reopen: inside the prefetch,
    `resolve_off_loop` (the CPU-bound resolve in a worker thread) waits no longer
@@ -308,6 +321,11 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    `recheck_new` commits its decisions every `DECIDE_CHECKPOINT_ROWS` (10) rows
    and counts them in the pass progress, so a pass stopped at its own limit
    keeps and reports what it decided instead of rolling the batch back.
+   #4972: `recheck_new` and `count_new_backlog` select and order on the
+   recheck clock, `coalesce(gate_attempted_at, updated_at)`
+   (`recheck_clock`), moved only by a decision attempt (`mark_gate_attempt`):
+   a re-sighting moves `updated_at`, so a signal seen again more often than
+   the grace never aged into the recheck and stayed `new` while it was seen.
    #4409 second reopen: on a production profile one row's decision took seconds
    (the resolve ran up to four times per row, and the threads a deadline cut kept
    the executor busy), so no pass reached its tenth row. Now `resolve_off_loop`
@@ -464,6 +482,13 @@ severity the table gave in `severity_uncapped` and names the cap in
 ports at all (a manual signal) is not read as no exposure; a host answering on
 a port, or a new port finding, follows the table.
 
+A surface signal raised by a passive TLS posture drift (`crypto_change` on its
+evidence) that names no CVE and does not flag quantum-vulnerable cryptography
+is capped at P3 the same way (#4790), `severity_capped_by` `crypto_drift`: a
+drift confirms no weakness until an active check does. A protocol version
+drift is raised at all only below the accepted floor (`CTEM_TLS_MIN_VERSION`,
+default TLS 1.2): TLS 1.3 then TLS 1.2 joins the baseline silently.
+
 ### 4.1 OpenAEV findings: the class before the policy (#4557)
 
 An OpenAEV `finding_created` signal is classified after the accepted risks
@@ -543,7 +568,7 @@ Stored as `decision` on the signal (version 1), with the state:
   "scope": {"criticality", "sources": [{"from", "name", "criticality"}], "threshold", "require_risk_scenario", "opencrq": {"connected", "note"}, "risk_scenarios": [{"id", "name"}]},
   "policy_checks": [{"rule", "value", "threshold", "passed"}],
   "severity": "P1 | P2 | P3 | null",
-  "severity_capped_by": "no_exposure_recorded (#4243, only when capped)",
+  "severity_capped_by": "no_exposure_recorded (#4243) | crypto_drift (#4790) | finding_severity_inferred_link (#4557), only when capped",
   "severity_uncapped": "P1 | P2 (#4243, only when capped)",
   "sla_hours": 24,
   "outcome": "case | watchlist | to_validate | discarded",

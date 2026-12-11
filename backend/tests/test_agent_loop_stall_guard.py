@@ -1479,6 +1479,8 @@ async def test_forced_answer_prune_keeps_the_unseen_batch_whole(monkeypatch):
                 # would retry the synthesis with a stronger prompt.
                 return ChatResponse(content=_SIX_CHUNKS_ANSWER, model=model or "stub")
             monkeypatch.setattr(al, "_IN_LOOP_MIN_REMAINING_SECS", 10_000)
+            # The reads of this batch still run: only the next iteration breaks.
+            monkeypatch.setattr(al, "_closing_reserve_secs", lambda: 0.0)
             return ChatResponse(
                 content="",
                 model=model or "stub",

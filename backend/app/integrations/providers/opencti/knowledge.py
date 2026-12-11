@@ -31,6 +31,7 @@ from app.core.config import settings
 from app.core.utils import format_exception_message
 from app.integrations.file_delivery import link_lines, read_pipe_file, uploaded_file_answer
 from app.integrations.http import (
+    AutoRefreshClient,
     clip_text,
     format_entity_list,
     format_http_error,
@@ -97,11 +98,13 @@ from .collected_writes import (
 from .draft_scope import not_found_message
 from .markings import (
     CITING_RELATIONSHIPS,
+    ORDERED_MARKING_TYPES,
     draft_marking_downgrades,
     marking_floor,
     marking_label,
     marking_matches,
     marking_type,
+    ordered_raise,
     resolve_markings,
     statements_not_carried,
     stricter_than,
@@ -1256,14 +1259,19 @@ def _draft_status_filter(status: str) -> dict[str, Any]:
 # draft or not. The element's kind picks the root, as OpenCTI's own label and
 # marking views do: ``stixCoreObjectEdit`` for every SDO and SCO, the
 # relationship roots for the rest.
-_REF_TARGET_QUERY = """
-query RefTarget($id: String!) {
-    stixObjectOrStixRelationship(id: $id) {
-        ... on BasicObject { id entity_type parent_types }
-        ... on BasicRelationship { id entity_type parent_types }
-    }
-}
-"""
+# The element's markings come with the same read: a marking added to it is
+# compared with the ones it holds (#4958).
+_REF_TARGET_QUERY = (
+    "query RefTarget($id: String!) {\n"
+    "    stixObjectOrStixRelationship(id: $id) {\n"
+    "        ... on BasicObject { id entity_type parent_types }\n"
+    "        ... on BasicRelationship { id entity_type parent_types }\n"
+    f"        ... on StixCoreObject {{ objectMarking {{ {_OBJECT_MARKING_FIELDS} }} }}\n"
+    f"        ... on StixCoreRelationship {{ objectMarking {{ {_OBJECT_MARKING_FIELDS} }} }}\n"
+    f"        ... on StixSightingRelationship {{ objectMarking {{ {_OBJECT_MARKING_FIELDS} }} }}\n"
+    "    }\n"
+    "}\n"
+)
 
 _STIX_CORE_RELATIONSHIP = "stix-core-relationship"
 _STIX_SIGHTING_RELATIONSHIP = "stix-sighting-relationship"
@@ -1301,13 +1309,17 @@ def _ref_edit_root(element: dict) -> str | None:
 
 
 async def _resolve_ref_target(
-    client: httpx.AsyncClient,
+    client: httpx.AsyncClient | AutoRefreshClient,
     base_url: str,
     headers: dict[str, str],
     element_id: str,
     what: str,
+    element_out: dict[str, Any] | None = None,
 ) -> tuple[str, str | None]:
     """The edit root for *element_id*, and an error (then the root is empty).
+
+    *element_out*, when given, receives the element read (its markings
+    included, #4958).
 
     The lookup carries the request headers, so in a draft it sees the draft's
     elements. *what* names the ref relation in the refusal ("a label"). The
@@ -1325,6 +1337,8 @@ async def _resolve_ref_target(
             "Error: no entity, observable, relationship or sighting has this ID "
             "in OpenCTI. Nothing was changed."
         )
+    if element_out is not None:
+        element_out.update(element)
     root = _ref_edit_root(element)
     if root is None:
         # OpenCTI's own value: shown only when it is a plain type name.
@@ -2931,14 +2945,93 @@ def register_knowledge(
         stamp, entity_type = row.get("updated_at"), row.get("entity_type")
         return (str(stamp) if stamp else None), (str(entity_type) if entity_type else None)
 
-    def _patch_answer(key: str, target: str, before: str | None, result: dict[str, Any]) -> str:
-        """``Updated`` for a write that moved ``updated_at``, ``No change`` for one OpenCTI skipped."""
+    async def _stored_field(
+        client: Any, root: str, object_id: str, key: str, entity_type: str | None
+    ) -> tuple[bool, Any]:
+        """``(read, value)`` of a native scalar field as stored; ``read`` is False when it cannot be read."""
+        if key.startswith(_CUSTOM_FIELD_PREFIX) or not _FIELD_NAME.fullmatch(key):
+            return False, None
+        selection = f"stored: {key}"
+        if root == "stixCoreObject":
+            if not entity_type:
+                return False, None
+            selection = f"... on {entity_type.replace('-', '')} {{ {selection} }}"
+        data, err = await _graphql(
+            client,
+            base_url,
+            headers,
+            f"query FieldValue($id: String!) {{ {root}(id: $id) {{ {selection} }} }}",
+            {"id": object_id},
+        )
+        row = None if err else data.get(root)
+        if not row or "stored" not in row:
+            return False, None
+        return True, row["stored"]
+
+    def _same_value(stored: Any, requested: list[Any]) -> bool | None:
+        """Whether *stored* equals the *requested* edit values; None when the types cannot be compared."""
+
+        def norm(item: Any) -> str | None:
+            if isinstance(item, bool):
+                return str(item).lower()
+            if isinstance(item, (int, float)):
+                return repr(float(item))
+            if isinstance(item, str):
+                if item.strip().lower() in ("true", "false"):
+                    return item.strip().lower()
+                try:
+                    return repr(float(item))
+                except ValueError:
+                    return item
+            return None
+
+        items = stored if isinstance(stored, list) else ([] if stored is None else [stored])
+        have, want = [norm(i) for i in items], [norm(i) for i in requested]
+        if None in have or None in want:
+            return None
+        return sorted(have) == sorted(want)
+
+    async def _patch_answer(
+        client: Any,
+        root: str,
+        object_id: str,
+        entity_type: str | None,
+        edit: dict[str, Any],
+        key: str,
+        target: str,
+        before: str | None,
+        result: dict[str, Any],
+    ) -> str:
+        """``Updated`` for a write that moved ``updated_at``; for one that did not, why.
+
+        An ``updated_at`` that did not move is a write OpenCTI dropped: the
+        field may already hold the value, or the type's own rules may have
+        discarded the input (an indicator's patch drops a score equal to its
+        decay base score). The field is read back to tell the two apart, so
+        an ignored edit is never reported as a value already in place.
+        """
         after = result.get("updated_at")
-        if before and after and str(after) == before:
+        if not (before and after and str(after) == before):
+            return f"Updated '{key}' on {target}."
+        same: bool | None = None
+        stored: Any = None
+        if edit.get("key") == key:
+            read, stored = await _stored_field(client, root, object_id, key, entity_type)
+            if read:
+                same = _same_value(stored, list(edit.get("value") or []))
+        if same:
             return (
                 f"No change: '{key}' already holds this value on {target}. OpenCTI skipped the write; do not repeat it."
             )
-        return f"Updated '{key}' on {target}."
+        if same is False:
+            return (
+                f"Not applied: OpenCTI left '{key}' at {json.dumps(stored, default=str)} on {target} and "
+                "ignored the edit; its rules for this type dropped the value. Repeating the same write will not change it."
+            )
+        return (
+            f"No change: OpenCTI left {target} as it was. Either '{key}' already holds this value or OpenCTI's "
+            "rules for this type dropped the edit: read the object to know which. Do not repeat the same write."
+        )
 
     async def _edited_value(
         client: Any, root: str, object_id: str, key: str, raw_edits: Any, entity_type: str | None
@@ -3054,15 +3147,18 @@ def register_knowledge(
                     "input": [edit],
                 },
             )
-        if err:
-            return err
-        result = (
-            (data.get(typed[0]) or {})
-            if typed
-            else ((data.get("stixDomainObjectEdit") or {}).get("fieldPatch") or {})
-        )
-        target = f"[{result.get('entity_type', '?')}] {result.get('id', entity_id)}"
-        return _patch_answer(key, target, before, result) + summary
+            if err:
+                return err
+            result = (
+                (data.get(typed[0]) or {})
+                if typed
+                else ((data.get("stixDomainObjectEdit") or {}).get("fieldPatch") or {})
+            )
+            target = f"[{result.get('entity_type', '?')}] {result.get('id', entity_id)}"
+            answer = await _patch_answer(
+                client, "stixCoreObject", entity_id, entity_type, edit, key, target, before, result
+            )
+        return answer + summary
 
     # ── 11. Update relationship field(s) ─────────────────────────────
 
@@ -3107,10 +3203,14 @@ def register_knowledge(
                     "input": [edit],
                 },
             )
-        if err:
-            return err
-        result = (data.get("stixCoreRelationshipEdit") or {}).get("fieldPatch") or {}
-        return _patch_answer(key, f"relationship {result.get('id', relationship_id)}", before, result) + summary
+            if err:
+                return err
+            result = (data.get("stixCoreRelationshipEdit") or {}).get("fieldPatch") or {}
+            target = f"relationship {result.get('id', relationship_id)}"
+            answer = await _patch_answer(
+                client, "stixCoreRelationship", relationship_id, None, edit, key, target, before, result
+            )
+        return answer + summary
 
     # ── 12. Delete entity ────────────────────────────────────────────
 
@@ -3560,25 +3660,52 @@ def register_knowledge(
         marking_definition_id: str,
     ) -> str:
         """Add a marking definition (TLP, PAP, etc.) to an entity, observable,
-        relationship or sighting."""
+        relationship or sighting.
+
+        An ordered type (TLP, PAP) holds one level (#4958): a raise replaces
+        the lower marking of that type, and an add at or below the level held
+        is refused, nothing changed (a downgrade needs approval).
+        """
         async with _client(headers, timeout=30) as client:
+
+            async def _marking_gql(
+                query: str, variables: dict[str, Any] | None = None
+            ) -> tuple[dict[str, Any], str | None]:
+                return await _graphql(client, base_url, headers, query, variables)
+
+            added: dict[str, Any] | None = None
             if marking_definition_id.lower().startswith("marking-definition--") or ":" in marking_definition_id:
                 # A STIX id or a definition name: OpenCTI's relationAdd wants the
                 # internal id (markings.resolve_markings).
-                async def _marking_gql(
-                    query: str, variables: dict[str, Any] | None = None
-                ) -> tuple[dict[str, Any], str | None]:
-                    return await _graphql(client, base_url, headers, query, variables)
-
                 nodes, err = await resolve_markings(_marking_gql, [marking_definition_id])
                 if err:
                     return err
-                marking_definition_id = nodes[0]["id"]
+                added = nodes[0]
+                marking_definition_id = added["id"]
+            element: dict[str, Any] = {}
             root, err = await _resolve_ref_target(
-                client, base_url, headers, entity_id, "a marking"
+                client, base_url, headers, entity_id, "a marking", element
             )
             if err:
                 return err
+            held = [m for m in element.get("objectMarking") or [] if isinstance(m, dict) and m.get("id")]
+            lower: list[dict[str, Any]] = []
+            if any(marking_type(m) in ORDERED_MARKING_TYPES for m in held):
+                if added is None:
+                    nodes, err = await resolve_markings(_marking_gql, [marking_definition_id])
+                    if err:
+                        return err
+                    added = nodes[0]
+                    marking_definition_id = added["id"]
+                lower, blocking = ordered_raise(held, added)
+                if blocking:
+                    return (
+                        f"Error: this {_REF_TARGET_NOUN[root]} already carries "
+                        f"{', '.join(marking_label(m) for m in blocking)}, at or above "
+                        f"{marking_label(added)}: adding it would leave two {marking_type(added)} "
+                        "levels or lower the object, which needs approval (remove_opencti_marking "
+                        "first). Nothing was changed."
+                    )
             _, err = await _graphql(
                 client,
                 base_url,
@@ -3592,12 +3719,38 @@ def register_knowledge(
                     },
                 },
             )
-        if err:
-            return err
-        return (
-            f"Marking definition {marking_definition_id} added to "
-            f"{_REF_TARGET_NOUN[root]} {entity_id}."
-        )
+            if err:
+                return err
+            replaced: list[str] = []
+            left: list[str] = []
+            for node in lower:
+                # OpenCTI may already have replaced it on the add: a failed
+                # delete is checked against the element read back below.
+                await _graphql(
+                    client,
+                    base_url,
+                    headers,
+                    _ref_delete_mutation("RemoveMarking", root),
+                    {"id": entity_id, "toId": node["id"], "relationship_type": "object-marking"},
+                )
+            if lower:
+                after: dict[str, Any] = {}
+                _, read_err = await _resolve_ref_target(client, base_url, headers, entity_id, "a marking", after)
+                now = {str(m.get("id")) for m in after.get("objectMarking") or [] if isinstance(m, dict)}
+                for node in lower:
+                    (left if read_err or node["id"] in now else replaced).append(marking_label(node))
+        noun = f"{_REF_TARGET_NOUN[root]} {entity_id}"
+        if added is None:
+            return f"Marking definition {marking_definition_id} added to {noun}."
+        answer = f"Marking {marking_label(added)} ({marking_definition_id}) added to {noun}."
+        if replaced:
+            answer += f" It replaced {', '.join(replaced)}."
+        if left:
+            answer += (
+                f" Warning: {', '.join(left)} could not be confirmed removed; "
+                "check with get_opencti_entity and remove_opencti_marking."
+            )
+        return answer
 
     # ── 17. Remove marking definition from an entity or relationship ─
 
@@ -4501,8 +4654,13 @@ def register_knowledge(
         indicator gets a ``derived-from`` relationship to every id of its item's
         ``source_indicator_ids`` and an ``indicates`` relationship to every id
         of ``indicates_ids`` (the package's malware, attack patterns, intrusion
-        set), with the indicator's markings. Update mode adds only the missing
-        ones, so a second call creates none. Each item reports its link counts.
+        set) plus every id of its item's own ``indicates_ids`` (#4748: the
+        deduplicated union, ``field_map`` key ``indicates_ids``), with the
+        indicator's markings. Update mode adds only the missing ones, so a
+        second call creates none. Each item reports its link counts and, when
+        it carries its own ``indicates_ids``, how many targets came from the
+        call and from the item; with ``link_sources`` false, the item's
+        ``indicates_ids`` left unlinked are named, never dropped silently.
         The links take the rule's confidence (#3520): in create mode the one
         the indicator was written with; in update mode the given one, else the
         target indicator's stored confidence, and an existing link stored above
@@ -4511,8 +4669,8 @@ def register_knowledge(
         Marking floor (#3816): a rule is never marked lower than what it
         derives from or indicates. Per marking type (TLP, PAP, statement), the
         strictest marking of the item's ``source_indicator_ids``, of
-        ``indicates_ids`` and, in update mode, of the sources the rule is
-        already linked to, is added when the given markings hold none as
+        ``indicates_ids`` (call level and the item's own) and, in update mode,
+        of the sources the rule is already linked to, is added when the given markings hold none as
         strict (``x_opencti_order``); a marking is never lowered and the item's
         line names each raise. With ``container_id``, a rule ending stricter
         than its container is reported on a warning line.
@@ -4538,6 +4696,7 @@ def register_knowledge(
             "pattern_type": "pattern_type",
             "confidence": "confidence",
             "x_opencti_main_observable_type": "main_observable_type",
+            "indicates_ids": "indicates_ids",
         }
         fmap.update({k: v for k, v in (field_map or {}).items() if isinstance(k, str) and isinstance(v, str)})
         obs_key = fmap["x_opencti_main_observable_type"]
@@ -4562,7 +4721,7 @@ def register_knowledge(
         object_markings: dict[str, list[dict[str, Any]] | None] = {}
         unread_reasons: dict[str, str] = {}
 
-        async def item_markings(index: int, sources: list[str]) -> tuple[list[str], str]:
+        async def item_markings(index: int, sources: list[str], indicated: list[str]) -> tuple[list[str], str]:
             """The markings an item's rule is written with, and the receipt note (#3816).
 
             The rule takes, per marking type, at least the strictest marking of
@@ -4570,7 +4729,7 @@ def register_knowledge(
             than a source's is raised, never lowered. With ``container_id``, a
             rule ending stricter than its container is reported.
             """
-            cited = list(dict.fromkeys([*sources, *indicated_ids]))
+            cited = list(dict.fromkeys([*sources, *indicated]))
             await _object_markings(cited, object_markings, reasons=unread_reasons)
             read = {s: object_markings[s] or [] for s in cited if object_markings.get(s) is not None}
             raises = marking_floor(base_nodes, read)
@@ -4598,13 +4757,28 @@ def register_knowledge(
         counts = {"created": 0, "updated": 0, "unchanged": 0, "failed": 0}
         link_counts = {"created": 0, "failed": 0}
         relationship_ids: list[str] = []
-        indicated = [("indicates", t) for t in indicated_ids] if link_sources else []
         source_confidence: dict[str, int | None] = {}
+
+        def item_indicated(item: dict[str, Any]) -> tuple[list[str], str]:
+            """The entities an item's rule indicates and the receipt note (#4748).
+
+            The call-level ``indicates_ids`` plus the item's own, deduplicated;
+            the note says how many came from each, or that the item's own were
+            left unlinked with ``link_sources`` false.
+            """
+            own = match_targets(item.get(fmap["indicates_ids"]))
+            union = list(dict.fromkeys([*indicated_ids, *own]))
+            if not own:
+                return union, ""
+            if not link_sources:
+                return union, f"; item indicates_ids not linked (link_sources false): {len(dict.fromkeys(own))}"
+            return union, f"; indicates: {len(indicated_ids)} call + {len(union) - len(indicated_ids)} item"
 
         async def link_note(
             index: int,
             rule_id: str,
             sources: list[str],
+            indicated_targets: list[str],
             read_existing: bool,
             confidence: int | None,
             rule_markings: list[str],
@@ -4616,7 +4790,9 @@ def register_knowledge(
             """
             if not link_sources:
                 return ""
-            links = [(_RULE_SOURCE_LINK, s) for s in dict.fromkeys(sources)] + indicated
+            links = [(_RULE_SOURCE_LINK, s) for s in dict.fromkeys(sources)] + [
+                ("indicates", t) for t in indicated_targets
+            ]
             if not links:
                 return "; links: none (no source_indicator_ids, no indicates_ids)"
             if confidence is None and read_existing:
@@ -4671,6 +4847,7 @@ def register_knowledge(
             obs_cleared = obs_key in item and isinstance(item[obs_key], str) and not item[obs_key].strip()
             if obs_cleared:
                 obs_type, obs_note = "", "main observable type cleared (item)"
+            indicated, indicates_note = item_indicated(item)
             if mode == "create":
                 if not pattern or not ptype:
                     counts["failed"] += 1
@@ -4688,7 +4865,7 @@ def register_knowledge(
                     else:
                         confidence_note = "confidence unset (OpenCTI default)"
                 rule_markings, marking_note = await item_markings(
-                    index, match_targets(item.get("source_indicator_ids"))
+                    index, match_targets(item.get("source_indicator_ids")), indicated
                 )
                 answer = await create_opencti_indicator(
                     name=name,
@@ -4711,13 +4888,14 @@ def register_knowledge(
                     index,
                     created_id,
                     match_targets(item.get("source_indicator_ids")),
+                    indicated,
                     False,
                     item_confidence,
                     rule_markings,
                 )
                 lines.append(
                     f"[{index}] created {created_id}; {confidence_note}; {obs_note}; "
-                    f"pattern sha256 {digest}{marking_note}{note}"
+                    f"pattern sha256 {digest}{marking_note}{note}{indicates_note}"
                 )
                 continue
             targets = match_targets(item.get(match_field))
@@ -4732,7 +4910,7 @@ def register_knowledge(
                 # The rule's floor also counts the sources it is already linked to (#3816).
                 linked, _stored, links_err = await _existing_link_targets(target)
                 derived = [] if links_err else [t for kind, t in linked if kind in (_RULE_SOURCE_LINK, "related-to")]
-                rule_markings, marking_note = await item_markings(index, [*sources, *sorted(derived)])
+                rule_markings, marking_note = await item_markings(index, [*sources, *sorted(derived)], indicated)
                 patches = [("name", name), ("description", description), ("pattern", pattern)]
                 if item_confidence is not None:
                     patches.append(("confidence", str(item_confidence)))
@@ -4764,8 +4942,10 @@ def register_knowledge(
                 note = f"; {confidence_note}" if confidence_note else ""
                 if obs_type or obs_cleared:
                     note += f"; {obs_note}"
-                links = await link_note(index, target, sources, True, item_confidence, rule_markings)
-                lines.append(f"[{index}] {state} {target}{note}; pattern sha256 {digest}{marking_note}{links}")
+                links = await link_note(index, target, sources, indicated, True, item_confidence, rule_markings)
+                lines.append(
+                    f"[{index}] {state} {target}{note}; pattern sha256 {digest}{marking_note}{links}{indicates_note}"
+                )
         summary = ", ".join(f"{k} {v}" for k, v in counts.items())
         if link_sources:
             summary += f"; relationships created {link_counts['created']}, failed {link_counts['failed']}"
@@ -8499,7 +8679,8 @@ def register_knowledge(
                 "the markings of container_id, raised per type to the strictest marking of the item's sources "
                 "and indicates_ids (never lowered; the raise and a rule stricter than container_id are reported). "
                 "Each written indicator is linked derived-from its "
-                "item's source_indicator_ids and indicates every indicates_ids entity (update mode "
+                "item's source_indicator_ids and indicates every indicates_ids entity plus its item's own "
+                "indicates_ids (update mode "
                 "adds only missing links). Answers per item: index, id, created / "
                 "updated / unchanged / failed with the reason, the pattern's sha256 prefix and the "
                 "links created / failed, then the relationship ids to add to the container."
@@ -8553,7 +8734,7 @@ def register_knowledge(
                     "indicates_ids": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Threat entity ids (malware, attack patterns, intrusion set) every rule indicates.",
+                        "description": "Threat entity ids every rule indicates, plus its item's own indicates_ids.",
                     },
                     "link_sources": {
                         "type": "boolean",

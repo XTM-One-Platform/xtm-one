@@ -251,6 +251,7 @@ _RELEASE_KEYS = (
     "first_seen_at",
     "release",
     "rollout_complete",
+    "follow_up",
 )
 #: A CTEM case event carries the case id and its routing only (#11613, #857, #933): the
 #: run reads the rest with get_ctem_case, under its own user's view of the case.
@@ -519,7 +520,9 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "still_seen_builds (older builds still answering at the release) and rollout_complete (false "
             "when still_seen_builds is not empty: filter on rollout_complete true to retest only a build "
             "no older process serves beside). Every web and worker process keeps its build seen, so the "
-            "event waits until no older build answers, at most 10 minutes. Platform-wide: "
+            "event waits until no older build answers, at most 10 minutes; a build released with "
+            "rollout_complete false raises a follow-up (follow_up true, rollout_complete true) once none "
+            "does. Platform-wide: "
             "heard by every subscriber whatever its scope."
         ),
         "filter_keys": _RELEASE_KEYS,
@@ -1260,10 +1263,22 @@ def undisposed_frictions_data(
     assignment_id: object = None,
     friction_ids: Iterable[object] = (),
     kinds: Iterable[object] = (),
+    run_keys: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The payload of ``run.completed_with_undisposed_frictions``; ``kinds`` lists the undisposed kinds."""
+    """The payload of ``run.completed_with_undisposed_frictions``; ``kinds`` lists the undisposed kinds.
+
+    *run_keys*: the run keys of the run's own ``run.completed`` / ``run.failed`` payload
+    (``assignment_engine.run_event_data``), so this event says the same ``actions``, ``resumes``,
+    ``partial``, ``stop_reason`` and scope as they do (#4797). Without them (the run could not be
+    read) the run keys are those of :func:`run_data` with no counter.
+    """
     ids = [str(i) for i in friction_ids]
-    data = run_data(run_id=run_id, agent_id=agent_id, assignment_id=assignment_id, reason="undisposed_frictions")
+    if run_keys is not None:
+        data = dict(run_keys)
+    else:
+        data = run_data(run_id=run_id, agent_id=agent_id, assignment_id=assignment_id)
+    data["reason"] = "undisposed_frictions"
+    data["error"] = None
     data["count"] = len(ids)
     data["friction_ids"] = ids
     data["kinds"] = sorted({str(k) for k in kinds})

@@ -477,6 +477,8 @@ def test_every_caller_of_create_flow_run_is_known():
         "services/health/sandbox/runs.py:start_sandbox_flow_run",
         # An evaluation's flow subject (#8257): the entry is left out, with the reason.
         "services/evaluation/flow_subject.py:run_flow_for_entry",
+        # A connected platform's call (#4749): refused 409, nothing started.
+        "services/flow_platform.py:start_platform_flow",
     }
 
 
@@ -536,7 +538,7 @@ def test_every_caller_of_create_flow_run_absorbs_its_refusal():
     deactivated after a query picked the flow. Every caller but the manual
     route (whose 409 is its answer) takes its own pause path instead."""
     from app.api.v1 import webhooks
-    from app.services import flow_events, flow_runner, flow_triggers
+    from app.services import flow_events, flow_platform, flow_runner, flow_triggers
     from app.services.builtin_tools import flow_builder
     from app.services.evaluation import flow_subject
 
@@ -551,5 +553,6 @@ def test_every_caller_of_create_flow_run_absorbs_its_refusal():
         flow_runner.FlowWalker._exec_flow_call,
         flow_builder.build_flow_builder_tool,
         flow_subject.run_flow_for_entry,
+        flow_platform.start_platform_flow,
     ):
         assert "FlowOwnerDeactivatedError" in _source(caller), caller.__name__

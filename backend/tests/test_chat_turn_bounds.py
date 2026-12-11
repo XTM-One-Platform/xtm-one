@@ -357,13 +357,13 @@ class _SlowToolsLLM(BaseLLMProvider):
 
 def test_tool_timeout_capped_to_remaining_budget():
     """Each tier keeps its own timeout while the budget allows it and is capped
-    to what remains of it (minus the in-loop reserve, floored at 1 s) near the
+    to what remains of it (minus the closing reserve, floored at 1 s) near the
     deadline; without a deadline nothing changes."""
     far = time.monotonic() + 10_000
     assert al._tool_timeout_for("slow_tool", 300) == 300
     assert al._tool_timeout_for("slow_tool", 300, far) == 300
     assert al._tool_timeout_for("consult_agent", 300, far) == al._AGENT_TOOL_TIMEOUT
-    near = time.monotonic() + al._IN_LOOP_DEADLINE_RESERVE_SECS + 60.5
+    near = time.monotonic() + al._closing_reserve_secs() + 60.5
     assert al._tool_timeout_for("slow_tool", 300, near) in (59, 60)
     assert al._tool_timeout_for("consult_agent", 300, near) in (59, 60)
     assert al._tool_timeout_for("slow_tool", 300, time.monotonic() - 1) == 1
@@ -377,6 +377,8 @@ async def test_tool_call_capped_to_wall_clock_budget(monkeypatch, calls):
     budget it times out INSIDE the loop instead, reports the cap it ran under,
     and the loop still answers."""
     monkeypatch.setattr(al, "_IN_LOOP_MIN_REMAINING_SECS", 1)
+    # One second of closing reserve: the call runs and is cut at 1 s.
+    monkeypatch.setattr(al, "_closing_reserve_secs", lambda: 1.0)
 
     async def _slow(i: int = 0) -> str:
         await asyncio.sleep(30.0)
@@ -397,8 +399,8 @@ async def test_tool_call_capped_to_wall_clock_budget(monkeypatch, calls):
         executor=composite,
         max_iterations=3,
         progressive_tools=False,
-        # ~3 s of budget: remaining - reserve is below the 1 s floor.
-        wall_clock_deadline=time.monotonic() + 3.0,
+        # ~2.5 s of budget: remaining - reserve floors the cap at 1 s.
+        wall_clock_deadline=time.monotonic() + 2.5,
     )
     elapsed = time.monotonic() - started
 

@@ -39,6 +39,7 @@ import app.models.chat
 import app.models.chat_image
 import app.models.conversation_channel_binding
 import app.models.conversation_share
+import app.models.ctem_added_source
 import app.models.ctem_case
 import app.models.ctem_crypto_inventory
 import app.models.ctem_integration_delivery

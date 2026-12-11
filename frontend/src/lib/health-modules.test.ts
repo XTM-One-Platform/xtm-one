@@ -10,6 +10,7 @@ import {
   HEALTH_MODULE_LABELS,
   checkRecommendation,
   checkTitle,
+  destinationEvidenceValue,
   evidenceLabel,
   evidenceTime,
   findingTenant,
@@ -119,6 +120,21 @@ describe("Platform Health labels (UX round 1 B2 on #634)", () => {
     expect(periodLabel("month", (key) => key)).toBe("Monthly");
     expect(periodLabel("daily", (key) => key)).toBe("Daily");
     expect(periodLabel("fortnight", (key) => key)).toBe("fortnight");
+  });
+
+  it("names a findings destination by its product and its state by its cause (UX round 1 B1, B2 on #4740)", () => {
+    const tag = (key: string) => `t:${key}`;
+    expect(destinationEvidenceValue("destination", "opencrq", tag)).toBe("t:OpenCRQ");
+    expect(destinationEvidenceValue("destination", "opencti", tag)).toBe("t:OpenCTI");
+    expect(destinationEvidenceValue("destination", "openaev", tag)).toBe("t:OpenAEV");
+    expect(destinationEvidenceValue("state", "error", tag)).toBe("t:Error");
+    expect(destinationEvidenceValue("state", "rejected", tag)).toBe("t:Findings rejected");
+    expect(destinationEvidenceValue("state", "paused", tag)).toBe("t:Paused");
+    expect(destinationEvidenceValue("state", "lagging", tag)).toBe("t:No good push in time");
+    expect(destinationEvidenceValue("state", "never_run", tag)).toBe("t:Never pushed");
+    expect(destinationEvidenceValue("state", "not_supported", tag)).toBe("t:Module does not support this push yet");
+    expect(destinationEvidenceValue("state", "later", tag)).toBe("later");
+    expect(destinationEvidenceValue("pushed", 3, tag)).toBeNull();
   });
 
   it("gives every category a label", () => {

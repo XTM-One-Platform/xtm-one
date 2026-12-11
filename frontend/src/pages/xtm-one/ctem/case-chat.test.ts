@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
 import type { CtemCaseChatTarget } from "@/hooks/api/useCtemCasesApi";
-import { CASE_CHAT_AI_OFF, CASE_CHAT_REASON, caseChatButton } from "./case-chat";
+import { CASE_CHAT_AI_OFF, CASE_CHAT_REASON, caseChatButton, caseChatPrompt } from "./case-chat";
 
 const OWNER = { active: true, fleet_id: "f-1" };
 const target = (over: Partial<CtemCaseChatTarget> = {}): CtemCaseChatTarget => ({
@@ -45,5 +45,21 @@ describe("caseChatButton (#4629)", () => {
 
   it("is disabled with the reason when AI is off", () => {
     expect(caseChatButton(OWNER, target(), false)).toEqual({ show: true, enabled: false, reason: CASE_CHAT_AI_OFF });
+  });
+});
+
+describe("caseChatPrompt (#4773)", () => {
+  it("asks where the case stands, naming it by its title and never its id, through one catalog key", () => {
+    const seen: { key: string; values?: Record<string, string> }[] = [];
+    const t = (key: string, values?: Record<string, string>) => {
+      seen.push({ key, values });
+      return key.replace(/\{(\w+)\}/g, (_, name: string) => values?.[name] ?? "");
+    };
+    const prompt = caseChatPrompt(t, { title: "Patch the VPN" });
+    expect(prompt).toBe(
+      'Explain in plain words where the case "Patch the VPN" stands: what is done, what it waits for and what I can do now. Read the case first.',
+    );
+    expect(seen).toHaveLength(1);
+    expect(seen[0].values).toEqual({ title: "Patch the VPN" });
   });
 });

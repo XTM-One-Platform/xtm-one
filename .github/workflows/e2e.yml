@@ -82,6 +82,8 @@ env:
   LLM_PROVIDER_CUSTOM_OPENAI_API_KEY: none||http://scripted-llm:9099/v1
   # The image's default model id; must equal SERVED_MODEL in tests_e2e/scripted-llm/client.ts.
   LLM_PROVIDER_CUSTOM_OPENAI_MODELS: scripted-llm
+  # The MCP server specs create stdio servers, which the shipped default turns off.
+  DISABLE_STDIO_MCP_SERVERS: "false"
   # Both files, for every `docker compose` in this workflow. The e2e overlay is
   # separate so the shipped descriptor cannot pass these names through from
   # an operator's own `.env`; docker-compose.e2e.yml says what it adds.
@@ -561,6 +563,9 @@ jobs:
     needs: [select, shard, shard-weights]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Every shard passed
         env:
@@ -569,7 +574,21 @@ jobs:
           SHARDS: ${{ needs.shard.result }}
           # Nightly only: a run whose weights failed to publish is red, not silently stale.
           PUBLISH: ${{ needs.shard-weights.result }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
+          if [ "$SHARDS" = failure ] || [ "$SHARDS" = cancelled ]; then
+            if ! red=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs" \
+                         --jq '.jobs[] | select(.status == "completed") | . as $job | .steps[]? | select(.conclusion == "failure") | "\($job.name)\t\(.name)\t\($job.html_url)"'); then
+              echo "::warning::Could not read the steps of the run's jobs."
+              red=""
+            fi
+            while IFS=$'\t' read -r job step url; do
+              if [ -n "$job" ]; then echo "::error::$job failed at its step \"$step\" - its log has the report and the service logs: $url"; fi
+            done <<< "$red"
+          fi
           if [ "$PUBLISH" = failure ] || [ "$PUBLISH" = cancelled ]; then
             echo "::error::Publishing the shard weights ended $PUBLISH - its job above has the cause."
             exit 1
@@ -583,7 +602,9 @@ jobs:
             exit 0
           fi
           if [ "$SHARDS" != success ]; then
-            echo "::error::An E2E shard ended $SHARDS - its job above has the report and the service logs."
+            if [ -z "${red:-}" ]; then
+              echo "::error::An E2E shard ended $SHARDS - its job above has the report and the service logs."
+            fi
             exit 1
           fi
           echo "All E2E shards passed."

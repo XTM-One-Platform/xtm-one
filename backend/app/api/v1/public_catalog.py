@@ -92,6 +92,7 @@ from app.services.variable_resolver import (
     load_owner_visible_variable_records,
     variable_has_value,
 )
+from app.tools.mcp_client import stdio_server_refusal
 
 router = APIRouter()
 
@@ -1614,6 +1615,8 @@ async def add_catalog_item_to_account(
                             mcp_id_map[str(mid)] = str(srv.id)
                             mcp_id_map[str(srv.id)] = str(srv.id)
                         elif not srv.is_company_managed:
+                            if refusal := stdio_server_refusal(srv.transport):
+                                raise HTTPException(status_code=422, detail=f"MCP server '{srv.name}': {refusal}")
                             clone_srv = MCPServer(
                                 user_id=user.id,
                                 name=srv.name,
@@ -1982,6 +1985,8 @@ async def add_catalog_item_to_account(
             raise HTTPException(
                 status_code=404, detail="MCP server not found in catalog"
             )
+        if refusal := stdio_server_refusal(source.transport):
+            raise HTTPException(status_code=422, detail=refusal)
 
         clone = MCPServer(
             user_id=user.id,

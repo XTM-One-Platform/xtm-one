@@ -51,6 +51,7 @@ import { caseWaitWho, caseWaitWhoLabel } from "./ctem/case-wait";
 import { caseCatchUp, caseCatchUpCsv, caseCatchUpHint, caseCatchUpLabel, caseCatchUpSort } from "./ctem/case-catch-up";
 import { CatchUpCell } from "./ctem/CatchUpCell";
 import { CaseNextCheckCell, caseNextCheck } from "./ctem/case-next-check";
+import { CaseEvidenceReadCell, caseEvidenceRead } from "./ctem/case-evidence-read";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useMe, useUserDirectoryByIds } from "@/hooks/api/useAuthApi";
 import { useAuth } from "@/hooks/useAuth";
@@ -360,6 +361,8 @@ export default function CtemCases() {
       header: "Waits on",
       cell: (c) => {
         const wait = c.state === "waiting_decision" ? c.waiting_on : null;
+        // A case waiting on an agent read says the read, never a person (#4849): no decision is owed for it.
+        if (!wait && caseEvidenceRead(c)) return <CaseEvidenceReadCell c={c} />;
         // A case the loop deferred says when it looks again and for what (#4309): its armed loop reminder.
         if (!wait && caseNextCheck(c)) return <CaseNextCheckCell c={c} />;
         // An open case the sweep found waiting on nobody says so (#1736): no gate, no reminder, nothing moved it since.
@@ -390,7 +393,9 @@ export default function CtemCases() {
       sortValue: (c) =>
         c.state === "waiting_decision"
           ? (c.waiting_on?.since ?? "")
-          : caseNextCheck(c)
+          : caseEvidenceRead(c)
+            ? (caseEvidenceRead(c)?.next_try_at ?? "")
+            : caseNextCheck(c)
             ? (caseNextCheck(c)?.due_at ?? "")
             : isStalledCase(c)
               ? (c.stalled_since ?? "")
@@ -398,7 +403,9 @@ export default function CtemCases() {
       csv: (c) =>
         c.state === "waiting_decision" && c.waiting_on
           ? caseWaitWhoLabel(caseWaitWho(c.waiting_on.by, ownerName), t_i18n)
-          : caseNextCheck(c)
+          : caseEvidenceRead(c)
+            ? `agent read ${caseEvidenceRead(c)?.agent ?? ""}`.trim()
+            : caseNextCheck(c)
             ? `time ${caseNextCheck(c)?.due_at ?? ""}`
             : isStalledCase(c)
               ? "nobody"

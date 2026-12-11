@@ -389,8 +389,6 @@ AGENT_KEYED_BUILTIN_TOOL_IDS: frozenset[str] = frozenset(
         "deep_investigation",
         # The grounded STIX extraction: its own group, for agents built to extract.
         "stix_extractor",
-        # The decision model's questions (``decide``), switched on per agent.
-        "decision",
         # Platform Health's one internal group (#1943): its fleet agents alone carry it.
         "health_specialists",
         "health_orchestrator",
@@ -454,6 +452,13 @@ _OPENAEV_EXTRA_WRITE_TOOLS = frozenset(
         # ever sees it.
         "consume_openaev_directives",
     }
+)
+
+# Every tool that acts on ONE OpenAEV autonomous run (``/api/autonomous-runs/{id}/...``):
+# the run-scoped writes above plus the two run-scoped reads. Outside an autonomous
+# cycle no run id exists, so a call can only answer 404 (#4823).
+_OPENAEV_RUN_SCOPED_TOOLS = _OPENAEV_EXTRA_WRITE_TOOLS | frozenset(
+    {"read_openaev_attack_path_state", "get_openaev_run_scope"}
 )
 
 
@@ -1170,3 +1175,15 @@ def strip_openaev_write_tools(tool_defs: list, *, allow_arsenal: bool = True) ->
             else:
                 kept.append(_read_only_arsenal_tool(td))
     return kept
+
+
+def strip_openaev_run_scoped_tools(tool_defs: list[Any]) -> list[Any]:
+    """Withhold the OpenAEV autonomous-run tools from a run outside an autonomous cycle.
+
+    These tools take the id of an OpenAEV autonomous run; only the attack-path
+    cycle carries one (``in_autonomous_run_context``). Any other run bound to
+    OpenAEV, a scenario build included, could only reach a 404 with them, so they
+    are withheld by execution context rather than per agent (#4823). Matched on
+    the instance-base name, so a multi-instance suffixed variant goes too.
+    """
+    return [td for td in tool_defs if not any(b in _OPENAEV_RUN_SCOPED_TOOLS for b in _openaev_gate_bases(td))]

@@ -673,6 +673,12 @@ flashpoint:search_flashpoint_indicators
 flashpoint:search_flashpoint_reports
 flashpoint:search_flashpoint_vuln_catalog
 flashpoint:search_flashpoint_vulnerabilities
+flow:get_flow_me
+flow:get_flow_month
+flow:get_flow_team_months
+flow:list_flow_categories
+flow:list_flow_employees
+flow:list_flow_time
 fortisiem:find_fortisiem_watchlist_entry
 fortisiem:get_fortisiem_device
 fortisiem:get_fortisiem_event_query_results

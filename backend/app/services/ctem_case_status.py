@@ -29,10 +29,13 @@ moves out of ``waiting_decision`` and back from ``validating`` on a failed
 re-test: a late event never rewinds a case.
 
 - :func:`after_evidence_request`: a case in scoping whose only next step is an
-  open evidence request (a fact a person must confirm) waits on that person:
-  it moves to ``waiting_decision`` with the reason :data:`EVIDENCE_WAIT_LEAD`,
-  and back to ``analyzing`` once the last request is answered, so the Analyzing
-  column holds only the cases the loop works on.
+  open evidence request a person answers (a fact a person must confirm) waits
+  on that person: it moves to ``waiting_decision`` with the reason
+  :data:`EVIDENCE_WAIT_LEAD`, and back to ``analyzing`` once the last such
+  request is answered, so the Analyzing column holds only the cases the loop
+  works on. A request an agent of the fleet reads itself (``reader`` agent,
+  #4849) owes no decision: the case stays in ``analyzing`` (or goes back
+  there), its wait the agent read (:data:`AGENT_READ_LEAD`).
 """
 
 from __future__ import annotations
@@ -62,6 +65,8 @@ GATE_NEXT: dict[str, str | None] = {
 
 #: The head of the reason of a move to ``waiting_decision`` on an open evidence request: the move back reads it.
 EVIDENCE_WAIT_LEAD = "waits on evidence: "
+#: The head of the reason of a move back to ``analyzing`` when only agent reads are open (#4849): no decision owed.
+AGENT_READ_LEAD = "waiting on evidence: agent read "
 #: The statuses an open evidence request parks a case from (scoping).
 EVIDENCE_PARK_FROM: tuple[str, ...] = ("new", "analyzing")
 
@@ -136,7 +141,8 @@ def after_gate(case: CtemCase, at: datetime, *, key: str, outcome: str, by: str,
         return None
     if outcome == "waited":
         return move(case, "waiting_decision", at, actor=actor, reason=f"waits on {by or 'a person'} at gate {key}")
-    if outcome == "answered":
+    if outcome in ("answered", "cancelled"):
+        # An answer moves nothing by code (#1675); a withdrawn wait moves nothing either (#4777).
         return None
     target = GATE_NEXT.get(key)
     if case.state == "waiting_decision":
@@ -169,27 +175,70 @@ def evidence_wait_reason(pending: list[str]) -> str:
     return f"{EVIDENCE_WAIT_LEAD}{pending[0].strip()[:300]}{more}"
 
 
+def agent_read_reason(read: dict[str, object]) -> str:
+    """The reason of a move back to ``analyzing`` on an agent read (#4849): the read, the agent, the next try. Pure."""
+    what = str(read.get("what") or "").strip()[:300]
+    agent = str(read.get("agent") or "").strip()
+    when = str(read.get("next_try_at") or "").strip()
+    by = f" by {agent}" if agent else ""
+    then = f", next try {when}" if when else ""
+    return f"{AGENT_READ_LEAD}{what}{by}{then}"
+
+
 def after_evidence_request(
-    case: CtemCase, at: datetime, *, pending: list[str], parked: bool, actor: str
+    case: CtemCase,
+    at: datetime,
+    *,
+    pending: list[str],
+    parked: bool,
+    actor: str,
+    agent_read: dict[str, object] | None = None,
+    unreadable: dict[str, object] | None = None,
 ) -> CtemCaseEvent | None:
     """The status the case's open evidence requests imply (*pending*, oldest first); ``None``: no move.
 
-    A case in scoping with an open request waits on the person asked: ``waiting_decision``.
-    A case *parked* there by an evidence request goes back to ``analyzing`` once none is open.
+    *pending* are the open requests a person answers (#4849: an agent read never parks a case).
+    A case in scoping with one waits on the person asked: ``waiting_decision``.
+    A case *parked* there by an evidence request goes back to ``analyzing`` once none is open; when
+    the requests left are agent reads (*agent_read*: the oldest, ``ctem_gate_order.agent_evidence_wait``)
+    the reason names the read, its agent and next try instead of a decision. When the requests left are
+    facts no connected source reads (*unreadable*, ``ctem_gate_order.unreadable_evidence``, #4877), the
+    reason says so with the sources checked and the remediation proposed: no person is asked to collect it.
     A case waiting on a gate, or past scoping, is never moved here.
     """
     if pending and case.state in EVIDENCE_PARK_FROM:
         return move(case, "waiting_decision", at, actor=actor, reason=evidence_wait_reason(pending))
     if not pending and parked and case.state == "waiting_decision":
-        return move(case, "analyzing", at, actor=actor, reason="every evidence request answered: scoping resumes")
+        from app.services.ctem_gate_order import unreadable_reason
+
+        if agent_read:
+            reason = agent_read_reason(agent_read)
+        elif unreadable:
+            reason = unreadable_reason(unreadable)
+        else:
+            reason = "every evidence request answered: scoping resumes"
+        return move(case, "analyzing", at, actor=actor, reason=reason)
     return None
 
 
 def after_ticket(
-    case: CtemCase, at: datetime, *, status: str, actor: str, evidence: str | None = None
+    case: CtemCase,
+    at: datetime,
+    *,
+    status: str,
+    actor: str,
+    evidence: str | None = None,
+    gated: bool = False,
 ) -> CtemCaseEvent | None:
-    """A ticket in flight means the remediation is under way; a ticket done hands a re-test plan to validation."""
+    """A ticket in flight means the remediation is under way; a ticket done hands a re-test plan to validation.
+
+    A case in ``waiting_decision`` that waits on an open gate (*gated*: an open decision item of the
+    case, ``ctem_gate_order.waits_on_gate``) is never moved here (#4974): the ticket event is recorded
+    by the caller, and the gate's answer, read by the Gate answered run, sets the next state (#1675).
+    """
     if case.state not in OPEN_STATES:
+        return None
+    if gated and case.state == "waiting_decision":
         return None
     if status in TICKET_ACTIVE and (case.state == "waiting_decision" or _forward(case.state, "remediating")):
         return move(case, "remediating", at, actor=actor, reason="remediation ticket in flight", evidence=evidence)

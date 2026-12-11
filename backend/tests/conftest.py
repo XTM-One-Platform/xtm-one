@@ -335,6 +335,10 @@ def _no_platform_event_dispatch(monkeypatch):
     from app.services import ctem_validation_window
 
     monkeypatch.setattr(ctem_validation_window, "ACTIVE", False)
+    # A sample launch's case guard (#4934) reads the database: off unless the test of the guard turns it on.
+    from app.services import ctem_copy_simulation
+
+    monkeypatch.setattr(ctem_copy_simulation, "CASE_GUARD_ACTIVE", False)
     yield
 
 
@@ -911,6 +915,7 @@ def _forget_ctem_read_memos():
         routing = sys.modules.get("app.services.ctem_case_routing")
         if routing is not None:
             routing._backlog_memo.clear()
+            routing._backlog_inflight.clear()
         metrics = sys.modules.get("app.api.v1.ctem_metrics")
         if metrics is not None:
             metrics._profile_stamp_memo.clear()

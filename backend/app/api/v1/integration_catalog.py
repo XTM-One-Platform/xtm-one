@@ -8022,6 +8022,8 @@ PROVIDER_CATALOG = {
                 "For the data catalog (Data Map) tools, also Add a permission > 'APIs my organization uses' > search 'Microsoft Purview' (resource https://purview.azure.net) and add the delegated 'user_impersonation' permission.",
                 "Click 'Grant admin consent' — the eDiscovery, audit, and information-protection permissions require tenant admin consent.",
                 "In the Microsoft Purview compliance portal, assign the principal the relevant roles (eDiscovery Manager/Administrator, Compliance Administrator, etc.).",
+                "To purge eDiscovery search results (manage_purview_ediscovery_search action 'purge'), also assign the principal the Purview 'Search And Purge' role.",
+                "To block senders on the Tenant Allow/Block List (manage_tenant_allow_block_list, app-only mode only): add the application permission 'Exchange.ManageAsApp' from 'APIs my organization uses' > 'Office 365 Exchange Online', grant admin consent, and assign the service principal the Exchange role 'Tenant AllowBlockList Manager'.",
                 "For the data catalog (Data Map) tools: set the Purview account name below, and in the Microsoft Purview governance portal assign the principal a data-plane role on the root collection — 'Data Curator' for catalog search/assets/lineage/glossary, 'Collection Admin' for collections.",
                 "Choose the authentication mode: 'OAuth' to act as the signed-in user (covers all compliance + catalog tools), or 'API Key' for app-only client credentials (best for unattended automation; Records Management and Subject Rights Requests are unavailable in app-only mode).",
             ],
@@ -9046,6 +9048,47 @@ PROVIDER_CATALOG = {
                 "An API token acts with the role of the agent whose email goes with it. "
                 "Comments added by update_zendesk_ticket are internal notes unless the "
                 "agent asks for a public reply. The token is stored encrypted here."
+            ),
+        },
+    },
+    "flow": {
+        "name": "Filigran Flow",
+        "description": (
+            "Filigran Flow app - log and review time as the person signed in: days, entries, "
+            "categories, the month submitted and the team's months reviewed"
+        ),
+        "logo": "/logos/filigran.svg",
+        "category": "integration",
+        "integration_category": "development",
+        "integration_types": ["project_management"],
+        "available_events": [],
+        # Each person signs in with a code the Flow app shows on its own page:
+        # no OAuth client (app/integrations/app_device_sign_in.py). Share the
+        # integration with each person signing in for themselves (per_user).
+        "auth_type": "oauth",
+        "supported_auth_types": ["oauth"],
+        "fields": [],
+        "device_sign_in": {
+            "code_path": "/api/v1/device/code",
+            "token_path": "/api/v1/device/token",
+            "default_base_url": "https://flow.internal.filigran.io",
+            "client_name": "XTM One",
+        },
+        "extra_fields": {
+            "base_url": "Flow app URL; leave empty for https://flow.internal.filigran.io",
+        },
+        "setup_guide": {
+            "title": "Filigran Flow Setup",
+            "url": "https://flow.internal.filigran.io",
+            "steps": [
+                "Create the integration; leave the URL empty for the Filigran deployment.",
+                "To let each person act as themselves, set the credential mode to per person and share the integration.",
+                "Click Authorize: open the page shown, sign in to Flow and enter the code.",
+                "Click 'Test Connection' (calls GET /api/v1/me).",
+            ],
+            "notes": (
+                "The token is the signed-in person's: the tools log, change and review time as them. "
+                "It is stored encrypted here and only sent to the Flow app."
             ),
         },
     },

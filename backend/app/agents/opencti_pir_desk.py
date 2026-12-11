@@ -44,6 +44,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.agents.builtin_fleet_docs import (
+    PIR_DRAFT_VALIDATION_GATE,
+    PIR_DRAFT_VALIDATION_HIGH_GATE,
+    PIR_HUNT_HITS_TRIAGE_GATE,
+)
 from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
 from app.agents.gate_answered import INHERIT_SWITCH_FROM_KEY, gate_answered_assignment
 
@@ -70,12 +75,27 @@ LOST_CASE_PREFIX = f"{APPROVAL_PREFIX}lost:"
 #: Work-item key prefix of an unfinished hunt package or detection set the orchestrator
 #: resumes itself (#2659): owned by it and taken by its "Follow-up due" inbox.
 FOLLOWUP_PREFIX = f"{KEY_PREFIX}followup:"
+#: #4762: one needs_human item per detection rule whose baseline or hunt query returned hits
+#: a person must triage, keyed by this prefix and the rule's OpenCTI id.
+HITS_PREFIX = f"{FOLLOWUP_PREFIX}hits:"
+#: #4762: the options a hits card offers. Every one is an action: hits that may be a
+#: compromise are never parked with no owner, date or next step.
+HITS_OPTIONS: tuple[str, ...] = ("triage now", "assign to an owner with a due date", "mark benign", "tune the rule")
 #: #4382: the results a card of a draft gone from OpenCTI is closed with: done when the
 #: draft was validated (its case is in the live data), cancelled when it was deleted.
 DRAFT_VALIDATED_RESULT = "validated in OpenCTI"
 DRAFT_GONE_RESULT = "draft no longer exists in OpenCTI"
+#: #4971: a card closed because its fleet gate now runs without approval and the run applied the draft.
+DRAFT_APPLIED_BY_GATE_RESULT = "applied: the fleet gate runs without approval at this level"
 #: The assignment that drains the follow-up items.
 FOLLOWUP_DUE = "Follow-up due"
+#: #4968: the CTEM functions the orchestrator holds (``ctem`` group subset): a top threat's hunt
+#: package and its hits are recorded as signals, so the scope gate opens or joins the threat's case
+#: (one case per OpenCTI id, #4953), and the case is read for its verdict.
+CASE_TOOLS: tuple[str, ...] = ("record_ctem_signal", "get_ctem_case")
+#: #4968: the payload field every desk item about a threat names its CTEM case by
+#: (``work_item_ctem_case.CASE_LINK_FIELD``), so the case's decision fold sees it.
+CASE_LINK_FIELD = "ctem_case_id"
 
 #: Existing OpenCTI agents the fleet works with; connected, never members.
 SHARED_AGENTS: tuple[str, ...] = (
@@ -161,6 +181,29 @@ _RUN_SCHEMA: dict[str, Any] = {
         "hunt_packages": {"type": "array", "items": {"type": "string"}},
         "detections": {"type": "array", "items": {"type": "string"}},
         "approval_items": {"type": "array", "items": {"type": "string"}},
+        # #4764: the open approval items whose ask card this run rewrote to the draft as it stands.
+        "approval_items_refreshed": {"type": "array", "items": {"type": "string"}},
+        # #4971: the drafts this run validated itself, their fleet gate running without approval.
+        "drafts_applied": {"type": "array", "items": {"type": "string"}},
+        "hunt_hits": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": (
+                "One entry per rule whose baseline or hunt query returned hits a person must triage: "
+                "the rule's OpenCTI id, the hit count and the id of its follow-up work item."
+            ),
+        },
+        # #4851: the follow-up items this run created or noted for an unfinished package, so a
+        # package left unfinished with no hand-off is visible in the run JSON.
+        "followup_items": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": (
+                "One entry per unfinished hunt package or detection set: the id of the follow-up work "
+                "item created or noted for it and the background task ids it names; empty when "
+                "everything finished."
+            ),
+        },
         "missing_context": {"type": "array", "items": {"type": "string"}},
     },
     "required": ["summary", "missing_context"],
@@ -205,7 +248,9 @@ PIR_DESK_AGENTS: list[dict[str, Any]] = [
         "temperature": 0.2,
         "tags": ["builtin", "opencti", "cti", "fleet", "pir-desk"],
         "platform_targets": _TARGETS,
-        "builtin_tool_ids": ["work_items", "shared_state", "generate_file"],
+        "builtin_tool_ids": ["work_items", "shared_state", "generate_file", "ctem"],
+        # #4968: the case subset: record a top threat's hunt package and hits, read the case.
+        "builtin_allowed_tools": {"ctem": list(CASE_TOOLS)},
         "integration_template_bindings": ["opencti"],
         "handover_agent_slugs": [*_DELEGATES, *_CONSULTS],
         "handover_type_slugs": {**{s: "delegate" for s in _DELEGATES}, **{s: "consult" for s in _CONSULTS}},
@@ -246,21 +291,110 @@ PIR_DESK_AGENTS: list[dict[str, Any]] = [
 ]
 
 #: #2659: the step both triage prompts end with, so an unfinished package never becomes an
-#: item nobody owns.
+#: item nobody owns. #4851: the follow-up is the FIRST step, written before any re-delegation
+#: or wait, so a run that reaches its deadline while a re-run is going still leaves the
+#: hand-off (and the task id) behind; the re-run is collected by the Follow-up due run.
 _UNFINISHED = (
-    "\nWhen the hunt package or the detections of a top threat cannot be finished in this run, "
-    "delegate the rest again now until it is done, at most 2 more times; when it still cannot be "
-    "finished, create one "
+    "\nWhen the hunt package or the detections of a top threat come back unfinished (hunt "
+    "queries or detections not done), the follow-up comes first: before you delegate the rest "
+    "again and before any wait on a delegated task, create (or, when one is open, note on) one "
     f"work item keyed {FOLLOWUP_PREFIX} followed by the entity's OpenCTI id, owner_agent_id "
-    "yourself, naming the staged draft, what is done and what remains (your Follow-up due "
-    "automation resumes it); when a person must act, create it with needs_human true and a "
-    "complete ask card instead. Never create a work item with no owner and no ask."
+    "yourself, dedupe true, dedupe_by key, naming the staged draft, what is done and what remains "
+    "(the count of unfinished hunt queries and detections). Then delegate the rest again at most "
+    "once with spawn_background_task and write that task id on the item at once (its payload "
+    "task_ids, and a note): your Follow-up due automation collects the task with get_task_result, "
+    "or delegates the rest again. After that, one short check of the task at most, then end the "
+    "run with the run JSON: never wait the re-run out. Count each follow-up item in "
+    "followup_items with the task ids it names. When a person must act, create it with "
+    "needs_human true and a complete ask card instead. Never create a work item with no owner "
+    "and no ask."
+)
+
+#: #4957: two desk runs (two assignments, never serialised with each other) delegated a hunt
+#: package for the same threat into one standing draft at the same time, and the two children
+#: wrote overlapping rules into one Grouping. The follow-up item keyed on the entity is the
+#: lock: created (held by this run) BEFORE the delegation, dedupe by key; an open one, or a
+#: Grouping already staged for the entity in the PIR's draft, means the package is taken.
+_ONE_PACKAGE = (
+    "\nOne hunt package per threat per draft. Before you delegate a hunt package for a top "
+    f"threat, take its lock: create the work item keyed {FOLLOWUP_PREFIX} followed by the "
+    "entity's OpenCTI id, owner_agent_id yourself, dedupe true, dedupe_by key, hold true, naming "
+    "the PIR's draft and this run's task. When create_work_item answers Not created (an "
+    "unfinished item with that key exists that this run did not create), the package is taken "
+    "by another run: add a note on that item naming this run's report or entity, delegate "
+    "nothing for that threat, and count it in followup_items. Before taking the lock, also "
+    "select the PIR's draft and look for a Grouping already staged for the entity "
+    "(list_opencti_entities with types Grouping and the "
+    "entity's name); when one exists, the package is taken too: delegate nothing, name that "
+    "Grouping in hunt_packages and, when its follow-up item is open, note on it. Name the "
+    "draft and the existing Grouping by their full ids in every hunt brief you delegate. When "
+    "the package comes back finished, complete the lock item with the Grouping id and what was "
+    "filed; when it comes back unfinished, the lock item is the follow-up item below."
+)
+
+#: #4834: a run never waits out a delegated child: the child inherits the run's budget, so the
+#: wait ends both at their deadline with the summary unwritten. State and cards are written
+#: first; a child still running is handed to the follow-up item (an open item naming the task
+#: keeps it alive, #4555) and collected by the Follow-up due run.
+_DELEGATE_THEN_HAND_OVER = (
+    "\nRecord first: the shared state, the draft approval card and its note, and any follow-up "
+    "item are written before any wait on a delegated task, never after it. A task you delegate "
+    "with spawn_background_task inherits this run's time budget, so it is never waited out: "
+    "check it with short waits only while it can clearly end well before this run's deadline "
+    "(at most a quarter of the budget in waits in total). When it cannot, create (or note on) "
+    f"the follow-up item keyed {FOLLOWUP_PREFIX} followed by the entity's OpenCTI id, "
+    "owner_agent_id yourself, its payload carrying the task ids as task_ids and the action "
+    "'collect the task results and file them', not_before about ten minutes ahead, then end "
+    "the run with the run JSON: the open item keeps the tasks alive and your Follow-up due "
+    "automation collects them."
+)
+
+#: #4762: a finished package whose baselines surfaced hits still owes a person a decision:
+#: one needs_human item per rule, with action-only options, never a line in missing_context or
+#: a caveat on a draft card that asks something else.
+_HITS = (
+    "\nWhen a baseline or hunt query of the package returns hits (any row not explained as benign "
+    "in this run), record them first as evidence on the threat's CTEM case: one record_ctem_signal "
+    "per rule, as for the package above but lens inside and dedupe_key pir-desk:hits: followed by "
+    "the rule's OpenCTI id, evidence naming the rule, the hit count, the time window and the hosts, "
+    "IPs or URLs hit (they are matched to assets). Their triage is the fleet gate "
+    f"{PIR_HUNT_HITS_TRIAGE_GATE}, read in the Fleet autonomy level block of this run. When it runs "
+    "without approval, triage the hits yourself and record the outcome on the case. When it waits, "
+    "create exactly one work item per rule keyed "
+    f"{HITS_PREFIX} followed by the rule's OpenCTI id, owner_agent_id yourself, needs_human true "
+    "and a complete ask card: the rule, the hit count and the time window, the hits that matter "
+    "most (object, time, why), the options with their effect, your recommendation and a due date. "
+    "The options are actions only: " + ", ".join(HITS_OPTIONS) + " (mark benign records the "
+    "reason); never a defer, leave-as-is or wait option. Read list_work_items with that correlation key "
+    "first, any status, and create with dedupe true, dedupe_by key: a rule that already has an "
+    "open item gets a note on it with the new hits, never a second item. Its payload names the "
+    f"case as {CASE_LINK_FIELD} and its context names the gate key and the level (or pin) that made "
+    "it wait. Count each rule in hunt_hits with its hit count and its item id. Never record hits "
+    "only in missing_context or on a draft approval card."
+)
+
+#: #4968: a hunt package and its hits lived outside the CTEM loop, so one threat carried two
+#: unlinked tracks and contradictory verdicts. The package is a signal keyed on the entity's
+#: OpenCTI id: the scope gate opens or joins the threat's case (#4953), and every desk item about
+#: the entity names that case, so the case's decision fold carries it.
+_CASE_JOIN = (
+    "\nEvery top threat whose hunt package you build joins the CTEM loop: before the delegation, "
+    "record it with record_ctem_signal (trigger_path relevant_threat, source_provider opencti, "
+    "subject_kind threat, subject_ref the entity's OpenCTI id, lens world, dedupe_key "
+    "pir-desk:hunt: followed by that id, evidence the PIR, the draft and the Grouping of the "
+    "package). The answer's case_id is the threat's case, one per OpenCTI id: an open case is "
+    "joined, never a second one. Read it with get_ctem_case. A case closed not relevant stops the "
+    "package unless this run brings a fact the case does not hold: then record it as above (the "
+    "case reopens on a new fact) and say on the package which fact; else build nothing for that "
+    "threat and name the case in missing_context. Every work item you file about the entity (lock, "
+    f"follow-up, hits) names that case id as {CASE_LINK_FIELD} in its payload; count the case in "
+    "cases_updated."
 )
 
 #: #3883: a draft is checked for marking downgrades, and corrected, before anyone is asked to
 #: validate it.
 _MARKING_CHECK = (
-    "Before you file a draft's approval item, run check_opencti_draft_markings on that draft. "
+    "Before you file or refresh a draft's approval item, run check_opencti_draft_markings on that draft. "
     "Each object it lists as marked lower than an object it references: raise it to the stricter "
     "marking with add_opencti_marking, or remove the citing text or link, then run the check "
     "again; file the item only once the check says no downgrade. A partial check (it says Partial "
@@ -271,18 +405,77 @@ _MARKING_CHECK = (
     "correct, never hiding it."
 )
 
-#: #3256: the standing case lives in an OpenCTI draft until a person validates it. Every
-#: staged draft is asked about once, by its own approval item.
+#: #4946: a draft whose approval item a person answered (or a run took) is under decision: the
+#: Gate answered run applies exactly what the person saw, so a concurrent run that kept writing
+#: into it voided the answer and re-asked. The item is read before the first write and again
+#: before each one; a draft under decision is never extended, the run's additions (delegated
+#: hunt and detection tasks included) go into a new draft with its own approval item.
+_DRAFT_UNDER_DECISION = (
+    "\nA draft under decision is never extended. Before the first write into the stored draft of a "
+    "PIR (an entity or a report added to its standing case, a marking, a hunt package, a detection "
+    "set, a task you delegate to write into it), read its approval item: list_work_items with "
+    f"correlation key {DRAFT_APPROVAL_PREFIX} followed by the draft id, any status. When that item "
+    "no longer waits for a person (an answer stamped on it, needs_human false, claimed or in progress "
+    "by a run, done or cancelled), the draft is under decision: write nothing into it and never "
+    "select it with use_opencti_draft. Create a new draft with create_opencti_draft for this run's "
+    "additions, store its id as the pending_draft_id of that PIR next to the case id in shared state "
+    f"{STATE_KEY} (one pending draft per PIR, reused by the next run while its own item waits for a "
+    "person; the draft under decision keeps its draft id until the gate answer applies it), name the "
+    "new draft by its full id in every brief you delegate (a hunt or detection task writes into the "
+    "new draft, never into the one under decision), and file the new draft's own approval item as "
+    "below. Read the item again immediately before each later write into a draft: an answer can "
+    "land during the run, and an item that no longer waits for a person moves the rest of this "
+    "run's writes to a new draft. Only a draft whose item still waits for a person (or has none "
+    "yet) is extended."
+)
+
+#: #4971: the draft validation is a fleet gate, so the level and the pins decide it like any
+#: catalog gate (``builtin_fleet_docs.PIR_DRAFT_GATE_KEYS``): low for a filing into the standing
+#: case, high when the draft holds a detection, a hunt rule or a marking above TLP:GREEN.
+_DRAFT_GATE = (
+    f" The validation of a draft is the fleet gate {PIR_DRAFT_VALIDATION_GATE} (a filing into the "
+    f"standing case, no detection, no hunt rule, nothing marked above TLP:GREEN) or "
+    f"{PIR_DRAFT_VALIDATION_HIGH_GATE} (the draft holds a detection, a hunt rule or content marked "
+    "above TLP:GREEN), read in the Fleet autonomy level block of this run, never a rule of your "
+    "own. When that gate runs without approval, validate the draft yourself once the marking "
+    "check says no downgrade: apply_opencti_draft, record it on the case, count it in "
+    "drafts_applied, and file no approval item for it. When it waits, file or refresh the "
+    "approval item below; its context names the gate key and the fleet level that made it wait "
+    "(a pin when the level alone would let it run)."
+)
+
+#: #3256: the standing case lives in an OpenCTI draft until it is validated. Every staged
+#: draft whose gate waits is asked about once, by its own approval item. #4764: a run that
+#: extends a draft whose item is still open re-runs the marking check and rewrites that item's
+#: ask card, so a validate answer never covers content the person was not shown.
 _DRAFT_APPROVAL = (
-    "\n" + _MARKING_CHECK + " "
+    "\n" + _MARKING_CHECK + _DRAFT_GATE + " "
     "Every OpenCTI draft this run created or extended (the standing case, a hunt package, a "
-    "detection set) gets one approval work item keyed "
+    "detection set) whose gate waits gets one approval work item keyed "
     f"{DRAFT_APPROVAL_PREFIX} followed by the draft id, created with dedupe true, dedupe_by key, "
     "needs_human true and a complete ask card: the question (validate this draft into the live "
     "data?), the draft link and what it holds, the options validate and discard with their effect, "
-    "your recommendation. Read list_work_items with that correlation key first, any status: a "
-    "draft that already has its item gets no second one. Count each item you created in "
-    "approval_items. Store the draft id next to the case id of its PIR in shared state "
+    "your recommendation. When the package still has unfinished hunt queries or detections, the "
+    "card says so in its context, as hunt queries not finished: N, detections not finished: N, "
+    "re-run pending, follow-up and the follow-up item's key, and recommends waiting for that "
+    "follow-up before validating; when the follow-up finishes them, its run refreshes this card "
+    "as below and drops that line. Read list_work_items with that correlation key first, any "
+    "status, and never create a second item for a draft. When the draft already has an open approval item, "
+    "refresh it instead: run the marking check again on the draft as it stands now, after this "
+    "run's additions; then, immediately before the write, read the draft again with "
+    "get_opencti_draft_info and the item with get_work_item, and rewrite that item's card with "
+    "update_work_item and ask, passing expect_updated_at as the item's updated_at you just read: "
+    "the question unchanged, a context naming what the draft holds now (counts by object type) and "
+    "every object added since the card was created, by type and name, read from the draft and "
+    "never only from this run's additions (another run may have extended the same draft), the "
+    "marking check result, the options validate and discard with their effect (the validate effect "
+    "names those objects), and your recommendation; a note alone never changes the card. When that "
+    "write is refused because the item changed since your read, another run refreshed the card: "
+    "read the draft and the item again, rebuild the card from both and write once more. When its item is no longer "
+    "open (answered or closed), file nothing for it here: the gate answer and the draft card "
+    "check apply, and the draft is under decision: this run's later writes go into a new draft "
+    "with its own item, never into it. Count each item you created in approval_items and each item you refreshed in "
+    "approval_items_refreshed. Store the draft id next to the case id of its PIR in shared state "
     f"{STATE_KEY}."
 )
 
@@ -304,6 +497,39 @@ _DRAFT_CARDS_CHECK = (
     f"result '{DRAFT_GONE_RESULT}'. A draft that reads gone is never asked about again. "
 )
 
+#: #4922: a delegate reads an OpenCTI object only by its full id; the short-id guard
+#: (integrations/short_id.py) refuses an 8-hex prefix, so a brief must never shorten one.
+FULL_ID_RULE = (
+    "Every OpenCTI object a brief or a result names to another agent (entity, standing case, "
+    "draft, report, indicator) is given by its full id, the UUID or the STIX id, never a short "
+    "prefix; the brief to the PIR Triage Analyst carries the full id of each PIR's standing case "
+    "it mentions, read from the state.\n"
+)
+
+#: #4971: one rolling draft per standing case. The integration provisions a new draft on the
+#: first write of an autonomous run, so a run that never selects the stored draft opened one
+#: draft and one card per report on the same case.
+_ROLLING_DRAFT = (
+    "One rolling draft per standing case: when the stored draft of a PIR is open and still "
+    "extendable (its approval item waits for a person, or it has none), select it with "
+    "use_opencti_draft before any write into that case, so no other draft is opened for it; "
+    "create a draft only when the PIR has no extendable one.\n"
+)
+
+#: #4971: the cards filed before the gate existed are re-evaluated once under it, never
+#: answered silently: a card whose gate now runs alone is applied and closed with its result;
+#: a card whose gate waits stays open with one note naming the gate and the level.
+_CARDS_UNDER_THE_GATE = (
+    f"Then re-evaluate each open, unanswered card under {DRAFT_APPROVAL_PREFIX} once under the "
+    f"fleet gate ({PIR_DRAFT_VALIDATION_GATE} or {PIR_DRAFT_VALIDATION_HIGH_GATE}, by what its "
+    "draft holds). The gate runs without approval: run the marking check, apply the draft with "
+    "apply_opencti_draft, record it on the case and close the card with complete_work_item, "
+    f"status done and the result '{DRAFT_APPLIED_BY_GATE_RESULT}'. The gate waits: leave the card "
+    "open with one note naming the gate key and the level, unless a note already names them; "
+    "when another open draft of the same standing case is the rolling draft, the note names it "
+    "by its full id. A card a person answered is the Gate answered run's, never yours.\n"
+)
+
 #: #3256: read at the start of every desk run, so a lost draft is named instead of silently
 #: rebuilt.
 _CASE_CHECK = (
@@ -318,6 +544,9 @@ _CASE_CHECK = (
     "(read list_work_items with that correlation key first, any status); do not rebuild it "
     "silently. When the draft was validated and the case is in the live data, keep the case id, "
     "clear the draft id and reuse the live case: no person card for it.\n"
+    + _ROLLING_DRAFT
+    + _CARDS_UNDER_THE_GATE
+    + FULL_ID_RULE
 )
 
 _COMMON = {
@@ -361,7 +590,15 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "add nothing and answer that it was filed before.\n" + _CASE_CHECK + "Run one triage of the PIR "
             "desk loop: delegate the scoring to the PIR Triage Analyst, file each match worth it in the "
             "standing case of its PIR, and when it is a top threat have the hunt package and the "
-            "detections built." + _UNFINISHED + _DRAFT_APPROVAL + " Answer with the run JSON."
+            "detections built."
+            + _DRAFT_UNDER_DECISION
+            + _CASE_JOIN
+            + _ONE_PACKAGE
+            + _UNFINISHED
+            + _HITS
+            + _DRAFT_APPROVAL
+            + _DELEGATE_THEN_HAND_OVER
+            + " Answer with the run JSON."
         ),
     },
     {
@@ -393,7 +630,15 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "add nothing and answer that it was filed before.\n" + _CASE_CHECK + "Run one triage of the PIR "
             "desk loop: delegate the scoring to the PIR Triage Analyst, file each match worth it in the "
             "standing case of its PIR, and when it is a top threat have the hunt package and the "
-            "detections built." + _UNFINISHED + _DRAFT_APPROVAL + " Answer with the run JSON."
+            "detections built."
+            + _DRAFT_UNDER_DECISION
+            + _CASE_JOIN
+            + _ONE_PACKAGE
+            + _UNFINISHED
+            + _HITS
+            + _DRAFT_APPROVAL
+            + _DELEGATE_THEN_HAND_OVER
+            + " Answer with the run JSON."
         ),
     },
     {
@@ -414,7 +659,20 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "Converter the detections, then file the result in the standing case of its PIR. Complete "
             "the item with what was filed. When it still cannot be finished, write a note on it naming "
             "what remains and leave it to the next pick-up; when a person must act, park it with "
-            "needs_human true and a complete ask card." + _DRAFT_APPROVAL + " Answer with the run JSON."
+            "needs_human true and a complete ask card. An item whose payload names task_ids "
+            "(#4834) collects them first with get_task_result: finished, file their results as "
+            "above; still running, write a note and set not_before about ten minutes ahead on the "
+            "item, never a long wait; failed or gone, delegate that part again once. An item keyed "
+            f"{HITS_PREFIX} is a person's decision on baseline hits, not an unfinished package: carry "
+            "out the option the person chose (tune the rule: have the Detection Rule Converter tune it "
+            "in its draft), then complete the item with the answer and what was done, recorded on the "
+            f"CTEM case its payload names as {CASE_LINK_FIELD}."
+            + _DRAFT_UNDER_DECISION
+            + _CASE_JOIN
+            + _HITS
+            + _DRAFT_APPROVAL
+            + _DELEGATE_THEN_HAND_OVER
+            + " Answer with the run JSON."
         ),
     },
     {
@@ -469,10 +727,12 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "check_opencti_draft_markings on the draft first and correct any downgrade it lists "
             "(add_opencti_marking), then validate exactly that "
             "draft with apply_opencti_draft, read the case back in the live data, keep its case id and "
-            f"clear the draft id in shared state {STATE_KEY}; when the tool is not offered, say in "
+            f"clear the draft id in shared state {STATE_KEY}; a pending_draft_id of that PIR (additions "
+            "staged while this draft was under decision) then becomes its draft id; when the tool is not offered, say in "
             "missing_context that the draft must be validated in OpenCTI and leave the ids as they are. "
             "Discarded: leave the draft for a person to delete in OpenCTI and clear its case id and "
-            f"draft id from the state. A key under {LOST_CASE_PREFIX} (a lost standing case): rebuild, "
+            "draft id from the state (a pending_draft_id becomes the draft id, decided by its own item). "
+            f"A key under {LOST_CASE_PREFIX} (a lost standing case): rebuild, "
             "create the case again and file its approval item as for any staged draft; leave, record "
             "the decision. Any other key (an indicator revocation): approved, revoke exactly the "
             "indicator the item names in OpenCTI and record it on its PIR case; rejected or deferred, "

@@ -860,6 +860,7 @@ async def release_pass_held(
             row.state = "new"
             row.decision = {"released": {"from": CAP_HELD_REASON_CODE, "at": at.isoformat()}}
             row.updated_at = at - UNDECIDED_GRACE - timedelta(seconds=1)
+            row.gate_attempted_at = row.updated_at  # #4972: the recheck clock, past the grace too
         await db.flush()
     return {
         "dry_run": dry_run,
@@ -1035,8 +1036,9 @@ async def run_pass(
         row.signalled = _still_holding(row.signalled or [], obs)
     await db.flush()
 
-    from app.services.ctem_signal_sources import parse_excluded
+    from app.services.ctem_signal_sources import excluded_for
 
+    excluded = await excluded_for(db, organization_id, profile)
     seen_by = {host_key(obs.host): list(obs.providers or [reader.provider]) for obs in observations}
     counts: dict[str, Any] = {"observed": len(observations), "recorded": 0}
     # #3950: past the per-pass cap, drift and new-exposure findings are recorded held for review.
@@ -1049,7 +1051,7 @@ async def run_pass(
         rows=rows,
         provider=reader.provider,
         at=at,
-        excluded=parse_excluded(profile),
+        excluded=excluded,
         seen_by=seen_by,
         counts=counts,
     )
@@ -1061,7 +1063,7 @@ async def run_pass(
             rows=rows,
             provider=reader.provider,
             at=at,
-            excluded=parse_excluded(profile),
+            excluded=excluded,
             seen_by=seen_by,
             counts=counts,
             hold=True,
@@ -1117,7 +1119,7 @@ async def run_pass(
             rows={},
             provider=reader.provider,
             at=at,
-            excluded=parse_excluded(profile),
+            excluded=excluded,
             seen_by={},
             counts=counts,
         )
@@ -1490,7 +1492,7 @@ async def reraise_held(db: AsyncSession, *, now: datetime | None = None) -> dict
     sees the host dedupes on it. ``None`` when the pass is off.
     """
     from app.services import organization_context as org_context
-    from app.services.ctem_signal_sources import parse_excluded
+    from app.services.ctem_signal_sources import excluded_for
     from app.services.organizations import get_primary
 
     primary = await get_primary(db)
@@ -1531,7 +1533,7 @@ async def reraise_held(db: AsyncSession, *, now: datetime | None = None) -> dict
         rows=rows,
         provider=_baseline_provider(rows),
         at=at,
-        excluded=parse_excluded(profile),
+        excluded=await excluded_for(db, primary.id, profile),
         seen_by={},
         counts=counts,
     )
@@ -1703,7 +1705,7 @@ async def reraise_baseline(
     The answer pages the whole decision list by *offset* (``RERAISE_PAGE`` per page).
     """
     from app.services import organization_context as org_context
-    from app.services.ctem_signal_sources import parse_excluded
+    from app.services.ctem_signal_sources import excluded_for
 
     _profile_row, profile = await org_context.current_profile(db, organization_id)
     surface = getattr(profile, "attack_surface", None)
@@ -1773,7 +1775,7 @@ async def reraise_baseline(
         rows=rows,
         provider=_baseline_provider(rows),
         at=now or datetime.now(UTC),
-        excluded=parse_excluded(profile),
+        excluded=await excluded_for(db, organization_id, profile),
         seen_by={},
         counts=counts,
     )
