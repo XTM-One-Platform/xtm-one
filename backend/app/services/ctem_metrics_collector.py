@@ -45,7 +45,7 @@ from app.services.ctem_verticals import (
     VERTICAL_FRAUD,
     normalize_vertical,
 )
-from app.services.integration_tools import _get_token
+from app.services.integration_tools import _get_token, run_as_headers
 
 logger = logging.getLogger(__name__)
 
@@ -184,10 +184,9 @@ async def _user_creds(
     # connection on the session's next use (the post-collection snapshot write).
     if release:
         await release_db_connection_before_loop(db)
-    return base_url, {
-        "Authorization": f"Bearer {api_token}",
-        "Content-Type": "application/json",
-    }
+    # A platform_managed row's headers carry the JWT re-minter (its own DB session, never this
+    # one), so a collection or a destination push that outlives the token keeps going (#5072).
+    return base_url, run_as_headers(integ, user_id, api_token)
 
 
 # ── OpenCTI (GraphQL) ────────────────────────────────────────────────────────

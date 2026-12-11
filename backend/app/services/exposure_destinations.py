@@ -19,7 +19,9 @@ card shows and the writes its controls make:
 Enable writes the switch and the ``finding_*`` filters on the module's outbound assets sync, creating
 it (daily, as the run-as user) when absent; preview plans the same run with ``apply=False``; disable
 switches findings off, so the next run withdraws what XTM One pushed (the closure rule of every
-distributor). Pause and resume flip the sync's ``enabled``.
+distributor). Pause and resume flip the sync's ``enabled``. Sync now (#5058) queues an on destination's
+run for the scheduler's next tick, as Run now does for any organization sync; the card reads
+``run_status`` (``queued``, ``running`` or ``None``) until the run lands.
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import exposure_distribution as distribution
+from app.services.dashboard_platform import PLATFORM_NAMES
 
 #: The sync filter key that switches each module's findings push on.
 SWITCH: dict[str, str] = {"opencrq": "findings", "opencti": "push_findings", "openaev": "findings"}
@@ -48,6 +51,9 @@ FILTER_KEYS: tuple[str, ...] = (
     "finding_kev",
     "finding_min_cvss",
     "finding_min_epss",
+    # #5062 gate filter (Sam, 11 Dec 2026): on, only the findings whose signal passed the gates and joined a
+    # case leave; off (the default), every finding the other filters select leaves, whatever the gates.
+    "finding_cases_only",
 )
 #: OpenCTI (#4944): the marking definitions (STIX ids) set on every object of the push, chosen in the dialog.
 MARKINGS_KEY = "markings"
@@ -122,6 +128,8 @@ def clean_filters(module: str, raw: Mapping[str, Any] | None) -> dict[str, Any]:
             out[key] = values[:50]
     if raw.get("finding_kev") is True:
         out["finding_kev"] = True
+    if raw.get("finding_cases_only") is True:
+        out["finding_cases_only"] = True
     for key, top in (("finding_min_cvss", 10.0), ("finding_min_epss", 1.0)):
         value = raw.get(key)
         if value in (None, ""):
@@ -261,8 +269,40 @@ async def module_view(db: AsyncSession, module: str, user_id: uuid.UUID) -> dict
         "destination": distribution.destination_view(sync)
         if sync is not None and distribution.is_destination(sync)
         else None,
+        "run_status": await run_status(sync) if sync is not None else None,
     }
     return view
+
+
+async def run_status(sync: Any) -> str | None:
+    """``running`` while a run of *sync* holds its lock, ``queued`` while it is due, else ``None`` (#5058)."""
+    from app.services import organization_context_sync as syncs
+
+    if getattr(sync, "id", None) is not None and await syncs.lock_seconds_left(sync.id) is not None:
+        return "running"
+    due = getattr(sync, "next_run_at", None)
+    if due is not None and getattr(sync, "enabled", True) and not getattr(sync, "paused_reason", "") and due <= _now():
+        return "queued"
+    return None
+
+
+async def sync_now(sync: Any, module: str) -> bool:
+    """Queue the run of an on destination for the scheduler's next tick (#5058); answers whether it queued one.
+
+    The run is the scheduled one (``organization_context_sync.queue_now``, the path Run now takes), never a run
+    inside the request. A destination off or paused is refused (409); one already queued or running is left as it is
+    (``False``), so a second click never runs it twice.
+    """
+    from app.services import organization_context_sync as syncs
+
+    if not (sync.filters or {}).get(SWITCH[module]):
+        raise DestinationRefusedError(409, f"The findings push to {PLATFORM_NAMES[module]} is off: enable it first")
+    if not sync.enabled or sync.paused_reason:
+        raise DestinationRefusedError(409, f"The findings push to {PLATFORM_NAMES[module]} is paused: resume it first")
+    if await run_status(sync) is not None:
+        return False
+    syncs.queue_now(sync, _now())
+    return True
 
 
 async def opencti_markings(db: AsyncSession, user_id: uuid.UUID) -> list[dict[str, str]]:
@@ -275,10 +315,10 @@ async def opencti_markings(db: AsyncSession, user_id: uuid.UUID) -> list[dict[st
 
     gql = await opencti_gql(db, str(user_id))
     if isinstance(gql, str):
-        raise DestinationRefusedError(400, f"opencti is not connected for the run-as user: {gql}")
+        raise DestinationRefusedError(400, f"OpenCTI is not connected for the run-as user: {gql}")
     nodes, err = await fetch_markings(gql)
     if err:
-        raise DestinationRefusedError(502, f"opencti did not answer: {err}"[:500])
+        raise DestinationRefusedError(502, f"OpenCTI did not answer: {err}"[:500])
     out: list[dict[str, str]] = []
     for node in nodes:
         stix_id = str(node.get("standard_id") or "")

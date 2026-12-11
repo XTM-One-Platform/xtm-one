@@ -466,6 +466,8 @@ async def _open_vulnerabilities(
     rows = (
         await db.execute(
             select(
+                f.id,
+                f.external_id,
                 f.asset_key,
                 f.finding_key,
                 f.identity_keys,
@@ -481,7 +483,9 @@ async def _open_vulnerabilities(
             .limit(MAX_FINDINGS + 1)
         )
     ).all()
-    return [dict(row._mapping) for row in rows[:MAX_FINDINGS]], len(rows) > MAX_FINDINGS
+    # ``id`` as text: the gate filter (#5062) matches it, and the bundle never carries a UUID object.
+    out = [{**dict(row._mapping), "id": str(row.id)} for row in rows[:MAX_FINDINGS]]
+    return out, len(rows) > MAX_FINDINGS
 
 
 # --------------------------------------------------------------------------- OpenCTI reads and writes
@@ -627,9 +631,17 @@ async def run_opencti_outbound(
         findings, partial = await _open_vulnerabilities(db, getattr(row, "organization_id", None), filters)
     # #4645: a source purged from this destination leaves the run, so the Vulnerabilities it pushed are deleted.
     findings = [f for f in findings if keep_finding(f, filters)]
+    from app.services.exposure_distribution import NOT_A_CASE, gate_filter
+
+    # #5062 gate filter: with the box on, only the case-backed findings leave; the rest is a counted skip, and
+    # what this sync pushed for them is withdrawn as for any finding out of the filters.
+    findings, not_cases = await gate_filter(db, getattr(row, "organization_id", None), findings, filters)
     # #5062: a finding on an asset no inventory row names (a repository, a cloud resource) gets its own System.
     inventory = {_fold(asset.name) for asset in getattr(profile, "assets_exposure", None) or []}
     plan_opencti_findings(plan, findings, selected, current, ids, filters, partial=partial, inventory=inventory)
+    if not_cases:
+        plan.findings_in_scope += not_cases
+        plan.findings_skipped = dict(sorted({**plan.findings_skipped, NOT_A_CASE: not_cases}.items()))
     for key in [k for k, v in ids.items() if v not in current]:
         ids.pop(key, None)  # gone from OpenCTI: forgotten, created again by this plan
     _to_stix_ids(ids, current)

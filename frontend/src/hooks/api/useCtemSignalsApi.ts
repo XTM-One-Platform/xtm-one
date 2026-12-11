@@ -700,6 +700,8 @@ export interface DestinationFindingFilters {
   finding_kev?: boolean;
   finding_min_cvss?: number;
   finding_min_epss?: number;
+  /** #5062 gate filter (Sam, 11 Dec 2026): only the findings whose signal passed the gates and joined a case; off by default. */
+  finding_cases_only?: boolean;
   /** OpenCTI only (#4944): the marking definitions (STIX ids) set on every object of the push. */
   markings?: string[];
   /** OpenCTI only (UX r1 B1 on #4961): the label of each saved marking, by STIX id, as the dialog read it. */
@@ -717,6 +719,10 @@ export interface DestinationRun {
   matched?: number | null;
   /** The last run's read stopped at its cap, so it withdrew nothing (#4944). */
   partial?: boolean;
+  /** #5062: the findings the card's filters selected before the module's own rules; null when not counted. */
+  in_scope?: number | null;
+  /** #5062: the findings in scope that stayed home, per reason (`asset_not_pushed`, `no_cve`, `not_a_case`...). */
+  skipped?: Record<string, number>;
   error: string;
   last_run_at: string | null;
   last_success_at: string | null;
@@ -741,7 +747,12 @@ export interface DestinationModuleView {
   /** OpenCTI (UX r1 B1 on #4961): the saved markings with their saved label ("" when none was saved). */
   saved_markings?: { id: string; label: string }[];
   destination: DestinationRun | null;
+  /** #5058: a run of the destination queued (Sync now, a save) or running, null otherwise; the cards poll while set. */
+  run_status?: "queued" | "running" | null;
 }
+
+/** How often the cards are read again while a destination run is queued or running (#5058). */
+const DESTINATION_RUN_POLL_MS = 3000;
 
 /** What enabling would push and withdraw (`POST .../preview`, planned with apply=false). */
 export interface DestinationPreview {
@@ -778,6 +789,11 @@ export function useDestinationModules(enabled = true) {
     select: (data) => ({ modules: Array.isArray(data?.modules) ? data.modules : [], not_supported_text: data?.not_supported_text ?? "" }),
     enabled,
     retry: 1,
+    // #5058: while a run is queued or running the cards are read again, so its result shows without a reload.
+    refetchInterval: (query) => {
+      const modules = (query.state.data as { modules?: DestinationModuleView[] } | undefined)?.modules;
+      return Array.isArray(modules) && modules.some((m) => m.run_status) ? DESTINATION_RUN_POLL_MS : false;
+    },
     throwOnError: false,
   });
 }
@@ -810,6 +826,18 @@ export function useSwitchDestination() {
   return useMutation<DestinationModuleView, Error, { module: string; action: "pause" | "resume" | "disable" }>({
     mutationFn: ({ module, action }) => api.post(`/exposure-findings/destination-modules/${module}/${action}`, {}),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["exposure-findings"] }),
+  });
+}
+
+/** Queue a destination's run now, outside its schedule (#5058); answers the card with its run_status. */
+export function useSyncDestinationNow() {
+  const qc = useQueryClient();
+  return useMutation<DestinationModuleView, Error, { module: string }>({
+    mutationFn: ({ module }) => api.post(`/exposure-findings/destination-modules/${module}/sync-now`, {}),
+    // A refusal reads the cards again too: a destination paused or switched off elsewhere shows its true state.
+    onSettled: () => void qc.invalidateQueries({ queryKey: ["exposure-findings"] }),
+    // The card toasts the server's reason itself (a 409 "paused: resume it first"): one toast, never two.
+    meta: { suppressGlobalErrorToast: true },
   });
 }
 

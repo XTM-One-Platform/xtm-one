@@ -470,6 +470,49 @@ async def expire_unused(db: AsyncSession, *, days: int | None = None, now: datet
     return int(getattr(done, "rowcount", 0) or 0)
 
 
+# ── case-backed findings (#5062 gate filter) ──────────────────────────────
+
+#: Pairs read per query when matching findings to the signals that opened or joined a case.
+CASE_MATCH_BATCH = 500
+
+
+async def case_backed(db: AsyncSession, organization_id: uuid.UUID, findings: Iterable[Mapping[str, Any]]) -> set[str]:
+    """The ids of *findings* whose signal passed the scope gate and joined a case (#5062 gate filter).
+
+    A finding is the same observation as the signal its reader recorded: same source provider, and the
+    finding's ``external_id`` is the signal's ``source_external_id``. A finding with no external id matches
+    no signal, so it is never case-backed. *findings* are :func:`to_dict` rows (``id``, ``source_provider``,
+    ``external_id``).
+    """
+    from sqlalchemy import tuple_
+
+    from app.models.ctem_signal import CtemSignal as S
+
+    by_pair: dict[tuple[str, str], list[str]] = {}
+    for finding in findings:
+        external_id = str(finding.get("external_id") or "").strip()
+        if not external_id or not finding.get("id"):
+            continue
+        pair = (str(finding.get("source_provider") or "").strip().lower(), external_id)
+        by_pair.setdefault(pair, []).append(str(finding["id"]))
+    pairs = list(by_pair)
+    out: set[str] = set()
+    for start in range(0, len(pairs), CASE_MATCH_BATCH):
+        batch = pairs[start : start + CASE_MATCH_BATCH]
+        rows = await db.execute(
+            select(func.lower(S.source_provider), S.source_external_id)
+            .where(
+                S.organization_id == organization_id,
+                S.case_id.is_not(None),
+                tuple_(func.lower(S.source_provider), S.source_external_id).in_(batch),
+            )
+            .distinct()
+        )
+        for provider, external_id in rows.all():
+            out.update(by_pair.get((str(provider), str(external_id)), []))
+    return out
+
+
 # ── read ──────────────────────────────────────────────────────────────────
 
 

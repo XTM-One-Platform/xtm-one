@@ -270,9 +270,15 @@ async def run_findings(
         return FindingPlan(state=NOT_SUPPORTED), out
     if organization_id is None:
         return FindingPlan(), out
+    from app.services.exposure_distribution import NOT_A_CASE, gate_filter
+
     findings, complete = await shared.read_findings(db, organization_id, filters)
-    plan = plan_findings(findings, assets, previous, complete=complete)
+    # #5062 gate filter: with the box on, only the case-backed findings leave; the rest is a counted skip.
+    kept, not_cases = await gate_filter(db, organization_id, findings, filters)
+    plan = plan_findings(kept, assets, previous, complete=complete)
     plan.in_scope = len(findings)
+    if not_cases:
+        plan.skipped[NOT_A_CASE] = not_cases
     if not apply:
         return plan, out
     errors: list[str] = []

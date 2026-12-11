@@ -64,6 +64,45 @@ describe("the OpenCTI destination", () => {
     expect(screen.getByTestId("ctem-destination-partial")).toBeInTheDocument();
   });
 
+  it("shows the findings in scope and the skipped ones by reason, and says a run that pushed 0 skipped them all (#5062)", async () => {
+    serve(opencti({ matched: 0, in_scope: 12, skipped: { asset_not_pushed: 1, not_a_case: 11, brand_new_reason: 0 } }));
+    renderWithProviders(<SignalsDestinationsTab />);
+    expect(await screen.findByTestId("ctem-destination-in-scope")).toHaveTextContent("Findings in scope12");
+    const rows = within(screen.getByTestId("ctem-destination-skipped")).getAllByRole("listitem");
+    expect(rows.map((r) => r.getAttribute("data-reason"))).toEqual(["not_a_case", "asset_not_pushed"]);
+    expect(rows[0]).toHaveTextContent("Not in a case (gate filter on)11");
+    expect(rows[1]).toHaveTextContent("Asset not pushed by this sync1");
+    expect(screen.getByTestId("ctem-destination-nothing")).toHaveTextContent("Nothing pushed: every finding in scope was skipped");
+  });
+
+  it("names a skip reason it does not know as another reason", async () => {
+    serve(opencti({ matched: 1, pushed: 1, in_scope: 1, skipped: { a_future_reason: 2 } }));
+    renderWithProviders(<SignalsDestinationsTab />);
+    expect(await screen.findByTestId("ctem-destination-skipped")).toHaveTextContent("Other reason2");
+  });
+
+  it("shows no skipped breakdown when nothing was skipped", async () => {
+    serve(opencti({ matched: 1, pushed: 1, in_scope: 1, skipped: {} }));
+    renderWithProviders(<SignalsDestinationsTab />);
+    expect(await screen.findByTestId("ctem-destination-in-scope")).toBeInTheDocument();
+    expect(screen.queryByTestId("ctem-destination-skipped")).not.toBeInTheDocument();
+  });
+
+  it("sends the gate filter with the save when ticked, off by default (#5062)", async () => {
+    serve(opencti({ matched: 1, pushed: 1 }, { finding_kinds: ["vulnerability"] }));
+    renderWithProviders(<SignalsDestinationsTab />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Edit filters" }));
+    const dialog = await screen.findByTestId("ctem-destination-enable-dialog");
+    const box = within(dialog).getByRole("checkbox", { name: "Only the findings that passed the gates and became cases" });
+    expect(box).not.toBeChecked();
+    await user.click(box);
+    await user.click(within(dialog).getByTestId("ctem-destination-enable-submit"));
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+    const calls = api.post.mock.calls as [string, { filters: Record<string, unknown> }][];
+    expect(calls[calls.length - 1][1].filters).toMatchObject({ finding_cases_only: true });
+  });
+
   it("edits the finding filters and the markings, sent with the save", async () => {
     serve(opencti({ matched: 1, pushed: 1 }, { finding_kinds: ["vulnerability"], finding_kev: true }));
     renderWithProviders(<SignalsDestinationsTab />);
@@ -79,6 +118,7 @@ describe("the OpenCTI destination", () => {
     const calls = api.post.mock.calls as [string, { filters: Record<string, unknown> }][];
     const [, body] = calls[calls.length - 1];
     expect(body.filters).toMatchObject({ finding_kinds: ["vulnerability"], finding_kev: true, markings: [AMBER], marking_labels: { [AMBER]: "TLP:AMBER" } });
+    expect(body.filters).not.toHaveProperty("finding_cases_only");
   });
 
   it("names a saved marking by its saved label while the markings are read, never its raw id", async () => {
@@ -111,5 +151,71 @@ describe("the OpenCTI destination", () => {
     await user.click(within(failed).getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(within(dialog).queryByTestId("ctem-destination-markings-failed")).not.toBeInTheDocument());
     expect(await within(dialog).findByText("TLP:AMBER")).toBeInTheDocument();
+  });
+});
+
+describe("Sync now on a destination card (#5058)", () => {
+  beforeEach(() => {
+    for (const fn of Object.values(api)) fn.mockReset();
+  });
+
+  it("queues the run, says it is running with the button disabled, then shows the run's counts without a reload", async () => {
+    let current: Record<string, unknown> = { ...opencti({ matched: 0, pushed: 0 }), run_status: null };
+    api.get.mockImplementation(async (path: string) => (path === "/exposure-findings/destination-modules" ? { modules: [current], not_supported_text: "" } : []));
+    api.post.mockImplementation(async (path: string) => {
+      current = { ...current, run_status: "running" };
+      return path;
+    });
+    renderWithProviders(<SignalsDestinationsTab />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Sync OpenCTI now" }));
+    expect(api.post).toHaveBeenCalledWith("/exposure-findings/destination-modules/opencti/sync-now", {});
+    expect(await screen.findByTestId("ctem-destination-run-status")).toHaveTextContent("Sync running...");
+    expect(screen.getByRole("button", { name: "Sync OpenCTI now" })).toBeDisabled();
+
+    current = { ...opencti({ matched: 3, pushed: 2, last_run_at: "2026-12-11T18:00:00Z" }), run_status: null };
+    await waitFor(() => expect(screen.queryByTestId("ctem-destination-run-status")).not.toBeInTheDocument(), { timeout: 5000 });
+    const counts = screen.getByTestId("ctem-destination-counts");
+    expect(within(counts).getByText("Findings matched")).toBeInTheDocument();
+    expect(within(counts).getByText("3")).toBeInTheDocument();
+    expect(within(counts).getByText("2")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sync OpenCTI now" })).toBeEnabled();
+  });
+
+  it("says a queued run starts within a minute and offers no Sync now on a paused destination", async () => {
+    serve({ ...opencti({ matched: 1 }), run_status: "queued" });
+    const { unmount } = renderWithProviders(<SignalsDestinationsTab />);
+    expect(await screen.findByTestId("ctem-destination-run-status")).toHaveTextContent("Sync queued: it starts within a minute.");
+    expect(screen.getByRole("button", { name: "Sync OpenCTI now" })).toBeDisabled();
+    unmount();
+
+    serve({ ...opencti({ matched: 1 }), state: "paused", run_status: null });
+    renderWithProviders(<SignalsDestinationsTab />);
+    expect(await screen.findByRole("button", { name: "Edit filters" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sync OpenCTI now" })).not.toBeInTheDocument();
+  });
+
+  it("says why the sync did not start", async () => {
+    serve({ ...opencti({ matched: 1 }), run_status: null });
+    api.post.mockRejectedValue(new Error("The findings push to OpenCTI is paused: resume it first"));
+    renderWithProviders(<SignalsDestinationsTab />);
+    const user = userEvent.setup();
+    const button = await screen.findByRole("button", { name: "Sync OpenCTI now" });
+    const listReads = () => api.get.mock.calls.filter(([p]) => p === "/exposure-findings/destination-modules").length;
+    const before = listReads();
+    await user.click(button);
+    expect(await screen.findByText("The sync did not start")).toBeInTheDocument();
+    // The server's reason, never the generic "Request failed" (UX r1 B2 on #5061).
+    expect(screen.getByText("The findings push to OpenCTI is paused: resume it first")).toBeInTheDocument();
+    // A refusal reads the cards again, so a destination paused elsewhere shows Paused at once (UX r2 B2 on #5061).
+    await waitFor(() => expect(listReads()).toBeGreaterThan(before));
+  });
+
+  it("keeps the four counts 2 by 2 before the first run: Matched reads Never (UX r1 B4 on #5061)", async () => {
+    serve({ ...opencti({ matched: null, last_run_at: null }), run_status: null });
+    renderWithProviders(<SignalsDestinationsTab />);
+    const matched = await screen.findByTestId("ctem-destination-matched");
+    expect(within(matched).getByText("Findings matched")).toBeInTheDocument();
+    expect(within(matched).getByText("Never")).toBeInTheDocument();
   });
 });

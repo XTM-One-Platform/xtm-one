@@ -279,15 +279,17 @@ async def enable_destination_module(
     """Switch findings on for the module with these filters and run-as; the outbound assets sync is created when absent."""
     _require_xtm_one()
     from app.services import exposure_destinations as dest
+    from app.services.dashboard_platform import PLATFORM_NAMES
 
     async def go() -> Any:
         dest.check_module(module)
+        name = PLATFORM_NAMES[module]
         run_as = await _run_as(db, user, module, body.run_as_user_id)
         connected, supported, unreachable = await dest.readiness(db, module, run_as)
         if not connected:
-            raise dest.DestinationRefusedError(400, f"{module} is not connected for the run-as user")
+            raise dest.DestinationRefusedError(400, f"{name} is not connected for the run-as user")
         if unreachable:
-            raise dest.DestinationRefusedError(502, f"{module} did not answer: {unreachable}")
+            raise dest.DestinationRefusedError(502, f"{name} did not answer: {unreachable}")
         if not supported:
             raise dest.DestinationRefusedError(409, "Module does not support this push yet")
         return await dest.enable(db, module, run_as=run_as, finding=dest.clean_filters(module, body.filters))
@@ -322,6 +324,31 @@ async def _audit_destination(db: AsyncSession, user: User, row: Any, summary: st
         entity_name=f"{row.section} to {row.source}",
         summary=summary[:500],
     )
+
+
+# Declared before the pause / resume / disable route: its {action} would match "sync-now" and refuse it (422).
+@router.post("/destination-modules/{module}/sync-now")
+async def sync_destination_module_now(
+    module: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Queue the destination's run for the scheduler's next tick (#5058): 409 when off or paused, nothing
+    queued twice while a run is queued or running. The card polls ``run_status`` until the run lands."""
+    _require_xtm_one()
+    from app.services import exposure_destinations as dest
+
+    row = await _module_sync_or_404(db, module)
+
+    async def go() -> bool:
+        return await dest.sync_now(row, module)
+
+    # A run already queued or running writes nothing, so nothing is rolled back: a rollback would expire the
+    # session's rows (the user included) and the view would lazy-load them outside the greenlet (UX r1 B1).
+    if await _module_call(go):
+        await _audit_destination(db, user, row, f"Queued a sync now of the findings push to {module}")
+        await db.commit()
+    return await dest.module_view(db, module, user.id)
 
 
 @router.post("/destination-modules/{module}/{action}")

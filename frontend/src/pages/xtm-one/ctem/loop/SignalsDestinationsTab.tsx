@@ -7,12 +7,13 @@
  * module), Not supported (the module answers it has no push for findings yet), Off, On or Paused. An administrator
  * enables a module through a dialog (the run-as user, the kinds the module accepts and the `finding_*` filters, a
  * Preview of what the next run would push and withdraw, then Enable), edits its filters, pauses or resumes it,
- * disables it (the findings XTM One pushed are withdrawn at the next run, confirmed first), and purges or restores a
- * source of it. A reader sees the cards without the controls.
+ * disables it (the findings XTM One pushed are withdrawn at the next run, confirmed first), purges or restores a
+ * source of it, and runs it now with Sync now (#5058: queued for the next scheduler tick, the card read again until the
+ * run lands and shows its counts). A reader sees the cards without the controls.
  */
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Checkbox } from "@filigran/design-system";
+import { Checkbox, Icon, Spinner } from "@filigran/design-system";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -21,6 +22,7 @@ import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { OverflowMenu } from "@/components/ui/overflow-menu";
 import { ProviderLogo } from "@/components/ui/provider-logo";
+import { Tip } from "@/components/ui/tooltip";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Input } from "@/components/ui/input";
 import { MultiSelect } from "@/components/ui/multi-select";
@@ -35,6 +37,7 @@ import {
   usePreviewDestination,
   usePurgeDestinationSource,
   useSwitchDestination,
+  useSyncDestinationNow,
   type DestinationFindingFilters,
   type DestinationModuleState,
   type DestinationModuleView,
@@ -66,6 +69,24 @@ const SEVERITY_LABEL = {
   medium: "Medium (severity)",
   low: "Low (severity)",
 } as const satisfies Record<(typeof SEVERITIES)[number], string>;
+/**
+ * Why a finding in scope stayed home, by the reason the run counted (#5062, `skipped` of the destination's last run):
+ * the card lists each with its count, so a run that pushed 0 says why. A reason not named here reads "Other reason".
+ * @i18n-keys
+ */
+const SKIP_REASON_LABEL = {
+  not_a_case: "Not in a case (gate filter on)",
+  asset_not_pushed: "Asset not pushed by this sync",
+  asset_unresolved: "Asset not found in the module",
+  asset_ambiguous: "Asset matches several in the module",
+  asset_without_identity: "Asset without an identifier",
+  no_cve: "No CVE, not accepted by the module",
+  kind_not_supported: "Kind of finding not supported",
+} as const;
+
+function skipReasonLabel(reason: string): string {
+  return reason in SKIP_REASON_LABEL ? SKIP_REASON_LABEL[reason as keyof typeof SKIP_REASON_LABEL] : "Other reason";
+}
 
 function moduleName(module: string): string {
   return CTEM_PRODUCT_INFO[module]?.name ?? INTEGRATION_PROVIDER_NAMES[module] ?? module;
@@ -117,6 +138,7 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
   const [kinds, setKinds] = useState<string[]>(view.filters.finding_kinds ?? view.kinds);
   const [severities, setSeverities] = useState<string[]>(view.filters.finding_severities ?? []);
   const [kev, setKev] = useState(view.filters.finding_kev === true);
+  const [casesOnly, setCasesOnly] = useState(view.filters.finding_cases_only === true);
   const [minCvss, setMinCvss] = useState(view.filters.finding_min_cvss?.toString() ?? "");
   const [markings, setMarkings] = useState<string[]>(view.filters.markings ?? []);
   const markingChoices = useOpenCtiDestinationMarkings(runAs, view.markings_choosable === true);
@@ -137,6 +159,7 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
         ...(providers.length ? { finding_providers: providers } : {}),
         ...(severities.length ? { finding_severities: severities } : {}),
         ...(kev ? { finding_kev: true } : {}),
+        ...(casesOnly ? { finding_cases_only: true } : {}),
         ...(cvss !== undefined && !cvssInvalid ? { finding_min_cvss: cvss } : {}),
         // Not edited here yet: kept as saved so a Save never wipes it (#5007).
         ...(view.filters.finding_min_epss !== undefined ? { finding_min_epss: view.filters.finding_min_epss } : {}),
@@ -253,6 +276,16 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
                 checked={kev}
                 onCheckedChange={(on) => {
                   setKev(on === true);
+                  changed();
+                }}
+              />
+              {/* #5062 gate filter (Sam, 11 Dec 2026): off by default, every finding the filters select is pushed. */}
+              <Checkbox
+                id="ctem-destination-cases-only"
+                label={t_i18n("Only the findings that passed the gates and became cases")}
+                checked={casesOnly}
+                onCheckedChange={(on) => {
+                  setCasesOnly(on === true);
                   changed();
                 }}
               />
@@ -408,9 +441,20 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
   const [confirmDialog, confirm] = useConfirm();
   const [editing, setEditing] = useState(false);
   const switching = useSwitchDestination();
+  const syncing = useSyncDestinationNow();
   const name = moduleName(module);
   const state = view?.state;
   const run = view?.destination;
+  const runStatus = view?.run_status ?? null;
+  // #5062: the findings in scope that stayed home, by reason, largest first.
+  const skipped = Object.entries(run?.skipped ?? {})
+    .filter(([, count]) => count > 0)
+    .sort((a, b) => b[1] - a[1]);
+  const skippedTotal = skipped.reduce((sum, [, count]) => sum + count, 0);
+
+  const syncNow = () =>
+    // err.message is the server's detail (a 409 "paused: resume it first"), the global toast suppressed (UX r1 B2).
+    syncing.mutate({ module }, { onError: (err) => toast({ title: t_i18n("The sync did not start"), description: err.message, variant: "error" }) });
 
   const act = async (action: "pause" | "resume" | "disable") => {
     if (action === "disable") {
@@ -448,7 +492,12 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
         {state === "unreachable" && <ModuleNoAnswer module={module} cause={view?.unreachable_cause ?? ""} onRetry={onRetry} />}
         {state === "not_supported" && <p className="text-default-secondary">{t_i18n("Module does not support this push yet")}</p>}
         {run && (state === "on" || state === "paused") && (
-          <dl className="grid grid-cols-3 gap-2" data-testid="ctem-destination-counts">
+          <dl className="grid grid-cols-2 gap-2" data-testid="ctem-destination-counts">
+            {/* Matched is always a cell ("Never" before the first run), so the four counts stay 2 by 2 (UX r1 B4 on #5061). */}
+            <div data-testid="ctem-destination-matched">
+              <dt className="content-compact text-default-secondary">{t_i18n("Findings matched")}</dt>
+              <dd>{typeof run.matched === "number" ? n.count(run.matched) : t_i18n("Never")}</dd>
+            </div>
             <div>
               <dt className="content-compact text-default-secondary">{t_i18n("Findings pushed")}</dt>
               <dd>{n.count(run.pushed)}</dd>
@@ -461,34 +510,66 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
               <dt className="content-compact text-default-secondary">{t_i18n("Findings rejected")}</dt>
               <dd>{n.count(run.rejected)}</dd>
             </div>
-            <div className="col-span-3">
+            <div className="col-span-2" data-testid="ctem-destination-last-run">
+              <dt className="content-compact text-default-secondary">{t_i18n("Last run")}</dt>
+              <dd>{run.last_run_at ? <DateTimeCell value={run.last_run_at} /> : t_i18n("Never")}</dd>
+            </div>
+            <div className="col-span-2">
               <dt className="content-compact text-default-secondary">{t_i18n("Last good push")}</dt>
               <dd>{run.last_success_at ? <DateTimeCell value={run.last_success_at} /> : t_i18n("Never")}</dd>
             </div>
+            {typeof run.in_scope === "number" && (
+              <div className="col-span-2" data-testid="ctem-destination-in-scope">
+                <dt className="content-compact text-default-secondary">{t_i18n("Findings in scope")}</dt>
+                <dd>{n.count(run.in_scope)}</dd>
+              </div>
+            )}
+            {skippedTotal > 0 && (
+              <div className="col-span-2" data-testid="ctem-destination-skipped">
+                <dt className="content-compact text-default-secondary">{t_i18n("Findings skipped, by reason")}</dt>
+                <dd>
+                  <ul className="flex flex-col gap-0.5">
+                    {skipped.map(([reason, count]) => (
+                      <li key={reason} className="flex items-baseline justify-between gap-3" data-reason={reason}>
+                        <span className="min-w-0 break-words">{t_i18n(skipReasonLabel(reason))}</span>
+                        <span className="shrink-0 tabular-nums">{n.count(count)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </dd>
+              </div>
+            )}
             {(view?.filters.finding_providers?.length ?? 0) > 0 && (
-              <div className="col-span-3" data-testid="ctem-destination-sources">
+              <div className="col-span-2" data-testid="ctem-destination-sources">
                 <dt className="content-compact text-default-secondary">{t_i18n("Sources")}</dt>
                 <dd className="break-words">{formatList((view?.filters.finding_providers ?? []).map(providerDisplayName), locale)}</dd>
               </div>
             )}
             {!run.error && run.pushed === 0 && typeof run.matched === "number" && (
-              <p className="col-span-3 content-compact text-default-secondary" data-testid="ctem-destination-nothing">
+              <p className="col-span-2 content-compact text-default-secondary" data-testid="ctem-destination-nothing">
                 {run.matched > 0
                   ? t_i18n("Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.", { count: run.matched, module: name })
-                  : t_i18n("Nothing found: no open finding matches the filters on the pushed assets.")}
+                  : skippedTotal > 0
+                    ? t_i18n("Nothing pushed: every finding in scope was skipped, see the reasons above.")
+                    : t_i18n("Nothing found: no open finding matches the filters on the pushed assets.")}
               </p>
             )}
             {run.partial && (
-              <p className="col-span-3 content-compact text-default-secondary" data-testid="ctem-destination-partial">
+              <p className="col-span-2 content-compact text-default-secondary" data-testid="ctem-destination-partial">
                 {t_i18n("The last run read only part of the findings, so it withdrew nothing.")}
               </p>
             )}
             {run.error && (
-              <div className="col-span-3">
+              <div className="col-span-2">
                 <ModuleNoAnswer module={module} cause={run.error} lastRun />
               </div>
             )}
           </dl>
+        )}
+        {state === "on" && runStatus && (
+          <p className="content-compact text-default-secondary" role="status" data-testid="ctem-destination-run-status">
+            {runStatus === "running" ? t_i18n("Sync running...") : t_i18n("Sync queued: it starts within a minute.")}
+          </p>
         )}
         {admin && view && (state === "on" || state === "paused") && <PurgedSources view={view} />}
         {admin && view && (
@@ -499,9 +580,25 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
               </Button>
             )}
             {(state === "on" || state === "paused") && (
-              // One row at 1080 and 1728 (UX r1 B4 on #4816): Edit filters as the button, Pause or Resume and Disable in
-              // the shared OverflowMenu, as on the Sources rows.
+              // One row at 1080 and 1728 in every locale (UX r1 B4 on #4816, B3 on #5061): Sync now as an icon button
+              // with its tooltip (the Run now of Settings > Organization > Sources syncs), Edit filters as the button,
+              // Pause or Resume and Disable in the shared OverflowMenu, as on the Sources rows.
               <>
+                {state === "on" && (
+                  <Tip content={t_i18n("Sync now")}>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-6 w-6"
+                      aria-label={t_i18n("Sync {name} now", { name })}
+                      onClick={syncNow}
+                      disabled={Boolean(runStatus) || syncing.isPending}
+                      data-testid="ctem-destination-sync-now"
+                    >
+                      {syncing.isPending ? <Spinner size="sm" tone="inherit" label={t_i18n("Sync running...")} /> : <Icon name="play" size={16} aria-hidden />}
+                    </Button>
+                  </Tip>
+                )}
                 <Button size="sm" variant="secondary" onClick={() => setEditing(true)}>
                   {t_i18n("Edit filters")}
                 </Button>
