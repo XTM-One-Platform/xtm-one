@@ -24220,5 +24220,20 @@
   "A closed ticket's resolution name to the case ticket status. A ticket read Cancelled is detached from its case and never reopened.": "Un nom de résolution de ticket fermé vers le statut du ticket du cas. Un ticket lu Annulé est détaché de son cas et jamais rouvert.",
   "Ticket resolution name": "Nom de la résolution du ticket",
   "Out of scope": "Hors périmètre",
-  "Map a resolution": "Associer une résolution"
+  "Map a resolution": "Associer une résolution",
+  "Proven affected": "Affecté (prouvé)",
+  "Proven not affected": "Non affecté (prouvé)",
+  "Unproven": "Non prouvé",
+  "Relevance {score} against a bar of {bar}": "Pertinence {score} pour un seuil de {bar}",
+  "Relevance {score}": "Pertinence {score}",
+  "Override: {reason}": "Dérogation : {reason}",
+  "Relevance factors": "Facteurs de pertinence",
+  "Factor": "Facteur",
+  "Assets in scope": "Actifs concernés",
+  "Hunts": "Recherches",
+  "Hunt": "Recherche",
+  "Context read: {fields}": "Contexte lu : {fields}",
+  "{count, plural, one {# earlier verdict in the history} other {# earlier verdicts in the history}}": "{count, plural, one {# verdict antérieur dans l'historique} other {# verdicts antérieurs dans l'historique}}",
+  "Show how the gate decided": "Voir comment le filtre a décidé",
+  "Hide how the gate decided": "Masquer comment le filtre a décidé"
 }

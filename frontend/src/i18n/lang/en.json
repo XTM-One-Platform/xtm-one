@@ -24220,5 +24220,20 @@
   "A closed ticket's resolution name to the case ticket status. A ticket read Cancelled is detached from its case and never reopened.": "A closed ticket's resolution name to the case ticket status. A ticket read Cancelled is detached from its case and never reopened.",
   "Ticket resolution name": "Ticket resolution name",
   "Out of scope": "Out of scope",
-  "Map a resolution": "Map a resolution"
+  "Map a resolution": "Map a resolution",
+  "Proven affected": "Proven affected",
+  "Proven not affected": "Proven not affected",
+  "Unproven": "Unproven",
+  "Relevance {score} against a bar of {bar}": "Relevance {score} against a bar of {bar}",
+  "Relevance {score}": "Relevance {score}",
+  "Override: {reason}": "Override: {reason}",
+  "Relevance factors": "Relevance factors",
+  "Factor": "Factor",
+  "Assets in scope": "Assets in scope",
+  "Hunts": "Hunts",
+  "Hunt": "Hunt",
+  "Context read: {fields}": "Context read: {fields}",
+  "{count, plural, one {# earlier verdict in the history} other {# earlier verdicts in the history}}": "{count, plural, one {# earlier verdict in the history} other {# earlier verdicts in the history}}",
+  "Show how the gate decided": "Show how the gate decided",
+  "Hide how the gate decided": "Hide how the gate decided"
 }
