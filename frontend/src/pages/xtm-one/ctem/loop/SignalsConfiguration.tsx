@@ -24,7 +24,6 @@ import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { DetailTabs, type DetailTab } from "@/components/ui/detail-tabs";
 import { ListPageHeader } from "@/components/ui/list-page-header";
 import { OverflowMenu } from "@/components/ui/overflow-menu";
-import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { ProviderLogo } from "@/components/ui/provider-logo";
 import { Switch } from "@/components/ui/switch";
@@ -47,9 +46,7 @@ import { CTEM_PRODUCT_INFO, INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { CaseOpeningSwitch } from "../CaseOpeningSwitch";
 import { AddSourceDialog } from "./AddSourceDialog";
-import { SignalsOverviewTab } from "./SignalsOverviewTab";
-import { SignalsRoutingMatrix } from "./SignalsRoutingMatrix";
-import { SignalSourcesPanel } from "./SignalSourcesPanel";
+import { SignalPathsTab } from "./SignalPathsTab";
 import {
   CONFIGURATION_TABS,
   configurationHref,
@@ -73,12 +70,8 @@ import {
 import { SIGNALS_PATH } from "./signals-route";
 
 /** The tab labels. @i18n-keys */
-const TAB_LABEL = { overview: "Overview", sources: "Sources", paths: "Paths", destinations: "Destinations" } as const satisfies Record<ConfigurationTab, string>;
-const TAB_GLYPH = { overview: "layout-dashboard", sources: "satellite-dish", paths: "route", destinations: "send" } as const;
-
-/** The views of the Sources tab: the table, or the routing matrix (#4686 slice 3c). @i18n-keys */
-const SOURCES_VIEW_LABEL = { table: "Table", matrix: "Routing matrix" } as const;
-type SourcesView = keyof typeof SOURCES_VIEW_LABEL;
+const TAB_LABEL = { sources: "Sources", paths: "Paths", destinations: "Destinations" } as const satisfies Record<ConfigurationTab, string>;
+const TAB_GLYPH = { sources: "satellite-dish", paths: "route", destinations: "send" } as const;
 
 function providerName(provider: string): string {
   return CTEM_PRODUCT_INFO[provider]?.name ?? INTEGRATION_PROVIDER_NAMES[provider] ?? provider;
@@ -106,11 +99,10 @@ export default function SignalsConfiguration() {
         actions={tab === "paths" ? <CaseOpeningSwitch testId="ctem-signal-sources-case-opening" /> : undefined}
       />
       <DetailTabs tabs={tabs} active={tab} ariaLabel={t_i18n("Signals configuration")} testId="ctem-signals-configuration-tabs" />
-      {tab === "overview" && <SignalsOverviewTab />}
       {tab === "sources" && <SourcesTab />}
       {tab === "paths" && (
         <div data-testid="ctem-signal-sources-page">
-          <SignalSourcesPanel />
+          <SignalPathsTab />
         </div>
       )}
       {tab === "destinations" && <DestinationsTab />}
@@ -134,8 +126,6 @@ function SourcesTab() {
   const { isAdmin } = useAuth();
   const { toast } = useToast();
   const [searchParams] = useSearchParams();
-  // The view is a display choice of this tab, not a route (path routes gate #10203): kept in the component.
-  const [view, setView] = useState<SourcesView>("table");
   const [adding, setAdding] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [ConfirmEl, confirm] = useConfirm();
@@ -201,9 +191,11 @@ function SourcesTab() {
     {
       key: "name",
       header: "Source",
+      // The primary name column takes the free width: the table spans its card like every other table (Sam, 10 Dec 2026,
+      // #4686 "Column widths"); the secondary columns step aside below 56rem (hideBelow), so 1080 never scrolls (B5 on #4736).
+      fill: true,
       cell: (r) => (
-        // Capped at 12rem in a card under 72rem (the 852 px card at 1080: fr was 902/852 with a 24rem cap), 24rem above (B5 on #4736).
-        <span className="flex min-w-[10rem] max-w-[12rem] items-center gap-2 @6xl:max-w-[24rem]">
+        <span className="flex min-w-[10rem] items-center gap-2">
           <ProviderLogo provider={r.provider} className="size-4 shrink-0" decorative />
           <span className="min-w-0">
             <TruncatedText text={nameOf(r)} className="block" />
@@ -219,7 +211,7 @@ function SourcesTab() {
     {
       key: "kinds",
       header: "Produces",
-      // Capped with an ellipsis and the full list in its tooltip: the table keeps its natural width (B1, B4 on #4736).
+      // Capped with an ellipsis and the full list in its tooltip, so the free width goes to Source (B1, B4 on #4736).
       cell: (r) => <TruncatedText text={kindsText(r) || "-"} className="max-w-[12rem]" />,
       sortValue: (r) => kindsText(r),
       csv: (r) => kindsText(r),
@@ -300,25 +292,11 @@ function SourcesTab() {
     <div className="space-y-3" data-testid="ctem-signals-sources">
       {ConfirmEl}
       <AddSourceDialog open={adding} onOpenChange={setAdding} />
-      <SegmentedFilter
-        options={(Object.keys(SOURCES_VIEW_LABEL) as SourcesView[]).map((key) => ({ key, label: t_i18n(SOURCES_VIEW_LABEL[key]) }))}
-        value={view}
-        onChange={setView}
-        selection="radio"
-        ariaLabel={t_i18n("Sources view")}
-        testId="ctem-signals-sources-view"
-      />
-      {view === "matrix" ? (
-        <SignalsRoutingMatrix rows={rows} />
-      ) : (
       <DataTable
         rows={rows}
         columns={columns}
         rowKey={addedSourceKey}
         server={{ total: sources.data?.total ?? 0 }}
-        // No column takes the free width: the table stops at its natural width (Sam, 10 Dec 2026, #4686
-        // "Column widths"; B1 on #4736).
-        naturalWidth
         searchPlaceholder={t_i18n("Search sources")}
         filters={[
           {
@@ -395,7 +373,6 @@ function SourcesTab() {
         }
         rowTestId="ctem-signals-source-row"
       />
-      )}
     </div>
   );
 }

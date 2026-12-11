@@ -16,7 +16,7 @@ import { IconMark } from "@/components/ui/icon-mark";
 import { InfoLabel, InfoTip } from "@/components/ui/info-tip";
 import { TagList } from "@/components/ui/tag-list";
 import { DataTable, rowLinesOf, tableSkeletonRowCount, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
-import { readTableState, storedPageSize, TABLE_STORAGE_PREFIX } from "@/lib/data-table-state";
+import { readTableState, storedPageSize } from "@/lib/data-table-state";
 import { renderWithProviders } from "@/testing/providers";
 
 interface Row {
@@ -111,19 +111,6 @@ describe("DataTable", () => {
     const filled = COLUMNS.map((column) => (column.key === "runs" ? { ...column, fill: true } : column));
     renderTable({ columns: filled, layout: "fixed" });
     expect(screen.getByText("paused").closest("td")).not.toHaveAttribute("data-fill");
-  });
-
-  // Sam, 10 Dec 2026 (#4686 "Column widths"): a natural-width table gives no column the free width.
-  it("stops at its natural width: no fill column, the table marked for the lab render", () => {
-    const filled = COLUMNS.map((column) => (column.key === "runs" ? { ...column, fill: true } : column));
-    renderTable({ columns: filled, naturalWidth: true });
-    expect(screen.getByRole("table")).toHaveAttribute("data-natural-width", "true");
-    expect(screen.getByText("12").closest("td")).not.toHaveAttribute("data-fill");
-  });
-
-  it("keeps the full width without naturalWidth", () => {
-    renderTable();
-    expect(screen.getByRole("table")).not.toHaveAttribute("data-natural-width");
   });
 
   it("filters by a column value, counts the filter and clears it", () => {
@@ -301,29 +288,6 @@ describe("DataTable", () => {
       // overflowed by the scrollbar's width (UX round 1 on #1356, B1).
       expect(content.style.width).toBe("792px");
       expect(within(content).getByRole("button", { name: "Clear all filters" })).toBeInTheDocument();
-    } finally {
-      vi.useRealTimers();
-      width.mockRestore();
-      globalThis.ResizeObserver = original;
-    }
-  });
-
-  it("keeps the no-results row inside the table's own frame at natural width (UX round 2 on #4736, B5 class)", () => {
-    const original = globalThis.ResizeObserver;
-    // The Sources tab at 1080: an 852 px scroll area, the frame drawn on the table itself (2 px of border).
-    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(852);
-    globalThis.ResizeObserver = class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    } as unknown as typeof ResizeObserver;
-    vi.useFakeTimers();
-    try {
-      renderTable({ naturalWidth: true });
-      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "zulu" } });
-      act(() => vi.advanceTimersByTime(300));
-      // 852 drew the table 854/852: the row is the scroll area less the table's border.
-      expect(screen.getByTestId("data-table-no-results").style.width).toBe("850px");
     } finally {
       vi.useRealTimers();
       width.mockRestore();
@@ -587,26 +551,6 @@ describe("DataTable", () => {
     fireEvent.click(screen.getByRole("button", { name: /Columns/ }));
     fireEvent.click(within(screen.getByRole("group", { name: "Shown columns" })).getByRole("button", { name: "Status" }));
     expect(screen.queryByRole("columnheader", { name: "Status" })).toBeNull();
-  });
-
-  // #4686, UX advisory A1: a dragged width is kept per table, the table stays full width, a reset is in the column chooser.
-  it("offers a resize handle per column of a stored table, never without a storage key", () => {
-    const { unmount } = renderTable();
-    expect(screen.queryAllByTestId("column-resize-handle")).toHaveLength(0);
-    unmount();
-    renderTable({ storageKey: "resize-handles" });
-    expect(screen.getAllByTestId("column-resize-handle")).toHaveLength(COLUMNS.length);
-  });
-
-  it("draws a remembered width and puts every width back from the column chooser", () => {
-    localStorage.setItem(TABLE_STORAGE_PREFIX + "resize-kept", JSON.stringify({ widths: { status: 180 } }));
-    renderTable({ storageKey: "resize-kept" });
-    expect(screen.getByRole("columnheader", { name: /Status/ }).style.width).toBe("180px");
-    fireEvent.click(screen.getByRole("button", { name: /Columns/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Reset column widths" }));
-    expect(screen.getByRole("columnheader", { name: /Status/ }).style.width).toBe("");
-    expect(JSON.parse(localStorage.getItem(TABLE_STORAGE_PREFIX + "resize-kept") ?? "{}").widths).toEqual({});
-    expect(screen.queryByRole("button", { name: "Reset column widths" })).toBeNull();
   });
 
   it("never lists a headerless column in the picker and always draws it (#11289)", () => {

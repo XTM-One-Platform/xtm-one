@@ -296,8 +296,6 @@ interface StoredPreferences {
   hidden?: string[];
   /** Columns the user brought back, over their `hideBelow` width. */
   shown?: string[];
-  /** Column widths the user dragged, in px by column key (#4686, UX advisory A1). */
-  widths?: Record<string, number>;
 }
 
 function readPreferences(storageKey: string | undefined): StoredPreferences {
@@ -522,13 +520,6 @@ export interface DataTableProps<T> {
    * `auto` (default) lets the browser size the columns from their content.
    */
   layout?: "auto" | "fixed";
-  /**
-   * The table stops at its natural width (auto layout): no column takes the free width, the
-   * row actions sit right after the last column, and its frame hugs it; wider than its box it
-   * still scrolls (Sam, 10 Dec 2026, #4686 "Column widths": no empty band beside a short
-   * column). A `fill` column is ignored under it. Ignored under `layout="fixed"`.
-   */
-  naturalWidth?: boolean;
   /** Draws the table inside its own bordered card (default) or bare. */
   framed?: boolean;
   /**
@@ -665,7 +656,6 @@ function DataTableView<T>({
   onClearAll,
   density = "compact",
   layout = "auto",
-  naturalWidth = false,
   framed = true,
   fill = false,
   fitGrid = false,
@@ -681,9 +671,6 @@ function DataTableView<T>({
     const stored = readPreferences(storageKey);
     return { hidden: stored.hidden ?? [], shown: stored.shown ?? [] };
   });
-  // The widths the user dragged, kept per table with the other preferences; the table stays
-  // full width, the fill column (or the browser) takes what the resized columns leave.
-  const [widths, setWidths] = useState<Record<string, number>>(() => readPreferences(storageKey).widths ?? {});
   // The table's width, so a hideable column under its `hideBelow` width is hidden by the
   // picker state, not by CSS alone: the picker then says what is drawn and brings it back
   // (UX round 1 on #10020, B1). null until measured: the container query decides.
@@ -784,8 +771,7 @@ function DataTableView<T>({
   const widthClass = (column: DataTableColumn<T>) =>
     column.hideBelow && (!isPickable(column) || columnShown(column) === null) ? HIDE_BELOW[column.hideBelow] : undefined;
   /** A `fill` column takes the free width; beside it every other column stays on one line (#4188). */
-  const natural = naturalWidth && layout !== "fixed";
-  const hasFill = layout !== "fixed" && !natural && drawnColumns.some((column) => column.fill);
+  const hasFill = layout !== "fixed" && drawnColumns.some((column) => column.fill);
   const fillRole = (column: DataTableColumn<T>): "fill" | "fit" | undefined => (!hasFill ? undefined : column.fill ? "fill" : "fit");
   const fillClass = (column: DataTableColumn<T>) => {
     const role = fillRole(column);
@@ -910,24 +896,6 @@ function DataTableView<T>({
     writePreferences(storageKey, { ...readPreferences(storageKey), ...next });
   };
 
-  const resizeColumn = (key: string, width: number, final: boolean) => {
-    const next = { ...widths, [key]: width };
-    setWidths(next);
-    if (final) writePreferences(storageKey, { ...readPreferences(storageKey), widths: next });
-  };
-  const resetWidths = (key?: string) => {
-    const next = key ? Object.fromEntries(Object.entries(widths).filter(([item]) => item !== key)) : {};
-    setWidths(next);
-    writePreferences(storageKey, { ...readPreferences(storageKey), widths: next });
-  };
-  const userWidth = (column: DataTableColumn<T>) => (storageKey && layout !== "fixed" ? widths[column.key] : undefined);
-  const columnStyle = (column: DataTableColumn<T>) => {
-    const width = userWidth(column);
-    if (width !== undefined) return { width, minWidth: width, maxWidth: width };
-    return column.width !== undefined ? { width: column.width } : undefined;
-  };
-  const hasUserWidths = Object.keys(widths).length > 0;
-
   const setPageSize = (size: number) => {
     writePreferences(storageKey, { ...readPreferences(storageKey), pageSize: size });
     update({ pageSize: size });
@@ -998,12 +966,9 @@ function DataTableView<T>({
   // centred on the whole table, "Clear all filters" sat 41 px past the scroll edge of the
   // OpenRouter keys at 1080 (UX round 3 on #10601, A1). Sticky to the scroll area's left
   // edge, as wide as that area's client box (inside its border and its vertical scrollbar).
-  // At natural width the frame is the table's own border, inside the scroll box: the row stays inside it, else the
-  // 0-row state of the Sources tab drew 854/852 at 1080 (UX round 2 on #4736, B5 class).
-  const tableFrame = natural && framed ? 2 : 0;
   const visibleWidth =
     scrollClientWidth !== null
-      ? Math.max(0, scrollClientWidth - tableFrame)
+      ? scrollClientWidth
       : boxWidth === null
         ? undefined
         : Math.max(0, boxWidth - (framed ? 2 : 0));
@@ -1044,11 +1009,10 @@ function DataTableView<T>({
             <td
               key={column.key}
               data-fill={fillRole(column)}
-              style={userWidth(column) !== undefined ? columnStyle(column) : undefined}
               className={cn(
                 rowCellPadding,
                 column.align === "right" && "text-right tabular-nums",
-                userWidth(column) !== undefined ? "overflow-x-clip" : cellClip,
+                cellClip,
                 widthClass(column),
                 fillClass(column),
                 column.className,
@@ -1250,15 +1214,12 @@ function DataTableView<T>({
             "@container overflow-auto",
             // Not measured yet, or outside the app's page (a dialog): the former cap.
             scrollRoom === undefined && "max-h-[calc(100dvh-12rem)]",
-            // Natural width: the frame is drawn on the table, so it hugs the columns (the scroll box keeps the
-            // full width, as its container queries need a width of their own).
-            framed && !natural && "rounded-sm border border-elevation-subtle-soft",
+            framed && "rounded-sm border border-elevation-subtle-soft",
           )}
         >
           <table
             data-layout={layout}
-            data-natural-width={natural || undefined}
-            className={cn(natural ? "w-max" : "w-full", natural && framed && "border border-elevation-subtle-soft", layout === "fixed" && "table-fixed", density === "comfortable" ? "content-base" : "content-compact")}
+            className={cn("w-full", layout === "fixed" && "table-fixed", density === "comfortable" ? "content-base" : "content-compact")}
           >
             <thead ref={setTableHead} data-testid="data-table-head" className="sticky top-0 z-10 bg-elevation-hover text-default-secondary">
               <tr ref={setHeadRow}>
@@ -1286,12 +1247,7 @@ function DataTableView<T>({
                     align={column.align}
                     truncate={fixedLayout}
                     fill={fillRole(column)}
-                    style={columnStyle(column)}
-                    resize={
-                      storageKey && layout !== "fixed" && column.header && !column.fill
-                        ? { onResize: (width, final) => resizeColumn(column.key, width, final), onReset: () => resetWidths(column.key) }
-                        : undefined
-                    }
+                    style={column.width !== undefined ? { width: column.width } : undefined}
                     className={cn(
                       density === "compact" && "px-3",
                       widthClass(column),
@@ -1603,13 +1559,12 @@ function DataTableView<T>({
                 onFirstSort={onSort}
               />
             )}
-            {(hideableColumns.length > 0 || hasUserWidths) && !renderGrid && (
+            {hideableColumns.length > 0 && !renderGrid && (
               <ColumnsPill
                 iconOnly={compactToolbar}
                 columns={hideableColumns.map((column) => ({ key: column.key, label: t_i18n(column.header) }))}
                 hidden={hideableColumns.filter((column) => columnShown(column) === false).map((column) => column.key)}
                 onToggle={toggleHidden}
-                onResetWidths={hasUserWidths ? () => resetWidths() : undefined}
               />
             )}
             {paginate && (
@@ -1943,7 +1898,6 @@ export function ColumnsPill({
   countHidden = true,
   note,
   readOnly = false,
-  onResetWidths,
 }: {
   columns: { key: string; label: string }[];
   hidden: string[];
@@ -1956,8 +1910,6 @@ export function ColumnsPill({
   note?: ReactNode;
   /** The panel shows the columns without letting the viewer change them. */
   readOnly?: boolean;
-  /** The user resized columns: a last entry puts every width back to its default (#4686). */
-  onResetWidths?: () => void;
 }) {
   const { t_i18n } = useFormatter();
   const [open, setOpen] = useState(false);
@@ -1995,15 +1947,6 @@ export function ColumnsPill({
               </button>
             );
           })}
-          {onResetWidths && !readOnly && (
-            <button
-              type="button"
-              onClick={onResetWidths}
-              className="mt-1 flex w-full items-center gap-2 rounded-sm border-t border-elevation-subtle-soft px-2.5 py-1.5 text-left content-compact hover:bg-elevation-hover"
-            >
-              {t_i18n("Reset column widths")}
-            </button>
-          )}
           {note && <p className="mt-1 border-t border-elevation-subtle-soft px-2.5 pt-1.5 pb-1 content-caption text-default-secondary">{note}</p>}
         </FilterPillPanel>
       )}
