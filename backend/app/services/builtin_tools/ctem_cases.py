@@ -3019,7 +3019,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             name="update_ctem_case",
             description=(
                 "Change a CTEM case; applied_change passes gate ctem.production_change. "
-                "resolved needs evidence, reopening a reason; accepted_risk/dismissed need a person. "
+                "resolved needs evidence, reopen a reason; accepted_risk/dismissed need a person. "
                 "reason, evidence: 2000 chars. Busy: retry."
             ),
             input_schema={
@@ -3034,7 +3034,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "note": {"type": "string"},
                     "resolution_kind": {
                         "type": "string",
-                        "description": "resolved: not_relevant closes out of scope.",
+                        "description": "resolved: not_relevant = out of scope.",
                     },
                     "exploitation": {
                         "type": "array",
@@ -3064,7 +3064,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "gate": {
                         "type": "object",
-                        "description": ("A catalog gate outcome; by: level|pin when automatic."),
+                        "description": "Catalog gate outcome; by: level|pin if auto.",
                         "properties": {
                             "key": {"type": "string"},
                             "outcome": {"type": "string", "enum": ["passed_automatically", "waited", "answered"]},
@@ -3102,7 +3102,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "applied_change": {
                         "type": "object",
-                        "description": "A fix pushed via an integration.",
+                        "description": "Fix pushed by an integration.",
                         "properties": {
                             "integration": {"type": "string"},
                             "kind": {
@@ -3139,7 +3139,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "request_loop": {
                         "type": "boolean",
-                        "description": "Open case: rerun the loop; needs reason.",
+                        "description": "Open case: rerun loop; needs reason.",
                     },
                     "scoping": {"type": "object"},
                     "expected_state": {"type": "string", "description": "State read; refused if moved"},
