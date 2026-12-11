@@ -45,10 +45,13 @@ function page(path: string) {
 }
 
 describe("CtemInventory sources for administrators only", () => {
-  it("shows the Sources button and the Sources page to an administrator", () => {
+  it("shows the Configuration button to an administrator, named as on the Signals page", () => {
     auth.isAdmin = true;
     page("/ctem/inventory");
-    expect(screen.getByTestId("ctem-inventory-sources")).toBeTruthy();
+    const button = screen.getByTestId("ctem-inventory-sources");
+    // Sam, 11 Dec 2026: "Configuration" as on Signals, the page holds the sources and the destinations.
+    expect(button.textContent).toContain("Configuration");
+    expect(button.textContent).not.toContain("Sources");
   });
 
   it("opens the Sources page for an administrator, Asset matching under the syncs table with no header button", () => {
