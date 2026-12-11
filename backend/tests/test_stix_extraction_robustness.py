@@ -340,7 +340,7 @@ def test_the_extraction_tool_runs_under_its_own_timeout_within_the_runs_deadline
     (definition,), _ = build_stix_extraction_tool(None, None)
     assert definition.execution_timeout == EXECUTION_TIMEOUT_SECONDS > al.TOOL_EXECUTION_TIMEOUT_SECONDS
     assert al._tool_timeout_for(definition.name, 300, None, definition.execution_timeout) == EXECUTION_TIMEOUT_SECONDS
-    near = time.monotonic() + 60 + al._IN_LOOP_DEADLINE_RESERVE_SECS
+    near = time.monotonic() + 60 + al._closing_reserve_secs()
     assert al._tool_timeout_for(definition.name, 300, near, definition.execution_timeout) in (59, 60)
     assert al._tool_timeout_for("another_tool", 300) == 300
 

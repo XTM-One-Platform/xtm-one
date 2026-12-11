@@ -17,7 +17,7 @@ from app.services import ctem_remediation_decision as rd
 #: Where each figure of the options below was read (#2935): a scenario run and two what-ifs.
 SOURCES = {
     "cost": "treatment plan disable HTTP/2",
-    "expected_loss_before": "scenario run ingress outage",
+    "expected_loss_before": "what-if HTTP/2 off",
     "expected_loss_after": "what-if HTTP/2 off",
 }
 

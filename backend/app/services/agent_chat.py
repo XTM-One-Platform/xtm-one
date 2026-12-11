@@ -3127,6 +3127,26 @@ async def run_agent_chat(
     mcp_manager = None
     integ_exec = None
     _trace_closed = False
+    # The turn's conversation log, bound before the setup window so every exit
+    # (an exception, a cancellation, a timeout cut by the caller) can hand what
+    # the turn did to ``messages_out`` (#4781).
+    messages: list[ChatMessage] = []
+    _messages_out_filled = False
+
+    def _fill_messages_out() -> None:
+        """Hand the turn's log to ``messages_out`` exactly once, whatever the exit.
+
+        A delegated run that worked then failed on a model call (or was cut by
+        its timeout) kept no log and counted no action: its caller records
+        ``messages_out`` on the run, and only the success and transfer exits
+        filled it (#4781). Synchronous, so it also runs on a cancellation.
+        """
+        nonlocal _messages_out_filled
+        if messages_out is None or _messages_out_filled:
+            return
+        _messages_out_filled = True
+        messages_out.extend(messages)
+
     # The transient states this turn answered in, published to an evaluation
     # (``DEGRADED_KEY``), which never reuses such an answer (#689).
     _eval_degraded: list[dict[str, Any]] = []
@@ -3305,6 +3325,9 @@ async def run_agent_chat(
                 # The messages one channel turn answers at once.
                 **_coalesced_trace_metadata(context),
             },
+            # The run this turn works for (a delegated task's own run): a
+            # lookup by run id finds the turn's trace (#4781).
+            run_id=parent_run_id,
             parent_trace_ctx=parent_trace_ctx,
         )
         if evaluation_mode:
@@ -9489,8 +9512,7 @@ async def run_agent_chat(
 
                     # A transfer returns from here rather than through the
                     # loop's exit, the other place ``messages_out`` is filled.
-                    if messages_out is not None:
-                        messages_out.extend(messages)
+                    _fill_messages_out()
 
                     final_agent_id = _inner_transfer_id or target_agent_id
                     return transferred_text, final_agent_id
@@ -9569,8 +9591,7 @@ async def run_agent_chat(
                 )
 
             # ── Populate messages_out for callers that need tool traces ─
-            if messages_out is not None:
-                messages_out.extend(messages)
+            _fill_messages_out()
 
             # ── Inject code interpreter images into response ──────────
             if code_images:
@@ -9766,6 +9787,7 @@ async def run_agent_chat(
             if on_event:
                 await on_event({"status": "error", "error_type": overflow_error_type(coe)})
             await _fail_chat_parent_run(str(coe))
+            _fill_messages_out()
             # Pool-funded on purpose: the provider answered, the request
             # was too big for it.
             await _refund_failed_turn("context overflow")
@@ -9804,6 +9826,7 @@ async def run_agent_chat(
                 if on_event:
                     await on_event({"status": "error", "error_type": "request_too_large"})
                 await _fail_chat_parent_run(str(exc))
+                _fill_messages_out()
                 await _refund_failed_turn("request too large")
                 # The provider refused a real request: record it as a failed call.
                 _publish_eval_result(
@@ -9815,6 +9838,8 @@ async def run_agent_chat(
                 _finish_trace(error=str(exc))
                 return REQUEST_TOO_LARGE_STREAMING_MESSAGE, None
 
+            # The calls made before the failure reach the caller's run (#4781).
+            _fill_messages_out()
             # Mark chat parent run as failed if one was created
             await _fail_chat_parent_run(str(exc))
             await _refund_failed_turn("agent loop failure", exc)
@@ -9843,6 +9868,9 @@ async def run_agent_chat(
             # "we never reached a model" is a fact about where we are in the
             # turn, not a string in an error message.
             await _refund_failed_turn("setup failure", exc, free=True)
+        # A cancellation (a caller's timeout through ``asyncio.wait_for``) or
+        # any failure keeps the turn's log for the caller's run (#4781).
+        _fill_messages_out()
         _finish_trace(error=str(exc))
         raise
 

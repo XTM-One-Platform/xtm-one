@@ -1367,6 +1367,24 @@ NO_EXPOSURE_SEVERITY = "P3"
 NO_EXPOSURE_CAP = "no_exposure_recorded"
 
 
+#: #4790: the name of the cap on a passive surface crypto drift (no CVE, not quantum-vulnerable).
+CRYPTO_DRIFT_CAP = "crypto_drift"
+
+
+def is_benign_crypto_drift(facts: SignalFacts) -> bool:
+    """#4790: a surface signal raised by a passive TLS posture drift, with no CVE and no quantum flag (pure).
+
+    The attack-surface pass writes ``crypto_change`` and ``passive`` on its crypto findings; a drift
+    that carries a CVE or flags quantum-vulnerable cryptography keeps the severity table.
+    """
+    if facts.trigger_path not in SURFACE_PATHS or not isinstance(facts.evidence, dict):
+        return False
+    evidence = facts.evidence
+    if not str(evidence.get("crypto_change") or "").strip() or evidence.get("quantum_vulnerable") is True:
+        return False
+    return not _cve_ids(facts)
+
+
 def records_no_exposure(facts: SignalFacts) -> bool:
     """#4243: a surface signal whose evidence records its ports and lists none (pure).
 
@@ -1896,6 +1914,12 @@ def decide(
         # criticality of a primary asset alone (an inferred rule link in the case seen), the cap named.
         record["severity_uncapped"] = severity
         record["severity_capped_by"] = NO_EXPOSURE_CAP
+        severity = NO_EXPOSURE_SEVERITY
+    if is_benign_crypto_drift(facts) and severity < NO_EXPOSURE_SEVERITY:
+        # #4790: a passive crypto drift with no CVE confirms no weakness: never P1 or P2 on the
+        # criticality of the asset alone until an active check confirms one, the cap named.
+        record.setdefault("severity_uncapped", severity)
+        record["severity_capped_by"] = CRYPTO_DRIFT_CAP
         severity = NO_EXPOSURE_SEVERITY
     if found_class == "weakness" and record["scope"].get("primary_asset_basis") == "inferred":
         # #4557: an inferred primary asset link never lifts a finding above its own severity (none
