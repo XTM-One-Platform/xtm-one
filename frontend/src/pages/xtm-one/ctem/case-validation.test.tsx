@@ -11,7 +11,7 @@ import { MemoryRouter } from "react-router-dom";
 import { renderWithProviders } from "@/testing/providers";
 import { CaseLoopProvider } from "./CaseSectionReason";
 import type { CtemCaseEvent } from "@/hooks/api/useCtemCasesApi";
-import { autoPassReason, chosenOptionLabel, latestValidations } from "./case-validation";
+import { autoPassReason, chosenOptionLabel, isExposureProof, latestValidations } from "./case-validation";
 
 const state = vi.hoisted(() => ({ items: [] as unknown[], calls: [] as unknown[] }));
 
@@ -228,6 +228,39 @@ describe("CaseValidation", () => {
     );
     expect(screen.queryByTestId("ctem-case-scenario-link")).toBeNull();
     expect(screen.getByText(reason)).toBeTruthy();
+  });
+
+  // #4802: the initial exposure proof is labelled apart from the re-tests, and the next check is shown.
+  it("labels an initial exposure proof apart from a re-test, a failed proof read as the exposure it confirms", () => {
+    expect(isExposureProof({ evidence_type: "exposure" })).toBe(true);
+    expect(isExposureProof({ evidence_type: "validation" })).toBe(false);
+    expect(isExposureProof({})).toBe(false);
+    const rows = [
+      { ...SAFE, ref: "proof", result: "failed" as const, evidence_type: "exposure", run_order: undefined, at: "2026-11-20T10:00:00Z" },
+      { ...SAFE, ref: "retest", kind: "retest", result: "failed" as const, evidence_type: "remediation", run_order: undefined },
+    ];
+    renderWithProviders(<CaseValidation caseId="c1" validations={rows} history={[]} />);
+    const kinds = screen.getAllByTestId("ctem-case-validation-kind").map((k) => k.textContent);
+    expect(kinds).toEqual(["Initial exposure proof"]);
+    const words = screen.getAllByTestId("ctem-case-validation-result").map((b) => b.textContent);
+    expect(words).toEqual(["Failed", "Exposure confirmed"]);
+  });
+
+  it("shows the next check of a validating case, or the stall the sweep raised, and nothing on another state", () => {
+    const next_check = { kind: "time" as const, due_at: "2026-12-12T09:00:00Z", action: "re-read the versions", after_sla: false };
+    const { unmount } = renderWithProviders(
+      <CaseValidation caseId="c1" validations={[SAFE]} history={[]} caseState="validating" nextCheck={next_check} />,
+    );
+    expect(screen.getByTestId("ctem-case-next-check").textContent).toContain("re-read the versions");
+    expect(screen.queryByTestId("ctem-case-validation-stalled")).toBeNull();
+    unmount();
+    const second = renderWithProviders(
+      <CaseValidation caseId="c1" validations={[]} history={[]} caseState="validating" stalledSince="2026-12-10T08:00:00Z" />,
+    );
+    expect(screen.getByTestId("ctem-case-validation-stalled").textContent).toContain("nothing waits on a person since");
+    second.unmount();
+    renderWithProviders(<CaseValidation caseId="c1" validations={[SAFE]} history={[]} caseState="resolved" nextCheck={next_check} />);
+    expect(screen.queryByTestId("ctem-case-validation-next")).toBeNull();
   });
 
   it("names each provider as the Integrations catalog does, with its logo, the key only when unknown (#4603)", () => {

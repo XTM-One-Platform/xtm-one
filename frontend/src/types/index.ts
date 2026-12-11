@@ -6661,6 +6661,8 @@ export interface WorkItemAskOption {
   confirm?: boolean;
   /** Answering with it records the answer and leaves the item waiting, nothing dispatched (#1719, #2500). */
   keeps_waiting?: boolean;
+  /** Its answer is a value the person types: refused without the text, the card requires the field (#4794). */
+  needs_text?: boolean;
 }
 
 /** `work_items.ask` (#9437): the question a person answers, as the agent wrote it. */
@@ -6671,6 +6673,8 @@ export interface WorkItemAsk {
   /** The whole context when the card's cap cut `context` (#2800): written by the platform, shown under "Full context". */
   context_full?: string | null;
   options?: WorkItemAskOption[];
+  /** How the card words the text field of a `needs_text` option (#4794). */
+  text_label?: string | null;
   /** The key of the option the agent recommends. */
   recommendation?: string | null;
   /** When the answer is needed, ISO-8601 UTC. */
