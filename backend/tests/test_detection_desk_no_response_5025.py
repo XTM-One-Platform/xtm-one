@@ -92,15 +92,24 @@ async def test_a_gap_without_missing_controls_offers_no_accept_option(
     assert [o["key"] for o in filed[0]["ask"]["options"]] == ["done", "declined"]
 
 
-async def test_no_rule_on_a_detected_outcome_is_refused(
+async def test_no_response_with_a_failed_detection_is_refused(
     validated: SimpleNamespace,  # noqa: F811
     filed: list[dict[str, Any]],  # noqa: F811
 ) -> None:
-    answer = await _propose(validated, root_cause="no_rule", missing=["prevention"])
-    assert isinstance(answer, str) and "no_response" in answer and "Nothing was written" in answer
     wrong = await _propose(validated, root_cause="no_response", missing=["detection"])
-    assert isinstance(wrong, str) and "Nothing was written" in wrong
+    assert isinstance(wrong, str) and "no_rule" in wrong and "Nothing was written" in wrong
     assert filed == [] and validated.written() == []
+
+
+async def test_a_prevention_only_inject_missed_outright_may_be_no_rule(
+    validated: SimpleNamespace,  # noqa: F811
+    filed: list[dict[str, Any]],  # noqa: F811
+) -> None:
+    # missing lists only the failed expectations: an inject with no detection expectation that was
+    # missed outright also reads missing [prevention], so a detection-absent cause stands.
+    answer = await _propose(validated, root_cause="no_rule", missing=["prevention"])
+    assert isinstance(answer, dict) and answer["recorded"] == "detection_gap"
+    assert filed[0]["ask"]["question"] == "Deploy the drafted detection rule?"
 
 
 def test_the_desk_and_the_tool_know_no_response() -> None:

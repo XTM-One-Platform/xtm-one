@@ -2641,20 +2641,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
     def _incoherent_cause(root_cause: str, controls: list[str]) -> str:
         """Why the root cause contradicts the missing controls (#5025), empty when it does not.
 
-        A gap whose detection fired (``missing`` names controls, detection not among them) never
-        carries a cause that says the detection is absent, so its card never asks to deploy a rule
-        that exists; ``no_response`` is only for such a gap.
+        ``missing`` lists the controls whose expectation failed, so detection absent from it does
+        not prove the detection fired (an inject that carried only a prevention expectation and was
+        missed outright has the same ``missing``): a detection-absent cause is never refused on it.
+        Detection named in ``missing`` does prove the detection failed, so ``no_response``, which
+        says it fired, is refused there.
         """
-        if not controls:
-            return ""
-        detected = "detection" not in controls
-        if detected and root_cause in _DETECTION_ABSENT_CAUSES:
+        if root_cause == "no_response" and "detection" in controls:
             return (
-                f"root_cause {root_cause} says the detection is missing, but missing ({', '.join(controls)}) "
-                "says it fired: a detected but not prevented gap is no_response. Nothing was written."
+                "root_cause no_response means the detection fired, but missing names detection: "
+                f"use one of {', '.join(_DETECTION_ABSENT_CAUSES)} or unknown. Nothing was written."
             )
-        if not detected and root_cause == "no_response":
-            return "root_cause no_response means the detection fired, but missing names detection. Nothing was written."
         return ""
 
     def _gap_identity(asset: str, technique: str, root_cause: str) -> str:
