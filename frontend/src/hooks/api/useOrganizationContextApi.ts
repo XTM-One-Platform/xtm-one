@@ -143,10 +143,15 @@ export function useTicketingSyncOptions(
   enabled: boolean,
 ) {
   const params = new URLSearchParams({ ...target, q: query });
+  const targetKey = [...KEY, "ticketing-sync-options", target.integration, target.project, target.record_type, target.assignee];
   return useQuery<TicketingSyncOptions>({
-    queryKey: [...KEY, "ticketing-sync-options", target.integration, target.project, target.record_type, target.assignee, query],
+    queryKey: [...targetKey, query],
     queryFn: () => api.get(`/organization-context/ticketing/sync-options?${params.toString()}`),
     enabled: enabled && Boolean(target.integration && target.project),
+    // A new user search keeps the fields and users of the same target on screen until it answers
+    // (review of #4918); another target never shows the previous target's options.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery && targetKey.every((part, index) => previousQuery.queryKey[index] === part) ? previous : undefined,
     staleTime: 60_000,
     retry: false,
     throwOnError: false,

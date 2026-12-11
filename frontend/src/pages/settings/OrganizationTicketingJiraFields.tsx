@@ -21,6 +21,7 @@ import { SettingsField, SettingsFieldGrid, settingsFieldHintId, settingsFieldLab
 import { SettingsReadField } from "@/components/ui/settings-read-view";
 import { Tip } from "@/components/ui/tooltip";
 import { useTicketingSyncOptions } from "@/hooks/api/useOrganizationContextApi";
+import { useDebounce } from "@/hooks/useDebounce";
 import { useFormatter } from "@/i18n";
 import { CASE_SEVERITIES, type TicketingSync } from "@/lib/organization-profile";
 
@@ -33,6 +34,9 @@ const JIRA_FIELD_INFO = {
   assignee:
     "The Jira user every new ticket is assigned to. Example: the on-call engineer of the security team. Used by the CTEM case sync when it opens a ticket, never on an update. Empty: new tickets are unassigned.",
 } as const;
+
+/** The assignee search is sent once typing pauses this long, not on every keystroke. */
+const USER_SEARCH_DEBOUNCE_MS = 300;
 
 /** At most this many project fields are mapped (the backend refuses more). */
 const MAX_MAPPED_FIELDS = 10;
@@ -52,7 +56,8 @@ interface Props {
 export function OrganizationTicketingJiraFields({ sync, target, editing, set, idPrefix, refusal = null, onRefusalClear }: Props) {
   const { t_i18n } = useFormatter();
   const [userQuery, setUserQuery] = useState("");
-  const options = useTicketingSyncOptions({ ...target, record_type: sync.record_type, assignee: sync.assignee }, userQuery, true);
+  const searchedUsers = useDebounce(userQuery.trim(), USER_SEARCH_DEBOUNCE_MS);
+  const options = useTicketingSyncOptions({ ...target, record_type: sync.record_type, assignee: sync.assignee }, searchedUsers, true);
   const fields = options.data?.fields ?? null;
   // Never a raw Jira id where a person reads (UX r1 B1 of #4918): a name not read is a named state.
   const fieldName = (fieldId: string) =>

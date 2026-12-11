@@ -16,6 +16,7 @@ import { ticketingRefusalOf, ticketingSyncRefusalOf, ticketingSyncRefusalText, t
 
 const SOURCE = readFileSync(resolve(__dirname, "OrganizationTicketingJiraFields.tsx"), "utf8");
 const CARD = readFileSync(resolve(__dirname, "OrganizationTicketingSync.tsx"), "utf8");
+const HOOKS = readFileSync(resolve(__dirname, "../../hooks/api/useOrganizationContextApi.ts"), "utf8");
 const echo = (text: string) => text;
 
 describe("ticketing sync refusals (#4899)", () => {
@@ -111,6 +112,12 @@ describe("OrganizationTicketingJiraFields form standard (#4899)", () => {
 
   it("searches the assignable users on the server", () => {
     expect(SOURCE).toMatch(/onSearchChange=\{setUserQuery\}/);
+  });
+
+  it("debounces the user search and keeps the options on screen while it runs (review of #4918)", () => {
+    expect(SOURCE).toMatch(/useDebounce\(userQuery\.trim\(\), USER_SEARCH_DEBOUNCE_MS\)/);
+    expect(SOURCE).not.toMatch(/assignee: sync\.assignee \}, userQuery,/);
+    expect(HOOKS).toMatch(/placeholderData: \(previous, previousQuery\) =>/);
   });
 
   it("shows the Jira controls for a Jira target only", () => {
