@@ -2468,6 +2468,80 @@ _WAIT_TIMEOUT_RESULT = WaitResult(
 )
 
 
+def _closing_reserve_secs() -> float:
+    """Seconds of the run's budget no tool call may use: the closing window (#4789).
+
+    A tool cut by the deadline returns with this much left, which is enough to
+    START one more iteration (``_IN_LOOP_MIN_REMAINING_SECS``) plus the in-loop
+    reserve, so the model gets a real turn to record its state and answer
+    instead of the backstop's pre-built fallback. Read at call time: tests
+    patch the two constants it is derived from.
+    """
+    return float(_IN_LOOP_MIN_REMAINING_SECS) + _IN_LOOP_DEADLINE_RESERVE_SECS
+
+
+# A tool call needs at least this many seconds past the closing window to be
+# worth starting; below it the call is answered unrun (#4789).
+_CLOSING_MIN_TOOL_SECS = 1.0
+
+# The closing-window nudge fires once, when the remaining budget falls under
+# this multiple of the closing reserve, on a run whose whole budget is at least
+# twice that window (a short run is told nothing it does not already live by).
+_CLOSING_NUDGE_RESERVE_MULTIPLE = 3
+
+
+def _closing_window_nudge(remaining: float) -> str:
+    """The one-shot system nudge of a run entering its closing window (#4789)."""
+    return (
+        "[SYSTEM - closing window] About "
+        f"{int(remaining)} s of this run's time budget remain. Do not start long "
+        "calls (a consult, a wait, a long job): every tool call is cut "
+        f"{int(_closing_reserve_secs())} s before the deadline. Write your state "
+        "and follow-ups now, then produce the final answer."
+    )
+
+
+def _closing_window_refusal(name: str, wall_clock_deadline: float | None) -> str | None:
+    """The answer of a tool call issued inside the closing window, else ``None`` (#4789).
+
+    Started there, the call could only be cut at once, and every second it ran
+    would come out of the turn the model needs to record its state and answer.
+    """
+    if wall_clock_deadline is None:
+        return None
+    remaining = wall_clock_deadline - time.monotonic()
+    if remaining - _closing_reserve_secs() >= _CLOSING_MIN_TOOL_SECS:
+        return None
+    return (
+        f"Not started: tool '{name}' was called with {max(0, int(remaining))} s left "
+        "of this run's time budget, which is kept for closing. Record your state "
+        "and follow-ups and produce the final answer now."
+    )
+
+
+def _tool_timeout_content(name: str, timeout: float, tier_timeout: float) -> str:
+    """The tool result of a call that timed out; a deadline cut says so (#4789)."""
+    content = f"Error: tool '{name}' timed out after {timeout}s. Try a simpler query or a different approach."
+    if timeout < tier_timeout:
+        content += (
+            " It was cut by the run's time budget, not by its own limit: the time "
+            "left is kept for closing. Record your state and follow-ups and "
+            "produce the final answer now."
+        )
+    return content
+
+
+def _tool_tier_timeout(name: str, effective: float, declared: int = 0) -> float:
+    """The timeout of a tool's tier, before any wall-clock cap."""
+    if declared > 0:
+        return declared
+    if name in _AGENT_TOOL_NAMES:
+        return _AGENT_TOOL_TIMEOUT
+    if name == WAIT_TOOL_NAME:
+        return WAIT_TOOL_TIMEOUT
+    return effective
+
+
 def _tool_timeout_for(
     name: str,
     effective: float,
@@ -2484,27 +2558,20 @@ def _tool_timeout_for(
     report it to the model as a tool failure.
 
     With a ``wall_clock_deadline`` every tier is also capped to what remains of
-    the run's budget, like the in-loop LLM calls (``_remaining_llm_timeout``):
-    a call still running at the deadline is cancelled together with the whole
+    the run's budget minus the closing reserve (``_closing_reserve_secs``): a
+    call still running at the deadline is cancelled together with the whole
     run by the caller's outer ``asyncio.wait_for``, while one that times out
-    here returns to the loop, whose deadline guard then answers with what the
-    run gathered.
+    here returns to the loop with enough time left for one more model turn,
+    which records the run's state and answers (#4789).
 
     ``declared`` is the tool's own ``ToolDefinition.execution_timeout``: a
     tool whose one call does long work by design declares it, and it replaces
     the regular ceiling as the agent tier does.
     """
-    if declared > 0:
-        timeout = declared
-    elif name in _AGENT_TOOL_NAMES:
-        timeout = _AGENT_TOOL_TIMEOUT
-    elif name == WAIT_TOOL_NAME:
-        timeout = WAIT_TOOL_TIMEOUT
-    else:
-        timeout = effective
+    timeout = _tool_tier_timeout(name, effective, declared)
     if wall_clock_deadline is None:
         return timeout
-    remaining = wall_clock_deadline - time.monotonic() - _IN_LOOP_DEADLINE_RESERVE_SECS
+    remaining = wall_clock_deadline - time.monotonic() - _closing_reserve_secs()
     return min(timeout, max(1, int(remaining)))
 
 
@@ -12900,6 +12967,7 @@ async def run_agent_loop(
         else None
     )
     wall_clock_nudge_injected = False
+    closing_nudge_injected = False
     # Wait pauses are not "acting" time: Stage-1 / wall-clock "stop exploring"
     # nudges must not fire because the parent spent five minutes parked.
     _wait_paused_total = 0.0
@@ -13333,6 +13401,29 @@ async def run_agent_loop(
                     "I will prioritize consolidating results and finishing."
                 ),
             )
+
+        # ── Closing-window nudge (#4789) ──────────────────────────────
+        # One-shot, near the end: the 50% nudge above fires once, long
+        # before a late long call can eat the turn that records the run's
+        # state. Told the time left and that every call is cut before the
+        # closing window, the model writes its state before the deadline.
+        if (
+            wall_clock_deadline is not None
+            and _wall_clock_total is not None
+            and not closing_nudge_injected
+            and _wall_clock_total >= 2 * _CLOSING_NUDGE_RESERVE_MULTIPLE * _closing_reserve_secs()
+        ):
+            _closing_remaining = wall_clock_deadline - _watchdog_now
+            if _closing_remaining < _CLOSING_NUDGE_RESERVE_MULTIPLE * _closing_reserve_secs():
+                closing_nudge_injected = True
+                logger.warning(
+                    "Agent loop entering its closing window at iteration %d: "
+                    "%.0fs of %.0fs remain — injecting the closing nudge",
+                    iteration + 1,
+                    _closing_remaining,
+                    _wall_clock_total,
+                )
+                messages.append(LLMMessage(role="system", content=_closing_window_nudge(_closing_remaining)))
 
         _offer_checkpoint()
 
@@ -16444,6 +16535,12 @@ async def run_agent_loop(
                 """
                 from app.services.tool_classification import classify_tool_name
 
+                # Issued inside the closing window: answered unrun, so the
+                # time left stays the model's to record state and answer (#4789).
+                # The live deadline (a wait extends it), read at the call.
+                if (closing := _closing_window_refusal(tc.name, wall_clock_deadline)) is not None:  # noqa: B023
+                    logger.warning("Tool '%s' (id=%s) not started: closing window", tc.name, tc.id)
+                    return ToolResult(tool_call_id=tc.id, content=closing, is_error=False)
                 call = _exec_call(tc)
                 if (
                     turn_writer_bound()
@@ -17954,10 +18051,10 @@ async def run_agent_loop(
                         tc.id,
                         _agent_tool_target_ctx(tc),
                     )
-                    content = (
-                        f"Error: tool '{tc.name}' timed out after "
-                        f"{_tc_timeout}s. Try a simpler query or "
-                        f"a different approach."
+                    content = _tool_timeout_content(
+                        tc.name,
+                        _tc_timeout,
+                        _tool_tier_timeout(tc.name, effective_tool_timeout, _declared_timeout(tc.name)),
                     )
                     messages.append(
                         LLMMessage(
@@ -18692,10 +18789,10 @@ async def run_agent_loop(
                             tc.id,
                             _agent_tool_target_ctx(tc),
                         )
-                        content = (
-                            f"Error: tool '{tc.name}' timed out after "
-                            f"{_par_timeout}s. Try a simpler query or "
-                            f"a different approach."
+                        content = _tool_timeout_content(
+                            tc.name,
+                            _par_timeout,
+                            _tool_tier_timeout(tc.name, effective_tool_timeout, _declared_timeout(tc.name)),
                         )
                         _track_tool_result(tc.name, is_error=True, result_content=content)
                         await _emit(
