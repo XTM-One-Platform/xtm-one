@@ -20,7 +20,9 @@ booted, and the process answering is an older one - the rollout is in
 progress, unless the answering build's commit contains the newest one's
 (``read_rollout``: then the newest is an ancestor that booted first,
 ``superseded``) -, or the previous build was still seen after the newest one's first
-boot and recently - it may still be draining -, else the rollout is complete.
+boot and recently - it may still be draining, or, still seen
+:data:`RELEASE_SETTLE_LIMIT` or more after that boot, ``mixed`` (mixed-version
+serving, #4843) -, else the rollout is complete.
 Nothing is known of a deploy before its first pod boots and records itself.
 
 A build's rollout complete raises the platform event ``platform.release.deployed``
@@ -631,6 +633,10 @@ def history_note(windows: list[ReleaseWindow], window_start: datetime | None = N
 ROLLOUT_UNKNOWN = "unknown"
 ROLLOUT_IN_PROGRESS = "in_progress"
 ROLLOUT_DRAINING = "draining"
+#: The newest build answers and the previous one is still seen within :data:`DRAIN_GRACE`, last seen
+#: :data:`RELEASE_SETTLE_LIMIT` or more after the newest one's first boot: a lingering pod or worker on the old
+#: image, mixed-version serving rather than a drain about to end (#3970, decided here since #4843).
+ROLLOUT_MIXED = "mixed"
 ROLLOUT_COMPLETE = "complete"
 ROLLOUT_ROLLED_BACK = "rolled_back"
 #: The newest build by first boot is an ancestor of the one answering: the answering build is the deployed one,
@@ -673,16 +679,16 @@ class Rollout:
                 f"rollout in progress: {self.newest.label}, started {started} (its first pod booted); this answer "
                 f"comes from {self.answered_by}, still serving"
             )
+        if self.state == ROLLOUT_MIXED and self.previous is not None:
+            # #3970: an older build still answering long after the newest one booted is mixed-version serving
+            # (a lingering pod or worker on the old image), not a drain about to end. The state carries it (#4843).
+            return (
+                f"mixed versions: {self.newest.label} serves since {started} and the previous build "
+                f"{self.previous.label} was still seen at {self.previous.last_seen_at.isoformat()}, more than "
+                f"{int(RELEASE_SETTLE_LIMIT.total_seconds() // 60)} minutes later; a process on the older build "
+                "still runs"
+            )
         if self.state == ROLLOUT_DRAINING and self.previous is not None:
-            if self.previous.last_seen_at - self.newest.first_seen_at >= RELEASE_SETTLE_LIMIT:
-                # #3970: an older build still answering long after the newest one booted is mixed-version serving
-                # (a lingering pod or worker on the old image), not a drain about to end.
-                return (
-                    f"mixed versions: {self.newest.label} serves since {started} and the previous build "
-                    f"{self.previous.label} was still seen at {self.previous.last_seen_at.isoformat()}, more than "
-                    f"{int(RELEASE_SETTLE_LIMIT.total_seconds() // 60)} minutes later; a process on the older build "
-                    "still runs"
-                )
             return (
                 f"rollout of {self.newest.label} started {started}; the previous build {self.previous.label} was "
                 f"still seen at {self.previous.last_seen_at.isoformat()} and may still be draining"
@@ -741,6 +747,10 @@ def rollout(
     older build serves (a rollback is not a new row). ``draining`` when it is
     the one answering, but the previous build was still seen after its first
     boot and within :data:`DRAIN_GRACE` of *now*: its pods may still be serving.
+    ``mixed`` in that same case when the previous build was last seen
+    :data:`RELEASE_SETTLE_LIMIT` or more after the newest one's first boot: a
+    process on the older build still runs, mixed-version serving and not a
+    drain about to end (#4843; the state and the words are decided once here).
     ``complete`` otherwise; ``unknown`` with nothing recorded.
 
     The windows rank builds by first boot, not by commit: *running_carries_newest*
@@ -774,6 +784,8 @@ def rollout(
         and previous.last_seen_at > newest.first_seen_at
         and moment - previous.last_seen_at < DRAIN_GRACE
     ):
+        if previous.last_seen_at - newest.first_seen_at >= RELEASE_SETTLE_LIMIT:
+            return Rollout(ROLLOUT_MIXED, newest, answered_by, previous)
         return Rollout(ROLLOUT_DRAINING, newest, answered_by, previous)
     return Rollout(ROLLOUT_COMPLETE, newest, answered_by, previous)
 
