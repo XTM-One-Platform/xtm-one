@@ -161,6 +161,7 @@ class _Clock:
 @pytest.fixture
 def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     from app.services import ctem_case_delete, ctem_case_loop, ctem_cases_store
+    from app.services import ctem_case_side_findings as side_findings
     from app.services import organization_context as org_context
 
     state = SimpleNamespace(cases=[], members={}, signals={}, records={}, cancelled=[], released=[], clock=_Clock())
@@ -218,6 +219,11 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(rescope, "_sync_ids", _syncs)
     monkeypatch.setattr(rescope, "_release", _release)
     monkeypatch.setattr(rescope, "_gate_holds", _no_gate)
+
+    async def _no_side_findings(*_a: Any, **_k: Any) -> list[str]:
+        return []  # #4994: these cases hold no side finding (test_ctem_case_side_findings_4994 covers the guard)
+
+    monkeypatch.setattr(side_findings, "record_pending_before_close", _no_side_findings)
     monkeypatch.setattr(ctem_case_loop, "locked_case", _locked)
     monkeypatch.setattr(ctem_case_delete, "cancel_case_work", _cancel)
     monkeypatch.setattr(ctem_cases_store, "answer_open_evidence_requests", _answer)
