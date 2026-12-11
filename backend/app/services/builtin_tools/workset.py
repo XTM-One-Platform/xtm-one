@@ -80,6 +80,7 @@ def list_item_line(item: Any) -> str:
             else ""
         )
         + f"\n  {item.summary or '(not summarised yet)'}"
+        + (f"\n  waiting on: {stage}" if (stage := getattr(item, "stage", None)) else "")
         + (f"\n  source: {_one_line(source_url, 300)}" if (source_url := getattr(item, "source_url", None)) else "")
         + f"\n  {cite}"
     )
@@ -957,7 +958,9 @@ def build_workset_tools(
                         "type": "string",
                         "description": (
                             "The document's full text. Give this OR "
-                            "'knowledge_document_id', never both."
+                            "'knowledge_document_id', never both. A long text is "
+                            "accepted: summarised from its first 12,000 characters, "
+                            "searchable whole."
                         ),
                     },
                     "knowledge_document_id": {

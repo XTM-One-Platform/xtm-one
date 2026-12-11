@@ -87,7 +87,7 @@ import logging
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select
@@ -697,6 +697,11 @@ async def _process_one(
             # and nothing to decide.
             return _Outcome()
         prepared = await _prepare_call(db, pair[0])
+        if not isinstance(prepared, _Verdict) and pair[1].processing_started_at is None:
+            # The FIRST attempt's start, as the claim path records it: an `auto`
+            # workset gets duration samples, so progress can give an ETA (#5065).
+            # Not on a refusal (a spent budget): nothing was started.
+            pair[1].processing_started_at = datetime.now(UTC)
         # Commit BEFORE the call: the reservation's row lock ends here.
         await db.commit()
 
@@ -1952,6 +1957,19 @@ def _retry_key(document_id: uuid.UUID) -> str:
     cannot schedule a second retry.
     """
     return f"workset-auto-pass-{document_id}-{uuid.uuid4().hex[:8]}"
+
+
+def retry_due_at(item: WorksetItem) -> datetime | None:
+    """When the transient retry the pass scheduled for *item* runs, or None (#5065).
+
+    The delay `_requeue` used for the attempt recorded on the item, counted from
+    the write that recorded it.
+    """
+    attempt = item.attempt_count or 0
+    if attempt <= 0 or item.updated_at is None:
+        return None
+    delay = _RETRY_DELAY_SECONDS[min(attempt - 1, len(_RETRY_DELAY_SECONDS) - 1)]
+    return item.updated_at + timedelta(seconds=delay)
 
 
 async def _requeue(document_id: uuid.UUID, attempt: int, *, key: str) -> bool:
