@@ -2280,8 +2280,14 @@ def package_ref(package: dict[str, Any] | None) -> str | None:
     """The reference of a threat package a review gate is bound to (#4177), ``None`` without a Grouping.
 
     ``package:<grouping uuid>`` then ``@<draft id>`` when the package sits in a
-    draft (its page is the draft page). The Grouping is read by its UUID, so its
-    internal id and its STIX id (``grouping--<uuid>``) name the same package.
+    draft (its page is the draft page). The UUID is the one *package* names,
+    its internal id or the UUID of a ``grouping--<uuid>`` it was given as. In
+    OpenCTI these are not the same Grouping identity: the standard id is a
+    UUIDv5 of the Grouping's contributing properties, and a Grouping created in
+    a draft can get another internal id once the draft is validated (#4863).
+    The reference is therefore only compared as written here; whether a live
+    Grouping of another UUID is the approved one is read in OpenCTI by
+    ``ctem_threat_package_live.verify_package`` (its standard id).
     """
     if not isinstance(package, dict):
         return None
@@ -2305,10 +2311,12 @@ def parse_package_ref(ref: str | None) -> tuple[str, str] | None:
 def same_package(ref: str | None, package: dict[str, Any] | None) -> bool:
     """Whether *package* is the package *ref* was filed for (#4177).
 
-    The same Grouping, and, when both sit in a draft, the same draft: a
+    The same Grouping UUID, and, when both sit in a draft, the same draft: a
     package rebuilt in another draft is another package, even under an equal
-    Grouping id. A package validated into the live graph keeps its Grouping and
-    loses its draft page, so it stays the package its review approved.
+    Grouping id. A package validated into the live graph loses its draft page
+    and may get another internal id (#4863): this pure comparison then answers
+    ``False``; the record-time check (``ctem_threat_package_live.verify_package``)
+    accepts that live Grouping when its standard id is the approved one's.
     """
     bound = parse_package_ref(ref)
     current = parse_package_ref(package_ref(package))
