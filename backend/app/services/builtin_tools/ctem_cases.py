@@ -2526,6 +2526,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     )
                 item_id = str(filed.get("id") or "")
                 deduplicated = bool(filed.get("deduplicated"))
+                folded_into = str(filed.get("folded_into") or "")
                 detail["item_id"] = item_id or None
                 event.evidence = json.dumps(detail, ensure_ascii=False)
                 await db.commit()
@@ -2542,6 +2543,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     # #4380: the gap was already open: this simulation is evidence on it, never a new card.
                     answer["deduplicated"] = True
                     answer["evidence_noted"] = noted
+                if folded_into:
+                    # #4950: the case already waits on this person's open decision: the gap is a note on it.
+                    answer["folded_into"] = folded_into
                 return _dump(answer)
         except Exception as exc:
             logger.warning("CTEM case detection gap failed", exc_info=True)
@@ -2818,7 +2822,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.services.work_item import complete_work_item
 
         item_id = str((filed or {}).get("id") or "")
-        if not item_id or (filed or {}).get("deduplicated"):
+        # A card folded into the case's open decision (#4950) answers that decision: never withdrawn.
+        if not item_id or (filed or {}).get("deduplicated") or (filed or {}).get("folded_into"):
             return ""
         try:
             await complete_work_item(
