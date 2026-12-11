@@ -3061,7 +3061,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "evidence_request": {
                         "type": "object",
-                        "description": "A fact scoping could not read.",
+                        "description": "Fact scoping lacks.",
                         "properties": {
                             "what": {"type": "string"},
                             "assets": {"type": "string"},
