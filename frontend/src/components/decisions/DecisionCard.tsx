@@ -402,7 +402,9 @@ export function DecisionCard({
             </Button>
             <Button
               size="sm"
-              className="h-9 min-w-0 max-w-full"
+              // The design-system Button wraps its children in an inline-flex span: without min-w-0 on it the
+              // label never truncates and overflows the button (lab, UX r2 self-check of #4826).
+              className="h-9 min-w-0 max-w-full [&>span]:min-w-0 [&>span]:max-w-full"
               disabled={disabled || (!!confirming.needsText && !reason.trim())}
               data-testid={`${testId}-confirm-send`}
               onClick={() => onAnswer({ option: confirming.key, text: reason.trim() || undefined })}
