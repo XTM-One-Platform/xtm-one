@@ -1427,6 +1427,20 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     note = ("not tested (no template): " + ", ".join(untested) + ". " + (note or "")).strip()
                     if result in rules.PASSING_RESULTS:
                         conclusive = False
+                partial = None
+                if (provider or "").strip().lower() == "openaev":
+                    from app.services import ctem_cases_store as scenario_store
+                    from app.services import ctem_validation_scenario as scenario_mod
+
+                    # #4817: a run of a scenario playable in part names what it did not test and never
+                    # reads as a validation of the whole threat.
+                    partial = scenario_mod.partial_validation(
+                        (await scenario_store.events_of(db, [shown[0].id])).get(shown[0].id, [])
+                    )
+                if partial is not None:
+                    note = f"{partial['note']} {note or ''}".strip()
+                    if partial["conclusive"] is False and result in rules.PASSING_RESULTS:
+                        conclusive = False
                 if checked is not None and checked["answered"] is False:
                     # #4305: a scanner egress fault is not a case result: the case is untouched.
                     alerted = await reach.alert_scanner_egress(db, provider=provider, control=checked)
@@ -1485,6 +1499,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 newest = recorded or {}
                 if untested:
                     answer["not_tested"] = untested
+                if partial is not None:
+                    answer["partial_scenario"] = {"not_tested": partial["ids"], "note": partial["note"]}
                 if mismatch:
                     answer["protocol_mismatch"] = mismatch
                 if newest.get("not_conclusive_reason"):
@@ -3016,7 +3032,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "type": "object",
                         "description": (
                             "Validation scenario: scenario_id, name, url, techniques_total, techniques_playable, "
-                            "playable_tests."
+                            "playable_tests; incompatible_techniques (ids no scoped platform can run), "
+                            "incompatible_reason, missing_techniques (emulable ids without a payload), "
+                            "completion_ran (true after a completion)."
                         ),
                     },
                     "applied_change": {
