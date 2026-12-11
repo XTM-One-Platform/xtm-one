@@ -253,7 +253,11 @@ async def preview(db: AsyncSession, module: str, *, run_as: uuid.UUID, finding: 
 
 
 async def enable(db: AsyncSession, module: str, *, run_as: uuid.UUID, finding: Mapping[str, Any]) -> Any:
-    """Switch findings on for *module* with *finding* filters, the sync created (daily) when absent."""
+    """Switch findings on for *module* with *finding* filters, the sync created (daily) when absent.
+
+    A destination created or switched on is queued for the scheduler's next tick (#4990), so its first push
+    runs within minutes, never at the next daily slot; the daily schedule takes over after that run.
+    """
     from app.models.organization_context import OrganizationContextSync
     from app.services import organization_context_sync as syncs
 
@@ -268,6 +272,7 @@ async def enable(db: AsyncSession, module: str, *, run_as: uuid.UUID, finding: M
             filters=switched(module, {}, on=True, finding=finding),
             direction="outbound",
         )
+        syncs.queue_now(sync, _now())
         db.add(sync)
         return sync
     was_on = bool((sync.filters or {}).get(SWITCH[module]))
@@ -278,7 +283,7 @@ async def enable(db: AsyncSession, module: str, *, run_as: uuid.UUID, finding: M
         # pause and schedule as they are (Resume is the control that resumes a paused push).
         sync.enabled = True
         sync.paused_reason = ""
-        sync.next_run_at = syncs.next_run(sync, _now())
+        syncs.queue_now(sync, _now())
     return sync
 
 
