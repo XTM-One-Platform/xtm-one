@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The rules of the Overview tab and the matrix view of the signals configuration (#4686 slice 3c). Pure, so they are
- * unit-tested: what needs action, the 30-day flow from sources to paths to destinations, and which routes a matrix
- * checkbox reads and writes. Counts are plain counts, never N/N.
+ * The rules of the Overview tab and the matrix view of the signals configuration (#4686 slice 3c, dashboard of
+ * #4786). Pure, so they are unit-tested: what needs action, the figures of the number tiles, the signals per day by
+ * lens, the busiest sources and trigger paths, and which routes a matrix checkbox reads and writes. Counts are plain
+ * counts, never N/N.
  */
-import type { CtemAddedSource, CtemCatalogProvider, CtemRouteRef, CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
+import type { CtemAddedSource, CtemCatalogProvider, CtemRouteRef, CtemSignalCountRow, CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
 import { connectedProviders, sourceState } from "./signal-sources";
 import { addSourceRoutes } from "./signals-sources-model";
 
@@ -17,7 +18,7 @@ export interface NeedsAction {
   webhooksWaiting: number;
   /** Trigger paths no source records. */
   pathsWithoutSource: string[];
-  /** Destinations whose last push failed (none until the destinations ship, #4639 S2 to S4). */
+  /** Destinations switched on whose last push failed. */
   destinationsFailing: number;
 }
 
@@ -26,7 +27,7 @@ export function pathHasNoSource(path: Pick<CtemSignalPath, "sources">): boolean 
   return !(path.sources ?? []).some((s) => s.bound && !s.excluded);
 }
 
-export function needsAction(paths: readonly CtemSignalPath[], sourcesInError: number): NeedsAction {
+export function needsAction(paths: readonly CtemSignalPath[], sourcesInError: number, destinationsFailing = 0): NeedsAction {
   const connected = connectedProviders(paths);
   const waiting = new Set<string>();
   for (const path of paths) {
@@ -38,36 +39,123 @@ export function needsAction(paths: readonly CtemSignalPath[], sourcesInError: nu
     sourcesInError,
     webhooksWaiting: waiting.size,
     pathsWithoutSource: paths.filter(pathHasNoSource).map((p) => p.id),
-    destinationsFailing: 0,
+    destinationsFailing,
   };
 }
 
-/** Nothing needs action. */
+/** Nothing needs action: the Overview then shows no banner at all. */
 export function nothingNeedsAction(n: NeedsAction): boolean {
   return n.sourcesInError === 0 && n.webhooksWaiting === 0 && n.pathsWithoutSource.length === 0 && n.destinationsFailing === 0;
 }
 
-/** One step of the 30-day flow: a name and its count, sorted by count then name. */
-export interface FlowEntry {
+/** The added sources by what they do now: reading, waiting (not connected, pass not set up, no path), in error, paused. */
+export interface SourceStateCounts {
+  reading: number;
+  waiting: number;
+  error: number;
+  paused: number;
+}
+
+export function sourceStateCounts(sources: readonly Pick<CtemAddedSource, "state">[]): SourceStateCounts {
+  const out: SourceStateCounts = { reading: 0, waiting: 0, error: 0, paused: 0 };
+  for (const s of sources) {
+    if (s.state === "reading") out.reading += 1;
+    else if (s.state === "error") out.error += 1;
+    else if (s.state === "paused") out.paused += 1;
+    else out.waiting += 1;
+  }
+  return out;
+}
+
+/** The findings the added sources kept in the last 30 days: the sum of their intake counts. */
+export function findingsKept(sources: readonly Pick<CtemAddedSource, "findings_30d">[]): number {
+  return sources.reduce((sum, s) => sum + (s.findings_30d ?? 0), 0);
+}
+
+/** The trigger paths fed by at least one source, and the ones no source feeds. */
+export function pathsFed(paths: readonly Pick<CtemSignalPath, "sources">[]): { fed: number; unfed: number } {
+  const unfed = paths.filter(pathHasNoSource).length;
+  return { fed: paths.length - unfed, unfed };
+}
+
+/** The lenses a signal is seen through, in the order the chart stacks them. */
+export const OVERVIEW_LENSES = ["inside", "outside", "world"] as const;
+type OverviewLens = (typeof OVERVIEW_LENSES)[number];
+
+/** One day of the signals chart: its UTC date (YYYY-MM-DD) and the signals of each lens. */
+export type DayRow = { date: string } & Record<OverviewLens, number>;
+
+const DAY_MS = 24 * 3600 * 1000;
+
+/** The UTC midnight `days` before the day of `now` (0: today's). */
+export function utcDayStart(now: number, days = 0): number {
+  const d = new Date(now);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - days * DAY_MS;
+}
+
+/**
+ * The signals per day by lens over the last `days` days, today included, every day present (0 when none), from the
+ * rows of `/ctem-signals/counts?group_by=recorded_day&group_by=lens`; `previous` sums the `days` days before, for the
+ * tile's delta. A row of no lens or of a lens outside the three is counted under World, never dropped.
+ */
+export function signalsByDay(rows: readonly CtemSignalCountRow[], now: number, days = 30): { days: DayRow[]; current: number; previous: number } {
+  const first = utcDayStart(now, days - 1);
+  const out: DayRow[] = [];
+  const index = new Map<string, DayRow>();
+  for (let i = 0; i < days; i += 1) {
+    const date = new Date(first + i * DAY_MS).toISOString().slice(0, 10);
+    const row: DayRow = { date, inside: 0, outside: 0, world: 0 };
+    out.push(row);
+    index.set(date, row);
+  }
+  const previousStart = first - days * DAY_MS;
+  let current = 0;
+  let previous = 0;
+  for (const r of rows) {
+    const day = r.recorded_day ? Date.parse(r.recorded_day) : Number.NaN;
+    if (Number.isNaN(day)) continue;
+    const row = index.get(new Date(day).toISOString().slice(0, 10));
+    if (row) {
+      const lens = (OVERVIEW_LENSES as readonly string[]).includes(r.lens ?? "") ? (r.lens as OverviewLens) : "world";
+      row[lens] += r.count;
+      current += r.count;
+    } else if (day >= previousStart && day < first) {
+      previous += r.count;
+    }
+  }
+  return { days: out, current, previous };
+}
+
+/** The total of each day, for the tile's sparkline. */
+export function dayTotals(days: readonly DayRow[]): number[] {
+  return days.map((d) => d.inside + d.outside + d.world);
+}
+
+/** One row of a top list: what it names, its count, and the page it opens. */
+export interface TopEntry {
   key: string;
   label: string;
   count: number;
+  href: string;
 }
 
-/** The sources that recorded a finding in 30 days, busiest first; `limit` keeps the head, the rest folded in `others`. */
-export function flowSources(sources: readonly CtemAddedSource[], name: (s: CtemAddedSource) => string, limit = 8): { shown: FlowEntry[]; others: number } {
-  const all = sources
-    .map((s) => ({ key: `${s.provider}:${s.integration_id}`, label: name(s), count: s.findings_30d ?? 0 }))
+/** The busiest entries first (ties by label), the ones at 0 left out, `limit` kept. */
+export function topEntries(entries: readonly TopEntry[], limit = 5): TopEntry[] {
+  return entries
     .filter((e) => e.count > 0)
-    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
-  return { shown: all.slice(0, limit), others: all.slice(limit).reduce((sum, e) => sum + e.count, 0) };
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+    .slice(0, limit);
 }
 
-/** The trigger paths with their signals of 30 days, busiest first; a path with none is kept at 0. */
-export function flowPaths(paths: readonly CtemSignalPath[], label: (p: CtemSignalPath) => string): FlowEntry[] {
-  return paths
-    .map((p) => ({ key: p.id, label: label(p), count: p.count_30d ?? 0 }))
-    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+/** The signals of 30 days per source provider, from the rows of `/ctem-signals/counts?group_by=source`. */
+export function signalsBySource(rows: readonly CtemSignalCountRow[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const r of rows) {
+    const provider = (r.source ?? "").toLowerCase();
+    if (!provider) continue;
+    out.set(provider, (out.get(provider) ?? 0) + r.count);
+  }
+  return out;
 }
 
 /** A route of this added source on this path: its own integration, or every integration of its provider (""). */

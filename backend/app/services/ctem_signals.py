@@ -377,6 +377,17 @@ def normalize(inp: SignalInput) -> SignalInput:
     ref = _clean(inp.subject_ref, 300)
     if not ref:
         raise SignalError("subject_ref is required (hostname, IP, URL, CPE, CVE id, account, organization...)")
+    from app.services.ctem_signal_sources import signal_provider_named_as_inventory_gap
+
+    named = signal_provider_named_as_inventory_gap(inp.trigger_path, ref)
+    if named:
+        # #4815: a source bound as a signal provider is no inventory source: what it sees and the
+        # inventory lacks is no blind spot, and the case it would open could only ask for a Settings change.
+        raise SignalError(
+            f"blind_spot refused: {named} is a signal source, not an inventory source; software or devices it "
+            "sees that the inventory lacks are no coverage gap. Record the finding on its own path (cite related "
+            "cases as related_case text)"
+        )
     external_id = _clean(inp.source_external_id, 300) or None
     evidence = dict(inp.evidence or {})
     if inp.trigger_path == "credential_leak":
