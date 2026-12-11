@@ -667,6 +667,10 @@ async def case_read_extra(
         else None
     )
     extra: dict[str, Any] = {"running_versions": running, "version_match": match}
+    # #4827: the inventory's running versions clear "no running version reported", as the case page reads it.
+    unverified = {k: rendered.get(k) for k in ("version_unverified", "version_unverified_reason") if k in rendered}
+    matching.reconcile_unverified(unverified, running)
+    extra.update({k: v for k, v in unverified.items() if rendered.get(k) != v})
     # The case page on the XTM One host (#3063): an agent links it as served, never composes it.
     extra["url"] = case_page_url(case.id)
     # A case the catch-up has not asked yet names its place in the backlog (#2345).
@@ -1245,6 +1249,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         option=str(gate.get("option") or ""),
                         actor=agent_id,
                         package=case_loop.gate_package_ref(before, gate, current_package),
+                        history=before,
                     )
                 if applied_change is not None:
                     case_loop.record_applied_change(db, case, applied_change, actor=agent_id)
@@ -1427,23 +1432,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     note = ("not tested (no template): " + ", ".join(untested) + ". " + (note or "")).strip()
                     if result in rules.PASSING_RESULTS:
                         conclusive = False
-                partial = None
-                # The case history before the write, read once (#4817): the scenario's untested part and
-                # the events this call writes are both taken from it, so the post-commit read stays the
-                # only other history read and its failure never fails the answer (#2473).
-                history_before: list[Any] | None = None
-                if (provider or "").strip().lower() == "openaev":
-                    from app.services import ctem_cases_store as scenario_store
-                    from app.services import ctem_validation_scenario as scenario_mod
-
-                    # #4817: a run of a scenario playable in part names what it did not test and never
-                    # reads as a validation of the whole threat.
-                    history_before = (await scenario_store.events_of(db, [shown[0].id])).get(shown[0].id, [])
-                    partial = scenario_mod.partial_validation(history_before)
-                if partial is not None:
-                    note = f"{partial['note']} {note or ''}".strip()
-                    if partial["conclusive"] is False and result in rules.PASSING_RESULTS:
-                        conclusive = False
                 if checked is not None and checked["answered"] is False:
                     # #4305: a scanner egress fault is not a case result: the case is untouched.
                     alerted = await reach.alert_scanner_egress(db, provider=provider, control=checked)
@@ -1466,9 +1454,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         conclusive = False
                         note = f"{mismatch}. {note or ''}".strip()
                 state_before = case.state
-                if history_before is None:
-                    history_before = (await store.events_of(db, [case.id])).get(case.id, [])
-                known_ids: set[Any] = {e.id for e in history_before}
+                known = {e.id for e in (await store.events_of(db, [case.id])).get(case.id, [])}
                 await case_loop.record_validation(
                     db,
                     shown[0],
@@ -1498,14 +1484,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 recorded = _recorded_validation(case, provider, ref)
                 answer: dict[str, Any] = {
                     "updated": await _compact_write(
-                        db, case, state_before=state_before, known=known_ids, validation=recorded
+                        db, case, state_before=state_before, known=known, validation=recorded
                     )
                 }
                 newest = recorded or {}
                 if untested:
                     answer["not_tested"] = untested
-                if partial is not None:
-                    answer["partial_scenario"] = {"not_tested": partial["ids"], "note": partial["note"]}
                 if mismatch:
                     answer["protocol_mismatch"] = mismatch
                 if newest.get("not_conclusive_reason"):
@@ -1716,16 +1700,18 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     threshold_rate=money.rate,
                 )
                 item_id = ""
+                history: list[Any] | None = None
                 if decision.waits:
                     from app.services import ctem_cases_store as store
 
+                    history = (await store.events_of(db, [case.id])).get(case.id, [])
                     # A person's cancel or answer holds (#4312): the decision is not filed again until
                     # the case's facts change (a new validation result, signal or member, a reopen).
                     held = await case_loop.held_decision(
                         db,
                         case,
                         f"ctem:remediation:{case.id}",
-                        (await store.events_of(db, [case.id])).get(case.id, []),
+                        history,
                     )
                     if held is not None:
                         return (
@@ -1752,6 +1738,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     by=decision.case_reason[:300],
                     option=decision.chosen,
                     actor=agent_id,
+                    history=history,
                 )
                 db.add(
                     case_loop._event(
@@ -3047,8 +3034,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "type": "object",
                         "description": (
                             "Validation scenario: scenario_id, name, url, techniques_total, techniques_playable, "
-                            "playable_tests, incompatible_techniques and incompatible_reason "
-                            "(no scoped platform runs them), missing_techniques (emulable, no payload), completion_ran."
+                            "playable_tests."
                         ),
                     },
                     "applied_change": {

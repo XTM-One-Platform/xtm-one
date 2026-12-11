@@ -69,8 +69,6 @@ def test_playability_counts() -> None:
         "techniques_total": 12,
         "techniques_playable": 1,
         "techniques_missing": 11,
-        "techniques_incompatible": 0,
-        "techniques_missing_emulable": 11,
         "playable": False,
     }
     assert scenario_mod.playability(4, 4)["playable"] is True
@@ -134,13 +132,13 @@ _PACKAGE = {
 
 
 def test_not_playable_card_states_it_and_never_recommends_a_launch() -> None:
-    # #4817: only a scenario with no playable technique gets the not-playable card.
     db, case = _Db(), _case()
-    _record(db, case, techniques_playable=0, playable_tests="")
+    _record(db, case)
     found = scenario_mod.scenario_of([_event(r) for r in db.added])
     out = scenario_mod.complete_ask(_ASK, found, _PACKAGE, "APT-X")
     assert str(out["context"]).startswith(
-        "Scenario not playable: 12 of 12 techniques have no payload; no inject of the scenario can run."
+        "Scenario not playable: 11 of 12 techniques have no payload; the playable injects run 1 test: a DNS beacon. "
+        "It does not test the threat APT-X."
     )
     assert [o["key"] for o in out["options"]] == ["A", "B", "C"]
     labels = " ".join(o["label"] for o in out["options"]).lower()
@@ -152,21 +150,6 @@ def test_not_playable_card_states_it_and_never_recommends_a_launch() -> None:
     urls = [link["url"] for link in out["links"]]
     assert URL in urls and _PACKAGE["url"] in urls
     # Applied twice, the card does not grow.
-    assert scenario_mod.complete_ask(out, found, _PACKAGE, "APT-X")["context"] == out["context"]
-
-
-def test_partly_playable_card_keeps_a_launch_of_the_playable_part() -> None:
-    # #4817 (Sam's widened scope): 1 of 12 playable keeps a launch, says what is untested, offers the completion.
-    db, case = _Db(), _case()
-    _record(db, case)
-    found = scenario_mod.scenario_of([_event(r) for r in db.added])
-    out = scenario_mod.complete_ask(_ASK, found, _PACKAGE, "APT-X")
-    assert str(out["context"]).startswith("Partial scenario: 1 of 12 techniques are playable; 11 will not be tested")
-    assert out["question"] == scenario_mod.PARTIAL_QUESTION
-    launch = next(o for o in out["options"] if o["label"] == "Launch")
-    assert scenario_mod.PARTIAL_RUN in launch["effect"]
-    assert out["recommendation"] == launch["key"]
-    assert "Complete the scenario, then validate" in [o["label"] for o in out["options"]]
     assert scenario_mod.complete_ask(out, found, _PACKAGE, "APT-X")["context"] == out["context"]
 
 
@@ -185,7 +168,7 @@ def test_not_playable_line_without_a_threat_name_says_the_threat() -> None:
     db, case = _Db(), _case()
     _record(db, case)
     found = scenario_mod.scenario_of([_event(r) for r in db.added])
-    assert scenario_mod.not_playable_line(found, None).endswith("not the threat.")
+    assert scenario_mod.not_playable_line(found, None).endswith("It does not test the threat.")
 
 
 def test_newest_scenario_wins() -> None:
@@ -202,11 +185,9 @@ def test_newest_scenario_wins() -> None:
 def test_persona_carries_the_playability_rule() -> None:
     text = PERSONA.read_text(encoding="utf-8")
     validation = text.split("3. **Validation.**", 1)[1].split("4. **Risk.**", 1)[0]
+    assert "Scenario not playable: N of M techniques have no payload" in validation
     assert "OpenAEV Payload Creator" in validation
-    # #4817: a partly playable scenario stays launchable; only one with no playable technique is not.
-    assert "at least one playable technique stays launchable" in validation
-    assert "Only a scenario with no playable technique gets the not-playable card" in validation
-    assert "incompatible_techniques" in validation and "completion_ran" in validation
+    assert "never recommended for a plain launch" in validation
     assert "validate manually" in validation
     assert "reject and clean up" in validation
     assert "`update_ctem_case` `scenario`" in validation
