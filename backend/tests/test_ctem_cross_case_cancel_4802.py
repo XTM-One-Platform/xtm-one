@@ -241,7 +241,8 @@ async def test_a_validating_case_without_a_retest_item_is_raised() -> None:
 
 
 def _retest_less_sql(cutoff: datetime) -> tuple[str, dict[str, Any]]:
-    from sqlalchemy import String, cast as sql_cast
+    from sqlalchemy import String
+    from sqlalchemy import cast as sql_cast
 
     from app.models.ctem_case import CtemCase
     from app.services import ctem_case_stall as stall
