@@ -216,10 +216,23 @@ def after_evidence_request(
 
 
 def after_ticket(
-    case: CtemCase, at: datetime, *, status: str, actor: str, evidence: str | None = None
+    case: CtemCase,
+    at: datetime,
+    *,
+    status: str,
+    actor: str,
+    evidence: str | None = None,
+    gated: bool = False,
 ) -> CtemCaseEvent | None:
-    """A ticket in flight means the remediation is under way; a ticket done hands a re-test plan to validation."""
+    """A ticket in flight means the remediation is under way; a ticket done hands a re-test plan to validation.
+
+    A case in ``waiting_decision`` that waits on an open gate (*gated*: an open decision item of the
+    case, ``ctem_gate_order.waits_on_gate``) is never moved here (#4974): the ticket event is recorded
+    by the caller, and the gate's answer, read by the Gate answered run, sets the next state (#1675).
+    """
     if case.state not in OPEN_STATES:
+        return None
+    if gated and case.state == "waiting_decision":
         return None
     if status in TICKET_ACTIVE and (case.state == "waiting_decision" or _forward(case.state, "remediating")):
         return move(case, "remediating", at, actor=actor, reason="remediation ticket in flight", evidence=evidence)
