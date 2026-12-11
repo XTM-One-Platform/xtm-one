@@ -20250,7 +20250,6 @@
   "The ticket priority for a case of this severity, as the ticketing system names it. Example: Highest in Jira, 1 in ServiceNow. Used by the CTEM case sync on create and update. Empty: the default named under the field.": "La prioridad del ticket para un caso de esta gravedad, tal como la nombra el sistema de tickets. Ejemplo: Highest en Jira, 1 en ServiceNow. La usa la sincronización de casos CTEM al crear y actualizar. Vacío: el valor por defecto indicado bajo el campo.",
   "Your own ticket status names mapped to the case ticket status. Example: Jira Ready for QA to Done. Read by the CTEM case sync before the system's own status categories. Empty: the system's categories alone decide (To Do, In Progress, Done; New, In Progress, Resolved).": "Sus propios nombres de estado de ticket asignados al estado de ticket del caso. Ejemplo: Ready for QA de Jira a Hecho. Lo lee la sincronización de casos CTEM antes de las categorías de estado del sistema. Vacío: solo deciden las categorías del sistema (To Do, In Progress, Done; New, In Progress, Resolved).",
   "Whether a ticket moved to done asks for the case's re-test. Example: the owner closes the ticket, the re-test runs, the case resolves only if it passes. Used by the CTEM case sync. Off: a done ticket changes nothing on the case.": "Si un ticket pasado a hecho pide la nueva prueba del caso. Ejemplo: el responsable cierra el ticket, se ejecuta la nueva prueba y el caso solo se resuelve si pasa. Lo usa la sincronización de casos CTEM. Desactivado: un ticket hecho no cambia nada en el caso.",
-  "What the CTEM case sync does with the ticket when a failed re-test reopens its case. Example: reopen the same ticket, or open a new one linked to it. Default: reopen the same ticket.": "Qué hace la sincronización de casos CTEM con el ticket cuando una nueva prueba fallida reabre su caso. Ejemplo: reabrir el mismo ticket, o abrir uno nuevo vinculado. Por defecto: reabrir el mismo ticket.",
   "Whether the ticket's due date is the case's SLA due date. Example: a P1 case due in 24 hours gives a ticket due the same day. Used by the CTEM case sync on create and update. Off: tickets carry no due date.": "Si la fecha límite del ticket es la fecha límite SLA del caso. Ejemplo: un caso P1 con plazo de 24 horas da un ticket con vencimiento el mismo día. Lo usa la sincronización de casos CTEM al crear y actualizar. Desactivado: los tickets no llevan fecha límite.",
   "Primary asset: {name}": "Activo primario: {name}",
   "Scope criticality: {level}": "Criticidad del alcance: {level}",
@@ -24048,7 +24047,6 @@
   "Destination": "Destino",
   "Last good push": "Último envío correcto",
   "Findings pushed": "Enviados",
-  "Findings refreshed": "Actualizados",
   "Findings rejected": "Rechazados",
   "Findings withdrawn": "Retirados",
   "Never pushed": "Nunca enviado",
@@ -24214,7 +24212,13 @@
   "Agent read, next try {date}: {what}": "Lectura de un agente, próximo intento el {date}: {what}",
   "Agent read: {what}": "Lectura de un agente: {what}",
   "Agent read (list cell)": "Lectura de agente",
-  "The next run pushes {push, plural, one {# finding} other {# findings}} and refreshes the last seen of {refresh, plural, one {# finding} other {# findings}} already pushed.": "La próxima ejecución envía {push, plural, one {# hallazgo} other {# hallazgos}} y actualiza la última detección de {refresh, plural, one {# hallazgo ya enviado} other {# hallazgos ya enviados}}.",
-  "Its findings are no longer refreshed from the next run.": "Sus hallazgos dejan de actualizarse a partir de la próxima ejecución.",
-  "XTM One stops refreshing the findings it pushed to {module}: they age there by their last seen.": "XTM One deja de actualizar los hallazgos que envió a {module}: allí envejecen según su última detección."
+  "What the CTEM case sync does with the ticket when a failed re-test reopens its case. Example: reopen the same ticket with a comment naming the case and the reason, open a new one linked to it, or reopen nothing and note it on the case. A ticket its owner closed as Won't Do is never reopened. Default: reopen the same ticket.": "Qué hace la sincronización de casos CTEM con el ticket cuando una nueva prueba fallida reabre su caso. Ejemplo: reabrir el mismo ticket con un comentario que nombra el caso y el motivo, abrir uno nuevo vinculado, o no reabrir nada y anotarlo en el caso. Un ticket que su responsable cerró como Won't Do nunca se reabre. Por defecto: reabrir el mismo ticket.",
+  "Reopen nothing, note it on the case": "No reabrir nada, anotarlo en el caso",
+  "Jira only: the resolution of a closed ticket mapped to the case ticket status. Example: Out of scope to Cancelled. Read after the status mapping. A ticket read Cancelled is detached from its case: no re-test, never reopened. Empty: Won't Do, Cancelled, Declined and Duplicate are Cancelled, any other resolution follows the status.": "Solo Jira: la resolución de un ticket cerrado asociada al estado del ticket del caso. Ejemplo: Out of scope a Cancelado. Se lee después de la correspondencia de estados. Un ticket leído como Cancelado se desvincula de su caso: sin nueva prueba, nunca se reabre. Vacío: Won't Do, Cancelled, Declined y Duplicate son Cancelado, cualquier otra resolución sigue el estado.",
+  "Resolution mapping": "Correspondencia de resoluciones",
+  "Won't Do, Cancelled, Declined and Duplicate are Cancelled": "Won't Do, Cancelled, Declined y Duplicate son Cancelado",
+  "A closed ticket's resolution name to the case ticket status. A ticket read Cancelled is detached from its case and never reopened.": "Un nombre de resolución de un ticket cerrado hacia el estado del ticket del caso. Un ticket leído como Cancelado se desvincula de su caso y nunca se reabre.",
+  "Ticket resolution name": "Nombre de la resolución del ticket",
+  "Out of scope": "Fuera de alcance",
+  "Map a resolution": "Asociar una resolución"
 }
