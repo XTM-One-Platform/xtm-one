@@ -77,16 +77,20 @@ export type SentAskAction = Exclude<AskAgentAction, "explain">;
 
 type Translate = (text: string, values?: Record<string, string>) => string;
 
-/** The Explain message the chat sends on arrival. */
-export function explainPrompt(t_i18n: Translate, item: Pick<WorkItem, "id" | "title" | "needs_human" | "status">): string {
-  const ref = { id: item.id, title: item.title };
+/**
+ * The Explain message the chat sends on arrival, as the person: the item by
+ * its title only (#4884, never an internal id where a person reads). The id
+ * travels beside it (`primeChatDraft` `workItemId`, `referenced_work_item_ids`).
+ */
+export function explainPrompt(t_i18n: Translate, item: Pick<WorkItem, "title" | "needs_human" | "status">): string {
+  const ref = { title: item.title };
   return waitsForAnswer(item)
     ? t_i18n(
-        "Explain in plain words what you need from me on work item {id} (\"{title}\"): the decision, the options and what each one changes. Read the item first.",
+        "Explain in plain words what you need from me on the work item \"{title}\": the decision, the options and what each one changes. Read the item first.",
         ref,
       )
     : t_i18n(
-        "Explain in plain words where work item {id} (\"{title}\") stands: what is done, what it waits for and what happens next. Read the item first.",
+        "Explain in plain words where the work item \"{title}\" stands: what is done, what it waits for and what happens next. Read the item first.",
         ref,
       );
 }
@@ -170,7 +174,7 @@ export function useAskTheAgent(onDone?: () => void) {
     if (aiOff) return false;
     const agent = askableAgent(item);
     if (!agent?.id) return false;
-    primeChatDraft(explainPrompt(t_i18n, item), { agentId: agent.id, autoSend: true });
+    primeChatDraft(explainPrompt(t_i18n, item), { agentId: agent.id, autoSend: true, workItemId: item.id });
     onDone?.();
     navigate("/chat");
     return true;
