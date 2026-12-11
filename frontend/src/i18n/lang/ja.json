@@ -19524,6 +19524,7 @@
   "Objects · A → B": "オブジェクト · A → B",
   "One run against the expected bundles, report by report, object by object.": "1 つの実行を期待バンドルと、レポートごと、オブジェクトごとに比較します。",
   "Open the run": "実行を開く",
+  "Read from a case note": "ケースのメモから読み取り",
   "P {precision} · R {recall}": "P {precision} · R {recall}",
   "Pooled over {count, plural, =0 {no report} one {the # report} other {the # reports}}": "{count, plural, =0 {レポートなしで集計} other {# 件のレポートで集計}}",
   "Pooled over {count, plural, =0 {no report} one {the # report} other {the # reports}}, change vs {vs}": "{count, plural, =0 {レポートなしで集計} other {# 件のレポートで集計}}、{vs} との差",
