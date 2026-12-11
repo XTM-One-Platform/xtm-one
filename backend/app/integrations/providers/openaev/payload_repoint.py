@@ -1,0 +1,114 @@
+"""The injects left on the old action of a new payload version (xtm-one #4965).
+
+With its catalogue preview on, OpenAEV saves a content change of a payload
+(a cleanup command, a command line) as a new payload version with its OWN
+injector contract: the threat arsenal update answers a new action id, and every
+inject keeps running the old contract, hence the old content. A caller that
+fixed a destructive cleanup would otherwise believe the fix applies.
+
+:func:`old_action_report` reads the usages of the old action
+(``GET /api/threat_arsenals/{id}/usages``: scenario injects, atomic testings
+and chained scenario steps; OpenAEV keeps a simulation on the version it was
+launched with, so a simulation inject is never listed) and, when asked,
+repoints each scenario inject to the new action (another version of the same
+payload, which OpenAEV accepts: ``PayloadVersionService.refuseUnlessOtherVersion``),
+reads it back and reports moved or refused per inject. An atomic testing and a
+step are listed, never moved.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+#: ``_api(base_url, headers, method, path, action, **kw) -> (response, error)``.
+Api = Callable[..., Awaitable[tuple[Any, str | None]]]
+
+_KINDS = {"inject": "scenario inject", "atomic_testing": "atomic testing", "step": "scenario step"}
+
+
+def _usages(data: Any) -> tuple[list[dict[str, Any]], int]:
+    if not isinstance(data, dict):
+        return [], 0
+    rows = [u for u in data.get("payload_usages") or [] if isinstance(u, dict) and u.get("usage_id")]
+    hidden = data.get("payload_usages_hidden_count")
+    return rows, hidden if isinstance(hidden, int) else 0
+
+
+def _label(usage: dict[str, Any]) -> str:
+    kind = _KINDS.get(str(usage.get("usage_type") or ""), str(usage.get("usage_type") or "usage"))
+    title = usage.get("usage_name") or "untitled"
+    where = ""
+    if usage.get("usage_scenario_id"):
+        where = f", scenario {usage.get('usage_scenario_name') or 'untitled'} ({usage['usage_scenario_id']})"
+    return f"{kind} {usage['usage_id']} '{title}'{where}"
+
+
+async def _repoint(api: Api, base_url: str, headers: Any, usage: dict[str, Any], new_action: str) -> str:
+    """Move one scenario inject to *new_action* and read it back; the outcome line."""
+    # Imported here: injects -> testing -> threat_arsenal -> this module.
+    from .injects import stored_inject_input
+    from .testing import _contract_id
+
+    if usage.get("usage_type") != "inject" or not usage.get("usage_scenario_id"):
+        return "refused (only a scenario inject is moved; update this one with its own tool)"
+    path = f"/api/scenarios/{usage['usage_scenario_id']}/injects/{usage['usage_id']}"
+    resp, err = await api(base_url, headers, "get", path, "read inject to repoint")
+    if err or resp is None:
+        return f"refused (the inject could not be read: {err or 'no answer'})"
+    body, refusal = stored_inject_input(resp.json(), {"inject_injector_contract": new_action})
+    if refusal:
+        return f"refused ({refusal})"
+    _, err = await api(base_url, headers, "put", path, "repoint inject", json=body)
+    if err:
+        return f"refused ({err})"
+    resp, err = await api(base_url, headers, "get", path, "read repointed inject")
+    stored = _contract_id(resp.json().get("inject_injector_contract")) if not err and resp is not None else ""
+    if stored != new_action:
+        return f"refused (read back on {stored or 'an unreadable contract'}, not {new_action})"
+    return "moved"
+
+
+async def old_action_report(
+    api: Api, base_url: str, headers: Any, old_action: str, new_action: str, repoint: bool
+) -> tuple[str, str]:
+    """``(lead, inventory)`` of an update that answered *new_action* for *old_action*.
+
+    *lead* opens the answer; *inventory* lists each usage (and its move outcome
+    when *repoint*). Both empty when the action id did not change.
+    """
+    if not old_action or not new_action or old_action == new_action:
+        return "", ""
+    resp, err = await api(base_url, headers, "get", f"/api/threat_arsenals/{old_action}/usages", "read old action usages")
+    if err or resp is None:
+        return (
+            f"Updated as a NEW action {new_action}: the injects still on the old action {old_action} "
+            f"could not be listed ({err or 'no answer'}); read them before relying on the change.",
+            "",
+        )
+    rows, hidden = _usages(resp.json())
+    lines: list[str] = []
+    moved = 0
+    for usage in rows:
+        line = f"- {_label(usage)}"
+        if repoint:
+            outcome = await _repoint(api, base_url, headers, usage, new_action)
+            moved += outcome == "moved"
+            line += f": {outcome}"
+        lines.append(line)
+    if hidden:
+        lines.append(f"- {hidden} more the credential cannot read (not moved)")
+    left = len(rows) - moved + hidden
+    if not rows and not hidden:
+        lead = f"Updated as a NEW action {new_action}; no inject or step runs the old action {old_action}."
+    elif repoint:
+        lead = (
+            f"Updated as a NEW action {new_action}; {moved} of {len(rows) + hidden} usages moved off the "
+            f"old action {old_action}, {left} still run it:"
+        )
+    else:
+        lead = (
+            f"Updated as a NEW action {new_action}; {len(rows) + hidden} usages still run the old action "
+            f"{old_action} and its previous content (pass repoint_injects=true to move the scenario injects):"
+        )
+    return lead, "\n".join(lines)
