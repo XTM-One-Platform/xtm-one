@@ -451,9 +451,11 @@ async def test_the_ticket_sync_tool_goes_through_the_layer(env: SimpleNamespace,
     seen: dict = {}
 
     async def _sync_one(
-        db, case, *, create=False, events=None, base_url="", now=None, by_person=False, preconditions=()
+        db, case, *, create=False, events=None, base_url="", now=None, by_person=False, preconditions=(), steps=()
     ):
         seen.update(case=case.id, create=create, by_person=by_person, preconditions=list(preconditions))
+        if steps:
+            seen["steps"] = list(steps)
         return {"connected": False, "reason": ctem_ticketing.NOT_CONNECTED, "settings": ctem_ticketing.SETTINGS_PATH}
 
     async def _preconditions(_db, _case_id) -> list[str]:
@@ -469,7 +471,13 @@ async def test_the_ticket_sync_tool_goes_through_the_layer(env: SimpleNamespace,
 
     monkeypatch.setattr(ctem_ticketing, "sync_one", _sync_one)
     monkeypatch.setattr(ctem_ticketing, "mobilize_answered", _mobilize_answered)
+    approved: list[list[str]] = [[]]
+
+    async def _approved_steps(_db, _case_id) -> list[str]:
+        return approved[0]
+
     monkeypatch.setattr(ctem_ticketing, "remediation_preconditions", _preconditions)
+    monkeypatch.setattr(ctem_ticketing, "approved_steps", _approved_steps)
     monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
     body = json.loads(await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True))
     assert body["connected"] is False and body["reason"] == ctem_ticketing.NOT_CONNECTED
@@ -484,6 +492,14 @@ async def test_the_ticket_sync_tool_goes_through_the_layer(env: SimpleNamespace,
     answered[0] = True
     await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True)
     assert seen["by_person"] is True
+    # #4801: the steps given travel to the ticket a create opens; the approved ones win; a sync passes none.
+    await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True, steps=["1. Upgrade", "Reboot"])
+    assert seen.pop("steps") == ["Upgrade", "Reboot"]
+    approved[0] = ["Apply the approved patch"]
+    await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True, steps=["other"])
+    assert seen.pop("steps") == ["Apply the approved patch"]
+    await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), steps=["other"])
+    assert "steps" not in seen
     assert "No case" in await env.call("sync_ctem_case_ticket", case_id=str(uuid.uuid4()))
     _, other = env.tools_for(str(uuid.uuid4()))
     assert "No case" in await other("sync_ctem_case_ticket", case_id=str(env.case.id))

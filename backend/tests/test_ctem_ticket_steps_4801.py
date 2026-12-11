@@ -1,0 +1,153 @@
+# SPDX-License-Identifier: Apache-2.0
+"""#4801: the Mobilize ticket carries the remediation steps the person approved.
+
+- ``draft_of`` writes the steps numbered, in order, under ``STEPS_HEADING``, after the
+  preconditions and before the header lines, for Jira and ServiceNow.
+- No steps: the description is the one written before (no empty heading).
+- Steps past the provider's description limit are cut, the case link and correlation kept.
+- ``ensure_ticket`` (create) and ``relink_ticket`` (recreate) carry them; a plain sync never
+  writes a description (ServiceNow's update leaves it, as Jira's does).
+- ``steps_of_decision`` reads the chosen option's ``steps``, then the payload's ``remediation_steps``.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from app.services import ctem_ticketing as tk
+from tests.test_ctem_ticketing import NOW, SYNC, FakeAdapter, FakeSession, _case
+
+STEPS = ["Upgrade 7-Zip to 24.09 on host-1", "Reboot host-1", "Run the re-test scenario"]
+
+
+class _DraftAdapter(FakeAdapter):
+    """A fake adapter that keeps every draft it was given."""
+
+    def __init__(self, provider: str = "jira") -> None:
+        super().__init__()
+        self.provider = provider
+        self.drafts: list[tuple[str, tk.TicketDraft]] = []
+
+    async def create(self, draft: tk.TicketDraft):
+        self.drafts.append(("create", draft))
+        return await super().create(draft)
+
+    async def update(self, key: str, draft: tk.TicketDraft, *, status: str | None = None):
+        self.drafts.append(("update", draft))
+        return await super().update(key, draft, status=status)
+
+
+@pytest.fixture(autouse=True)
+def _no_assets(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import ctem_case_versions
+
+    async def _assets(_db: Any, _case: Any) -> None:
+        return None
+
+    monkeypatch.setattr(ctem_case_versions, "ticket_assets", _assets)
+
+
+@pytest.mark.parametrize("provider", ["jira", "servicenow"])
+def test_the_steps_come_in_order_under_the_heading(provider: str) -> None:
+    case = _case(severity="P2")
+    draft = tk.draft_of(
+        case, SYNC, provider=provider, preconditions=["take a backup"], steps=STEPS, base_url="https://x.example"
+    )
+    lines = draft.description.splitlines()
+    assert lines[0] == f"CTEM case: {case.title}"
+    assert lines[1].startswith("Before applying")
+    assert lines[2] == tk.STEPS_HEADING
+    assert lines[3:6] == [f"{n}. {s}" for n, s in enumerate(STEPS, 1)]
+    assert lines[6].startswith("Fix: ")
+    assert lines[-1].startswith("Correlation: ")
+    assert f"Case and loop trace: https://x.example/xtm-one/ctem/cases/{case.id}" in lines
+
+
+def test_no_steps_leaves_the_description_unchanged() -> None:
+    case = _case()
+    plain = tk.draft_of(case, SYNC).description
+    assert tk.STEPS_HEADING not in plain
+    assert tk.draft_of(case, SYNC, steps=[]).description == plain
+    assert tk.draft_of(case, SYNC, steps=tk.clean_steps(["", "  "])).description == plain
+
+
+@pytest.mark.parametrize("provider", ["jira", "servicenow"])
+def test_steps_past_the_limit_are_cut_and_the_case_link_kept(provider: str) -> None:
+    case = _case()
+    limit = tk.DESCRIPTION_LIMITS[provider]
+    long_steps = [f"step {n} " + "x" * 990 for n in range(tk.MAX_STEPS)]
+    if provider == "jira":  # 30 steps of 1,000 characters fit in Jira: lower its limit for the test.
+        limit = 8000
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(tk.DESCRIPTION_LIMITS, provider, limit)
+        draft = tk.draft_of(case, SYNC, provider=provider, steps=long_steps, base_url="https://x.example")
+    assert len(draft.description) <= limit
+    lines = draft.description.splitlines()
+    assert tk.STEPS_HEADING in lines and "1. step 0 " + "x" * 10 in draft.description
+    assert tk.STEPS_CUT_LINE in lines
+    assert any(line.startswith("Case and loop trace: https://x.example/") for line in lines)
+    assert lines[-1].startswith("Correlation: ")
+
+
+def test_clean_steps_reads_a_list_or_a_text() -> None:
+    assert tk.clean_steps(["1. Upgrade", "- Reboot", " ", 3]) == ["Upgrade", "Reboot"]
+    assert tk.clean_steps("1) Upgrade\n\n* Reboot  now") == ["Upgrade", "Reboot now"]
+    assert tk.clean_steps(None) == [] and tk.clean_steps({"a": 1}) == []
+    assert len(tk.clean_steps([f"s{n}" for n in range(99)])) == tk.MAX_STEPS
+
+
+def test_steps_of_decision_prefers_the_chosen_option() -> None:
+    ask = {"options": [{"key": "A", "label": "Patch", "steps": ["Patch it"]}, {"key": "B", "label": "Hold"}]}
+    payload = {tk.STEPS_PAYLOAD_KEY: ["Recorded step"]}
+    assert tk.steps_of_decision(payload, ask, "a") == ["Patch it"]
+    assert tk.steps_of_decision(payload, ask, "B") == ["Recorded step"]
+    assert tk.steps_of_decision(payload, ask, None) == ["Recorded step"]
+    assert tk.steps_of_decision(None, None, None) == []
+
+
+@pytest.mark.asyncio
+async def test_create_carries_the_steps_and_a_plain_sync_does_not() -> None:
+    adapter, case = _DraftAdapter(), _case()
+    await tk.ensure_ticket(FakeSession(), case, adapter, SYNC, integration="jira", now=NOW, steps=STEPS)
+    kind, created = adapter.drafts[-1]
+    assert kind == "create" and tk.STEPS_HEADING in created.description
+    case.state = "resolved"
+    await tk.push_case_state(FakeSession(), case, adapter, SYNC, now=NOW)
+    kind, pushed = adapter.drafts[-1]
+    assert kind == "update" and tk.STEPS_HEADING not in pushed.description
+
+
+@pytest.mark.asyncio
+async def test_recreate_carries_the_steps() -> None:
+    adapter, case = _DraftAdapter(), _case()
+    await tk.ensure_ticket(FakeSession(), case, adapter, SYNC, integration="jira", now=NOW)
+    outcome = await tk.relink_ticket(
+        FakeSession(), case, adapter, SYNC, integration="jira", now=NOW, by_person=True, steps=STEPS
+    )
+    assert outcome.action in {"created", "relinked"}
+    creates = [d for k, d in adapter.drafts if k == "create"]
+    assert tk.STEPS_HEADING not in creates[0].description
+    if outcome.action == "created":
+        assert tk.STEPS_HEADING in creates[-1].description
+
+
+@pytest.mark.asyncio
+async def test_servicenow_update_leaves_the_description() -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+    adapter = tk.ServiceNowAdapter("https://sn.example", {}, "incident")
+
+    async def _call(method: str, url: str, action: str, **kwargs: Any) -> Any:
+        calls.append((method, kwargs))
+        return {"sys_id": "1", "number": "INC1", "state": "1"}
+
+    async def _sys_id(_key: str) -> str:
+        return "1"
+
+    adapter._call = _call  # type: ignore[method-assign]
+    adapter._sys_id = _sys_id  # type: ignore[method-assign]
+    await adapter.update("INC1", tk.draft_of(_case(), SYNC, provider="servicenow", steps=STEPS))
+    assert "description" not in calls[-1][1]["json"]
+    await adapter.create(tk.draft_of(_case(), SYNC, provider="servicenow", steps=STEPS))
+    assert tk.STEPS_HEADING in calls[-1][1]["json"]["description"]

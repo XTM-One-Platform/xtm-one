@@ -30,6 +30,7 @@ No model call. Design: ``dev-docs/ctem-ticketing.md``.
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
@@ -349,6 +350,69 @@ def map_status(name: str, *, status_map: dict[str, str] | None = None, category:
     return "open"
 
 
+#: The heading of the remediation steps a person approved at the case's Mobilize gate (#4801).
+STEPS_HEADING = "Remediation steps (approved at Mobilize):"
+#: The most steps a ticket lists, and the longest step kept (#4801).
+MAX_STEPS = 30
+MAX_STEP_CHARS = 1000
+#: The description length each system takes (#4801): Jira's text field holds 32,767 characters,
+#: ServiceNow's ``description`` column 4,000 by default. Only the steps are cut to fit.
+DESCRIPTION_LIMITS = {"jira": 32000, "servicenow": 4000}
+#: The line that replaces the steps a description has no room for; the case link stays below it.
+STEPS_CUT_LINE = "(The remaining steps are on the case.)"
+_STEP_MARK = re.compile(r"^\s*(?:[-*\u2022]|\d{1,3}[.)])\s+")
+
+
+def clean_steps(raw: Any) -> list[str]:
+    """The remediation steps of *raw* in order (#4801): a list of strings, or one text with a step per line.
+
+    A leading bullet or number is dropped (the ticket numbers them again), blanks are left out,
+    each step is cut at :data:`MAX_STEP_CHARS` and the list at :data:`MAX_STEPS`. Anything else: none.
+    """
+    if isinstance(raw, str):
+        items: list[Any] = raw.splitlines()
+    elif isinstance(raw, list | tuple):
+        items = list(raw)
+    else:
+        return []
+    out: list[str] = []
+    for item in items:
+        if not isinstance(item, str):
+            continue
+        text = " ".join(_STEP_MARK.sub("", item).split())
+        if text:
+            out.append(text[:MAX_STEP_CHARS])
+    return out[:MAX_STEPS]
+
+
+def _steps_lines(steps: Sequence[str], room: int) -> list[str]:
+    """The steps section in *room* characters (newlines counted): heading, numbered steps, the cut line.
+
+    A step that does not fit is cut, and the cut line says the rest is on the case; no room
+    for the heading and one step leaves the section out.
+    """
+    if not steps:
+        return []
+    out = [STEPS_HEADING]
+    used = len(STEPS_HEADING) + 1
+    reserve = len(STEPS_CUT_LINE) + 1
+    for number, step in enumerate(steps, 1):
+        line = f"{number}. {step}"
+        last = number == len(steps)
+        if used + len(line) + 1 + (0 if last else reserve) <= room:
+            out.append(line)
+            used += len(line) + 1
+            continue
+        left = room - used - reserve - 1
+        if left >= 40:
+            out.append(line[: left - 3].rstrip() + "...")
+        if len(out) == 1:
+            return []
+        out.append(STEPS_CUT_LINE)
+        return out
+    return out
+
+
 def draft_of(
     case: CtemCase,
     sync: Any,
@@ -357,6 +421,7 @@ def draft_of(
     provider: str = "jira",
     preconditions: Sequence[str] = (),
     assets: tuple[Sequence[str], int] | None = None,
+    steps: Sequence[str] = (),
 ) -> TicketDraft:
     """The ticket of *case*: mapped title, description, priority, due date, labels and the link back.
 
@@ -364,6 +429,9 @@ def draft_of(
     before the fix line so whoever works the ticket reads them first. *assets* (#4331) are the
     affected asset names of a patch case and how many more, the case page's affected set
     (``ctem_case_versions.ticket_assets``): a member no affected product runs on is never listed.
+    *steps* (#4801) are the remediation steps a person approved at the case's Mobilize gate,
+    written numbered under :data:`STEPS_HEADING` after the preconditions and before the header
+    lines; only they are cut to the provider's description limit, the case link always kept.
     """
     link = f"{base_url.rstrip('/')}/xtm-one/ctem/cases/{case.id}" if base_url else ""
     severity = case.severity or ""
@@ -376,6 +444,7 @@ def draft_of(
     lines = [f"CTEM case: {case.title}"]
     if preconditions:
         lines.append("Before applying (required by the organization): " + "; ".join(preconditions))
+    steps_at = len(lines)
     lines += [
         f"Fix: {case.remediation_kind}" + (f" to {case.fixed_version}" if case.fixed_version else ""),
         f"Severity: {severity or 'not set'}",
@@ -389,6 +458,9 @@ def draft_of(
     if link:
         lines.append(f"Case and loop trace: {link}")
     lines.append(f"Correlation: {correlation_of(case)} (keep it: XTM One finds this ticket by it)")
+    if steps:
+        limit = DESCRIPTION_LIMITS.get(provider, DESCRIPTION_LIMITS["servicenow"])
+        lines[steps_at:steps_at] = _steps_lines(steps, limit - len("\n".join(lines)) - 1)
     labels = tuple(dict.fromkeys([*(getattr(sync, "labels", []) or []), "xtm-ctem"]))
     fields: tuple[tuple[str, str], ...] = ()
     assignee = ""
@@ -698,11 +770,13 @@ async def ensure_ticket(
     base_url: str = "",
     now: datetime | None = None,
     preconditions: Sequence[str] = (),
+    steps: Sequence[str] = (),
 ) -> SyncOutcome:
     """Give *case* its ticket, once: the managed ticket, else one found by correlation, else a new one.
 
     A refused creation is kept on the case as a pending entry with its error and
-    fix (#2888), which the scheduled pass retries; a success replaces it.
+    fix (#2888), which the scheduled pass retries; a success replaces it. The new
+    ticket carries *preconditions* (#2947) and the approved *steps* (#4801).
     """
     now = now or datetime.now(UTC)
     outcome = SyncOutcome()
@@ -714,7 +788,13 @@ async def ensure_ticket(
     # #4331: the ticket lists the same affected set as the case page.
     assets = await ctem_case_versions.ticket_assets(db, case)
     draft = draft_of(
-        case, sync, base_url=base_url, provider=adapter.provider, preconditions=preconditions, assets=assets
+        case,
+        sync,
+        base_url=base_url,
+        provider=adapter.provider,
+        preconditions=preconditions,
+        assets=assets,
+        steps=steps,
     )
     try:
         remote = await adapter.find(draft.correlation)
@@ -1502,6 +1582,8 @@ class ServiceNowAdapter:
     async def update(self, key: str, draft: TicketDraft, *, status: str | None = None) -> RemoteTicket:
         body = self._body(draft)
         body.pop("correlation_id", None)
+        # The description is written at create only, as on Jira: a person's edits and the approved steps stay (#4801).
+        body.pop("description", None)
         if status:
             body["state"] = _SERVICENOW_STATE_OF[self.table][status]
         rec = await self._call("patch", self._url(await self._sys_id(key)), f"update {key}", json=body)
@@ -1629,6 +1711,7 @@ async def sync_case(
     create: bool = False,
     by_person: bool = False,
     preconditions: Sequence[str] = (),
+    steps: Sequence[str] = (),
 ) -> SyncOutcome:
     """One sync step on *case*, the one the scheduled pass and the Mobilization tool share. The caller commits.
 
@@ -1684,7 +1767,15 @@ async def sync_case(
             if refused:
                 return SyncOutcome(notes=[refused["reason"]], refused=refused)
         outcome = await ensure_ticket(
-            db, case, adapter, sync, integration=integration, base_url=base_url, now=now, preconditions=preconditions
+            db,
+            case,
+            adapter,
+            sync,
+            integration=integration,
+            base_url=base_url,
+            now=now,
+            preconditions=preconditions,
+            steps=steps,
         )
         outcome.action = "created"
         _frame_if_moved(events, case, outcome, now)
@@ -1715,6 +1806,7 @@ async def relink_ticket(
     now: datetime | None = None,
     by_person: bool = False,
     preconditions: Sequence[str] = (),
+    steps: Sequence[str] = (),
 ) -> SyncOutcome:
     """Give *case* another ticket when its managed one is gone (#3174). The caller commits.
 
@@ -1727,7 +1819,8 @@ async def relink_ticket(
     ticket; a linked ticket is taken on any case. A recreate opens a ticket as
     :func:`sync_case` does: unless *by_person*, ``create_on`` and
     ``max_tickets_per_day`` (#2901) are applied before the old ticket is retired,
-    so a refusal keeps it; the new ticket carries *preconditions* (#2947).
+    so a refusal keeps it; the new ticket carries *preconditions* (#2947) and the
+    approved *steps* (#4801).
     """
     now = now or datetime.now(UTC)
     current = managed_ticket(case)
@@ -1779,7 +1872,15 @@ async def relink_ticket(
             return SyncOutcome(notes=[refused["reason"]], refused=refused)
     retire_ticket(case, current, now, reason="a new ticket was asked")
     outcome = await ensure_ticket(
-        db, case, adapter, sync, integration=integration, base_url=base_url, now=now, preconditions=preconditions
+        db,
+        case,
+        adapter,
+        sync,
+        integration=integration,
+        base_url=base_url,
+        now=now,
+        preconditions=preconditions,
+        steps=steps,
     )
     # created: a new ticket; relinked: the live ticket found by correlation; pending: the creation
     # failed and stays a pending entry the scheduled pass retries (#2888).
@@ -1807,6 +1908,7 @@ async def sync_one(
     preconditions: Sequence[str] = (),
     relink_key: str = "",
     recreate: bool = False,
+    steps: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Sync one case now with the declared ticketing target, for the Mobilization role's tool. The caller commits.
 
@@ -1814,7 +1916,8 @@ async def sync_one(
     creation the settings keep for a person answers ``refused`` (#2901). No
     ticketing declared: ``connected`` false with the reason and the settings
     link, never an error. *relink_key* or *recreate* (#3174) retire the managed
-    ticket and link that ticket, or open a new one (:func:`relink_ticket`).
+    ticket and link that ticket, or open a new one (:func:`relink_ticket`). A ticket
+    the call opens carries the approved *steps* (#4801); a plain sync never writes them.
     """
     from app.services import organization_context as oc
 
@@ -1839,6 +1942,7 @@ async def sync_one(
             now=now,
             by_person=by_person,
             preconditions=preconditions,
+            steps=steps,
         )
         _frame_if_moved(events, case, outcome, now or datetime.now(UTC))
     else:
@@ -1854,6 +1958,7 @@ async def sync_one(
             create=create,
             by_person=by_person,
             preconditions=preconditions,
+            steps=steps if create else (),
         )
     answer: dict[str, Any] = {
         "connected": True,
@@ -1921,6 +2026,57 @@ async def mobilize_answered(db: AsyncSession, case_id: Any) -> bool:
         .limit(1)
     )
     return found.scalar() is not None
+
+
+#: The payload key of a Mobilize decision that holds the remediation steps it asks a person to approve (#4801).
+STEPS_PAYLOAD_KEY = "remediation_steps"
+
+
+def steps_of_decision(payload: Any, ask: Any = None, option: Any = None) -> list[str]:
+    """The approved remediation steps of a Mobilize decision (#4801), else empty. Pure.
+
+    The chosen option's own ``steps`` in the ask win (the plan of the answer a person
+    picked), then the decision payload's ``remediation_steps`` recorded at its filing.
+    """
+    chosen = str(option or "").casefold()
+    if chosen:
+        for entry in (ask or {}).get("options") or [] if isinstance(ask, dict) else []:
+            if isinstance(entry, dict) and str(entry.get("key", "")).casefold() == chosen:
+                found = clean_steps(entry.get("steps"))
+                if found:
+                    return found
+    return clean_steps((payload or {}).get(STEPS_PAYLOAD_KEY) if isinstance(payload, dict) else None)
+
+
+async def approved_steps(db: AsyncSession, case_id: Any) -> list[str]:
+    """The remediation steps a person approved at the ``ctem.mobilize`` decision of *case_id* (#4801).
+
+    Read from the newest answered Mobilize decision (:func:`steps_of_decision`); empty when
+    the gate was not answered by a person or its decision recorded no steps.
+    """
+    from sqlalchemy import select
+
+    from app.models.decision import Decision
+    from app.models.work_item import WorkItem
+
+    keys = [prefix + str(case_id) for prefix in _MOBILIZE_ITEM_PREFIXES]
+    row = (
+        await db.execute(
+            select(WorkItem.payload, Decision.ask, Decision.answer)
+            .join(WorkItem, WorkItem.id == Decision.source_id)
+            .where(
+                Decision.source_type == "work_item",
+                Decision.status == "answered",
+                WorkItem.correlation_key.in_(keys),
+            )
+            .order_by(Decision.answered_at.desc().nulls_last())
+            .limit(1)
+        )
+    ).first()
+    if row is None:
+        return []
+    payload, ask, answer = row
+    return steps_of_decision(payload, ask, (answer or {}).get("option") if isinstance(answer, dict) else None)
 
 
 def _raise_retest(
