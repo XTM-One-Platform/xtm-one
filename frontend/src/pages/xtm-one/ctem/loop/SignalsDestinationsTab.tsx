@@ -69,6 +69,24 @@ const SEVERITY_LABEL = {
   medium: "Medium (severity)",
   low: "Low (severity)",
 } as const satisfies Record<(typeof SEVERITIES)[number], string>;
+/**
+ * Why a finding in scope stayed home, by the reason the run counted (#5062, `skipped` of the destination's last run):
+ * the card lists each with its count, so a run that pushed 0 says why. A reason not named here reads "Other reason".
+ * @i18n-keys
+ */
+const SKIP_REASON_LABEL = {
+  not_a_case: "Not in a case (gate filter on)",
+  asset_not_pushed: "Asset not pushed by this sync",
+  asset_unresolved: "Asset not found in the module",
+  asset_ambiguous: "Asset matches several in the module",
+  asset_without_identity: "Asset without an identifier",
+  no_cve: "No CVE, not accepted by the module",
+  kind_not_supported: "Kind of finding not supported",
+} as const;
+
+function skipReasonLabel(reason: string): string {
+  return reason in SKIP_REASON_LABEL ? SKIP_REASON_LABEL[reason as keyof typeof SKIP_REASON_LABEL] : "Other reason";
+}
 
 function moduleName(module: string): string {
   return CTEM_PRODUCT_INFO[module]?.name ?? INTEGRATION_PROVIDER_NAMES[module] ?? module;
@@ -120,6 +138,7 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
   const [kinds, setKinds] = useState<string[]>(view.filters.finding_kinds ?? view.kinds);
   const [severities, setSeverities] = useState<string[]>(view.filters.finding_severities ?? []);
   const [kev, setKev] = useState(view.filters.finding_kev === true);
+  const [casesOnly, setCasesOnly] = useState(view.filters.finding_cases_only === true);
   const [minCvss, setMinCvss] = useState(view.filters.finding_min_cvss?.toString() ?? "");
   const [markings, setMarkings] = useState<string[]>(view.filters.markings ?? []);
   const markingChoices = useOpenCtiDestinationMarkings(runAs, view.markings_choosable === true);
@@ -140,6 +159,7 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
         ...(providers.length ? { finding_providers: providers } : {}),
         ...(severities.length ? { finding_severities: severities } : {}),
         ...(kev ? { finding_kev: true } : {}),
+        ...(casesOnly ? { finding_cases_only: true } : {}),
         ...(cvss !== undefined && !cvssInvalid ? { finding_min_cvss: cvss } : {}),
         // Not edited here yet: kept as saved so a Save never wipes it (#5007).
         ...(view.filters.finding_min_epss !== undefined ? { finding_min_epss: view.filters.finding_min_epss } : {}),
@@ -256,6 +276,16 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
                 checked={kev}
                 onCheckedChange={(on) => {
                   setKev(on === true);
+                  changed();
+                }}
+              />
+              {/* #5062 gate filter (Sam, 11 Dec 2026): off by default, every finding the filters select is pushed. */}
+              <Checkbox
+                id="ctem-destination-cases-only"
+                label={t_i18n("Only the findings that passed the gates and became cases")}
+                checked={casesOnly}
+                onCheckedChange={(on) => {
+                  setCasesOnly(on === true);
                   changed();
                 }}
               />
@@ -416,6 +446,11 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
   const state = view?.state;
   const run = view?.destination;
   const runStatus = view?.run_status ?? null;
+  // #5062: the findings in scope that stayed home, by reason, largest first.
+  const skipped = Object.entries(run?.skipped ?? {})
+    .filter(([, count]) => count > 0)
+    .sort((a, b) => b[1] - a[1]);
+  const skippedTotal = skipped.reduce((sum, [, count]) => sum + count, 0);
 
   const syncNow = () =>
     // err.message is the server's detail (a 409 "paused: resume it first"), the global toast suppressed (UX r1 B2).
@@ -483,6 +518,27 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
               <dt className="content-compact text-default-secondary">{t_i18n("Last good push")}</dt>
               <dd>{run.last_success_at ? <DateTimeCell value={run.last_success_at} /> : t_i18n("Never")}</dd>
             </div>
+            {typeof run.in_scope === "number" && (
+              <div className="col-span-2" data-testid="ctem-destination-in-scope">
+                <dt className="content-compact text-default-secondary">{t_i18n("Findings in scope")}</dt>
+                <dd>{n.count(run.in_scope)}</dd>
+              </div>
+            )}
+            {skippedTotal > 0 && (
+              <div className="col-span-2" data-testid="ctem-destination-skipped">
+                <dt className="content-compact text-default-secondary">{t_i18n("Findings skipped, by reason")}</dt>
+                <dd>
+                  <ul className="flex flex-col gap-0.5">
+                    {skipped.map(([reason, count]) => (
+                      <li key={reason} className="flex items-baseline justify-between gap-3" data-reason={reason}>
+                        <span className="min-w-0 break-words">{t_i18n(skipReasonLabel(reason))}</span>
+                        <span className="shrink-0 tabular-nums">{n.count(count)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </dd>
+              </div>
+            )}
             {(view?.filters.finding_providers?.length ?? 0) > 0 && (
               <div className="col-span-2" data-testid="ctem-destination-sources">
                 <dt className="content-compact text-default-secondary">{t_i18n("Sources")}</dt>
@@ -493,7 +549,9 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
               <p className="col-span-2 content-compact text-default-secondary" data-testid="ctem-destination-nothing">
                 {run.matched > 0
                   ? t_i18n("Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.", { count: run.matched, module: name })
-                  : t_i18n("Nothing found: no open finding matches the filters on the pushed assets.")}
+                  : skippedTotal > 0
+                    ? t_i18n("Nothing pushed: every finding in scope was skipped, see the reasons above.")
+                    : t_i18n("Nothing found: no open finding matches the filters on the pushed assets.")}
               </p>
             )}
             {run.partial && (

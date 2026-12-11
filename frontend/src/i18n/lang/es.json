@@ -24074,6 +24074,7 @@
   "Last good push": "Último envío correcto",
   "Findings matched": "Coincidencias",
   "Findings pushed": "Enviados",
+  "Findings in scope": "En el alcance",
   "Findings rejected": "Rechazados",
   "Findings withdrawn": "Retirados",
   "Never pushed": "Nunca enviado",
@@ -24338,5 +24339,15 @@
   "{person, plural, =0 {No open case was assigned by a person.} one {# open case was assigned by a person.} other {# open cases were assigned by a person.}} {other, plural, =0 {Every other open case has a routed owner.} one {# open case has no routed owner.} other {# open cases have no routed owner.}}": "{person, plural, =0 {Ningún caso abierto fue asignado por una persona.} one {# caso abierto fue asignado por una persona.} other {# casos abiertos fueron asignados por una persona.}} {other, plural, =0 {Todos los demás casos abiertos tienen un propietario asignado.} one {# caso abierto no tiene propietario asignado.} other {# casos abiertos no tienen propietario asignado.}}",
   "Sync running...": "Sincronización en curso...",
   "Sync queued: it starts within a minute.": "Sincronización en cola: empieza en menos de un minuto.",
-  "The sync did not start": "La sincronización no se inició"
+  "The sync did not start": "La sincronización no se inició",
+  "Findings skipped, by reason": "Omitidos, por motivo",
+  "Nothing pushed: every finding in scope was skipped, see the reasons above.": "Nada enviado: se omitieron todos los hallazgos del alcance, vea los motivos arriba.",
+  "Only the findings that passed the gates and became cases": "Solo los hallazgos que pasaron los controles y se convirtieron en casos",
+  "Not in a case (gate filter on)": "Fuera de un caso (filtro de controles activo)",
+  "Asset not pushed by this sync": "Activo no enviado por esta sincronización",
+  "Asset not found in the module": "Activo no encontrado en el módulo",
+  "Asset matches several in the module": "Activo que coincide con varios en el módulo",
+  "Asset without an identifier": "Activo sin identificador",
+  "No CVE, not accepted by the module": "Sin CVE, no aceptado por el módulo",
+  "Kind of finding not supported": "Tipo de hallazgo no compatible"
 }

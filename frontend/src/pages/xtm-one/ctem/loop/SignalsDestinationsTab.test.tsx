@@ -64,6 +64,45 @@ describe("the OpenCTI destination", () => {
     expect(screen.getByTestId("ctem-destination-partial")).toBeInTheDocument();
   });
 
+  it("shows the findings in scope and the skipped ones by reason, and says a run that pushed 0 skipped them all (#5062)", async () => {
+    serve(opencti({ matched: 0, in_scope: 12, skipped: { asset_not_pushed: 1, not_a_case: 11, brand_new_reason: 0 } }));
+    renderWithProviders(<SignalsDestinationsTab />);
+    expect(await screen.findByTestId("ctem-destination-in-scope")).toHaveTextContent("Findings in scope12");
+    const rows = within(screen.getByTestId("ctem-destination-skipped")).getAllByRole("listitem");
+    expect(rows.map((r) => r.getAttribute("data-reason"))).toEqual(["not_a_case", "asset_not_pushed"]);
+    expect(rows[0]).toHaveTextContent("Not in a case (gate filter on)11");
+    expect(rows[1]).toHaveTextContent("Asset not pushed by this sync1");
+    expect(screen.getByTestId("ctem-destination-nothing")).toHaveTextContent("Nothing pushed: every finding in scope was skipped");
+  });
+
+  it("names a skip reason it does not know as another reason", async () => {
+    serve(opencti({ matched: 1, pushed: 1, in_scope: 1, skipped: { a_future_reason: 2 } }));
+    renderWithProviders(<SignalsDestinationsTab />);
+    expect(await screen.findByTestId("ctem-destination-skipped")).toHaveTextContent("Other reason2");
+  });
+
+  it("shows no skipped breakdown when nothing was skipped", async () => {
+    serve(opencti({ matched: 1, pushed: 1, in_scope: 1, skipped: {} }));
+    renderWithProviders(<SignalsDestinationsTab />);
+    expect(await screen.findByTestId("ctem-destination-in-scope")).toBeInTheDocument();
+    expect(screen.queryByTestId("ctem-destination-skipped")).not.toBeInTheDocument();
+  });
+
+  it("sends the gate filter with the save when ticked, off by default (#5062)", async () => {
+    serve(opencti({ matched: 1, pushed: 1 }, { finding_kinds: ["vulnerability"] }));
+    renderWithProviders(<SignalsDestinationsTab />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Edit filters" }));
+    const dialog = await screen.findByTestId("ctem-destination-enable-dialog");
+    const box = within(dialog).getByRole("checkbox", { name: "Only the findings that passed the gates and became cases" });
+    expect(box).not.toBeChecked();
+    await user.click(box);
+    await user.click(within(dialog).getByTestId("ctem-destination-enable-submit"));
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+    const calls = api.post.mock.calls as [string, { filters: Record<string, unknown> }][];
+    expect(calls[calls.length - 1][1].filters).toMatchObject({ finding_cases_only: true });
+  });
+
   it("edits the finding filters and the markings, sent with the save", async () => {
     serve(opencti({ matched: 1, pushed: 1 }, { finding_kinds: ["vulnerability"], finding_kev: true }));
     renderWithProviders(<SignalsDestinationsTab />);
@@ -79,6 +118,7 @@ describe("the OpenCTI destination", () => {
     const calls = api.post.mock.calls as [string, { filters: Record<string, unknown> }][];
     const [, body] = calls[calls.length - 1];
     expect(body.filters).toMatchObject({ finding_kinds: ["vulnerability"], finding_kev: true, markings: [AMBER], marking_labels: { [AMBER]: "TLP:AMBER" } });
+    expect(body.filters).not.toHaveProperty("finding_cases_only");
   });
 
   it("names a saved marking by its saved label while the markings are read, never its raw id", async () => {

@@ -24074,6 +24074,7 @@
   "Last good push": "最後に成功した送信",
   "Findings matched": "一致",
   "Findings pushed": "送信済み",
+  "Findings in scope": "対象範囲",
   "Findings rejected": "却下",
   "Findings withdrawn": "取り下げ",
   "Never pushed": "未送信",
@@ -24338,5 +24339,15 @@
   "{person, plural, =0 {No open case was assigned by a person.} one {# open case was assigned by a person.} other {# open cases were assigned by a person.}} {other, plural, =0 {Every other open case has a routed owner.} one {# open case has no routed owner.} other {# open cases have no routed owner.}}": "{person, plural, =0 {人が割り当てた未解決のケースはありません。} other {未解決のケース # 件は人が割り当てました。}}{other, plural, =0 {その他の未解決のケースにはすべて割り当てられた所有者がいます。} other {未解決のケース # 件には割り当てられた所有者がいません。}}",
   "Sync running...": "同期を実行中...",
   "Sync queued: it starts within a minute.": "同期を待機中: 1 分以内に開始します。",
-  "The sync did not start": "同期を開始できませんでした"
+  "The sync did not start": "同期を開始できませんでした",
+  "Findings skipped, by reason": "スキップ (理由別)",
+  "Nothing pushed: every finding in scope was skipped, see the reasons above.": "送信なし: 対象範囲の検出事項はすべてスキップされました。上記の理由を参照してください。",
+  "Only the findings that passed the gates and became cases": "判定を通過してケースになった検出事項のみ",
+  "Not in a case (gate filter on)": "ケース外 (判定フィルター有効)",
+  "Asset not pushed by this sync": "この同期で送信されていない資産",
+  "Asset not found in the module": "モジュールに資産が見つかりません",
+  "Asset matches several in the module": "モジュール内の複数の資産に一致",
+  "Asset without an identifier": "識別子のない資産",
+  "No CVE, not accepted by the module": "CVE なし (モジュールが受け付けません)",
+  "Kind of finding not supported": "サポートされていない検出事項の種類"
 }
