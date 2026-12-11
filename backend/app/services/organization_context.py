@@ -821,10 +821,15 @@ class TicketingSync(BaseModel):
     #: The ticket's own status name to a case ticket status (open, in_progress, done, cancelled),
     #: read before the system's default categories.
     status_map: dict[str, str] = Field(default_factory=dict)
+    #: Jira only (#4935): the ticket's resolution name to a case ticket status, read on a closed ticket after
+    #: ``status_map``; a resolution named like Won't Do, Cancelled, Declined or Duplicate is ``cancelled`` without it.
+    resolution_map: dict[str, str] = Field(default_factory=dict)
     #: A ticket moved to done asks the case's re-test.
     done_starts_retest: bool = True
-    #: A case reopened by a failed re-test reopens its ticket, or opens a linked one.
-    on_reopen: Literal["reopen", "linked"] = "reopen"
+    #: A case reopened by a failed re-test reopens its ticket (with a comment naming the case and the reason),
+    #: opens a linked one, or (``off``, #4935) reopens nothing and writes a case note. A ticket its owner closed
+    #: without the work done (``cancelled``) is detached from the case and never reopened.
+    on_reopen: Literal["reopen", "linked", "off"] = "reopen"
     #: Put the case's due date (its SLA) on the ticket.
     due_date_from_sla: bool = True
     #: At most this many new tickets an agent opens per UTC day (#2901); ``None``: no cap. A person's create is never capped.

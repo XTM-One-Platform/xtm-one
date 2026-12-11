@@ -358,10 +358,16 @@ _DRAFT_APPROVAL = (
     "as below and drops that line. Read list_work_items with that correlation key first, any "
     "status, and never create a second item for a draft. When the draft already has an open approval item, "
     "refresh it instead: run the marking check again on the draft as it stands now, after this "
-    "run's additions, then rewrite that item's card with update_work_item and ask: the question "
-    "unchanged, a context naming what the draft holds now (counts by object type) and what this "
-    "run added, the marking check result, the options validate and discard with their effect, "
-    "and your recommendation; a note alone never changes the card. When its item is no longer "
+    "run's additions; then, immediately before the write, read the draft again with "
+    "get_opencti_draft_info and the item with get_work_item, and rewrite that item's card with "
+    "update_work_item and ask, passing expect_updated_at as the item's updated_at you just read: "
+    "the question unchanged, a context naming what the draft holds now (counts by object type) and "
+    "every object added since the card was created, by type and name, read from the draft and "
+    "never only from this run's additions (another run may have extended the same draft), the "
+    "marking check result, the options validate and discard with their effect (the validate effect "
+    "names those objects), and your recommendation; a note alone never changes the card. When that "
+    "write is refused because the item changed since your read, another run refreshed the card: "
+    "read the draft and the item again, rebuild the card from both and write once more. When its item is no longer "
     "open (answered or closed), file nothing for it here: the gate answer and the draft card "
     "check apply. Count each item you created in approval_items and each item you refreshed in "
     "approval_items_refreshed. Store the draft id next to the case id of its PIR in shared state "
@@ -386,6 +392,15 @@ _DRAFT_CARDS_CHECK = (
     f"result '{DRAFT_GONE_RESULT}'. A draft that reads gone is never asked about again. "
 )
 
+#: #4922: a delegate reads an OpenCTI object only by its full id; the short-id guard
+#: (integrations/short_id.py) refuses an 8-hex prefix, so a brief must never shorten one.
+FULL_ID_RULE = (
+    "Every OpenCTI object a brief or a result names to another agent (entity, standing case, "
+    "draft, report, indicator) is given by its full id, the UUID or the STIX id, never a short "
+    "prefix; the brief to the PIR Triage Analyst carries the full id of each PIR's standing case "
+    "it mentions, read from the state.\n"
+)
+
 #: #3256: read at the start of every desk run, so a lost draft is named instead of silently
 #: rebuilt.
 _CASE_CHECK = (
@@ -400,6 +415,7 @@ _CASE_CHECK = (
     "(read list_work_items with that correlation key first, any status); do not rebuild it "
     "silently. When the draft was validated and the case is in the live data, keep the case id, "
     "clear the draft id and reuse the live case: no person card for it.\n"
+    + FULL_ID_RULE
 )
 
 _COMMON = {
