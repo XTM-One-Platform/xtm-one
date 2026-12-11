@@ -46,12 +46,6 @@ from tests.scratch_database import ALL_TABLES, scratch_database
 pytestmark = pytest.mark.integration
 
 
-@pytest.fixture(autouse=True)
-def _xtm_one_mode(monkeypatch):
-    # The mode these tests describe; the Copilot-mode ones switch it themselves.
-    monkeypatch.setattr(settings, "platform_mode", "xtm_one")
-
-
 _HUB = "https://hub.example.com"
 # Computed, so no literal looks like a credential to a secret scanner.
 _TOKEN = str(uuid.uuid5(uuid.NAMESPACE_URL, "test:xtm-hub-platform-token"))
@@ -777,7 +771,7 @@ async def test_a_registration_without_a_hub_organization_stores_none(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_a_registration_is_refreshed_once_after_it_is_stored_to_name_the_organization(monkeypatch):
+async def test_a_manual_registration_names_the_organization_from_its_own_confirmation(monkeypatch):
     async with _database() as sessions:
         admin = await _admin(sessions)
         fake = _FakeHub("active", organization="Acme Corp")
@@ -785,8 +779,8 @@ async def test_a_registration_is_refreshed_once_after_it_is_stored_to_name_the_o
         async with _client(admin) as client:
             body = await _connect(client, fake)
 
-        # The confirmation, then the one refresh that stores the name.
-        assert len(fake.calls) == 2
+        # The confirmation asks for the organization and stores it: no second Hub call.
+        assert len(fake.calls) == 1
         assert all("organizationName" in query for query in fake.queries)
         assert body["hub_organization_name"] == "Acme Corp"
         stored = await _registration(sessions)
@@ -922,6 +916,10 @@ async def test_a_platform_id_change_is_reported_as_not_connected_with_its_reason
 
 @pytest.mark.asyncio
 async def test_the_member_wide_status_stays_coarse(monkeypatch):
+    async def reachable(_base_url):
+        return True
+
+    monkeypatch.setattr(hub, "xtm_hub_is_reachable", reachable)
     async with _database() as sessions:
         admin = await _admin(sessions)
         member = SimpleNamespace(id=uuid.uuid4(), is_admin=False, role="user", email="member@acme.one.test")
@@ -932,7 +930,12 @@ async def test_the_member_wide_status_stays_coarse(monkeypatch):
             status = (await client.get("/api/v1/xtm-hub/registration/status")).json()
             forbidden = await client.get("/api/v1/xtm-hub/registration")
 
-        assert status == {"status": "registered", "hub_url": _HUB, "default_hub_url": hub.xtm_hub_default_url()}
+        assert status == {
+            "status": "registered",
+            "hub_url": _HUB,
+            "default_hub_url": hub.xtm_hub_default_url(),
+            "hub_reachable": True,
+        }
         assert forbidden.status_code == 403
         assert "Ada Admin" not in json.dumps(status)
 
@@ -981,8 +984,8 @@ async def test_copilot_mode_serves_the_legacy_response_and_never_touches_the_new
             read = (await client.get("/api/v1/xtm-hub/registration")).json()
             checked = (await client.post("/api/v1/xtm-hub/registration/check")).json()
 
-        # The confirmation and the one check: no refresh after the registration, no organization asked.
-        assert len(fake.calls) == 2
+        # The confirmation only: Copilot mode's check sends nothing, and no organization is asked.
+        assert len(fake.calls) == 1
         assert all("organizationName" not in query for query in fake.queries)
         for body in (created, read, checked):
             assert body["status"] == "registered"
@@ -1006,7 +1009,13 @@ async def test_copilot_mode_registration_writes_neither_a_person_nor_an_organiza
         stored = await _registration(sessions)
         assert stored is not None
         assert (stored.connected_by_id, stored.connected_by_name, stored.hub_organization_name) == (None, None, None)
-        assert status == {"status": "registered", "hub_url": _HUB, "default_hub_url": hub.xtm_hub_default_url()}
+        # Copilot mode sends nothing to the Hub: no reachability to report.
+        assert status == {
+            "status": "registered",
+            "hub_url": _HUB,
+            "default_hub_url": hub.xtm_hub_default_url(),
+            "hub_reachable": None,
+        }
 
 
 class _SequenceHub:
@@ -1027,48 +1036,16 @@ class _SequenceHub:
 
 
 @pytest.mark.parametrize(
-    ("second", "expected_name"),
-    [
-        (("inactive", None, "Other"), "Acme Corp"),
-        (("not_found", None, None), "Acme Corp"),
-        (("active", hub._UNREACHABLE, None), "Acme Corp"),
-        (("active", hub._REFUSED, None), "Acme Corp"),
-        (("active", None, None), "Acme Corp"),
-        (("active", None, "Globex"), "Globex"),
-    ],
-    ids=["inactive", "not-found", "unreachable", "refused", "no-name", "renamed"],
-)
-@pytest.mark.asyncio
-async def test_the_refresh_after_a_registration_never_undoes_what_the_hub_just_confirmed(
-    monkeypatch, second, expected_name
-):
-    async with _database() as sessions:
-        admin = await _admin(sessions)
-        # The confirmation names the organization; the one refresh after it answers `second`.
-        monkeypatch.setattr(hub, "xtm_hub_graphql", _SequenceHub(("active", None, "Acme Corp"), second))
-        async with _client(admin) as client:
-            body = await _connect(client, None)
-
-        assert (body["status"], body["connected"]) == (STATUS_REGISTERED, True)
-        assert body["hub_organization_name"] == expected_name
-        stored = await _registration(sessions)
-        assert stored is not None
-        assert (stored.status, stored.last_check_result, stored.hub_organization_name) == (
-            STATUS_REGISTERED,
-            "active",
-            expected_name,
-        )
-
-
-@pytest.mark.parametrize(
     ("refresh", "expected_name"),
     [
         (("active", None, "Trial Org"), "Trial Org"),
         (("active", hub._UNREACHABLE, None), None),
         (("inactive", None, "Trial Org"), None),
         (("not_found", None, None), None),
+        (("active", hub._REFUSED, None), None),
+        (("active", None, None), None),
     ],
-    ids=["named", "unreachable", "inactive", "not-found"],
+    ids=["named", "unreachable", "inactive", "not-found", "refused", "no-name"],
 )
 @pytest.mark.asyncio
 async def test_the_refresh_after_an_automatic_registration_only_fills_in_the_organization(
@@ -1096,9 +1073,8 @@ async def test_the_refresh_after_an_automatic_registration_only_fills_in_the_org
         assert (stored.status, stored.hub_organization_name) == (STATUS_REGISTERED, expected_name)
 
 
-@pytest.mark.parametrize("route", ["post", "put"])
 @pytest.mark.asyncio
-async def test_a_failed_refresh_after_the_commit_never_fails_a_stored_registration(monkeypatch, route, caplog):
+async def test_a_failed_refresh_after_an_automatic_registration_never_fails_the_204(monkeypatch, caplog):
     async with _database() as sessions:
         admin = await _admin(sessions)
         _auto_settings(monkeypatch)
@@ -1108,18 +1084,11 @@ async def test_a_failed_refresh_after_the_commit_never_fails_a_stored_registrati
             raise RuntimeError("database unavailable")
 
         monkeypatch.setattr(registration, "refresh_after_registration", _broken)
-        if route == "post":
-            monkeypatch.setattr(hub, "xtm_hub_graphql", _FakeHub("active", organization="Acme Corp"))
         async with _client(admin) as client:
-            if route == "post":
-                response = await client.post("/api/v1/xtm-hub/registration", json={"hub_url": _HUB, "token": _TOKEN})
-                assert response.status_code == 200, response.text
-                assert response.json()["status"] == STATUS_REGISTERED
-            else:
-                response = await client.put("/api/v1/xtm-hub/registration/auto", json={"token": _TOKEN})
-                assert response.status_code == 204, response.text
+            response = await client.put("/api/v1/xtm-hub/registration/auto", json={"token": _TOKEN})
+            assert response.status_code == 204, response.text
 
         stored = await _registration(sessions)
         assert stored is not None
-        assert stored.status == STATUS_REGISTERED
         assert "the organization refresh failed" in caplog.text
+        assert (stored.status, stored.last_check_result) == (STATUS_REGISTERED, "active")

@@ -530,6 +530,23 @@ async def refresh_after_registration(db: AsyncSession) -> None:
         )
 
 
+async def refresh_after_registration_in_background() -> None:
+    """``refresh_after_registration()`` in its own session, for a task that runs after the response.
+
+    Only the deployer's automatic registration needs it: the Hub's answer to
+    ``autoRegisterPlatform`` names no organization, and a manual registration
+    already stores the name from its own confirmation. The registration is
+    stored and committed: a failure here is logged and the name is filled in
+    by the next check, never an error for the caller.
+    """
+    try:
+        async with async_session() as db:
+            await refresh_after_registration(db)
+            await db.commit()
+    except Exception as exc:
+        logger.warning("XTM Hub registration: the organization refresh failed: %s", format_exception_message(exc))
+
+
 async def check_now(db: AsyncSession) -> RegistrationView:
     """Ask the Hub now and record its answer (compare-and-set); the caller commits.
 

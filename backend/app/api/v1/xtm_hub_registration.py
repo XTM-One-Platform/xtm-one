@@ -16,8 +16,8 @@
   under the platform token the Hub issued for a trial deployment; the XTM
   Platform deployer calls it with the ``ADMIN_TOKEN`` key (``204``; ``400``
   for a token that is not one, ``502`` when the Hub refuses or cannot be
-  reached). In XTM One mode the call waits for one more Hub check (bounded)
-  that names the Hub organization before it answers.
+  reached). In XTM One mode one more Hub check that names the Hub organization
+  runs in the background once the ``204`` is sent, so the deployer never waits on it.
 - ``POST /registration/check`` (admin): ask the Hub now (XTM One mode; in
   Copilot mode it asks nothing and serves the stored registration).
 - ``DELETE /registration`` (admin): forget the registration locally (the Hub
@@ -33,14 +33,13 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_admin
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.utils import format_exception_message
 from app.integrations.providers.xtm_hub import xtm_hub_default_url
 from app.models.user import User
 from app.services import xtm_hub_registration as registration_service
@@ -137,22 +136,6 @@ async def _response(db: AsyncSession) -> XtmHubRegistrationResponse:
     )
 
 
-async def _refresh_organization(db: AsyncSession) -> None:
-    """One more Hub check after the registration is committed, so its organization name is there at once.
-
-    The registration is already stored: a failure here is logged and the name
-    is filled in by the next check, never an error answered for a stored registration.
-    """
-    try:
-        await registration_service.refresh_after_registration(db)
-        await db.commit()
-    except Exception as exc:
-        await db.rollback()
-        logger.warning(
-            "XTM Hub registration: the organization refresh failed: %s", format_exception_message(exc)
-        )
-
-
 @router.get("/registration", response_model=XtmHubRegistrationResponse)
 async def get_registration(
     _admin: User = Depends(require_admin),
@@ -199,7 +182,6 @@ async def register_platform(
     # Commit before answering: the get_db teardown only commits after the
     # response is sent, and the page re-reads the registration right away.
     await db.commit()
-    await _refresh_organization(db)
     return await _response(db)
 
 
@@ -207,6 +189,7 @@ async def register_platform(
 async def auto_register_platform(
     body: AutoRegisterRequest,
     request: Request,
+    background: BackgroundTasks,
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
@@ -233,7 +216,9 @@ async def auto_register_platform(
         request=request,
     )
     await db.commit()
-    await _refresh_organization(db)
+    # The Hub's answer to the automatic registration names no organization: ask
+    # once more after the 204 is sent, so the deployer never waits on a second Hub call.
+    background.add_task(registration_service.refresh_after_registration_in_background)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
