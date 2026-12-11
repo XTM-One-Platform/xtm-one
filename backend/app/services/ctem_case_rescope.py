@@ -407,7 +407,15 @@ def _decide_blind_spot(
     if not ids and not host:
         return Verdict(True, NO_RULE)
     if not coverage.mode.agent_in_use:
-        return _decide_by_executor(ids, host, coverage, limit, stale_days, signal_id=getattr(signal, "id", None))
+        return _decide_by_executor(
+            ids,
+            host,
+            coverage,
+            limit,
+            stale_days,
+            signal_id=getattr(signal, "id", None),
+            sighting=_instant(evidence.get("last_seen_at")) or _instant(getattr(signal, "observed_at", None)),
+        )
     record = next((coverage.agents[i.lower()] for i in ids if i.lower() in coverage.agents), None)
     if record is None and host:
         from app.services.organization_context_rows import name_key
@@ -444,13 +452,24 @@ def _decide_blind_spot(
 
 
 def _decide_by_executor(
-    ids: list[str], host: str, coverage: CoverageContext, limit: datetime, stale_days: int, *, signal_id: Any = None
+    ids: list[str],
+    host: str,
+    coverage: CoverageContext,
+    limit: datetime,
+    stale_days: int,
+    *,
+    signal_id: Any = None,
+    sighting: datetime | None = None,
 ) -> Verdict:
     """An agent gap judged on the executor OpenAEV actually uses (#4391), never on the agent heartbeat."""
     from app.services.organization_context_rows import name_key
 
     names = ", ".join(coverage.mode.executors) or "another executor"
     record = next((coverage.agents[i.lower()] for i in ids if i.lower() in coverage.agents), None)
+    if record is None and host:
+        # #4803 reopen: a gap that names its device by host only (no OpenAEV asset id in its evidence) reads
+        # the OpenAEV record by host name key, as agent mode does, so the canonical asset is read too.
+        record = coverage.agents.get(name_key(host))
     keys = [name_key(host)] if host else []
     for value in (getattr(record, "name", None), getattr(record, "hostname", None)):
         if value:
@@ -478,14 +497,22 @@ def _decide_by_executor(
     device_keys = list(keys)
     if record is not None:
         device_keys.extend(_record_keys(record, host))
+    exclude: tuple[str, ...] = tuple(EDR_SOURCES)
     if seen is None:
         edr = _other_sources(coverage, device_keys, ())
         dated = [at for name, at in edr.items() if name in EDR_SOURCES]
         seen = max(dated) if dated else None
+    if seen is None:
+        # #4803 reopen: no EDR record of the device in the inventory (the executor is read live, not synced):
+        # the gap's sensor date is the OpenAEV record's last report, else the gap's own sighting; OpenAEV then
+        # stands for the sensor and is left out of the other sources it is compared with.
+        seen = _utc(getattr(record, "last_seen_at", None)) if record is not None else None
+        seen = seen or _utc(sighting)
+        exclude = (*exclude, _OPENAEV_SOURCE)
     if seen is not None:
         offline = silent_everywhere(
             seen,
-            _other_sources(coverage, device_keys, EDR_SOURCES),
+            _other_sources(coverage, device_keys, exclude),
             now=limit + timedelta(days=stale_days),
             stale_days=stale_days,
             subject=f"asset {(ids[0] if ids else '') or label}",
