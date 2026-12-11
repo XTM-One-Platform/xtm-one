@@ -741,7 +741,12 @@ export interface DestinationModuleView {
   /** OpenCTI (UX r1 B1 on #4961): the saved markings with their saved label ("" when none was saved). */
   saved_markings?: { id: string; label: string }[];
   destination: DestinationRun | null;
+  /** #5058: a run of the destination queued (Sync now, a save) or running, null otherwise; the cards poll while set. */
+  run_status?: "queued" | "running" | null;
 }
+
+/** How often the cards are read again while a destination run is queued or running (#5058). */
+const DESTINATION_RUN_POLL_MS = 3000;
 
 /** What enabling would push and withdraw (`POST .../preview`, planned with apply=false). */
 export interface DestinationPreview {
@@ -778,6 +783,11 @@ export function useDestinationModules(enabled = true) {
     select: (data) => ({ modules: Array.isArray(data?.modules) ? data.modules : [], not_supported_text: data?.not_supported_text ?? "" }),
     enabled,
     retry: 1,
+    // #5058: while a run is queued or running the cards are read again, so its result shows without a reload.
+    refetchInterval: (query) => {
+      const modules = (query.state.data as { modules?: DestinationModuleView[] } | undefined)?.modules;
+      return Array.isArray(modules) && modules.some((m) => m.run_status) ? DESTINATION_RUN_POLL_MS : false;
+    },
     throwOnError: false,
   });
 }
@@ -810,6 +820,18 @@ export function useSwitchDestination() {
   return useMutation<DestinationModuleView, Error, { module: string; action: "pause" | "resume" | "disable" }>({
     mutationFn: ({ module, action }) => api.post(`/exposure-findings/destination-modules/${module}/${action}`, {}),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["exposure-findings"] }),
+  });
+}
+
+/** Queue a destination's run now, outside its schedule (#5058); answers the card with its run_status. */
+export function useSyncDestinationNow() {
+  const qc = useQueryClient();
+  return useMutation<DestinationModuleView, Error, { module: string }>({
+    mutationFn: ({ module }) => api.post(`/exposure-findings/destination-modules/${module}/sync-now`, {}),
+    // A refusal reads the cards again too: a destination paused or switched off elsewhere shows its true state.
+    onSettled: () => void qc.invalidateQueries({ queryKey: ["exposure-findings"] }),
+    // The card toasts the server's reason itself (a 409 "paused: resume it first"): one toast, never two.
+    meta: { suppressGlobalErrorToast: true },
   });
 }
 

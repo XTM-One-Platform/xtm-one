@@ -5503,6 +5503,7 @@
   "Sync enabled": "Synchronisation activée",
   "Sync failed": "Échec de la synchronisation",
   "Sync now": "Synchroniser maintenant",
+  "Sync {name} now": "Synchroniser {name} maintenant",
   "Sync quarantined": "Synchronisation mise en quarantaine",
   "Sync source added": "Source de synchronisation ajoutée",
   "Sync source removed": "Source de synchronisation supprimée",
@@ -24071,6 +24072,7 @@
   "Open the destination in the CTEM signals configuration, read its last error, fix the module connection or the run-as user's rights, then run the sync again.": "Ouvrez la destination dans la configuration des signaux CTEM, lisez sa dernière erreur, corrigez la connexion au module ou les droits de l’utilisateur d’exécution, puis relancez la synchronisation.",
   "Destination": "Destination",
   "Last good push": "Dernier envoi réussi",
+  "Findings matched": "Correspondances",
   "Findings pushed": "Envoyés",
   "Findings rejected": "Refusés",
   "Findings withdrawn": "Retirés",
@@ -24333,5 +24335,8 @@
   "An agent's ticket needs at least one remediation step, approved at Mobilize or given by the agent. Example: no step approved, the ticket is kept for a person instead of opened empty. Off: a ticket may carry no step.": "Le ticket d'un agent exige au moins une étape de remédiation, approuvée à Mobilize ou donnée par l'agent. Exemple : aucune étape approuvée, le ticket est gardé pour une personne au lieu d'être ouvert vide. Désactivé : un ticket peut ne porter aucune étape.",
   "Team, {count, plural, =0 {no member} one {# member} other {# members}}": "Équipe, {count, plural, =0 {aucun membre} one {# membre} other {# membres}}",
   "No team or account has this name": "Aucune équipe ni aucun compte ne porte ce nom",
-  "{person, plural, =0 {No open case was assigned by a person.} one {# open case was assigned by a person.} other {# open cases were assigned by a person.}} {other, plural, =0 {Every other open case has a routed owner.} one {# open case has no routed owner.} other {# open cases have no routed owner.}}": "{person, plural, =0 {Aucun cas ouvert n'a été attribué par une personne.} one {# cas ouvert a été attribué par une personne.} other {# cas ouverts ont été attribués par une personne.}} {other, plural, =0 {Tous les autres cas ouverts ont un propriétaire attribué.} one {# cas ouvert n'a pas de propriétaire attribué.} other {# cas ouverts n'ont pas de propriétaire attribué.}}"
+  "{person, plural, =0 {No open case was assigned by a person.} one {# open case was assigned by a person.} other {# open cases were assigned by a person.}} {other, plural, =0 {Every other open case has a routed owner.} one {# open case has no routed owner.} other {# open cases have no routed owner.}}": "{person, plural, =0 {Aucun cas ouvert n'a été attribué par une personne.} one {# cas ouvert a été attribué par une personne.} other {# cas ouverts ont été attribués par une personne.}} {other, plural, =0 {Tous les autres cas ouverts ont un propriétaire attribué.} one {# cas ouvert n'a pas de propriétaire attribué.} other {# cas ouverts n'ont pas de propriétaire attribué.}}",
+  "Sync running...": "Synchronisation en cours...",
+  "Sync queued: it starts within a minute.": "Synchronisation en file : elle démarre dans la minute.",
+  "The sync did not start": "La synchronisation n’a pas démarré"
 }
