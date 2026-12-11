@@ -700,6 +700,10 @@ export interface DestinationFindingFilters {
   finding_kev?: boolean;
   finding_min_cvss?: number;
   finding_min_epss?: number;
+  /** OpenCTI only (#4944): the marking definitions (STIX ids) set on every object of the push. */
+  markings?: string[];
+  /** OpenCTI only (UX r1 B1 on #4961): the label of each saved marking, by STIX id, as the dialog read it. */
+  marking_labels?: Record<string, string>;
 }
 
 /** The last run of a destination (`destination_view` of backend/app/services/exposure_distribution.py). */
@@ -707,10 +711,12 @@ export interface DestinationRun {
   sync_id: string;
   state: string;
   pushed: number;
-  /** Among the pushed, the findings already sent before: their last seen refreshed (OpenAEV, which withdraws nothing, #4943). */
-  refreshed?: number;
   withdrawn: number;
   rejected: number;
+  /** The findings the filters matched on the last run, already pushed or not (#4944); null when not counted. */
+  matched?: number | null;
+  /** The last run's read stopped at its cap, so it withdrew nothing (#4944). */
+  partial?: boolean;
   error: string;
   last_run_at: string | null;
   last_success_at: string | null;
@@ -725,21 +731,42 @@ export interface DestinationModuleView {
   unreachable_cause?: string;
   /** The finding kinds this module accepts. */
   kinds: string[];
-  /** False for OpenCTI: it pushes the open CVE vulnerabilities of the inventory, no finding filter. */
+  /** Whether the dialog offers the `finding_*` filters (every module since #4944). */
   filterable: boolean;
+  /** OpenCTI (#4944): the dialog also sets the markings of what is pushed. */
+  markings_choosable?: boolean;
   sync_id: string | null;
   run_as_user_id: string | null;
   filters: DestinationFindingFilters;
+  /** OpenCTI (UX r1 B1 on #4961): the saved markings with their saved label ("" when none was saved). */
+  saved_markings?: { id: string; label: string }[];
   destination: DestinationRun | null;
 }
 
-/** What enabling would push and withdraw (`POST .../preview`, planned with apply=false); OpenAEV refreshes instead (#4943). */
+/** What enabling would push and withdraw (`POST .../preview`, planned with apply=false). */
 export interface DestinationPreview {
   state: "ok" | "error" | "not_supported";
   push: number;
-  refresh?: number;
   withdraw: number;
   error: string;
+}
+
+/** One OpenCTI marking definition the push can set (`id` is its STIX id). */
+export interface OpenCtiMarking {
+  id: string;
+  label: string;
+  type: string;
+}
+
+/** The OpenCTI marking definitions the run-as user reaches, administrators only (#4944). */
+export function useOpenCtiDestinationMarkings(runAsUserId: string, enabled = true) {
+  return useQuery<{ markings: OpenCtiMarking[] }>({
+    queryKey: ["exposure-findings", "destination-modules", "opencti", "markings", runAsUserId],
+    queryFn: () => api.get(`/exposure-findings/destination-modules/opencti/markings?run_as_user_id=${encodeURIComponent(runAsUserId)}`),
+    enabled: enabled && runAsUserId !== "",
+    retry: false,
+    throwOnError: false,
+  });
 }
 
 /** The three destination modules with their live state, administrators only (#4787). */

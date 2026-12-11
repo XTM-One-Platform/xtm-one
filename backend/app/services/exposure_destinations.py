@@ -18,8 +18,8 @@ card shows and the writes its controls make:
 
 Enable writes the switch and the ``finding_*`` filters on the module's outbound assets sync, creating
 it (daily, as the run-as user) when absent; preview plans the same run with ``apply=False``; disable
-switches findings off, so the next run withdraws what XTM One pushed (OpenCRQ, OpenCTI) or stops
-refreshing it (OpenAEV, where it ages by its last seen, #4943). Pause and resume flip the sync's ``enabled``.
+switches findings off, so the next run withdraws what XTM One pushed (the closure rule of every
+distributor). Pause and resume flip the sync's ``enabled``.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ KINDS: dict[str, tuple[str, ...]] = {
     "opencti": ("vulnerability",),
     "openaev": ("vulnerability", "code_flaw"),
 }
-#: The ``finding_*`` filter keys the Enable dialog may write (OpenCTI reads none of them but the purge list).
+#: The ``finding_*`` filter keys the Enable dialog may write; every module reads them (OpenCTI since #4944).
 FILTER_KEYS: tuple[str, ...] = (
     "finding_kinds",
     "finding_providers",
@@ -51,6 +51,30 @@ FILTER_KEYS: tuple[str, ...] = (
     "finding_min_cvss",
     "finding_min_epss",
 )
+#: OpenCTI (#4944): the marking definitions (STIX ids) set on every object of the push, chosen in the dialog.
+MARKINGS_KEY = "markings"
+#: OpenCTI (#4944, UX r1 B1 on #4961): the label of each saved marking as the dialog read it, so the card and the
+#: dialog name a saved marking even when OpenCTI is not read (never its raw STIX id).
+MARKING_LABELS_KEY = "marking_labels"
+#: Markings one push may carry at most.
+MAX_MARKINGS = 20
+#: Longest marking label kept.
+MAX_MARKING_LABEL = 120
+
+
+def filter_keys(module: str) -> tuple[str, ...]:
+    """The sync filter keys the Enable dialog of *module* writes (and replaces as a whole)."""
+    return (*FILTER_KEYS, MARKINGS_KEY, MARKING_LABELS_KEY) if module == "opencti" else FILTER_KEYS
+
+
+def saved_markings(filters: Mapping[str, Any]) -> list[dict[str, str]]:
+    """The saved markings of an OpenCTI push as ``{id, label}`` (pure); ``label`` is empty when none was saved."""
+    labels = filters.get(MARKING_LABELS_KEY) or {}
+    if not isinstance(labels, Mapping):
+        labels = {}
+    return [{"id": str(m), "label": str(labels.get(m) or "")} for m in filters.get(MARKINGS_KEY) or []]
+
+
 SECTION = "assets"
 STATES: tuple[str, ...] = ("not_connected", "unreachable", "not_supported", "off", "on", "paused")
 
@@ -73,7 +97,24 @@ def clean_filters(module: str, raw: Mapping[str, Any] | None) -> dict[str, Any]:
     raw = raw or {}
     out: dict[str, Any] = {}
     if module == "opencti":
-        return out
+        markings = raw.get(MARKINGS_KEY) or []
+        if not isinstance(markings, list):
+            raise DestinationRefusedError(422, f"{MARKINGS_KEY} is not a list")
+        wanted = list(dict.fromkeys(str(m).strip() for m in markings if str(m).strip()))
+        if any(not m.startswith("marking-definition--") for m in wanted):
+            raise DestinationRefusedError(422, f"{MARKINGS_KEY} takes marking definition STIX ids")
+        if len(wanted) > MAX_MARKINGS:
+            raise DestinationRefusedError(422, f"{MARKINGS_KEY} takes at most {MAX_MARKINGS} markings")
+        if wanted:
+            out[MARKINGS_KEY] = wanted
+            raw_labels = raw.get(MARKING_LABELS_KEY) or {}
+            labels = {
+                m: str(raw_labels[m]).strip()[:MAX_MARKING_LABEL]
+                for m in wanted
+                if isinstance(raw_labels, Mapping) and str(raw_labels.get(m) or "").strip()
+            }
+            if labels:
+                out[MARKING_LABELS_KEY] = labels
     kinds = [str(k) for k in raw.get("finding_kinds") or [] if str(k) in KINDS[module]]
     if kinds:
         out["finding_kinds"] = sorted(set(kinds))
@@ -103,7 +144,7 @@ def switched(
     """*filters* with the module's findings switch set to *on*; with *finding*, its ``finding_*`` keys replaced."""
     out = dict(filters or {})
     if finding is not None:
-        for key in FILTER_KEYS:
+        for key in filter_keys(module):
             out.pop(key, None)
         out.update(finding)
     out[SWITCH[module]] = bool(on)
@@ -212,15 +253,40 @@ async def module_view(db: AsyncSession, module: str, user_id: uuid.UUID) -> dict
         ),
         "unreachable_cause": unreachable,
         "kinds": list(KINDS[module]),
-        "filterable": module != "opencti",
+        # #4944: OpenCTI takes the same filters as the other modules, plus the markings of what it pushes.
+        "filterable": True,
+        "markings_choosable": module == "opencti",
         "sync_id": str(sync.id) if sync is not None else None,
         "run_as_user_id": str(sync.owner_user_id) if sync is not None and sync.owner_user_id else None,
-        "filters": {k: filters[k] for k in FILTER_KEYS if k in filters},
+        "filters": {k: filters[k] for k in filter_keys(module) if k in filters},
+        "saved_markings": saved_markings(filters) if module == "opencti" else [],
         "destination": distribution.destination_view(sync)
         if sync is not None and distribution.is_destination(sync)
         else None,
     }
     return view
+
+
+async def opencti_markings(db: AsyncSession, user_id: uuid.UUID) -> list[dict[str, str]]:
+    """The marking definitions of the OpenCTI *user_id* reaches, as the Enable dialog offers them (#4944).
+
+    Each is ``{id, label, type}``: ``id`` is the STIX id the push writes in ``object_marking_refs``.
+    """
+    from app.integrations.providers.opencti.markings import fetch_markings, marking_label, marking_type
+    from app.services.organization_opencti import opencti_gql
+
+    gql = await opencti_gql(db, str(user_id))
+    if isinstance(gql, str):
+        raise DestinationRefusedError(400, f"opencti is not connected for the run-as user: {gql}")
+    nodes, err = await fetch_markings(gql)
+    if err:
+        raise DestinationRefusedError(502, f"opencti did not answer: {err}"[:500])
+    out: list[dict[str, str]] = []
+    for node in nodes:
+        stix_id = str(node.get("standard_id") or "")
+        if stix_id.startswith("marking-definition--"):
+            out.append({"id": stix_id, "label": marking_label(node), "type": marking_type(node)})
+    return out
 
 
 async def preview(db: AsyncSession, module: str, *, run_as: uuid.UUID, finding: Mapping[str, Any]) -> dict[str, Any]:
@@ -242,18 +308,13 @@ async def preview(db: AsyncSession, module: str, *, run_as: uuid.UUID, finding: 
     plan, _ = await run_outbound(db, probe, user_id=run_as, apply=False)
     stats = distribution.run_stats(probe, plan)
     if stats is None:
-        return {
-            "state": "error",
-            "push": 0,
-            "refresh": 0,
-            "withdraw": 0,
-            "error": str(getattr(plan, "error", "") or "")[:500],
-        }
+        return {"state": "error", "push": 0, "withdraw": 0, "error": str(getattr(plan, "error", "") or "")[:500]}
     return {
         "state": stats.outcome,
         "push": stats.pushed + (stats.rejected if stats.error else 0),
-        "refresh": stats.refreshed,
         "withdraw": stats.withdrawn,
+        "matched": stats.matched,
+        "partial": stats.partial,
         "error": stats.error,
         "status_text": distribution.NOT_SUPPORTED if stats.outcome == "not_supported" else "",
     }
@@ -298,7 +359,7 @@ def set_paused(sync: Any, *, paused: bool) -> None:
 
 
 def disable(sync: Any, module: str) -> None:
-    """Findings off: the next run withdraws what XTM One pushed to *module* (OpenAEV: stops refreshing it, #4943).
+    """Findings off: the next run withdraws what XTM One pushed to *module*.
 
     A paused sync is resumed, since a paused sync never runs and the findings would stay in the module.
     """

@@ -8,9 +8,7 @@
  * enables a module through a dialog (the run-as user, the kinds the module accepts and the `finding_*` filters, a
  * Preview of what the next run would push and withdraw, then Enable), edits its filters, pauses or resumes it,
  * disables it (the findings XTM One pushed are withdrawn at the next run, confirmed first), and purges or restores a
- * source of it. A reader sees the cards without the controls. OpenAEV withdraws nothing (#4943): each run refreshes
- * the last seen of what it sends again, and what it stops sending ages there by its last seen, so its card counts
- * the refreshed findings and its copy says "stops refreshing", never "withdrawn".
+ * source of it. A reader sees the cards without the controls.
  */
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -25,6 +23,7 @@ import { OverflowMenu } from "@/components/ui/overflow-menu";
 import { ProviderLogo } from "@/components/ui/provider-logo";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Input } from "@/components/ui/input";
+import { MultiSelect } from "@/components/ui/multi-select";
 import { SettingsField, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { useToast } from "@/components/ui/toast";
 import { ModuleRunAsField } from "@/components/module-run-as/ModuleRunAsField";
@@ -32,6 +31,7 @@ import {
   useDestinationModules,
   useEnableDestination,
   useEveryCtemAddedSource,
+  useOpenCtiDestinationMarkings,
   usePreviewDestination,
   usePurgeDestinationSource,
   useSwitchDestination,
@@ -68,11 +68,6 @@ const SEVERITY_LABEL = {
 
 function moduleName(module: string): string {
   return CTEM_PRODUCT_INFO[module]?.name ?? INTEGRATION_PROVIDER_NAMES[module] ?? module;
-}
-
-/** OpenAEV lets a finding no longer sent decay by its last seen instead of withdrawing it (#4943). */
-function decays(module: string): boolean {
-  return module === "openaev";
 }
 
 function toggle(list: string[], value: string, on: boolean): string[] {
@@ -117,6 +112,13 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
   const [severities, setSeverities] = useState<string[]>(view.filters.finding_severities ?? []);
   const [kev, setKev] = useState(view.filters.finding_kev === true);
   const [minCvss, setMinCvss] = useState(view.filters.finding_min_cvss?.toString() ?? "");
+  const [markings, setMarkings] = useState<string[]>(view.filters.markings ?? []);
+  const markingChoices = useOpenCtiDestinationMarkings(runAs, view.markings_choosable === true);
+  // A marking is named by the label OpenCTI gives it, else the one saved with it, else a translated "not read": never
+  // its raw STIX id (UX r1 B1 on #4961).
+  const readMarkings = markingChoices.data?.markings ?? [];
+  const savedLabels = Object.fromEntries((view.saved_markings ?? []).filter((m) => m.label).map((m) => [m.id, m.label]));
+  const markingLabel = (id: string) => readMarkings.find((m) => m.id === id)?.label ?? savedLabels[id] ?? t_i18n("Marking not read");
   const [preview, setPreview] = useState<DestinationPreview | null>(null);
   const previewing = usePreviewDestination();
   const enabling = useEnableDestination();
@@ -129,6 +131,9 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
         ...(severities.length ? { finding_severities: severities } : {}),
         ...(kev ? { finding_kev: true } : {}),
         ...(cvss !== undefined && !cvssInvalid ? { finding_min_cvss: cvss } : {}),
+        ...(view.markings_choosable && markings.length
+          ? { markings, marking_labels: Object.fromEntries(markings.map((id) => [id, readMarkings.find((m) => m.id === id)?.label ?? savedLabels[id] ?? ""]).filter(([, label]) => label)) }
+          : {}),
       }
     : {};
   const changed = () => setPreview(null);
@@ -227,6 +232,49 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
                   changed();
                 }}
               />
+              {view.markings_choosable && (
+                <SettingsField
+                  id="ctem-destination-markings"
+                  label={t_i18n("Markings")}
+                  helper={t_i18n("Set on every object pushed to {module}: systems, software, vulnerabilities and their relationships. None: unmarked.", { module: name })}
+                >
+                  <MultiSelect
+                    id="ctem-destination-markings"
+                    options={[
+                      ...readMarkings.map((m) => ({ value: m.id, label: m.label })),
+                      // A marking saved earlier that is not read (pending, failed, or no longer reached) stays visible by its name,
+                      // so it can be removed.
+                      ...markings.filter((id) => !readMarkings.some((m) => m.id === id)).map((id) => ({ value: id, label: markingLabel(id) })),
+                    ]}
+                    selected={markings}
+                    onChange={(next) => {
+                      setMarkings(next);
+                      changed();
+                    }}
+                    disabled={runAs === ""}
+                    placeholder={t_i18n("Choose markings")}
+                    searchPlaceholder={t_i18n("Search markings...")}
+                    emptyOptionsLabel={
+                      markingChoices.isError
+                        ? t_i18n("The markings could not be read from {module}.", { module: name })
+                        : markingChoices.isFetching
+                          ? t_i18n("Reading the markings from {module}...", { module: name })
+                          : t_i18n("No markings available")
+                    }
+                    noMatchLabel={t_i18n("No matching markings.")}
+                  />
+                  {markingChoices.isFetching && !markingChoices.isError && (
+                    <p className="content-compact text-default-secondary" data-testid="ctem-destination-markings-pending" role="status">
+                      {t_i18n("Reading the markings from {module}...", { module: name })}
+                    </p>
+                  )}
+                  {markingChoices.isError && (
+                    <div data-testid="ctem-destination-markings-failed">
+                      <ModuleNoAnswer module={view.module} cause={markingChoices.error?.message ?? ""} onRetry={() => void markingChoices.refetch()} />
+                    </div>
+                  )}
+                </SettingsField>
+              )}
             </>
           ) : (
             <p className="content-base text-default-secondary">
@@ -237,15 +285,10 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
             <div className="content-base" data-testid="ctem-destination-preview" data-state={preview.state}>
               {preview.state === "ok" ? (
                 <p>
-                  {decays(view.module)
-                    ? t_i18n("The next run pushes {push, plural, one {# finding} other {# findings}} and refreshes the last seen of {refresh, plural, one {# finding} other {# findings}} already pushed.", {
-                        push: preview.push,
-                        refresh: preview.refresh ?? 0,
-                      })
-                    : t_i18n("The next run pushes {push, plural, one {# finding} other {# findings}} and withdraws {withdraw, plural, one {# finding} other {# findings}}.", {
-                        push: preview.push,
-                        withdraw: preview.withdraw,
-                      })}
+                  {t_i18n("The next run pushes {push, plural, one {# finding} other {# findings}} and withdraws {withdraw, plural, one {# finding} other {# findings}}.", {
+                    push: preview.push,
+                    withdraw: preview.withdraw,
+                  })}
                 </p>
               ) : preview.state === "not_supported" ? (
                 <p className="text-default-secondary">{t_i18n("Module does not support this push yet")}</p>
@@ -312,11 +355,7 @@ function PurgedSources({ view }: { view: DestinationModuleView }) {
         </ul>
       )}
       {choices.length > 0 && (
-        <SettingsField
-          id={`ctem-destination-purge-${view.module}`}
-          label={t_i18n("Purge a source")}
-          helper={decays(view.module) ? t_i18n("Its findings are no longer refreshed from the next run.") : t_i18n("Its findings are withdrawn at the next run.")}
-        >
+        <SettingsField id={`ctem-destination-purge-${view.module}`} label={t_i18n("Purge a source")} helper={t_i18n("Its findings are withdrawn at the next run.")}>
           <div className="flex flex-col gap-2 @xs:flex-row @xs:items-center">
             <SearchableSelect
               id={`ctem-destination-purge-${view.module}`}
@@ -353,9 +392,7 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
     if (action === "disable") {
       const ok = await confirm({
         title: t_i18n("Disable the push to {module}?", { module: name }),
-        description: decays(module)
-          ? t_i18n("XTM One stops refreshing the findings it pushed to {module}: they age there by their last seen.", { module: name })
-          : t_i18n("The findings XTM One pushed to {module} are withdrawn at the next run.", { module: name }),
+        description: t_i18n("The findings XTM One pushed to {module} are withdrawn at the next run.", { module: name }),
         confirmLabel: t_i18n("Disable"),
         variant: "danger",
       });
@@ -392,17 +429,10 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
               <dt className="content-compact text-default-secondary">{t_i18n("Findings pushed")}</dt>
               <dd>{n.count(run.pushed)}</dd>
             </div>
-            {decays(module) ? (
-              <div>
-                <dt className="content-compact text-default-secondary">{t_i18n("Findings refreshed")}</dt>
-                <dd>{n.count(run.refreshed ?? 0)}</dd>
-              </div>
-            ) : (
-              <div>
-                <dt className="content-compact text-default-secondary">{t_i18n("Findings withdrawn")}</dt>
-                <dd>{n.count(run.withdrawn)}</dd>
-              </div>
-            )}
+            <div>
+              <dt className="content-compact text-default-secondary">{t_i18n("Findings withdrawn")}</dt>
+              <dd>{n.count(run.withdrawn)}</dd>
+            </div>
             <div>
               <dt className="content-compact text-default-secondary">{t_i18n("Findings rejected")}</dt>
               <dd>{n.count(run.rejected)}</dd>
@@ -411,6 +441,18 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
               <dt className="content-compact text-default-secondary">{t_i18n("Last good push")}</dt>
               <dd>{run.last_success_at ? <DateTimeCell value={run.last_success_at} /> : t_i18n("Never")}</dd>
             </div>
+            {!run.error && run.pushed === 0 && typeof run.matched === "number" && (
+              <p className="col-span-3 content-compact text-default-secondary" data-testid="ctem-destination-nothing">
+                {run.matched > 0
+                  ? t_i18n("Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.", { count: run.matched, module: name })
+                  : t_i18n("Nothing found: no open finding matches the filters on the pushed assets.")}
+              </p>
+            )}
+            {run.partial && (
+              <p className="col-span-3 content-compact text-default-secondary" data-testid="ctem-destination-partial">
+                {t_i18n("The last run read only part of the findings, so it withdrew nothing.")}
+              </p>
+            )}
             {run.error && (
               <div className="col-span-3">
                 <ModuleNoAnswer module={module} cause={run.error} lastRun />
