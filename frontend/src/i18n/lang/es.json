@@ -24048,7 +24048,6 @@
   "Destination": "Destino",
   "Last good push": "Último envío correcto",
   "Findings pushed": "Enviados",
-  "Findings refreshed": "Actualizados",
   "Findings rejected": "Rechazados",
   "Findings withdrawn": "Retirados",
   "Never pushed": "Nunca enviado",
@@ -24241,8 +24240,5 @@
   "{names} and {count, plural, one {# more} other {# more}}": "{names} y {count, plural, one {# más} other {# más}}",
   "{count, plural, one {and # more asset} other {and # more assets}}": "{count, plural, one {y # activo más} other {y # activos más}}",
   "{count, plural, one {On # asset the sources disagree: the newest reading counts, the older one is not counted} other {On # assets the sources disagree: the newest reading counts, the older ones are not counted}}": "{count, plural, one {En # activo las fuentes no coinciden: cuenta la lectura más reciente, la anterior no se cuenta} other {En # activos las fuentes no coinciden: cuenta la lectura más reciente, las anteriores no se cuentan}}",
-  "{asset}: {source} read {version} on {date}; {olderSource} read {olderVersion} on {olderDate}": "{asset}: {source} leyó {version} el {date}; {olderSource} leyó {olderVersion} el {olderDate}",
-  "The next run pushes {push, plural, one {# finding} other {# findings}} and refreshes the last seen of {refresh, plural, one {# finding} other {# findings}} already pushed.": "La próxima ejecución envía {push, plural, one {# hallazgo} other {# hallazgos}} y actualiza la última detección de {refresh, plural, one {# hallazgo ya enviado} other {# hallazgos ya enviados}}.",
-  "Its findings are no longer refreshed from the next run.": "Sus hallazgos dejan de actualizarse a partir de la próxima ejecución.",
-  "XTM One stops refreshing the findings it pushed to {module}: they age there by their last seen.": "XTM One deja de actualizar los hallazgos que envió a {module}: allí envejecen según su última detección."
+  "{asset}: {source} read {version} on {date}; {olderSource} read {olderVersion} on {olderDate}": "{asset}: {source} leyó {version} el {date}; {olderSource} leyó {olderVersion} el {olderDate}"
 }
