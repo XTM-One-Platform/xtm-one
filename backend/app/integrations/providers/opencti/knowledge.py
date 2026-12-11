@@ -31,6 +31,7 @@ from app.core.config import settings
 from app.core.utils import format_exception_message
 from app.integrations.file_delivery import link_lines, read_pipe_file, uploaded_file_answer
 from app.integrations.http import (
+    AutoRefreshClient,
     clip_text,
     format_entity_list,
     format_http_error,
@@ -97,11 +98,13 @@ from .collected_writes import (
 from .draft_scope import not_found_message
 from .markings import (
     CITING_RELATIONSHIPS,
+    ORDERED_MARKING_TYPES,
     draft_marking_downgrades,
     marking_floor,
     marking_label,
     marking_matches,
     marking_type,
+    ordered_raise,
     resolve_markings,
     statements_not_carried,
     stricter_than,
@@ -1256,14 +1259,19 @@ def _draft_status_filter(status: str) -> dict[str, Any]:
 # draft or not. The element's kind picks the root, as OpenCTI's own label and
 # marking views do: ``stixCoreObjectEdit`` for every SDO and SCO, the
 # relationship roots for the rest.
-_REF_TARGET_QUERY = """
-query RefTarget($id: String!) {
-    stixObjectOrStixRelationship(id: $id) {
-        ... on BasicObject { id entity_type parent_types }
-        ... on BasicRelationship { id entity_type parent_types }
-    }
-}
-"""
+# The element's markings come with the same read: a marking added to it is
+# compared with the ones it holds (#4958).
+_REF_TARGET_QUERY = (
+    "query RefTarget($id: String!) {\n"
+    "    stixObjectOrStixRelationship(id: $id) {\n"
+    "        ... on BasicObject { id entity_type parent_types }\n"
+    "        ... on BasicRelationship { id entity_type parent_types }\n"
+    f"        ... on StixCoreObject {{ objectMarking {{ {_OBJECT_MARKING_FIELDS} }} }}\n"
+    f"        ... on StixCoreRelationship {{ objectMarking {{ {_OBJECT_MARKING_FIELDS} }} }}\n"
+    f"        ... on StixSightingRelationship {{ objectMarking {{ {_OBJECT_MARKING_FIELDS} }} }}\n"
+    "    }\n"
+    "}\n"
+)
 
 _STIX_CORE_RELATIONSHIP = "stix-core-relationship"
 _STIX_SIGHTING_RELATIONSHIP = "stix-sighting-relationship"
@@ -1301,13 +1309,17 @@ def _ref_edit_root(element: dict) -> str | None:
 
 
 async def _resolve_ref_target(
-    client: httpx.AsyncClient,
+    client: httpx.AsyncClient | AutoRefreshClient,
     base_url: str,
     headers: dict[str, str],
     element_id: str,
     what: str,
+    element_out: dict[str, Any] | None = None,
 ) -> tuple[str, str | None]:
     """The edit root for *element_id*, and an error (then the root is empty).
+
+    *element_out*, when given, receives the element read (its markings
+    included, #4958).
 
     The lookup carries the request headers, so in a draft it sees the draft's
     elements. *what* names the ref relation in the refusal ("a label"). The
@@ -1325,6 +1337,8 @@ async def _resolve_ref_target(
             "Error: no entity, observable, relationship or sighting has this ID "
             "in OpenCTI. Nothing was changed."
         )
+    if element_out is not None:
+        element_out.update(element)
     root = _ref_edit_root(element)
     if root is None:
         # OpenCTI's own value: shown only when it is a plain type name.
@@ -3646,25 +3660,52 @@ def register_knowledge(
         marking_definition_id: str,
     ) -> str:
         """Add a marking definition (TLP, PAP, etc.) to an entity, observable,
-        relationship or sighting."""
+        relationship or sighting.
+
+        An ordered type (TLP, PAP) holds one level (#4958): a raise replaces
+        the lower marking of that type, and an add at or below the level held
+        is refused, nothing changed (a downgrade needs approval).
+        """
         async with _client(headers, timeout=30) as client:
+
+            async def _marking_gql(
+                query: str, variables: dict[str, Any] | None = None
+            ) -> tuple[dict[str, Any], str | None]:
+                return await _graphql(client, base_url, headers, query, variables)
+
+            added: dict[str, Any] | None = None
             if marking_definition_id.lower().startswith("marking-definition--") or ":" in marking_definition_id:
                 # A STIX id or a definition name: OpenCTI's relationAdd wants the
                 # internal id (markings.resolve_markings).
-                async def _marking_gql(
-                    query: str, variables: dict[str, Any] | None = None
-                ) -> tuple[dict[str, Any], str | None]:
-                    return await _graphql(client, base_url, headers, query, variables)
-
                 nodes, err = await resolve_markings(_marking_gql, [marking_definition_id])
                 if err:
                     return err
-                marking_definition_id = nodes[0]["id"]
+                added = nodes[0]
+                marking_definition_id = added["id"]
+            element: dict[str, Any] = {}
             root, err = await _resolve_ref_target(
-                client, base_url, headers, entity_id, "a marking"
+                client, base_url, headers, entity_id, "a marking", element
             )
             if err:
                 return err
+            held = [m for m in element.get("objectMarking") or [] if isinstance(m, dict) and m.get("id")]
+            lower: list[dict[str, Any]] = []
+            if any(marking_type(m) in ORDERED_MARKING_TYPES for m in held):
+                if added is None:
+                    nodes, err = await resolve_markings(_marking_gql, [marking_definition_id])
+                    if err:
+                        return err
+                    added = nodes[0]
+                    marking_definition_id = added["id"]
+                lower, blocking = ordered_raise(held, added)
+                if blocking:
+                    return (
+                        f"Error: this {_REF_TARGET_NOUN[root]} already carries "
+                        f"{', '.join(marking_label(m) for m in blocking)}, at or above "
+                        f"{marking_label(added)}: adding it would leave two {marking_type(added)} "
+                        "levels or lower the object, which needs approval (remove_opencti_marking "
+                        "first). Nothing was changed."
+                    )
             _, err = await _graphql(
                 client,
                 base_url,
@@ -3678,12 +3719,38 @@ def register_knowledge(
                     },
                 },
             )
-        if err:
-            return err
-        return (
-            f"Marking definition {marking_definition_id} added to "
-            f"{_REF_TARGET_NOUN[root]} {entity_id}."
-        )
+            if err:
+                return err
+            replaced: list[str] = []
+            left: list[str] = []
+            for node in lower:
+                # OpenCTI may already have replaced it on the add: a failed
+                # delete is checked against the element read back below.
+                await _graphql(
+                    client,
+                    base_url,
+                    headers,
+                    _ref_delete_mutation("RemoveMarking", root),
+                    {"id": entity_id, "toId": node["id"], "relationship_type": "object-marking"},
+                )
+            if lower:
+                after: dict[str, Any] = {}
+                _, read_err = await _resolve_ref_target(client, base_url, headers, entity_id, "a marking", after)
+                now = {str(m.get("id")) for m in after.get("objectMarking") or [] if isinstance(m, dict)}
+                for node in lower:
+                    (left if read_err or node["id"] in now else replaced).append(marking_label(node))
+        noun = f"{_REF_TARGET_NOUN[root]} {entity_id}"
+        if added is None:
+            return f"Marking definition {marking_definition_id} added to {noun}."
+        answer = f"Marking {marking_label(added)} ({marking_definition_id}) added to {noun}."
+        if replaced:
+            answer += f" It replaced {', '.join(replaced)}."
+        if left:
+            answer += (
+                f" Warning: {', '.join(left)} could not be confirmed removed; "
+                "check with get_opencti_entity and remove_opencti_marking."
+            )
+        return answer
 
     # ── 17. Remove marking definition from an entity or relationship ─
 

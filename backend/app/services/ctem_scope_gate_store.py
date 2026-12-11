@@ -1683,7 +1683,7 @@ async def evaluate(
     _count_lookup_attempts(decision.record, row.decision)
     row.state = decision.state
     row.decision = decision.record
-    row.updated_at = at
+    mark_gate_attempt(row, at)
     # #4840: a signal held only on an admission threshold joins the open upgrade case already covering its fix.
     if row.state == "watchlist":
         from app.services import ctem_case_loop
@@ -2270,7 +2270,7 @@ async def _decide_again(
         if isinstance(prepared, int) and prepared < len(rows):
             counts["deferred"] = len(rows) - prepared
             if rotate:
-                rows[prepared].updated_at = at
+                mark_gate_attempt(rows[prepared], at)
             rows = rows[:prepared]
     _lap("prefetch")
     # #4409: the rows prepared are decided even when the prefetch ran into the pass deadline (one
@@ -2291,7 +2291,7 @@ async def _decide_again(
         if rotate:
             for row in rows:
                 if row.state == "new":  # the gate never decides ``new``: a row still there was deferred
-                    row.updated_at = at
+                    mark_gate_attempt(row, at)
     finally:
         _lap("decide")
         if phases is not None:
@@ -2389,7 +2389,7 @@ async def _decide_rows(
                     # The batch ends here; the caller rolls the session back.
                     raise
                 logger.warning("CTEM scope gate: signal %s not decided by the recheck", row_id, exc_info=True)
-                row.updated_at = at
+                mark_gate_attempt(row, at)
                 counts["failed"] = counts.get("failed", 0) + 1
                 continue
             counts[row.state] = counts.get(row.state, 0) + 1
@@ -2478,6 +2478,22 @@ DECIDE_SECONDS_PER_ROW = 0.1
 _new_backlog: int | None = None
 
 
+def recheck_clock() -> Any:
+    """#4972: the clock the ``new`` recheck and its backlog count select on.
+
+    ``gate_attempted_at`` (moved by a decision attempt only, :func:`mark_gate_attempt`), or
+    ``updated_at`` on a row an older build wrote before the column existed. Never ``updated_at``
+    alone: every re-sighting moves it, and a signal seen more often than the grace never aged in.
+    """
+    return func.coalesce(CtemSignal.gate_attempted_at, CtemSignal.updated_at)
+
+
+def mark_gate_attempt(row: Any, at: datetime) -> None:
+    """#4972: a gate decision attempt on *row* at *at*: ``updated_at`` (the read caches) and the recheck clock."""
+    row.updated_at = at
+    row.gate_attempted_at = at
+
+
 async def count_new_backlog(
     db: AsyncSession,
     *,
@@ -2489,7 +2505,7 @@ async def count_new_backlog(
     at = now or datetime.now(UTC)
     bounded = (
         select(CtemSignal.id)
-        .where(CtemSignal.state == "new", CtemSignal.updated_at < at - grace)
+        .where(CtemSignal.state == "new", recheck_clock() < at - grace)
         .limit(max(1, int(cap)) + 1)
         .subquery()
     )
@@ -2536,8 +2552,10 @@ async def recheck_new(
     (``ctem_case_delete._release_signals``) and whose background re-decision
     never ran (a task lost to a pod restart), would otherwise wait "for
     reconcile" for good: nothing else re-gates ``new``. The gate never decides
-    ``new``, so a decided signal leaves the selection; ``updated_at`` moves on
-    each decision, so a signal is read at most once per *grace*. The CVE reads are taken
+    ``new``, so a decided signal leaves the selection; the recheck clock (:func:`recheck_clock`)
+    moves on each decision attempt, so a signal is read at most once per *grace*. #4972: a
+    re-sighting moves ``updated_at`` but never that clock, so a signal seen again every minute
+    still ages into the selection. The CVE reads are taken
     before any row is written (:func:`prepare_cve_reads`). The caller commits.
 
     #4349: *progress* (when given) counts the rows selected and gathers the step durations.
@@ -2547,8 +2565,8 @@ async def recheck_new(
         (
             await db.execute(
                 select(CtemSignal)
-                .where(CtemSignal.state == "new", CtemSignal.updated_at < at - grace)
-                .order_by(CtemSignal.updated_at)
+                .where(CtemSignal.state == "new", recheck_clock() < at - grace)
+                .order_by(recheck_clock())
                 .limit(max(1, int(batch)))
             )
         ).scalars()
