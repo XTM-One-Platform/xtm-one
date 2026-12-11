@@ -84,7 +84,7 @@ def _priced_and_unpriced() -> list[rd.RemediationOption]:
                 "label": "Upgrade the browsers",
                 "expected_loss_before": 1_000,
                 "expected_loss_after": 100,
-                "sources": {"expected_loss_before": "run", "expected_loss_after": "what-if"},
+                "sources": {"expected_loss_before": "what-if", "expected_loss_after": "what-if"},
             },
             {"key": "B", "label": "Open a ticket instead"},
         ]
