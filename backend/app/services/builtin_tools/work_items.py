@@ -2363,13 +2363,13 @@ def build_work_item_tools(
                     "work_item_id": {"type": "string", "description": "UUID of the work item"},
                     "status": {"type": "string", "enum": ["open", "claimed", "in_progress", "blocked", "done", "cancelled"]},
                     "priority": {"type": "string", "enum": ["low", "medium", "high", "urgent"]},
-                    "description": {"type": "string", "description": "Replaces the WHOLE description. To add a progress note, use `note` instead."},
-                    "note": {"type": "string", "description": "Note put on top of the description, rest kept, platform-stamped (UTC minute, run). Not with `description`."},
+                    "description": {"type": "string", "description": "Replaces the WHOLE text (a progress note: `note`)"},
+                    "note": {"type": "string", "description": "Note put on top, rest kept, platform-stamped. Not with `description`."},
                     "owner_agent_id": {"type": "string", "description": "Routing label for the agent expected to act (does not auto-trigger)"},
                     "correlation_key": {"type": "string"},
                     "due_at": {"type": ["string", "null"], "description": "ISO-8601 deadline; null clears it; does not defer pickup"},
                     "not_before": {"type": ["string", "null"], "description": "ISO-8601 time no inbox picks it up before; null clears it"},
-                    "title": {"type": "string", "description": "Stable label; never encode status in it (no '[DONE]'): use status or complete_work_item."},
+                    "title": {"type": "string", "description": "Stable label; never encode status in it"},
                     "blocked_on": {
                         "type": "array",
                         "items": {"type": "string"},
@@ -2378,7 +2378,7 @@ def build_work_item_tools(
                     "drop_open_blockers": {"type": "boolean"},
                     "expect_updated_at": {
                         "type": "string",
-                        "description": "updated_at you read: refused if the item changed since",
+                        "description": "updated_at you read: refused if it changed since",
                     },
                     "take_over": _TAKE_OVER_SCHEMA,
                     "attachment_file_ids": {
