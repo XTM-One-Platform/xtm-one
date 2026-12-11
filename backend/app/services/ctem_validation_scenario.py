@@ -27,7 +27,9 @@ test), and the platform states it on the ``ctem.validation.non_readonly`` card:
   read or remediation evidence closes it, a cleanup or a validation does not),
   one that closes it is recommended, and a stock option is added only for an
   intent the agent did not cover, within the card's option cap (#2683, #2749,
-  the #2461 rule).
+  the #2461 rule). A gate whose work item payload marks it a re-test of one existing atomic test
+  (``validation_scope: "atomic"``, set by the loop) launches no scenario: it keeps the agent's
+  question, context, options and recommendation, and only gains the links (#4913).
 """
 
 from __future__ import annotations
@@ -47,6 +49,10 @@ logger = logging.getLogger(__name__)
 SCENARIO_KIND = "scenario"
 #: The validation provider whose simulations run the case scenario (#4817).
 SCENARIO_PROVIDER = "openaev"
+#: The payload key, and its value, of a validation gate that re-runs or reads one existing atomic test (#4913):
+#: no scenario runs, so the scenario's playability never rewrites its card. Set by the loop, never read from wording.
+ATOMIC_SCOPE_KEY = "validation_scope"
+ATOMIC_SCOPE = "atomic"
 #: The first words of the card of a scenario that is not playable.
 NOT_PLAYABLE_LEAD = "Scenario not playable:"
 #: The question of a card whose scenario is not playable: none of its options launches it (#2468).
@@ -999,6 +1005,13 @@ def _threat_options(
     return options, recommendation or _fallback(options, partial)
 
 
+def is_atomic_gate(payload: object) -> bool:
+    """Whether a gate's work item *payload* marks it a re-test of one existing atomic test (pure, #4913)."""
+    if not isinstance(payload, Mapping):
+        return False
+    return str(payload.get(ATOMIC_SCOPE_KEY) or "").strip().casefold() == ATOMIC_SCOPE
+
+
 def complete_ask(
     ask: Mapping[str, Any],
     found: Mapping[str, Any] | None,
@@ -1008,6 +1021,7 @@ def complete_ask(
     patch_case: bool = False,
     checks_ran: int = 0,
     version_check_failed: bool = False,
+    atomic: bool = False,
 ) -> dict[str, Any]:
     """*ask* with the scenario and the threat package in ``links`` and, when the scenario is not
     playable, the not-playable line first and the options of :func:`_threat_options` (pure).
@@ -1015,7 +1029,7 @@ def complete_ask(
     On a patch case (*patch_case*), every agent option is kept and one that closes the case recommended,
     the read-only version check added when none does (:func:`_patch_options`, #2683, #2749, #2970). The agent's context keeps its figures and requests first
     when it does not fit after the platform line (#2749). *checks_ran* and *version_check_failed* come from
-    the case (:func:`case_checks`, #4590).
+    the case (:func:`case_checks`, #4590). An *atomic* gate (:func:`is_atomic_gate`) gains the links only (#4913).
     """
     from app.services.decision_ask import full_context, lead_full_context
 
@@ -1035,6 +1049,9 @@ def complete_ask(
             known.add(link["url"])
     if links:
         out["links"] = links[:5]
+    if atomic:
+        # #4913: a re-test of one atomic test runs no scenario; the agent's card describes the decision.
+        return out
     if found is not None and is_partial(found):
         # #4817: at least one inject plays: the launch of the playable part is always kept, the card says
         # what will not be tested, and the completion is offered only while it can still add a payload.
@@ -1066,11 +1083,16 @@ def complete_ask(
 
 
 async def complete_gate_ask(
-    db: AsyncSession, correlation_key: object, ask: Mapping[str, Any] | None
+    db: AsyncSession,
+    correlation_key: object,
+    ask: Mapping[str, Any] | None,
+    *,
+    payload: object = None,
 ) -> Mapping[str, Any] | None:
     """*ask* completed from its case when it is a validation card, else as given (#2468).
 
-    Never fails a work item write: a case that cannot be read leaves the ask as given.
+    Never fails a work item write: a case that cannot be read leaves the ask as given. The item's
+    *payload* says whether the gate re-tests one atomic test (:func:`is_atomic_gate`, #4913).
     """
     if not ask:
         return ask
@@ -1107,4 +1129,5 @@ async def complete_gate_ask(
         patch_case=getattr(case, "remediation_kind", None) in PATCH_KINDS,
         checks_ran=checks_ran,
         version_check_failed=version_check_failed,
+        atomic=is_atomic_gate(payload),
     )

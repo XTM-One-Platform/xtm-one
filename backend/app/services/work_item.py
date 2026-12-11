@@ -2410,7 +2410,7 @@ async def create_work_item(
         from app.services.decision_ask import keep_composed_ask_readable
 
         written_ask = structured_ask
-        structured_ask = await _complete_case_ask(db, key, structured_ask)
+        structured_ask = await _complete_case_ask(db, key, structured_ask, payload=payload)
         # A CTEM decision records the fixed version of its case it is filed for (#3484).
         from app.services.ctem_decision_retarget import with_filed_for_package, with_filed_for_version
 
@@ -3354,7 +3354,7 @@ async def update_work_item(
             from app.services.work_item_ask import with_source_links
 
             # The sources the reader opens, from the item's own text when the agent gave none (#834).
-            completed = await _complete_case_ask(db, item.correlation_key, new_ask)
+            completed = await _complete_case_ask(db, item.correlation_key, new_ask, payload=item.payload)
             # The card the platform completed is held to the same readability rule as the agent's text (#3262),
             # a CTEM gate's internal names in a platform line included (#4818).
             from app.services.ctem_card_quality import internal_name_check
@@ -8427,7 +8427,7 @@ def _dependency_note(
     }
 
 
-async def _complete_case_ask(db: Any, correlation_key: object, ask: Any) -> Any:
+async def _complete_case_ask(db: Any, correlation_key: object, ask: Any, *, payload: object = None) -> Any:
     """The ask of a CTEM remediation or mobilize gate completed with its case's version match (#1472).
 
     The card states the running version, the affected range and the fixed
@@ -8451,7 +8451,8 @@ async def _complete_case_ask(db: Any, correlation_key: object, ask: Any) -> Any:
     ask = await complete_gate_ask(db, correlation_key, ask)
     ask = await ctem_control_measurement.complete_gate_ask(db, correlation_key, ask)
     # A validation card links its scenario and package, and states a scenario that is not playable (#2468).
-    ask = await ctem_validation_scenario.complete_gate_ask(db, correlation_key, ask)
+    # A re-test of one atomic test, marked on the payload, keeps the agent's card (#4913).
+    ask = await ctem_validation_scenario.complete_gate_ask(db, correlation_key, ask, payload=payload)
     # Every option the agent wrote stays on the card; a cleanup asks the person for a second click (#2976).
     return ctem_gate_options.confirm_cleanups(ask)
 
