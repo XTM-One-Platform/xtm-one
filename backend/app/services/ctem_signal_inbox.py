@@ -22,6 +22,7 @@ import logging
 import time
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any
 
 from prometheus_client import Gauge
@@ -89,7 +90,15 @@ def drain_workers() -> int:
 
 
 def _counts() -> dict[str, int]:
-    return {"recorded": 0, "recorded_noop": 0, "retried": 0, "dead_lettered": 0, "coalesced": 0, "deferred": 0}
+    return {
+        "recorded": 0,
+        "recorded_noop": 0,
+        "retried": 0,
+        "dead_lettered": 0,
+        "coalesced": 0,
+        "absorbed": 0,
+        "deferred": 0,
+    }
 
 
 def settles_as_noop(provider: str, event_key: str, payload: Any, integration_id: str | None, *, verified: bool) -> bool:
@@ -612,6 +621,9 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
         batch, folded = fold_signals(batch)
         batch, same_object = coalesce(batch)
         folded.extend(same_object)
+        # #4671: and the backlog's waiting deliveries of the batch's signals, absorbed into this batch's one.
+        batch, absorbed = await absorb_waiting(batch)
+        counts["absorbed"] = absorbed
         # #4280: and across the backlog: a row whose object has a later update waiting is folded into it.
         superseded = await _superseded(batch)
         # #4888: a signal's row whose signal has a later delivery waiting gives it its versions and is folded.
@@ -656,6 +668,81 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
     await _delete_many(settled)
     _lap(phases, "settle", lap)
     return counts
+
+
+#: #4671: waiting deliveries one batch absorbs into its software signals at most (:func:`absorb_waiting`):
+#: one NVD import delivers one ``has`` link per affected version (9,833 for one Chrome CVE on ctem.one,
+#: 11 Dec 2026), so the backlog holds thousands of deliveries of a few signals; a recording costs about
+#: 1.2 s of a CPU-bound worker, an absorbed delivery a read of its payload.
+ABSORB_ROWS_MAX = 2000
+
+
+async def absorb_waiting(
+    batch: list[tuple[Any, ...]], *, now: datetime | None = None
+) -> tuple[list[tuple[Any, ...]], int]:
+    """#4671: the waiting deliveries of the batch's software signals folded into the batch's row of each signal.
+
+    One read on ``ix_ctem_signal_inbox_object_key`` takes up to :data:`ABSORB_ROWS_MAX` live waiting
+    rows keyed on a signal the batch records (:func:`signal_key`), ``SKIP LOCKED``; in the same
+    transaction the batch's row of each signal is written with their versions (:func:`with_folded`)
+    and they are deleted. So nothing is lost: the versions travel in a stored payload a retry reads
+    again, and the signal records once a batch for thousands of deliveries instead of once each. A
+    row of another drain's batch or under a live lease is left alone. Answers the batch with the
+    payloads written and the count absorbed. Never raises: a failed read or write absorbs nothing.
+    """
+    keyed: dict[str, int] = {}
+    for index, row in enumerate(batch):
+        key = signal_key(row[1], str(row[2]), row[3], row[4])
+        if key is not None:
+            keyed[key] = index
+    if not keyed:
+        return batch, 0
+    from app.core.database import async_session
+    from app.models.ctem_signal_inbox import CtemSignalInbox as Row
+    from app.services.ctem_scope_gate_store import run_in_cpu_lane
+
+    at = now or datetime.now(UTC)
+    own = [row[0] for row in batch]
+    out = list(batch)
+    try:
+        async with async_session() as db:
+            waiting = (
+                await db.execute(
+                    select(Row.id, Row.provider, Row.integration_id, Row.event_key, Row.payload, Row.object_key)
+                    .where(
+                        Row.object_key.in_(list(keyed)),
+                        Row.dead_lettered_at.is_(None),
+                        or_(Row.claimed_until.is_(None), Row.claimed_until < at),
+                        Row.id.not_in(own),
+                    )
+                    .order_by(Row.created_at)
+                    .limit(ABSORB_ROWS_MAX)
+                    .with_for_update(of=Row, skip_locked=True)
+                )
+            ).all()
+            if not waiting:
+                return batch, 0
+            groups: dict[int, list[tuple[Any, ...]]] = {}
+            for found in waiting:
+                into = keyed.get(found.object_key or "")
+                if into is not None:
+                    groups.setdefault(into, []).append(
+                        (found.id, found.provider, str(found.integration_id), found.event_key, found.payload)
+                    )
+            absorbed: list[Any] = []
+            for into, rows in groups.items():
+                mine = out[into]
+                merged = await run_in_cpu_lane(partial(with_folded, mine[4], rows))
+                await db.execute(update(Row).where(Row.id == mine[0]).values(payload=merged))
+                out[into] = (*mine[:4], merged, *mine[5:])
+                absorbed.extend(row[0] for row in rows)
+            if absorbed:
+                await db.execute(delete(Row).where(Row.id.in_(absorbed)))
+            await db.commit()
+    except Exception:
+        logger.warning("CTEM signal inbox: waiting deliveries of the batch's signals not absorbed", exc_info=True)
+        return batch, 0
+    return out, len(absorbed)
 
 
 async def _settle_cut_batch(settled: list[Any], unsettled: list[Any]) -> None:
@@ -979,7 +1066,9 @@ async def _drain_worker(limit: int, stop: float, totals: dict[str, int]) -> None
         counts = await drain(limit, deadline=stop)
         for key, value in counts.items():
             totals[key] = totals.get(key, 0) + value
-        handled = sum(counts.get(key, 0) for key in ("recorded", "recorded_noop", "dead_lettered", "coalesced"))
+        handled = sum(
+            counts.get(key, 0) for key in ("recorded", "recorded_noop", "dead_lettered", "coalesced", "absorbed")
+        )
         # Empty, or only retries left (a batch that recorded nothing): wait for the next pass.
         if handled == 0 or counts.get("deferred") or time.monotonic() >= stop:
             return
