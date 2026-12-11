@@ -120,6 +120,16 @@ describe("OrganizationTicketingJiraFields form standard (#4899)", () => {
     expect(HOOKS).toMatch(/placeholderData: \(previous, previousQuery\) =>/);
   });
 
+  it("shows a reading state, never the not-read state, while a target's read is pending (UX r3 B1 of #4918)", () => {
+    expect(SOURCE).toMatch(/useDebounce\(target\.project, TARGET_DEBOUNCE_MS\)/);
+    expect(SOURCE).toMatch(/const reading = settledProject !== target\.project \|\| options\.isPending;/);
+    expect(SOURCE).toMatch(/const fields = reading \? null :/);
+    expect(SOURCE).toMatch(/const cause = reading \? null :/);
+    expect(SOURCE).toMatch(/reading\s*\?\s*t_i18n\("Reading the project's fields…"\)/);
+    // The value pickers keep their shape while reading: never the plain input of a free field.
+    expect(SOURCE).toMatch(/\) : reading \? \(/);
+  });
+
   it("shows the Jira controls for a Jira target only", () => {
     expect(CARD).toMatch(/const jira = provider === "jira" && Boolean\(target\?\.integration && target\.project\);/);
   });

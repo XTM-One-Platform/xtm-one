@@ -24231,6 +24231,7 @@
   "The ticketing integration no longer exists: pick another integration above.": "La integración de ticketing ya no existe: elija otra integración arriba.",
   "Jira did not return the project's fields or users. Check that the project exists and the integration can read it, then retry.": "Jira no devolvió los campos ni los usuarios del proyecto. Compruebe que el proyecto existe y que la integración puede leerlo y vuelva a intentarlo.",
   "No field to map: the project's fields were not read.": "Ningún campo que asociar: no se leyeron los campos del proyecto.",
+  "Reading the project's fields…": "Leyendo los campos del proyecto…",
   "{count, plural, one {At most # field can be mapped.} other {At most # fields can be mapped.}}": "{count, plural, one {Se puede asociar como máximo # campo.} other {Se pueden asociar como máximo # campos.}}",
   "Every field of the create screen is mapped.": "Todos los campos de la pantalla de creación están asociados."
 }

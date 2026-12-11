@@ -24231,6 +24231,7 @@
   "The ticketing integration no longer exists: pick another integration above.": "The ticketing integration no longer exists: pick another integration above.",
   "Jira did not return the project's fields or users. Check that the project exists and the integration can read it, then retry.": "Jira did not return the project's fields or users. Check that the project exists and the integration can read it, then retry.",
   "No field to map: the project's fields were not read.": "No field to map: the project's fields were not read.",
+  "Reading the project's fields…": "Reading the project's fields…",
   "{count, plural, one {At most # field can be mapped.} other {At most # fields can be mapped.}}": "{count, plural, one {At most # field can be mapped.} other {At most # fields can be mapped.}}",
   "Every field of the create screen is mapped.": "Every field of the create screen is mapped."
 }

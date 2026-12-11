@@ -38,6 +38,9 @@ const JIRA_FIELD_INFO = {
 /** The assignee search is sent once typing pauses this long, not on every keystroke. */
 const USER_SEARCH_DEBOUNCE_MS = 300;
 
+/** The fields and users of a new target are read once its project stops changing this long (UX r3 B1 of #4918). */
+const TARGET_DEBOUNCE_MS = 300;
+
 /** At most this many project fields are mapped (the backend refuses more). */
 const MAX_MAPPED_FIELDS = 10;
 
@@ -57,12 +60,23 @@ export function OrganizationTicketingJiraFields({ sync, target, editing, set, id
   const { t_i18n } = useFormatter();
   const [userQuery, setUserQuery] = useState("");
   const searchedUsers = useDebounce(userQuery.trim(), USER_SEARCH_DEBOUNCE_MS);
-  const options = useTicketingSyncOptions({ ...target, record_type: sync.record_type, assignee: sync.assignee }, searchedUsers, true);
-  const fields = options.data?.fields ?? null;
+  const settledProject = useDebounce(target.project, TARGET_DEBOUNCE_MS);
+  const options = useTicketingSyncOptions(
+    { integration: target.integration, project: settledProject, record_type: sync.record_type, assignee: sync.assignee },
+    searchedUsers,
+    true,
+  );
+  // While the target's read has not answered (a project still typed, or its first read pending), the card
+  // says it is reading and keeps the picker shapes: the not-read wording comes only from an answer or a
+  // failure (UX r3 B1 of #4918).
+  const reading = settledProject !== target.project || options.isPending;
+  const fields = reading ? null : (options.data?.fields ?? null);
   // Never a raw Jira id where a person reads (UX r1 B1 of #4918): a name not read is a named state.
   const fieldName = (fieldId: string) =>
-    fields?.[fieldId]?.name ?? (fields ? t_i18n("Field not on the project's create screen") : t_i18n("Jira field, name not read"));
-  const assigneeName = options.data?.assignee_name || t_i18n("Jira user, name not read");
+    reading
+      ? t_i18n("Loading…")
+      : (fields?.[fieldId]?.name ?? (fields ? t_i18n("Field not on the project's create screen") : t_i18n("Jira field, name not read")));
+  const assigneeName = reading ? t_i18n("Loading…") : options.data?.assignee_name || t_i18n("Jira user, name not read");
   const mapped = Object.entries(sync.field_map);
   const clear = () => onRefusalClear?.();
 
@@ -80,7 +94,7 @@ export function OrganizationTicketingJiraFields({ sync, target, editing, set, id
     );
   }
 
-  const cause = ticketingSyncUnreadCause(options.data, options.isError, t_i18n);
+  const cause = reading ? null : ticketingSyncUnreadCause(options.data, options.isError, t_i18n);
   // The field id is a second line only to tell apart two fields of one name.
   const names = Object.values(fields ?? {}).map((field) => field.name);
   const fieldOptions = Object.entries(fields ?? {}).map(([value, field]) => ({
@@ -101,14 +115,16 @@ export function OrganizationTicketingJiraFields({ sync, target, editing, set, id
     set({ field_map: Object.fromEntries(mapped.filter(([id]) => id !== fieldId)) });
   };
   const free = fieldOptions.find((option) => !(option.value in sync.field_map));
-  const mapBlocked = !fields
-    ? t_i18n("No field to map: the project's fields were not read.")
-    : mapped.length >= MAX_MAPPED_FIELDS
-      ? t_i18n("{count, plural, one {At most # field can be mapped.} other {At most # fields can be mapped.}}", { count: MAX_MAPPED_FIELDS })
-      : !free
-        ? t_i18n("Every field of the create screen is mapped.")
-        : null;
-  const users = options.data?.users ?? [];
+  const mapBlocked = reading
+    ? t_i18n("Reading the project's fields…")
+    : !fields
+      ? t_i18n("No field to map: the project's fields were not read.")
+      : mapped.length >= MAX_MAPPED_FIELDS
+        ? t_i18n("{count, plural, one {At most # field can be mapped.} other {At most # fields can be mapped.}}", { count: MAX_MAPPED_FIELDS })
+        : !free
+          ? t_i18n("Every field of the create screen is mapped.")
+          : null;
+  const users = reading ? [] : (options.data?.users ?? []);
   const userOptions = [
     ...(sync.assignee && !users.some((user) => user.account_id === sync.assignee) ? [{ value: sync.assignee, label: assigneeName }] : []),
     ...users.map((user) => ({ value: user.account_id, label: user.name })),
@@ -151,6 +167,7 @@ export function OrganizationTicketingJiraFields({ sync, target, editing, set, id
                     id={rowId}
                     aria-labelledby={settingsFieldLabelId(rowId)}
                     aria-invalid={fieldRefused || undefined}
+                    disabled={reading}
                     options={[...(field ? [] : [{ value: fieldId, label: fieldName(fieldId), disabled: true }]), ...fieldOptions.filter((option) => option.value === fieldId || !(option.value in sync.field_map))]}
                     value={fieldId}
                     onValueChange={(value) => renameField(fieldId, value)}
@@ -191,6 +208,20 @@ export function OrganizationTicketingJiraFields({ sync, target, editing, set, id
                           ]}
                           value={value}
                           onValueChange={(picked) => setField(fieldId, { ...values, [severity]: picked })}
+                        />
+                      ) : reading ? (
+                        // Still reading the field's values: the picker shape stays, disabled, the stored value in it.
+                        <SearchableSelect
+                          id={id}
+                          aria-labelledby={settingsFieldLabelId(id)}
+                          aria-describedby={settingsFieldHintId(id)}
+                          disabled
+                          sort={false}
+                          clearable
+                          placeholder={t_i18n("Loading…")}
+                          options={value ? [{ value, label: value }] : []}
+                          value={value}
+                          onValueChange={() => undefined}
                         />
                       ) : (
                         <Input
