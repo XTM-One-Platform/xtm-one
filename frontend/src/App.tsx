@@ -52,6 +52,7 @@ const CtemCases = lazyWithRetry(() => import("@/pages/xtm-one/CtemCases"));
 const CtemSignals = lazyWithRetry(() => import("@/pages/xtm-one/CtemSignals"));
 const SignalsConfiguration = lazyWithRetry(() => import("@/pages/xtm-one/ctem/loop/SignalsConfiguration"));
 const SignalPathPage = lazyWithRetry(() => import("@/pages/xtm-one/ctem/loop/SignalPathPage"));
+const SignalSourcePage = lazyWithRetry(() => import("@/pages/xtm-one/ctem/loop/SignalSourcePage"));
 const CtemCaseDetail = lazyWithRetry(() => import("@/pages/xtm-one/CtemCaseDetail"));
 const CtemInventory = lazyWithRetry(() => import("@/pages/xtm-one/CtemInventory"));
 const CtemAssetDetail = lazyWithRetry(() => import("@/pages/xtm-one/CtemAssetDetail"));
@@ -713,6 +714,7 @@ export default function App() {
         <Route path="/ctem/signals/configuration/:tab" element={<CtemRoute><Page><SignalsConfiguration /></Page></CtemRoute>} />
         {/* One trigger path's page (#4686): its integrations, added and removed there. */}
         <Route path="/ctem/signals/configuration/paths/:pathId" element={<CtemRoute><Page><SignalPathPage /></Page></CtemRoute>} />
+        <Route path="/ctem/signals/configuration/sources/:sourceKey" element={<CtemRoute><Page><SignalSourcePage /></Page></CtemRoute>} />
         <Route path="/ctem/cases/:id" element={<CtemRoute><Page><CtemCaseDetail /></Page></CtemRoute>} />
         {/* CTEM > Inventory (#1178). */}
         <Route path="/ctem/inventory/assets/:id" element={<CtemRoute><Page><CtemAssetDetail /></Page></CtemRoute>} />
