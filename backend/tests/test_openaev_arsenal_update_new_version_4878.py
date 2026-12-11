@@ -75,7 +75,9 @@ async def test_an_update_saved_as_a_new_version_names_both_action_ids(monkeypatc
         monkeypatch,
         {"injector_contract_id": "c2", "action_payload": {"payload_id": "p2"}},
     )
-    assert content.startswith("Updated threat arsenal action.\nSaved as a new payload version:")
+    # xtm-one #4965: a new action id leads the answer.
+    assert content.startswith("Updated as a NEW action c2")
+    assert "\nSaved as a new payload version:" in content
     assert "the action id changed from c1 to c2" in content
     assert "previous_action_id: c1" in content
     assert "Use c2 from now on" in content

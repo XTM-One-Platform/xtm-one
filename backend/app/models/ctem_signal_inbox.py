@@ -26,6 +26,12 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 
+#: #4973: the deliveries that are not the bulk kind of an intelligence import (OpenCTI ``create``, about
+#: 290k relationship creates of an NVD import on ctem.one): every OpenAEV delivery and every other OpenCTI
+#: event. The claim reserves them a share of each batch, and the partial index below is built on exactly
+#: this predicate, written as SQL with literal constants so the planner matches it with a bound query.
+OTHER_KINDS_WHERE = "(provider <> 'opencti' OR event_key <> 'create')"
+
 
 class CtemSignalInbox(Base):
     __tablename__ = "ctem_signal_inbox"
@@ -43,6 +49,14 @@ class CtemSignalInbox(Base):
             "object_key",
             "created_at",
             postgresql_where=text("object_key IS NOT NULL AND dead_lettered_at IS NULL"),
+        ),
+        # #4973: the claim order of the other-kinds lane, on its live rows only (a few thousand under a bulk
+        # wave of 300k OpenCTI creates), so the lane reads its head without walking the bulk.
+        Index(
+            "ix_ctem_signal_inbox_claim_other",
+            "attempts",
+            "created_at",
+            postgresql_where=text(f"dead_lettered_at IS NULL AND {OTHER_KINDS_WHERE}"),
         ),
     )
 

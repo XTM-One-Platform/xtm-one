@@ -762,6 +762,7 @@ One row per `(organization_id, recorded_by, dedupe_key)`.
 | `case_id` | The case the signal opened or joined (FK to `ctem_cases`, set null on delete) |
 | `recorded_via`, `recorded_by` | `api`, `tool` or `listener`; `recorded_by` is `{user_id, agent_id, run_id}`: the user id (or `system` for a listener), and the agent and the run of a tool call (null otherwise) |
 | `created_at` | when the row was first written |
+| `gate_attempted_at` | the clock of the `new` recheck: the first sighting, then each gate decision attempt (a decision, a deferred row rotated, a failed row); a re-sighting moves `updated_at`, never this clock (#4972); null on a row written before the column, read then as `updated_at` |
 
 Idempotence: `services/ctem_signals.record_signal` is one `INSERT ... ON
 CONFLICT (organization_id, recorded_by, dedupe_key) DO UPDATE`. The recorder

@@ -337,6 +337,11 @@ def _opencti_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
     for key in ("x_opencti_epss_score", "x_opencti_cisa_kev", "source_ref"):
         if data.get(key) not in (None, ""):
             evidence[key.removeprefix("x_opencti_")] = data[key]
+    if row.subject_kind == "threat":
+        # #4953: the other names of the threat, so an open case keyed on one of them is still joined.
+        names = threat_aliases(data)
+        if names:
+            evidence[THREAT_ALIASES_EVIDENCE] = names
     # #4442: the effective CVSS of the vulnerability (v4, then v3, then v2; 0 is no score) and its version.
     cvss = opencti_cvss(data)
     if cvss.score is not None:
@@ -396,8 +401,60 @@ def _opencti_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
     meta = payload.get("_opencti_event")
     if isinstance(meta, dict) and _text(meta.get("message")):
         evidence["message"] = _text(meta.get("message"))[:500]
+    if _text(payload.get("type")).lower() == "update":
+        # #4953: what the update changed, read from the whole message (the stored one is cut at 500).
+        changes = opencti_changes(meta.get("message") if isinstance(meta, dict) else None)
+        if changes:
+            evidence[CHANGES_EVIDENCE] = changes
     _stix_ids(data, evidence)
     return {"external_id": external_id or None, "ref": ref, "label": label, "evidence": evidence}
+
+
+#: #4953: the evidence key of a threat's other names (``aliases``, ``x_opencti_aliases``), at most 20.
+THREAT_ALIASES_EVIDENCE = "threat_aliases"
+
+
+def threat_aliases(data: Mapping[str, Any]) -> list[str]:
+    """#4953: the alias names an OpenCTI threat object carries, deduplicated case-insensitively (pure)."""
+    names: list[str] = []
+    seen: set[str] = set()
+    for key in ("aliases", "x_opencti_aliases", "x_mitre_aliases"):
+        values = data.get(key)
+        for value in values if isinstance(values, list) else ():
+            name = _text(value)[:200]
+            if name and name.lower() not in seen:
+                seen.add(name.lower())
+                names.append(name)
+    return names[:20]
+
+
+#: #4953: the evidence key of what an OpenCTI ``update`` delivery changed: ``[{action, field, value}]``.
+CHANGES_EVIDENCE = "changes"
+#: #4953: at most this many changes are kept, each value cut to :data:`CHANGE_VALUE_MAX` characters.
+MAX_CHANGES = 10
+CHANGE_VALUE_MAX = 200
+#: #4953: one change clause of an OpenCTI update message (``adds `Windows` in `Targets```), the form
+#: OpenCTI's ``generateMessageFromChanges`` writes; several are joined by `` - ``.
+_CHANGE_CLAUSE = re.compile(r"\b(adds|removes|replaces)\s+`([^`]*)`\s+in\s+`([^`]+)`", re.IGNORECASE)
+
+
+def opencti_changes(message: object) -> list[dict[str, str]]:
+    """#4953: the changes an OpenCTI update message names, ``[]`` when it names none (pure).
+
+    OpenCTI's webhook carries the object after the update and a message; the message of an
+    update ends with the change clauses (``replaces `x` in `Description```, ``adds `y` in
+    `Uses```). A count-only message (``Update 1 elements``) names no field and yields ``[]``.
+    """
+    if not isinstance(message, str):
+        return []
+    changes: list[dict[str, str]] = []
+    for action, value, field in _CHANGE_CLAUSE.findall(message):
+        change = {"action": action.lower(), "field": field.strip()[:100], "value": value.strip()[:CHANGE_VALUE_MAX]}
+        if change not in changes:
+            changes.append(change)
+        if len(changes) >= MAX_CHANGES:
+            break
+    return changes
 
 
 def _relationship_fields(
