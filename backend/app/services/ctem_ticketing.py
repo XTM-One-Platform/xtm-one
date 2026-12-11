@@ -676,6 +676,14 @@ def retry_delay(attempts: int) -> timedelta:
     return min(delay, RETRY_MAX)
 
 
+def pending_plan(ticket: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """The preconditions and approved steps a pending creation keeps for its retry (#4801), else empty."""
+    sync = ticket.get("sync") or {}
+    kept = sync.get("preconditions")
+    preconditions = [str(p) for p in kept if str(p).strip()] if isinstance(kept, list) else []
+    return preconditions, clean_steps(sync.get("steps"))
+
+
 def retry_due(ticket: dict[str, Any], now: datetime) -> bool:
     """Whether the back-off of a pending creation has run out at *now*."""
     due = _when((ticket.get("sync") or {}).get("next_retry_at"))
@@ -683,7 +691,15 @@ def retry_due(ticket: dict[str, Any], now: datetime) -> bool:
 
 
 def _record_failed_creation(
-    case: CtemCase, adapter: Any, correlation: str, exc: TicketingError, *, integration: str, now: datetime
+    case: CtemCase,
+    adapter: Any,
+    correlation: str,
+    exc: TicketingError,
+    *,
+    integration: str,
+    now: datetime,
+    preconditions: Sequence[str] = (),
+    steps: Sequence[str] = (),
 ) -> None:
     """Keep a creation refused after the Mobilize decision on the case, as a pending entry (#2888).
 
@@ -691,7 +707,9 @@ def _record_failed_creation(
     ``sync.state`` ``error`` with the error, the typed fix and its code, the
     attempts and when the scheduled pass retries. Written directly, never through
     ``record_ticket``: it raises no ``ticket`` event, so it neither moves the case
-    nor counts in the daily cap. The caller commits.
+    nor counts in the daily cap. The *preconditions* and approved *steps* the
+    creation carried are kept on the entry, so the retry opens the same ticket (#4801).
+    The caller commits.
     """
     previous = pending_creation(case)
     attempts = int(((previous or {}).get("sync") or {}).get("attempts") or 0) + 1
@@ -712,6 +730,8 @@ def _record_failed_creation(
             fix_code=exc.fix_code,
             attempts=attempts,
             next_retry_at=(now + retry_delay(attempts)).isoformat(),
+            preconditions=[str(p) for p in preconditions if str(p).strip()],
+            steps=clean_steps(list(steps)),
         ),
     }
     kept = [dict(t) for t in (case.tickets or []) if not is_pending_creation(t)]
@@ -804,7 +824,16 @@ async def ensure_ticket(
     except TicketingError as exc:
         outcome.error = str(exc)
         logger.warning("CTEM ticket for case %s not created: %s", case.id, exc)
-        _record_failed_creation(case, adapter, draft.correlation, exc, integration=integration, now=now)
+        _record_failed_creation(
+            case,
+            adapter,
+            draft.correlation,
+            exc,
+            integration=integration,
+            now=now,
+            preconditions=preconditions,
+            steps=steps,
+        )
         return outcome
     _drop_pending_creation(case)
     case_loop.record_ticket(
@@ -1743,7 +1772,20 @@ async def sync_case(
             if capped:
                 # The daily cap still binds the retry: it waits for the next window, the entry kept.
                 return SyncOutcome(notes=[capped["reason"]], refused=capped)
-            outcome = await ensure_ticket(db, case, adapter, sync, integration=integration, base_url=base_url, now=now)
+            # The retry opens the ticket the person approved: the preconditions and steps the failed
+            # creation carried, kept on the pending entry (#4801).
+            kept_preconditions, kept_steps = pending_plan(pending)
+            outcome = await ensure_ticket(
+                db,
+                case,
+                adapter,
+                sync,
+                integration=integration,
+                base_url=base_url,
+                now=now,
+                preconditions=kept_preconditions,
+                steps=kept_steps,
+            )
             outcome.action = "created"
             _frame_if_moved(events, case, outcome, now)
             return outcome

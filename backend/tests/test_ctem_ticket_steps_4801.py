@@ -8,6 +8,8 @@
 - ``ensure_ticket`` (create) and ``relink_ticket`` (recreate) carry them; a plain sync never
   writes a description (ServiceNow's update leaves it, as Jira's does).
 - ``steps_of_decision`` reads the chosen option's ``steps``, then the payload's ``remediation_steps``.
+- A creation that failed after the decision keeps its preconditions and steps on the pending
+  entry, and the scheduled retry of ``sync_case`` opens the ticket with them (review of #4824).
 """
 
 from __future__ import annotations
@@ -131,6 +133,41 @@ async def test_recreate_carries_the_steps() -> None:
     assert tk.STEPS_HEADING not in creates[0].description
     if outcome.action == "created":
         assert tk.STEPS_HEADING in creates[-1].description
+
+
+@pytest.mark.asyncio
+async def test_the_pending_creation_retry_carries_the_steps_and_preconditions() -> None:
+    from datetime import timedelta
+
+    adapter, case = _DraftAdapter(), _case()
+    adapter.fail = "Jira is down"
+    first = await tk.sync_case(
+        FakeSession(),
+        case,
+        adapter,
+        SYNC,
+        integration="jira",
+        now=NOW,
+        create=True,
+        by_person=True,
+        preconditions=["take a backup"],
+        steps=STEPS,
+    )
+    pending = tk.pending_creation(case)
+    assert first.error and pending is not None
+    assert tk.pending_plan(pending) == (["take a backup"], STEPS)
+    # The system is back: the scheduled pass (no create, no steps given) retries with the approved plan.
+    adapter.fail = None
+    retried = await tk.sync_case(FakeSession(), case, adapter, SYNC, integration="jira", now=NOW + timedelta(hours=1))
+    assert retried.created and tk.pending_creation(case) is None
+    kind, created = adapter.drafts[-1]
+    lines = created.description.splitlines()
+    assert kind == "create" and lines[1].startswith("Before applying") and "take a backup" in lines[1]
+    assert lines[2] == tk.STEPS_HEADING and lines[3:6] == [f"{n}. {s}" for n, s in enumerate(STEPS, 1)]
+
+
+def test_a_pending_entry_without_a_plan_retries_as_before() -> None:
+    assert tk.pending_plan({"sync": {"pending_create": True}}) == ([], [])
 
 
 @pytest.mark.asyncio
