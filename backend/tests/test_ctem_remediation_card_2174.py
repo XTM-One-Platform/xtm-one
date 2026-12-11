@@ -10,7 +10,7 @@ action never prescribes an upgrade; the needs_human event names its recipient.
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -120,7 +120,17 @@ def test_a_decider_without_figure_access_reads_no_pricing_line() -> None:
 def test_the_context_names_the_severity_and_the_sla_is_the_deadline() -> None:
     options = rd.parse_options([{"key": "A", "label": "Upgrade"}])
     due = datetime(2026, 11, 25, 18, 35, tzinfo=UTC)
-    ask = rd.decision_ask("Chrome", options, "A", figures=False, reason="the gate waits", severity="P1", sla_due_at=due)
+    # A fixed clock before the SLA: a breached SLA is never the deadline (#4975).
+    ask = rd.decision_ask(
+        "Chrome",
+        options,
+        "A",
+        figures=False,
+        reason="the gate waits",
+        severity="P1",
+        sla_due_at=due,
+        now=due - timedelta(hours=6),
+    )
     assert ask["context"].startswith("P1 case. The remediation decision waits")
     assert ask["deadline"] == due.isoformat()
     bare = rd.decision_ask("Chrome", options, "A", figures=False, reason="the gate waits")
