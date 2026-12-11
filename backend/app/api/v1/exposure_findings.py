@@ -188,6 +188,146 @@ class PurgeSource(BaseModel):
     provider: str = Field(min_length=1, max_length=40)
 
 
+# --------------------------------------------------------------------------- the Destinations tab (#4787)
+
+
+class DestinationEnable(BaseModel):
+    """The Enable dialog: who XTM One acts as in the module and the ``finding_*`` filters of the push."""
+
+    run_as_user_id: uuid.UUID | None = None
+    filters: dict[str, Any] = Field(default_factory=dict)
+
+
+async def _module_call(fn: Any) -> Any:
+    from app.services.exposure_destinations import DestinationRefusedError
+    from app.services.module_run_as import RunAsRefusedError
+
+    try:
+        return await fn()
+    except DestinationRefusedError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+    except RunAsRefusedError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from None
+
+
+async def _run_as(db: AsyncSession, user: User, module: str, raw: Any) -> uuid.UUID:
+    from app.services import module_run_as
+
+    return await module_run_as.resolve(db, actor=user, raw=raw, providers=[module])
+
+
+@router.get("/destination-modules")
+async def list_destination_modules(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """One card per module (OpenCRQ, OpenCTI, OpenAEV): not connected, not supported, off, on or paused, read live."""
+    _require_xtm_one()
+    from app.services import exposure_destinations as dest
+    from app.services import exposure_distribution as distribution
+
+    return {
+        "modules": [await dest.module_view(db, m, user.id) for m in distribution.DESTINATIONS],
+        "not_supported_text": distribution.NOT_SUPPORTED,
+    }
+
+
+@router.post("/destination-modules/{module}/preview")
+async def preview_destination_module(
+    module: str,
+    body: DestinationEnable,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """What enabling would push and withdraw with these filters: the run planned with apply=false, nothing written."""
+    _require_xtm_one()
+    from app.services import exposure_destinations as dest
+
+    async def go() -> dict[str, Any]:
+        dest.check_module(module)
+        run_as = await _run_as(db, user, module, body.run_as_user_id)
+        return await dest.preview(db, module, run_as=run_as, finding=dest.clean_filters(module, body.filters))
+
+    out: dict[str, Any] = await _module_call(go)
+    await db.rollback()  # the plan writes nothing; a read-only session is left clean
+    return out
+
+
+@router.post("/destination-modules/{module}/enable")
+async def enable_destination_module(
+    module: str,
+    body: DestinationEnable,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Switch findings on for the module with these filters and run-as; the outbound assets sync is created when absent."""
+    _require_xtm_one()
+    from app.services import exposure_destinations as dest
+
+    async def go() -> Any:
+        dest.check_module(module)
+        run_as = await _run_as(db, user, module, body.run_as_user_id)
+        connected, supported = await dest.readiness(db, module, run_as)
+        if not connected:
+            raise dest.DestinationRefusedError(400, f"{module} is not connected for the run-as user")
+        if not supported:
+            raise dest.DestinationRefusedError(409, "Module does not support this push yet")
+        return await dest.enable(db, module, run_as=run_as, finding=dest.clean_filters(module, body.filters))
+
+    row = await _module_call(go)
+    await _audit_destination(db, user, row, f"Enabled the findings push to {module}")
+    await db.commit()
+    return await dest.module_view(db, module, user.id)
+
+
+async def _module_sync_or_404(db: AsyncSession, module: str) -> Any:
+    from app.services import exposure_destinations as dest
+
+    if module not in dest.SWITCH:
+        raise HTTPException(status_code=404, detail=f"Unknown destination module: {module}")
+    row = await dest.module_sync(db, module)
+    if row is None:
+        raise HTTPException(status_code=404, detail="This destination is not set up")
+    return row
+
+
+async def _audit_destination(db: AsyncSession, user: User, row: Any, summary: str) -> None:
+    from app.services.audit import log_audit
+
+    await db.flush()
+    await log_audit(
+        db,
+        user=user,
+        action="update",
+        entity_type="organization_context_sync",
+        entity_id=row.id,
+        entity_name=f"{row.section} to {row.source}",
+        summary=summary[:500],
+    )
+
+
+@router.post("/destination-modules/{module}/{action}")
+async def switch_destination_module(
+    module: str,
+    action: Literal["pause", "resume", "disable"],
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Pause (nothing pushed or withdrawn), resume, or disable (the next run withdraws what XTM One pushed)."""
+    _require_xtm_one()
+    from app.services import exposure_destinations as dest
+
+    row = await _module_sync_or_404(db, module)
+    if action == "disable":
+        dest.disable(row, module)
+    else:
+        dest.set_paused(row, paused=action == "pause")
+    done = {"pause": "Paused", "resume": "Resumed", "disable": "Disabled"}[action]
+    await _audit_destination(db, user, row, f"{done} the findings push to {module}")
+    await db.commit()
+    return await dest.module_view(db, module, user.id)
+
+
 async def _destination_or_404(db: AsyncSession, sync_id: uuid.UUID) -> Any:
     from app.models.organization_context import OrganizationContextSync
     from app.services import exposure_distribution as distribution
