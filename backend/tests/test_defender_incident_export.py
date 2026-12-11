@@ -501,9 +501,9 @@ async def test_the_call_timeout_stops_before_a_page_that_cannot_finish(monkeypat
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("call_timeout", [None, 300])
+@pytest.mark.parametrize("call_timeout", [None])
 async def test_without_a_tighter_call_timeout_the_150_s_budget_is_unchanged(monkeypatch, call_timeout):
-    """#4830: no known timeout (or one above the budget): pages run to 150 s, no per-request cap."""
+    """#4830: no known timeout (outside an agent loop): pages run to 150 s, no per-request cap."""
     monkeypatch.setattr(df, "_INCIDENTS_JSON_INLINE_CHARS", 10_000_000)
     graph = _SlowGraph(_skip_pages(1000), seconds=12)
     monkeypatch.setattr(df.time, "monotonic", graph.clock)
@@ -555,9 +555,147 @@ def test_the_budget_follows_the_call_timeout():
     assert df._incidents_budget(30) == 20
     # A very short call keeps half of it rather than nothing.
     assert df._incidents_budget(12) == 6
-    # A call timeout that leaves the fixed budget whole changes nothing.
-    assert df._incidents_budget(160) is None
-    assert df._incidents_budget(300) is None
+    # #5054: a known timeout always bounds the call, the 180 s tool limit included,
+    # never past the fixed 150 s budget, with up to 25 s kept for the answer and an ingest.
+    assert df._incidents_budget(160) == 135
+    assert df._incidents_budget(180) == 150
+    assert df._incidents_budget(300) == 150
+
+
+class _HangingGraph(_SlowGraph):
+    """12 s pages; from page *hang_from* on, a GET hangs until its own timeout, then times out."""
+
+    def __init__(self, answers: list[dict[str, Any] | str], hang_from: int):
+        super().__init__(answers, seconds=12)
+        self.hang_from = hang_from
+        self.ends: list[float] = []
+
+    async def __call__(self, _client, method, url, provider, op, **kwargs):
+        self.calls.append({"method": method, "url": url, **kwargs})
+        # No request may be sent with a timeout reaching past the deadline.
+        self.ends.append(self.now + float(kwargs.get("timeout", 10_000)))
+        if len(self.calls) >= self.hang_from:
+            self.now += float(kwargs.get("timeout", df._INCIDENTS_TIMEOUT))
+            return None, _TIMEOUT
+        self.now += self.seconds
+        return _Resp(self.answers.pop(0)), None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("output", ["text", "json"])
+async def test_at_the_180_s_tool_limit_a_late_timeout_answers_the_partial_read(monkeypatch, output):
+    """#5054: at the default 180 s limit, a page timing out near the end returns what was read, with a token."""
+    monkeypatch.setattr(df, "_INCIDENTS_JSON_INLINE_CHARS", 10_000_000)
+    graph = _HangingGraph(_skip_pages(1000), hang_from=12)
+    monkeypatch.setattr(df.time, "monotonic", graph.clock)
+
+    with timing_tool_call(180):
+        result = await _run(
+            monkeypatch, graph, "list_defender_incidents", created_after="2026-06-01", count=1000, output=output
+        )
+
+    assert not result.is_error
+    # 11 pages of 12 s (132 s), then page 12 hangs until the 150 s deadline: no retry past it.
+    assert graph.now <= 150 < 180
+    assert len(graph.calls) == 12
+    assert all("timeout" in call and "max_total_seconds" in call for call in graph.calls)
+    assert max(graph.ends) <= 150
+    if output == "json":
+        body = json.loads(result.content)
+        assert body["count"] == 550
+        assert body["partial"] is True
+        assert "timed out" in body["error"]
+        assert _skip_of(body["next_page"]) == "550"
+    else:
+        assert "Incident 549" in result.content
+        token = result.content.split("page_token=")[1].split()[0]
+        assert _skip_of(token) == "550"
+
+
+@pytest.mark.asyncio
+async def test_at_the_180_s_tool_limit_the_slowest_page_guard_stops_before_the_deadline(monkeypatch):
+    """#5054: steady 12 s pages at 180 s stop before a page that would end past the 150 s deadline."""
+    monkeypatch.setattr(df, "_INCIDENTS_JSON_INLINE_CHARS", 10_000_000)
+    graph = _SlowGraph(_skip_pages(1000), seconds=12)
+    monkeypatch.setattr(df.time, "monotonic", graph.clock)
+
+    with timing_tool_call(180):
+        result = await _run(
+            monkeypatch, graph, "list_defender_incidents", created_after="2026-06-01", count=1000, output="json"
+        )
+
+    body = json.loads(result.content)
+    # Page 12 ends at 144 s: 6 s left is less than the slowest page, page 13 is not started.
+    assert len(graph.calls) == 12
+    assert graph.now == 144
+    assert body["count"] == 600
+    assert body["partial"] is True
+    assert "time limit (180 s)" in body["stopped"]
+    assert _skip_of(body["next_page"]) == "600"
+    assert all(call["timeout"] <= 60 and call["max_total_seconds"] <= 150 for call in graph.calls)
+
+
+@pytest.mark.asyncio
+async def test_at_the_180_s_tool_limit_to_workset_ingests_the_partial_read_and_its_token(monkeypatch):
+    """#5054: through to_workset the partial read is ingested and the receipt carries the resume token."""
+    from app.services.workset_split import SplitSpec, split_result
+    from app.tools.base import WORKSET_INGEST_ARGUMENT, CompositeToolExecutor, ToolDefinition, ToolResult
+
+    monkeypatch.setattr(df, "_INCIDENTS_JSON_INLINE_CHARS", 10_000_000)
+    # Pages 1-7 end at 84 s, page 8 hangs to the deadline (one call ingests 500 items at most).
+    graph = _HangingGraph(_skip_pages(500), hang_from=8)
+    monkeypatch.setattr(df.time, "monotonic", graph.clock)
+    monkeypatch.setattr(df, "safe_request", graph)
+
+    async def _token(*_a, **_k):
+        return "dummy-token"
+
+    monkeypatch.setattr(df, "_get_token", _token)
+    defender = CallableToolExecutor()
+    definitions = df.build_tools(token="tenant||client||secret", executor=defender)
+
+    ingested: list[Any] = []
+
+    class _Ingestor:
+        async def ingest(self, *, call, result, spec, personal_records=False):
+            split = split_result(result.content, SplitSpec.from_argument(spec), result.structured)
+            ingested.append(split)
+            return ToolResult(tool_call_id=result.tool_call_id, content=f"RECEIPT {split.preamble}")
+
+    class _Workset(CallableToolExecutor):
+        def on_composite(self, composite) -> None:
+            composite.workset_ingestor = _Ingestor()
+
+    composite = CompositeToolExecutor()
+    composite.add_tools(list(definitions), defender)
+    composite.add_tools(
+        [ToolDefinition(name="workset_list_items", description="t", input_schema={"type": "object"}, source="t")],
+        _Workset(),
+    )
+
+    with timing_tool_call(180):
+        result = await composite.execute_tool(
+            ToolCall(
+                id="call-1",
+                name="list_defender_incidents",
+                arguments={
+                    "created_after": "2026-06-01",
+                    "count": 500,
+                    "output": "json",
+                    WORKSET_INGEST_ARGUMENT: {"json_path": "value", "ref_field": "id"},
+                },
+            )
+        )
+
+    assert graph.now <= 150
+    assert len(ingested) == 1
+    assert max(graph.ends) <= 150
+    assert len(ingested[0].items) == 350
+    assert result.content.startswith("RECEIPT ")
+    # The values next to the list (what the receipt quotes) carry the partial flag and the token.
+    assert "partial: true" in result.content
+    token = result.content.split("next_page: ")[1].split(",")[0].strip('"')
+    assert _skip_of(token) == "350"
 
 
 @pytest.mark.asyncio
