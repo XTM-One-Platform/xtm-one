@@ -279,6 +279,15 @@ source of that field; an asset already counted by a software row of the product
 is not counted twice (#1430). The affected assets of the case page join the
 same way.
 
+An upgrade case counts its own assets (#4871): the totals read the assets its
+signals name (`inventory_scope` `case`), the other assets running the product
+are `same_product_elsewhere` (count, ids, names), never counted; when the
+signals name no asset the read stays product-wide (`inventory_scope`
+`product`) and the card says so. Per asset only its newest reading counts; each
+row names its assets (`asset_names`), and an asset whose older reading by
+another source lists another version is named in `disagreements` with both
+sources and dates, shown on the card and never counted below the fix.
+
 A package case whose signals carry Dependabot vulnerable ranges reads each
 version against them (`fixed_ranges`, `signal_fix_ranges`): `below_fixed`
 inside a range, `fixed` on or above `upgrade_target` (the highest fix of the
