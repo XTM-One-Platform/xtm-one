@@ -613,8 +613,10 @@ async def test_sub_agent_tools_return_not_found_for_valid_but_unknown_task_id(mo
     assert full_res.content == f"Task {task_id} not found."
 
 
+# A UUID's first 8+ hex characters are a task id prefix, looked up (#4949):
+# tests/test_task_id_prefix_4949.py covers it.
 @pytest.mark.asyncio
-@pytest.mark.parametrize("invalid_task_id", ["", None, 12345, "550e8400-e29b-41d4-a716", "550e8400-e29b-41d4-a716-zzzzzzzzzzzz"])
+@pytest.mark.parametrize("invalid_task_id", ["", None, 12345, "550e8400-e29b-41d4-a716-zzzzzzzzzzzz"])
 async def test_get_full_task_result_rejects_edge_case_invalid_ids(monkeypatch, invalid_task_id):
     async def _unexpected_result(*_args: Any, **_kwargs: Any) -> Any:
         raise AssertionError("get_task_result should not be called for invalid UUID task ids")

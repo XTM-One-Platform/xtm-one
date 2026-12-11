@@ -23,7 +23,8 @@ the case itself:
 
 * :func:`case_id_of`: the case id of an item, from ``payload.case_id`` first,
   else from any ``ctem:`` correlation key whose last segment is a UUID, inside
-  the gate catalog or not (``ctem:evidence:<case id>``, #2876): the rule the
+  the gate catalog or not (``ctem:evidence:<case id>``, #2876), else from
+  ``payload.ctem_case_id`` (#4950): the rule the
   case side already reads its decisions by (``ctem_gate_order.pending_decisions``,
   ``ctem_case_gate_records.other_key``). Pure.
 * :func:`with_case_link`: the ask a decision card carries, with "Open the case"
@@ -58,6 +59,9 @@ CTEM_CASE_KEY_PREFIXES: tuple[str, ...] = tuple(
 #: Every CTEM decision key starts with it: ``ctem:<what it decides>:<case id>``.
 CTEM_KEY_PREFIX = "ctem:"
 
+#: The payload field an agent's own card names its case by (``ctem_case_delete.CASE_LINK_FIELD``, #4950).
+CASE_LINK_FIELD = "ctem_case_id"
+
 #: The ``kind`` of the derived case link in ``ask.links``: its button is worded from the catalog.
 CASE_LINK_KIND = "ctem_case"
 
@@ -80,14 +84,24 @@ def case_id_of(correlation_key: object, payload: object = None) -> uuid.UUID | N
     ``payload.case_id`` wins when it is a UUID; else a ``ctem:`` key with at
     least one segment between the prefix and a last ``:`` segment that is a UUID,
     whether or not it is a gate of :data:`CTEM_CASE_KEY_PREFIXES`
-    (``ctem:evidence:<case id>``, #2876). ``ctem:f1:state``, a fleet's own state
-    key, names none. Whether the case exists and the reader sees it is
-    :func:`readable_case`'s check.
+    (``ctem:evidence:<case id>``, #2876); else ``payload.ctem_case_id``, the case
+    link of an agent's own card (the detection desk's gap card, #4950).
+    ``ctem:f1:state``, a fleet's own state key, names none. Whether the case
+    exists and the reader sees it is :func:`readable_case`'s check.
     """
     if isinstance(payload, dict):
         found = _uuid(payload.get("case_id")) if payload.get("case_id") else None
         if found is not None:
             return found
+    from_key = _case_id_of_key(correlation_key)
+    if from_key is not None:
+        return from_key
+    if isinstance(payload, dict) and payload.get(CASE_LINK_FIELD):
+        return _uuid(payload.get(CASE_LINK_FIELD))
+    return None
+
+
+def _case_id_of_key(correlation_key: object) -> uuid.UUID | None:
     key = str(correlation_key or "").strip()
     if not key.startswith(CTEM_KEY_PREFIX):
         return None

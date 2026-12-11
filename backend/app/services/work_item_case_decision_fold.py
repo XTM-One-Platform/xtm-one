@@ -71,7 +71,8 @@ PAST_DUE_NOTED_KEY = "_case_loop_past_due_noted"
 SLA_FRAMING_NOTED_KEY = "_sla_framing_noted"
 #: The repair the boot pass last ran; a new rule bumps it so the next boot runs again.
 #: 4424: the unowned dated cards join the selection.
-UPGRADE_REPAIR_VERSION = "4424"
+#: 4950: a card naming its case by ``payload.ctem_case_id`` (the detection desk's gap card) folds.
+UPGRADE_REPAIR_VERSION = "4950"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:case-decision-fold:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-case-decision-fold"
