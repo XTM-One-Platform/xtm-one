@@ -34,6 +34,7 @@ from app.integrations.http import (
     bearer_seconds_remaining,
     clip_text,
     ensure_fresh_token,
+    mints_platform_jwt,
     safe_request,
 )
 from app.integrations.providers.opencti.cvss import opencti_cvss_lines
@@ -1293,7 +1294,9 @@ def _context_failure_message(
         kind=kind,
         auth_failure=_is_request_auth_failure(errors, status, draft_id),
         identity_refused=identity_refused and _is_request_auth_failure(errors, status, draft_id),
-        managed=getattr(headers, "refresh_fn", None) is not None and bearer_seconds_remaining(headers) is not None,
+        # A platform JWT re-minter on the headers says it alone (#5072); otherwise a re-minter and a JWT bearer.
+        managed=mints_platform_jwt(headers)
+        or (getattr(headers, "refresh_fn", None) is not None and bearer_seconds_remaining(headers) is not None),
     )
     if draft_id and _is_object_outside_draft(errors):
         message += OBJECT_OUTSIDE_DRAFT_HINT.format(draft_id=draft_id)

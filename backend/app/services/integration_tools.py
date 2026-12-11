@@ -47,7 +47,12 @@ from app.core.platform_identity import (
 )
 from app.core.security import decrypt_json, decrypt_value, encrypt_value
 from app.integrations import entra_token_errors
-from app.integrations.http import format_http_error, format_network_error
+from app.integrations.http import (
+    PLATFORM_JWT_MINTER_ATTR,
+    RefreshableHeaders,
+    format_http_error,
+    format_network_error,
+)
 from app.integrations.providers.abliteration import build_tools as abliteration_tools
 from app.integrations.providers.abusech import build_tools as abusech_tools
 from app.integrations.providers.abuseipdb import build_tools as abuseipdb_tools
@@ -4893,7 +4898,40 @@ def _make_platform_jwt_refresh_fn(
             audience_url = await platform_token_audience(fresh_db, integ.id, base_url)
             return await _generate_platform_jwt(fresh_db, user_id, audience_url)
 
+    # An auth failure that survives this re-mint is worded as a platform-minted token (#5072).
+    setattr(_refresh, PLATFORM_JWT_MINTER_ATTR, True)
     return _refresh
+
+
+def platform_refresh_fn(integration: Any, user_id: Any) -> Callable[[], Awaitable[str | None]] | None:
+    """The JWT re-minter a service-side call on *integration* as *user_id* carries, or ``None``.
+
+    A ``platform_managed`` integration (OpenCTI / OpenCRQ / OpenAEV registered
+    with XTM One) authenticates with a JWT that lives ``_XTM_JWT_TTL_MINUTES``;
+    a sync, a findings destination or a CTEM build that resolves it once with
+    :func:`_get_token` outlives it and fails ``AUTH_REQUIRED`` on every later
+    call (#5072). The provider clients re-mint before expiry and once on a
+    rejection when the headers carry this callback, as ``build_tools`` binds it
+    for agents. A static API key has no callback and keeps its behaviour.
+    """
+    if getattr(integration, "auth_type", None) != "platform_managed":
+        return None
+    return _make_platform_jwt_refresh_fn(str(integration.id), str(user_id) if user_id else None)
+
+
+def run_as_headers(integration: Any, user_id: Any, api_token: str) -> RefreshableHeaders:
+    """The bearer headers of a service-side call on *integration* run as *user_id* (#5072).
+
+    The one place a sync, a destination or a collector builds the headers of a
+    token it resolved with :func:`_get_token`: a ``platform_managed``
+    integration's carry :func:`platform_refresh_fn`, so the run keeps a valid JWT
+    however long it lasts and an auth failure is worded as a platform-minted
+    token, never as a key to re-authorize.
+    """
+    return RefreshableHeaders(
+        {"Authorization": f"Bearer {api_token.strip()}", "Content-Type": "application/json"},
+        refresh_fn=platform_refresh_fn(integration, user_id),
+    )
 
 
 # Per-integration cap on a proactive parallel OAuth refresh (P3.1).

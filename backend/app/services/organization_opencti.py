@@ -379,9 +379,9 @@ async def opencti_gql(db: AsyncSession, user_id: str) -> Gql | str:
     from sqlalchemy import select
 
     from app.api.v1.helpers import integration_visible_filter
-    from app.integrations.providers.opencti._common import _client, _graphql, _request_headers
+    from app.integrations.providers.opencti._common import _client, _graphql
     from app.models.integration import Integration
-    from app.services.integration_tools import _get_token
+    from app.services.integration_tools import _get_token, run_as_headers
 
     integration = (
         (
@@ -412,9 +412,9 @@ async def opencti_gql(db: AsyncSession, user_id: str) -> Gql | str:
         return "no OpenCTI token could be minted for this administrator"
     base_url, _, api_token = token.partition("||")
     base_url = base_url.strip().rstrip("/")
-    headers = _request_headers(
-        {"Authorization": f"Bearer {api_token.strip()}", "Content-Type": "application/json"}, None
-    )
+    # One headers object for the whole run, re-minted before the JWT expires and once on an
+    # AUTH_REQUIRED answer: an outbound sync or a findings push outlives the token (#5072).
+    headers = run_as_headers(integration, user_id, api_token)
 
     async def gql(query: str, variables: dict[str, Any] | None = None) -> tuple[dict[str, Any], str | None]:
         async with _client(headers, timeout=30) as client:

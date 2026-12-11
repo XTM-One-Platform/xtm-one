@@ -1014,6 +1014,31 @@ def get_shared_rate_limiter(
 # Type alias – a refresh callback returns the new access token or None.
 RefreshFn = Callable[[], Awaitable[str | None]]
 
+#: Set to True on a refresh callback that MINTS the platform's own short-lived JWT for a
+#: platform-managed module (OpenCTI / OpenCRQ / OpenAEV), never an OAuth refresh (#5072).
+PLATFORM_JWT_MINTER_ATTR = "mints_platform_jwt"
+
+
+def mints_platform_jwt(holder: Any) -> bool:
+    """True when *holder* (headers or a client) carries a platform JWT re-minter.
+
+    Nobody can re-authorize such a token: the platform mints it per call for the
+    acting person, so a 401 that survives the re-mint names that, never a key to
+    reconnect (#5072).
+    """
+    refresh_fn = getattr(holder, "refresh_fn", None) or getattr(holder, "_refresh_fn", None)
+    return bool(getattr(refresh_fn, PLATFORM_JWT_MINTER_ATTR, False))
+
+
+def platform_token_rejected(provider: str) -> str:
+    """The 401 of a platform-managed module that refused the platform-minted JWT after its re-mint (#5072)."""
+    return (
+        f"Error: {provider} authentication failed: it refused the token the platform mints for the "
+        f"acting user, after the run tried a fresh one. Nobody has to re-authorize the integration: "
+        f"the {provider} user with this person's email is missing or disabled, or {provider} "
+        f"no longer trusts the platform's signing key (its registration)."
+    )
+
 
 # ---------------------------------------------------------------------------
 # Safe request helper – wraps the try/except + error-formatting pattern that
@@ -1306,6 +1331,8 @@ async def safe_request(
 
         if not resp.is_success:
             err = format_http_error(resp, provider, action)
+            if resp.status_code == 401 and (mints_platform_jwt(client) or mints_platform_jwt(kwargs.get("headers"))):
+                err = platform_token_rejected(provider)
             # Suppress the warning for statuses the caller flagged as expected
             # (e.g. a 404 probe before falling back to another path). The error
             # string is still returned so the caller can branch on it.

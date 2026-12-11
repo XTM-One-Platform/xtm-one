@@ -174,7 +174,7 @@ async def _opencrq_connection(db: AsyncSession, user_id: str) -> tuple[str, Any]
     from app.api.v1.helpers import integration_visible_filter
     from app.integrations.providers.opencrq._common import _headers
     from app.models.integration import Integration
-    from app.services.integration_tools import _get_token
+    from app.services.integration_tools import _get_token, platform_refresh_fn
 
     integration = (
         (
@@ -204,7 +204,8 @@ async def _opencrq_connection(db: AsyncSession, user_id: str) -> tuple[str, Any]
     if not token or "||" not in token:
         return "no OpenCRQ token could be minted for this administrator"
     base_url, _, api_token = token.partition("||")
-    return base_url.strip().rstrip("/"), _headers(api_token.strip())
+    # The run-as JWT is re-minted for the whole sync or destination run, not only its first ten minutes (#5072).
+    return base_url.strip().rstrip("/"), _headers(api_token.strip(), platform_refresh_fn(integration, user_id))
 
 
 async def _list_primary_assets(base_url: str, headers: Any, tenant: str) -> tuple[list[dict[str, Any]], str | None]:
