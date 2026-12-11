@@ -77,17 +77,14 @@ export function isGateOutcome(value: string | null | undefined): value is GateOu
 }
 
 /**
- * The detail of a gate row of the History (Table and Timeline): the gate in words, and for a
- * gate that ended with no answer its outcome on the row itself, "Cancelled", so it never reads
- * as a gate the system passed (#4777, UX round 1 on #4813, B1). Empty for a gate with no key.
+ * The detail of a gate row of the History (Table and Timeline): the gate in words alone. A gate
+ * that ended with no answer names its outcome in the Autonomy chip, "Cancelled" with the ban
+ * icon, where every sibling gate row shows its own (#4777, UX round 2 on #4813, B1): a suffix
+ * on this text was cut by the truncated Action cell. Empty for a gate with no key.
  */
-export function gateRowDetail(
-  e: Pick<CtemCaseEvent, "from" | "to">,
-  t_i18n: (id: string, values?: Record<string, string | number>) => string,
-): string {
+export function gateRowDetail(e: Pick<CtemCaseEvent, "from">, t_i18n: (id: string) => string): string {
   if (!e.from) return "";
-  const gate = t_i18n(GATE_LABEL[e.from] ?? e.from);
-  return e.to === "cancelled" ? t_i18n("{name} · {reason}", { name: gate, reason: t_i18n(GATE_OUTCOME_LABEL.cancelled) }) : gate;
+  return t_i18n(GATE_LABEL[e.from] ?? e.from);
 }
 
 /** A user id as the case history stores it (a gate answered by a person names them by id). */

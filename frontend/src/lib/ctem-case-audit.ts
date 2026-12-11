@@ -33,6 +33,7 @@ export const AUTONOMY_CLASSES = [
   "validated_by_policy",
   "waiting",
   "waited",
+  "cancelled",
   "changed",
   "by_person",
   "system",
@@ -46,6 +47,7 @@ export const AUTONOMY_LABEL = {
   validated_by_policy: "Validated by policy",
   waiting: "Waiting for a person",
   waited: "Waited for a person",
+  cancelled: "Cancelled",
   changed: "Changed",
   by_person: "Done by a person",
   system: "System",
@@ -62,6 +64,7 @@ export const AUTONOMY_TONE: Record<AutonomyClass, HotTone> = {
   validated_by_policy: "neutral",
   waiting: "yellow",
   waited: "neutral",
+  cancelled: "neutral",
   changed: "neutral",
   by_person: "neutral",
   system: "neutral",
@@ -74,6 +77,7 @@ export const AUTONOMY_ICON: Record<AutonomyClass, IconName> = {
   validated_by_policy: "shield-check",
   waiting: "clock",
   waited: "clock",
+  cancelled: "ban",
   changed: "refresh-cw",
   by_person: "user",
   system: "settings",
@@ -155,9 +159,12 @@ export function auditRows(history: readonly CtemCaseEvent[], runs: readonly Ctem
  * row already carries the validation (by a person or by policy), so the request row
  * takes a neutral class that no group count holds; one gate and its answer count as
  * one validation in the header, the badge and the Autonomy filter alike. Only an
- * unanswered gate stays Waiting.
+ * unanswered gate stays Waiting. A gate that ended `cancelled` (its decision withdrawn
+ * or the case closed, #4777) reads Cancelled in the Autonomy chip, where every sibling
+ * gate row shows its outcome, and the phase header counts it (UX round 2 on #4813, B1).
  */
 function answeredClass(e: CtemCaseEvent, served: AutonomyClass): AutonomyClass {
+  if (e.kind === "gate" && e.to === "cancelled") return "cancelled";
   if (served !== "waiting" || e.kind !== "gate" || !e.answer) return served;
   return "waited";
 }
