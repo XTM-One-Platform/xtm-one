@@ -1094,16 +1094,19 @@ async def refused_premise(
     from app.services.ctem_inventory_staleness import DEFAULT_STALE_DAYS
 
     try:
-        _version, profile = await org_context.current_profile(db, organization_id)
-        surface = getattr(profile, "attack_surface", None)
-        stale_days = int(getattr(surface, "stale_after_days", DEFAULT_STALE_DAYS) or DEFAULT_STALE_DAYS)
-        refused = await refused_premises(
-            db,
-            organization_id,
-            [(dedupe_key, evidence or {}, observed_at)],
-            now=now or datetime.now(UTC),
-            stale_days=stale_days,
-        )
+        # A savepoint: a failed read rolls back alone and never aborts the caller's transaction,
+        # which goes on to record the signal (Postgres refuses every statement after an error).
+        async with db.begin_nested():
+            _version, profile = await org_context.current_profile(db, organization_id)
+            surface = getattr(profile, "attack_surface", None)
+            stale_days = int(getattr(surface, "stale_after_days", DEFAULT_STALE_DAYS) or DEFAULT_STALE_DAYS)
+            refused = await refused_premises(
+                db,
+                organization_id,
+                [(dedupe_key, evidence or {}, observed_at)],
+                now=now or datetime.now(UTC),
+                stale_days=stale_days,
+            )
     except Exception:
         logger.info("CTEM blind_spot premise check of %s unreadable; recorded", organization_id, exc_info=True)
         return None
