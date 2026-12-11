@@ -65,7 +65,8 @@ import { TagList } from "@/components/ui/tag-list";
 import { ChatMarkdown } from "@/components/chat/ChatMarkdown";
 
 import { ModelSelect } from "@/components/ui/model-select";
-import { cn, DECISION_MODEL_CHOICE, ROUTING_MODEL_CHOICE } from "@/lib/utils";
+import { useFeatureFlag } from "@/hooks/useFeatureFlag";
+import { cn, DECISION_MODEL_CHOICE, FLOW_MODEL_CHOICE, ROUTING_MODEL_CHOICE } from "@/lib/utils";
 import { BUTTON_ROLE_FOCUS_RING } from "@/lib/button-role";
 import { FIELD_FOCUS_RING } from "@/lib/field-focus-ring";
 import { useRoutingModelLabel } from "@/hooks/useRoutingModelLabel";
@@ -84,6 +85,8 @@ import { OrphanedIntegrationsNotice } from "./OrphanedIntegrationsNotice";
 import { AGENT_OVERVIEW_SPANS } from "./agent-overview-spans";
 import { DecisionLabelsEditor, DecisionLabelsSummary } from "./DecisionLabelsEditor";
 import { DECISION_MODEL_SOURCE, type DecisionDraft, type DecisionDraftError } from "./decision-config";
+import { FlowAgentEditor, FlowAgentSummary } from "./FlowAgentEditor";
+import { FLOW_MODEL_SOURCE, type FlowDraft, type FlowDraftError } from "./flow-config";
 import { Spinner } from "@filigran/design-system";
 
 /** The ids of the model fields the SettingsField labels and helpers name (one General form per page). */
@@ -319,6 +322,11 @@ type GeneralSectionProps = {
   setDecisionDraft: (v: DecisionDraft) => void;
   /** Why the labels cannot be saved; empty when they can. */
   decisionErrors: DecisionDraftError[];
+  /** A flow agent's flow, edited while the model is a flow. */
+  flowDraft: FlowDraft;
+  setFlowDraft: (v: FlowDraft) => void;
+  /** Why the flow settings cannot be saved; empty when they can. */
+  flowErrors: FlowDraftError[];
   /** Provider configs, so an option can name the one that offers the model. */
   llmProviders?: LLMProvider[] | null;
   temperature: number | null;
@@ -424,6 +432,9 @@ export function GeneralSection({
   decisionDraft,
   setDecisionDraft,
   decisionErrors,
+  flowDraft,
+  setFlowDraft,
+  flowErrors,
   llmProviders,
   temperature,
   setTemperature,
@@ -507,6 +518,12 @@ export function GeneralSection({
   const catalogEnabled = useAICatalogEnabled();
   // A decision agent asks the decision model one choice question per turn: no LLM loop to tune.
   const onDecisionModel = llmChoice === DECISION_MODEL_CHOICE;
+  // A flow agent runs a flow on each turn: no LLM loop to tune either.
+  const onFlowModel = llmChoice === FLOW_MODEL_CHOICE;
+  const noChatModel = onDecisionModel || onFlowModel;
+  // Flows are offered while the flow builder is on, and kept for an agent that already runs one.
+  const flowBuilderEnabled = useFeatureFlag("FLOW_BUILDER");
+  const offerFlowChoice = flowBuilderEnabled || agent.llm_model_source === FLOW_MODEL_SOURCE;
   // Share grants and tiers: the owner and an admin only (#4681); the server refuses anyone else.
   const canChangeSharing = isAdmin || (Boolean(currentUserId) && agent.user_id === currentUserId);
 
@@ -601,7 +618,7 @@ export function GeneralSection({
       <Card>
         <CardHeader className="flex-row items-center justify-between space-y-0 p-4 pb-3">
           <CardTitle className="content-base">{t_i18n("General")}</CardTitle>
-          <CardEditActions editing={editingGeneral} canEdit={canManage} onEdit={onStartEditGeneral} onCancel={onCancelGeneral} onSave={onSaveGeneral} saveDisabled={isPending || decisionErrors.length > 0} testIds={{ edit: "edit-general" }} />
+          <CardEditActions editing={editingGeneral} canEdit={canManage} onEdit={onStartEditGeneral} onCancel={onCancelGeneral} onSave={onSaveGeneral} saveDisabled={isPending || decisionErrors.length > 0 || flowErrors.length > 0} testIds={{ edit: "edit-general" }} />
         </CardHeader>
         <CardContent className="px-4 pb-4 pt-0">
           {editingGeneral ? (
@@ -650,7 +667,7 @@ export function GeneralSection({
                   id={MODEL_FIELD_ID}
                   label={t_i18n("Model")}
                   info={t_i18n("The language model that answers for this agent, for example a GPT or Claude model. Platform default uses the platform's default model; Platform routing model uses the model set as the platform's routing model.")}
-                  helper={onDecisionModel ? t_i18n("Each turn asks the decision model one choice question.") : t_i18n("The model that answers for this agent.")}
+                  helper={onDecisionModel ? t_i18n("Each turn asks the decision model one choice question.") : onFlowModel ? t_i18n("Each turn runs a flow.") : t_i18n("The model that answers for this agent.")}
                 >
                   <ModelSelect
                     id={MODEL_FIELD_ID}
@@ -662,6 +679,7 @@ export function GeneralSection({
                       { value: "__default__", label: t_i18n("Platform default") },
                       { value: ROUTING_MODEL_CHOICE, label: t_i18n("Platform routing model"), selectedLabel: routingModel.label },
                       { value: DECISION_MODEL_CHOICE, label: t_i18n("Decision model") },
+                      ...(offerFlowChoice ? [{ value: FLOW_MODEL_CHOICE, label: t_i18n("Flow") }] : []),
                     ]}
                     value={llmChoice || "__default__"}
                     onValueChange={(v) => setLlmChoice(v === "__default__" ? "" : v)}
@@ -674,8 +692,14 @@ export function GeneralSection({
                   <DecisionLabelsEditor draft={decisionDraft} onChange={setDecisionDraft} errors={decisionErrors} />
                 </>
               )}
+              {onFlowModel && (
+                <>
+                  <p className="content-compact text-default-secondary">{t_i18n("A flow agent answers what its flow produces: no tools, no LLM loop of its own.")}</p>
+                  <FlowAgentEditor draft={flowDraft} onChange={setFlowDraft} errors={flowErrors} />
+                </>
+              )}
               {/* Model settings, compact (#11694): Temperature and Max Iterations 50/50, then the three selects 33/33/33; one column under sm, DOM order = reading order */}
-              {!onDecisionModel && (
+              {!noChatModel && (
               <div className="grid items-start gap-4 sm:grid-cols-2" data-testid="agent-general-sliders">
               {/* Temperature (UX s.2: DS Label at body size, info bubble, helper tied to the control, #11585) */}
               <SettingsField
@@ -750,7 +774,7 @@ export function GeneralSection({
               )}
               <div className="grid items-start gap-4 sm:grid-cols-2" data-testid="agent-general-selects">
               {/* Reasoning Effort */}
-              {!onDecisionModel && (
+              {!noChatModel && (
               <SettingsField
                 id={REASONING_EFFORT_FIELD_ID}
                 label={t_i18n("Reasoning Effort")}
@@ -922,7 +946,7 @@ export function GeneralSection({
                   ) : <span className="content-base text-default-secondary italic">{t_i18n("None")}</span>}
                 </OverviewTile>
                 <OverviewTile label={t_i18n("Model")} span={AGENT_OVERVIEW_SPANS.model}>
-                  {agent.llm_model_source === "routing" ? routingModel.label : agent.llm_model_source === DECISION_MODEL_SOURCE ? t_i18n("Decision model") : agent.llm_model || <span className="content-base text-default-secondary italic">{t_i18n("Platform default")}</span>}
+                  {agent.llm_model_source === "routing" ? routingModel.label : agent.llm_model_source === DECISION_MODEL_SOURCE ? t_i18n("Decision model") : agent.llm_model_source === FLOW_MODEL_SOURCE ? t_i18n("Flow") : agent.llm_model || <span className="content-base text-default-secondary italic">{t_i18n("Platform default")}</span>}
                 </OverviewTile>
                 <OverviewTile label={t_i18n("Chat")} icon={<MessageSquareOff className="h-3 w-3 shrink-0 text-default-secondary" />} span={AGENT_OVERVIEW_SPANS.chat}>
                   <div className="flex min-w-0 items-center gap-2">
@@ -953,6 +977,7 @@ export function GeneralSection({
                 </OverviewTile>
               </OverviewGrid>
               {agent.llm_model_source === DECISION_MODEL_SOURCE && <DecisionLabelsSummary config={agent.config} />}
+              {agent.llm_model_source === FLOW_MODEL_SOURCE && <FlowAgentSummary config={agent.config} />}
               {agent.persona && (
                 <div className="rounded-sm bg-elevation-hover px-3 py-2.5 min-w-0 overflow-hidden">
                   <div className="flex items-center justify-between">

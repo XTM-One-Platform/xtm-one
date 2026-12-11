@@ -477,16 +477,42 @@ async def list_agents(
 
 
 def _check_decision_config(source: str | None, config: dict | None) -> None:
-    """A 422 when a decision agent's ``config.decision`` cannot drive it."""
-    from app.llm.agent_model import LLM_MODEL_SOURCE_DECISION
+    """A 422 when a decision agent's ``config.decision``, or a flow agent's
+    ``config.flow``, cannot drive it."""
+    from app.llm.agent_model import LLM_MODEL_SOURCE_DECISION, LLM_MODEL_SOURCE_FLOW
     from app.services.decision_agent import DecisionConfigError, parse_decision_config
+    from app.services.flow_agent import FlowAgentConfigError, parse_flow_agent_config
 
-    if source != LLM_MODEL_SOURCE_DECISION:
-        return
     try:
-        parse_decision_config(config)
-    except DecisionConfigError as exc:
+        if source == LLM_MODEL_SOURCE_DECISION:
+            parse_decision_config(config)
+        elif source == LLM_MODEL_SOURCE_FLOW:
+            parse_flow_agent_config(config)
+    except (DecisionConfigError, FlowAgentConfigError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+async def _check_flow_agent_flow(
+    db: AsyncSession, user: User, source: str | None, config: dict | None
+) -> None:
+    """A 422 when a flow agent names a flow the user saving it cannot see."""
+    from app.api.v1.helpers import get_user_group_ids, user_visible_filter
+    from app.llm.agent_model import LLM_MODEL_SOURCE_FLOW
+    from app.models.flow import Flow
+    from app.services.flow_agent import parse_flow_agent_config
+
+    if source != LLM_MODEL_SOURCE_FLOW:
+        return
+    flow_id = parse_flow_agent_config(config).flow_id
+    group_ids = await get_user_group_ids(db, user.id)
+    visible = await db.scalar(
+        select(Flow.id).where(
+            Flow.id == flow_id,
+            user_visible_filter(Flow, user.id, group_ids, is_admin=bool(user.is_admin)),
+        )
+    )
+    if visible is None:
+        raise HTTPException(status_code=422, detail="config.flow.flow_id names no flow you can see.")
 
 
 async def _lock_providers_for_model_choice(
@@ -543,6 +569,7 @@ async def create_agent(
 ):
     await _lock_providers_for_model_choice(db, body)
     _check_decision_config(body.llm_model_source, body.config)
+    await _check_flow_agent_flow(db, user, body.llm_model_source, body.config)
     # Load template from DB if specified
     template: AgentTemplate | None = None
     if body.template_slug:
@@ -2105,6 +2132,7 @@ async def update_agent(
         agent.llm_model = None
     if body.model_fields_set & {"llm_model_source", "config"}:
         _check_decision_config(agent.llm_model_source, agent.config)
+        await _check_flow_agent_flow(db, user, agent.llm_model_source, agent.config)
 
     # wait_policy: null or {} clears the override (inherit the platform).
     if "wait_policy" in body.model_fields_set:
