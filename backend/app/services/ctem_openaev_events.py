@@ -577,10 +577,65 @@ def references(case: CtemCase, issues: list[CtemCaseIssue], resource_id: str, sc
 
 
 def event_id(case: CtemCase, event: str, facts: Mapping[str, str]) -> str:
-    """One platform event per case, OpenAEV object and occurrence (its message tells two updates apart)."""
-    marker = "\n".join((event, facts.get("resource_id", ""), facts.get("message", "")))
+    """One platform event per case, OpenAEV object and occurrence (its message tells two updates apart).
+
+    #4879: a delivery that knows its occurrence (an atomic test's end date) is keyed by it instead of
+    its message, so the webhook and the platform's own read of the same run raise one event.
+    """
+    occurrence = facts.get("occurrence") or facts.get("message", "")
+    marker = "\n".join((event, facts.get("resource_id", ""), occurrence))
     digest = hashlib.sha256(f"{CASE_VALIDATION_FINISHED}\n{case.id}\n{marker}".encode()).hexdigest()[:32]
     return f"ctem-case-{digest}"
+
+
+#: #4879: the OpenAEV read of an atomic test (an inject run outside a simulation).
+ATOMIC_TEST_PATH = "/api/atomic-testings/{id}"
+#: #4879: the inject statuses of a finished run (OpenAEV ``ExecutionStatus.isClosed``; ``SUCCESS`` is the
+#: legacy name of ``EXECUTED``, the two ``MAYBE_*`` are deprecated error statuses still stored).
+CLOSED_INJECT_STATUSES: frozenset[str] = frozenset(
+    {"EXECUTED", "PARTIAL", "ERROR", "SUCCESS", "MAYBE_PREVENTED", "MAYBE_PARTIAL_PREVENTED"}
+)
+#: #4879: how long a case moved by one run of an atomic test is remembered (a later move of that run is a no-op).
+MOVED_TTL_SECONDS = REPEAT_TTL_SECONDS
+
+
+def atomic_test_end(body: Any) -> tuple[str | None, str | None]:
+    """#4879: ``(status, end date)`` of an atomic test read, each ``None`` when absent. Pure."""
+    status = _field(body, "inject_status.status_name")
+    end = _field(body, "inject_status.tracking_end_date")
+    return (
+        str(status).strip().upper() if isinstance(status, str) and status.strip() else None,
+        end.strip() if isinstance(end, str) and end.strip() else None,
+    )
+
+
+async def read_atomic_test(integration_id: str, inject_id: str) -> Any:
+    """#4879: the atomic test *inject_id* read in OpenAEV: its body, :data:`GONE` or ``None``. Never raises."""
+    from urllib.parse import quote
+
+    try:
+        return await _read_object(integration_id, ATOMIC_TEST_PATH.format(id=quote(inject_id, safe="")))
+    except Exception:
+        logger.warning("OpenAEV atomic test %s not read", inject_id, exc_info=True)
+        return None
+
+
+async def first_move(case_id: Any, resource_id: str, occurrence: str) -> bool:
+    """#4879: claim the move of *case_id* by one run (*occurrence*) of *resource_id*; ``False`` when already moved.
+
+    The webhook and the platform's own read (``ctem_atomic_test_watch``) both claim it, so the
+    second of the two writes no second history entry and raises no second event. Fails open.
+    """
+    marker = "\n".join((str(case_id), resource_id, occurrence))
+    key = f"ctem:atomic-test-moved:{hashlib.sha256(marker.encode()).hexdigest()[:32]}"
+    try:
+        from app.core.redis import redis_client
+
+        redis = await redis_client()
+        return bool(await redis.set(key, "1", nx=True, ex=MOVED_TTL_SECONDS))
+    except Exception:
+        logger.warning("OpenAEV atomic test move of case %s not claimed (moved)", case_id, exc_info=True)
+        return True
 
 
 async def matching_cases(db: AsyncSession, resource_id: str, scenario_id: str | None = None) -> list[CtemCase]:
@@ -670,7 +725,15 @@ async def route(
     window = await read_window(resource_id) if event == "simulation_finished" else None
     closed = finish_data(window, now) if window else {}
     scenario_id = await simulation_scenario(integration_id, resource_id) if event == "simulation_finished" else None
+    if event == "atomic_test_finished" and not facts.get("occurrence") and integration_id:
+        # #4879: the run's end date keys the event, so the webhook and the platform's read raise one.
+        _status, end = atomic_test_end(await read_atomic_test(integration_id, resource_id))
+        if end:
+            facts["occurrence"] = end
+    occurrence = facts.get("occurrence") if event == "atomic_test_finished" else None
     for case in await matching_cases(db, resource_id, scenario_id):
+        if occurrence and not await first_move(case.id, resource_id, occurrence):
+            continue
         if demo_ids is not None and getattr(case, "demo", False):
             demo_ids.add(str(case.id))
         db.add(
