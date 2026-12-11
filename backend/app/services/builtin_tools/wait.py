@@ -541,9 +541,20 @@ def make_task_condition(
 
         return await uncollected_task_ids(task_ids, user_id)
 
+    async def _collected(task_ids: list[str]) -> list[str]:
+        """The ids of *task_ids* an armed timer or an open work item collects after this run (#4905).
+
+        Attached with :func:`_uncollected`: the loop does not park on a child
+        the run has already handed off.
+        """
+        from app.services.sub_agent import collected_task_ids
+
+        return await collected_task_ids(task_ids, user_id)
+
     _condition.extracts = _extracts  # type: ignore[attr-defined]
     _condition.labels = _labels  # type: ignore[attr-defined]
     if conversation_id is None:
         _condition.uncollected = _uncollected  # type: ignore[attr-defined]
+        _condition.collected = _collected  # type: ignore[attr-defined]
     _condition.details = _details  # type: ignore[attr-defined]
     return _condition

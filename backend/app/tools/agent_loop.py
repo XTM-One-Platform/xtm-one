@@ -252,6 +252,7 @@ from app.tools.tool_gating import (
 from app.tools.wait_policy import (
     CHECK_TASK_STATUS_TOOL_NAME,
     MIN_GRANTED_WAIT_SECONDS,
+    WAIT_DEADLINE_RESERVE_SECONDS,
     WAIT_REASON_ELAPSED,
     WAIT_REASON_HANDOFF,
     WAIT_REASON_INVALID,
@@ -5648,7 +5649,25 @@ async def _read_uncollected(
     task_ids: list[str], wait_condition: WaitCondition | None, lookup_timeout: float
 ) -> list[str]:
     """The ids nothing collects after the run (#4785), or ``[]``; never raises."""
-    lookup = getattr(wait_condition, "uncollected", None)
+    return await _read_collector_lookup("uncollected", task_ids, wait_condition, lookup_timeout)
+
+
+async def _read_collected(
+    task_ids: list[str], wait_condition: WaitCondition | None, lookup_timeout: float
+) -> list[str]:
+    """The ids an armed timer or an open work item collects after the run (#4905), or ``[]``; never raises.
+
+    Positive evidence only: a failed, slow or absent read answers ``[]``, so
+    the run parks as before instead of leaving a child nothing collects.
+    """
+    return await _read_collector_lookup("collected", task_ids, wait_condition, lookup_timeout)
+
+
+async def _read_collector_lookup(
+    attr: str, task_ids: list[str], wait_condition: WaitCondition | None, lookup_timeout: float
+) -> list[str]:
+    """Run the *attr* collector read the wait condition carries, bounded; never raises."""
+    lookup = getattr(wait_condition, attr, None)
     ids = [t for t in task_ids if t]
     if lookup is None or not ids or lookup_timeout <= 0:
         return []
@@ -5658,6 +5677,49 @@ async def _read_uncollected(
         logger.debug("Agent loop: could not read task collectors", exc_info=True)
         return []
     return [str(t) for t in (found or []) if t]
+
+
+#: Seconds an implicit park leaves, past the closing reserve, for the model turn
+#: that follows it: one model call plus the closing writes it makes (#4905).
+_IMPLICIT_PARK_TURN_SECS = 60.0
+
+
+def implicit_park_wall_clock(wall_clock_deadline: float | None, now: float | None = None) -> float | None:
+    """The ``remaining_wall_clock`` an implicit park passes to ``execute_wait`` (#4905).
+
+    ``None`` without a deadline (a chat turn parks as before). With one, the
+    park must end early enough to leave the closing reserve (#4789) plus one
+    model turn: ``grant_wait`` keeps ``WAIT_DEADLINE_RESERVE_SECONDS`` of what
+    it is given, so that reserve is added back here.
+    """
+    if wall_clock_deadline is None:
+        return None
+    current = time.monotonic() if now is None else now
+    return (
+        wall_clock_deadline
+        - current
+        - _closing_reserve_secs()
+        - _IMPLICIT_PARK_TURN_SECS
+        + WAIT_DEADLINE_RESERVE_SECONDS
+    )
+
+
+def implicit_park_room(wall_clock_deadline: float | None, now: float | None = None) -> float | None:
+    """Seconds an implicit park may still pause before the closing window, or ``None`` without a deadline (#4905)."""
+    remaining = implicit_park_wall_clock(wall_clock_deadline, now)
+    if remaining is None:
+        return None
+    return remaining - WAIT_DEADLINE_RESERVE_SECONDS
+
+
+def implicit_park_closing_note(remaining: float) -> str:
+    """What the model reads after an implicit park the run's closing time cut short (#4905)."""
+    return (
+        "The automatic wait on background tasks ended early to keep this run's "
+        f"closing time: about {max(0, int(remaining))} s remain and there is no "
+        "further automatic wait. If a task is still running, arm a timer or file "
+        "a work item naming it now, then give the final answer."
+    )
 
 
 def collect_pending_wait_task_ids(messages: list[ChatMessage]) -> list[str]:
@@ -15843,6 +15905,60 @@ async def run_agent_loop(
                     response.pending_task_ids = list(_never_started)
                     _iter_outcome["detached_task_ids"] = list(_never_started)
                     _live_spawned = []
+                # A child the run already handed off (an armed timer or an open
+                # work item names it, #4555 / #4785) needs no park: the turn ends
+                # on the answer, the child keeps running and its collector picks
+                # it up (#4905). Positive evidence only: an unread collector parks.
+                if _live_spawned and wait_condition is not None:
+                    _handed_off = await _read_collected(
+                        _live_spawned, wait_condition, _label_lookup_budget(wall_clock_deadline)
+                    )
+                    if _handed_off:
+                        logger.info(
+                            "Agent loop iter %d: %d background task(s) handed off to an "
+                            "armed timer or an open work item; not parking on them",
+                            iteration + 1,
+                            len(_handed_off),
+                        )
+                        _handed_set = set(_handed_off)
+                        _live_spawned = [t for t in _live_spawned if t not in _handed_set]
+                        response.pending_task_ids = [*(response.pending_task_ids or []), *_handed_off]
+                        _iter_outcome["handed_off_task_ids"] = list(_handed_off)
+                # A run with a deadline never parks into its closing window
+                # (#4789): with no room left the turn ends on the answer, the
+                # children keep running, and a child nothing collects is named
+                # as such in the answer (#4905).
+                _park_room = implicit_park_room(wall_clock_deadline)
+                if (
+                    _live_spawned
+                    and _park_room is not None
+                    and _park_room < MIN_GRANTED_WAIT_SECONDS
+                    and wait_condition is not None
+                ):
+                    _orphans = await _read_uncollected(
+                        _live_spawned, wait_condition, _label_lookup_budget(wall_clock_deadline)
+                    )
+                    logger.info(
+                        "Agent loop iter %d: %d background task(s) still running and no "
+                        "time left to park before the closing window; ending on the answer",
+                        iteration + 1,
+                        len(_live_spawned),
+                    )
+                    response.pending_task_ids = [*(response.pending_task_ids or []), *_live_spawned]
+                    _iter_outcome["detached_task_ids"] = [
+                        *_iter_outcome.get("detached_task_ids", []),
+                        *_live_spawned,
+                    ]
+                    if _orphans:
+                        _orphan_line = _no_collector_sentence(len(_orphans))
+                        _answer_text = (response.content or "").rstrip()
+                        response.content = f"{_answer_text}\n\n{_orphan_line}" if _answer_text else _orphan_line
+                        if on_token and _used_stream_tools and _answer_flushed and _answer_text:
+                            # The answer already reached the live stream; the
+                            # final flush below will not replay it, so the added
+                            # line is streamed here.
+                            await _stream_text_chunked(on_token, f"\n\n{_orphan_line}")
+                    _live_spawned = []
                 if (
                     _live_spawned
                     and _wait_definition is not None
@@ -15977,11 +16093,9 @@ async def run_agent_loop(
                             execute_wait(
                                 _implicit_args,
                                 budget=_wait_budget,
-                                remaining_wall_clock=(
-                                    wall_clock_deadline - time.monotonic()
-                                    if wall_clock_deadline is not None
-                                    else None
-                                ),
+                                # Ends early enough to leave one model turn
+                                # plus the closing reserve (#4905).
+                                remaining_wall_clock=implicit_park_wall_clock(wall_clock_deadline),
                                 skip_event=wait_skip_event,
                                 condition=wait_condition,
                                 on_grant=_announce_implicit_wait,
@@ -16033,6 +16147,21 @@ async def run_agent_loop(
                             usage=accumulated_usage,
                             stop_reason="waiting_on_tasks",
                             pending_task_ids=_live_spawned,
+                        )
+                    _room_after = implicit_park_room(wall_clock_deadline)
+                    if (
+                        wall_clock_deadline is not None
+                        and _room_after is not None
+                        and _room_after < MIN_GRANTED_WAIT_SECONDS
+                    ):
+                        # The park was cut to keep the closing time: say so,
+                        # so the next turn arms its follow-up instead of
+                        # expecting another automatic wait (#4905).
+                        messages.append(
+                            LLMMessage(
+                                role="system",
+                                content=implicit_park_closing_note(wall_clock_deadline - time.monotonic()),
+                            )
                         )
                     continue
 

@@ -18,7 +18,7 @@ import { CASE_SECTION_ICON, CaseCardTitleText, CaseFactChip } from "./case-icons
 import { APPLIED_CHANGE_KIND_LABEL, MOBILIZATION_MODE_LABEL, appliedChanges, mobilizationMode, type AppliedChange } from "./case-mobilization";
 import { CaseGateDecision } from "./CaseGateDecision";
 import { useHideEmptySection } from "./CaseSectionReason";
-import { gateRecordOf } from "./GateDecisionRecord";
+import { caseDateOptions, gateRecordOf } from "./GateDecisionRecord";
 
 /** The gates of the Mobilize step, in the order they are met. */
 export const MOBILIZATION_GATES = ["ctem.mobilize", "ctem.production_change"] as const;
@@ -43,7 +43,7 @@ function AppliedChangeRow({ change }: { change: AppliedChange }) {
         )}
         {change.at && (
           <span className="ml-auto whitespace-nowrap text-default-secondary">
-            {intl.formatDate(change.at, { dateStyle: "medium", timeStyle: "short" })}
+            {intl.formatDate(change.at, caseDateOptions(change.at))}
           </span>
         )}
       </div>
