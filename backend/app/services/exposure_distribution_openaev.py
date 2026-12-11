@@ -13,21 +13,21 @@ Contract (OpenAEV-Platform/openaev#10472, closes openaev#10469):
 - ``POST /api/tenants/{tenantId}/findings/external``: ``{source, origin, findings: [...]}``, at most
   :data:`PUSH_BATCH` findings, idempotent on ``(source, external_id)``; one result per external id
   (``created``, ``unchanged``, ``reopened`` or ``rejected``);
-- ``POST /api/tenants/{tenantId}/findings/external/close``: ``{source, external_ids}``, the source
-  withdraws its occurrences (``closed`` or ``not_found``);
 - ``GET /api/settings`` answers ``platform_external_findings_ingest: true`` on a release that serves them.
 
 Rules (#4639):
 
 - capability first: before any push the settings are read; the flag absent or false, or a 404 / 405 on
-  the route, is the destination state :data:`NOT_SUPPORTED`: nothing pushed, nothing withdrawn, no error
-  counted and no retry, the next cycle checks again, so the push lights up by itself once OpenAEV ships;
+  the route, is the destination state :data:`NOT_SUPPORTED`: nothing pushed, no error counted and no retry,
+  the next cycle checks again, so the push lights up by itself once OpenAEV ships;
 - asset first: a finding is pushed only when it sits on a stable identity key that names one XTM One
   asset; OpenAEV matches (or creates) its endpoint from that asset's identity keys;
 - a finding with no CVE stays home (OpenAEV's external finding is keyed on a CVE); a secret never leaves;
-- closure: a finding this sync pushed that is fixed, purged or left the filters is withdrawn, never after
-  a cut read or a failed push;
-- the first error stops the run (back-pressure, a 429 included) and withdraws nothing.
+- decay, never closure (#4943, Sam, 11 Dec 2026): each run re-sends the findings still selected, which
+  refreshes their last seen in OpenAEV; a finding fixed, purged or out of the filters is simply no longer
+  sent and ages there by its last seen. XTM One never calls OpenAEV's close route
+  (``.../findings/external/close``); switching the push off stops the refresh of every finding it sent;
+- the first error stops the run (back-pressure, a 429 included).
 
 The pushed findings are kept in the sync's ``outbound_ids`` under :data:`FINDING_PREFIX` keys
 (``aevf:<source>:<external id>`` -> the XTM One asset id), apart from the AI target ids. The plan is pure.
@@ -45,9 +45,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import exposure_distribution_opencrq as shared
 
-#: OpenAEV's ingest and withdrawal routes (openaev#10472); ``_api`` scopes them to the tenant.
+#: OpenAEV's ingest route (openaev#10472); ``_api`` scopes it to the tenant. Its close route is never called (#4943).
 INGEST_PATH = "/api/findings/external"
-CLOSE_PATH = "/api/findings/external/close"
 #: The settings flag a release serving them answers true.
 SETTINGS_FLAG = "platform_external_findings_ingest"
 #: The destination state of an OpenAEV that does not serve the routes yet (never an error).
@@ -159,11 +158,13 @@ class FindingPlan:
 
     #: ``source -> [(outbound_ids key, XTM One asset id, body)]`` of the findings to push.
     push: dict[str, list[tuple[str, str, dict[str, Any]]]] = field(default_factory=dict)
-    #: ``outbound_ids`` keys of the findings this sync pushed that leave OpenAEV.
-    withdraw: list[str] = field(default_factory=list)
+    #: ``outbound_ids`` keys among :attr:`push` this sync had pushed before: the run refreshes their last seen.
+    refresh: list[str] = field(default_factory=list)
+    #: ``outbound_ids`` keys this sync pushed before and no longer sends: they age in OpenAEV by their last seen.
+    stale: list[str] = field(default_factory=list)
     #: Why a finding read stayed home, counted.
     skipped: dict[str, int] = field(default_factory=dict)
-    #: Whether the read was whole: a cut read withdraws nothing.
+    #: Whether the read was whole: after a cut read the keys not sent are kept, never counted stale.
     complete: bool = True
     #: The destination state: ``ready``, or :data:`NOT_SUPPORTED` (nothing pushed, never an error).
     state: str = "ready"
@@ -182,7 +183,8 @@ class FindingPlan:
         return {
             "state": self.state,
             "push": self.count,
-            "withdraw": len(self.withdraw),
+            "refresh": len(self.refresh),
+            "stale": len(self.stale),
             "skipped": dict(sorted(self.skipped.items())),
             "complete": self.complete,
             "sample": sample,
@@ -197,7 +199,7 @@ def plan_findings(
     *,
     complete: bool = True,
 ) -> FindingPlan:
-    """The findings to push and to withdraw (pure).
+    """The findings to push, those of them already pushed (refreshed) and those no longer sent (pure).
 
     *assets* is ``{XTM One asset id: its rows}``; *previous* the finding keys this sync pushed before.
     A finding named by no single asset, on an asset with no identity key OpenAEV matches on, or with no
@@ -226,8 +228,10 @@ def plan_findings(
             continue
         wanted.add(key)
         plan.push.setdefault(source, []).append((key, asset_id, body))
+        if key in previous:
+            plan.refresh.append(key)
     if complete:
-        plan.withdraw = [k for k in previous if k not in wanted]
+        plan.stale = [k for k in previous if k not in wanted]
     return plan
 
 
@@ -253,11 +257,13 @@ async def run_findings(
     call: Call,
     apply: bool,
 ) -> tuple[FindingPlan, dict[str, str]]:
-    """Check the capability, plan and, with *apply*, push and withdraw; ``(plan, finding ids after)``.
+    """Check the capability, plan and, with *apply*, push; ``(plan, finding ids after)``.
 
     *call* is bound to the sync owner's OpenAEV connection and tenant, so the push runs as that user.
     An OpenAEV that does not serve the routes answers the :data:`NOT_SUPPORTED` state, keeps *previous*
-    whole and counts no error: the next cycle checks again.
+    whole and counts no error: the next cycle checks again. Nothing is ever closed (#4943): after a whole
+    read and a clean push the ids kept are the findings sent and recorded, so a finding no longer sent is
+    forgotten here and ages in OpenAEV by its last seen.
     """
     out = dict(previous)
     served, unreadable = await read_capability(call)
@@ -272,6 +278,7 @@ async def run_findings(
     if not apply:
         return plan, out
     errors: list[str] = []
+    recorded_keys: dict[str, str] = {}
     for source, items in plan.push.items():
         for start in range(0, len(items), PUSH_BATCH):
             batch = items[start : start + PUSH_BATCH]
@@ -292,31 +299,14 @@ async def run_findings(
             for key, asset_id, body in batch:
                 if body["external_id"] in recorded:
                     out[key] = asset_id
+                    recorded_keys[key] = asset_id
                 else:
                     plan.skip("rejected")
         if errors:
             break
-    if plan.withdraw and plan.complete and not errors:
-        by_source: dict[str, list[str]] = {}
-        for key in plan.withdraw:
-            source, external_id = parse_key(key)
-            by_source.setdefault(source, []).append(external_id)
-        for source, external_ids in by_source.items():
-            for start in range(0, len(external_ids), PUSH_BATCH):
-                chunk = external_ids[start : start + PUSH_BATCH]
-                status, _, err = await call(
-                    "post", CLOSE_PATH, "withdraw external findings", {"source": source, "external_ids": chunk}
-                )
-                if status in _UNSERVED:
-                    plan.state = NOT_SUPPORTED
-                    return plan, out
-                if err:
-                    errors.append(str(err))
-                    break
-                for external_id in chunk:
-                    out.pop(finding_key(source, external_id), None)
-            if errors:
-                break
+    if plan.complete and not errors:
+        # A whole read and a clean push: the ids are what OpenAEV holds fresh; the rest decays there.
+        out = recorded_keys
     await _mark_used(db, organization_id, findings, out)
     plan.error = "; ".join(errors)[:500]
     return plan, out

@@ -24048,6 +24048,7 @@
   "Destination": "Destination",
   "Last good push": "Last good push",
   "Findings pushed": "Pushed",
+  "Findings refreshed": "Refreshed",
   "Findings rejected": "Rejected",
   "Findings withdrawn": "Withdrawn",
   "Never pushed": "Never pushed",
@@ -24207,5 +24208,8 @@
   "Deadline {date}": "Deadline {date}",
   "Hide details": "Hide details",
   "Production change": "Production change",
-  "On: the account Defender most often sees logged on becomes the asset owner; an Intune primary user wins on the same device. Personal data: keep it off unless your policy allows it.": "On: the account Defender most often sees logged on becomes the asset owner; an Intune primary user wins on the same device. Personal data: keep it off unless your policy allows it."
+  "On: the account Defender most often sees logged on becomes the asset owner; an Intune primary user wins on the same device. Personal data: keep it off unless your policy allows it.": "On: the account Defender most often sees logged on becomes the asset owner; an Intune primary user wins on the same device. Personal data: keep it off unless your policy allows it.",
+  "The next run pushes {push, plural, one {# finding} other {# findings}} and refreshes the last seen of {refresh, plural, one {# finding} other {# findings}} already pushed.": "The next run pushes {push, plural, one {# finding} other {# findings}} and refreshes the last seen of {refresh, plural, one {# finding} other {# findings}} already pushed.",
+  "Its findings are no longer refreshed from the next run.": "Its findings are no longer refreshed from the next run.",
+  "XTM One stops refreshing the findings it pushed to {module}: they age there by their last seen.": "XTM One stops refreshing the findings it pushed to {module}: they age there by their last seen."
 }

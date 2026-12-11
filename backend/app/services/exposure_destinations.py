@@ -18,8 +18,8 @@ card shows and the writes its controls make:
 
 Enable writes the switch and the ``finding_*`` filters on the module's outbound assets sync, creating
 it (daily, as the run-as user) when absent; preview plans the same run with ``apply=False``; disable
-switches findings off, so the next run withdraws what XTM One pushed (the closure rule of every
-distributor). Pause and resume flip the sync's ``enabled``.
+switches findings off, so the next run withdraws what XTM One pushed (OpenCRQ, OpenCTI) or stops
+refreshing it (OpenAEV, where it ages by its last seen, #4943). Pause and resume flip the sync's ``enabled``.
 """
 
 from __future__ import annotations
@@ -242,10 +242,17 @@ async def preview(db: AsyncSession, module: str, *, run_as: uuid.UUID, finding: 
     plan, _ = await run_outbound(db, probe, user_id=run_as, apply=False)
     stats = distribution.run_stats(probe, plan)
     if stats is None:
-        return {"state": "error", "push": 0, "withdraw": 0, "error": str(getattr(plan, "error", "") or "")[:500]}
+        return {
+            "state": "error",
+            "push": 0,
+            "refresh": 0,
+            "withdraw": 0,
+            "error": str(getattr(plan, "error", "") or "")[:500],
+        }
     return {
         "state": stats.outcome,
         "push": stats.pushed + (stats.rejected if stats.error else 0),
+        "refresh": stats.refreshed,
         "withdraw": stats.withdrawn,
         "error": stats.error,
         "status_text": distribution.NOT_SUPPORTED if stats.outcome == "not_supported" else "",
@@ -291,7 +298,7 @@ def set_paused(sync: Any, *, paused: bool) -> None:
 
 
 def disable(sync: Any, module: str) -> None:
-    """Findings off: the next run withdraws what XTM One pushed to *module*.
+    """Findings off: the next run withdraws what XTM One pushed to *module* (OpenAEV: stops refreshing it, #4943).
 
     A paused sync is resumed, since a paused sync never runs and the findings would stay in the module.
     """

@@ -707,6 +707,8 @@ export interface DestinationRun {
   sync_id: string;
   state: string;
   pushed: number;
+  /** Among the pushed, the findings already sent before: their last seen refreshed (OpenAEV, which withdraws nothing, #4943). */
+  refreshed?: number;
   withdrawn: number;
   rejected: number;
   error: string;
@@ -731,10 +733,11 @@ export interface DestinationModuleView {
   destination: DestinationRun | null;
 }
 
-/** What enabling would push and withdraw (`POST .../preview`, planned with apply=false). */
+/** What enabling would push and withdraw (`POST .../preview`, planned with apply=false); OpenAEV refreshes instead (#4943). */
 export interface DestinationPreview {
   state: "ok" | "error" | "not_supported";
   push: number;
+  refresh?: number;
   withdraw: number;
   error: string;
 }
