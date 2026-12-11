@@ -6,8 +6,7 @@
  *
  * The page replaces the signal sources page (#1519): `/ctem/signals/configuration/<tab>` with three tabs, Sources
  * (one row per integration and its intake switch, #4642), Paths (the trigger paths and the sources each one routes,
- * the former page) and Destinations (OpenCRQ, OpenCTI and OpenAEV, off by default, shown as coming until their
- * slices ship). The former `/ctem/signals/sources` link opens the Paths tab with its query kept.
+ * the former page) and Destinations (OpenCRQ, OpenCTI and OpenAEV, off by default, their state read live, #4787). The former `/ctem/signals/sources` link opens the Paths tab with its query kept.
  */
 import type { CtemSignalPath, ExposureIntakeIntegration } from "@/hooks/api/useCtemSignalsApi";
 import { pathStatus, sourceState, connectedProviders } from "./signal-sources";
@@ -70,7 +69,17 @@ export function intakeRowState(row: Pick<ExposureIntakeIntegration, "status" | "
 export const DESTINATION_MODULES = ["opencrq", "opencti", "openaev"] as const;
 export type DestinationModule = (typeof DESTINATION_MODULES)[number];
 
-/** What each destination receives once its slice ships (#4639 S2 to S4). @i18n-keys */
+/** The badge of each destination state, read live (#4787). @i18n-keys */
+export const DESTINATION_STATE_LABEL = {
+  not_connected: "Not connected",
+  unreachable: "Unreachable",
+  not_supported: "Not supported",
+  off: "Off",
+  on: "On",
+  paused: "Paused",
+} as const;
+
+/** What each destination receives (#4639 S2 to S4). @i18n-keys */
 export const DESTINATION_PURPOSE = {
   opencrq: "Findings and assets for the risk quantification of each scenario.",
   opencti: "Vulnerabilities and observables on the assets of your inventory.",

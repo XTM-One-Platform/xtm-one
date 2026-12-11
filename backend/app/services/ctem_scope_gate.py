@@ -698,12 +698,48 @@ def version_not_verified(facts: SignalFacts, resolution: Resolution) -> int:
     installed row with a version, nobody verified the running version, so it goes to
     ``to_validate``. A versioned installed row, a typed software row, an asset or
     repository the signal names, or a proving verdict keeps today's path to a case.
+
+    #4876: a signal whose evidence says its running version was inferred (``version_basis``
+    ``inferred``, or ``version_verified`` false) is not proven by the host it names either:
+    with no versioned installed row on the assets it reached, it goes to ``to_validate`` too.
     """
-    if not version_unverified_reach(facts, resolution):
-        return 0
     if _verdict(facts.evidence) in PROVING_VERDICTS:
         return 0
-    return max(1, sum(int(row.get("assets") or 0) for row in resolution.primary_asset_totals.values()))
+    if version_unverified_reach(facts, resolution):
+        return max(1, sum(int(row.get("assets") or 0) for row in resolution.primary_asset_totals.values()))
+    if inferred_version_reach(facts, resolution):
+        totals = sum(int(row.get("assets") or 0) for row in resolution.primary_asset_totals.values())
+        return max(1, len({a.name for a in resolution.assets}), totals)
+    return 0
+
+
+#: #4876: the ``version_basis`` values that say the running version was deduced, never read from the host.
+INFERRED_VERSION_BASES: frozenset[str] = frozenset({"inferred", "unverified", "deduced", "assumed"})
+
+
+def version_inferred(evidence: Any) -> bool:
+    """Whether *evidence* says its running version was inferred, not read (pure, #4876).
+
+    ``version_basis`` in :data:`INFERRED_VERSION_BASES`, or ``version_verified`` false. Free text
+    (a title saying "version inferred") is never read: the recorder sets the field.
+    """
+    if not isinstance(evidence, dict):
+        return False
+    basis = str(evidence.get("version_basis") or "").strip().lower()
+    if basis in INFERRED_VERSION_BASES:
+        return True
+    return evidence.get("version_verified") is False
+
+
+def inferred_version_reach(facts: SignalFacts, resolution: Resolution) -> bool:
+    """Whether a ``new_vulnerability`` signal with an inferred version reached no versioned installed row (#4876).
+
+    A host the evidence names proves the host, not the version: only a hop ``version_verified`` (an
+    installed row with a version on a reached asset) supersedes the recorder's own inference.
+    """
+    if facts.trigger_path not in VERSION_PATHS or not version_inferred(facts.evidence):
+        return False
+    return not any(hop.get("version_verified") for hop in resolution.primary_assets)
 
 
 def name_only_reach(resolution: Resolution, *, typed_products: bool = True) -> bool:
@@ -1533,7 +1569,10 @@ def decide(
     # #2685: KEV proves the organization runs nothing; an unresolved or name-only subject is not proven by it.
     # #2777: nor is a CVE reached through typed software rows when no hop is version_verified.
     unproven_reach = (
-        not resolution.resolved or name_only_reach(resolution) or version_unverified_reach(facts, resolution)
+        not resolution.resolved
+        or name_only_reach(resolution)
+        or version_unverified_reach(facts, resolution)
+        or inferred_version_reach(facts, resolution)
     )
     confidence, lenses, proven = _confidence(facts, related, name_only=unproven_reach or coverage)
     contradicted = [r.id for r in related if r.verdict in CONTRADICTING_VERDICTS]
@@ -1676,6 +1715,17 @@ def decide(
         # #2829: when the OpenCTI fix read failed, the store retries it (``recheck_lookup_failed``).
         if facts.fix_lookup and facts.fix_lookup not in LOOKUP_SETTLED:
             record["incomplete"] = True
+        if version_inferred(facts.evidence):
+            # #4876: the recorder said the version was inferred, and no installed row reads it.
+            record["reconcile"]["version_basis"] = "inferred"
+        if version_inferred(facts.evidence) and not version_unverified_reach(facts, resolution):
+            # #4876: a host the evidence names proves the host, not the version: never a case, KEV or not.
+            return done(
+                "to_validate",
+                "version not verified: the signal says its running version was inferred, no installed row reads it",
+                code="version_not_verified",
+                params={"assets": unverified},
+            )
         return done(
             "to_validate",
             "version not verified: the CVE matched inventory software only, no running version proven",

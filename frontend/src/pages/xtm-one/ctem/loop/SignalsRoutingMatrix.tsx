@@ -4,7 +4,8 @@
  * The routing matrix of the signals configuration (#4686 slice 3c), for administrators: the added sources as rows, the
  * trigger paths (in lens order) and the destinations as columns, drawn through the shared DataTable. A checkbox where
  * the source's provider can feed the path writes or removes its routes (`/ctem-signals/routes`); a dash where it cannot.
- * Destinations are shown off until their slices ship (#4639 S2 to S4). The table scrolls sideways when the paths do not
+ * A destination column (#4787) is ticked where the module receives findings and the source's are not purged from it;
+ * the box purges or restores that source; a module not on (off, paused, not connected, not supported) shows its state. The table scrolls sideways when the paths do not
  * fit, the Source column pinned at the left edge and the column headers wrapped on as many lines as they need; a column can be resized and
  * is remembered (storageKey).
  */
@@ -16,6 +17,8 @@ import { useToast } from "@/components/ui/toast";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import {
   useChangeCtemRoutes,
+  useDestinationModules,
+  usePurgeDestinationSource,
   useCtemSignalPaths,
   useCtemSignalRoutes,
   useCtemSourceCatalog,
@@ -25,6 +28,7 @@ import {
 } from "@/hooks/api/useCtemSignalsApi";
 import { useFormatter } from "@/i18n";
 import { DESTINATION_MODULES } from "./signals-configuration";
+import { DESTINATION_STATE_LABEL } from "./signals-configuration";
 import { matrixRoutable, matrixRouted, matrixToggle } from "./signals-overview-model";
 import { addedSourceKey, addedSourceName, providerDisplayName } from "./signals-sources-model";
 
@@ -40,6 +44,9 @@ export function SignalsRoutingMatrix() {
   const routes = useCtemSignalRoutes();
   const catalog = useCtemSourceCatalog();
   const change = useChangeCtemRoutes();
+  const destinations = useDestinationModules();
+  const purge = usePurgeDestinationSource();
+  const moduleOf = new Map((destinations.data?.modules ?? []).map((m) => [m.module, m]));
   if (sources.isLoading || paths.isLoading || routes.isLoading || catalog.isLoading) return <Skeleton className="h-48 w-full" data-testid="ctem-signals-matrix-loading" />;
   const rows = sources.data ?? [];
   const stored = routes.data?.routes ?? [];
@@ -97,18 +104,29 @@ export function SignalsRoutingMatrix() {
       (m): DataTableColumn<CtemAddedSource> => ({
         key: `destination:${m}`,
         header: providerDisplayName(m),
-        hint: t_i18n("This destination ships in a coming release"),
         hideable: true,
         wrapHeader: true,
-        cell: () => (
-          <SelectionBox
-            checked={false}
-            onToggle={() => undefined}
-            disabled
-            reason={t_i18n("This destination ships in a coming release")}
-            label={t_i18n("Push findings to {module}", { module: providerDisplayName(m) })}
-          />
-        ),
+        cell: (row) => {
+          const view = moduleOf.get(m);
+          const run = view?.destination;
+          const live = view?.state === "on" && run;
+          const pushed = Boolean(live && !run.purged_providers.includes(row.provider.toLowerCase()));
+          return (
+            <SelectionBox
+              checked={pushed}
+              onToggle={() =>
+                run &&
+                purge.mutate(
+                  { syncId: run.sync_id, provider: row.provider, restore: !pushed },
+                  { onError: (err) => toast({ title: t_i18n("The destination was not changed"), description: err.message, variant: "error" }) },
+                )
+              }
+              disabled={!live || purge.isPending}
+              reason={view && !live ? t_i18n(DESTINATION_STATE_LABEL[view.state]) : undefined}
+              label={t_i18n("Push the findings of {source} to {module}", { source: nameOf(row), module: providerDisplayName(m) })}
+            />
+          );
+        },
       }),
     ),
   ];
