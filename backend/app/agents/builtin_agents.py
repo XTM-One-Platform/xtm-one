@@ -3127,6 +3127,14 @@ CTEM_ONE_OFF_ATOMIC_RULE = (
     "pending; its result arrives as ctem_case.validation_finished like a simulation's. Several "
     "injects, a recurrence or a contract without atomic testing keep the scenario path."
 )
+#: A re-test run that stops at the validation gate blocks its own item on the decision (#4920):
+#: released back to open, the inbox dispatched it again a minute later, run after run.
+CTEM_RETEST_GATE_BLOCK_RULE = (
+    "When a `ctem:validation:` decision for this case is already open, file nothing and use that one. "
+    "Before ending, block this re-test item on the decision with update_work_item (status blocked, "
+    "blocked_on its id): never leave it to go back to the queue while the gate waits; the answer "
+    "releases it."
+)
 
 CTEM_F1_SWEEP_COUNTERS_RULE = (
     f"Then, as the only writer of threats_reviewed, threats_relevant and last_refresh in "
@@ -3271,7 +3279,9 @@ CTEM_F2_ASSIGNMENTS: list[dict] = [
             "case_id (what runs, with the ids of the injects it runs, on which targets: on a bounded case its own assets with no scope choice; "
             "else the default scope first and recommended, a sample of "
             "the group second, each with its asset count; your recommendation) and end the run: the 'Gate "
-            "answered' assignment launches it on approval. When the gate runs, launch it now on the "
+            "answered' assignment launches it on approval. "
+            + CTEM_RETEST_GATE_BLOCK_RULE
+            + " When the gate runs, launch it now on the "
             "default scope (the case's assets on a bounded case) and write the gate on the case. "
             + CTEM_ONE_OFF_ATOMIC_RULE
             + " Step 2, read: the result arrives as ctem_case.validation_finished on "
@@ -4039,7 +4049,9 @@ CTEM_F1_ASSIGNMENTS: list[dict] = [
             "the injects it runs and what they will do to which targets, the schedule; on a bounded case its own assets with no "
             "scope choice, else the default scope first and recommended, a "
             "sample of the group second, each with its asset count; your recommendation) "
-            "and end the run: the 'Gate answered' assignment launches it on approval. When the gate runs, "
+            "and end the run: the 'Gate answered' assignment launches it on approval. "
+            + CTEM_RETEST_GATE_BLOCK_RULE
+            + " When the gate runs, "
             "launch it now on the default scope (the case's assets on a bounded case) and write the gate on the case. "
             + CTEM_ONE_OFF_ATOMIC_RULE
             + " Step 2, read: the result "
