@@ -531,7 +531,8 @@ def decide_member(
         evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
         from app.services.ctem_signal_sources import signal_provider_named_as_inventory_gap
 
-        named = signal_provider_named_as_inventory_gap(signal.trigger_path, signal.subject_ref)
+        # A member read without its subject (a projection, a stub) holds no provider to name.
+        named = signal_provider_named_as_inventory_gap(signal.trigger_path, getattr(signal, "subject_ref", None))
         if named:
             # #4815: a signal source is no inventory source: the gap never held (the platform's own rule).
             return Verdict(
