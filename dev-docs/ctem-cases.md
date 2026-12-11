@@ -279,15 +279,6 @@ source of that field; an asset already counted by a software row of the product
 is not counted twice (#1430). The affected assets of the case page join the
 same way.
 
-An upgrade case counts its own assets (#4871): the totals read the assets its
-signals name (`inventory_scope` `case`), the other assets running the product
-are `same_product_elsewhere` (count, ids, names), never counted; when the
-signals name no asset the read stays product-wide (`inventory_scope`
-`product`) and the card says so. Per asset only its newest reading counts; each
-row names its assets (`asset_names`), and an asset whose older reading by
-another source lists another version is named in `disagreements` with both
-sources and dates, shown on the card and never counted below the fix.
-
 A package case whose signals carry Dependabot vulnerable ranges reads each
 version against them (`fixed_ranges`, `signal_fix_ranges`): `below_fixed`
 inside a range, `fixed` on or above `upgrade_target` (the highest fix of the
@@ -1238,8 +1229,11 @@ then the existing AI assessment and facts grid unchanged.
 - **Owner routing (#2560)**: `ctem_case_owner.route_case` routes a case to the owner of the asset group holding the
   most affected assets (membership rows, ties by group name), the other group owners recorded as contributors;
   else the owner of a primary asset the case reaches (an inventory link of an affected record or group, or a
-  `primary_asset` scope source; the owner text is read from the organization profile); else
-  `CTEM_CASE_DEFAULT_OWNER`; else the CTEM decider. The asset record's `owner` (the device user an endpoint source
+  `primary_asset` scope source; the owner text is read from the organization profile); else the default case owner
+  (#4963: `case_default_owner` of the organization profile, set in the CTEM settings, seeded by
+  `CTEM_CASE_DEFAULT_OWNER`; an email or a platform group name, a group routed as a team like an asset group owner,
+  its change audited and part of the owner fingerprint); else the CTEM decider, as a team when exactly one group
+  grants `decide` with notify on. The asset record's `owner` (the device user an endpoint source
   fills) is never a candidate. An owner text counts only when it is an active account's email. The `owner` case
   event carries the reason (`asset group: All MacOS x86_64 (12 of 15 affected assets)`,
   `fallback: CTEM decider (administrator)`) and, as JSON evidence, the routing version, whether it is a fallback
