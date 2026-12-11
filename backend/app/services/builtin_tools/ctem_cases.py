@@ -3063,7 +3063,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "threat_package": {
                         "type": "object",
-                        "description": "Grouping; refused until analyst review approves.",
+                        "description": "Grouping; refused before analyst approval.",
                         "properties": {
                             "grouping_id": {"type": "string"},
                             "name": {"type": "string"},
@@ -3075,8 +3075,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "scenario": {
                         "type": "object",
                         "description": (
-                            "Validation scenario: scenario_id, name, url, techniques_total/_playable, playable_tests, "
-                            "incompatible_/missing_techniques, completion_ran."
+                            "Scenario: scenario_id, name, url, techniques_total/_playable, playable_tests, "
+                            "incompatible_/missing_techniques, completion_ran"
                         ),
                     },
                     "applied_change": {
@@ -3097,8 +3097,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "risk": {
                         "type": "object",
                         "description": (
-                            "Expected loss: stage (priced|planned|repriced), scenario_id, plan_id, currency, "
-                            "expected_loss_before/after, sources."
+                            "Loss: stage (priced|planned|repriced), scenario_id, plan_id, currency, "
+                            "expected_loss_before/after, sources"
                         ),
                     },
                     "evidence_request": {
