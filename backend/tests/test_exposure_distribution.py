@@ -42,7 +42,11 @@ def test_a_sync_is_a_destination_only_when_its_distributor_is_switched_on() -> N
     assert dist.is_destination(_sync("opencti", {"push_findings": True}))
     assert not dist.is_destination(_sync("opencti", {}))
     assert dist.is_destination(_sync("opencrq", {"findings": "true"}))
-    assert not dist.is_destination(_sync("openaev", {"findings": True}))  # no distributor wired yet
+    assert dist.is_destination(_sync("openaev", {"findings": True}))  # #4787: the OpenAEV reader is wired
+    assert not dist.is_destination(_sync("openaev", {}))
+    groups = _sync("openaev", {"findings": True})
+    groups.section = "asset_groups"
+    assert not dist.is_destination(groups)
     inbound = _sync("opencti", {"push_findings": True})
     inbound.direction = "inbound"
     assert not dist.is_destination(inbound)
@@ -83,6 +87,34 @@ def test_an_opencrq_without_evidence_is_not_supported_and_counts_its_evidence_ot
     good = OutboundPlan(evidence={"push": 5, "withdraw": 2, "error": ""})
     stats = _stats(_sync("opencrq", {"findings": True}), good)
     assert (stats.pushed, stats.withdrawn, stats.outcome) == (5, 2, "ok")
+
+
+def test_openaev_run_counts_its_finding_plan_and_its_rejections() -> None:
+    """#4787: the OpenAEV destination reads the finding plan summary (the ``aevf:`` outbound ids)."""
+    plan = OutboundPlan(
+        platform="openaev",
+        evidence={"state": "ready", "push": 6, "withdraw": 2, "skipped": {"rejected": 1}, "error": ""},
+    )
+    stats = _stats(_sync("openaev", {"findings": True}), plan)
+    assert (stats.destination, stats.pushed, stats.withdrawn, stats.rejected, stats.outcome) == (
+        "openaev",
+        5,
+        2,
+        1,
+        "ok",
+    )
+    assert dist.run_stats(_sync("openaev", {}), plan) is None
+
+
+def test_an_openaev_without_the_ingest_routes_is_not_supported_never_an_error() -> None:
+    from app.services.exposure_distribution_openaev import NOT_SUPPORTED as OPENAEV_NOT_SUPPORTED
+
+    plan = OutboundPlan(platform="openaev", evidence={"state": OPENAEV_NOT_SUPPORTED, "push": 0, "withdraw": 0})
+    stats = _stats(_sync("openaev", {"findings": True}), plan)
+    assert stats.outcome == "not_supported" and stats.error == ""
+    failed = OutboundPlan(platform="openaev", evidence={"state": "ready", "push": 3, "error": "OpenAEV: HTTP 500"})
+    stats = _stats(_sync("openaev", {"findings": True}), failed)
+    assert (stats.pushed, stats.rejected, stats.outcome) == (0, 3, "error")
 
 
 def test_the_last_good_push_survives_a_failed_run() -> None:
