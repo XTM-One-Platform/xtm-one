@@ -16,7 +16,18 @@
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, FiniteFloat, StrictBool, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    FiniteFloat,
+    StrictBool,
+    StrictFloat,
+    StrictInt,
+    StrictStr,
+    model_validator,
+)
 
 # ---------------------------------------------------------------------------
 # Output extraction
@@ -515,6 +526,60 @@ class UpdateExternalSubjectRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
     name: str = Field(..., min_length=1, max_length=200)
+
+
+class VariantChangeBody(BaseModel):
+    """One change of a variant: ``{op, target, value?}`` from the catalog
+    (``services/evaluation/variants/ops.py``), checked by the route, which
+    answers 422 naming the change it refuses."""
+
+    model_config = {"extra": "forbid"}
+
+    op: str = Field(..., max_length=20)
+    target: str = Field(..., max_length=100)
+    # Strict: a JSON number stays the int or float it was, a bool is no number.
+    value: StrictInt | StrictFloat | StrictStr | None = None
+
+
+class CreateVariantRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    agent_id: str
+    name: str = Field(..., min_length=1, max_length=100)
+    changes: list[VariantChangeBody] = Field(..., min_length=1)
+    enabled: bool = True
+
+
+class UpdateVariantRequest(BaseModel):
+    """Any subset; the agent is fixed at creation. A new name or new changes bump the revision."""
+
+    model_config = {"extra": "forbid"}
+
+    name: str | None = Field(None, min_length=1, max_length=100)
+    changes: list[VariantChangeBody] | None = Field(None, min_length=1)
+    enabled: bool | None = None
+
+
+class VariantChangeResponse(BaseModel):
+    op: str
+    target: str
+    value: float | int | str | None = None
+    # The current name of the Prompt or skill the change targets; None for a
+    # target with no element, or one deleted since.
+    target_name: str | None = None
+
+
+class VariantResponse(BaseModel):
+    id: str
+    evaluation_id: str
+    agent_id: str
+    name: str
+    changes: list[VariantChangeResponse]
+    enabled: bool
+    position: int
+    revision: int
+    created_at: datetime
+    updated_at: datetime
 
 
 class EvaluationFamilyConflict(BaseModel):

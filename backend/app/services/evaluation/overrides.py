@@ -28,6 +28,9 @@ from typing import TYPE_CHECKING
 from app.models.agent_config_version import TRACKED_AGENT_CONFIG_FIELDS
 
 if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.models.agent import Agent
     from app.services.fleet_runs import FleetRunDefaults
 
 # Every key a run may set. A tracked config field is replayed from its version, so
@@ -109,3 +112,20 @@ def configured_turn_max_iterations(
         replayed = overrides.get("max_iterations")
         own = replayed if isinstance(replayed, int) and not isinstance(replayed, bool) else None
     return configured_max_iterations(member_max_iterations(own, fleet), platform_max_iterations)
+
+
+async def agent_turn_max_iterations(
+    db: AsyncSession, agent: Agent, overrides: EvaluationOverrides = EMPTY_OVERRIDES
+) -> int:
+    """:func:`configured_turn_max_iterations` for *agent*, its home fleet and the
+    platform's stored cap read from the database: the cap before the chat floor."""
+    from sqlalchemy import select
+
+    from app.models.general_assistant_config import DEFAULT_MAX_ITERATIONS, GeneralAssistantConfig
+    from app.services.fleet_runs import fleet_run_defaults
+
+    stored = await db.scalar(select(GeneralAssistantConfig.max_iterations).limit(1))
+    platform_max_iterations = stored if stored is not None else DEFAULT_MAX_ITERATIONS
+    return configured_turn_max_iterations(
+        agent.max_iterations, await fleet_run_defaults(db, agent), platform_max_iterations, overrides
+    )
