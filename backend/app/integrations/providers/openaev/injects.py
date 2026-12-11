@@ -681,15 +681,18 @@ _PLACEHOLDER_TITLE = re.compile(r"^\[(?P<ref>[^\]]+)\] Placeholder(?: - .*)?$")
 async def placeholder_naming(
     base_url: str, headers: dict[str, str], stored: Any, new_contract: str, changes: dict[str, Any]
 ) -> dict[str, Any]:
-    """Title, description and enabled flag of a placeholder moved onto *new_contract*.
+    """Title and description of a placeholder moved onto *new_contract*.
 
-    A placeholder keeps its OpenAEV title, its "not covered" description and its
-    disabled flag through a copy, so a scenario completed with real actions
-    still reads "[T1572] Placeholder - Windows x86_64" (#3364). Once a real
-    contract covers it, the inject is named the way OpenAEV names its own
-    generated injects, "[T1572]" then the contract's English label, and enabled. A field the
-    caller passes wins; an inject that is not a placeholder, or a contract
-    with no readable label, is left as stored (an empty answer).
+    A placeholder keeps its OpenAEV title and its "not covered" description
+    through a copy, so a scenario completed with real actions still reads
+    "[T1572] Placeholder - Windows x86_64" (#3364). Once a real contract covers
+    it, the inject is named the way OpenAEV names its own generated injects,
+    "[T1572]" then the contract's English label. Its enabled flag is never
+    set here: the stored state (a placeholder is disabled) is kept unless the
+    caller passes ``enabled``, so a gated build-only scenario is not armed by a
+    replace nobody asked to enable (#4822). A field the caller passes wins; an
+    inject that is not a placeholder, or a contract with no readable label, is
+    left as stored (an empty answer).
     """
     if not isinstance(stored, dict) or not new_contract:
         return {}
@@ -707,8 +710,6 @@ async def placeholder_naming(
         naming["inject_title"] = f"[{ref}] {label}"
     if not changes.get("inject_description"):
         naming["inject_description"] = f"Covers {ref} with the action {label}."
-    if "inject_enabled" not in changes:
-        naming["inject_enabled"] = True
     return naming
 
 
@@ -859,13 +860,21 @@ async def replace_inject(
     )
     kept = (
         "teams, assets, asset groups, tags, delay and parent chain; the placeholder is named after "
-        "the action that covers it and enabled"
+        "the action that covers it"
         if renamed
         else "title, description, teams, assets, asset groups, tags, delay and parent chain"
+    )
+    stated = created.get("inject_enabled") if isinstance(created.get("inject_enabled"), bool) else None
+    new_enabled = stated if stated is not None else body.get("inject_enabled", True) is not False
+    state_line = (
+        f"New inject {new_id} is enabled."
+        if new_enabled
+        else f"New inject {new_id} is disabled: enable it with 'activation' (enabled true) when it should run."
     )
     lines = [
         f"Replaced inject {inject_id} with {new_id} '{created.get('inject_title')}' on contract "
         f"{new_contract}: same {kept}.",
+        state_line,
         "Children rewired to the new inject: " + (", ".join(rewired) if rewired else "none") + ".",
     ]
     if failed:
@@ -1303,7 +1312,8 @@ def register(
                 "'update' (inject_id + fields; the others are kept; injector_contract_id moves "
                 "only to another version of the same payload), 'replace' (scenario; inject_id + "
                 "injector_contract_id of a forked or other payload: new inject, same targets, "
-                "tags, delay and chain, old one disabled), 'delete' (inject_id; its "
+                "tags, delay, chain and enabled state unless enabled is passed, old one "
+                "disabled), 'delete' (inject_id; its "
                 "findings stay as history), 'duplicate' (inject_id), 'activation' (inject_id + "
                 "enabled). Chain injects into an ATTACK PATH with parent_inject_id or "
                 "depends_on. Global-only: "
@@ -1361,7 +1371,7 @@ def register(
                         "description": "create/replace: keep the asset groups OpenAEV's tag rules add beyond the asked targets",
                         "default": False,
                     },
-                    "enabled": {"type": "boolean", "description": "Enabled state (create default true). Required for 'activation'; omit on update to leave unchanged."},
+                    "enabled": {"type": "boolean", "description": "Enabled state for create (default true), update, replace and activation (required). Omit on update or replace to keep the stored state."},
                     "status": {"type": "string", "description": "Inject status (set_status)."},
                     "message": {"type": "string", "description": "Status message (set_status)."},
                     "search": {"type": "string"},

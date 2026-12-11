@@ -46,7 +46,15 @@ NOT_PLAYABLE_LEAD = "Scenario not playable:"
 #: The question of a card whose scenario is not playable: none of its options launches it (#2468).
 NOT_PLAYABLE_QUESTION = "The scenario cannot test this threat: how should the case be validated?"
 _MAX_CONTEXT_CHARS = 800
-_MAX_TESTS_CHARS = 200
+#: The playable tests a scenario event keeps, in whole items only (#4842): never cut inside a test.
+_MAX_TESTS_CHARS = 2000
+#: The ``from`` column of a case event holds at most this many characters.
+_MAX_FIGURES_CHARS = 300
+#: What separates the scenario name from its playable tests in the ``reason`` of a scenario event (#4842).
+_TESTS_MARK = "\nPlayable tests: "
+#: The not-playable line names at most this many tests, in at most this many characters, then "and K more".
+_LINE_TESTS = 3
+_LINE_TESTS_CHARS = 200
 #: The remediation kinds of a patch case: a version fix, proven by remediation evidence only, never a
 #: validation (#2683). ``patch`` is the same version proof as ``upgrade`` (#2970).
 PATCH_KINDS: frozenset[str] = frozenset({"upgrade", "patch"})
@@ -203,12 +211,18 @@ def record_scenario(
             "scenario.techniques_total and scenario.techniques_playable are counts read from the scenario: the "
             "techniques of the package, and those with at least one enabled inject carrying a payload"
         )
-    tests = " ".join(str(scenario.get("playable_tests") or "").split())[:_MAX_TESTS_CHARS]
+    items = _fit(playable_items(scenario.get("playable_tests")), _MAX_TESTS_CHARS)
+    tests = "; ".join(items) or None
+    head = f"{playable}/{total}"
+    # The ``from`` value keeps the tests that fit whole; the ``reason`` keeps every one (#4842).
+    shown = "; ".join(_fit(items, _MAX_FIGURES_CHARS - len(head) - 1))
+    name = " ".join(str(scenario.get("name") or "").split())[:300] or None
     stored = {
         "scenario_id": scenario_id,
-        "name": str(scenario.get("name") or "").strip()[:300] or None,
+        "name": name,
         "url": url or None,
-        "figures": f"{playable}/{total}" + (f"|{tests}" if tests else ""),
+        "figures": head + (f"|{shown}" if shown else ""),
+        "playable_tests": tests,
     }
     if previous and all(previous.get(k) == v for k, v in stored.items()):
         return case
@@ -220,11 +234,28 @@ def record_scenario(
             now or datetime.now(UTC),
             from_value=stored["figures"],
             to_value=scenario_id,
-            reason=stored["name"],
+            reason=((name or "") + _TESTS_MARK + tests) if tests else name,
             evidence=stored["url"],
         )
     )
     return case
+
+
+def playable_items(raw: object) -> list[str]:
+    """The playable tests as whole items (pure, #4842): a list, or a text with one test per ``;``."""
+    parts = raw if isinstance(raw, list | tuple) else str(raw or "").split(";")
+    items = [" ".join(str(part or "").replace("|", " ").replace(";", ",").split()).strip(" .,") for part in parts]
+    return [item for item in items if item]
+
+
+def _fit(items: list[str], limit: int) -> list[str]:
+    """The first *items* whose ``"; "`` join holds in *limit* characters, each whole (pure, #4842)."""
+    kept: list[str] = []
+    for item in items:
+        if len("; ".join([*kept, item])) > limit:
+            break
+        kept.append(item)
+    return kept
 
 
 def _figures(raw: object) -> tuple[dict[str, Any], str | None]:
@@ -242,9 +273,13 @@ def scenario_of(events: list[Any]) -> dict[str, Any] | None:
         return None
     newest = max(rows, key=lambda row: row.at)
     figures, tests = _figures(newest.from_value)
+    # Every test is in the reason after the name since #4842; an older event keeps them in ``from`` only.
+    name, marked, full = str(newest.reason or "").partition(_TESTS_MARK)
+    if marked:
+        tests = full.strip() or tests
     return {
         "scenario_id": newest.to_value,
-        "name": newest.reason,
+        "name": (name.strip() or None) if marked else newest.reason,
         "url": newest.evidence,
         "figures": newest.from_value,
         **figures,
@@ -286,19 +321,45 @@ def _plain(text: object) -> str | None:
     return value
 
 
-def not_playable_line(found: Mapping[str, Any], threat: str | None, *, checks_ran: int = 0) -> str:
+def _tests_phrase(items: list[str]) -> str:
+    """``N tests: a, b and K more``: whole items only, never a cut string (pure, #4842)."""
+    shown: list[str] = []
+    for item in items[:_LINE_TESTS]:
+        if len(", ".join([*shown, item])) > _LINE_TESTS_CHARS:
+            break
+        shown.append(item)
+    count = f"{len(items)} test{'' if len(items) == 1 else 's'}"
+    rest = len(items) - len(shown)
+    if not shown:
+        return count
+    if rest:
+        return f"{count}: {', '.join(shown)} and {rest} more"
+    if len(shown) == 1:
+        return f"{count}: {shown[0]}"
+    return f"{count}: {', '.join(shown[:-1])} and {shown[-1]}"
+
+
+def not_playable_line(
+    found: Mapping[str, Any], threat: str | None, *, checks_ran: int = 0, package: bool = True
+) -> str:
     """The first line of the card of a scenario that is not playable, in plain words (pure, #2683).
 
     *checks_ran*: the checks the case records as executed (:func:`case_checks`). When one ran, the line
     never says that no inject can run: it names the checks that ran outside the scenario (#4590).
+    The playable tests are counted and named whole, at most a few then "and K more"; the threat
+    stands in its own sentence, never after the list (#4842). *package*: *threat* names the threat
+    package (else the scenario itself).
     """
     missing = found.get("techniques_missing") or 0
     total = found.get("techniques_total") or 0
     line = f"{NOT_PLAYABLE_LEAD} {missing} of {total} techniques have no payload"
-    tests = _plain(found.get("playable_tests"))
-    if tests:
-        line += f"; the only playable injects test {tests}, not {_plain(threat) or 'the threat'}"
-    elif checks_ran > 0:
+    items = [item for item in playable_items(found.get("playable_tests")) if _plain(item)]
+    if items:
+        name = _plain(threat)
+        named = f"the threat package {name}" if name and package else f"the threat {name}" if name else "the threat"
+        subject = "It does not test" if len(items) == 1 else "None of them tests"
+        return f"{line}; the playable injects run {_tests_phrase(items)}. {subject} {named}."
+    if checks_ran > 0:
         line += f"; {checks_ran} check{'' if checks_ran == 1 else 's'} recorded on this case ran outside the scenario"
     elif not found.get("techniques_playable"):
         line += "; no inject of the scenario can run"
@@ -622,7 +683,8 @@ def complete_ask(
     if links:
         out["links"] = links[:5]
     if found and found.get("techniques_total") is not None and not found.get("playable"):
-        head = not_playable_line(found, threat, checks_ran=checks_ran)
+        named_package = bool(package and package.get("name") and package.get("name") == threat)
+        head = not_playable_line(found, threat, checks_ran=checks_ran, package=named_package)
         # The agent's whole context, its part the card cut included (#2800).
         rest = full_context(out)
         out["question"] = NOT_PLAYABLE_QUESTION
