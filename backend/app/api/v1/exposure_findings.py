@@ -232,6 +232,25 @@ async def list_destination_modules(
     }
 
 
+@router.get("/destination-modules/opencti/markings")
+async def list_opencti_destination_markings(
+    run_as_user_id: uuid.UUID | None = None,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """The OpenCTI marking definitions the run-as user reaches: what the Enable dialog offers to set (#4944)."""
+    _require_xtm_one()
+    from app.services import exposure_destinations as dest
+
+    async def go() -> dict[str, Any]:
+        run_as = await _run_as(db, user, "opencti", run_as_user_id)
+        return {"markings": await dest.opencti_markings(db, run_as)}
+
+    out: dict[str, Any] = await _module_call(go)
+    await db.rollback()  # a read: nothing to keep
+    return out
+
+
 @router.post("/destination-modules/{module}/preview")
 async def preview_destination_module(
     module: str,

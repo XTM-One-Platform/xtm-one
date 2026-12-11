@@ -94,9 +94,61 @@ def test_clean_filters_keeps_the_kinds_the_module_accepts_and_bounds_the_numbers
         "finding_kev": True,
         "finding_min_cvss": 7.5,
     }
-    assert dest.clean_filters("opencti", {"finding_kinds": ["vulnerability"]}) == {}
     with pytest.raises(dest.DestinationRefusedError):
         dest.clean_filters("opencrq", {"finding_min_epss": 2})
+
+
+TLP_AMBER = "marking-definition--f88d31f6-486f-44da-b317-01333bde0b82"
+
+
+def test_opencti_takes_the_same_filters_and_its_markings_4944() -> None:
+    got = dest.clean_filters(
+        "opencti",
+        {
+            "finding_kinds": ["vulnerability", "code_flaw"],
+            "finding_severities": ["Critical", "high"],
+            "finding_kev": True,
+            "finding_min_cvss": 7,
+            "markings": [TLP_AMBER, TLP_AMBER, " "],
+        },
+    )
+    assert got == {
+        "markings": [TLP_AMBER],
+        "finding_kinds": ["vulnerability"],
+        "finding_severities": ["critical", "high"],
+        "finding_kev": True,
+        "finding_min_cvss": 7.0,
+    }
+    # Markings are OpenCTI's alone, and only STIX ids of marking definitions.
+    assert "markings" not in dest.clean_filters("openaev", {"markings": [TLP_AMBER]})
+    with pytest.raises(dest.DestinationRefusedError):
+        dest.clean_filters("opencti", {"markings": ["TLP:AMBER"]})
+    with pytest.raises(dest.DestinationRefusedError):
+        dest.clean_filters("opencti", {"markings": TLP_AMBER})
+
+
+def test_saving_opencti_filters_replaces_its_markings_too_4944() -> None:
+    stored = {"push_findings": True, "markings": [TLP_AMBER], "finding_kev": True, "tenant_id": "t1"}
+    out = dest.switched("opencti", stored, on=True, finding={"finding_min_cvss": 9.0})
+    assert out == {"tenant_id": "t1", "finding_min_cvss": 9.0, "push_findings": True}
+    # Another module's switch never drops a key it does not own.
+    assert dest.switched("openaev", {"markings": [TLP_AMBER]}, on=True, finding={})["markings"] == [TLP_AMBER]
+
+
+def test_a_saved_marking_keeps_its_label_never_a_raw_id_4961() -> None:
+    got = dest.clean_filters(
+        "opencti",
+        {"markings": [TLP_AMBER], "marking_labels": {TLP_AMBER: " TLP:AMBER ", "marking-definition--other": "X"}},
+    )
+    # Only the labels of the saved markings are kept.
+    assert got == {"markings": [TLP_AMBER], "marking_labels": {TLP_AMBER: "TLP:AMBER"}}
+    assert dest.saved_markings(got) == [{"id": TLP_AMBER, "label": "TLP:AMBER"}]
+    # A marking saved without a label reads with an empty one: the dialog says it was not read.
+    assert dest.saved_markings({"markings": [TLP_AMBER]}) == [{"id": TLP_AMBER, "label": ""}]
+    assert "marking_labels" not in dest.clean_filters("opencti", {"marking_labels": {TLP_AMBER: "TLP:AMBER"}})
+    # Saving replaces the labels with the markings.
+    out = dest.switched("opencti", {"markings": [TLP_AMBER], "marking_labels": {TLP_AMBER: "A"}}, on=True, finding={})
+    assert "marking_labels" not in out
 
 
 def test_switch_replaces_the_finding_filters_and_keeps_the_rest() -> None:
@@ -146,6 +198,58 @@ async def test_saving_the_filters_of_a_paused_destination_keeps_it_paused(monkey
     row = await dest.enable(None, "openaev", run_as=run_as, finding={})  # type: ignore[arg-type]
     assert row.enabled is True and row.next_run_at is not None
     assert dest.card_state(connected=True, supported=True, sync=row, module="openaev") == "on"
+
+
+@pytest.mark.asyncio
+async def test_a_destination_switched_on_runs_at_the_next_tick_never_at_the_daily_slot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#4990: Enable queues the first push now, for a new sync and for an off one switched on."""
+    import uuid
+    from datetime import UTC, datetime
+
+    now = datetime(2026, 12, 11, 10, 38, 31, tzinfo=UTC)  # past the 06:00 UTC daily slot
+    monkeypatch.setattr(dest, "_now", lambda: now)
+
+    class _Db:
+        def __init__(self) -> None:
+            self.added: list[object] = []
+
+        def add(self, row: object) -> None:
+            self.added.append(row)
+
+    async def absent(_db: object, _module: str) -> None:
+        return None
+
+    monkeypatch.setattr(dest, "module_sync", absent)
+    db = _Db()
+    created = await dest.enable(db, "opencti", run_as=uuid.uuid4(), finding={})  # type: ignore[arg-type]
+    assert db.added == [created]
+    assert created.next_run_at == now and created.frequency == "daily"
+    assert created.filters["push_findings"] is True
+
+    off = _sync("opencti", {"push_findings": False}, enabled=False)
+    off.owner_user_id = None
+
+    async def found_off(_db: object, _module: str) -> SimpleNamespace:
+        return off
+
+    monkeypatch.setattr(dest, "module_sync", found_off)
+    row = await dest.enable(None, "opencti", run_as=uuid.uuid4(), finding={})  # type: ignore[arg-type]
+    assert row.enabled is True and row.next_run_at == now
+
+    # Saving the filters of a destination already on keeps its schedule.
+    on = _sync("opencti", {"push_findings": True})
+    on.owner_user_id = None
+    tomorrow = datetime(2026, 12, 12, 6, 0, tzinfo=UTC)
+    on.next_run_at = tomorrow
+
+    async def found_on(_db: object, _module: str) -> SimpleNamespace:
+        return on
+
+    monkeypatch.setattr(dest, "module_sync", found_on)
+    row = await dest.enable(None, "opencti", run_as=uuid.uuid4(), finding={})  # type: ignore[arg-type]
+    assert row.next_run_at == tomorrow
 
 
 @pytest.mark.asyncio

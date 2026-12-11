@@ -41,6 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from app.services import ctem_case_loop as case_loop
+from app.services import ctem_gate_order
 
 logger = logging.getLogger(__name__)
 
@@ -1113,6 +1114,8 @@ async def push_case_state(
         )
         outcome.notes.append("on_reopen off: the ticket was not reopened, a case note says why")
         return outcome
+    # #4974: read once, before any write, so every ticket record of this push sees the same gate state.
+    gated = await ctem_gate_order.waits_on_gate(db, case)
     try:
         if reopen and on_reopen == "linked":
             linked = await adapter.create(draft)
@@ -1127,6 +1130,7 @@ async def push_case_state(
                 url=linked.url or None,
                 status=linked.status,
                 now=now,
+                gated=gated,
                 sync=_sync_record(
                     "in_sync",
                     now,
@@ -1158,6 +1162,7 @@ async def push_case_state(
         url=remote.url or ticket.get("url"),
         status=remote.status,
         now=now,
+        gated=gated,
         sync=_sync_record(
             "in_sync",
             now,
@@ -1217,6 +1222,8 @@ async def pull_ticket_status(
         outcome.error = str(exc)
         return outcome
     before = ticket.get("status")
+    # #4974: a ticket moved in the ticketing system under an open gate never takes the case out of waiting_decision.
+    gated = await ctem_gate_order.waits_on_gate(db, case)
     case_loop.record_ticket(
         db,
         case,
@@ -1225,6 +1232,7 @@ async def pull_ticket_status(
         url=remote.url or ticket.get("url"),
         status=remote.status,
         now=now,
+        gated=gated,
         sync=_sync_record(
             "in_sync",
             now,

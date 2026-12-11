@@ -435,6 +435,8 @@ async def _run_task(*, reread, run_side_effect, failure_row=None, attempt=None):
             "app.services.sub_agent_files.write_task_result_file_ids",
             new=AsyncMock(return_value=True),
         ),
+        # A re-run reads its target's tools in a session of its own (#4858): off the sequenced sessions.
+        patch("app.services.sub_agent._target_offers_file_reader", new=AsyncMock(return_value=True)),
     ):
         outcome = await _execute_sub_agent_task(
             task_id=str(uuid.uuid4()),
