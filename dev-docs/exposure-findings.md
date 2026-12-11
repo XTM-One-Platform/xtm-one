@@ -81,8 +81,11 @@ that run pushes, as OpenCRQ evidence (`upsertPushedEvidence`, opencrq
 evidence route), assets first, batches of 200, run as the sync's owner (its
 OpenCRQ token writes). Selection: open findings on a stable asset key with a
 CVE, kinds `vulnerability` and `code_flaw` unless `finding_kinds` says
-otherwise (never `secret`), plus `finding_providers`, `finding_severities`,
-`finding_kev`, `finding_min_cvss`, `finding_min_epss`. A finding resolves to
+otherwise (never `secret`), plus `finding_providers` (the Sources of the
+Enable dialog, #5007; lower-case provider keys, none = every source),
+`finding_severities`,
+`finding_kev`, `finding_min_cvss`, `finding_min_epss`; a finding whose source
+leaves `finding_providers` is withdrawn at the next whole read. A finding resolves to
 the one pushed asset whose identity value equals its `asset_key` or one of
 its `identity_keys`; none or two is skipped and counted. OpenCRQ keys the
 evidence on `(source, externalId)` = (provider, XTM One finding id) and

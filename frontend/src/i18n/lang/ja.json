@@ -24244,5 +24244,10 @@
   "{asset}: {source} read {version} on {date}; {olderSource} read {olderVersion} on {olderDate}": "{asset}：{source} は {date} に {version} を読み取り、{olderSource} は {olderDate} に {olderVersion} を読み取りました",
   "The next run pushes {push, plural, one {# finding} other {# findings}} and refreshes the last seen of {refresh, plural, one {# finding} other {# findings}} already pushed.": "次回の実行で {push, plural, other {# 件の検出事項}}を送信し、送信済みの{refresh, plural, other {# 件の検出事項}}の最終確認日時を更新します。",
   "Its findings are no longer refreshed from the next run.": "次回の実行から、その検出事項は更新されなくなります。",
-  "XTM One stops refreshing the findings it pushed to {module}: they age there by their last seen.": "XTM One は {module} に送信した検出事項の更新を停止します。検出事項は最終確認日時に従って古くなります。"
+  "XTM One stops refreshing the findings it pushed to {module}: they age there by their last seen.": "XTM One は {module} に送信した検出事項の更新を停止します。検出事項は最終確認日時に従って古くなります。",
+  "None chosen: every source.": "未選択: すべてのソース。",
+  "Every source": "すべてのソース",
+  "Reading the sources...": "ソースを読み込んでいます...",
+  "No source added yet": "ソースはまだ追加されていません",
+  "No matching sources.": "一致するソースはありません。"
 }
