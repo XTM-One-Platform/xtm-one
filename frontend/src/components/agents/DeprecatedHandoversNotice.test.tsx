@@ -35,6 +35,7 @@ describe("deprecatedHandoversSentence", () => {
       list,
     );
     expect(sentence).toContain("Triage");
+    expect(sentence).toContain("an agent you cannot open");
     expect(sentence).not.toContain("a-3");
   });
 });
@@ -163,5 +164,12 @@ describe("RunProfileDeprecatedHandoversNotice", () => {
   it("renders nothing when the runs reach every handover", () => {
     render(<RunProfileDeprecatedHandoversNotice data={{ profile_id: "u-1", profile_name: "Alice", count: 0 }} />);
     expect(screen.queryByTestId("run-profile-deprecated-handovers-notice")).toBeNull();
+  });
+
+  it("names the flow owner on a flow, the profile its scheduled and event runs act as", () => {
+    render(<RunProfileDeprecatedHandoversNotice data={{ profile_id: "u-1", profile_name: "Alice", count: 1 }} flow />);
+    expect(screen.getByTestId("run-profile-deprecated-handovers-notice").textContent).toContain(
+      "inactive for this flow's scheduled and event runs: Alice, the flow owner they run as",
+    );
   });
 });

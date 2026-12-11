@@ -478,7 +478,7 @@ function ConfigFieldRow({
 /** An agent node's warning: the agent's deprecated handovers the flow's runs do not reach. */
 function AgentNodeDeprecatedHandovers({ flowId, agentId }: { flowId: string | undefined; agentId: string }) {
   const { data } = useFlowAgentDeprecatedHandovers(flowId, agentId);
-  return <RunProfileDeprecatedHandoversNotice data={data} />;
+  return <RunProfileDeprecatedHandoversNotice data={data} flow />;
 }
 
 export function NodeConfigPanel({

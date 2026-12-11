@@ -976,9 +976,9 @@ async def get_flow_agent_deprecated_handovers(
     db: AsyncSession = Depends(get_db),
 ):
     """The flow editor's warning on an agent node: the agent's deprecated
-    handovers that the flow's runs, acting as its owner, do not reach. The
-    agent must be one the caller may see (the one they picked)."""
-    import uuid as _uuid
+    handovers that the flow owner's profile does not reach, the one its
+    scheduled and event runs act as (a manual run acts as whoever starts it).
+    The agent must be one the caller may see (the one they picked)."""
 
     from app.models.agent import Agent
     from app.services.fleets import unreached_deprecated_handovers
@@ -986,7 +986,7 @@ async def get_flow_agent_deprecated_handovers(
     user_group_ids = await get_user_group_ids(db, user.id)
     flow = await _get_visible_flow(db, user, flow_id, user_group_ids=user_group_ids)
     try:
-        agent_uuid = _uuid.UUID(agent_id)
+        agent_uuid = uuid.UUID(agent_id)
     except ValueError:
         raise HTTPException(status_code=404, detail="Agent not found") from None
     agent = (

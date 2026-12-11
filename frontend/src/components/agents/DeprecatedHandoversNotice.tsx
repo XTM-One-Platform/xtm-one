@@ -161,14 +161,22 @@ export function DeprecatedHandoversUseNotice({ agentId, className }: { agentId: 
  */
 export function RunProfileDeprecatedHandoversNotice({
   data,
+  flow = false,
   className,
 }: {
   data: RunProfileDeprecatedHandovers | undefined;
+  /** A flow: the profile is its owner's, the one its scheduled and event runs act as (a manual run acts as whoever starts it). */
+  flow?: boolean;
   className?: string;
 }) {
   const { t_i18n } = useFormatter();
   if (!data || data.count === 0) return null;
-  const title = data.profile_name
+  const title = flow && data.profile_name
+    ? t_i18n(
+      "{count, plural, one {One of this agent's handovers is inactive for this flow's scheduled and event runs: {profile}, the flow owner they run as, cannot access its target.} other {# of this agent's handovers are inactive for this flow's scheduled and event runs: {profile}, the flow owner they run as, cannot access their targets.}}",
+      { count: data.count, profile: data.profile_name },
+    )
+    : data.profile_name
     ? t_i18n(
       "{count, plural, one {One of this agent's handovers is inactive for its runs: {profile}, the profile they run as, cannot access its target.} other {# of this agent's handovers are inactive for its runs: {profile}, the profile they run as, cannot access their targets.}}",
       { count: data.count, profile: data.profile_name },
