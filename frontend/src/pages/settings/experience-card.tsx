@@ -52,7 +52,7 @@ export function ExperienceCard({ icon, overline, title, footer, children, busy, 
           <p className="font-sans-geologica content-compact font-semibold uppercase tracking-widest text-filigran-tonic-accent">
             {overline}
           </p>
-          <h2 id={titleId} className="title-md text-default-primary">
+          <h2 id={titleId} className="font-sans-geologica title-md text-default-primary">
             {title}
           </h2>
         </div>
