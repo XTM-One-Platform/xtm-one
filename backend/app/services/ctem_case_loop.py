@@ -1744,7 +1744,7 @@ async def record_validation(
     scope_label: str | None = None,
     source_mode: str | None = None,
     observed_at: datetime | str | None = None,
-    weakness: bool | None = None,
+    control: dict[str, Any] | None = None,
     actor: str = rules.SYSTEM_ACTOR,
     actor_kind: str = "system",
     events: PendingEvents | None = None,
@@ -1752,12 +1752,9 @@ async def record_validation(
 ) -> CtemCase:
     """Write a validation reference on *case* and move it: a pass proves, a fail reopens.
 
-    ``weakness`` (#4790), set by the agent that read the check: false when the check confirms
-    the observation but finds no weakness in it (TLS 1.2 accepted beside TLS 1.3, under a rule
-    that does not count TLS 1.2 as one). Such a check is written ``not_exposed`` with
-    ``validation`` evidence: a ``failed`` result is refused with it, naming that path, so a
-    benign confirmation never sends the case to remediation and its decision gate. Kept on the
-    entry when given.
+    ``control`` (#4772): the reachability control of a port check as
+    ``ctem_reachability_control.parse_control`` returns it, kept on the entry; ``answered`` is
+    ``None`` on a pending entry, and the final write of the same reference reads its target back.
 
     ``source_mode`` and ``observed_at`` (#4303): how the evidence was read (``active`` or
     ``passive``) and the source's own observation time, kept on the entry and named in the
@@ -1790,10 +1787,9 @@ async def record_validation(
     inject is (#1810). ``evidence_type`` (#1500):
     ``remediation`` (the fix in place: a version inventory showing every
     in-scope endpoint at or above the fixed build) or ``validation`` (a
-    detection or behaviour test) or ``exposure`` (#2118: a read that confirms
-    a weakness on the case, written as ``failed``; ``conclusive`` then says the
-    read proves its claim; a read that confirms the observation but finds no
-    weakness is ``validation`` evidence written ``not_exposed``, #4790). A pass that proves nothing is stored as
+    detection or behaviour test) or ``exposure`` (#2118: a passive read that
+    confirms the case affected, written as ``failed``; ``conclusive`` then says
+    the read proves its claim). A pass that proves nothing is stored as
     ``inconclusive`` (``reported_result`` keeps the word given), in the entry
     and the history event (#1692); one entry per ``(provider, ref)`` replaces a
     pending one, and the same outcome repeated only refreshes it. A patch or upgrade case resolves only on
@@ -1838,14 +1834,6 @@ async def record_validation(
         raise rules.CaseRuleError(
             "exposure evidence confirms the exposure: write it as failed (still exposed), never as a pass"
         )
-    if weakness is False and result == "failed":
-        # #4790: a check that confirms the observation but finds no weakness is not a failure.
-        raise rules.CaseRuleError(
-            "the check found no weakness: write it as not_exposed with evidence_type validation "
-            "and a note naming what it confirmed, never as failed"
-        )
-    if weakness is not None:
-        entry["weakness"] = bool(weakness)
     mode = (source_mode or "").strip().lower() or None
     if mode is not None and mode not in SOURCE_MODES:
         raise rules.CaseRuleError(f"unknown source_mode {source_mode!r}: active or passive")
@@ -1856,6 +1844,12 @@ async def record_validation(
         entry["source_mode"] = mode
     if observed is not None:
         entry["observed_at"] = observed.isoformat()
+    if control and str(control.get("target") or "").strip():
+        entry["control"] = {
+            "target": str(control["target"]).strip()[:200],
+            "answered": control.get("answered") if isinstance(control.get("answered"), bool) else None,
+            "source": str(control.get("source") or "profile")[:40],
+        }
     stale_reason = (
         passive_exposure_reason(observed, now, passive_exposure_max_age_days())
         if evidence_type == EXPOSURE_EVIDENCE and mode == PASSIVE_SOURCE
