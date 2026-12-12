@@ -1142,9 +1142,7 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
                 db, integration_id, provider, exposure_findings.run_status(started, error=read.error)
             )
             continue
-        findings = read.records or {
-            asset: [f.as_record() for f in items] for asset, items in read.findings.items()
-        }
+        findings = read.records or {asset: [f.as_record() for f in items] for asset, items in read.findings.items()}
         done = await ctem_code_findings.record_findings(
             db,
             findings,

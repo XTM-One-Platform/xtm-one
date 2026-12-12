@@ -197,7 +197,11 @@ async def test_the_pass_reads_defender_with_no_asset_sync_and_keeps_its_run(monk
 
     async def _reader(token: str) -> ctem_scanner_findings.ScannerRead:
         assert token == "bearer"  # the exchanged bearer, never the stored marker
-        records = {UNLISTED: [microsoft.defender_vulnerabilities_by_machine([_vuln(UNLISTED)], {}, keep_unlisted=True)[UNLISTED][0]]}
+        records = {
+            UNLISTED: [
+                microsoft.defender_vulnerabilities_by_machine([_vuln(UNLISTED)], {}, keep_unlisted=True)[UNLISTED][0]
+            ]
+        }
         return ctem_scanner_findings.ScannerRead(records=records, rows=3)
 
     monkeypatch.setitem(ctem_scanner_findings.READERS, "defender", _reader)

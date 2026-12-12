@@ -125,7 +125,7 @@ async def test_the_defender_asset_read_never_reads_the_vulnerability_export() ->
     )
     read = await microsoft.read_defender("t", {}, limit=10, client=client)
     assert read.error is None and len(read.rows) == 1
-    assert read.findings == {} and read.findings_error == ""
+    assert not hasattr(read, "findings") and not hasattr(read, "findings_error")
     assert not any("SoftwareVulnerabilitiesByMachine" in url for url in asked)
 
 

@@ -91,11 +91,11 @@ async def test_an_unreadable_software_inventory_says_nothing_of_the_findings() -
         }
     )
     read = await microsoft.read_defender("t", {}, limit=10, client=client)
-    assert read.software_error and read.findings == {} and read.findings_error == ""
+    assert read.software_error and not hasattr(read, "findings")
 
 
-async def test_the_defender_asset_sync_result_carries_no_findings_block(monkeypatch: pytest.MonkeyPatch) -> None:
-    """#5219: the asset sync records no finding, so its run carries no findings block nor warning."""
+async def test_the_defender_asset_sync_result_carries_no_findings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#5219: the asset sync reads no finding, so neither its read nor its plan carries any."""
     client = _Client(
         {
             "SoftwareVulnerabilitiesByMachine": _Resp(403, {}),
@@ -114,26 +114,11 @@ async def test_the_defender_asset_sync_result_carries_no_findings_block(monkeypa
     monkeypatch.setattr(microsoft, "access_token", _token)
     monkeypatch.setattr(microsoft, "read_defender", _reader)
     result = await imp._read_microsoft(cast(AsyncSession, None), "u", "defender", {})
-    assert len(result.rows) == 1 and result.findings == {} and result.findings_error == ""
+    assert len(result.rows) == 1 and not hasattr(result, "findings")
     plan = imp.ImportPlan(section="assets", source="defender", source_total=1, read=1)
-    assert syncs.findings_result(plan) == {}
-
-
-def test_the_sync_result_counts_the_read_the_layer_and_the_signals() -> None:
-    plan = imp.ImportPlan(section="assets", source="defender", source_total=2, read=2)
-    plan.findings = {"m1": [{}, {}], "m2": [{}]}
-    plan.findings_recorded = {"recorded": 2, "closed": 0, "layer_written": 2, "layer_errors": 1, "layer_error": "x"}
-    assert syncs.findings_result(plan) == {"read": 3, "written": 2, "asset_errors": 1, "error": "x", "signals": 2}
-    assert syncs.findings_result(imp.ImportPlan(section="assets", source="intune", source_total=0, read=0)) == {}
-
-
-def test_a_written_read_with_a_layer_error_is_never_said_not_read() -> None:
-    """Review of #5143: only ``unread`` is a read failure; a layer or routing error follows a kept read."""
-    assert syncs.findings_warning({"read": 3, "unread": "Vulnerability.Read.All"}).startswith("Findings not read: ")
-    partly = syncs.findings_warning({"read": 3, "written": 2, "asset_errors": 1, "error": "x"})
-    assert partly == "Findings partly written: x"
-    assert syncs.findings_warning({"read": 3, "written": 3, "error": "routing"}).startswith("Findings partly written: ")
-    assert syncs.findings_warning({"read": 3, "written": 3, "signals": 3}) == ""
+    assert not hasattr(plan, "findings") and not hasattr(plan, "findings_recorded")
+    # The inventory run's last result has no findings block any more (the reader reports its own run).
+    assert not hasattr(syncs, "findings_result") and not hasattr(syncs, "findings_warning")
 
 
 # ── the layer write ───────────────────────────────────────────────────────

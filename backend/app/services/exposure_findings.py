@@ -348,7 +348,9 @@ async def record_run(db: AsyncSession, integration_id: Any, provider: str, run: 
 
     try:
         iid = uuid.UUID(str(integration_id))
-        row = (await db.execute(select(ExposureIntake).where(ExposureIntake.integration_id == iid))).scalar_one_or_none()
+        row = (
+            await db.execute(select(ExposureIntake).where(ExposureIntake.integration_id == iid))
+        ).scalar_one_or_none()
         if row is None:
             row = ExposureIntake(integration_id=iid, provider=provider[:40], enabled=True, state={})
             db.add(row)

@@ -961,15 +961,8 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
             # Devices synced but their software could not be read: said, never a silent zero (#1251).
             result["software_unread"] = len(plan.software_unread)
             result["software_error"] = plan.software_error[:500]
-        findings_block = findings_result(plan)
-        if findings_block:
-            # #5136: what the read did with its findings (read, kept in the findings layer, signals), or why
-            # it read none (a refused vulnerability export names the permission to grant).
-            result["findings"] = findings_block
-            warning = findings_warning(findings_block)
-            if warning:
-                # The sync row says it (the Sources list shows the warning), in the words of what happened.
-                result["warning"] = warning
+        # #5219: an inventory run carries no findings block: each findings source reports its own reader's run
+        # on the Signals > Sources row (exposure_intake.state.last_run), never on an inventory sync.
         links_error = result.get("links", {}).get("error") if isinstance(result.get("links"), dict) else None
         if any(is_transient(e) for e in (result["error"], result.get("software_error"), links_error)):
             # #2629: a timeout or a throttle passes by itself: the scheduler retries within the hour.
@@ -1016,46 +1009,6 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
         sync.last_result = dict(result)
         await _stop(heartbeat)
         await _release_lock(sync_id)
-
-
-def findings_result(plan: Any) -> dict[str, Any]:
-    """The ``findings`` block of an inbound run's last result (#5136, pure): ``{}`` for a source without findings.
-
-    ``read`` (the findings the source answered), ``written`` (kept in the findings layer), ``asset_errors`` and
-    ``error`` (an asset whose write failed, rolled back alone), ``signals`` (recorded on a CTEM path) and
-    ``unread`` (why the source's findings were not read: a refused export names the permission).
-    """
-    findings = getattr(plan, "findings", None) or {}
-    unread = str(getattr(plan, "findings_error", "") or "")
-    recorded = getattr(plan, "findings_recorded", None) or {}
-    if not findings and not unread:
-        return {}
-    block: dict[str, Any] = {"read": sum(len(v) for v in findings.values())}
-    if "layer_written" in recorded:
-        block["written"] = int(recorded["layer_written"])
-    if recorded.get("layer_errors"):
-        block["asset_errors"] = int(recorded["layer_errors"])
-        block["error"] = str(recorded.get("layer_error") or "")[:500]
-    if recorded.get("error"):
-        block["error"] = str(recorded["error"])[:500]
-    if "recorded" in recorded:
-        block["signals"] = int(recorded["recorded"])
-    if unread:
-        block["unread"] = unread[:500]
-    return block
-
-
-def findings_warning(block: dict[str, Any]) -> str:
-    """The sync row's warning for a ``findings`` block (#5136, pure): ``""`` when nothing went wrong.
-
-    Only ``unread`` means the source's findings were not read (a missing grant, a refused export); a layer
-    or routing ``error`` comes after a read that was kept, and is said as such, never as a read failure.
-    """
-    if block.get("unread"):
-        return "Findings not read: " + str(block["unread"])[:400]
-    if block.get("error"):
-        return "Findings partly written: " + str(block["error"])[:400]
-    return ""
 
 
 async def _run_outbound(

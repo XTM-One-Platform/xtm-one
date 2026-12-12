@@ -569,9 +569,7 @@ class EndpointRead:
     software_unread: set[str] = field(default_factory=set)
     #: The first reason a software read failed (said in the run status, never a silent zero).
     software_error: str = ""
-    #: #5219: always empty: the findings reader of ``ctem_scanner_findings`` reads the vulnerabilities, apart.
-    findings: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
-    findings_error: str = ""
+    # #5219: no findings field: the findings reader of ``ctem_scanner_findings`` reads the vulnerabilities, apart.
     #: Machines whose logged-on users could not be read for the owner (#4911): no owner, tag ``owner:unread``.
     owner_unread: set[str] = field(default_factory=set)
     #: The first reason an owner read failed (a missing ``User.Read.All``), "" when none did.

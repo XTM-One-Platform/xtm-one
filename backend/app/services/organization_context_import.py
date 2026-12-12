@@ -316,12 +316,8 @@ class ReadResult:
     software_unread: set[str] = field(default_factory=set)
     #: Why the software read failed (devices still sync): said in the run status, never a silent zero.
     software_error: str = ""
-    #: GitLab dependency vulnerabilities per project (#1331) or Defender vulnerabilities per device (#3927)
-    #: read whole, recorded as CTEM signals at save.
-    findings: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
-    #: Why the source's findings were not read (#5136: a refused Defender vulnerability export names the
-    #: permission), "" when they were. The devices still sync; the run says it, never a silent zero.
-    findings_error: str = ""
+    # #5219: no findings field: an inventory read never carries a finding. Each findings source has its own
+    # reader and schedule (ctem_scanner_findings, ctem_code_findings_sync and the CTEM signal readers).
     #: Name and identity key per repository id (#1331, slice 4): the asset a dependency match lands on.
     repositories: dict[str, dict[str, str]] = field(default_factory=dict)
     #: Ids of this source whose stored rows belong to another layer (#1591: OpenCRQ supporting assets an older
@@ -379,13 +375,6 @@ class ImportPlan:
     software_unread: set[str] = field(default_factory=set)
     #: Why the software read failed for those devices (empty: every read answered).
     software_error: str = ""
-    #: GitLab dependency vulnerabilities per project; recorded by :func:`store_endpoint_software`.
-    findings: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
-    #: Why the findings were not read (#5136), carried from :class:`ReadResult` to the sync's last result.
-    findings_error: str = ""
-    #: What :func:`store_endpoint_software` did with :attr:`findings` (#5136): read, written to the findings
-    #: layer, assets in error, signals recorded; empty until it ran.
-    findings_recorded: dict[str, Any] = field(default_factory=dict)
     #: Name and identity key per repository id; dependencies matched to OpenCTI after the save.
     repositories: dict[str, dict[str, str]] = field(default_factory=dict)
     #: Assets and asset groups since #1543: the organization whose records the plan was made on. Applied
@@ -435,7 +424,6 @@ class ImportPlan:
             "software_rows": self.software_rows,
             "software_unread": len(self.software_unread),
             "software_error": self.software_error or None,
-            "findings_error": self.findings_error or None,
             "sample": self.sample,
             "truncated": self.truncated,
             "error": self.error,
@@ -884,8 +872,6 @@ def plan_import(
         software_rows=read.software_rows,
         software_unread=read.software_unread,
         software_error=read.software_error,
-        findings=read.findings,
-        findings_error=read.findings_error,
         repositories=read.repositories,
     )
     draft = profile.model_copy(deep=True)
@@ -1076,8 +1062,6 @@ def plan_record_import(
         software_rows=read.software_rows,
         software_unread=read.software_unread,
         software_error=read.software_error,
-        findings=read.findings,
-        findings_error=read.findings_error,
         repositories=read.repositories,
         organization_id=organization_id,
         members={} if read.error else read.members,
