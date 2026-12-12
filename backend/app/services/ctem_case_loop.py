@@ -1957,6 +1957,7 @@ async def record_validation(
     control: dict[str, Any] | None = None,
     not_tested: list[Any] | None = None,
     partial_scenario: dict[str, Any] | None = None,
+    protocol_mismatch: str | None = None,
     actor: str = rules.SYSTEM_ACTOR,
     actor_kind: str = "system",
     events: PendingEvents | None = None,
@@ -2020,7 +2021,8 @@ async def record_validation(
     ``scope_label`` (the group or sample named), kept on the entry so the case reads
     "Validated on 1 asset (sample: Windows sample)". ``not_tested`` and ``partial_scenario`` (#5154):
     the requested ids with no template and the scenario's played part (``played``, ``total``, its
-    untested ids and summary), kept in their own fields so the note keeps the caller's verdict whole;
+    untested ids and summary) and ``protocol_mismatch`` (#4623, the reason a check proves nothing about
+    the exposed port), kept in their own fields so the note keeps the caller's verdict whole;
     the note is cut at ``VALIDATION_NOTE_MAX`` at a whitespace, never inside a token. The caller commits.
     """
     if result not in VALIDATION_RESULTS:
@@ -2038,6 +2040,8 @@ async def record_validation(
         "mitigation_only": bool(mitigation_only),
         "note": cut_whole(note or "", VALIDATION_NOTE_MAX) or None,
     }
+    if (protocol_mismatch or "").strip():
+        entry["protocol_mismatch"] = cut_whole(protocol_mismatch or "", VALIDATION_NOTE_MAX)
     untested_ids = _untested_ids(not_tested)
     if untested_ids:
         entry["not_tested"] = untested_ids
