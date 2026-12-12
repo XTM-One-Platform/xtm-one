@@ -232,6 +232,18 @@
       "closed": false
     }
   ],
+  "dedupe_opencrq_supporting_assets": [
+    {
+      "procedures": [
+        "supportingAssets.dedupeAssets"
+      ],
+      "fields": [
+        "dryRun"
+      ],
+      "conditional": [],
+      "closed": true
+    }
+  ],
   "delete_opencrq_asset_evidence": [
     {
       "procedures": [
