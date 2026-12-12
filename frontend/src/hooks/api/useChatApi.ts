@@ -635,6 +635,8 @@ export function useSaveArtifactRevision() {
   return useMutation({
     mutationFn: ({ fileId, content }: { fileId: string; content: string }) =>
       api.post<ArtifactRevision>(`/chat/files/${encodeURIComponent(fileId)}/revisions`, { content }),
+    // The panel shows the one translated failure toast.
+    meta: { suppressGlobalErrorToast: true },
   });
 }
 

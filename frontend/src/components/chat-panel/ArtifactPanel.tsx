@@ -598,12 +598,9 @@ function ArtifactView(
             await onSaveVersion(version, draft);
             setDraft(null);
             toast({ title: t_i18n("Saved as a new version"), variant: "success" });
-          } catch (err) {
-            toast({
-              title: t_i18n("Save failed"),
-              description: err instanceof Error && err.message ? err.message : undefined,
-              variant: "error",
-            });
+          } catch {
+            // One translated toast: the server's own text is English (UX round 2, B1).
+            toast({ title: t_i18n("Save failed"), variant: "error" });
           } finally {
             setSaving(false);
           }

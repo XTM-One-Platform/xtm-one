@@ -60,6 +60,7 @@ import {
   useExportArtifact,
   useExportConversation,
   useSaveArtifactRevision,
+  useArtifactSharing,
   fetchArtifactSharing,
 } from "@/hooks/api/useChatApi";
 import { useFlowChatEntries } from "@/hooks/api/useFlowApi";
@@ -87,7 +88,7 @@ import { ArtifactSurface } from "@/components/chat-panel/ArtifactPanel";
 import { ArtifactShareDialog } from "@/components/chat-panel/ArtifactShareDialog";
 import { SharedArtifactsSection } from "@/pages/chat-panel/SharedArtifactsSection";
 import { ArtifactOpenerProvider, artifactSiblings, useChatArtifacts } from "@/pages/chat/artifacts-context";
-import type { ArtifactVersion } from "@/pages/chat/artifacts";
+import { activeArtifact, artifactEditable, type ArtifactVersion } from "@/pages/chat/artifacts";
 import { ARTIFACT_PIN_PARAM, useArtifactChat } from "@/pages/chat/useArtifactChat";
 import { ContinueInChannelDialog } from "@/pages/chat/ContinueInChannelDialog";
 import { ContinueWithAgentDialog } from "@/components/chat/ContinueWithAgentDialog";
@@ -709,6 +710,14 @@ export default function ChatPanelPage() {
     },
     [artifactsDispatch, saveRevisionMutate, t_i18n],
   );
+  // Edit only where the artifact's sharing says the reader may save a version (UX round 2, B1).
+  const shownArtifactFileId = activeArtifact(artifacts.state)?.version.fileId ?? null;
+  const { data: shownArtifactSharing } = useArtifactSharing(shownArtifactFileId);
+  const canEditShownArtifact = artifactEditable({
+    conversationWritable: !isReadOnlyConv && !isChannelOnlyConv,
+    fileId: shownArtifactFileId,
+    canEdit: shownArtifactSharing?.can_edit,
+  });
 
   // Sharing an artifact: its conversation's owner (or an admin) shares the artifact alone (#5194, slice 8).
   const [shareArtifactFileId, setShareArtifactFileId] = useState<string | null>(null);
@@ -938,7 +947,7 @@ export default function ChatPanelPage() {
         onSelectVersion={(index) => artifacts.dispatch({ type: "select-version", index })}
         onClose={() => artifacts.dispatch({ type: "close" })}
         onExportRendered={handleExportArtifact}
-        onSaveVersion={isReadOnlyConv || isChannelOnlyConv ? undefined : handleSaveArtifactVersion}
+        onSaveVersion={canEditShownArtifact ? handleSaveArtifactVersion : undefined}
         onShare={canShareArtifacts ? (version) => setShareArtifactFileId(version.fileId ?? null) : undefined}
         onChat={
           openArtifactChat

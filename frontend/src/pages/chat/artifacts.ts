@@ -509,6 +509,20 @@ export function tokenizeLine(line: string, language: ArtifactLanguage): Token[] 
   return tokens;
 }
 
+/**
+ * Whether the reader is offered Edit on a version: a conversation they may
+ * write in, a stored version, and the artifact's sharing saying `can_edit`
+ * (UX round 2, B1: a read-only share never shows an Edit that saves to a 403).
+ * Unknown sharing (still loading, or refused) offers nothing.
+ */
+export function artifactEditable(opts: {
+  conversationWritable: boolean;
+  fileId: string | null | undefined;
+  canEdit: boolean | undefined;
+}): boolean {
+  return opts.conversationWritable && !!opts.fileId && opts.canEdit === true;
+}
+
 /** The file extension an export of the source keeps. */
 export function sourceExtension(filename: string): string {
   const dot = filename.lastIndexOf(".");

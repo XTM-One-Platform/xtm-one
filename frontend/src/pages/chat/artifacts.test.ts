@@ -3,6 +3,7 @@ import {
   ARTIFACT_PROGRESS_EVENT,
   EMPTY_ARTIFACTS,
   activeArtifact,
+  artifactEditable,
   artifactLanguage,
   artifactsReducer,
   exportFilename,
@@ -18,6 +19,20 @@ function progress(state: ArtifactsState, frame: Record<string, unknown>): Artifa
     frame: { event: ARTIFACT_PROGRESS_EVENT, tool: "generate_file", tool_call_id: "t1", filename: "rule.sigma", ...frame },
   });
 }
+
+// UX round 2, B1: a read-only share of an artifact never offers Edit.
+describe("artifactEditable", () => {
+  it("offers Edit only when the artifact's sharing says can_edit", () => {
+    expect(artifactEditable({ conversationWritable: true, fileId: "f1", canEdit: true })).toBe(true);
+    expect(artifactEditable({ conversationWritable: true, fileId: "f1", canEdit: false })).toBe(false);
+  });
+
+  it("offers nothing while the sharing is unknown, on a read-only conversation or an unstored version", () => {
+    expect(artifactEditable({ conversationWritable: true, fileId: "f1", canEdit: undefined })).toBe(false);
+    expect(artifactEditable({ conversationWritable: false, fileId: "f1", canEdit: true })).toBe(false);
+    expect(artifactEditable({ conversationWritable: true, fileId: null, canEdit: true })).toBe(false);
+  });
+});
 
 describe("artifactLanguage", () => {
   it("names the text formats and leaves the others to their preview", () => {
