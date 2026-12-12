@@ -1056,26 +1056,34 @@ Signals are organization data; their content is what the recorder chose to
 write, not a mirror of a source product's object (cases render per viewer,
 `ctem-cases.md` principle 8; signals do not, so they never copy a source's
 restricted fields). An administrator reads every signal of the organization;
-anyone else reaches CTEM only through a right one of their groups grants
-(#1748, #2441, `services/ctem_access.py`, the one reader of
-`groups.ctem_access`). Without a right there is no CTEM at all: every signal
+anyone else reaches CTEM only through the CTEM capabilities of a role one of
+their groups carries (#1748, #2441, #5157: `ctem.signals.view`,
+`ctem.cases.view`, `ctem.cases.decide`; `services/ctem_access.py` is their one
+reader, `services/capabilities.py` resolves them as a family of their own, so a
+CTEM role narrows no general capability and the `Default` role carries none).
+Without a right there is no CTEM at all: every signal
 and case route answers 403 (a router dependency), no CTEM tool is wired in
 their turns or runs (`ctem_access.wires_ctem`), the `ctem_signal.*` and
 `ctem_case.*` events are neither offered nor saved in their triggers
 (`platform_events.ctem_event_error`), and the menu hides the section. There
-is no own-signals fallback. Two groups are seeded in XTM One
-(`services/ctem_groups.py`, found by `groups.seed_key`): "CTEM Viewers"
-(`view`; Auto join on, #2478: every active account at its first seed, every
+is no own-signals fallback. Two built-in roles and two built-in groups are
+seeded in XTM One (`services/ctem_groups.py`; roles found by
+`roles.builtin_key`, groups by `groups.seed_key`; a built-in group is renamable,
+its members, managers and roles manageable, and never deletable: 409): "CTEM
+Viewers" (the "CTEM Viewer" role, both views; Auto join on, #2478: every active account at its first seed, every
 account created afterwards once, at its creation; the single sign-on auto join
 skips it (`ctem_groups.JOINED_AT_CREATION_KEYS`), so an administrator's removal
 holds; migration `t2478viewersaj01` turned the toggle on once on platforms
 seeded before, and nothing turns it on again, so a toggle-off holds) and
-"CTEM Operators" (`decide`, empty). `view`
-reads every signal and case of the organization as an administrator does and
-writes nothing (a triage or a case write answers 403, a tool answers
-"Refused"); `decide` also triages the signals and changes the cases.
-`groups.ctem_notify` (on by default) is the switch of the gate notifications
-of a `decide` group. Two organizations never share a row (the unique key holds the
+"CTEM Operators" (the "CTEM Operator" role, both views and decide; empty). A
+view capability reads every signal and case of the organization as an
+administrator does and writes nothing (a triage or a case write answers 403, a
+tool answers "Refused"); `ctem.cases.decide` also triages the signals and
+changes the cases. The group page's Roles tab (`GET`/`PUT /groups/{id}/roles`)
+gives a group its roles. Migration `r5157ctemroles01` mapped each former
+`groups.ctem_access` to its role and dropped it with `groups.ctem_notify`: a
+decision card goes to every decide holder it is routed to, and the first
+answer closes it for all. Two organizations never share a row (the unique key holds the
 organization).
 
 An agent tool takes the administrator's reach through
