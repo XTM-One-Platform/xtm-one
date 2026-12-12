@@ -58,7 +58,6 @@ import app.services.ovhcloud_ai_endpoints_llm_provider  # noqa: F401
 from app.api.deps import (
     AfterCommit,
     get_current_user,
-    require_agentic_ai_licensed,
     require_chat_enabled,
     run_after_commit,
 )
@@ -2006,9 +2005,12 @@ async def create_integration(
     request: Request,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-    _agentic_gate: None = Depends(require_agentic_ai_licensed),
 ):
-    """Create a new integration with all credentials configured via the UI."""
+    """Create a new integration with all credentials configured via the UI.
+
+    Community Edition (#5155): integration configuration and setup carries no
+    licence gate. An A2A provider alone answers to agentic chat, below.
+    """
     await require_vault_writer(db, user, api_key=body.api_key, client_secret=body.client_secret)
     await require_secret_variable_references(
         db, {"api_key": body.api_key, "client_secret": body.client_secret}, viewer_ids=[user.id]
