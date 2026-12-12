@@ -463,6 +463,9 @@ _EXEMPT_PLATFORM_ADMINISTRATION = {
     # The import of one profile section from one platform (#11780): the platform's
     # rows mapped to fields and saved, no preview step (#3923); no model involved.
     "apply_organization_import",
+    # The same import started in the background (#5216): the job runs the same read and save, no model involved.
+    "start_organization_import",
+    "retry_organization_import",
     # The scheduled syncs of that import (#11913): an administrator saving,
     # changing, deleting or running a stored schedule; no model involved.
     "create_organization_sync",
@@ -1199,12 +1202,6 @@ _EXEMPT_OWN_DATA_HOUSEKEEPING = {
     # sharing it. Same ownership boundary as the deletes — your data stays
     # yours, the platform's AI content freezes.
     "update_conversation",
-    # A person's own edit of a chat artifact saved as its next version
-    # (#5194): a file write by the file's or conversation's owner, no model call.
-    "save_artifact_revision",
-    # Who may open a chat artifact (#5194, slice 8): a grant write by the
-    # conversation's owner or an admin, as a deck's or a video's, no model call.
-    "update_artifact_sharing",
     # The embedded chat's rename / file of its own conversation: a thin
     # delegate of `update_conversation`, owner-only, no model call.
     "update_platform_chat_session",
