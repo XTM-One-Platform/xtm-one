@@ -136,6 +136,7 @@ export type ArtifactProgressFrame = Record<string, unknown>;
 export type ArtifactsAction =
   | { type: "progress"; frame: ArtifactProgressFrame }
   | { type: "loaded"; fileId: string; filename: string; content: string; open: boolean }
+  | { type: "loaded-all"; filename: string; files: Array<{ fileId: string; content: string | null }>; openFileId: string }
   | { type: "open"; id: string; versionIndex?: number | null }
   | { type: "select-version"; index: number }
   | { type: "close" }
@@ -227,12 +228,60 @@ function applyLoaded(
   };
 }
 
+/**
+ * Every stored file of one name in the conversation, oldest first, as the
+ * artifact's versions (one file opened from its card brings its siblings):
+ * the stored versions take the conversation's order, a version still
+ * streaming stays after them, and the opened file is the one on screen. A
+ * file past the cap (`content` null) stays a version the panel says is too
+ * large.
+ */
+function applyLoadedAll(
+  state: ArtifactsState,
+  { filename, files, openFileId }: { filename: string; files: Array<{ fileId: string; content: string | null }>; openFileId: string },
+): ArtifactsState {
+  const language = artifactLanguage(filename);
+  if (!language || files.length === 0) return state;
+  const id = filename.trim();
+  const existing = state.artifacts.find((a) => a.id === id)?.versions ?? [];
+  const pending = existing.slice();
+  const stored: ArtifactVersion[] = files.map(({ fileId, content }) => {
+    const key = fileId.toLowerCase();
+    let at = pending.findIndex((v) => v.fileId === key);
+    // The stored copy of a version that streamed: same text, it takes the file id.
+    if (at < 0 && content !== null) at = pending.findIndex((v) => v.fileId === null && v.complete && v.content === content);
+    const previous = at >= 0 ? pending.splice(at, 1)[0] : null;
+    const text = content ?? previous?.content ?? "";
+    return {
+      fileId: key,
+      toolCallId: previous?.toolCallId ?? null,
+      content: content === null ? "" : text,
+      complete: true,
+      tooLarge: content === null || text.length > ARTIFACT_MAX_CHARS,
+    };
+  });
+  // What the conversation does not list yet: a version still streaming, or saved this session.
+  const versions = [...stored, ...pending];
+  const openKey = openFileId.toLowerCase();
+  const at = versions.findIndex((v) => v.fileId === openKey);
+  const artifact: Artifact = { id, filename: id, language, versions };
+  return {
+    ...state,
+    artifacts: upsertArtifact(state.artifacts, artifact),
+    activeId: id,
+    versionIndex: at >= 0 ? at : null,
+    dismissed: false,
+  };
+}
+
 export function artifactsReducer(state: ArtifactsState, action: ArtifactsAction): ArtifactsState {
   switch (action.type) {
     case "progress":
       return applyProgress(state, action.frame);
     case "loaded":
       return applyLoaded(state, action);
+    case "loaded-all":
+      return applyLoadedAll(state, action);
     case "open":
       if (!state.artifacts.some((a) => a.id === action.id)) return state;
       return { ...state, activeId: action.id, versionIndex: action.versionIndex ?? null, dismissed: false };

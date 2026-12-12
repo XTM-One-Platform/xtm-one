@@ -86,7 +86,7 @@ import { ConversationFilesPanel } from "@/pages/chat/ConversationFilesPanel";
 import { ArtifactSurface } from "@/components/chat-panel/ArtifactPanel";
 import { ArtifactShareDialog } from "@/components/chat-panel/ArtifactShareDialog";
 import { SharedArtifactsSection } from "@/pages/chat-panel/SharedArtifactsSection";
-import { ArtifactOpenerProvider, useChatArtifacts } from "@/pages/chat/artifacts-context";
+import { ArtifactOpenerProvider, artifactSiblings, useChatArtifacts } from "@/pages/chat/artifacts-context";
 import type { ArtifactVersion } from "@/pages/chat/artifacts";
 import { ARTIFACT_PIN_PARAM, useArtifactChat } from "@/pages/chat/useArtifactChat";
 import { ContinueInChannelDialog } from "@/pages/chat/ContinueInChannelDialog";
@@ -227,6 +227,12 @@ export default function ChatPanelPage() {
 
   const tools = useSessionTools({ agentId: agentForNext, conversation, createdHere });
   const storedMessages = conversation?.messages;
+  // A file card opens its artifact with every same-name file of the conversation as its versions.
+  const openArtifactBase = artifacts.open;
+  const openArtifactWithVersions = useCallback<typeof openArtifactBase>(
+    (file, siblings) => openArtifactBase(file, siblings ?? artifactSiblings(storedMessages ?? [], file.filename)),
+    [openArtifactBase, storedMessages],
+  );
   // The Health companion follows the turn on screen.
   useEffect(() => {
     setChatActivity(frames.working ? "running" : "idle");
@@ -835,7 +841,7 @@ export default function ChatPanelPage() {
   const disabledComposerControls = readOnly || frames.working;
   return (
     <ChatFrame>
-      <ArtifactOpenerProvider value={artifacts.open}>
+      <ArtifactOpenerProvider value={openArtifactWithVersions}>
       <ChatActionsContext.Provider value={chatActions}>
         <XtmChatPanel
           ref={panelRef}

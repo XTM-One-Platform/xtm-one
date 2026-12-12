@@ -40,7 +40,36 @@ interface ArtifactFileRef {
   download_url?: string | null;
 }
 
-type ArtifactOpener = (file: ArtifactFileRef) => Promise<void>;
+/**
+ * Opens a file's artifact. `siblings`: every file of the conversation with the
+ * same name, oldest first (the file itself among them), so the panel offers
+ * all of them as versions, whichever card was opened.
+ */
+type ArtifactOpener = (file: ArtifactFileRef, siblings?: readonly ArtifactFileRef[]) => Promise<void>;
+
+/**
+ * The files of the conversation named like *filename* that open as an
+ * artifact, oldest first: message order, then the message's own order. A
+ * deleted file or one without a download is left out.
+ */
+export function artifactSiblings(
+  messages: ReadonlyArray<{ attachments?: ReadonlyArray<ArtifactFileRef & { deleted_at?: string | null }> | null }>,
+  filename: string,
+): ArtifactFileRef[] {
+  const name = filename.trim();
+  const seen = new Set<string>();
+  const out: ArtifactFileRef[] = [];
+  for (const msg of messages) {
+    for (const att of msg.attachments ?? []) {
+      if (!att.file_id || !att.download_url || att.deleted_at || att.filename.trim() !== name) continue;
+      const key = att.file_id.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(att);
+    }
+  }
+  return out;
+}
 
 const ArtifactOpenerContext = createContext<ArtifactOpener | null>(null);
 
@@ -81,8 +110,17 @@ export function useChatArtifacts(conversationId: string | null): ChatArtifacts {
     dispatch({ type: "reset" });
   }, [conversationId]);
   const onProgress = useCallback((frame: ArtifactProgressFrame) => dispatch({ type: "progress", frame }), []);
-  const open = useCallback<ArtifactOpener>(async (file) => {
+  const open = useCallback<ArtifactOpener>(async (file, siblings) => {
     if (!file.file_id || !file.download_url || !artifactLanguage(file.filename)) return;
+    const others = (siblings ?? []).filter((s) => !!s.file_id && !!s.download_url);
+    const key = file.file_id.toLowerCase();
+    if (others.length > 1 && others.some((s) => s.file_id!.toLowerCase() === key)) {
+      const files = await Promise.all(
+        others.map(async (s) => ({ fileId: s.file_id!, content: await fetchArtifactText(s.download_url!) })),
+      );
+      dispatch({ type: "loaded-all", filename: file.filename, files, openFileId: file.file_id });
+      return;
+    }
     const text = await fetchArtifactText(file.download_url);
     if (text === null) return;
     dispatch({ type: "loaded", fileId: file.file_id, filename: file.filename, content: text, open: true });

@@ -2,6 +2,8 @@
 // sidebar's search by name, show the tier the share gives, open by their
 // latest version, and the section is left out when none matches.
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, screen } from "@testing-library/react";
 
@@ -32,6 +34,16 @@ describe("SharedArtifactsSection", () => {
     renderWithProviders(<SharedArtifactsSection query="" onOpen={onOpen} />);
     fireEvent.click(screen.getAllByTestId("shared-artifact")[1]);
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ file_id: "f-2", filename: "triage-notes.md" }));
+  });
+
+  // UX round 1, B7: one sidebar section component, never a copy of its heading.
+  it("renders through the shared sidebar section, no copied heading markup", () => {
+    const heading = "px-3 pb-1.5 pt-2 content-caption font-medium uppercase tracking-wide";
+    for (const file of ["SharedArtifactsSection.tsx", "ConversationBanner.tsx"]) {
+      const source = readFileSync(resolve(__dirname, file), "utf8");
+      expect(source).not.toContain(heading);
+      expect(source).toContain("<SidebarSection");
+    }
   });
 
   it("leaves the section out when no shared artifact matches", () => {

@@ -25,14 +25,14 @@ function stateOf(content: string, fileId: string | null = "f1"): ArtifactsState 
 
 const noop = () => undefined;
 
-function renderDialog(onSaveVersion?: (v: unknown, c: string) => Promise<void>) {
+function renderDialog(onSaveVersion?: (v: unknown, c: string) => Promise<void>, onClose: () => void = noop) {
   return renderWithProviders(
     <ArtifactDialog
       state={stateOf("title: one")}
       placement="dialog"
       onOpen={noop}
       onSelectVersion={noop}
-      onClose={noop}
+      onClose={onClose}
       onSaveVersion={onSaveVersion}
     />,
   );
@@ -67,5 +67,26 @@ describe("artifact Edit mode", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByText("Discard your changes?")).toBeNull());
     expect((screen.getByTestId("artifact-editor-input") as HTMLTextAreaElement).value).toBe("changed");
+  });
+
+  // UX round 1, B5: every dismiss path of the editor goes through its discard confirm.
+  it("asks before Escape drops an unsaved edit in the dialog", async () => {
+    const onClose = vi.fn();
+    renderDialog(vi.fn(async () => undefined), onClose);
+    fireEvent.click(screen.getByTestId("artifact-edit"));
+    fireEvent.change(screen.getByTestId("artifact-editor-input"), { target: { value: "changed" } });
+    fireEvent.keyDown(screen.getByTestId("artifact-dialog"), { key: "Escape" });
+    expect(await screen.findByText("Discard your changes?")).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  // UX round 1, B4: a header close inside a dialog hides the dialog close.
+  it("shows one close in the dialog placement", () => {
+    renderDialog(undefined);
+    const dialog = screen.getByTestId("artifact-dialog");
+    const closes = Array.from(dialog.querySelectorAll("button")).filter((b) =>
+      /close/i.test(b.getAttribute("aria-label") ?? ""),
+    );
+    expect(closes).toHaveLength(1);
   });
 });

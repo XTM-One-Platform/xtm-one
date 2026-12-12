@@ -24,8 +24,14 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * same origin), CSV as a table, JSON pretty, code highlighted line by line;
  * Preview / Source tabs where a rendered view exists.
  */
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArtifactEditor } from "@/components/chat-panel/ArtifactEditor";
+import {
+  PANEL_MAX_FRACTION,
+  PANEL_MIN_WIDTH,
+  artifactDrawerFits,
+  artifactDrawerMaxWidth,
+} from "@/components/chat-panel/artifact-drawer-bound";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Icon as DsIcon, IconButton } from "@filigran/design-system";
@@ -34,6 +40,7 @@ import { writeToClipboard } from "@/components/ui/copy-icon-button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { OverflowMenu, type OverflowMenuItem } from "@/components/ui/overflow-menu";
 import { Tip } from "@/components/ui/tooltip";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import { useToast } from "@/components/ui/toast";
 import { useResizableWidth } from "@/hooks/useResizableWidth";
 import { useFormatter } from "@/i18n";
@@ -54,8 +61,6 @@ import {
 } from "@/pages/chat/artifacts";
 
 const PANEL_DEFAULT_WIDTH = 560;
-const PANEL_MIN_WIDTH = 360;
-const PANEL_MAX_FRACTION = 0.6;
 const PANEL_WIDTH_KEY = "xtm-chat-artifact-panel-width";
 
 const TOKEN_CLASS: Record<TokenKind, string> = {
@@ -342,11 +347,12 @@ function ArtifactHeader({
           <OverflowMenu
             items={switchItems}
             label={t_i18n("Switch artifact")}
-            trigger={<span className="truncate content-base font-medium text-default-primary">{artifact.filename}</span>}
+            className="min-w-0 max-w-full"
+            trigger={<TruncatedText text={artifact.filename} className="content-base font-medium text-default-primary" />}
           />
         ) : (
-          <span data-testid="artifact-title" className="min-w-0 truncate content-base font-medium text-default-primary">
-            {artifact.filename}
+          <span data-testid="artifact-title" className="min-w-0">
+            <TruncatedText text={artifact.filename} className="content-base font-medium text-default-primary" />
           </span>
         )}
         {!version.complete && (
@@ -409,6 +415,8 @@ function ArtifactHeader({
           <OverflowMenu
             items={exportItems}
             label={t_i18n("Export {filename}", { filename: artifact.filename })}
+            size="sm"
+            className="size-6 p-0"
             trigger={<DsIcon name="download" size={16} aria-hidden />}
           />
           {onChat && !editing?.active && (
@@ -527,7 +535,13 @@ function ArtifactHeader({
 
 /* ---------- The panel ---------- */
 
-function ArtifactView(props: ArtifactPanelProps & { fill?: boolean }) {
+function ArtifactView(
+  props: ArtifactPanelProps & {
+    fill?: boolean;
+    /** Receives the view's close, the discard confirm included, for a dismiss the view does not own (Escape, the overlay). */
+    closeRef?: { current: (() => Promise<void>) | null };
+  },
+) {
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
   const shown = activeArtifact(props.state);
@@ -555,7 +569,7 @@ function ArtifactView(props: ArtifactPanelProps & { fill?: boolean }) {
   const { artifact, version, index } = shown;
   // Source while streaming HTML: a half-written page in an iframe flickers.
   const effectiveView = streaming && artifact.language === "html" ? "source" : view;
-  const { onSaveVersion, onClose, ...headerProps } = props;
+  const { onSaveVersion, onClose, closeRef, ...headerProps } = props;
   const dirty = draft !== null && draft !== version.content;
   const leaveEdit = async (): Promise<boolean> => {
     if (!dirty) return true;
@@ -600,6 +614,7 @@ function ArtifactView(props: ArtifactPanelProps & { fill?: boolean }) {
       onClose();
     }
   };
+  if (closeRef) closeRef.current = close;
   return (
     <div className="flex h-full min-h-0 flex-col bg-elevation-default">
       <ArtifactHeader
@@ -648,18 +663,34 @@ function ArtifactView(props: ArtifactPanelProps & { fill?: boolean }) {
  * slides in (width from 0) the moment an artifact opens, so the transcript
  * column resizes smoothly instead of jumping.
  */
-function ArtifactDrawer(props: ArtifactPanelProps) {
+function ArtifactDrawer(props: ArtifactPanelProps & { available: number | null; onAvailable: (width: number) => void }) {
   const { t_i18n } = useFormatter();
+  const { available, onAvailable, ...viewProps } = props;
   const open = props.placement === "drawer" && !!activeArtifact(props.state);
+  const asideRef = useRef<HTMLElement | null>(null);
+  // The chat area the drawer shares (its parent row): the drawer never takes
+  // what the chat column needs (B1), whatever the viewport and the sidebar.
+  useEffect(() => {
+    const row = asideRef.current?.parentElement;
+    if (!row) return;
+    const measure = () => onAvailable(row.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [onAvailable]);
   const panel = useResizableWidth({
     defaultWidth: PANEL_DEFAULT_WIDTH,
     minWidth: PANEL_MIN_WIDTH,
-    maxWidth: (viewport) => Math.floor(viewport * PANEL_MAX_FRACTION),
+    maxWidth: (viewport) =>
+      available === null ? Math.floor(viewport * PANEL_MAX_FRACTION) : artifactDrawerMaxWidth(available),
     storageKey: PANEL_WIDTH_KEY,
     edge: "start",
   });
   return (
     <aside
+      ref={asideRef}
       aria-label={t_i18n("Artifact")}
       aria-hidden={!open}
       data-testid="artifact-drawer"
@@ -692,7 +723,7 @@ function ArtifactDrawer(props: ArtifactPanelProps) {
       )}
       {open && (
         <div className="h-full" style={{ width: panel.width }}>
-          <ArtifactView {...props} />
+          <ArtifactView {...viewProps} />
         </div>
       )}
     </aside>
@@ -703,22 +734,49 @@ function ArtifactDrawer(props: ArtifactPanelProps) {
 export function ArtifactDialog(props: ArtifactPanelProps) {
   const shown = activeArtifact(props.state);
   const open = props.placement === "dialog" && !!shown;
+  // Escape and the overlay go through the view's close, so an unsaved edit
+  // asks before it is discarded (B5), like the header's close.
+  const closeRef = useRef<(() => Promise<void>) | null>(null);
+  const dismiss = () => {
+    if (closeRef.current) void closeRef.current();
+    else props.onClose();
+  };
   return (
-    <Dialog open={open} onOpenChange={(next) => !next && props.onClose()}>
-      <DialogContent data-testid="artifact-dialog" className="flex h-[85vh] max-w-[min(1200px,92vw)] flex-col gap-0 overflow-hidden p-0">
+    <Dialog open={open} onOpenChange={(next) => !next && dismiss()}>
+      {/* The header carries the one close of this view (B4): the dialog's own is hidden. */}
+      <DialogContent
+        data-testid="artifact-dialog"
+        hideCloseButton
+        className="flex h-[85vh] max-w-[min(1200px,92vw)] flex-col gap-0 overflow-hidden p-0"
+      >
         <DialogTitle className="sr-only">{shown?.artifact.filename ?? ""}</DialogTitle>
-        {open && <ArtifactView {...props} />}
+        {open && <ArtifactView {...props} closeRef={closeRef} />}
       </DialogContent>
     </Dialog>
   );
 }
 
-/** Both placements; the page puts this beside the chat panel. */
+/**
+ * Both placements; the page puts this beside the chat panel. Where the chat
+ * area is too narrow for the drawer beside a usable chat column, the artifact
+ * opens in the dialog, and the placement switch is left out.
+ */
 export function ArtifactSurface(props: ArtifactPanelProps): ReactNode {
+  const [available, setAvailable] = useState<number | null>(null);
+  const onAvailable = useCallback((width: number) => setAvailable(width), []);
+  const narrow = available !== null && !artifactDrawerFits(available);
+  const placement: ArtifactPlacement = narrow ? "dialog" : props.placement;
+  const onPlacementChange = narrow ? undefined : props.onPlacementChange;
   return (
     <>
-      <ArtifactDrawer {...props} />
-      <ArtifactDialog {...props} />
+      <ArtifactDrawer
+        {...props}
+        placement={placement}
+        onPlacementChange={onPlacementChange}
+        available={available}
+        onAvailable={onAvailable}
+      />
+      <ArtifactDialog {...props} placement={placement} onPlacementChange={onPlacementChange} />
     </>
   );
 }

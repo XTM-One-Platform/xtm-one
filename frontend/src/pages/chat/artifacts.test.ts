@@ -79,6 +79,51 @@ describe("artifactsReducer", () => {
     expect(s.artifacts[0].versions[0].fileId).toBe("abc");
   });
 
+  // UX round 1, B2: a versioned panel is tested with three same-name files.
+  it("offers every same-name file of the conversation as a version, whichever is opened", () => {
+    const files = [
+      { fileId: "F1", content: "v1" },
+      { fileId: "F2", content: "v2" },
+      { fileId: "F3", content: "v3" },
+    ];
+    const s = artifactsReducer(EMPTY_ARTIFACTS, { type: "loaded-all", filename: "notes.md", files, openFileId: "F1" });
+    const shown = activeArtifact(s);
+    expect(shown?.artifact.versions.map((v) => v.content)).toEqual(["v1", "v2", "v3"]);
+    expect(shown?.index).toBe(0);
+    expect(shown?.version.content).toBe("v1");
+    const again = artifactsReducer(s, { type: "loaded-all", filename: "notes.md", files, openFileId: "F3" });
+    expect(again.artifacts[0].versions).toHaveLength(3);
+    expect(activeArtifact(again)?.index).toBe(2);
+  });
+
+  it("keeps a streamed version once and its order when the stored files load", () => {
+    let s = progress(EMPTY_ARTIFACTS, { filename: "notes.md", offset: 0, append: "v2", done: true });
+    s = artifactsReducer(s, {
+      type: "loaded-all",
+      filename: "notes.md",
+      files: [
+        { fileId: "F1", content: "v1" },
+        { fileId: "F2", content: "v2" },
+      ],
+      openFileId: "F2",
+    });
+    expect(s.artifacts[0].versions.map((v) => v.fileId)).toEqual(["f1", "f2"]);
+    expect(activeArtifact(s)?.index).toBe(1);
+  });
+
+  it("marks a stored version past the cap as too large", () => {
+    const s = artifactsReducer(EMPTY_ARTIFACTS, {
+      type: "loaded-all",
+      filename: "notes.md",
+      files: [
+        { fileId: "F1", content: null },
+        { fileId: "F2", content: "v2" },
+      ],
+      openFileId: "F1",
+    });
+    expect(activeArtifact(s)?.version.tooLarge).toBe(true);
+  });
+
   it("marks a too large artifact without its text", () => {
     const s = progress(EMPTY_ARTIFACTS, { too_large: true, done: true });
     expect(activeArtifact(s)?.version.tooLarge).toBe(true);

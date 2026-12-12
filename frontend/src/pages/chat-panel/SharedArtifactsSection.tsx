@@ -25,6 +25,8 @@ import { Icon as DsIcon } from "@filigran/design-system";
 import { useSharedArtifacts, type SharedArtifact } from "@/hooks/api/useChatApi";
 import { useFormatter } from "@/i18n";
 import { ARTIFACT_SHARE_PERMISSION_LABELS } from "@/lib/constants";
+import { SidebarSection } from "@/pages/chat-panel/SidebarSection";
+import { sidebarRowClass, sidebarRowIconClass } from "@/pages/chat-panel/sidebar-row";
 
 export function SharedArtifactsSection({
   query,
@@ -41,30 +43,33 @@ export function SharedArtifactsSection({
   }, [shared, query]);
   if (matching.length === 0) return null;
   return (
-    <div className="p-2 pt-1" data-testid="shared-artifacts">
-      <p className="px-3 pb-1.5 pt-2 content-caption font-medium uppercase tracking-wide text-default-secondary">
-        {t_i18n("Artifacts shared with me")}
-      </p>
-      <div className="space-y-0.5">
-        {matching.map((item) => {
-          const tier = item.permission === "config" ? "config" : "read_only";
-          return (
-            <button
-              key={`${item.conversation_id}:${item.filename}`}
-              type="button"
-              data-testid="shared-artifact"
-              onClick={() => onOpen(item)}
-              className="flex w-full min-w-0 items-center gap-2 rounded-sm px-3 py-1.5 text-left transition-colors hover:bg-elevation-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-            >
-              <DsIcon name="file" size={16} aria-hidden className="shrink-0 text-default-secondary" />
-              <span className="min-w-0 flex-1 truncate content-base text-default-primary">{item.filename}</span>
-              <span className="shrink-0 content-compact text-default-secondary">
+    <SidebarSection title={t_i18n("Artifacts shared with me")} testId="shared-artifacts">
+      {matching.map((item) => {
+        const tier = item.permission === "config" ? "config" : "read_only";
+        return (
+          // data-ds-exempt: a sidebar row, the conversation row's frame (sidebarRowClass); the DS has no list row.
+          <button
+            key={`${item.conversation_id}:${item.filename}`}
+            type="button"
+            data-ds-exempt="sidebar-row"
+            data-testid="shared-artifact"
+            onClick={() => onOpen(item)}
+            className={sidebarRowClass(false)}
+          >
+            <div className={sidebarRowIconClass(false)}>
+              <DsIcon name="file" size={16} aria-hidden />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate content-compact font-medium" title={item.filename}>
+                {item.filename}
+              </p>
+              <p className="mt-0.5 truncate content-caption text-default-secondary">
                 {t_i18n(ARTIFACT_SHARE_PERMISSION_LABELS[tier])}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-    </div>
+              </p>
+            </div>
+          </button>
+        );
+      })}
+    </SidebarSection>
   );
 }
