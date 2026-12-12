@@ -7276,7 +7276,7 @@ async def execute_assignment_run(
             # --- Learned skill (#914): a built-in agent records durable lessons ---
             from app.services.builtin_tools import build_learned_lesson_tool, offers_learned_lesson_tool
 
-            if offers_learned_lesson_tool(is_builtin=agent.is_builtin):
+            if await offers_learned_lesson_tool(is_builtin=agent.is_builtin, agent=agent):
                 composite.add_tools(
                     *build_learned_lesson_tool(
                         agent_id=str(agent.id),
@@ -7305,25 +7305,6 @@ async def execute_assignment_run(
                         *build_organization_context_write_tools(
                             user_id=str(effective_user_id),
                             caller_is_admin=_org_acting_admin,
-                            agent_name=agent.name,
-                        )
-                    )
-
-            # --- Inventory writes (opt-in, administrators only, #5188) ---
-            if "inventory" in agent_builtin_tool_ids and effective_user_id:
-                from app.models.user import User as _InvActingUser
-                from app.services.builtin_tools import build_inventory_write_tools, offers_inventory_write
-
-                _inv_acting_admin = bool(getattr(await db.get(_InvActingUser, effective_user_id), "is_admin", False))
-                if offers_inventory_write(
-                    agent_builtin_tool_ids,
-                    acting_user_id=str(effective_user_id),
-                    acting_is_admin=_inv_acting_admin,
-                ):
-                    composite.add_tools(
-                        *build_inventory_write_tools(
-                            user_id=str(effective_user_id),
-                            caller_is_admin=_inv_acting_admin,
                             agent_name=agent.name,
                         )
                     )

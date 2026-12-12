@@ -207,7 +207,7 @@ identified like any asset; the profile has no AI list, no field, category, impor
 - **Sync with OpenAEV**: the assets import reads `/api/ai_targets/search` beside the endpoints; the outbound
   assets sync creates and updates XTM One-owned AI target assets through `/api/ai_targets`, deletes only what it
   created, and never writes a row an OpenAEV inbound sync owns.
-- **Agents** read them with `get_organization(category="assets_exposure", query="category:ai_target")`;
+- **Agents** read them with `get_organization_context(category="assets_exposure", query="category:ai_target")`;
   the fleet prerequisite is `profile:ai_targets`.
 - **CTEM > Inventory**: no AI tab; the Assets tab filtered on category `ai_target`.
 
@@ -251,11 +251,13 @@ the merged records hold (hostname, FQDN, cloud resource id, directory device id,
 endpoint URL). A merged asset whose only source is `opencrq` (the inbound side, #4193) is never pushed back.
 
 Deduplication: the write goes through `supportingAssets.upsertPushedAssets` (OpenCRQ #669), which resolves each
-asset with OpenCRQ's identity matcher and answers the canonical id; a run on an OpenCRQ that does not serve it (or
-its withdrawal `supportingAssets.withdrawPushedAssets`) is refused and writes nothing, never falling back to
-`createSupportingAsset`. Before any create the planner also links a new asset to an existing OpenCRQ asset when a
-strong identity key (hostname / FQDN, cloud resource id, device id, hardware UUID, normalised URL) names exactly
-one of them; a name alone never links. An asset leaving XTM One or the filters withdraws XTM One's observation only.
+asset with OpenCRQ's identity matcher and answers the canonical id. Each pushed asset names in `sameAs` the connector
+records behind it (`source`, `external_id` of every non-OpenCRQ record): XTM One reads the same OpenAEV assets OpenCRQ's
+connector reads, so OpenCRQ joins the asset holding that record before any matcher tier (OpenCRQ #767). A run on an
+OpenCRQ that does not serve the push taking `sameAs` (or its withdrawal `supportingAssets.withdrawPushedAssets`) is
+refused and writes nothing, never falling back to `createSupportingAsset`. Before any create the planner also links a
+new asset to the OpenCRQ asset holding one of its connector records, else to the one a strong identity key (hostname
+/ FQDN, cloud resource id, device id, hardware UUID, normalised URL) names exactly; a name alone never links. An asset leaving XTM One or the filters withdraws XTM One's observation only.
 
 ### Outbound to OpenCTI (#1982 S3)
 
@@ -537,7 +539,7 @@ categories not used, one hand-set category per device being coarser than the gro
 hardware CIs a `cmdb_rel_ci` names as their children). A group whose member list failed or passed 20,000 is
 answered without members and keeps the stored ones.
 
-The agent row tools write the records too: `upsert_inventory_rows` and `remove_inventory_rows` on
+The agent row tools write the records too: `upsert_organization_rows` and `remove_organization_rows` on
 `assets` or `asset_groups` plan against the records the call addresses (`organization_context_rows.
 plan_record_upsert` / `plan_record_remove`, keyed on `(source, external_id)`, a field the source does not send
 kept from the record) and write through `organization_asset_records.write_rows` / `remove_rows` with origin
@@ -565,7 +567,7 @@ override, kept across syncs; then a CPE a source reported; else `unresolved`). T
 (`derive_tech_stack`, `tech_stack_inventory`, `GET /organization-context/inventory/tech-stack`) is retired:
 the Software tab and `GET /organization-context/software` replace it, and `GET /assets/by-software` lists the
 assets running a product.
-- `get_organization(category="software")` answers the organization's Software entities (synced and
+- `get_organization_context(category="software")` answers the organization's Software entities (synced and
   hand-typed, with versions, CPE and asset count) once the store holds one, and the profile rows before.
   The name `tech_stack` is retired with no alias (Sam, 24 Nov 2026): the category, the rows section, the
   import and sync section and the outbound pairing are all `software`. `s1495swprofile01` turned each profile
@@ -574,10 +576,10 @@ assets running a product.
   `s1495swfield01` renamed the profile field itself to `software`; `s1495products01` renames the product list
   each asset and asset group carries (`assets_exposure[].products`, `asset_groups[].products`, the inventory
   store's `fields.products`, the CSV column `products`) and the scope gate's `reconcile.products`.
-- `upsert_inventory_rows(section="software")` writes Software entities, not profile rows:
+- `upsert_organization_rows(section="software")` writes Software entities, not profile rows:
   a row whose vendor and product a software already carries is reported `unchanged` and never overwritten;
   a new one becomes a hand-typed Software (`create_software`, its typed version stored as a version). Rows are
-  never removed by source (`remove_inventory_rows` refuses the section). Before the organization has a
+  never removed by source (`remove_organization_rows` refuses the section). Before the organization has a
   profile (no asset store yet), the rows land in the profile as before.
 
 ### 9.4 SBOM import
@@ -688,7 +690,7 @@ Writes (administrators, audited `entity_type organization_context`, `entity_name
   version again changes nothing. A synced software is attached by its sources only (422).
 - `DELETE /api/v1/organization-context/software/{id}/installations/{asset_id}?version=`: remove the hand
   attachment (every version when `version` is empty); 404 when the asset holds none.
-- Agents: `upsert_inventory_rows` section `software` with rows carrying `asset_id` (and `vendor`, `product`,
+- Agents: `upsert_organization_rows` section `software` with rows carrying `asset_id` (and `vendor`, `product`,
   `version`, or `detach: true`) attach or detach the software by hand on that asset, typing it by hand when
   no software has that vendor and product (`attach_software_by_name`); preview with `apply` false, one audit
   entry and one rebuild per call, the same 422 for a synced software. Rows with and without `asset_id` go in
