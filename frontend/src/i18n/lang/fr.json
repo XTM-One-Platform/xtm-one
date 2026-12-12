@@ -24195,7 +24195,7 @@
   "Findings push to {module} enabled": "Envoi des constats vers {module} activé",
   "The destination was not enabled": "La destination n’a pas été activée",
   "{source} purged": "{source} purgée",
-  "{source} ({count, plural, one {# open finding} other {# open findings}})": "{source} ({count, plural, one {# constat ouvert} other {# constats ouverts}})",
+  "{count, plural, one {# open finding} other {# open findings}}": "{count, plural, one {# constat ouvert} other {# constats ouverts}}",
   "{source} ({count})": "{source} ({count})",
   "Its findings are withdrawn at the next run.": "Ses constats sont retirés à la prochaine exécution.",
   "Disable the push to {module}?": "Désactiver l’envoi vers {module} ?",
