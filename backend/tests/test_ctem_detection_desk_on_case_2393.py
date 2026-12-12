@@ -102,9 +102,10 @@ async def test_both_gaps_are_listed_on_the_case_with_draft_and_history(
     # Every desk item carries the case, under the desk's own key (the gate trigger takes it).
     assert [i["payload"]["ctem_case_id"] for i in filed] == [str(env.case.id)] * 2
     # #4380: keyed by asset x technique x root cause; no technique named, the inject keeps it apart.
+    # #5206: the case first, so another case files its own item.
     assert [i["correlation_key"] for i in filed] == [
-        f"{desk.REMEDIATION_PREFIX}host-1:T1059.001:no_rule",
-        f"{desk.REMEDIATION_PREFIX}host-1:inject-inj-2:broken_collector",
+        f"{desk.REMEDIATION_PREFIX}{env.case.id}:host-1:T1059.001:no_rule",
+        f"{desk.REMEDIATION_PREFIX}{env.case.id}:host-1:inject-inj-2:broken_collector",
     ]
     assert all(i["needs_human"] is True and i["ask"]["recommendation"] == "done" for i in filed)
     assert "title: powershell encoded" in filed[0]["description"]
