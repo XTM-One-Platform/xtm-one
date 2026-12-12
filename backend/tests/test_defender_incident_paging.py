@@ -176,6 +176,29 @@ async def test_two_500s_with_expand_then_a_lighter_page_says_alerts_were_not_exp
 
 
 @pytest.mark.asyncio
+async def test_the_page_after_a_lighter_read_keeps_expand_alerts(monkeypatch):
+    """#5095 review: a lighter page's own nextLink lacks $expand; the next page asks with it."""
+    light_link = f"{_URL}?%24top=10&%24skip=10"
+    graph = _Scripted(
+        [
+            _500,
+            _500,
+            {"value": [_incident(n) for n in range(10)], "@odata.nextLink": light_link},
+            {"value": [_incident(n) for n in range(10, 20)]},
+            {"value": []},
+        ]
+    )
+
+    body = await _call(monkeypatch, graph, created_after="2026-12-01", count=50, output="json")
+
+    following = _query(graph.calls[3]["url"])
+    assert following["$expand"] == "alerts"
+    assert following["$skip"] == "10"
+    assert body["count"] == 20
+    assert body["alerts_not_expanded"] == [str(n) for n in range(10)]
+
+
+@pytest.mark.asyncio
 async def test_three_500s_answer_the_partial_result_and_its_token(monkeypatch):
     first = {"value": [_incident(n) for n in range(50)]}
     graph = _Scripted([first, _500, _500, _500])
