@@ -44,6 +44,11 @@ const CASE_SIGNAL_TYPE_LABEL = {
   blind_spot: "Blind spot or coverage gap",
 } as const satisfies Record<CaseSignalType, string>;
 
+/** The English label of a known trigger path (the catalog key), or null for a path this build does not know. */
+export function caseSignalTypeLabel(path: string): string | null {
+  return (CASE_SIGNAL_TYPES as readonly string[]).includes(path) ? CASE_SIGNAL_TYPE_LABEL[path as CaseSignalType] : null;
+}
+
 /** The Signal type values of a case: its trigger paths, or "none" when its reader sees no signal. */
 export function caseSignalTypes(row: { signal_types?: readonly string[] | null }): string[] {
   const types = row.signal_types ?? [];

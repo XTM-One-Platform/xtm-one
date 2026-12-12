@@ -40,6 +40,8 @@ type WhyCase = Pick<
   | "primary_asset_count"
   | "scoping"
   | "product_label"
+  | "title"
+  | "trigger_path"
 >;
 
 /** The type of a case: threat first (an actor or campaign is the why), then the CVE facts, then a control. */
@@ -54,7 +56,7 @@ export function caseWhyType(kase: WhyCase): CaseWhyType {
 
 /** One fact of the header: a part of the why line or a tile, never both. `value` is never empty. */
 export interface CaseWhyFact {
-  key: "relevance" | "exposure" | "kev" | "cvss" | "epss" | "assets" | "primary_assets" | "cve" | "subject";
+  key: "relevance" | "exposure" | "kev" | "cvss" | "epss" | "assets" | "primary_assets" | "cve" | "subject" | "path";
   value: string | number;
   /** The second number of a fact (the relevance bar, the CVSS version, the CVEs not named), when there is one. */
   extra?: string | number | null;
@@ -62,8 +64,30 @@ export interface CaseWhyFact {
   items?: readonly string[];
 }
 
-/** The facts the why line says in words: the subject and the CVEs. Every other fact is a tile. */
-const LINE_FACTS: ReadonlySet<CaseWhyFact["key"]> = new Set(["subject", "cve"]);
+/** The facts the why line says in words: the trigger path, the subject and the CVEs. Every other fact is a tile. */
+const LINE_FACTS: ReadonlySet<CaseWhyFact["key"]> = new Set(["path", "subject", "cve"]);
+
+const sameText = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * The control a misconfiguration case is about (UX r5 B1): the product label when the loop set one,
+ * else the subject the first visible open signal names, when it says more than the case title.
+ */
+function controlSubject(kase: WhyCase): string | null {
+  if (kase.product_label) return kase.product_label;
+  for (const issue of kase.issues ?? []) {
+    if (isRestrictedIssue(issue) || !issue.open || issue.source !== "signal") continue;
+    const name = (issue.name ?? "").trim();
+    if (name && !sameText(name, kase.title ?? "")) return name;
+  }
+  return null;
+}
+
+/** The trigger path a misconfiguration case was opened on (UX r5 B1): the first known one of its signals, else the case's own. */
+function misconfigurationPath(kase: WhyCase): string | null {
+  const paths = kase.signal_types ?? [];
+  return paths.find((p) => MISCONFIGURATION_PATHS.has(p)) ?? (kase.trigger_path && MISCONFIGURATION_PATHS.has(kase.trigger_path) ? kase.trigger_path : null);
+}
 
 function firstCves(kase: WhyCase, max = 2): { shown: string[]; more: number } {
   const all = [
@@ -108,13 +132,21 @@ export function caseWhyFacts(kase: WhyCase): { type: CaseWhyType; facts: CaseWhy
     if (primary != null) facts.push({ key: "primary_assets", value: primary });
     return { type, facts };
   }
-  if (kase.product_label) facts.push({ key: "subject", value: kase.product_label });
+  if (type === "misconfiguration") {
+    // The why in words even with no product label (UX r5 B1): the trigger path, then the control.
+    const path = misconfigurationPath(kase);
+    if (path) facts.push({ key: "path", value: path });
+    const subject = controlSubject(kase);
+    if (subject) facts.push({ key: "subject", value: subject });
+  } else if (kase.product_label) {
+    facts.push({ key: "subject", value: kase.product_label });
+  }
   if (assets != null) facts.push({ key: "assets", value: assets });
   if (primary != null) facts.push({ key: "primary_assets", value: primary });
   return { type, facts };
 }
 
-/** The facts the why line says: the subject and the CVEs, never a tile. */
+/** The facts the why line says: the trigger path, the subject and the CVEs, never a tile. */
 export function caseWhyLineFacts(facts: readonly CaseWhyFact[]): CaseWhyFact[] {
   return facts.filter((fact) => LINE_FACTS.has(fact.key));
 }

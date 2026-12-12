@@ -147,11 +147,53 @@ describe("CaseAttentionNow: the why of a case by its type (#5128)", () => {
 
   it("says why a misconfiguration case is open: the control in the line, its assets in a tile, never the severity the priority chip shows", () => {
     render(MISCONFIG);
-    expect(screen.getByTestId("ctem-case-attention-why").textContent).toBe("Entra ID conditional access");
+    expect(screen.getByTestId("ctem-case-attention-why").textContent).toBe("Control or evidence decay: Entra ID conditional access");
     expect(screen.getByTestId("ctem-case-why-tile-assets").textContent).toContain("4");
     expect(screen.queryByTestId("ctem-case-why-tile-severity")).toBeNull();
     expect(screen.getByTestId("ctem-case-attention-now").textContent).not.toContain("P2");
     expect(screen.queryByTestId("ctem-case-why-tile-cvss")).toBeNull();
+  });
+
+  it("says why a misconfiguration case with no product label is open: its trigger path and the control its signal names (UX r5 B1)", () => {
+    const noLabel = kase({
+      ...MISCONFIG,
+      product_label: null,
+      issues: [
+        { source: "signal", external_id: "s1", open: true, name: "Conditional access policy CA-07", trigger_path: "control_decay" },
+      ] as CtemCaseDetail["issues"],
+    });
+    expect(caseWhyFacts(noLabel).facts.map((f) => f.key)).toEqual(["path", "subject", "assets"]);
+    render(noLabel);
+    expect(screen.getByTestId("ctem-case-attention-title")).toBeTruthy();
+    expect(screen.getByTestId("ctem-case-attention-why").textContent).toBe("Control or evidence decay: Conditional access policy CA-07");
+  });
+
+  it("names the trigger path alone when the signal repeats the case title, and translates it (UX r5 B1)", () => {
+    const sameAsTitle = kase({
+      ...MISCONFIG,
+      product_label: null,
+      issues: [{ source: "signal", external_id: "s1", open: true, name: "MFA disabled on admin accounts" }] as CtemCaseDetail["issues"],
+    });
+    expect(caseWhyFacts(sameAsTitle).facts.map((f) => f.key)).toEqual(["path", "assets"]);
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseAttentionNow c={sameAsTitle} now={NOW} onChanged={() => undefined} />
+      </MemoryRouter>,
+      { locale: "fr" },
+    );
+    expect(screen.getByTestId("ctem-case-attention-why").textContent).toBe("Dégradation d'un contrôle ou de sa preuve");
+  });
+
+  it("draws no Why title over tiles alone when the case has no why (UX r5 B1)", () => {
+    rights.decide = false;
+    try {
+      render(kase({ signal_types: [], remediation_kind: "other", kev_count: 0, max_cvss: null, issues: [], asset_count: 3, primary_asset_count: 0 }));
+      expect(screen.getByTestId("ctem-case-why-tiles")).toBeTruthy();
+      expect(screen.queryByTestId("ctem-case-attention-title")).toBeNull();
+      expect(screen.queryByTestId("ctem-case-attention-why")).toBeNull();
+    } finally {
+      rights.decide = true;
+    }
   });
 
   it("draws the tiles in the viewer's language: localized CVSS and the product's terms in fr, the locale's list separator in ja (UX r4 B2)", () => {

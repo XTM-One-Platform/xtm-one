@@ -25,6 +25,7 @@ import { formatList } from "@/lib/format-list";
 import { exactPercent, formatCount } from "@/lib/number-format";
 import { useFormatter } from "@/i18n";
 import { CasesBulkActions } from "./CasesBulkActions";
+import { caseSignalTypeLabel } from "./cases-signal-type";
 import { NEXT_ACTION_DIALOG } from "./CasesAttentionBand";
 import { caseAttention, caseOpenedAt } from "./case-attention";
 import { cvssCellText } from "./case-cvss-line";
@@ -52,6 +53,7 @@ const FACT_ICON: Record<CaseWhyFact["key"], IconName> = {
   primary_assets: "gem",
   cve: "bug",
   subject: "signpost",
+  path: "signpost",
 };
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
@@ -63,8 +65,12 @@ function exposureText(value: string, t: Translate): string {
 // To one decimal: most EPSS are under 1%, which a whole percent would draw as 0% (#4442).
 const percent = (value: number, locale: string): string => exactPercent(locale, value);
 
-/** One fact of the why line, in words: the subject, or the CVEs joined in the viewer's language. */
+/** One fact of the why line, in words: the trigger path by its label, the subject, or the CVEs joined in the viewer's language. */
 function factPhrase(fact: CaseWhyFact, t: Translate, locale: string): string {
+  if (fact.key === "path") {
+    const label = caseSignalTypeLabel(String(fact.value));
+    return label ? t(label) : "";
+  }
   if (fact.key !== "cve") return String(fact.value);
   const cves = formatList(fact.items ?? [String(fact.value)], locale);
   return fact.extra ? t("{cves} and {count, plural, one {# more} other {# more}}", { cves, count: fact.extra }) : cves;
@@ -102,10 +108,17 @@ function factTile(fact: CaseWhyFact, t: Translate, locale: string): { label: str
 
 /** The why line: the facts no tile shows, in words, joined in the viewer's language (UX r4 B2). */
 function caseWhyLine(facts: readonly CaseWhyFact[], t: Translate, locale: string): string {
-  const phrases = caseWhyLineFacts(facts)
+  const line = caseWhyLineFacts(facts);
+  const path = line.find((fact) => fact.key === "path");
+  const pathText = path ? factPhrase(path, t, locale) : "";
+  const phrases = line
+    .filter((fact) => fact.key !== "path")
     .map((fact) => factPhrase(fact, t, locale))
     .filter((p) => p.length > 0);
-  return phrases.length > 0 ? formatList(phrases, locale) : "";
+  const rest = phrases.length > 0 ? formatList(phrases, locale) : "";
+  // A misconfiguration says how it was found, then the control (UX r5 B1): "Control or evidence decay: MFA policy".
+  if (pathText && rest) return t("{label}: {detail}", { label: pathText, detail: rest });
+  return pathText || rest;
 }
 
 export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseDetail; now: number; onChanged: () => void }) {
@@ -125,7 +138,8 @@ export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseDetail; now
   return (
     <Card data-testid="ctem-case-attention-now" data-case-type={type}>
       <CardContent className="flex flex-col gap-3 p-4">
-        {(why || tiles.length > 0) && (
+        {/* No why, no title (UX r5 B1): the tiles alone never sit under a "Why" heading. */}
+        {(why || dialog) && (
           <div className="flex min-w-0 flex-col gap-1">
             {/* The shared section title of the CTEM pages, h3 in the case page outline (UX r1 B1). */}
             <CtemWidgetHeader
