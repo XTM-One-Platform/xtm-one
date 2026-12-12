@@ -20,7 +20,9 @@ call :func:`move` and add the event it answers:
   status the gate's next step implies (:data:`GATE_NEXT`).
 - :func:`after_ticket`: a ticket or a remediation plan moves the case to
   ``remediating``; the ticket done on a case with a re-test plan moves it to
-  ``validating``.
+  ``validating``. Neither a ticket, a plan nor an applied change takes a case
+  out of ``waiting_decision`` while it waits on an open gate (#4974, #5115):
+  state and ``waiting_on`` never disagree.
 - :func:`after_validation`: a pending re-test moves it to ``validating``; a
   failed one sends an open case back to ``remediating``.
 
@@ -247,15 +249,30 @@ def after_ticket(
     return None
 
 
-def after_remediation_plan(case: CtemCase, at: datetime, *, actor: str, evidence: str | None) -> CtemCaseEvent | None:
-    """A treatment plan attached to the case records the remediation decided."""
+def after_remediation_plan(
+    case: CtemCase, at: datetime, *, actor: str, evidence: str | None, gated: bool = False
+) -> CtemCaseEvent | None:
+    """A treatment plan attached to the case records the remediation decided.
+
+    *gated* (#5115): the case waits on an open gate (``ctem_gate_order.waits_on_gate``); it stays in
+    ``waiting_decision`` and the gate's answer sets the next state, as for a ticket (#4974).
+    """
+    if gated and case.state == "waiting_decision":
+        return None
     if case.state not in OPEN_STATES or not (case.state == "waiting_decision" or _forward(case.state, "remediating")):
         return None
     return move(case, "remediating", at, actor=actor, reason="remediation decided", evidence=evidence)
 
 
-def after_applied_change(case: CtemCase, at: datetime, *, actor: str, evidence: str) -> CtemCaseEvent | None:
-    """A change applied through an integration (#2061) means the remediation is under way."""
+def after_applied_change(
+    case: CtemCase, at: datetime, *, actor: str, evidence: str, gated: bool = False
+) -> CtemCaseEvent | None:
+    """A change applied through an integration (#2061) means the remediation is under way.
+
+    *gated* (#5115): a case in ``waiting_decision`` on an open gate is never moved here (#4974).
+    """
+    if gated and case.state == "waiting_decision":
+        return None
     if case.state not in OPEN_STATES or not (case.state == "waiting_decision" or _forward(case.state, "remediating")):
         return None
     return move(case, "remediating", at, actor=actor, reason="change applied through an integration", evidence=evidence)

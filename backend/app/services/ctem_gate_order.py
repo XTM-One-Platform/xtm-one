@@ -144,14 +144,34 @@ def decision_deadline_of(item: Mapping[str, Any]) -> Any:
     return ((ask if isinstance(ask, Mapping) else {}).get("deadline")) or item.get("due_at")
 
 
+def deadline_passed(deadline: Any, now: datetime | None = None) -> bool:
+    """Whether a decision's *deadline* (a datetime or ISO-8601 text) is behind *now* (#5115). Pure.
+
+    The case read surfaces it as ``overdue`` on each pending decision; an unreadable or absent
+    deadline is never overdue.
+    """
+    if deadline in (None, ""):
+        return False
+    if isinstance(deadline, datetime):
+        parsed = deadline
+    else:
+        try:
+            parsed = datetime.fromisoformat(str(deadline).strip().replace("Z", "+00:00"))
+        except ValueError:
+            return False
+    parsed = parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+    return parsed < (now or datetime.now(UTC))
+
+
 async def pending_decisions(
     case_id: str, *, user_id: str, state: str | None = None, fixed_version: str | None = None
 ) -> list[dict[str, Any]]:
     """The open decisions *case_id* waits on that *user_id* may read (#2782), oldest first.
 
-    One ``{work_item_id, key, title, deadline, filed_for_version, stale}`` per open
+    One ``{work_item_id, key, title, deadline, overdue, filed_for_version, stale}`` per open
     ``needs_human`` item keyed ``ctem:<x>:<case id>``, read with the user's own
-    work-item visibility: ``filed_for_version`` is the case's fixed version when the
+    work-item visibility: ``overdue`` true when its deadline passed (#5115),
+    ``filed_for_version`` the case's fixed version when the
     decision was filed, ``stale`` true when the case moved to another one since
     (*fixed_version*, #3484). Never raises: an unreadable list answers ``[]``, so a
     case read never fails on it. A case in a closed *state* waits on nobody and
@@ -179,6 +199,7 @@ async def pending_decisions(
             "key": item.get("correlation_key"),
             "title": item.get("title"),
             "deadline": decision_deadline_of(item),
+            "overdue": deadline_passed(decision_deadline_of(item)),
             **decision_version(item.get("payload"), fixed_version),
             "_at": item.get("created_at") or "",
         }

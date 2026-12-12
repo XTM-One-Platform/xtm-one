@@ -1298,15 +1298,22 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         package=case_loop.gate_package_ref(before, gate, current_package),
                         history=before,
                     )
+                gated = False
+                if applied_change is not None or treatment_plan is not None:
+                    from app.services.ctem_gate_order import waits_on_gate
+
+                    # #5115: a plan or an applied change under an open gate never takes the case out of
+                    # waiting_decision; the event is written and the gate's answer sets the next state.
+                    gated = await waits_on_gate(db, case)
                 if applied_change is not None:
-                    case_loop.record_applied_change(db, case, applied_change, actor=agent_id)
+                    case_loop.record_applied_change(db, case, applied_change, actor=agent_id, gated=gated)
                 if evidence_request is not None:
                     # The request parks the case on the person asked, its last answer resumes scoping.
                     case_loop.record_evidence_request(db, case, evidence_request, actor=agent_id, history=before)
                 if treatment_plan is not None:
                     history = (await store.events_of(db, [case.id])).get(case.id, [])
                     case_loop.record_treatment_plan(
-                        db, case, treatment_plan, view_of.treatment_plan_of(history), actor=agent_id
+                        db, case, treatment_plan, view_of.treatment_plan_of(history), actor=agent_id, gated=gated
                     )
                 if risk is not None:
                     case_loop.record_risk(db, case, risk, actor=agent_id)
@@ -2023,6 +2030,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             priority="high",
             correlation_key=f"ctem:remediation:{case.id}",
             payload={"ctem_case_id": str(case.id), "gate": decision_rules.GATE_KEY},
+            # #5115: the deadline is also the item's due date, so the platform's past-due rule flags it stale
+            # and reminds its recipients once it passes (the stale rule and the past-due tick read due_at).
+            due_at=decision_rules.decision_due_at(ask),
             needs_human=True,
             ask=ask,
             recipient=recipient,
