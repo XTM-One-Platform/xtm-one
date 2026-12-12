@@ -20869,7 +20869,6 @@
   "An account or an email address of your domains is written by a leak source": "漏洩ソースが自社ドメインのアカウントやメールアドレスを登録した",
   "A report or incident names one of your tracked organizations": "レポートやインシデントが追跡中の組織に言及した",
   "The evidence health pass finds a supporting asset with no evidence": "証跡ヘルススキャンが証跡のない支援資産を検出した",
-  "Not computed yet": "未計算",
   "{count, plural, one {{products} did not answer at {time}, cases unchanged.} other {{products} did not answer at {time}, cases unchanged.}}": "{count, plural, other {{products} は {time} に応答しませんでした。ケースは変更されていません。}}",
   "Open the {product} integration": "{product} の連携を開く",
   "Add a sync": "同期を追加",
@@ -21877,9 +21876,6 @@
   "Case opening was not changed": "ケースの起票は変更されませんでした",
   "CTEM case opening turned on or off": "CTEM ケースの起票のオンまたはオフ",
   "Risk and response": "リスクと対応",
-  "Organization profile tabs": "組織プロファイルのタブ",
-  "Unsaved": "未保存",
-  "{count, plural, one {# field not filled} other {# fields not filled}}": "{count, plural, other {未入力の項目 # 件}}",
   "{count, plural, one {# field not filled on this tab, reported by every agent that needs it.} other {# fields not filled on this tab, reported by every agent that needs them.}}": "{count, plural, other {このタブの未入力の項目 # 件（必要とするすべてのエージェントが報告）。}}",
   "Every field of this tab is filled.": "このタブの項目はすべて入力済みです。",
   "{count, plural, one {# more on {tab}.} other {# more on {tab}.}}": "{count, plural, other {{tab} にさらに # 件。}}",
@@ -24349,5 +24345,8 @@
   "Asset matches several in the module": "モジュール内の複数の資産に一致",
   "Asset without an identifier": "識別子のない資産",
   "No CVE, not accepted by the module": "CVE なし (モジュールが受け付けません)",
-  "Kind of finding not supported": "サポートされていない検出事項の種類"
+  "Kind of finding not supported": "サポートされていない検出事項の種類",
+  "About the cases configuration": "ケース設定について",
+  "Cases configuration sections": "ケース設定のセクション",
+  "How cases are prioritized, routed and synced with your ticketing. Every person who sees Cases reads it; administrators edit it.": "ケースの優先順位付け、担当割り当て、チケットシステムとの同期の方法です。ケースを閲覧できる全員が参照でき、管理者が編集します。"
 }
