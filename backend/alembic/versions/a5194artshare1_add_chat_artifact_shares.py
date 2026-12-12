@@ -16,7 +16,7 @@ Safety contract (backend/AGENTS.md > "Database migrations (safety)"):
   builds (``create_index_in_place``) on an empty table.
 
 Revision ID: a5194artshare1
-Revises: o5188orgcats01
+Revises: r5157ctemroles01
 Create Date: 2026-12-12 17:00:00.000000
 """
 
@@ -32,7 +32,7 @@ from app.core.migration_ddl import create_index_in_place, set_lock_timeout, term
 revision: str = "a5194artshare1"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "o5188orgcats01"
+down_revision: str | Sequence[str] | None = "r5157ctemroles01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
