@@ -30,19 +30,24 @@ CTEM agents also share one organization skill, "CTEM operator decisions for
 <organization>" (tag :data:`OPERATOR_DECISIONS_TAG`): the standing decisions a
 person states about how the organization runs its loop ("next time, stop
 proposing X"), written with ``scope="organization"`` and bound pinned to every
-CTEM agent, a fork's agents included, so the member that ranks or words an
+CTEM agent (a seeded CTEM built-in, or a home member of a CTEM fleet: a seeded
+one or a fork whose ``forked_from`` names one; never a tag or a tool group a
+person can set), so the member that ranks or words an
 action reads what the orchestrator was told. Its own cap keeps harness
 workarounds in the per-agent skills from crowding the decisions out.
 """
 
 from __future__ import annotations
 
+import logging
 import re
 import uuid
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+logger = logging.getLogger(__name__)
 
 #: Tag keying the learned skill of an agent: ``learned-for-agent:<agent id>``.
 AGENT_TAG_PREFIX = "learned-for-agent:"
@@ -205,16 +210,55 @@ async def find_learned_skill(db: AsyncSession, agent_id: Any) -> Any:
     return next((s for s in rows if tag in (s.tags or [])), None)
 
 
-def keeps_learned_skill(agent: Any) -> bool:
-    """Whether *agent* keeps a learned skill: a built-in, or a CTEM agent (a fork's copy included)."""
-    return bool(getattr(agent, "is_builtin", False)) or is_ctem_agent(agent)
+def is_seeded_ctem_agent(agent: Any) -> bool:
+    """A seeded CTEM agent: a built-in carrying the seed's ``ctem`` tag (tags are not a customer field)."""
+    return bool(getattr(agent, "is_builtin", False)) and "ctem" in (getattr(agent, "tags", None) or [])
 
 
-def is_ctem_agent(agent: Any) -> bool:
-    """A CTEM agent: tagged ``ctem`` (a seeded one and its copies) or holding the ``ctem`` group."""
-    from app.services.organization_context import holds_ctem_tools
+async def ctem_fleet_agent_ids(db: AsyncSession) -> set[str]:
+    """Ids of the home members of a CTEM fleet: a seeded one or a fork of one (``is_ctem_fleet``).
 
-    return "ctem" in (getattr(agent, "tags", None) or []) or holds_ctem_tools(agent)
+    The provenance is the fleet's own ``forked_from`` the fork wrote, never a tag or
+    a tool group a person can set on any agent they own (review of #5193).
+    """
+    from app.models.fleet import Fleet, FleetMember
+    from app.services.organization_context import is_ctem_fleet
+
+    rows = (
+        await db.execute(
+            select(FleetMember.agent_id, Fleet.slug, Fleet.is_builtin, Fleet.forked_from)
+            .join(Fleet, FleetMember.fleet_id == Fleet.id)
+            .where(FleetMember.role == "member")
+        )
+    ).all()
+    return {str(r[0]) for r in rows if is_ctem_fleet(slug=r[1], is_builtin=r[2], forked_from=r[3])}
+
+
+async def is_ctem_agent(db: AsyncSession, agent: Any) -> bool:
+    """A CTEM agent: a seeded CTEM built-in, or a home member of a CTEM fleet (a fork's copy included)."""
+    if getattr(agent, "is_builtin", False):
+        # A built-in's provenance is its seed: its tags say whether it is a CTEM agent.
+        return is_seeded_ctem_agent(agent)
+    return str(getattr(agent, "id", "")) in await ctem_fleet_agent_ids(db)
+
+
+async def keeps_learned_skill(db: AsyncSession, agent: Any) -> bool:
+    """Whether *agent* keeps a learned skill: a built-in, or a member of a CTEM fleet fork."""
+    return bool(getattr(agent, "is_builtin", False)) or await is_ctem_agent(db, agent)
+
+
+async def in_ctem_fleet(agent: Any) -> bool:
+    """Whether *agent* is a home member of a CTEM fleet, read in its own session; fails closed."""
+    from app.core.database import async_session
+
+    try:
+        async with async_session() as db:
+            return str(getattr(agent, "id", "")) in await ctem_fleet_agent_ids(db)
+    except Exception:
+        logger.warning(
+            "learned skill: the CTEM fleet of agent %s is unreadable", getattr(agent, "id", None), exc_info=True
+        )
+        return False
 
 
 def _bind_pinned(agent: Any, skill: Any) -> None:
@@ -267,8 +311,9 @@ async def ensure_operator_decisions_skill(db: AsyncSession, *, author_id: uuid.U
         db.add(skill)
         await db.flush()
         await create_skill_version(db, skill, author_id=author_id, commit_message="created empty")
+    fleet_ids = await ctem_fleet_agent_ids(db)
     for member in (await db.execute(select(Agent))).scalars().all():
-        if is_ctem_agent(member):
+        if is_seeded_ctem_agent(member) or str(member.id) in fleet_ids:
             _bind_pinned(member, skill)
     return skill
 
@@ -286,8 +331,8 @@ async def ensure_learned_skill(db: AsyncSession, agent: Any, *, author_id: uuid.
     from app.services.organizations import get_primary
     from app.services.skill_versioning import create_skill_version
 
-    if not keeps_learned_skill(agent):
-        raise LessonError("only a built-in or a CTEM agent has a learned skill")
+    if not await keeps_learned_skill(db, agent):
+        raise LessonError("only a built-in or a CTEM fleet member has a learned skill")
     skill = await find_learned_skill(db, agent.id)
     if skill is None:
         primary = await get_primary(db)
@@ -308,7 +353,7 @@ async def ensure_learned_skill(db: AsyncSession, agent: Any, *, author_id: uuid.
         await db.flush()
         await create_skill_version(db, skill, author_id=author_id, commit_message="created empty")
     _bind_pinned(agent, skill)
-    if is_ctem_agent(agent):
+    if await is_ctem_agent(db, agent):
         decisions = await find_operator_decisions_skill(db)
         if decisions is not None:
             _bind_pinned(agent, decisions)
@@ -334,8 +379,8 @@ async def record_lesson(
         raise LessonError("scope is agent or organization")
     skill = await ensure_learned_skill(db, agent, author_id=author_id)
     if scope == "organization":
-        if not is_ctem_agent(agent):
-            raise LessonError("scope organization is for CTEM agents: write it to your own skill")
+        if not await is_ctem_agent(db, agent):
+            raise LessonError("scope organization is for the CTEM fleet's agents: write it to your own skill")
         skill = await ensure_operator_decisions_skill(db, author_id=author_id)
     if is_frozen(skill):
         raise LessonError("an administrator froze this learned skill: nothing is written")

@@ -33,18 +33,21 @@ LEARNED_LESSON_TOOL = "record_learned_lesson"
 _SOURCE = "builtin:learned_skill"
 
 
-def offers_learned_lesson_tool(*, is_builtin: bool, agent: object = None) -> bool:
+async def offers_learned_lesson_tool(*, is_builtin: bool, agent: object = None) -> bool:
     """Whether a turn or run of this agent is offered the tool (XTM One mode only).
 
-    A built-in, or a CTEM agent (the copy of a CTEM fleet fork, any agent holding
-    the ``ctem`` group): a fork keeps learning from its operators.
+    A built-in, or a home member of a CTEM fleet fork (provenance read from the
+    fleet's ``forked_from``, never a tag or a group the owner can set): a fork
+    keeps learning from its operators.
     """
     from app.core.config import settings
-    from app.services.builtin_learned_skill import is_ctem_agent
+    from app.services.builtin_learned_skill import in_ctem_fleet
 
     if settings.is_copilot_like:
         return False
-    return bool(is_builtin) or (agent is not None and is_ctem_agent(agent))
+    if is_builtin:
+        return True
+    return agent is not None and await in_ctem_fleet(agent)
 
 
 def build_learned_lesson_tool(
@@ -65,8 +68,8 @@ def build_learned_lesson_tool(
         try:
             async with async_session() as db:
                 agent = await db.get(Agent, agent_uuid)
-                if agent is None or not learned.keeps_learned_skill(agent):
-                    return "Refused: only a built-in or a CTEM agent keeps a learned skill."
+                if agent is None or not await learned.keeps_learned_skill(db, agent):
+                    return "Refused: only a built-in or a CTEM fleet member keeps a learned skill."
                 outcome = await learned.record_lesson(
                     db,
                     agent,

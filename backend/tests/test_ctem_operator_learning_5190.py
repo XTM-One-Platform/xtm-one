@@ -105,17 +105,58 @@ def _fork_copy() -> SimpleNamespace:
     )
 
 
-def test_a_fork_copy_is_offered_the_lesson_tool(monkeypatch) -> None:
+def _fleet_members(monkeypatch, *agents) -> None:
+    """The home members of a CTEM fleet (seeded or a fork of one), as the fleet read would answer."""
+    ids = {str(a.id) for a in agents}
+
+    async def _ids(_db):
+        return ids
+
+    async def _in_fleet(agent):
+        return str(agent.id) in ids
+
+    monkeypatch.setattr(learned, "ctem_fleet_agent_ids", _ids)
+    monkeypatch.setattr(learned, "in_ctem_fleet", _in_fleet)
+
+
+def test_ctem_fleet_provenance_is_the_fleets_forked_from() -> None:
+    from app.services.organization_context import is_ctem_fleet
+
+    assert is_ctem_fleet(slug="ctem-loop", is_builtin=True, forked_from=None)
+    assert is_ctem_fleet(slug="my-loop", is_builtin=False, forked_from={"is_builtin": True, "slug": "ctem-loop"})
+    assert not is_ctem_fleet(slug="ctem-loop", is_builtin=False, forked_from=None)
+    assert not is_ctem_fleet(slug="x", is_builtin=False, forked_from={"is_builtin": False, "slug": "ctem-loop"})
+
+
+async def test_a_fork_copy_is_offered_the_lesson_tool(monkeypatch) -> None:
     from app.core.config import settings
     from app.services.builtin_tools import offers_learned_lesson_tool
 
+    fork = _fork_copy()
+    _fleet_members(monkeypatch, fork)
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda self: False), raising=False)
-    assert offers_learned_lesson_tool(is_builtin=False, agent=_fork_copy())
-    plain = SimpleNamespace(is_builtin=False, tags=[], builtin_tool_ids=["web"], slug="x")
-    assert not offers_learned_lesson_tool(is_builtin=False, agent=plain)
-    assert not offers_learned_lesson_tool(is_builtin=False)
+    assert await offers_learned_lesson_tool(is_builtin=False, agent=fork)
+    assert not await offers_learned_lesson_tool(is_builtin=False)
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda self: True), raising=False)
-    assert not offers_learned_lesson_tool(is_builtin=False, agent=_fork_copy())
+    assert not await offers_learned_lesson_tool(is_builtin=False, agent=fork)
+
+
+async def test_a_ctem_tag_or_group_outside_a_ctem_fleet_grants_nothing(monkeypatch) -> None:
+    """Review of #5193: a person can set the tag and bind the group on any agent they own."""
+    from app.core.config import settings
+    from app.services.builtin_tools import offers_learned_lesson_tool
+
+    _fleet_members(monkeypatch)
+    monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda self: False), raising=False)
+    personal = _fork_copy()  # tagged ctem and holding the ctem group, in no CTEM fleet
+    assert not await offers_learned_lesson_tool(is_builtin=False, agent=personal)
+    db, _added, _customer = _patch_writes(monkeypatch)
+    with pytest.raises(learned.LessonError):
+        await learned.ensure_learned_skill(db, personal, author_id=None)
+    with pytest.raises(learned.LessonError):
+        await learned.record_lesson(
+            db, personal, title="T", text="x", mode="append", run_id=None, author_id=None, scope="organization"
+        )
 
 
 class _Rows:
@@ -170,6 +211,7 @@ async def test_a_fork_copy_gets_its_own_bound_pinned_skill(monkeypatch) -> None:
     decisions = SimpleNamespace(id=uuid.uuid4(), tags=[learned.LEARNED_TAG, learned.OPERATOR_DECISIONS_TAG])
     db, _added, customer = _patch_writes(monkeypatch, decisions=decisions)
     agent = _fork_copy()
+    _fleet_members(monkeypatch, agent)
     skill = await learned.ensure_learned_skill(db, agent, author_id=None)
     assert learned.agent_tag(agent.id) in skill.tags
     assert str(skill.id) in agent.skill_ids and agent.skill_load_modes[str(skill.id)] == "always"
@@ -181,6 +223,7 @@ async def test_a_fork_copy_gets_its_own_bound_pinned_skill(monkeypatch) -> None:
 
 async def test_a_non_ctem_custom_agent_keeps_no_learned_skill(monkeypatch) -> None:
     db, _added, _customer = _patch_writes(monkeypatch)
+    _fleet_members(monkeypatch)
     agent = SimpleNamespace(id=uuid.uuid4(), name="Mine", is_builtin=False, tags=[], builtin_tool_ids=[], slug="m")
     with pytest.raises(learned.LessonError):
         await learned.ensure_learned_skill(db, agent, author_id=None)
@@ -217,7 +260,19 @@ async def test_an_organization_lesson_lands_in_the_skill_every_ctem_member_reads
         skill_ids=[],
         skill_load_modes={},
     )
-    db, added, _customer = _patch_writes(monkeypatch, agents=[orchestrator, coordinator, other])
+    fork = _fork_copy()
+    personal = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="Personal",
+        is_builtin=False,
+        tags=["ctem"],
+        builtin_tool_ids=["ctem"],
+        slug="p",
+        skill_ids=[],
+        skill_load_modes={},
+    )
+    _fleet_members(monkeypatch, fork)
+    db, added, _customer = _patch_writes(monkeypatch, agents=[orchestrator, coordinator, other, fork, personal])
     outcome = await learned.record_lesson(
         db,
         orchestrator,
@@ -233,11 +288,15 @@ async def test_an_organization_lesson_lands_in_the_skill_every_ctem_member_reads
     assert "Ticket the owner team" in decisions.content
     assert coordinator.skill_load_modes[str(decisions.id)] == "always"
     assert orchestrator.skill_load_modes[str(decisions.id)] == "always"
+    assert fork.skill_load_modes[str(decisions.id)] == "always"
     assert str(decisions.id) not in other.skill_ids
+    # A ctem tag and group on an agent outside a CTEM fleet do not bind it.
+    assert str(decisions.id) not in personal.skill_ids
 
 
 async def test_an_organization_lesson_from_a_non_ctem_agent_is_refused(monkeypatch) -> None:
     db, _added, _customer = _patch_writes(monkeypatch)
+    _fleet_members(monkeypatch)
     agent = SimpleNamespace(
         id=uuid.uuid4(),
         name="Writer",

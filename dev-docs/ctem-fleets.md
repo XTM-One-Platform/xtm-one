@@ -2916,8 +2916,9 @@ answer's free text for such a decision (`CTEM_GATE_LEARNING_SENTENCE`).
 
 Organization lessons land in one company-managed skill, "CTEM operator
 decisions for <organization>" (tag `ctem-operator-decisions`), bound pinned to
-every CTEM agent (tagged `ctem` or holding the `ctem` group, a fork's copies
-included), so the member that ranks or words an action reads what the
+every CTEM agent (a seeded CTEM built-in, or a home member of a CTEM fleet: a
+seeded one or a fork whose `forked_from` names one, read by `is_ctem_fleet`;
+never a tag or a tool group a person can set on an agent they own), so the member that ranks or words an action reads what the
 orchestrator was told. It has its own 12,000-character budget, apart from each
 agent's learned skill, where harness workarounds live. Precedence: recorded
 decisions and the organization context win over persona defaults for judgment
