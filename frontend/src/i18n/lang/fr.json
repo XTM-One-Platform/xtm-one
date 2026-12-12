@@ -24358,5 +24358,15 @@
   "Not proven (exposure)": "Non prouvée",
   "Exposure (case fact)": "Exposition",
   "Assets (case fact)": "Actifs",
-  "Primary assets (case fact)": "Actifs primaires"
+  "Primary assets (case fact)": "Actifs primaires",
+  "Deleted team": "Équipe supprimée",
+  "Deleted account": "Compte supprimé",
+  "Set on the asset": "Défini sur l'actif",
+  "Inherited from {group}": "Hérité de {group}",
+  "Owner unknown": "Propriétaire inconnu",
+  "Owner removed": "Propriétaire retiré",
+  "Owner saved": "Propriétaire enregistré",
+  "The owner was not saved": "Le propriétaire n'a pas été enregistré",
+  "Device user": "Utilisateur de l'appareil",
+  "Its assets inherit it unless set on the asset": "Ses actifs en héritent, sauf s'il est défini sur l'actif"
 }
