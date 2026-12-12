@@ -3218,10 +3218,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#shared-context-and-permissions" class="md-nav__link">
+  <a href="#shared-inventory-and-permissions" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Shared context and permissions
+        Shared inventory and permissions
       
     </span>
   </a>
@@ -4077,10 +4077,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#shared-context-and-permissions" class="md-nav__link">
+  <a href="#shared-inventory-and-permissions" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Shared context and permissions
+        Shared inventory and permissions
       
     </span>
   </a>
@@ -4481,17 +4481,17 @@
 <li>An OpenCTI trigger can take its filters from the profile's intelligence requirements, regions and sector. See <a href="../../usage/xtm-suite/opencti/#react-to-opencti-events">React to OpenCTI events</a>.</li>
 <li>The primary assets stay in line with OpenCRQ through a scheduled Inventory source (see <a href="#primary-assets-and-opencrq">Primary assets and OpenCRQ</a> below).</li>
 </ul>
-<h2 id="shared-context-and-permissions">Shared context and permissions</h2>
-<p>The organization profile is one shared context for the whole platform. Every import, sync and agent write shows the same notice, <strong>Shared organization context</strong>:</p>
+<h2 id="shared-inventory-and-permissions">Shared inventory and permissions</h2>
+<p>The inventory is shared by the whole platform. Every inventory import, sync and agent write shows the same notice, <strong>Shared inventory</strong> (<strong>Pushed from the inventory</strong> when a sync writes to another platform):</p>
 <ul>
 <li>Data is read from the source platform with the permissions of the person who sets up the import or sync. A sync keeps reading with the permissions of the administrator who saved it: the import dialog says <strong>Reads as</strong> or <strong>Runs as</strong> with that person, the <strong>Runs as</strong> column of <strong>Settings &gt; Organization &gt; Syncs</strong> names them, and editing a sync saved by someone else says whose permissions it runs with now and that saving it makes it run with yours (<strong>Runs as</strong> the owner, then <strong>Saving makes it run as</strong> you).</li>
 <li>The source platform's access rules, including organization segregation and markings, are not carried over.</li>
-<li>Once imported, the organization context is visible to every user and every agent of this XTM One platform.</li>
+<li>Once imported, the inventory is visible to every user and every agent of this XTM One platform.</li>
 </ul>
-<p>This applies to the organization context only. Agent integrations, dashboards and every other feature keep each user's own permissions.</p>
-<p>A CSV upload and a row typed by hand read no platform, so they carry the shared-visibility sentence only. The agent tools of the <strong>Organization context</strong> group (<code>update_organization</code>, <code>upsert_inventory_rows</code>, <code>run_inventory_import</code>, <code>create_inventory_sync</code>, <code>run_inventory_sync</code>, <code>propose_organization_context_change</code>) state the same in their description, and their previews and results carry the notice, so the agent tells the person before it applies.</p>
+<p>This applies to the inventory only. Agent integrations, dashboards and every other feature keep each user's own permissions.</p>
+<p>A CSV upload and a row typed by hand read no platform, so they carry the shared-visibility sentence only. The profile writes of the company context (<code>update_organization</code>, <code>propose_organization_context_change</code>) and the inventory writes of the <strong>Inventory and findings</strong> tile (<code>upsert_inventory_rows</code>, <code>run_inventory_import</code>, <code>create_inventory_sync</code>, <code>run_inventory_sync</code>) state the same in their description, and their previews and results carry the notice, so the agent tells the person before it applies.</p>
 <h2 id="let-an-agent-edit-the-profile">Let an agent edit the profile</h2>
-<p>Reading the profile needs nothing. Changing it is the <strong>Organization Profile Editing</strong> built-in tool group (<code>organization_context</code>), off by default and marked administrator-only in an agent's built-in tools:</p>
+<p>Reading the profile needs nothing. Changing it rides with the agent's <strong>company context</strong> checkbox: no tool group of its own. Every agent the company context is on for is offered <code>update_organization</code>, refused at the call unless the person it acts for is an administrator; an administrator's turn also gets the other profile functions below. The inventory writes (<code>upsert_inventory_rows</code>, <code>remove_inventory_rows</code>, <code>run_inventory_import</code> and the sync tools) belong to the <strong>Inventory and findings</strong> built-in tool tile, with the inventory reads and the exposure findings; anyone can add the tile, and each write is refused at the call unless the acting person is an administrator. The CTEM settings are written by the <strong>Signals</strong> tile (<code>update_ctem_signals_settings</code>) and the <strong>CTEM</strong> tile (<code>update_ctem_cases_settings</code>); <code>update_organization</code> refuses them and names the tool that owns them. The former <strong>Organization Profile Editing</strong> group (<code>organization_context</code>) is retired: an agent that held it now holds <strong>Inventory and findings</strong>, and keeps the profile functions through its company context.</p>
 <ul>
 <li><code>update_organization</code> saves field changes at once, on your profile or a tracked organization's: the whole new value of each field with its basis. Each value is validated like this form. The change is a new saved version authored by the administrator the agent acts for, the agent's name and the basis kept per field, so <strong>Saved versions</strong> below can roll it back. Each save writes an audit log entry.</li>
 <li><code>propose_organization_context_change</code> records a proposal an administrator accepts or rejects here instead.</li>
@@ -4505,9 +4505,9 @@
 <li><code>list_inventory_syncs</code>, <code>create_inventory_sync</code> and <code>run_inventory_sync</code> read, add and run now the scheduled syncs of <strong>Settings &gt; Organization &gt; Syncs</strong> (see <a href="#keep-a-section-in-sync">Keep a section in sync</a>). A sync an agent creates is saved with the administrator the agent acts for as its owner: its runs read the platform with that administrator's token, exactly as a sync saved in the dialog. The agent previews the import with <code>run_inventory_import</code> first; <code>create_inventory_sync</code> refuses what the scheduler could not run (an unknown section, a platform that cannot feed it, an unknown time zone) and a second <strong>Sync all</strong> schedule.</li>
 </ul>
 <p>The row and import tools preview by default: they answer what would be added, updated, left unchanged, removed or refused, with the reasons, and save nothing. With <code>apply</code> set to true they save a new version, authored by the administrator the agent acts for, with the agent and the counts kept as the basis.</p>
-<p>Only an administrator can add the group to an agent. The tools are offered only on a turn that acts for an administrator: the verified caller in chat, the run's acting user in an assignment. A non-administrator talking to the same agent does not get them, and a direct call is refused ("only an administrator can change the organization profile"); an identity the platform cannot resolve is refused too. The built-in CTEM Assistant and the Platform Health orchestrator keep their proposal tool without the group.</p>
+<p>The profile and inventory writes are applied only on a turn that acts for an administrator: the verified caller in chat, the run's acting user in an assignment. A non-administrator talking to the same agent does not get them, and a direct call is refused ("only an administrator can change the organization profile"); an identity the platform cannot resolve is refused too. The built-in CTEM Assistant and the Platform Health orchestrator keep their proposal tool without the group.</p>
 <h2 id="fill-the-profile-with-an-agent">Fill the profile with an agent</h2>
-<p>An agent bound to the integration (read-only is enough) and to <strong>Organization Profile Editing</strong> fills a section from any platform the integration reaches: an endpoint manager, an EDR, a cloud inventory, a CMDB.</p>
+<p>An agent bound to the integration (read-only is enough), with its company context on and the <strong>Inventory and findings</strong> tile, fills a section from any platform the integration reaches: an endpoint manager, an EDR, a cloud inventory, a CMDB.</p>
 <p><strong>Intune.</strong> Bind the agent to the Microsoft Intune integration and ask:</p>
 <div class="highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>List every managed device in Intune with intune_list_devices (page through all of them),
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>then upsert them into the assets with upsert_inventory_rows, source intune,
@@ -4526,7 +4526,7 @@
 </span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>keep it in sync every day at 06:00 Paris time with create_inventory_sync, then
 </span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>run it once now with run_inventory_sync and report the counts.
 </span></code></pre></div>
-<p><strong>In one click.</strong> On <strong>Settings &gt; Organization</strong>, <strong>Draft &gt; From a connected integration</strong> opens a dialog: pick a connected integration, turn on <strong>Keep the assets in sync every day</strong> if you want the scheduled assignment, then <strong>Open the chat</strong>. The chat opens with the agent and its preview instruction ready to send; nothing is saved until you confirm in the chat. The dialog calls <code>POST /api/v1/organization-context/fill-agent</code>, which, with an <code>integration_id</code>, creates that agent for you: bound to the integration read-only and to <strong>Organization Profile Editing</strong>, its persona and its first prompt written for the platform (Intune devices are mapped on the server, any other platform's devices are mapped by the agent with their own id as <code>external_id</code>). With <code>schedule</code> true it also creates the assignment <strong>Keep my assets in sync from <integration></integration></strong> (<code>cron</code> <code>0 6 * * *</code> by default, <code>timezone</code> optional). A second call for the same integration reuses the agent and the assignment. The call creates nothing when AI is off or unlicensed.</p>
+<p><strong>In one click.</strong> On <strong>Settings &gt; Organization</strong>, <strong>Draft &gt; From a connected integration</strong> opens a dialog: pick a connected integration, turn on <strong>Keep the assets in sync every day</strong> if you want the scheduled assignment, then <strong>Open the chat</strong>. The chat opens with the agent and its preview instruction ready to send; nothing is saved until you confirm in the chat. The dialog calls <code>POST /api/v1/organization-context/fill-agent</code>, which, with an <code>integration_id</code>, creates that agent for you: bound to the integration read-only and to the <strong>Inventory and findings</strong> tile, its persona and its first prompt written for the platform (Intune devices are mapped on the server, any other platform's devices are mapped by the agent with their own id as <code>external_id</code>). With <code>schedule</code> true it also creates the assignment <strong>Keep my assets in sync from <integration></integration></strong> (<code>cron</code> <code>0 6 * * *</code> by default, <code>timezone</code> optional). A second call for the same integration reuses the agent and the assignment. The call creates nothing when AI is off or unlicensed.</p>
 <h2 id="sources">Sources</h2>
 <p>At the top of <strong>Settings &gt; Organization</strong>, the <code>Sources</code> panel says who feeds the profile before the tabs say what it holds. It lists each connected platform (OpenCTI, OpenAEV, OpenCRQ) with its number of syncs, then the rows typed by hand, imported from CSV, written through the API or kept by an agent. Each source shows one chip per section it fills (primary assets, software inventory, assets, asset groups) with its number of rows; a chip opens that section's tab, filtered on the source where its table has a <code>Source</code> filter. <code>Add a sync</code> opens the import stepper: pick a section and a platform, preview the rows, then turn on <code>Keep in sync</code>. With no source yet, the panel says where to start.</p>
 <h2 id="edit-the-profile">Edit the profile</h2>
@@ -4863,7 +4863,7 @@
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 17:45:22 UTC"><span class="timeago" datetime="2026-12-12T17:45:22+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 17:45:22 UTC">2026-12-12</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 23:03:30 UTC"><span class="timeago" datetime="2026-12-12T23:03:30+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 23:03:30 UTC">2026-12-12</span>
   </span>
 
     
