@@ -18497,7 +18497,6 @@
   "Saving it makes your own platform token the one its runs read with.": "保存すると、以降の実行はあなたのプラットフォームトークンで読み込みます。",
   "Sync all": "すべて同期",
   "Sync deleted": "同期を削除しました",
-  "Sync run": "同期を実行しました",
   "Sync saved": "同期を保存しました",
   "Syncs": "同期",
   "The day of the week the run starts.": "実行を開始する曜日です。",
@@ -18507,12 +18506,7 @@
   "The sync could not be saved": "同期を保存できませんでした",
   "The sync could not run": "同期を実行できませんでした",
   "The syncs could not run": "同期を実行できませんでした",
-  "{count, plural, one {# sync failed} other {# syncs failed}}": "{count, plural, other {# 件の同期が失敗しました}}",
-  "{count, plural, one {# sync ran with a warning} other {# syncs ran with a warning}}": "{count, plural, other {# 件の同期が警告付きで実行されました}}",
-  "{count, plural, one {# sync started} other {# syncs started}}": "{count, plural, other {# 件の同期を開始しました}}",
   "Run all syncs": "すべての同期を実行",
-  "The sync ran and failed": "同期は実行されましたが失敗しました",
-  "The sync ran with a warning": "同期は実行されましたが警告があります",
   "Signals left for the next run": "次回の実行に残るシグナルがあります",
   "{count, plural, one {# signal left for the next run} other {# signals left for the next run}}": "{count, plural, other {次回の実行に残るシグナル: # 件}}",
   "The sync was not saved. Try again in a moment.": "同期は保存されていません。しばらくしてからもう一度お試しください。",
@@ -24348,5 +24342,11 @@
   "Kind of finding not supported": "サポートされていない検出事項の種類",
   "About the cases configuration": "ケース設定について",
   "Cases configuration sections": "ケース設定のセクション",
-  "How cases are prioritized, routed and synced with your ticketing. Every person who sees Cases reads it; administrators edit it.": "ケースの優先順位付け、担当割り当て、チケットシステムとの同期の方法です。ケースを閲覧できる全員が参照でき、管理者が編集します。"
+  "How cases are prioritized, routed and synced with your ticketing. Every person who sees Cases reads it; administrators edit it.": "ケースの優先順位付け、担当割り当て、チケットシステムとの同期の方法です。ケースを閲覧できる全員が参照でき、管理者が編集します。",
+  "Running since {time}": "{time} から実行中",
+  "Sync running": "同期を実行中",
+  "Sync queued": "同期は待機中",
+  "Syncs running": "同期を実行中",
+  "{count, plural, one {# running} other {# running}}": "{count, plural, other {# 件実行中}}",
+  "{count, plural, one {# sync could not be queued} other {# syncs could not be queued}}": "{count, plural, other {# 件の同期を待機列に追加できませんでした}}"
 }
