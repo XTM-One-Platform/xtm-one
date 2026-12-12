@@ -923,6 +923,9 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
             # #5136: what the read did with its findings (read, kept in the findings layer, signals), or why
             # it read none (a refused vulnerability export names the permission to grant).
             result["findings"] = findings_block
+            if findings_block.get("unread") or findings_block.get("error"):
+                # The sync row says it (the Sources list shows the warning): the devices synced, their findings did not.
+                result["warning"] = "Findings not read: " + str(findings_block.get("unread") or findings_block["error"])[:400]
         links_error = result.get("links", {}).get("error") if isinstance(result.get("links"), dict) else None
         if any(is_transient(e) for e in (result["error"], result.get("software_error"), links_error)):
             # #2629: a timeout or a throttle passes by itself: the scheduler retries within the hour.

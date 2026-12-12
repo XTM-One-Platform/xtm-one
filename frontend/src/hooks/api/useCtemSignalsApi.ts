@@ -700,12 +700,22 @@ export interface DestinationFindingFilters {
   finding_kev?: boolean;
   finding_min_cvss?: number;
   finding_min_epss?: number;
-  /** #5062 gate filter (Sam, 11 Dec 2026): only the findings whose signal passed the gates and joined a case; off by default. */
-  finding_cases_only?: boolean;
+  /**
+   * #5136 asset scope (Sam, 12 Dec 2026), replacing the #5062 cases-only box: `all` every finding the filters select,
+   * `inventory` (the default) those on an inventory asset, case or not, `cases` those of them that opened a case.
+   */
+  finding_scope?: "all" | "inventory" | "cases";
   /** OpenCTI only (#4944): the marking definitions (STIX ids) set on every object of the push. */
   markings?: string[];
   /** OpenCTI only (UX r1 B1 on #4961): the label of each saved marking, by STIX id, as the dialog read it. */
   marking_labels?: Record<string, string>;
+}
+
+/** Why a destination's run found nothing (#5136, `explain_zero`): the open findings, then what each filter removed. */
+export interface DestinationZero {
+  layer_open?: number;
+  removed_by?: Record<string, number>;
+  biggest?: string;
 }
 
 /** The last run of a destination (`destination_view` of backend/app/services/exposure_distribution.py). */
@@ -723,6 +733,8 @@ export interface DestinationRun {
   in_scope?: number | null;
   /** #5062: the findings in scope that stayed home, per reason (`asset_not_pushed`, `no_cve`, `not_a_case`...). */
   skipped?: Record<string, number>;
+  /** #5136: why a run found nothing in scope, null when it found something or before the first explained zero. */
+  zero?: DestinationZero | null;
   error: string;
   last_run_at: string | null;
   last_success_at: string | null;
