@@ -205,6 +205,28 @@ async def test_an_owner_change_closes_the_old_ticket_as_moved_with_a_link_after_
 
 
 @pytest.mark.asyncio
+async def test_the_scheduled_pass_keeps_the_old_ticket_until_the_new_target_has_one(
+    wired: dict[str, Any],
+) -> None:
+    wired["facts"].append(tt.AssetFacts("db1", owner_group="g-i"))
+    db, case = FakeSession(), _case()
+    await tk.sync_case_routed(db, case, _profile(), create=True, by_person=True, now=NOW)  # type: ignore[arg-type]
+    # The asset's owner changed; only scheduled passes (no create) run afterwards.
+    wired["facts"][:] = [tt.AssetFacts("db1", asset_type="web_application")]
+    later = NOW + tk.MOVE_DAMPING + timedelta(minutes=1)
+    out = await tk.sync_case_routed(db, case, _profile(), now=later)  # type: ignore[arg-type]
+    infra = wired["adapters"]["infra"]
+    assert tk.managed_ticket(case, "infra") is not None
+    assert infra.tickets["INFRA-1"].status != "cancelled" and not infra.comments
+    assert any("INFRA-1 kept: no ticket yet on apps" in n for n in out.notes)
+    # Once the new target's ticket exists, the old one moves with a link to it.
+    await tk.sync_case_routed(db, case, _profile(), create=True, by_person=True, now=later)  # type: ignore[arg-type]
+    assert tk.managed_ticket(case, "infra") is None
+    assert infra.tickets["INFRA-1"].status == "cancelled"
+    assert "https://t/APPS-1" in infra.comments[-1][1]
+
+
+@pytest.mark.asyncio
 async def test_no_create_without_the_gate_call(wired: dict[str, Any]) -> None:
     wired["facts"].append(tt.AssetFacts("db1", owner_group="g-i"))
     db, case = FakeSession(), _case()

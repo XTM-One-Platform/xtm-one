@@ -2657,7 +2657,8 @@ async def sync_case_routed(
     pushed or pulled as :func:`sync_case` does for the single target. The re-test is
     asked once every ticket of the case is done. A ticket whose target no longer takes
     any asset of the case (an owner changed) is closed as moved with a link to the new
-    ticket, at most once per :data:`MOVE_DAMPING`.
+    ticket, at most once per :data:`MOVE_DAMPING`, and only once every target now taking
+    the case holds its own ticket (the scheduled pass never creates one).
     """
     from app.services import ctem_ticketing_targets as tt
 
@@ -2747,8 +2748,15 @@ async def sync_case_routed(
             outcome.action = step.action
         _merge_outcome(outcome, step, target.id)
     wanted_targets = {p.target.id for p in routed}
+    # A ticket moves only once every target now taking the case holds its own ticket: the
+    # scheduled pass never creates one, so retiring the old ticket earlier would leave the
+    # case with no live ticket and nothing to follow.
+    uncovered = sorted(t for t in wanted_targets if managed_ticket(case, t) is None)
     for ticket in managed_tickets(case):
         if ticket_target(ticket) in wanted_targets or not move_due(ticket, now):
+            continue
+        if uncovered:
+            outcome.notes.append(f"{ticket.get('key')} kept: no ticket yet on {', '.join(uncovered)}")
             continue
         moved = await _move_ticket(
             db, case, profile, ticket, to=sorted(wanted_targets), links=[x for x in new_links if x], now=now
