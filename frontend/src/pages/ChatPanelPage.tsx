@@ -59,6 +59,7 @@ import {
   useDismissInterruptedTurn,
   useExportArtifact,
   useExportConversation,
+  useSaveArtifactRevision,
 } from "@/hooks/api/useChatApi";
 import { useFlowChatEntries } from "@/hooks/api/useFlowApi";
 import { useGeneralAssistantConfig } from "@/hooks/api/useSettingsApi";
@@ -609,6 +610,18 @@ export default function ChatPanelPage() {
     [exportArtifactMutate, t_i18n, toast],
   );
 
+  // A person's edit of an artifact: its next version, the base of the agent's next edit.
+  const { mutateAsync: saveRevisionMutate } = useSaveArtifactRevision();
+  const artifactsDispatch = artifacts.dispatch;
+  const handleSaveArtifactVersion = useCallback(
+    async (version: ArtifactVersion, content: string) => {
+      if (!version.fileId) throw new Error(t_i18n("This version is not stored yet."));
+      const saved = await saveRevisionMutate({ fileId: version.fileId, content });
+      artifactsDispatch({ type: "loaded", fileId: saved.id, filename: saved.filename, content, open: true });
+    },
+    [artifactsDispatch, saveRevisionMutate, t_i18n],
+  );
+
   // A conversation as a document: its charts are written as tables.
   const { mutateAsync: exportMutate } = useExportConversation();
   const handleExport = useCallback(
@@ -833,6 +846,7 @@ export default function ChatPanelPage() {
         onSelectVersion={(index) => artifacts.dispatch({ type: "select-version", index })}
         onClose={() => artifacts.dispatch({ type: "close" })}
         onExportRendered={handleExportArtifact}
+        onSaveVersion={isReadOnlyConv || isChannelOnlyConv ? undefined : handleSaveArtifactVersion}
       />
 
       {filingConfirm}

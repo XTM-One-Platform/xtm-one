@@ -1199,6 +1199,9 @@ _EXEMPT_OWN_DATA_HOUSEKEEPING = {
     # sharing it. Same ownership boundary as the deletes — your data stays
     # yours, the platform's AI content freezes.
     "update_conversation",
+    # A person's own edit of a chat artifact saved as its next version
+    # (#5194): a file write by the file's or conversation's owner, no model call.
+    "save_artifact_revision",
     # The embedded chat's rename / file of its own conversation: a thin
     # delegate of `update_conversation`, owner-only, no model call.
     "update_platform_chat_session",

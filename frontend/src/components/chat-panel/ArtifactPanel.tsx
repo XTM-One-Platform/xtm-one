@@ -25,6 +25,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * Preview / Source tabs where a rendered view exists.
  */
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ArtifactEditor } from "@/components/chat-panel/ArtifactEditor";
+import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Icon as DsIcon, IconButton } from "@filigran/design-system";
 import { ChatMarkdown } from "@/components/chat/ChatMarkdown";
 import { writeToClipboard } from "@/components/ui/copy-icon-button";
@@ -77,6 +80,12 @@ interface ArtifactPanelProps {
   onClose: () => void;
   /** Exports a rendered copy (PDF, DOCX) through the platform's renderer, when wired. */
   onExportRendered?: (version: ArtifactVersion, format: "pdf" | "docx") => void;
+  /**
+   * Saves the person's edit of *version* as the artifact's next version; absent
+   * where the reader may not change it (a shared or read-only view), which
+   * hides the Edit action.
+   */
+  onSaveVersion?: (version: ArtifactVersion, content: string) => Promise<void>;
 }
 
 /* ---------- Rendering ---------- */
@@ -248,6 +257,7 @@ function ArtifactHeader({
   onSelectVersion,
   onClose,
   onExportRendered,
+  editing,
 }: {
   artifact: Artifact;
   version: ArtifactVersion;
@@ -256,7 +266,9 @@ function ArtifactHeader({
   placement: ArtifactPlacement;
   view: "preview" | "source";
   onView: (view: "preview" | "source") => void;
-} & Omit<ArtifactPanelProps, "state" | "placement">) {
+  /** The Edit mode: its state and actions, absent where the reader may not edit. */
+  editing?: { active: boolean; dirty: boolean; saving: boolean; onEdit: () => void; onSave: () => void; onCancel: () => void };
+} & Omit<ArtifactPanelProps, "state" | "placement" | "onSaveVersion">) {
   const { t_i18n } = useFormatter();
   const { save, copy } = useArtifactExport(version);
   const count = artifact.versions.length;
@@ -331,6 +343,45 @@ function ArtifactHeader({
           </span>
         )}
         <div className="ml-auto flex shrink-0 items-center gap-1">
+          {editing?.active ? (
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="artifact-edit-cancel"
+                onClick={editing.onCancel}
+                disabled={editing.saving}
+              >
+                {t_i18n("Cancel")}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                data-testid="artifact-edit-save"
+                onClick={editing.onSave}
+                disabled={!editing.dirty || editing.saving}
+              >
+                {editing.saving ? t_i18n("Saving…") : t_i18n("Save as a new version")}
+              </Button>
+            </>
+          ) : (
+            editing && (
+              <Tip content={t_i18n("Edit")}>
+                <IconButton
+                  type="button"
+                  variant="default"
+                  priority="tertiary"
+                  size="sm"
+                  data-testid="artifact-edit"
+                  aria-label={t_i18n("Edit {filename}", { filename: artifact.filename })}
+                  onClick={editing.onEdit}
+                  disabled={!version.complete || version.tooLarge}
+                  icon={<DsIcon name="pencil" size={16} aria-hidden />}
+                />
+              </Tip>
+            )
+          )}
           <Tip content={t_i18n("Copy")}>
             <IconButton
               type="button"
@@ -377,7 +428,7 @@ function ArtifactHeader({
         </div>
       </div>
       <div className="flex min-w-0 items-center gap-2">
-        {hasPreview(artifact.language) && (
+        {hasPreview(artifact.language) && !editing?.active && (
           <div role="tablist" aria-label={t_i18n("Artifact view")} className="flex items-center gap-1">
             {(["preview", "source"] as const).map((v) => (
               <button
@@ -398,7 +449,7 @@ function ArtifactHeader({
           </div>
         )}
         <span className="content-compact text-default-secondary">{artifact.language}</span>
-        {count > 1 && (
+        {count > 1 && !editing?.active && (
           <div className="ml-auto flex items-center gap-1" data-testid="artifact-versions">
             <IconButton
               type="button"
@@ -433,8 +484,19 @@ function ArtifactHeader({
 /* ---------- The panel ---------- */
 
 function ArtifactView(props: ArtifactPanelProps & { fill?: boolean }) {
+  const { t_i18n } = useFormatter();
+  const { toast } = useToast();
   const shown = activeArtifact(props.state);
   const [view, setView] = useState<"preview" | "source">("preview");
+  // The Edit mode: the draft of the version on screen, null when not editing.
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [confirmEl, confirm] = useConfirm();
+  const shownKey = shown ? `${shown.artifact.id}#${shown.index}` : "";
+  // Another artifact or version on screen ends the edit of the previous one.
+  useEffect(() => {
+    setDraft(null);
+  }, [shownKey]);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const streaming = !!shown && !shown.version.complete;
   // While the agent writes, the view follows the end of the text unless the
@@ -449,15 +511,90 @@ function ArtifactView(props: ArtifactPanelProps & { fill?: boolean }) {
   const { artifact, version, index } = shown;
   // Source while streaming HTML: a half-written page in an iframe flickers.
   const effectiveView = streaming && artifact.language === "html" ? "source" : view;
+  const { onSaveVersion, onClose, ...headerProps } = props;
+  const dirty = draft !== null && draft !== version.content;
+  const leaveEdit = async (): Promise<boolean> => {
+    if (!dirty) return true;
+    return confirm({
+      title: t_i18n("Discard your changes?"),
+      description: t_i18n("Your edit of {filename} is not saved.", { filename: artifact.filename }),
+      confirmLabel: t_i18n("Discard"),
+      variant: "warning",
+    });
+  };
+  const editing = onSaveVersion
+    ? {
+        active: draft !== null,
+        dirty,
+        saving,
+        onEdit: () => setDraft(version.content),
+        onCancel: async () => {
+          if (await leaveEdit()) setDraft(null);
+        },
+        onSave: async () => {
+          if (draft === null || !dirty) return;
+          setSaving(true);
+          try {
+            await onSaveVersion(version, draft);
+            setDraft(null);
+            toast({ title: t_i18n("Saved as a new version"), variant: "success" });
+          } catch (err) {
+            toast({
+              title: t_i18n("Save failed"),
+              description: err instanceof Error && err.message ? err.message : undefined,
+              variant: "error",
+            });
+          } finally {
+            setSaving(false);
+          }
+        },
+      }
+    : undefined;
+  const close = async () => {
+    if (await leaveEdit()) {
+      setDraft(null);
+      onClose();
+    }
+  };
   return (
     <div className="flex h-full min-h-0 flex-col bg-elevation-default">
-      <ArtifactHeader {...props} artifact={artifact} version={version} index={index} view={effectiveView} onView={setView} />
+      <ArtifactHeader
+        {...headerProps}
+        onClose={close}
+        artifact={artifact}
+        version={version}
+        index={index}
+        view={effectiveView}
+        onView={setView}
+        editing={editing}
+      />
       <div
         ref={scrollRef}
-        className={cn("min-h-0 flex-1 overflow-auto", artifact.language === "html" && effectiveView === "preview" && "overflow-hidden")}
+        className={cn(
+          "min-h-0 flex-1 overflow-auto",
+          ((artifact.language === "html" && effectiveView === "preview") || draft !== null) && "overflow-hidden",
+        )}
       >
-        <ArtifactBody version={version} language={artifact.language} filename={artifact.filename} view={effectiveView} />
+        {draft !== null ? (
+          <ArtifactEditor
+            draft={draft}
+            onDraft={setDraft}
+            language={artifact.language}
+            filename={artifact.filename}
+            preview={
+              <ArtifactBody
+                version={{ ...version, content: draft }}
+                language={artifact.language}
+                filename={artifact.filename}
+                view="preview"
+              />
+            }
+          />
+        ) : (
+          <ArtifactBody version={version} language={artifact.language} filename={artifact.filename} view={effectiveView} />
+        )}
       </div>
+      {confirmEl}
     </div>
   );
 }

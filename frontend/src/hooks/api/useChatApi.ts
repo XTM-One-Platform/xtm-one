@@ -620,6 +620,24 @@ export function useExportArtifact() {
   });
 }
 
+/** The stored file a person's artifact edit became: the artifact's next version. */
+export interface ArtifactRevision {
+  id: string;
+  filename: string;
+  content_type: string;
+  size: number;
+  download_url: string;
+  previous_file_id: string;
+}
+
+/** Saves a person's edit of an artifact as its next version (owner of the file or the conversation). */
+export function useSaveArtifactRevision() {
+  return useMutation({
+    mutationFn: ({ fileId, content }: { fileId: string; content: string }) =>
+      api.post<ArtifactRevision>(`/chat/files/${encodeURIComponent(fileId)}/revisions`, { content }),
+  });
+}
+
 /**
  * The sharing state of a conversation: who has access, and the link tier.
  *
