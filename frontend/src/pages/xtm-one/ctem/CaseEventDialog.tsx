@@ -24,7 +24,7 @@ import { GateDecisionRecord, gateAnswererName, gateRecordOf } from "./GateDecisi
 import { eventIssueLabel } from "./case-issue-label";
 import { evidenceRequestStep } from "./case-events";
 import { SHORT_ID, UUID, splitNoteReferences, type NoteReference } from "./note-references";
-import { CaseRunLink, caseRunHref } from "./CaseRunLink";
+import { caseRunHref } from "./case-run-href";
 
 interface CaseEventDialogProps {
   /** The row shown; null closes the dialog. */
@@ -211,8 +211,6 @@ export function CaseEventDialog({
                   testId="ctem-case-event-gate-record"
                 />
               )}
-
-              {run && <CaseRunLink runId={run.id} backTo={backTo} testId="ctem-case-event-run-link" />}
             </DialogBody>
           </>
         }

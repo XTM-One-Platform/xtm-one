@@ -5,13 +5,13 @@
  * place of its decision card while the case still reads the gate waiting: a DS
  * spinner with the option chosen, the case and its runs refetched with backoff
  * for `APPLY_WINDOW_MS`; past it a calm line with Refresh; a failed run started
- * after the answer, said with a button to the run. No waiting hint, no link to
+ * after the answer, said in one line, no link to the run (#5128). No waiting hint, no link to
  * the decision, no wait timer. `useCollapseOut` keeps a block on the page for a
  * short height and opacity collapse once it goes (instant under
  * prefers-reduced-motion).
  */
 import { useEffect, useState, type ReactNode } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Icon, Spinner } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
@@ -59,7 +59,6 @@ export function GateApplyingNotice({
   testId: string;
 }) {
   const { t_i18n, t_text } = useFormatter();
-  const navigate = useNavigate();
   const qc = useQueryClient();
   if (!state) return null;
   const option = state.label ? t_text(state.label) : null;
@@ -100,10 +99,6 @@ export function GateApplyingNotice({
         <>
           <Icon name="circle-alert" size={16} className="shrink-0 text-feedback-error-primary" aria-hidden />
           <span className="min-w-0">{t_i18n("Decision recorded, but the run applying it failed.")}</span>
-          <Button variant="outline" size="sm" className="gap-1.5" data-testid={`${testId}-run`} onClick={() => navigate(`/operations/executions/${state.runId}`)}>
-            <Icon name="external-link" size={16} aria-hidden />
-            {t_i18n("Open the run")}
-          </Button>
         </>
       )}
     </div>

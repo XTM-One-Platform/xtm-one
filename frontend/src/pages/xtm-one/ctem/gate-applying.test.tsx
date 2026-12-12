@@ -211,14 +211,16 @@ describe("Being applied on the case page (#2746)", () => {
     expect(screen.getByTestId("ctem-case-waiting-gate-decision-applying").getAttribute("data-phase")).toBe("applying");
   });
 
-  it("names the failed run with a button to it", () => {
+  it("says the run failed, with no button to the run (#5128)", () => {
     const at = Date.now() - 5_000;
     recordGateAnswer("wi-close", "Close without retest", at);
     state.runs = [run({ id: "run-x", outcome: "failed", created_at: new Date(at + 1_000).toISOString() })];
     renderWithProviders(page([rec()]));
     const notice = screen.getByTestId("ctem-case-waiting-gate-decision-applying");
     expect(notice.getAttribute("data-phase")).toBe("failed");
-    expect(screen.getByTestId("ctem-case-waiting-gate-decision-applying-run")).toHaveTextContent("Open the run");
+    expect(notice).toHaveTextContent("Decision recorded, but the run applying it failed.");
+    expect(screen.queryByTestId("ctem-case-waiting-gate-decision-applying-run")).toBeNull();
+    expect(notice).not.toHaveTextContent("Open the run");
     // The chip says the same as the notice (UX round 1 on #2757, B1): never "Being applied" over a failed run.
     const chip = screen.getByTestId("ctem-case-waiting-gate-decision-record-status");
     expect(chip).toHaveTextContent("Not applied");
