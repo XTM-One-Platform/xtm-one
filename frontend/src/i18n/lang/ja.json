@@ -24382,5 +24382,6 @@
   "Only teams that decide are listed. A person or team that loses the right to decide is skipped.": "判断できるチームのみ表示されます。判断の権限を失ったユーザーやチームはスキップされます。",
   "Decision fallback saved. The next decision card follows it.": "判断のフォールバックを保存しました。次の判断カードから適用されます。",
   "Decision fallback was not saved": "判断のフォールバックを保存できませんでした",
-  "A team you cannot see": "表示できないチーム"
+  "A team you cannot see": "表示できないチーム",
+  "Owner can't decide": "オーナーは判断不可"
 }
