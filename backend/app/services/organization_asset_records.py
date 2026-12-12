@@ -1250,7 +1250,25 @@ async def upsert_records(
     touched = [*result.created, *result.updated]
     if touched:
         await refresh_clusters(db, organization_id, touched)
+        await _suggest_owners(db, organization_id, touched)
     return result
+
+
+async def _suggest_owners(db: AsyncSession, organization_id: uuid.UUID, record_ids: Sequence[uuid.UUID]) -> None:
+    """A synced record's ``owner`` text suggests its asset's owner (#5150), never a person's or a device user."""
+    from app.services import organization_asset_owners as owners
+
+    rows = (
+        await db.execute(
+            select(OrganizationAssetRecord.source, OrganizationAssetRecord.owner, OrganizationAsset.canonical_key)
+            .join(OrganizationAsset, OrganizationAsset.id == OrganizationAssetRecord.asset_id)
+            .where(OrganizationAssetRecord.id.in_(list(record_ids)), OrganizationAssetRecord.owner != "")
+        )
+    ).all()
+    for source, owner_text, key in rows:
+        if source in owners.HAND_SOURCES or source in owners.DEVICE_USER_SOURCES:
+            continue
+        await owners.suggest_owner(db, organization_id, "asset", str(key), str(owner_text), source=str(source))
 
 
 async def remove_gone(
