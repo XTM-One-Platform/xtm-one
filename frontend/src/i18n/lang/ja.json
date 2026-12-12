@@ -24393,6 +24393,6 @@
   "Remove the owner set on the rows": "行に設定した所有者を削除",
   "{count, plural, one {The owner of # row was not saved.} other {The owners of # rows were not saved.}}": "{count, plural, other {# 行の所有者を保存できませんでした。}}",
   "The owner could not be loaded. The other fields still save.": "所有者を読み込めませんでした。その他の項目は保存できます。",
-  "Kept as is, each row keeps its owner.": "変更しない場合、各行は現在の所有者を保持します。",
-  "A team or a person of this platform. CTEM cases name the owner as the one to act. An asset without an owner of its own takes its group's owner, else the default case owner.": "このプラットフォームのチームまたは人。CTEM ケースは所有者を対応者として示します。所有者が設定されていない資産はグループの所有者を引き継ぎ、なければケースの既定の所有者になります。"
+  "A team or a person of this platform. CTEM cases name the owner as the one to act. An asset without an owner of its own takes its group's owner, else the default case owner.": "このプラットフォームのチームまたは人。CTEM ケースは所有者を対応者として示します。所有者が設定されていない資産はグループの所有者を引き継ぎ、なければケースの既定の所有者になります。",
+  "Not loaded": "未読み込み"
 }
