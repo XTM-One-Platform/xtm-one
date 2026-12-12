@@ -36,6 +36,7 @@ export const CASE_SECTION_ICON = {
   data_context: "database",
   crypto: "key-round",
   validation: "shield-check",
+  detection_rules: "file-text",
   decisions: "list-checks",
 } as const satisfies Record<string, IconName>;
 

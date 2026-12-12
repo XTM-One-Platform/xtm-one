@@ -676,6 +676,21 @@ interface CtemCaseScoping {
   at: string;
 }
 
+/** A detection rule the detection desk drafted on a case (backend ctem_cases_view.detection_rules_of, #5194). */
+export interface CtemCaseDetectionRule {
+  /** The detection gap it was drafted for. */
+  key: string | null;
+  /** Technique and language extension, unique on the case: the artifact's name. */
+  filename: string;
+  language: string | null;
+  text: string;
+  technique: string | null;
+  root_cause: string | null;
+  proposed_at: string | null;
+  /** The answer's outcome, null while the gap is open. */
+  outcome: string | null;
+}
+
 export interface CtemCaseDetail extends CtemCaseSummary {
   keys: string[];
   /** The hosts its visible signals' evidence named that the inventory lacks, never in asset_count (#2890). */
@@ -693,6 +708,8 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   attack_path?: CtemCaseAttackPath | null;
   /** Null when no plan is attached; absent on an API older than #1068. */
   treatment_plan?: CtemCaseTreatmentPlan | null;
+  /** The detection rules drafted on the case's detection gaps (#5194); absent on an older API. */
+  detection_rules?: CtemCaseDetectionRule[];
   /** Null while nothing is priced; absent on an API older than #3068. */
   risk?: CtemCaseRisk | null;
   /** Post-quantum cases only: null before any suggestion; absent on an API older than #3879. */

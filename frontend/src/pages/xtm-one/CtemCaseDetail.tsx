@@ -78,6 +78,7 @@ import { cvssCellText } from "./ctem/case-cvss-line";
 import { CaseRemediationDecision } from "./ctem/CaseRemediationDecision";
 import { CaseAnalystReview } from "./ctem/CaseAnalystReview";
 import { CaseValidation } from "./ctem/CaseValidation";
+import { CaseDetectionRules } from "./ctem/CaseDetectionRules";
 import { CaseCryptoComponents } from "./ctem/CaseCryptoComponents";
 import { CaseDataContext } from "./ctem/CaseDataContext";
 import { CaseRisk } from "./ctem/CaseRisk";
@@ -978,6 +979,9 @@ export default function CtemCaseDetail() {
           nextCheck={kase.next_check}
           stalledSince={kase.stalled_since}
         />
+
+        {/* The rules the detection desk drafted, each opened in the artifact dialog (#5194). */}
+        <CaseDetectionRules rules={kase.detection_rules} />
 
         <CaseRemediationDecision caseId={kase.id} history={kase.history} gates={kase.gates} personName={personName} />
 

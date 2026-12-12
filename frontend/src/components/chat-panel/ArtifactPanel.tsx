@@ -70,7 +70,8 @@ export type ArtifactPlacement = "drawer" | "dialog";
 interface ArtifactPanelProps {
   state: ArtifactsState;
   placement: ArtifactPlacement;
-  onPlacementChange: (placement: ArtifactPlacement) => void;
+  /** Switches between the drawer and the dialog; absent where the dialog is the only placement (a case page). */
+  onPlacementChange?: (placement: ArtifactPlacement) => void;
   onOpen: (id: string) => void;
   onSelectVersion: (index: number) => void;
   onClose: () => void;
@@ -346,6 +347,7 @@ function ArtifactHeader({
             label={t_i18n("Export {filename}", { filename: artifact.filename })}
             trigger={<DsIcon name="download" size={16} aria-hidden />}
           />
+          {onPlacementChange && (
           <Tip content={placement === "drawer" ? t_i18n("Open in a dialog") : t_i18n("Open beside the chat")}>
             <IconButton
               type="button"
@@ -358,6 +360,7 @@ function ArtifactHeader({
               icon={<DsIcon name={placement === "drawer" ? "maximize-2" : "shrink"} size={16} aria-hidden />}
             />
           </Tip>
+          )}
           <Tip content={t_i18n("Close")}>
             <IconButton
               type="button"
@@ -514,8 +517,8 @@ function ArtifactDrawer(props: ArtifactPanelProps) {
   );
 }
 
-/** The dialog placement: the same view, wide, over the chat. */
-function ArtifactDialog(props: ArtifactPanelProps) {
+/** The dialog placement: the same view, wide, over the chat (or over a case page, alone). */
+export function ArtifactDialog(props: ArtifactPanelProps) {
   const shown = activeArtifact(props.state);
   const open = props.placement === "dialog" && !!shown;
   return (
