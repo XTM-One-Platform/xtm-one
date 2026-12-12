@@ -20869,7 +20869,6 @@
   "An account or an email address of your domains is written by a leak source": "An account or an email address of your domains is written by a leak source",
   "A report or incident names one of your tracked organizations": "A report or incident names one of your tracked organizations",
   "The evidence health pass finds a supporting asset with no evidence": "The evidence health pass finds a supporting asset with no evidence",
-  "Not computed yet": "Not computed yet",
   "{count, plural, one {{products} did not answer at {time}, cases unchanged.} other {{products} did not answer at {time}, cases unchanged.}}": "{count, plural, one {{products} did not answer at {time}, cases unchanged.} other {{products} did not answer at {time}, cases unchanged.}}",
   "Open the {product} integration": "Open the {product} integration",
   "Add a sync": "Add a sync",
@@ -21877,9 +21876,6 @@
   "Case opening was not changed": "Case opening was not changed",
   "CTEM case opening turned on or off": "CTEM case opening turned on or off",
   "Risk and response": "Risk and response",
-  "Organization profile tabs": "Organization profile tabs",
-  "Unsaved": "Unsaved",
-  "{count, plural, one {# field not filled} other {# fields not filled}}": "{count, plural, one {# field not filled} other {# fields not filled}}",
   "{count, plural, one {# field not filled on this tab, reported by every agent that needs it.} other {# fields not filled on this tab, reported by every agent that needs them.}}": "{count, plural, one {# field not filled on this tab, reported by every agent that needs it.} other {# fields not filled on this tab, reported by every agent that needs them.}}",
   "Every field of this tab is filled.": "Every field of this tab is filled.",
   "{count, plural, one {# more on {tab}.} other {# more on {tab}.}}": "{count, plural, one {# more on {tab}.} other {# more on {tab}.}}",
@@ -24349,5 +24345,8 @@
   "Asset matches several in the module": "Asset matches several in the module",
   "Asset without an identifier": "Asset without an identifier",
   "No CVE, not accepted by the module": "No CVE, not accepted by the module",
-  "Kind of finding not supported": "Kind of finding not supported"
+  "Kind of finding not supported": "Kind of finding not supported",
+  "About the cases configuration": "About the cases configuration",
+  "Cases configuration sections": "Cases configuration sections",
+  "How cases are prioritized, routed and synced with your ticketing. Every person who sees Cases reads it; administrators edit it.": "How cases are prioritized, routed and synced with your ticketing. Every person who sees Cases reads it; administrators edit it."
 }

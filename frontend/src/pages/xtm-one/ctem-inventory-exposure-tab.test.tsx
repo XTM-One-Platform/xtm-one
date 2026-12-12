@@ -69,7 +69,7 @@ function page() {
   // As the app: a query error with no data on screen throws to the page's error boundary (main.tsx).
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity, throwOnError: true }, mutations: { retry: false } } });
   return renderWithProviders(
-    <MemoryRouter initialEntries={["/ctem/inventory/exposure"]}>
+    <MemoryRouter initialEntries={["/ctem/cases/configuration"]}>
       <Routes>
         <Route path="/ctem/inventory/:tab?" element={<CtemInventory />} />
       </Routes>

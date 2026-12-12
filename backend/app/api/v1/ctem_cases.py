@@ -1126,10 +1126,11 @@ async def put_ctem_case_opening(
 @router.get("/routing")
 async def get_ctem_case_routing(
     db: AsyncSession = Depends(get_db),
-    _admin: User = Depends(require_admin),
 ) -> dict[str, Any]:
-    """How open cases get their owner (#4963), administrators only: the default case owner and its
-    seed, the decide groups and the count of open cases routed by each step.
+    """How open cases get their owner (#4963), read by every person with a CTEM right (the router's
+    dependency; #5131: CTEM > Cases > Configuration is read-only for non-administrators, the write
+    stays administrators only): the default case owner and its seed, the decide groups and the count
+    of open cases routed by each step.
 
     Answers ``{default_owner, seed, decide_groups, open, counts}``; ``counts`` keys are
     ``asset_group``, ``primary_asset``, ``default``, ``decider``, ``person`` and ``other``.

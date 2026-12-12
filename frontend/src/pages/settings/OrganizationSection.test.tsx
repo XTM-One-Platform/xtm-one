@@ -816,7 +816,7 @@ describe("OrganizationSection", () => {
   // The PIR list lives on the Prioritization policy of CTEM > Inventory > Exposure policy (#1889).
   const renderPolicy = () =>
     renderWithProviders(
-      <MemoryRouter initialEntries={["/ctem/inventory/exposure"]}>
+      <MemoryRouter initialEntries={["/ctem/cases/configuration"]}>
         <OrganizationSection embed={{ cards: ["prioritization_policy"] }} />
       </MemoryRouter>,
     );
@@ -855,7 +855,7 @@ describe("OrganizationSection", () => {
 
   it("never mounts the PIR sources for a reader of the Prioritization policy: no administrators-only syncs or sources read (#1938)", async () => {
     renderWithProviders(
-      <MemoryRouter initialEntries={["/ctem/inventory/exposure"]}>
+      <MemoryRouter initialEntries={["/ctem/cases/configuration"]}>
         <OrganizationSection embed={{ cards: ["prioritization_policy"], readOnly: true }} />
       </MemoryRouter>,
     );

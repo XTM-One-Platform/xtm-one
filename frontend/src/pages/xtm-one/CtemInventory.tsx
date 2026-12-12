@@ -42,7 +42,8 @@ import { AssetMatchingCard, InventorySourcesCard } from "./ctem/InventorySources
 import { ValidationSampleCard } from "./ctem/ValidationSampleCard";
 import { SoftwareTab } from "./ctem/SoftwareTab";
 import { INVENTORY_LABEL, INVENTORY_PATH, assetCategory, assetCategoryLabel, assetFieldLabel, criticalityShortLabel, sourceLabel } from "./ctem/inventory";
-import { BUSINESS_TAB_CARDS, EXPOSURE_TAB_CARDS, INVENTORY_TABS, RETIRED_TABS, type InventoryTab } from "./ctem/inventory-tabs";
+import { BUSINESS_TAB_CARDS, INVENTORY_TABS, RETIRED_TABS, type InventoryTab } from "./ctem/inventory-tabs";
+import { CASES_CONFIGURATION_PATH } from "@/lib/organization-profile-tabs";
 
 const ASSETS_URL_KEY = "a_";
 const ASSETS_STORAGE_KEY = "ctem-inventory-assets";
@@ -362,6 +363,11 @@ export default function CtemInventory() {
   // The sources and syncs are read and written by administrators only (the API answers 403 to a reader): a reader
   // who opens the URL lands on the inventory (UX round 1 on #1476, B2).
   if (RETIRED_TABS[tab]) return <Navigate to={`${INVENTORY_PATH}/${RETIRED_TABS[tab]}`} replace />;
+  // The Exposure policy tab moved to CTEM > Cases > Configuration (#5131): an old link lands there, its ?card= kept.
+  if (tab === "exposure") {
+    const query = searchParams.toString();
+    return <Navigate to={`${CASES_CONFIGURATION_PATH}${query ? `?${query}` : ""}`} replace />;
+  }
   if (tab === "sources" && !isAdmin) {
     return authLoading ? null : <Navigate to={INVENTORY_PATH} replace />;
   }
@@ -413,10 +419,7 @@ export default function CtemInventory() {
         }
       />
       <DetailTabs<InventoryTab> ariaLabel={t_i18n("Inventory sections")} active={tab} tabs={[...INVENTORY_TABS]} />
-      {tab === "exposure" ? (
-        // Read for everyone; each card's Edit is drawn for administrators only (#1511).
-        <OrganizationSection embed={{ cards: EXPOSURE_TAB_CARDS, readOnly: !isAdmin }} />
-      ) : tab === "business" ? (
+      {tab === "business" ? (
         // The business inputs moved from Settings > Organization (#1690): read for everyone, Edit for administrators.
         <OrganizationSection embed={{ cards: BUSINESS_TAB_CARDS, readOnly: !isAdmin }} />
       ) : tab === "asset-groups" ? (

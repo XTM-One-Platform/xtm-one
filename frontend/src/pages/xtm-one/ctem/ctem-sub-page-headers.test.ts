@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 const PAGES = ["ExposureBriefing.tsx", "CtemStageDetail.tsx", "CtemGovernance.tsx"];
 
 /** The pages on the app's standard headers since #1367 (Sam, 23 Nov 2026: no CTEM band with a surface and a border). */
-const LIST_PAGES = ["CtemCases.tsx", "CtemInventory.tsx"];
+const LIST_PAGES = ["CtemCases.tsx", "CtemInventory.tsx", "CtemCasesConfiguration.tsx"];
 const ENTITY_PAGES = ["CtemCaseDetail.tsx", "CtemAssetDetail.tsx", "CtemSoftwareDetail.tsx", "CtemAssetGroupDetail.tsx", "CtemPrimaryAssetDetail.tsx", "ctem/loop/SignalPathPage.tsx", "ctem/loop/SignalSourcePage.tsx"];
 
 describe("CTEM sub page headers", () => {
@@ -28,11 +28,14 @@ describe("CTEM sub page headers", () => {
     expect(text).not.toMatch(/<h1\b/);
   });
 
-  it("CtemCases.tsx, a row of the CTEM menu group: no back link, no Recompute", () => {
+  it("CtemCases.tsx, a row of the CTEM menu group: no back link, no Recompute, Configuration top right (#5131)", () => {
     const text = readFileSync(join(process.cwd(), "src", "pages", "xtm-one", "CtemCases.tsx"), "utf8");
     expect(text).not.toMatch(/Recompute/);
     expect(text).not.toMatch(/useToast/);
-    expect(text).toMatch(/<CasesFreshness\b/);
+    expect(text).toMatch(/data-testid="ctem-cases-configuration-open"/);
+    // No "Updated ..." freshness in the header actions any more (Sam, 12 Dec 2026).
+    expect(text).not.toMatch(/actions=\{<CasesFreshness/);
+    expect(text).not.toMatch(/<CasesFreshness[^>]*\bnow=/);
     expect(text).not.toMatch(/Back to Remediation/);
     expect(text).not.toMatch(/<BackButton\b/);
     expect(text).not.toMatch(/<h1\b/);

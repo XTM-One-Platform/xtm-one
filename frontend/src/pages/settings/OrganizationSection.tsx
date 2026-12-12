@@ -111,7 +111,7 @@ import {
   type ProfileCard,
   type ProfileTab,
   changedTabs,
-  isInventoryTab,
+  FORM_PROFILE_TABS,
   profileFieldHref,
   parseProfileCard,
   profileTabOfPath,
@@ -120,7 +120,6 @@ import {
   tabsOfFields,
 } from "@/lib/organization-profile-tabs";
 import { Icon } from "@filigran/design-system";
-import { DetailTabs } from "@/components/ui/detail-tabs";
 
 const NO_SIZE = "none";
 const NO_VALUE = "none";
@@ -182,6 +181,11 @@ export type OrganizationEmbed = {
   cards: readonly ProfileCard[];
   /** A reader's view (#1511): the cards at rest, no Edit (the outside lens and evidence health cards gate theirs too). */
   readOnly?: boolean;
+  /**
+   * The profile header (version line, Draft and Edit for an administrator) above the cards: the Risk and response tab of
+   * CTEM > Cases > Configuration (#5131), whose cards the whole profile form edits.
+   */
+  header?: boolean;
 };
 
 /**
@@ -201,6 +205,8 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   const { t_i18n, locale, intl } = useFormatter();
   // The whole page, or only the cards an embedding page names.
   const full = !embed;
+  // The page header: the whole page, or an embedding page that edits with the profile form (#5131).
+  const withHeader = full || embed?.header === true;
   const show = (card: ProfileCard) => !embed || embed.cards.includes(card);
   // On CTEM > Inventory the card edits the hand-declared software only, while the Software list also counts the
   // software of the assets: its empty text says so instead of claiming nothing is matched (UX round 1 on #1254, B4).
@@ -344,7 +350,8 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   );
   const projectElement = ticketingIntegration ? TICKETING_PROJECT_ELEMENT[ticketingIntegration.provider] : "";
   // Read in view mode too (#9615): a saved project is shown by its name, not its id.
-  const projects = useIntegrationElements(ticketingIntegration && (editing || current?.ticketing.project) ? ticketingIntegration.id : "", projectElement);
+  // Never for a reader (#5131): the elements read is the integration owner's, the project id is shown as saved.
+  const projects = useIntegrationElements(!reader && ticketingIntegration && (editing || current?.ticketing.project) ? ticketingIntegration.id : "", projectElement);
   const projectOptions = projects.data?.elements ?? [];
   const currencyOptions = useMemo(
     () => (current?.currency && !(CURRENCIES as readonly string[]).includes(current.currency) ? [current.currency, ...CURRENCIES] : [...CURRENCIES]),
@@ -1327,7 +1334,8 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
 
   // The fields not filled that Settings still draws (#1690): the Business, Technology and Exposure fields are
   // reported on CTEM > Inventory, and Copilot mode reports none (Sam: "we don't care").
-  const missing = xtmOne ? (data?.missing_fields ?? []).filter((path) => { const owner = tabOfField(path); return owner !== null && !isInventoryTab(owner); }) : [];
+  // The profile form's two tabs (#5131): Organization on Settings, Risk and response on CTEM > Cases > Configuration.
+  const missing = xtmOne ? (data?.missing_fields ?? []).filter((path) => { const owner = tabOfField(path); return owner !== null && (FORM_PROFILE_TABS as readonly ProfileTab[]).includes(owner); }) : [];
   /** The exposure cards a tab draws (#12329): the exposure tab three, the knowledge tab one. */
   const exposureCards = (cards: readonly (typeof EXPOSURE_SECTIONS)[number][]) =>
     current && (
@@ -1375,8 +1383,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     );
   /** The fields not filled in a tab, at the top of its panel: each opens the form on it. */
   const missingIn = (key: ProfileTab) => {
-    // An embedding page shows the cards alone: the missing fields open the whole form, on Settings.
-    if (embed) return null;
+    // An embedding page shows the cards alone: the missing fields open the whole form, on Settings. The Risk and response
+    // tab of CTEM > Cases > Configuration edits with the profile form (#5131): its missing fields are its own.
+    if (embed && !embed.header) return null;
     const paths = missing.filter((path) => tabOfField(path) === key);
     if (paths.length === 0) return null;
     return (
@@ -1394,46 +1403,18 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     );
   };
 
-  // Completeness and unsaved edits per tab, on the tab bar (UX r1 B1 on #1984, the #12329 contract): the missing
-  // count of each tab, and which tab holds the fields an open edit changed.
-  const unsavedTabs = new Set<ProfileTab>();
-  if (editing && form && saved) changedTabs(saved, withLists(form)).forEach((key) => unsavedTabs.add(key));
+  // The missing count of each tab (#12329): the overview row of the page.
   const missingOf = (key: ProfileTab) => missing.filter((path) => tabOfField(path) === key).length;
-  const tabTrailing = (key: ProfileTab) => {
-    const count = editing ? 0 : missingOf(key);
-    const unsaved = editing && unsavedTabs.has(key);
-    if (!count && !unsaved) return undefined;
-    return (
-      <>
-        {count > 0 && (
-          <Badge
-            variant="warning"
-            className="ml-1.5"
-            data-testid={`settings.organization.tab-${key}-missing`}
-          >
-            <span aria-hidden>{count}</span>
-            <span className="sr-only">{t_i18n("{count, plural, one {# field not filled} other {# fields not filled}}", { count })}</span>
-          </Badge>
-        )}
-        {unsaved && (
-          <span
-            className="ml-1.5 inline-flex items-center gap-1 content-compact text-default-secondary"
-            data-testid={`settings.organization.tab-${key}-unsaved`}
-          >
-            <Pencil className="h-3 w-3" aria-hidden /> {t_i18n("Unsaved")}
-          </span>
-        )}
-      </>
-    );
-  };
   // The overview row counts the active tab and names the other tab's count, never one total on both tabs.
   const missingHere = missingOf(tab);
-  const missingElsewhere = settingsTabs.filter((key) => key !== tab && missingOf(key) > 0);
+  // The other tab of the profile form, on CTEM > Cases > Configuration since #5131, keeps its count in the row.
+  const missingElsewhere = (xtmOne ? FORM_PROFILE_TABS : settingsTabs).filter((key) => key !== tab && missingOf(key) > 0);
+
 
   return (
     <div data-testid="settings.organization" className="space-y-4">
       {/* A short header (#12329): the title with its explanation in a bubble, the version line, Draft and Edit. */}
-      {full && (
+      {withHeader && (
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 max-w-3xl space-y-1">
           <h3 className="flex items-center gap-2 title-xs">
@@ -1463,7 +1444,8 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
             </p>
           )}
         </div>
-        {(!editing || setupGuide) && (
+        {/* A reader follows the profile, never edits it (#5131): no Draft, no Edit rendered. */}
+        {!reader && (!editing || setupGuide) && (
           <div className="flex shrink-0 items-center gap-2">
             {/* One "Draft" button (#1991): the platforms and the AI in one pass, one review, nothing saved before Save. */}
             {/* A card in edit keeps the page's Edit, Draft and jumps disabled: each opens the whole form
@@ -1491,22 +1473,8 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       </div>
       )}
 
-      {/* The two tabs of the profile (#1975, Sam 24 Nov 2026): who you are and what agents read, then how CTEM
-          decides and acts. Path routes (#10203), the tablist of the rest of Settings; Copilot mode has one tab, no bar. */}
-      {full && settingsTabs.length > 1 && (
-        <DetailTabs
-          tabs={settingsTabs.map((key) => ({
-            key,
-            label: PROFILE_TAB_LABELS[key],
-            to: profileTabPath(key),
-            trailing: tabTrailing(key),
-            testId: `settings.organization.tab-${key}`,
-          }))}
-          active={tab}
-          ariaLabel={t_i18n("Organization profile tabs")}
-          testId="settings.organization.tabs"
-        />
-      )}
+      {/* One tab left on Settings (#5131, Sam 12 Dec 2026): Risk and response moved to CTEM > Cases > Configuration,
+          so the profile draws no tab bar. */}
 
       {setupGuide && editing && (
         <p data-testid="settings.organization.setup-guide" className="rounded-sm border border-elevation-subtle p-3 content-base">
