@@ -18,6 +18,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { BackButton } from "@/components/ui/back-button";
 import { Button } from "@/components/ui/button";
+import { CompactFigure } from "@/components/ui/compact-figure";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { useRowIsTarget } from "@/components/ui/row-target-context";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
@@ -168,7 +169,7 @@ function SourcesTab() {
   const [ConfirmEl, confirm] = useConfirm();
   const navigate = useNavigate();
   const change = useChangeCtemSources();
-  const { count } = useNumberFormat();
+  const { count, exactCount } = useNumberFormat();
   const defaults: DataTableDefaults = { sort: SOURCES_SORT, pageSize: storedPageSize(SOURCES_STORAGE_KEY, SOURCES_PAGE_SIZE) };
   const table = readTableState(searchParams, SOURCES_URL_KEY, defaults);
   const sources = useCtemAddedSources(
@@ -254,7 +255,12 @@ function SourcesTab() {
       key: "findings",
       header: "Findings (30 days)",
       align: "right",
-      cell: (r) => <span className="whitespace-nowrap tabular-nums">{count(r.findings_30d ?? 0)}</span>,
+      // The compact count with its exact value on hover (UX r1 B1 on #5220, design standards s.5).
+      cell: (r) => (
+        <CompactFigure className="tabular-nums" exact={exactCount(r.findings_30d ?? 0)}>
+          {count(r.findings_30d ?? 0)}
+        </CompactFigure>
+      ),
       sortValue: (r) => r.findings_30d ?? 0,
       csv: (r) => r.findings_30d ?? 0,
       firstSort: "desc",
@@ -287,6 +293,9 @@ function SourcesTab() {
         );
       },
       csv: (r) => (r.last_run ? r.last_run.error || r.last_run.finished_at : ""),
+      // Sorted by the API (UX r1 B3 on #5220): the reads by their end, then the failed ones, then the never read.
+      sortValue: (r) => (r.findings_reader && r.last_run ? `${r.last_run.error ? 1 : 2}|${r.last_run.finished_at ?? ""}` : "0"),
+      firstSort: "desc",
       hideable: true,
       interactive: true,
       // Steps aside with Produces and Last finding below 56rem, so the 1080 card never scrolls.

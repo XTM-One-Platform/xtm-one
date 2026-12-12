@@ -170,10 +170,10 @@ async def list_exposure_intake(
             )
         )
     ).all()
-    from app.services import exposure_finding_assets
+    from app.services import exposure_finding_inventory
 
     states = await findings.intake_states(db)
-    options = await exposure_finding_assets.modes(db)
+    options = await exposure_finding_inventory.modes(db)
     primary = await get_primary(db)
     counts = await findings.intake_counts(db, primary.id) if primary is not None else {}
     out = []
@@ -191,7 +191,9 @@ async def list_exposure_intake(
                 "findings_30d": seen.get("findings_30d", 0),
                 "last_seen_at": seen.get("last_seen_at"),
                 # #5219 S4: what an unmatched finding's asset becomes (match only unless set to create).
-                exposure_finding_assets.STATE_KEY: options.get(str(iid).lower(), exposure_finding_assets.MATCH_ONLY),
+                exposure_finding_inventory.STATE_KEY: options.get(
+                    str(iid).lower(), exposure_finding_inventory.MATCH_ONLY
+                ),
             }
         )
     return {"integrations": out}
@@ -237,12 +239,12 @@ async def set_assets_from_findings(
     """
     _require_xtm_one()
     from app.models.integration import Integration
-    from app.services import exposure_finding_assets
+    from app.services import exposure_finding_inventory
 
     integration = await db.get(Integration, integration_id)
     if integration is None:
         raise HTTPException(status_code=404, detail="Integration not found")
-    out = await exposure_finding_assets.set_mode(
+    out = await exposure_finding_inventory.set_mode(
         db, integration_id, provider=str(integration.provider), mode=body.mode, actor=str(user.id)
     )
     await db.commit()

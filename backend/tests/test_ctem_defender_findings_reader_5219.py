@@ -17,7 +17,7 @@ from app.services import (
     ctem_added_sources,
     ctem_code_findings,
     ctem_scanner_findings,
-    exposure_finding_assets,
+    exposure_finding_inventory,
     exposure_findings,
 )
 from app.services import ctem_signal_sources as sources
@@ -186,8 +186,8 @@ def _wire(monkeypatch: pytest.MonkeyPatch, runs: list[dict[str, Any]], recorded:
     async def _store(*_a: Any, **_kw: Any) -> None:
         return None
 
-    async def _reconcile(*_a: Any, **_kw: Any) -> exposure_finding_assets.Reconciled:
-        return exposure_finding_assets.Reconciled(matched=1, unmatched=1)
+    async def _reconcile(*_a: Any, **_kw: Any) -> exposure_finding_inventory.Reconciled:
+        return exposure_finding_inventory.Reconciled(matched=1, unmatched=1)
 
     async def _modes(_db: Any) -> dict[str, str]:
         return {}
@@ -200,8 +200,8 @@ def _wire(monkeypatch: pytest.MonkeyPatch, runs: list[dict[str, Any]], recorded:
     monkeypatch.setitem(ctem_scanner_findings.TOKEN_EXCHANGES, "defender", _exchange)
     monkeypatch.setattr(ctem_code_findings, "record_findings", _record)
     monkeypatch.setattr(ctem_scanner_findings, "_store_crypto", _store)
-    monkeypatch.setattr(exposure_finding_assets, "reconcile", _reconcile)
-    monkeypatch.setattr(exposure_finding_assets, "modes", _modes)
+    monkeypatch.setattr(exposure_finding_inventory, "reconcile", _reconcile)
+    monkeypatch.setattr(exposure_finding_inventory, "modes", _modes)
 
 
 async def test_the_pass_reads_defender_with_no_asset_sync_and_keeps_its_run(monkeypatch: pytest.MonkeyPatch) -> None:

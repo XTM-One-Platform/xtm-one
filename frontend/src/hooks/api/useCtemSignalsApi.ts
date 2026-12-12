@@ -1058,7 +1058,7 @@ export interface CtemAddedSourcesQuery {
   integrationId?: string;
   /** The kinds of finding kept. */
   kinds?: readonly string[];
-  /** `key:asc|desc`: name, kinds, paths, findings, last_seen, state, created. */
+  /** `key:asc|desc`: name, kinds, paths, findings, last_seen, last_read, state, created. */
   sort?: string;
   offset: number;
   limit: number;

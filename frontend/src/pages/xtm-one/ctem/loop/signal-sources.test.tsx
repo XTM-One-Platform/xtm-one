@@ -429,6 +429,9 @@ describe("the findings reader of a source (#5219)", () => {
     readSources([{ ...DEFENDER, last_run: { ...RUN, error: "403 Forbidden" }, assets_from_findings: "match_only" }]);
     renderSource();
     expect(await screen.findByTestId("ctem-signal-source-reader-read")).toHaveTextContent("1.2K");
+    // UX r1 B1 on #5220: the compact count carries its exact value on hover.
+    expect(within(screen.getByTestId("ctem-signal-source-reader-read")).getByTitle("1,200")).toHaveTextContent("1.2K");
+    expect(within(screen.getByTestId("ctem-signal-source-findings")).getByTitle("1,180")).toHaveTextContent("1.2K");
     expect(screen.getByTestId("ctem-signal-source-reader-matched")).toHaveTextContent("900");
     expect(screen.getByTestId("ctem-signal-source-reader-unmatched")).toHaveTextContent("280");
     expect(screen.getByTestId("ctem-signal-source-reader-error")).toHaveTextContent("Last read failed: 403 Forbidden");

@@ -16,7 +16,7 @@ import pytest
 
 from app.services import exposure_distribution_openaev as openaev
 from app.services import exposure_distribution_opencrq as opencrq
-from app.services import exposure_finding_assets as fa
+from app.services import exposure_finding_inventory as fa
 from app.services import exposure_findings
 
 ORG = uuid.UUID("00000000-0000-4000-8000-000000005219")
@@ -36,7 +36,7 @@ def _finding(asset_key: str, *keys: str, kind: str = "vulnerability") -> dict[st
 def test_the_distributors_share_the_one_matcher() -> None:
     assert opencrq.match_asset is fa.match_asset
     assert opencrq.asset_key_index is fa.asset_key_index
-    assert openaev.shared.match_asset is fa.match_asset
+    assert openaev.shared.match_asset is fa.match_asset  # type: ignore[attr-defined]
 
 
 def test_a_finding_matches_on_any_identity_key_and_never_on_a_shared_one() -> None:

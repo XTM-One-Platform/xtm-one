@@ -295,7 +295,7 @@ async def load_sources(db: AsyncSession, organization_id: uuid.UUID) -> dict[Sou
 #: The states a row of the Sources tab shows, in the order they sort.
 SOURCE_STATES = ("reading", "paused", "error", "not_connected", "pass_not_set_up", "unrouted")
 #: The columns :func:`list_sources` sorts on.
-SORT_KEYS = ("name", "kinds", "paths", "findings", "last_seen", "state", "created")
+SORT_KEYS = ("name", "kinds", "paths", "findings", "last_seen", "last_read", "state", "created")
 
 
 def source_state(paused: bool, status: str, routed: bool = True, pass_set_up: bool = True) -> str:
@@ -415,6 +415,15 @@ def parse_sort(sort: str) -> tuple[str, bool]:
     return (key if key in SORT_KEYS else "name"), direction.strip().lower() == "desc"
 
 
+def _last_read_rank(row: dict[str, Any]) -> tuple[int, str]:
+    """The Last read sort (#5219, UX r1 B3 on #5220): a read that ran, by its end; then the failed reads, by
+    their end; then the sources never read and those with no reader of their own, together. Pure."""
+    run = row.get("last_run") if row.get("findings_reader", True) else None
+    if not isinstance(run, dict):
+        return (0, "")
+    return (1 if run.get("error") else 2, str(run.get("finished_at") or ""))
+
+
 def _sort_value(row: dict[str, Any], key: str) -> Any:
     if key == "kinds":
         return ", ".join(row["kinds"])
@@ -424,6 +433,8 @@ def _sort_value(row: dict[str, Any], key: str) -> Any:
         return row["findings_30d"]
     if key == "last_seen":
         return row["last_seen_at"] or ""
+    if key == "last_read":
+        return _last_read_rank(row)
     if key == "state":
         return SOURCE_STATES.index(row["state"])
     if key == "created":
@@ -530,7 +541,7 @@ async def list_sources(
     counts = await intake_counts(db, organization_id)
     # #5219: what the source's findings reader did last, so a row never reads "0, no error" when nothing ran.
     runs = await last_runs(db)
-    from app.services.exposure_finding_assets import MATCH_ONLY, STATE_KEY, modes, reader_providers
+    from app.services.exposure_finding_inventory import MATCH_ONLY, STATE_KEY, modes, reader_providers
 
     options = await modes(db)
     readers = reader_providers()

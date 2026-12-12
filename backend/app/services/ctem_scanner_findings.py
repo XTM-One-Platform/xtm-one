@@ -1100,14 +1100,14 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
     from datetime import UTC, datetime
 
     from app.models.integration import Integration
-    from app.services import ctem_code_findings, exposure_finding_assets, exposure_findings
+    from app.services import ctem_code_findings, exposure_finding_inventory, exposure_findings
     from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
     from app.services.integration_tools import _get_token
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
     crypto: list[Any] = []
     # #5219 S4: each integration's "Assets from findings" option (match only unless set to create).
-    options = await exposure_finding_assets.modes(db)
+    options = await exposure_finding_inventory.modes(db)
     reader = READERS[provider]
     exchange = TOKEN_EXCHANGES.get(provider)
     spec = spec_of(provider)
@@ -1160,12 +1160,12 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
         crypto.extend(read.crypto or [])
         found = sum(len(items) for items in findings.values())
         # #5219 S4: the findings kept, then matched on the inventory (and assets created per the option).
-        reconciled = await exposure_finding_assets.reconcile(
+        reconciled = await exposure_finding_inventory.reconcile(
             db,
             organization_id,
             provider,
             integration_id,
-            mode=options.get(str(integration_id).lower(), exposure_finding_assets.MATCH_ONLY),
+            mode=options.get(str(integration_id).lower(), exposure_finding_inventory.MATCH_ONLY),
         )
         await exposure_findings.record_run(
             db,

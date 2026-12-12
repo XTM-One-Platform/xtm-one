@@ -97,7 +97,7 @@ preview and push use.
 
 A findings reader keeps what it read whatever the inventory holds: no asset
 sync is needed and none is called (`test_findings_intake_guard_5219`). After
-the read, `exposure_finding_assets.reconcile` matches each open finding of the
+the read, `exposure_finding_inventory.reconcile` matches each open finding of the
 integration on the one merged inventory asset its asset key or an identity
 key names (`match_asset`, the matcher the OpenCRQ, OpenAEV and OpenCTI pushes
 also use). The integration's option, `assets_from_findings` on its

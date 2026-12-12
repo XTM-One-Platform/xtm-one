@@ -37,7 +37,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import exposure_finding_assets as _assets
+from app.services import exposure_finding_inventory as _assets
 
 logger = logging.getLogger(__name__)
 
@@ -169,7 +169,7 @@ def finding_filter(filters: Mapping[str, Any] | None) -> Any:
     )
 
 
-# #5219: one matcher for every findings push and the inventory reconciliation (``exposure_finding_assets``).
+# #5219: one matcher for every findings push and the inventory reconciliation (``exposure_finding_inventory``).
 _norm = _assets.norm
 asset_key_index = _assets.asset_key_index
 match_asset = _assets.match_asset

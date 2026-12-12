@@ -22,6 +22,7 @@ import { Checkbox, Icon, type IconName } from "@filigran/design-system";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CompactFigure } from "@/components/ui/compact-figure";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
@@ -179,7 +180,6 @@ const ASSETS_FROM_FINDINGS_HELP = {
 function FindingsReaderCard({ source, canConfigure }: { source: CtemAddedSource; canConfigure: boolean }) {
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
-  const { count } = useNumberFormat();
   const setMode = useSetAssetsFromFindings();
   const mode: AssetsFromFindings = source.assets_from_findings === "create" ? "create" : "match_only";
   const run = source.last_run ?? null;
@@ -210,27 +210,27 @@ function FindingsReaderCard({ source, canConfigure }: { source: CtemAddedSource;
                 <DateTimeCell value={run.finished_at} />
               </Fact>
               <Fact label={t_i18n("Findings read")} testId="ctem-signal-source-reader-read">
-                <span className="tabular-nums">{count(run.read)}</span>
+                <ExactCount value={run.read} />
               </Fact>
               <Fact label={t_i18n("Findings kept")}>
-                <span className="tabular-nums">{count(run.written)}</span>
+                <ExactCount value={run.written} />
               </Fact>
               <Fact label={t_i18n("Findings skipped")}>
-                <span className="tabular-nums">{count(run.skipped)}</span>
+                <ExactCount value={run.skipped} />
               </Fact>
               {reconciled && (
                 <>
                   <Fact label={t_i18n("Matched on an asset")} testId="ctem-signal-source-reader-matched">
-                    <span className="tabular-nums">{count(run.matched ?? 0)}</span>
+                    <ExactCount value={run.matched ?? 0} />
                   </Fact>
                   <Fact label={t_i18n("On no asset")} testId="ctem-signal-source-reader-unmatched">
-                    <span className="tabular-nums">{count(run.unmatched ?? 0)}</span>
+                    <ExactCount value={run.unmatched ?? 0} />
                   </Fact>
                   <Fact label={t_i18n("Assets created")} testId="ctem-signal-source-reader-created">
-                    <span className="tabular-nums">{count(run.assets_created ?? 0)}</span>
+                    <ExactCount value={run.assets_created ?? 0} />
                   </Fact>
                   <Fact label={t_i18n("Assets removed")}>
-                    <span className="tabular-nums">{count(run.assets_removed ?? 0)}</span>
+                    <ExactCount value={run.assets_removed ?? 0} />
                   </Fact>
                 </>
               )}
@@ -251,12 +251,16 @@ function FindingsReaderCard({ source, canConfigure }: { source: CtemAddedSource;
           id="ctem-signal-source-assets-from-findings"
           label={t_i18n("Assets from findings")}
           helper={t_i18n(ASSETS_FROM_FINDINGS_HELP[mode])}
+          info={t_i18n(
+            "What this source's findings reader does with a finding that sits on no inventory asset. Match only (the default) keeps the finding, still pushed, with no asset. Create in inventory creates the asset from the finding's identity, owned by this source, and removes it once no open finding of this source sits on it. A change applies at the source's next read.",
+          )}
         >
           {canConfigure ? (
             <SegmentedFilter
               options={(Object.keys(ASSETS_FROM_FINDINGS_LABEL) as AssetsFromFindings[]).map((key) => ({
                 key,
                 label: t_i18n(ASSETS_FROM_FINDINGS_LABEL[key]),
+                tip: t_i18n(ASSETS_FROM_FINDINGS_HELP[key]),
                 disabled: setMode.isPending,
               }))}
               value={mode}
@@ -277,6 +281,16 @@ function FindingsReaderCard({ source, canConfigure }: { source: CtemAddedSource;
   );
 }
 
+/** A count drawn compact ("128K"), its exact value on hover (UX r1 B1 on #5220, design standards s.5). */
+function ExactCount({ value }: { value: number }) {
+  const { count, exactCount } = useNumberFormat();
+  return (
+    <CompactFigure className="tabular-nums" exact={exactCount(value)}>
+      {count(value)}
+    </CompactFigure>
+  );
+}
+
 /** One label and its value of the Overview and Activity cards. */
 function Fact({ label, children, testId }: { label: string; children: ReactNode; testId?: string }) {
   return (
@@ -293,7 +307,6 @@ export default function SignalSourcePage() {
   const { toast } = useToast();
   // Every CTEM right reads the source (#5130); only an administrator pauses, removes, routes or configures it.
   const { configure: isAdmin } = useCtemRights();
-  const { count } = useNumberFormat();
   const { sourceKey: rawKey = "" } = useParams();
   const key = decodeURIComponent(rawKey);
   const ref = sourceRefOfKey(key);
@@ -417,7 +430,7 @@ export default function SignalSourcePage() {
       firstSort: "desc",
       sortValue: (p) => p.count_30d ?? 0,
       csv: (p) => p.count_30d ?? 0,
-      cell: (p) => <span className="whitespace-nowrap tabular-nums">{count(p.count_30d ?? 0)}</span>,
+      cell: (p) => <ExactCount value={p.count_30d ?? 0} />,
     },
     {
       // The path page's word for this source on that path (B1 of UX round 2 on #4760): Not used here when the path
@@ -671,7 +684,7 @@ export default function SignalSourcePage() {
             <CardContent>
               <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Fact label={t_i18n("Findings (30 days)")} testId="ctem-signal-source-findings">
-                  <span className="tabular-nums">{count(source.findings_30d ?? 0)}</span>
+                  <ExactCount value={source.findings_30d ?? 0} />
                 </Fact>
                 <Fact label={t_i18n("Last finding")}>
                   <DateTimeCell value={source.last_seen_at ?? null} />
