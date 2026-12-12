@@ -72,6 +72,11 @@ OTHER_SHARE = 0.2
 #: delivery waited behind every fresh 0-attempt row of a steady backlog, for days; the lane takes it oldest
 #: first while a slow delivery still never heads a whole batch.
 RETRY_SHARE = 0.1
+#: #5235: a delivery whose recording raised or timed out is held out of every claim for this long (its
+#: ``claimed_until`` set ahead by ``_retry``), so the retry lane never takes it again in the next batch of the
+#: same pass: a transient failure (a DB connect timeout) does not burn its attempts within seconds, and a slow
+#: delivery costs its 5 s at most once per backoff, not once per batch.
+RETRY_BACKOFF_SECONDS = 60.0
 #: #4280: the per-delivery recording time the claim is sized with until one is measured (seconds).
 INITIAL_RECORD_SECONDS = 0.1
 #: #4280: the running mean of the recording time, measured by the drain (exponential, weight of a new value).
@@ -1400,7 +1405,8 @@ async def _give_back(row_ids: list[Any]) -> None:
 
 
 async def _retry(row_id: Any, error: str) -> None:
-    """#4280: a recording that raised or timed out: one attempt spent, the lease released, the error kept."""
+    """#4280: a recording that raised or timed out: one attempt spent, the error kept; #5235: the row is
+    held out of the claim for :data:`RETRY_BACKOFF_SECONDS` (``claimed_until`` ahead), never claimable at once."""
     from app.core.database import async_session
     from app.models.ctem_signal_inbox import CtemSignalInbox
 
@@ -1410,7 +1416,7 @@ async def _retry(row_id: Any, error: str) -> None:
             .where(CtemSignalInbox.id == row_id)
             .values(
                 attempts=CtemSignalInbox.attempts + 1,
-                claimed_until=None,
+                claimed_until=datetime.now(UTC) + timedelta(seconds=RETRY_BACKOFF_SECONDS),
                 last_error=(error or "")[:LAST_ERROR_MAX] or None,
             )
         )

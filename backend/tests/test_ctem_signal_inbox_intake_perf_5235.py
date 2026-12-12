@@ -86,6 +86,52 @@ async def test_the_retry_lane_keeps_one_row_of_a_small_batch() -> None:
     assert [row.id for row in rows] == ["r"]
 
 
+async def test_a_retried_row_is_held_out_of_the_next_claims_for_its_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed row is not reclaimable by the next batch of the same pass: ``_retry`` sets its lease ahead."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.core import database
+
+    statements: list[Any] = []
+
+    class _Ctx:
+        async def __aenter__(self) -> _Ctx:
+            return self
+
+        async def __aexit__(self, *_exc: Any) -> bool:
+            return False
+
+        async def execute(self, statement: Any) -> None:
+            statements.append(statement)
+
+        async def commit(self) -> None:
+            return None
+
+    monkeypatch.setattr(database, "async_session", lambda: _Ctx())
+    before = datetime.now(UTC)
+    await inbox._retry(uuid.uuid4(), "connect timeout")
+    params: dict[str, Any] = _params(statements[0])
+    assert inbox.RETRY_BACKOFF_SECONDS > 0
+    held_until = params["claimed_until"]
+    assert held_until >= before + timedelta(seconds=inbox.RETRY_BACKOFF_SECONDS)
+    # The claim's live predicate (claimed_until < now) keeps it out until then.
+    assert "claimed_until IS NULL OR ctem_signal_inbox.claimed_until <" in _sql(
+        (await _claim_statements(inbox, before))[2]
+    )
+
+
+def _params(statement: Any) -> dict[str, Any]:
+    """The SET values of an UPDATE, by column name (read off the statement, no dialect)."""
+    values: dict[Any, Any] = statement._values
+    return {getattr(column, "key", str(column)): getattr(value, "value", value) for column, value in values.items()}
+
+
+async def _claim_statements(module: Any, now: Any) -> list[Any]:
+    db = _ClaimSession([[], [], [], []])
+    await module.claim(db, 20, now=now)
+    return _selects(db)
+
+
 def test_the_pass_settings_name_the_retry_share() -> None:
     from app.services import ctem_pass_runs
 
@@ -228,8 +274,9 @@ def test_the_primary_asset_index_build_is_pure_and_runs_in_the_cpu_lane() -> Non
     import inspect
 
     source = inspect.getsource(primary_assets.load_index)
-    assert "run_in_cpu_lane(partial(_reachers_of_records" in source
-    assert "run_in_cpu_lane(partial(_add_installed" in source
+    compact = "".join(source.split())
+    assert "run_in_cpu_lane(partial(_reachers_of_records" in compact
+    assert "run_in_cpu_lane(partial(_add_installed" in compact
     assert source.count('lane="bulk"') == 2
     record_id, asset_id = uuid.uuid4(), uuid.uuid4()
     link = primary_assets.Link("billing", "manual", (), "")
@@ -245,7 +292,7 @@ def test_the_identifier_scan_of_an_asset_lookup_runs_in_the_cpu_lane() -> None:
     import inspect
 
     lookup = inspect.getsource(store.match_assets_by_identifier)
-    assert "run_in_cpu_lane(partial(_held_identifiers" in lookup
+    assert "run_in_cpu_lane(partial(_held_identifiers" in "".join(lookup.split())
     assert 'lane="bulk"' in lookup
     asset_id = uuid.uuid4()
     held, by_reference = store._held_identifiers(
