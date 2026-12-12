@@ -102,13 +102,13 @@ ORGANIZATION_RESTORE_TOOL = "restore_organization_version"
 _PROPOSAL_STATUSES = ("pending", "accepted", "rejected")
 _SOURCE = f"builtin:{ORGANIZATION_CONTEXT_WRITE_GROUP}"
 REFUSAL = "Refused: only an administrator can change the organization profile."
-#: The shared-context warning of every organization context import, sync and write (#11994): one text,
-#: the one Settings > Organization shows. The agent tells the person before it applies.
+#: The shared-inventory warning of every inventory import, sync and write (#11994; named for the inventory
+#: since #5222): one text, the one Settings > Organization shows. The agent tells the person before it applies.
 SHARED_CONTEXT_NOTICE = (
-    "Shared organization context: data is read from the source platform with the permissions of the person "
+    "Shared inventory: data is read from the source platform with the permissions of the person "
     "who sets up this import or sync; the source platform's access rules, including organization segregation "
-    "and markings, are not carried over; once saved, the organization context is visible to every user and "
-    "every agent of this platform. This applies to the organization context only: agent integrations, "
+    "and markings, are not carried over; once saved, the inventory is visible to every user and "
+    "every agent of this platform. This applies to the inventory only: agent integrations, "
     "dashboards and every other feature keep each user's own permissions. Tell the person before you apply."
 )
 #: The same three facts, short, at the end of each tool description (the schema budget is shared).

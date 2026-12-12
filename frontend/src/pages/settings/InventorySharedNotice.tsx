@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The shared-context warning of the organization context (#11994): one text for
- * every surface that imports or syncs it from a platform (the import dialog, the
- * keep-in-sync step, the Syncs table) and, without the permission sentence, for
- * the surfaces that read nothing (the profile header, the CSV import).
+ * The shared-inventory warning (#11994; named for the inventory, never the
+ * organization context, since #5222): one text for every surface that imports or
+ * syncs inventory rows from a platform (the import dialog, the keep-in-sync step,
+ * the Syncs table) and, without the permission sentence, for the surfaces that
+ * read nothing (the CSV import).
  *
  * It is an info callout, not an error: nothing is refused, the administrator is
- * told what the data becomes once saved. It applies to the organization context
- * only; agent integrations and dashboards keep each user's own permissions.
+ * told what the data becomes once saved. It applies to the inventory only; agent
+ * integrations and dashboards keep each user's own permissions.
  */
 import type { ComponentProps } from "react";
 import { Alert } from "@filigran/design-system";
@@ -23,7 +24,7 @@ interface SharedContextActor {
   savingAs?: string | null;
 }
 
-interface OrganizationSharedContextNoticeProps {
+interface InventorySharedNoticeProps {
   /** `source`: the three facts (read from a platform); `visibility`: the shared-visibility sentence only. */
   kind?: "source" | "visibility";
   actor?: SharedContextActor | null;
@@ -36,7 +37,7 @@ interface OrganizationSharedContextNoticeProps {
   runsAsPicked?: boolean;
 }
 
-export function OrganizationSharedContextNotice({ kind = "source", actor, className, elevation, direction = "inbound", runsAsPicked = false }: OrganizationSharedContextNoticeProps) {
+export function InventorySharedNotice({ kind = "source", actor, className, elevation, direction = "inbound", runsAsPicked = false }: InventorySharedNoticeProps) {
   const { t_i18n } = useFormatter();
   if (direction === "outbound") {
     const runsAs = !actor
@@ -50,7 +51,7 @@ export function OrganizationSharedContextNotice({ kind = "source", actor, classN
         elevation={elevation}
         className={className}
         data-testid="org-shared-context.outbound"
-        title={t_i18n("Pushed from the organization context")}
+        title={t_i18n("Pushed from the inventory")}
         description={
           <span className="block space-y-1">
             <span className="block">
@@ -72,8 +73,8 @@ export function OrganizationSharedContextNotice({ kind = "source", actor, classN
       />
     );
   }
-  const visibility = t_i18n("Once imported, the organization context is visible to every user and every agent of this XTM One platform.");
-  const scope = t_i18n("This applies to the organization context only. Agent integrations, dashboards and every other feature keep each user's own permissions.");
+  const visibility = t_i18n("Once imported, the inventory is visible to every user and every agent of this XTM One platform.");
+  const scope = t_i18n("This applies to the inventory only. Agent integrations, dashboards and every other feature keep each user's own permissions.");
   const permissions = runsAsPicked
     ? t_i18n(
         "Data is read from the source platform with the permissions of the user this sync runs as. The source platform's access rules, including organization segregation and markings, are not carried over.",
@@ -94,7 +95,7 @@ export function OrganizationSharedContextNotice({ kind = "source", actor, classN
       elevation={elevation}
       className={className}
       data-testid={`org-shared-context.${kind}`}
-      title={t_i18n("Shared organization context")}
+      title={t_i18n("Shared inventory")}
       description={
         <span className="block space-y-1">
           <span className="block">{kind === "source" ? `${permissions} ${visibility}` : visibility}</span>

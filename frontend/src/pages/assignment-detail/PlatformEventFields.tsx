@@ -35,6 +35,7 @@ import {
   type PlatformFilterRow,
 } from "@/lib/platform-events";
 import { isoToWallTime, viewerTimeZone, wallTimeToOffsetIso } from "@/lib/scheduled-work-items";
+import { isCtemCaseEvent } from "@/lib/ctem-case-trigger";
 import { useFormatter } from "@/i18n";
 import type { TriggerConfig } from "@/types";
 
@@ -59,7 +60,7 @@ export function PlatformEventFields({
         <SearchableSelect
           id={eventId}
           aria-label={t_i18n("Event Type")}
-          options={(events ?? []).map((e) => ({ value: e.event, label: e.event, description: e.description, group: platformEventFamily(e.event), keywords: [e.description] }))}
+          options={(events ?? []).filter((e) => !isCtemCaseEvent(e.event) || draft.events.includes(e.event)).map((e) => ({ value: e.event, label: e.event, description: e.description, group: platformEventFamily(e.event), keywords: [e.description] }))}
           value={selected}
           onValueChange={(v) => onChange({ ...draft, events: v ? [v] : [] })}
           placeholder={isLoading ? t_i18n("Loading...") : t_i18n("Select event...")}

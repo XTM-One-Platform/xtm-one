@@ -64,7 +64,7 @@ import { formatCount } from "@/lib/number-format";
 import { formatTimeAgo } from "@/lib/relative-time";
 import { isRunAsModule } from "@/components/module-run-as/ModuleRunAsField";
 import { OrganizationImportJobLine, useImportJobSummary } from "./OrganizationImportJobLine";
-import { OrganizationSharedContextNotice } from "./OrganizationSharedContextNotice";
+import { InventorySharedNotice } from "./InventorySharedNotice";
 import { bodyOf, DIRECTION_LABELS, directionOf, stateOf, SYNC_SECTION_LABELS, SyncEditDialog, type SyncState } from "./OrganizationSyncEditDialog";
 import { displayTimeZone } from "@/lib/display-time-zone";
 
@@ -865,7 +865,7 @@ export function OrganizationSourcesSyncs({
         )}
         action={actions}
       >
-        <OrganizationSharedContextNotice className="mb-4" />
+        <InventorySharedNotice className="mb-4" />
         {summaryLine}
         {loaded && rows.length === 0 ? (
           <div className="flex flex-col items-center gap-3 rounded-md border border-dashed border-elevation-subtle px-6 py-10 text-center" data-testid="organization-sources.empty">

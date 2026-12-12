@@ -38,15 +38,15 @@ The profile also feeds other features:
 - An OpenCTI trigger can take its filters from the profile's intelligence requirements, regions and sector. See [React to OpenCTI events](../usage/xtm-suite/opencti.md#react-to-opencti-events).
 - The primary assets stay in line with OpenCRQ through a scheduled Inventory source (see [Primary assets and OpenCRQ](#primary-assets-and-opencrq) below).
 
-## Shared context and permissions
+## Shared inventory and permissions
 
-The organization profile is one shared context for the whole platform. Every import, sync and agent write shows the same notice, **Shared organization context**:
+The inventory is shared by the whole platform. Every inventory import, sync and agent write shows the same notice, **Shared inventory** (**Pushed from the inventory** when a sync writes to another platform):
 
 - Data is read from the source platform with the permissions of the person who sets up the import or sync. A sync keeps reading with the permissions of the administrator who saved it: the import dialog says **Reads as** or **Runs as** with that person, the **Runs as** column of **Settings > Organization > Syncs** names them, and editing a sync saved by someone else says whose permissions it runs with now and that saving it makes it run with yours (**Runs as** the owner, then **Saving makes it run as** you).
 - The source platform's access rules, including organization segregation and markings, are not carried over.
-- Once imported, the organization context is visible to every user and every agent of this XTM One platform.
+- Once imported, the inventory is visible to every user and every agent of this XTM One platform.
 
-This applies to the organization context only. Agent integrations, dashboards and every other feature keep each user's own permissions.
+This applies to the inventory only. Agent integrations, dashboards and every other feature keep each user's own permissions.
 
 A CSV upload and a row typed by hand read no platform, so they carry the shared-visibility sentence only. The profile writes of the company context (`update_organization`, `propose_organization_context_change`) and the inventory writes of the **Inventory and findings** tile (`upsert_inventory_rows`, `run_inventory_import`, `create_inventory_sync`, `run_inventory_sync`) state the same in their description, and their previews and results carry the notice, so the agent tells the person before it applies.
 
