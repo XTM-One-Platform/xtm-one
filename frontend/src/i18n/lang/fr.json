@@ -24372,6 +24372,7 @@
   "Ticket behaviour": "Comportement des tickets",
   "Decision routing": "Routage des décisions",
   "Decision fallback": "Repli de décision",
+  "Case owner": "Propriétaire du cas",
   "The case owner. A group owner: every member gets the card, the first answer decides.": "Le propriétaire du cas. Un groupe propriétaire : chaque membre reçoit la carte, la première réponse décide.",
   "An owner who cannot decide: the members of the owning group who decide.": "Un propriétaire qui ne peut pas décider : les membres du groupe propriétaire qui décident.",
   "Else the decision fallback below.": "Sinon, le repli de décision ci-dessous.",
@@ -24383,5 +24384,11 @@
   "Decision fallback saved. The next decision card follows it.": "Repli de décision enregistré. La prochaine carte de décision le suit.",
   "Decision fallback was not saved": "Le repli de décision n'a pas été enregistré",
   "A team you cannot see": "Une équipe que vous ne pouvez pas voir",
-  "Owner can't decide": "Le propriétaire ne peut pas décider"
+  "Owner can't decide": "Le propriétaire ne peut pas décider",
+  "Owning team deciders": "Décideurs de l'équipe propriétaire",
+  "CTEM Operators": "CTEM Operators",
+  "The person or team that decides a case card when its owner cannot decide and no member of the owning team can.": "La personne ou l'équipe qui décide une carte d'un cas quand son propriétaire ne peut pas décider et qu'aucun membre de l'équipe propriétaire ne le peut.",
+  "Example: a security leads team that decides.": "Exemple : une équipe de responsables sécurité qui décide.",
+  "Read by the decision routing of every case card.": "Lu par le routage des décisions de chaque carte de cas.",
+  "Empty: the CTEM Operators decide.": "Vide : les CTEM Operators décident."
 }
