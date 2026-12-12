@@ -1734,6 +1734,8 @@
   "Build your agent step by step on a guided canvas, with instructions at every stage. The easiest way to get started.": "Construisez votre agent étape par étape sur un canevas guidé, avec des consignes à chaque étape. La façon la plus simple de démarrer.",
   "Built by Filigran: the team behind OpenCTI & OpenAEV": "Conçu par Filigran : l'équipe derrière OpenCTI & OpenAEV",
   "Built-in": "Intégré",
+  "Built-in (group)": "Intégré",
+  "Built-in (role)": "Intégré",
   "Managed by the deployment": "Géré par le déploiement",
   "Managed by the deployment configuration: change it there.": "Géré par la configuration du déploiement : modifiez-le là-bas.",
   "Built-in Tools": "Outils intégrés",
