@@ -21,7 +21,8 @@ read covered whole has its no-longer-listed findings marked ``fixed``.
 The read API (:func:`list_findings`) and the distributors' preview share one
 filter (:class:`FindingFilter`, :func:`filter_clauses`). Findings no path and no
 destination used for ``exposure_findings_unused_retention_days`` are deleted by
-:func:`expire_unused`. Rules only, no model call; nothing is written to a source.
+:func:`expire_unused`, unless they are on an inventory asset (#5204, the link is
+``exposure_finding_assets``). Rules only, no model call; nothing is written to a source.
 """
 
 from __future__ import annotations
@@ -495,6 +496,19 @@ async def record(
                 )
         except Exception:
             logger.warning("exposure findings of a %s read: legacy rows not replaced", provider, exc_info=True)
+    if written_assets:
+        # #5204: the inventory asset of each asset the read wrote; a failure leaves them to the hourly pass.
+        from app.services import exposure_finding_assets
+
+        await exposure_finding_assets.link_read(
+            db,
+            organization_id=organization_id,
+            provider=provider,
+            integration_id=iid,
+            rows=rows,
+            assets=written_assets,
+            now=at,
+        )
     logger.info(
         "exposure findings of a %s read: %d written, %d fixed, %d skipped, %d asset(s) in error",
         provider,
@@ -556,7 +570,12 @@ async def mark_used(
 
 
 async def expire_unused(db: AsyncSession, *, days: int | None = None, now: datetime | None = None) -> int:
-    """Delete the findings no path and no destination used for *days* (the setting by default); 0 keeps them."""
+    """Delete the findings no path and no destination used for *days* (the setting by default); 0 keeps them.
+
+    #5204: only a finding on no inventory asset, and only once its link was resolved: a finding linked to an
+    asset is kept whatever its age, and one the linker has not tried yet is kept until it has (the hourly pass
+    links before it expires). A finding whose asset left the inventory is unlinked by that pass, then expires.
+    """
     from app.core.config import settings
     from app.models.exposure_finding import ExposureFinding
 
@@ -568,6 +587,8 @@ async def expire_unused(db: AsyncSession, *, days: int | None = None, now: datet
         delete(ExposureFinding).where(
             ExposureFinding.last_seen_at < cut,
             or_(ExposureFinding.last_used_at.is_(None), ExposureFinding.last_used_at < cut),
+            ExposureFinding.asset_id.is_(None),
+            ExposureFinding.asset_linked_at.is_not(None),
         )
     )
     return int(getattr(done, "rowcount", 0) or 0)

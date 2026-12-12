@@ -677,7 +677,11 @@ _exposure_retention_at: float | None = None
 
 
 async def _exposure_findings_retention(_deadline: float) -> None:
-    """#4642: the exposure findings no path and no destination used, past their retention, deleted (hourly)."""
+    """#4642: the exposure findings no path and no destination used, past their retention, deleted (hourly).
+
+    #5204: the owed inventory asset links are resolved first (deliveries, the backfill, re-keyed or removed
+    assets), committed on their own, so the retention that follows keeps every finding on an asset.
+    """
     import time
 
     from app.core.database import async_session
@@ -687,6 +691,13 @@ async def _exposure_findings_retention(_deadline: float) -> None:
     if _exposure_retention_at is not None and time.monotonic() - _exposure_retention_at < 3600:
         return
     _exposure_retention_at = time.monotonic()
+    from app.services import exposure_finding_assets
+
+    async with async_session() as db:
+        linked = await exposure_finding_assets.link_pending(db)
+        await db.commit()
+    if linked:
+        logger.info("Exposure findings asset links resolved: %s", linked)
     async with async_session() as db:
         gone = await exposure_findings.expire_unused(db)
         await db.commit()
