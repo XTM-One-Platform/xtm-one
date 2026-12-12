@@ -940,7 +940,8 @@ def runs_scenario(provider: str | None) -> bool:
 def partial_validation(events: list[Any]) -> dict[str, Any] | None:
     """What a validation run of the case's scenario leaves untested, when it plays part of the threat (pure, #4817).
 
-    ``{note, ids, conclusive}``: the note the validation entry carries (the count, the ids and the reason),
+    ``{note, ids, conclusive, played, total}``: the summary of the untested part (the count, the ids and the
+    reason; kept in the entry's ``partial_scenario`` field, never in front of the caller's note, #5154),
     the untested ids, and ``False`` when an untested technique could run on the scoped platforms (no payload
     yet): such a pass never reads as a validation of the threat. Untested techniques no scoped platform can
     run are named but leave the result as it is. ``None`` when the scenario plays every technique.
@@ -953,7 +954,13 @@ def partial_validation(events: list[Any]) -> dict[str, Any] | None:
         f"partial scenario: {found.get('techniques_playable')} of {found.get('techniques_total')} techniques played; "
     )
     note += f"not tested: {gap['text'] or gap['count']}."
-    return {"note": note, "ids": gap["ids"], "conclusive": None if not gap["emulable"] else False}
+    return {
+        "note": note,
+        "ids": gap["ids"],
+        "conclusive": None if not gap["emulable"] else False,
+        "played": found.get("techniques_playable"),
+        "total": found.get("techniques_total"),
+    }
 
 
 def _is_version_check(entry: Mapping[str, Any]) -> bool:

@@ -1487,9 +1487,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     note = reach.control_note(checked, note)
                     if checked["answered"] is True and result in rules.PASSING_RESULTS and conclusive is None:
                         conclusive = True
+                # #5154: the caller's note stays whole and first; the generated parts go after it, their ids
+                # in their own fields on the entry, never in front of the verdict.
+                generated: list[tuple[str, list[str]]] = []
                 if untested:
                     # #1458: an id with no template was not tested; no negative is ever recorded for it.
-                    note = ("not tested (no template): " + ", ".join(untested) + ". " + (note or "")).strip()
+                    generated.append(("not tested (no template)", untested))
                     if result in rules.PASSING_RESULTS:
                         conclusive = False
                 partial = None
@@ -1507,7 +1510,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     history_before = (await scenario_store.events_of(db, [shown[0].id])).get(shown[0].id, [])
                     partial = scenario_mod.partial_validation(history_before)
                 if partial is not None:
-                    note = f"{partial['note']} {note or ''}".strip()
+                    played = f"partial scenario: {partial['played']} of {partial['total']} techniques played"
+                    generated.append((f"{played}; not tested", partial["ids"]))
                     if partial["conclusive"] is False and result in rules.PASSING_RESULTS:
                         conclusive = False
                 if checked is not None and checked["answered"] is False:
@@ -1530,7 +1534,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     )
                     if mismatch:
                         conclusive = False
-                        note = f"{mismatch}. {note or ''}".strip()
+                        generated.insert(0, (mismatch, []))
+                composed = case_loop.compose_validation_note(note, generated)
                 state_before = case.state
                 if history_before is None:
                     history_before = (await store.events_of(db, [case.id])).get(case.id, [])
@@ -1543,7 +1548,19 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     ref=ref,
                     result=result,
                     mitigation_only=bool(mitigation_only),
-                    note=note or None,
+                    note=composed["note"] or None,
+                    not_tested=untested or None,
+                    protocol_mismatch=mismatch or None,
+                    partial_scenario=(
+                        {
+                            "played": partial["played"],
+                            "total": partial["total"],
+                            "not_tested": partial["ids"],
+                            "summary": partial["note"],
+                        }
+                        if partial is not None
+                        else None
+                    ),
                     run_order=[str(n) for n in run_order] if isinstance(run_order, list) else None,
                     conclusive=conclusive if isinstance(conclusive, bool) else None,
                     evidence_type=(evidence_type or "").strip() or None,
@@ -1574,6 +1591,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     answer["partial_scenario"] = {"not_tested": partial["ids"], "note": partial["note"]}
                 if mismatch:
                     answer["protocol_mismatch"] = mismatch
+                if composed["truncated"]:
+                    # #5154: the caller's text was cut at the note cap: say how much was kept.
+                    answer["note_truncated"] = True
+                    answer["note_kept_characters"] = composed["kept"]
+                    answer["note_total_characters"] = composed["total"]
                 if newest.get("not_conclusive_reason"):
                     # A stale or undated passive exposure read (#4303): why it proves nothing.
                     answer["not_conclusive"] = newest["not_conclusive_reason"]

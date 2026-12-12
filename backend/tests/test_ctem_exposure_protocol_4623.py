@@ -160,8 +160,30 @@ async def test_a_tcp_check_on_a_udp_port_is_recorded_inconclusive(
     newest = env.case.validations[-1]
     assert newest["result"] == "inconclusive" and newest["reported_result"] == "not_exposed"
     assert "protocol mismatch" in newest["note"] and "161/udp" in newest["note"]
+    assert "161/udp" in newest["protocol_mismatch"]
     assert "protocol mismatch" in body["protocol_mismatch"]
     assert "over their own protocol" in body["inconclusive"]
+
+
+@pytest.mark.asyncio
+async def test_the_mismatch_survives_a_long_caller_note(
+    env: SimpleNamespace,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#5154 review: a caller note filling the cap never drops the mismatch reason, kept in its own field."""
+    _exposure_case(env, monkeypatch, {"161/udp"})
+    await env.call(
+        "record_ctem_case_validation",
+        case_id=str(env.case.id),
+        provider="openaev",
+        ref=f"inject-{uuid.uuid4().hex[:6]}",
+        result="not_exposed",
+        note="verdict " * 80,
+        control={"target": "control.example.com:443", "answered": True, "ports": ["161/tcp"]},
+    )
+    newest = env.case.validations[-1]
+    assert newest["result"] == "inconclusive"
+    assert "protocol mismatch" in newest["protocol_mismatch"] and "161/udp" in newest["protocol_mismatch"]
 
 
 @pytest.mark.asyncio
