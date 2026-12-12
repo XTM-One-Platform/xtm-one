@@ -40,10 +40,10 @@ export const NEXT_ACTION_DIALOG: Partial<Record<CaseNextAction, "assign" | "due"
 };
 
 /**
- * The one-line why of an attention score, in the reader's language: the list band
- * and the case page say it with the same words (#1176).
+ * The one-line why of an attention score, in the reader's language, for the list band
+ * (#1176); the case page says the case's own why since #5128.
  */
-export function useAttentionWhy(now: number): (attention: CaseAttention) => string {
+function useAttentionWhy(now: number): (attention: CaseAttention) => string {
   const { t_i18n, intl } = useFormatter();
   const reasonText = (r: CaseAttentionReason): string | null => {
     switch (r.kind) {

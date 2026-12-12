@@ -668,7 +668,7 @@ export interface CtemCaseAffectedAssets {
 }
 
 /** The scoping verdict the case header shows (#5128): read from the newest `Verdict scoping:` note, its figures as written. */
-export interface CtemCaseScoping {
+interface CtemCaseScoping {
   verdict: "proven affected" | "proven not affected" | "unproven";
   /** The relevance score and bar the note states, null when it states none. */
   score: number | null;

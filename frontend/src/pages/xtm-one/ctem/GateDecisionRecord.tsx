@@ -246,9 +246,9 @@ const GATE_CHIP_NEXT = {
 
 /**
  * One fact of a case record's Details: its icon and label, then its value, on one line. The one detail row of the
- * CTEM case cards (gate records and Scoping, #5132 UX r1 B1): a card never draws a page-local term row.
+ * CTEM case gate records (#5132 UX r1 B1): a card never draws a page-local term row.
  */
-export function CaseDetailField({ label, icon, children, testId }: { label: string; icon: IconName; children: React.ReactNode; testId: string }) {
+function CaseDetailField({ label, icon, children, testId }: { label: string; icon: IconName; children: React.ReactNode; testId: string }) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1" data-testid={testId}>
       <dt className="flex items-center gap-1.5 text-default-secondary" data-icon={icon}>
