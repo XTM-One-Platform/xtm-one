@@ -56,7 +56,7 @@ from app.models.organization_asset_record import (
     OrganizationAssetGroupMember,
     OrganizationAssetRecord,
 )
-from app.models.organization_context import OrganizationContextVersion
+from app.models.organization_context import OrganizationProfileRecord
 from app.services import organization_asset_identity as identity
 
 logger = logging.getLogger(__name__)
@@ -152,7 +152,7 @@ def identity_settings(profile: Mapping[str, Any] | None) -> tuple[tuple[str, ...
     return tuple(settings.key_order), {k: tuple(v) for k, v in settings.precedence.items()}
 
 
-async def _current(db: AsyncSession, organization_id: uuid.UUID | None) -> OrganizationContextVersion | None:
+async def _current(db: AsyncSession, organization_id: uuid.UUID | None) -> OrganizationProfileRecord | None:
     from app.services.organization_context import current_version
 
     return await current_version(db, organization_id)

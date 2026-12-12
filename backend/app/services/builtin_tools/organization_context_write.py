@@ -229,7 +229,7 @@ def build_organization_context_write_tools(
         from app.services.audit import log_audit
 
         sources = {field: {"source": f"agent:{agent_name}"[:300] if agent_name else source, "basis": basis[:500]}}
-        row = await org_context.save_version(db, profile, source="draft", author_user_id=person.id, sources=sources)
+        row = await org_context.save_version(db, profile, source="api", author_user_id=person.id, sources=sources)
         await log_audit(
             db,
             user=person,
@@ -601,7 +601,7 @@ def build_organization_context_write_tools(
                     return json.dumps(answer, default=str)
                 sources = imp.provenance(plan, used)
                 row = await org_context.save_version(
-                    db, plan.profile, source="draft", author_user_id=person.id, sources=sources
+                    db, plan.profile, source="import", author_user_id=person.id, sources=sources
                 )
                 if plan.software:
                     await imp.store_endpoint_software(db, plan, user_id=person.id)

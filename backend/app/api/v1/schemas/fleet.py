@@ -502,6 +502,22 @@ class FleetSetupStatusResponse(BaseModel):
     resume_on: str | None = None
 
 
+class FleetSetupStepRequest(BaseModel):
+    """One step of the CTEM loop guided setup recorded as done or skipped (#1087; moved by #5187)."""
+
+    step: Literal["organization", "modules", "ecosystem", "gates", "preview", "enable"]
+    state: Literal["done", "skipped"]
+
+
+class FleetSetupStepsResponse(BaseModel):
+    """The recorded step progress of the CTEM loop guided setup."""
+
+    #: The setup version this build carries (``ctem-loop-1``).
+    version: str
+    #: Step key -> ``done`` or ``skipped`` for the current version (the flow resumes past them).
+    steps: dict[str, str] = Field(default_factory=dict)
+
+
 class FleetRunEstimateResponse(BaseModel):
     """Expected runs per month of a fleet's members, per organization of a scope; nothing saved."""
 

@@ -2310,7 +2310,7 @@ async def recheck_parked(
     days; 0, the default every production caller passes since #4282, takes every parked
     signal whatever its age, so a CVE parked for months is placed once its product is added.
     """
-    from app.models.organization_context import OrganizationContextVersion
+    from app.models.organization_context import OrganizationProfileRecord
 
     at = now or datetime.now(UTC)
     rules = [CtemSignal.state == "to_validate"]
@@ -2319,10 +2319,10 @@ async def recheck_parked(
 
     latest = (
         select(
-            OrganizationContextVersion.organization_id,
-            func.max(OrganizationContextVersion.created_at).label("changed_at"),
+            OrganizationProfileRecord.organization_id,
+            func.max(OrganizationProfileRecord.created_at).label("changed_at"),
         )
-        .group_by(OrganizationContextVersion.organization_id)
+        .group_by(OrganizationProfileRecord.organization_id)
         .subquery()
     )
     rows = list(

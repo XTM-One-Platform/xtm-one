@@ -153,6 +153,8 @@ from app.api.v1.schemas.fleet import (
     FleetRunStatsResponse,
     FleetSetupStatusResponse,
     FleetSetupStep,
+    FleetSetupStepRequest,
+    FleetSetupStepsResponse,
     FleetSharedStateHygieneResponse,
     FleetSlotBind,
     FleetSlotSet,
@@ -3898,7 +3900,6 @@ async def get_ctem_loop_setup_status(
     from app.models.platform_registration import PlatformRegistration
     from app.services import ctem_cases_view as view_of
     from app.services import fleet_setup_status as status_mod
-    from app.services import organization_setup_prompt as prompt
     from app.services.fleet_autonomy import effective_gates, effective_level, gate_waits
     from app.services.fleet_views import opt_in_state
     from app.services.organization_context import cached_profile, current_version, software_count
@@ -3968,12 +3969,70 @@ async def get_ctem_loop_setup_status(
             waiting_gates=tuple(str(g.get("key") or "") for g in gates if gate_waits(level, g)),
         )
     result = status_mod.setup_status(
-        recorded=prompt.steps_of(row), profile=profile_facts, modules=modules, slots=slots, fleet=fleet_facts
+        recorded=status_mod.steps_of(row.setup_prompt_progress), profile=profile_facts, modules=modules, slots=slots, fleet=fleet_facts
     )
     response.headers["Server-Timing"] = view_of.server_timing(phases)
     return FleetSetupStatusResponse(
-        version=prompt.SETUP_VERSION,
+        version=status_mod.SETUP_VERSION,
         fleet_id=fleet_facts.fleet_id,
         steps=[FleetSetupStep.model_validate({"key": s.key, "state": s.state, "facts": s.facts}) for s in result.steps],
         resume_on=result.resume_on,
     )
+
+
+@router.put("/setup/ctem-loop/steps", response_model=FleetSetupStepsResponse)
+async def record_ctem_loop_setup_step(
+    body: FleetSetupStepRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> FleetSetupStepsResponse:
+    """Record one step of the guided CTEM loop setup as done or skipped (administrators, #1087).
+
+    Each step saves on its own so leaving the flow midway loses nothing. A
+    progress record only: the step's own change goes through its own endpoint
+    and its own audit. Moved here from the removed first-login setup prompt (#5187).
+    """
+    from app.api.v1.platform_settings_helpers import get_platform_settings
+    from app.services import fleet_setup_status as status_mod
+
+    if not user.is_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required")
+    row = await get_platform_settings(db)
+    row.setup_prompt_progress = status_mod.record_step(row.setup_prompt_progress, step=body.step, state=body.state)
+    await db.commit()
+    return FleetSetupStepsResponse(version=status_mod.SETUP_VERSION, steps=status_mod.steps_of(row.setup_prompt_progress))
+
+
+@router.delete("/setup/ctem-loop/steps", response_model=FleetSetupStepsResponse)
+async def reset_ctem_loop_setup(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> FleetSetupStepsResponse:
+    """Forget the step progress of the guided CTEM loop setup (administrators, audited).
+
+    Settings > Platform "Reset onboarding": the guided setup starts again from
+    its first step. Only the progress is cleared; the profile, integrations,
+    fleets, automations and slot bindings are not changed. XTM One mode only.
+    """
+    from app.api.v1.platform_settings_helpers import get_platform_settings
+    from app.core.config import settings as app_settings
+    from app.services import fleet_setup_status as status_mod
+
+    if not user.is_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required")
+    if app_settings.is_copilot_like:
+        raise HTTPException(status_code=409, detail="The guided setup exists in XTM One mode only.")
+    row = await get_platform_settings(db)
+    if row.setup_prompt_progress is not None:
+        row.setup_prompt_progress = None
+        await log_audit(
+            db,
+            user=user,
+            action="configure",
+            entity_type="fleet",
+            entity_name="ctem_loop_setup",
+            summary=f"Reset the guided CTEM loop setup {status_mod.SETUP_VERSION}",
+            details={"version": status_mod.SETUP_VERSION},
+        )
+    await db.commit()
+    return FleetSetupStepsResponse(version=status_mod.SETUP_VERSION, steps={})

@@ -29,7 +29,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization import ORGANIZATION_CRITICALITIES, ORGANIZATION_RELATIONSHIPS, Organization
-from app.models.organization_context import OrganizationContextVersion
+from app.models.organization_context import OrganizationProfileRecord
 from app.services import organization_context as org_context
 
 #: The argument of ``get_organization_context`` that lists the tracked organizations.
@@ -289,7 +289,7 @@ def render_tracked_list(organizations: list[Organization]) -> str:
     return "\n".join(lines)
 
 
-def render_tracked_for_agent(organization: Organization, row: OrganizationContextVersion | None) -> str:
+def render_tracked_for_agent(organization: Organization, row: OrganizationProfileRecord | None) -> str:
     """A tracked organization's profile as an agent reads it: filled fields quarantined, missing ones named."""
     from app.services.content_safety import wrap_untrusted
 

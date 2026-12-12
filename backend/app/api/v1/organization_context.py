@@ -30,7 +30,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, require_admin, require_agentic_ai
-from app.models.organization_context import OrganizationContextVersion
+from app.models.organization_context import OrganizationProfileRecord
 from app.models.user import User
 from app.services import organization_context as org_context
 from app.services.organizations import get_primary as get_primary_organization
@@ -121,11 +121,6 @@ class OpenCrqSyncResponse(BaseModel):
     version: int | None
 
 
-class DraftOrganizationContextRequest(BaseModel):
-    #: OpenCRQ tenant, when the administrator belongs to several.
-    tenant_id: str = ""
-
-
 class OrganizationPir(BaseModel):
     id: str
     name: str
@@ -139,20 +134,8 @@ class OrganizationPirsResponse(BaseModel):
     opencti_url: str = ""
 
 
-class DraftOrganizationContextResponse(BaseModel):
-    #: The version the draft starts from (``None`` before the first save).
-    based_on_version: int | None
-    #: The proposed profile: the current one with its empty fields filled.
-    profile: dict[str, Any]
-    #: One entry per field the draft filled: ``field``, ``source`` platform, ``detail``.
-    filled: list[dict[str, str]]
-    #: The platforms that could not be read, and why.
-    unavailable: list[str]
-    missing_fields: list[str]
-
-
 def _response(
-    row: OrganizationContextVersion | None,
+    row: OrganizationProfileRecord | None,
     removed_rows: dict[str, list[str]] | None = None,
     *,
     profile: org_context.OrganizationProfile | None = None,
@@ -180,7 +163,7 @@ def _response(
 
 async def _write_answer(
     db: AsyncSession,
-    row: OrganizationContextVersion,
+    row: OrganizationProfileRecord,
     removed_rows: dict[str, list[str]],
     ignored: list[str],
 ) -> OrganizationContextResponse:
@@ -190,7 +173,7 @@ async def _write_answer(
 
 
 async def _with_threshold_rescope(
-    answer: OrganizationContextResponse, row: OrganizationContextVersion, before: dict[str, Any] | None
+    answer: OrganizationContextResponse, row: OrganizationProfileRecord, before: dict[str, Any] | None
 ) -> OrganizationContextResponse:
     """#4283 point 3: *answer* with the re-scope dry run a ``stale_after_days`` change calls for."""
     from app.core.config import settings
@@ -204,7 +187,7 @@ async def _with_threshold_rescope(
     return answer
 
 
-def _stale_base(based_on_version: int | None, current: OrganizationContextVersion | None) -> None:
+def _stale_base(based_on_version: int | None, current: OrganizationProfileRecord | None) -> None:
     """409 when *based_on_version* is given and another version was saved since (#1473)."""
     if based_on_version is None:
         return
@@ -472,7 +455,7 @@ async def _evidence_health_run_as_problem(
     return f"evidence_health.run_as_user_id: {refusal}" if refusal else None
 
 
-async def _lock_base(db: AsyncSession, current: OrganizationContextVersion | None) -> dict[str, Any] | None:
+async def _lock_base(db: AsyncSession, current: OrganizationProfileRecord | None) -> dict[str, Any] | None:
     """The profile a hand save is judged against: the one ``GET`` answered (#1738), ``None`` before the first save.
 
     Once the asset records are imported (#1543) the asset and group rows come
@@ -502,7 +485,7 @@ def _with_rows(
     )
 
 
-async def _rows_owned_by_records(db: AsyncSession, current: OrganizationContextVersion | None) -> bool:
+async def _rows_owned_by_records(db: AsyncSession, current: OrganizationProfileRecord | None) -> bool:
     """Whether the asset records own the rows (#1543): then a profile save never writes them (#1752)."""
     from app.services import organization_asset_records as records
 
@@ -2439,213 +2422,6 @@ async def refresh_intelligence_policy(
     return IntelligencePolicyResponse(pirs=[_policy_pir(r) for r in rows[:25]], total=len(rows), errors=errors)
 
 
-class AiDraftProposal(BaseModel):
-    field: str
-    value: Any
-    source: str
-    confidence: Literal["high", "medium", "low"]
-    basis: str
-    #: An inferred amount: shown "Check this", never pre-accepted.
-    check: bool
-    #: The current value; equal to ``value`` for an unchanged field (shown under "Unchanged (n)", never offered).
-    current: Any
-    #: The current version already holds a different value: never pre-accepted.
-    conflict: bool
-
-
-class AiDraftOrganizationContextResponse(BaseModel):
-    based_on_version: int | None
-    proposals: list[AiDraftProposal]
-    #: Contract fields the profile misses and no input supports (never guessed).
-    not_supported: list[str]
-    #: PIRs the model suggests creating: suggestions only, never created.
-    suggested_pirs: list[str]
-    unavailable: list[str]
-    notes: list[str]
-    usage: dict[str, int]
-
-
-@router.post("/ai-draft", response_model=AiDraftOrganizationContextResponse)
-async def ai_draft_organization_context(
-    description: str = Form(default=""),
-    website: str = Form(default=""),
-    use_platforms: bool = Form(default=True),
-    tenant_id: str = Form(default=""),
-    documents: list[UploadFile] | None = File(default=None),
-    db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_admin),
-    # A model call on the administrator's click: refused when AI is off or unlicensed.
-    _gate: None = Depends(require_agentic_ai),
-) -> AiDraftOrganizationContextResponse:
-    """Per-field proposals from a model over the inputs given (administrators); nothing is saved.
-
-    One metered agentic request on the administrator's quota, refused (429)
-    before anything is read. Documents are read in memory for this request
-    only; the website is fetched only when given. 422 names a bad input or an
-    unusable model answer. Save the accepted fields with ``PUT`` and source
-    ``ai_draft``.
-    """
-    from app.services import organization_context_ai_draft as ai
-    from app.services.agent_chat import enforce_agentic_quota
-    from app.services.agentic_executions import SOURCE_ORGANIZATION_AI_DRAFT
-
-    documents = documents or []
-    if len(documents) > ai.MAX_DOCUMENTS:
-        raise HTTPException(status_code=422, detail=f"At most {ai.MAX_DOCUMENTS} documents can be read by one draft.")
-    held: list[ai.DraftDocument] = []
-    for upload in documents:
-        content = await upload.read(ai.DOCUMENT_MAX_BYTES + 1)
-        held.append(ai.DraftDocument(name=(upload.filename or "document")[:200], content=content))
-    inputs = ai.AiDraftInputs(
-        description=description, documents=held, website=website, use_platforms=use_platforms, tenant_id=tenant_id
-    )
-    try:
-        inputs.validate()
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
-    refusal = await enforce_agentic_quota(db, str(admin.id), source=SOURCE_ORGANIZATION_AI_DRAFT)
-    if refusal:
-        raise HTTPException(status_code=429, detail=refusal)
-    current = await org_context.current_version(db)
-    try:
-        draft = await ai.draft_with_ai(
-            db,
-            user_id=admin.id,
-            inputs=inputs,
-            current=org_context.parse_profile(current.profile if current else {}),
-            based_on_version=current.version if current else None,
-        )
-    except (ai.AiDraftError, ValueError) as exc:
-        await db.rollback()
-        raise HTTPException(status_code=422, detail=str(exc)) from None
-    await db.rollback()
-    return AiDraftOrganizationContextResponse(
-        based_on_version=draft.based_on_version,
-        proposals=[AiDraftProposal(**p.as_dict()) for p in draft.proposals],
-        not_supported=draft.not_supported,
-        suggested_pirs=draft.suggested_pirs,
-        unavailable=draft.unavailable,
-        notes=draft.notes,
-        usage=draft.usage,
-    )
-
-
-class OrganizationContextProposalResponse(BaseModel):
-    id: str
-    organization_id: str | None
-    kind: Literal["fields", "new_tracked"]
-    #: ``fields``: ``{field, value, basis, current, conflict}``; ``new_tracked``: ``{name, relationship, criticality, basis}``.
-    proposals: list[dict[str, Any]]
-    based_on_version: int | None
-    status: str
-    author_user_id: str | None
-    conversation_id: str | None
-    created_at: datetime
-
-
-class DecideOrganizationContextProposalRequest(BaseModel):
-    #: The fields (or organization names) accepted; empty rejects the proposal.
-    accept: list[str] = []
-    #: ``new_tracked``: accepted name -> the OpenCTI Organization picked (over the draft's own match).
-    opencti_ids: dict[str, str] = {}
-
-
-class DecideOrganizationContextProposalResponse(BaseModel):
-    status: Literal["accepted", "rejected"]
-    #: The profile version an accepted ``fields`` proposal saved.
-    version: int | None
-    #: The tracked organizations an accepted ``new_tracked`` proposal created (monitoring off).
-    created: list[str]
-
-
-@router.get("/proposals", response_model=list[OrganizationContextProposalResponse])
-async def list_organization_context_proposals(
-    status: Literal["pending", "accepted", "rejected"] = Query(default="pending"),
-    limit: int = Query(default=50, ge=1, le=200),
-    db: AsyncSession = Depends(get_db),
-    _admin: User = Depends(require_admin),
-) -> list[OrganizationContextProposalResponse]:
-    """The changes proposed from chat, newest first (administrators; #9484, S-a2)."""
-    from app.services.organization_context_proposals import list_proposals
-
-    return [
-        OrganizationContextProposalResponse(
-            id=str(row.id),
-            organization_id=str(row.organization_id) if row.organization_id else None,
-            kind=row.kind,  # type: ignore[arg-type]
-            proposals=list(row.proposals or []),
-            based_on_version=row.based_on_version,
-            status=row.status,
-            author_user_id=str(row.author_user_id) if row.author_user_id else None,
-            conversation_id=str(row.conversation_id) if row.conversation_id else None,
-            created_at=row.created_at,
-        )
-        for row in await list_proposals(db, status=status, limit=limit)
-    ]
-
-
-@router.post("/proposals/{proposal_id}/decide", response_model=DecideOrganizationContextProposalResponse)
-async def decide_organization_context_proposal(
-    proposal_id: uuid.UUID,
-    body: DecideOrganizationContextProposalRequest,
-    db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_admin),
-) -> DecideOrganizationContextProposalResponse:
-    """Accept the named entries of a pending proposal, or reject it with none (administrators).
-
-    Accepting fields saves the next profile version with source ``ai_draft``;
-    accepting organizations creates them tracked, monitoring off. 404 for an
-    unknown proposal, 409 for one already decided or a version saved at the
-    same time, 422 naming an entry that is not in the proposal.
-    """
-    from app.models.organization_context import OrganizationContextProposal
-    from app.services import organization_context_proposals as proposals
-
-    row = await db.get(OrganizationContextProposal, proposal_id, with_for_update=True)
-    if row is None:
-        raise HTTPException(status_code=404, detail="No such proposal.")
-    if row.status != "pending":
-        raise HTTPException(status_code=409, detail=f"This proposal is already {row.status}.")
-    try:
-        outcome = await proposals.decide(
-            db, row, admin_user_id=admin.id, accept=body.accept, opencti_ids=body.opencti_ids
-        )
-        await db.commit()
-    except proposals.ProposalError as exc:
-        await db.rollback()
-        raise HTTPException(status_code=422, detail=str(exc)) from None
-    except IntegrityError:
-        await db.rollback()
-        raise HTTPException(
-            status_code=409, detail="Another version was saved at the same time. Reload and decide again."
-        ) from None
-    return DecideOrganizationContextProposalResponse(**outcome)
-
-
-@router.post("/draft", response_model=DraftOrganizationContextResponse)
-async def draft_organization_context(
-    body: DraftOrganizationContextRequest,
-    db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_admin),
-) -> DraftOrganizationContextResponse:
-    """Propose a profile from what OpenCTI, OpenAEV and OpenCRQ hold (administrators).
-
-    Only the empty fields of the current profile are filled; nothing is
-    saved: the administrator reviews the draft and saves it with ``PUT``
-    and source ``draft``.
-    """
-    from app.services.organization_opencti_pirs import draft_profile
-
-    draft, version = await draft_profile(db, user_id=admin.id, tenant_id=body.tenant_id)
-    return DraftOrganizationContextResponse(
-        based_on_version=version,
-        profile=draft.profile.model_dump(mode="json"),
-        filled=draft.filled,
-        unavailable=draft.unavailable,
-        missing_fields=org_context.missing_fields(draft.profile),
-    )
-
-
 class ImportSourceStatus(BaseModel):
     source: str
     available: bool
@@ -2859,7 +2635,7 @@ async def apply_organization_import(
         return response
     try:
         saved = await org_context.save_version(
-            db, plan.profile, source="draft", author_user_id=admin.id, sources=imp.provenance(plan, body.filters)
+            db, plan.profile, source="import", author_user_id=admin.id, sources=imp.provenance(plan, body.filters)
         )
         if not plan.error and plan.software:
             await imp.store_endpoint_software(db, plan, user_id=admin.id)
@@ -3228,7 +3004,7 @@ async def _save_rows_plan(
         attr: {"source": plan.source, "basis": osources.plan_basis(plan, who=admin.email, sync_label=label)}
         for attr in plan.touched
     }
-    saved = await org_context.save_version(db, plan.profile, source="draft", author_user_id=admin.id, sources=sources)
+    saved = await org_context.save_version(db, plan.profile, source="import", author_user_id=admin.id, sources=sources)
     return {**plan.as_dict(), "version": saved.version}
 
 
@@ -3410,160 +3186,3 @@ async def run_organization_sync(
         )
         await db.commit()
     return await _sync_response(db, row)
-
-
-class SetupPromptResponse(BaseModel):
-    #: True when the caller must be shown the proposal now.
-    propose: bool
-    #: The instance's recorded answer to the current version (``started``, ``later``,
-    #: ``dismissed``), ``None`` while unanswered.
-    outcome: str | None
-    answered_at: datetime | None
-    #: The setup version this build carries (``ctem-loop-1``).
-    version: str
-    #: The version the instance last answered (``legacy`` for the unversioned #9173 answer).
-    answered_version: str | None = None
-    #: Whether an organization profile was ever saved (the flow opens on that step when not).
-    has_profile: bool = False
-    #: Step key -> ``done`` or ``skipped`` for the current version (the flow resumes past them).
-    steps: dict[str, str] = {}
-
-
-class AnswerSetupPromptRequest(BaseModel):
-    outcome: Literal["started", "later", "dismissed"]
-
-
-if TYPE_CHECKING:
-    from app.services.organization_setup_prompt import SetupPromptState
-
-
-class SetupStepRequest(BaseModel):
-    step: Literal["organization", "modules", "ecosystem", "gates", "preview", "enable"]
-    state: Literal["done", "skipped"]
-
-
-def _setup_response(state: SetupPromptState, *, has_profile: bool) -> SetupPromptResponse:
-    return SetupPromptResponse(
-        propose=state.propose,
-        outcome=state.outcome,
-        answered_at=state.answered_at,
-        version=state.version,
-        answered_version=state.answered_version,
-        has_profile=has_profile,
-        steps=dict(state.steps),
-    )
-
-
-@router.get("/setup-prompt", response_model=SetupPromptResponse)
-async def get_setup_prompt(
-    db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
-) -> SetupPromptResponse:
-    """Whether the first-connection setup is proposed to the caller (#9173 S3, versioned by #1087).
-
-    Every signed-in user may ask; only an administrator of an XTM One
-    platform on an instance that never answered the current setup version
-    gets ``propose: true`` (at install, and once after an upgrade carrying a
-    new version). A non-administrator reads ``propose: false`` and no step.
-    A row read, no write.
-    """
-    from app.api.v1.platform_settings_helpers import get_platform_settings
-    from app.core.config import settings
-    from app.services import organization_setup_prompt as prompt
-
-    row = await get_platform_settings(db)
-    is_admin = bool(user.is_admin)
-    propose = prompt.should_propose(is_admin=is_admin, is_xtm_one=settings.is_xtm_one, row=row)
-    state = prompt.state_of(propose=propose, row=row)
-    if not (is_admin and settings.is_xtm_one):
-        return SetupPromptResponse(propose=False, outcome=None, answered_at=None, version=state.version)
-    return _setup_response(state, has_profile=await prompt.has_saved_profile(db))
-
-
-@router.post("/setup-prompt", response_model=SetupPromptResponse)
-async def answer_setup_prompt(
-    body: AnswerSetupPromptRequest,
-    db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_admin),
-) -> SetupPromptResponse:
-    """Record the instance's answer to the current setup version, once (administrators, audited).
-
-    The first answer to a version wins; a later call answers the recorded state unchanged.
-    """
-    from app.api.v1.platform_settings_helpers import get_platform_settings
-    from app.services import organization_setup_prompt as prompt
-    from app.services.audit import log_audit
-
-    row = await get_platform_settings(db)
-    if prompt.record_answer(row, outcome=body.outcome, user_id=admin.id):
-        await log_audit(
-            db,
-            user=admin,
-            action="configure",
-            entity_type="organization_context",
-            entity_name="setup_prompt",
-            summary=f"Answered the setup proposal {prompt.SETUP_VERSION}: {body.outcome}",
-            details={"outcome": body.outcome, "version": prompt.SETUP_VERSION},
-        )
-    await db.commit()
-    state = prompt.state_of(propose=False, row=row)
-    return _setup_response(state, has_profile=await prompt.has_saved_profile(db))
-
-
-@router.put("/setup-prompt/steps", response_model=SetupPromptResponse)
-async def record_setup_step(
-    body: SetupStepRequest,
-    db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_admin),
-) -> SetupPromptResponse:
-    """Record one step of the guided setup as done or skipped (administrators, #1087).
-
-    Each step saves on its own so leaving the flow midway loses nothing; the
-    next opening resumes past the recorded steps. A progress record only: the
-    step's own change (profile, slot binding, autonomy, enable) goes through
-    its own endpoint and its own audit.
-    """
-    from app.api.v1.platform_settings_helpers import get_platform_settings
-    from app.services import organization_setup_prompt as prompt
-
-    row = await get_platform_settings(db)
-    prompt.record_step(row, step=body.step, state=body.state)
-    await db.commit()
-    state = prompt.state_of(propose=prompt.should_propose(is_admin=True, is_xtm_one=True, row=row), row=row)
-    return _setup_response(state, has_profile=await prompt.has_saved_profile(db))
-
-
-@router.delete("/setup-prompt", response_model=SetupPromptResponse)
-async def reset_setup_prompt(
-    db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_admin),
-) -> SetupPromptResponse:
-    """Forget the answer and step progress of the setup proposal (administrators, audited).
-
-    Settings > Platform "Reset onboarding": the guided setup is proposed again
-    to administrators from its first step, as after a fresh install. Only the
-    proposal state is cleared; the organization profile, integrations, fleets,
-    automations and slot bindings are not changed. XTM One mode only: in
-    Copilot mode there is no setup to propose, so the call is refused (409).
-    """
-    from app.api.v1.platform_settings_helpers import get_platform_settings
-    from app.core.config import settings
-    from app.services import organization_setup_prompt as prompt
-    from app.services.audit import log_audit
-
-    if settings.is_copilot_like:
-        raise HTTPException(status_code=409, detail="The guided setup exists in XTM One mode only.")
-    row = await get_platform_settings(db)
-    if prompt.reset_answer(row):
-        await log_audit(
-            db,
-            user=admin,
-            action="configure",
-            entity_type="organization_context",
-            entity_name="setup_prompt",
-            summary=f"Reset the setup proposal {prompt.SETUP_VERSION}",
-            details={"version": prompt.SETUP_VERSION},
-        )
-    await db.commit()
-    state = prompt.state_of(propose=prompt.should_propose(is_admin=True, is_xtm_one=True, row=row), row=row)
-    return _setup_response(state, has_profile=await prompt.has_saved_profile(db))
