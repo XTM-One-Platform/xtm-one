@@ -509,7 +509,8 @@ _CONTAINER_MEMBER_IDS_QUERY = (
     "query ContainerMemberIds($id: String!, $first: Int, $after: ID, $types: [String]) { "
     "stixDomainObject(id: $id) { ... on Container { "
     "objects(first: $first, after: $after, types: $types) { edges { node { "
-    "... on BasicObject { id } ... on BasicRelationship { id } } } } } } }"
+    "... on BasicObject { id } ... on BasicRelationship { id } } } "
+    "pageInfo { hasNextPage } } } } }"
 )
 
 
@@ -553,8 +554,11 @@ async def _container_member_nodes(
     type_filter: list[str] | None,
     *,
     live: bool,
-) -> tuple[list[dict[str, Any]], str | None]:
-    """The first ``_CONTAINER_PAGE_MAX`` member nodes of a container, live or in the run's draft."""
+) -> tuple[list[dict[str, Any]], bool, str | None]:
+    """The first ``_CONTAINER_PAGE_MAX`` member nodes of a container, live or in the run's draft.
+
+    The flag is true when the container holds more members than that window.
+    """
     data, err = await _graphql(
         client,
         base_url,
@@ -564,10 +568,23 @@ async def _container_member_nodes(
         live=live,
     )
     if err:
-        return [], err
+        return [], False, err
     objects = (data.get("stixDomainObject") or {}).get("objects") or {}
-    edges = objects.get("edges", []) if isinstance(objects, dict) else []
-    return [e["node"] for e in edges if e.get("node")], None
+    if not isinstance(objects, dict):
+        return [], False, None
+    edges = objects.get("edges", [])
+    more = bool((objects.get("pageInfo") or {}).get("hasNextPage"))
+    return [e["node"] for e in edges if e.get("node")], more, None
+
+
+def _membership_window_note() -> str:
+    """The line a marked read carries when a side holds more members than the compared window."""
+    return (
+        f"Note: membership markers compare the first {_CONTAINER_PAGE_MAX} members of the live "
+        "container and of the draft; this container holds more, so a marker outside that "
+        "window may be wrong (a live member marked draft-added, or a member the draft still "
+        "holds marked draft-removed)."
+    )
 
 
 def _container_full_description(file_download_offered: bool) -> str:
@@ -4034,6 +4051,7 @@ def register_knowledge(
         marked = bool(run_draft) and view != "live"
         live_ids: set[str] = set()
         removed: list[dict[str, Any]] = []
+        membership_bounded = False
         async with _client(headers, timeout=60) as client:
             data, err = await _graphql(
                 client,
@@ -4052,7 +4070,7 @@ def register_knowledge(
                 # A live member copied into the draft carries a draft operation too
                 # (update_linked): membership is read against the live container,
                 # over the first _CONTAINER_PAGE_MAX members of each side.
-                live_nodes, err = await _container_member_nodes(
+                live_nodes, live_more, err = await _container_member_nodes(
                     client,
                     base_url,
                     headers,
@@ -4062,12 +4080,14 @@ def register_knowledge(
                     live=True,
                 )
                 draft_nodes: list[dict[str, Any]] = []
+                draft_more = False
                 if not err and view == "both":
-                    draft_nodes, err = await _container_member_nodes(
+                    draft_nodes, draft_more, err = await _container_member_nodes(
                         client, base_url, headers, _CONTAINER_MEMBER_IDS_QUERY, container_id, type_filter, live=False
                     )
                 live_ids = {str(n["id"]) for n in live_nodes if n.get("id")}
                 draft_ids = {str(n["id"]) for n in draft_nodes if n.get("id")}
+                membership_bounded = live_more or draft_more
                 # The members the draft removes are listed with the first page only.
                 removed = [] if after or view != "both" else [n for n in live_nodes if n.get("id") not in draft_ids]
         if err:
@@ -4243,6 +4263,9 @@ def register_knowledge(
             lines.append(line)
 
         # ── Summary ──
+        if membership_bounded:
+            lines.append("")
+            lines.append(_membership_window_note())
         lines.append(
             _container_page_summary(
                 shown=len(nodes),
@@ -4265,6 +4288,8 @@ def register_knowledge(
             "entities": ent_list,
             "relationships": rel_list,
         }
+        if marked:
+            structured["membership_exact"] = not membership_bounded
         return ToolResult(tool_call_id="", content="\n".join(lines), structured=structured)
 
     # ── 19. Create STIX indicator ────────────────────────────────────

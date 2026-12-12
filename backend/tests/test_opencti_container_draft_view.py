@@ -17,7 +17,7 @@ import httpx
 import pytest
 
 from app.integrations.providers.opencti import build_tools
-from app.tools.base import CallableToolExecutor, ToolCall
+from app.tools.base import CallableToolExecutor, ToolCall, ToolResult
 
 _DRAFT = "draft-1"
 
@@ -32,6 +32,8 @@ def _member(i: str, operation: str | None = None) -> dict:
 _LIVE = [_member("m-1"), _member("m-2"), _member("m-3")]
 # In the draft: m-1 and m-2 kept, m-3 removed, m-4 added.
 _IN_DRAFT = [_member("m-1"), _member("m-2", "update_linked"), _member("m-4", "create")]
+# The live container reports more members than the compared window.
+_LIVE_HAS_MORE = False
 
 
 async def _call(arguments: dict, *, draft: str | None) -> tuple[object, list[dict], dict]:
@@ -55,7 +57,11 @@ async def _call(arguments: dict, *, draft: str | None) -> tuple[object, list[dic
             "name": "Case",
             "objects": {
                 "edges": [{"node": dict(m)} for m in members],
-                "pageInfo": {"endCursor": None, "hasNextPage": False, "globalCount": len(members)},
+                "pageInfo": {
+                    "endCursor": None,
+                    "hasNextPage": _LIVE_HAS_MORE and not in_draft,
+                    "globalCount": len(members),
+                },
             },
         }
         return httpx.Response(200, json={"data": {"stixDomainObject": container}}, request=httpx.Request("POST", url))
@@ -107,6 +113,23 @@ async def test_both_lists_four_members_marked_live_added_or_removed():
     assert "Malware m-3 (ID: m-3) [draft-removed]" in result.content
     assert sorted(s["draft"] for s in sent) == ["", _DRAFT, _DRAFT]
     assert scope["opencti-draft-id"] == _DRAFT
+    assert isinstance(result, ToolResult) and result.structured is not None
+    assert result.structured["membership_exact"] is True
+    assert "membership markers compare" not in result.content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("view", [None, "both"])
+async def test_a_container_larger_than_the_window_says_the_markers_are_bounded(view: str | None) -> None:
+    global _LIVE_HAS_MORE
+    _LIVE_HAS_MORE = True
+    try:
+        result, _, _ = await _call({"view": view} if view else {}, draft=_DRAFT)
+    finally:
+        _LIVE_HAS_MORE = False
+    assert isinstance(result, ToolResult) and result.structured is not None
+    assert result.structured["membership_exact"] is False
+    assert "Note: membership markers compare the first 1000 members" in result.content
 
 
 @pytest.mark.asyncio
