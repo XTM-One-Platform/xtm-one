@@ -39,8 +39,10 @@ import { Icon, Textarea } from "@filigran/design-system";
 import { ChatMarkdown } from "@/components/chat/ChatMarkdown";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DateFilterInput } from "@/components/ui/date-filter-input";
 import { DisclosureSummary } from "@/components/ui/disclosure";
 import { Label } from "@/components/ui/label";
+import { SettingsField, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useFormatter } from "@/i18n";
 import { formatShortDateTimeIntl } from "@/lib/relative-time";
@@ -62,6 +64,20 @@ export interface DecisionOption {
    * opens; the option is never sent without the value.
    */
   needsText?: string;
+  /**
+   * The option also needs a day the person picks (#5174, an accepted risk's review date): its panel opens a
+   * required date field; the option is never sent without it.
+   */
+  needsDate?: DecisionDateField;
+}
+
+/** A required day of an option's panel, `yyyy-mm-dd` bounds and the day it opens on. */
+interface DecisionDateField {
+  label: string;
+  helper?: string;
+  min?: string;
+  max?: string;
+  initial: string;
 }
 
 /** A decision as a person reads it, whatever asks it. */
@@ -260,6 +276,8 @@ function DecisionTile({
 export interface DecisionAnswer {
   option?: string;
   text?: string;
+  /** The day an option's date field holds, `yyyy-mm-dd` (#5174). */
+  date?: string;
 }
 
 export function DecisionCard({
@@ -271,6 +289,8 @@ export function DecisionCard({
   testId = "decision",
   children,
   textActions,
+  answerError = null,
+  onAnswerErrorSeen,
 }: {
   view: DecisionView;
   canAnswer: boolean;
@@ -285,15 +305,38 @@ export function DecisionCard({
   children?: ReactNode;
   /** Secondary actions in the free text's action row, before "Send answer" (Discard). */
   textActions?: ReactNode;
+  /**
+   * Why the last answer was refused, translated by the source (#5174, UX r1 B2): shown in the option's panel until
+   * the person changes a value, so a retry is never blind.
+   */
+  answerError?: string | null;
+  /** The person changed a value after the refusal: the source clears `answerError`. */
+  onAnswerErrorSeen?: () => void;
 }) {
   const { t_i18n, intl } = useFormatter();
   const [text, setText] = useState("");
   const [chosen, setChosen] = useState<string | null>(null);
   const [reason, setReason] = useState("");
+  const [day, setDay] = useState("");
   const textId = useId();
   const options = orderedOptions(view.options.map(shownOption), view.recommendation);
   const confirming = options.find((o) => o.key === chosen) ?? null;
   const disabled = !canAnswer || pending;
+  const dateField = confirming?.needsDate;
+  // A day typed past the field's bounds is refused here, before the send, never only by the server (#5174, UX r1 B2).
+  const dayOutOfRange = !!dateField && !!day && ((!!dateField.min && day < dateField.min) || (!!dateField.max && day > dateField.max));
+  const shownDay = (value: string) => intl.formatDate(`${value}T00:00:00Z`, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
+  const dayError =
+    dayOutOfRange && dateField
+      ? t_i18n("Pick a day from {first} to {last}.", {
+          first: dateField.min ? shownDay(dateField.min) : shownDay(day),
+          last: dateField.max ? shownDay(dateField.max) : shownDay(day),
+        })
+      : null;
+  const editValue = <T,>(set: (value: T) => void) => (value: T) => {
+    set(value);
+    if (answerError) onAnswerErrorSeen?.();
+  };
   const freeTextMode = view.freeText ?? "auto";
   const textLabel = view.freeTextLabel ?? (options.length > 0 ? t_i18n("Or answer in your own words") : t_i18n("Your answer"));
   const context = (view.context ?? []).map((line) => line.trim()).filter(Boolean);
@@ -302,10 +345,11 @@ export function DecisionCard({
   const links = view.links ?? [];
 
   const pick = (option: DecisionOption) => {
-    if (option.confirm || option.asksReason || option.needsText) {
+    if (option.confirm || option.asksReason || option.needsText || option.needsDate) {
       setChosen((current) => (current === option.key ? null : option.key));
       // Words already typed under "Answer differently" are the value of an option that needs one (#4794).
       setReason(option.needsText ? text.trim() : "");
+      setDay(option.needsDate?.initial ?? "");
       return;
     }
     // Words typed under "Answer differently" go with the option.
@@ -367,22 +411,42 @@ export function DecisionCard({
               {confirming.confirm}
             </p>
           )}
+          {/* The required fields of a panel are the shared form field, as the case page's Accept risk dialog draws them:
+              the required mark, the label colour and the helper type match (#5174, UX r1 B1). */}
           {confirming.needsText && (
-            <div className="space-y-1.5">
-              <Label htmlFor={`${textId}-value`} className="text-default-secondary">
-                {confirming.needsText}
-              </Label>
+            <SettingsField id={`${textId}-value`} label={confirming.needsText} required>
               <Textarea
                 id={`${textId}-value`}
-                aria-label={confirming.needsText}
+                aria-labelledby={settingsFieldLabelId(`${textId}-value`)}
                 aria-required
                 required
                 data-testid={`${testId}-needs-text`}
                 value={reason}
                 rows={2}
-                onChange={(e) => setReason(e.target.value)}
+                onChange={(e) => editValue(setReason)(e.target.value)}
               />
+            </SettingsField>
+          )}
+          {dateField && (
+            <div data-testid={`${testId}-needs-date`}>
+              <SettingsField id={`${textId}-date`} label={dateField.label} helper={dayError ? undefined : dateField.helper} required>
+                <DateFilterInput
+                  id={`${textId}-date`}
+                  aria-labelledby={settingsFieldLabelId(`${textId}-date`)}
+                  aria-describedby={dateField.helper && !dayError ? settingsFieldHintId(`${textId}-date`) : undefined}
+                  min={dateField.min}
+                  max={dateField.max}
+                  value={day}
+                  error={dayError ?? undefined}
+                  onChange={editValue(setDay)}
+                />
+              </SettingsField>
             </div>
+          )}
+          {answerError && (
+            <p className="content-compact text-feedback-error-primary" role="alert" data-testid={`${testId}-refusal`}>
+              {answerError}
+            </p>
           )}
           {confirming.asksReason && !confirming.needsText && (
             <div className="space-y-1.5">
@@ -405,9 +469,11 @@ export function DecisionCard({
               // The design-system Button wraps its children in an inline-flex span: without min-w-0 on it the
               // label never truncates and overflows the button (lab, UX r2 self-check of #4826).
               className="h-9 min-w-0 max-w-full [&>span]:min-w-0 [&>span]:max-w-full"
-              disabled={disabled || (!!confirming.needsText && !reason.trim())}
+              disabled={disabled || (!!confirming.needsText && !reason.trim()) || (!!confirming.needsDate && (!day || dayOutOfRange))}
               data-testid={`${testId}-confirm-send`}
-              onClick={() => onAnswer({ option: confirming.key, text: reason.trim() || undefined })}
+              onClick={() =>
+                onAnswer({ option: confirming.key, text: reason.trim() || undefined, date: confirming.needsDate ? day : undefined })
+              }
             >
               <TruncatedText text={t_i18n("Confirm: {option}", { option: confirming.label })} />
             </Button>

@@ -68,6 +68,13 @@ import { WorkItemAskAgent } from "@/components/work-items/WorkItemAskAgent";
 import { WorkItemCaseLink, linksWithoutCase } from "@/components/work-items/WorkItemCaseLink";
 import { useAnswerWorkItem } from "@/hooks/api/useWorkItemApi";
 import { useFormatter } from "@/i18n";
+import {
+  acceptanceEndOfDay,
+  acceptanceMaxDay,
+  acceptsRisk,
+  isRemediationDecision,
+  utcDayIn,
+} from "@/pages/xtm-one/ctem/case-acceptance";
 import type { WorkItem, WorkItemAskOption } from "@/types";
 
 type Translate = ReturnType<typeof useFormatter>["t_i18n"];
@@ -80,19 +87,57 @@ export function askOptions(
   options: readonly WorkItemAskOption[],
   t_i18n: Translate,
   textLabel?: string | null,
+  correlationKey?: string | null,
 ): DecisionOption[] {
-  return options.map(({ confirm, needs_text: needsText, ...option }) => ({
+  const remediation = isRemediationDecision(correlationKey);
+  return options.map(({ confirm, needs_text: needsText, ...option }) => {
+    // Accepting the risk on a remediation decision records it on the case (#5174): a reason and a review date.
+    if (remediation && acceptsRisk(option.key, option.label)) return acceptRiskOption(option, t_i18n);
+    return {
+      ...option,
+      ...(confirm
+        ? {
+            confirm: t_i18n("The agent acts on this answer as soon as it is sent, and it cannot be changed afterwards."),
+            warning: true,
+          }
+        : {}),
+      ...(needsText
+        ? { needsText: textLabel?.trim() || t_i18n("Type the value for “{option}” (required)", { option: option.label }) }
+        : {}),
+    };
+  });
+}
+
+/**
+ * The accept option of a CTEM remediation decision (#5174): it records the accepted risk on the case, so its panel
+ * asks what the case page's Accept risk dialog asks, a reason and a review date (default and latest day: today + 90).
+ */
+function acceptRiskOption(option: Omit<WorkItemAskOption, "confirm" | "needs_text">, t_i18n: Translate): DecisionOption {
+  return {
     ...option,
-    ...(confirm
-      ? {
-          confirm: t_i18n("The agent acts on this answer as soon as it is sent, and it cannot be changed afterwards."),
-          warning: true,
-        }
-      : {}),
-    ...(needsText
-      ? { needsText: textLabel?.trim() || t_i18n("Type the value for “{option}” (required)", { option: option.label }) }
-      : {}),
-  }));
+    needsText: t_i18n("Reason"),
+    needsDate: {
+      label: t_i18n("Expires on"),
+      helper: t_i18n("The case returns to New on that day."),
+      min: utcDayIn(1),
+      max: acceptanceMaxDay(),
+      initial: acceptanceMaxDay(),
+    },
+  };
+}
+
+/**
+ * Why the server refused an accept-risk answer, translated, from its rule message (ctem_cases.check_transition and
+ * ctem_gate_answer.check_acceptance, #5174, UX r1 B2); null for any other failure, which keeps the generic toast. Pure.
+ */
+export function acceptanceRefusal(message: string | null | undefined, t_i18n: Translate): string | null {
+  const text = (message ?? "").toLowerCase();
+  if (/the expiry date is at most \d+ days away/.test(text)) return t_i18n("The expiry date is past the latest day allowed. Pick an earlier day.");
+  if (text.includes("the expiry date must be in the future")) return t_i18n("The expiry date must be after today.");
+  if (text.includes("needs a review date") || text.includes("needs an expiry date")) return t_i18n("Pick the expiry date.");
+  if (text.includes("needs a reason")) return t_i18n("Type the reason.");
+  if (text.includes("needs an owner")) return t_i18n("The case needs an owner before its risk is accepted.");
+  return null;
 }
 
 /** The option of the current ask *key* names when it keeps its item waiting (#1719); null otherwise. Pure. */
@@ -146,7 +191,7 @@ export function workItemDecisionView(item: WorkItem, t_i18n: Translate, { inCase
     context: (ask?.context ?? "").split("\n"),
     // The whole context when the card's cap cut it (#2800).
     fullContext: ask?.context_full ?? null,
-    options: askOptions(ask?.options ?? [], t_i18n, ask?.text_label),
+    options: askOptions(ask?.options ?? [], t_i18n, ask?.text_label, item.correlation_key),
     recommendation: ask?.recommendation ?? null,
     deadline: ask?.deadline ?? null,
     // The case the item is about leads the card (#2370); an agent link to the same case is not shown twice.
@@ -192,11 +237,16 @@ export function WorkItemDecisionCard({
   const answer = useAnswerWorkItem();
   // Remounts the card after a sent answer, so the typed words are cleared.
   const [round, setRound] = useState(0);
+  // Why the server refused the last answer, shown in the option's panel (#5174, UX r1 B2).
+  const [answerError, setAnswerError] = useState<string | null>(null);
 
-  const send = async ({ option, text }: DecisionAnswer) => {
+  const send = async ({ option, text, date }: DecisionAnswer) => {
     if (!option && !text) return;
+    setAnswerError(null);
     try {
-      const answered = await answer.mutateAsync({ id: item.id, option, text });
+      // An accepted risk's review date goes as the end of that day in UTC, as the case page sends it (#5174).
+      const acceptedUntil = date ? acceptanceEndOfDay(date) : undefined;
+      const answered = await answer.mutateAsync({ id: item.id, option, text, accepted_until: acceptedUntil });
       setRound((n) => n + 1);
       // A keep-waiting option hands nothing back: the item keeps waiting with the answer on it (#2500).
       const keeps = !!keepsWaitingOption(item, option);
@@ -228,6 +278,12 @@ export function WorkItemDecisionCard({
     } catch (e) {
       // The backend detail is untranslated: log it, show a translated hint.
       console.error("work item answer failed", e);
+      // A refused acceptance says why in the panel, where the person fixes it; never only the generic toast.
+      const refusal = date ? acceptanceRefusal(e instanceof Error ? e.message : String(e), t_i18n) : null;
+      if (refusal) {
+        setAnswerError(refusal);
+        return;
+      }
       toast({
         title: t_i18n("Failed to send the answer"),
         description: t_i18n("Try again, or reload the item if it changed."),
@@ -243,6 +299,8 @@ export function WorkItemDecisionCard({
       canAnswer={canAnswer}
       pending={answer.isPending}
       onAnswer={(a) => void send(a)}
+      answerError={answerError}
+      onAnswerErrorSeen={() => setAnswerError(null)}
       readOnlyNote={readOnlyNote ?? t_i18n("Only an administrator can answer a company-managed work item.")}
       testId="work-item-decision"
     >

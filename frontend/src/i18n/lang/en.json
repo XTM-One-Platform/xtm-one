@@ -24358,5 +24358,11 @@
   "Not proven (exposure)": "Not proven",
   "Exposure (case fact)": "Exposure",
   "Assets (case fact)": "Assets",
-  "Primary assets (case fact)": "Primary assets"
+  "Primary assets (case fact)": "Primary assets",
+  "Pick a day from {first} to {last}.": "Pick a day from {first} to {last}.",
+  "The expiry date is past the latest day allowed. Pick an earlier day.": "The expiry date is past the latest day allowed. Pick an earlier day.",
+  "The expiry date must be after today.": "The expiry date must be after today.",
+  "Pick the expiry date.": "Pick the expiry date.",
+  "Type the reason.": "Type the reason.",
+  "The case needs an owner before its risk is accepted.": "The case needs an owner before its risk is accepted."
 }

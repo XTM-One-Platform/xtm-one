@@ -17,3 +17,25 @@ export function utcDayIn(days: number, now: number = Date.now()): string {
 export function acceptanceMaxDay(now: number = Date.now()): string {
   return utcDayIn(ACCEPTANCE_MAX_DAYS, now);
 }
+
+/** A `yyyy-mm-dd` day as the end of that day in UTC: the expiry an acceptance sends (#2490). */
+export function acceptanceEndOfDay(day: string): string {
+  return `${day}T23:59:59Z`;
+}
+
+/** The option keys that accept the risk: the backend's `_ACCEPTS_RISK` (ctem_gate_answer.py, #5170). */
+const ACCEPT_KEYS = new Set(["accept_risk", "accept", "accept_the_risk", "accepted_risk"]);
+const ACCEPT_HEADS = ["accept the risk", "accept risk"];
+
+/** Whether an option (its key, or its label) accepts the risk, as `ctem_gate_answer.accepts_risk` reads it. Pure. */
+export function acceptsRisk(key: string | null | undefined, label?: string | null): boolean {
+  return [key, label].some((value) => {
+    const text = (value ?? "").trim().toLowerCase().replace(/[\s_-]+/g, " ").trim();
+    return !!text && (ACCEPT_KEYS.has(text.replace(/ /g, "_")) || ACCEPT_HEADS.some((head) => text.startsWith(head)));
+  });
+}
+
+/** Whether *correlationKey* names a CTEM remediation decision, whose accept option records the acceptance (#5174). */
+export function isRemediationDecision(correlationKey: string | null | undefined): boolean {
+  return (correlationKey ?? "").startsWith("ctem:remediation:");
+}

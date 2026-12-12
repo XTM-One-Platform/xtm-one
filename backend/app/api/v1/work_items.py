@@ -39,6 +39,7 @@ from and what will pick it up (``services/work_item_context.py``).
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -868,6 +869,8 @@ class WorkItemAnswer(BaseModel):
     # The key of one of the ask's options; text alone answers a legacy item.
     option: str | None = None
     text: str | None = None
+    # The review date of an accept-risk answer on a CTEM remediation decision; text is its reason (#5174).
+    accepted_until: datetime | None = None
 
 
 @router.post("/{work_item_id}/answer")
@@ -886,6 +889,9 @@ async def answer_work_item(
             text=body.text,
             answered_by=getattr(user, "full_name", None) or getattr(user, "email", None),
             writer=person_writer(is_admin=user.is_admin),
+            accepted_until=body.accepted_until,
+            # A person's card answer: an accept-risk option records the acceptance (#5174).
+            from_card=True,
         )
     except CompanyManagedWriteRefusedError as exc:
         raise _refused(exc) from exc

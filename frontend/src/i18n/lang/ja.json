@@ -24358,5 +24358,11 @@
   "Not proven (exposure)": "未確認",
   "Exposure (case fact)": "露出",
   "Assets (case fact)": "アセット",
-  "Primary assets (case fact)": "主要アセット"
+  "Primary assets (case fact)": "主要アセット",
+  "Pick a day from {first} to {last}.": "{first}から{last}までの日を選択してください。",
+  "The expiry date is past the latest day allowed. Pick an earlier day.": "有効期限が許可された最終日を過ぎています。より早い日を選択してください。",
+  "The expiry date must be after today.": "有効期限は今日より後の日付にしてください。",
+  "Pick the expiry date.": "有効期限を選択してください。",
+  "Type the reason.": "理由を入力してください。",
+  "The case needs an owner before its risk is accepted.": "リスクを受容する前に、ケースに担当者を設定してください。"
 }
