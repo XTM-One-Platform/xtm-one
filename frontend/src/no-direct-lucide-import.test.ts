@@ -84,7 +84,7 @@ const PENDING: Record<string, number> = {
   "src/pages/desktop": 1,
   "src/pages/flow-builder": 21,
   "src/pages/flows": 4,
-  "src/pages/integration-detail": 26,
+  "src/pages/integration-detail": 25,
   "src/pages/knowledge-base-detail": 5,
   "src/pages/mcp-server-detail": 5,
   "src/pages/new-agent-wizard": 4,

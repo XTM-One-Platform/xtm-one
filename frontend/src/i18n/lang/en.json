@@ -24424,5 +24424,9 @@
   "The members of this group lose the capabilities of \"{name}\" unless another of their groups carries it.": "The members of this group lose the capabilities of \"{name}\" unless another of their groups carries it.",
   "Role added": "Role added",
   "Role removed": "Role removed",
-  "The roles could not be updated": "The roles could not be updated"
+  "The roles could not be updated": "The roles could not be updated",
+  "Managed webhooks": "Managed webhooks",
+  "Deleted assignment": "Deleted assignment",
+  "The assignment this webhook fed was deleted: remove the webhook.": "The assignment this webhook fed was deleted: remove the webhook.",
+  "The assignment this webhook fed was deleted: an integration manager can remove the webhook.": "The assignment this webhook fed was deleted: an integration manager can remove the webhook."
 }
