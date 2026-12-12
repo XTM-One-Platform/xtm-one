@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The owners of the inventory (#5150, #5152; dev-docs/asset-model.md section 4): an owner is a platform account or a
+ * team (a group), never free text. An asset takes its own owner, else the owner of its smallest owned asset group,
+ * else the instance default; every inventory reader reads it with its name, only an administrator sets it.
+ */
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "@/lib/api";
+
+/** Where an asset's owner comes from. */
+type OwnerOrigin = "asset" | "asset_group" | "default";
+
+/** An owner as the API names it: a person (name, email) or a team (name, member count). */
+export interface OwnerLabel {
+  kind: "user" | "group";
+  id: string;
+  /** Absent when the account or team no longer exists. */
+  name?: string;
+  email?: string;
+  members?: number;
+}
+
+/** The effective owner of one asset, its origin, the group it is inherited from and the other owners. */
+export interface EffectiveOwner {
+  owner: OwnerLabel | null;
+  origin: OwnerOrigin | null;
+  via_group: { id: string; name: string } | null;
+  contributors: OwnerLabel[];
+  /** Owner set on the asset only: what the asset resolves to once that owner is removed (`null`: nobody). */
+  fallback?: EffectiveOwner | null;
+}
+
+/** A suggested owner text no account or team matched, and the asset or group it was suggested for. */
+export interface UnresolvedOwner {
+  subject_kind: "asset" | "asset_group";
+  subject_key: string;
+  /** The asset's or the group's id; `null` when it no longer exists. */
+  subject_id: string | null;
+  subject_name: string | null;
+  text: string;
+  suggested_by: string;
+}
+
+/** The owner a person sets: a user or a team, or neither to clear it. */
+export type OwnerChoice = { user_id: string } | { group_id: string } | null;
+
+const OWNERS_KEY = ["organization-assets", "owners"] as const;
+
+/** The effective owners of the assets of one list page, keyed by asset id (one call per page, at most 500 ids). */
+export function useEffectiveOwners(assetIds: readonly string[]) {
+  const ids = [...assetIds].sort();
+  return useQuery<{ items: Record<string, EffectiveOwner> }>({
+    queryKey: [...OWNERS_KEY, "effective", ids],
+    queryFn: () => api.post("/organization-context/assets/owners/effective", { asset_ids: ids.slice(0, 500) }),
+    enabled: ids.length > 0,
+    // An optional read beside the table: a failure leaves the page and the cell says the owner is unknown.
+    throwOnError: false,
+    retry: 1,
+  });
+}
+
+/** The suggested owners no account or team matched, for an administrator to map (at most 200). */
+export function useUnresolvedOwners(enabled: boolean) {
+  return useQuery<{ items: UnresolvedOwner[] }>({
+    queryKey: [...OWNERS_KEY, "unresolved"],
+    queryFn: () => api.get("/organization-context/assets/owners/unresolved"),
+    enabled,
+    throwOnError: false,
+    retry: 1,
+  });
+}
+
+/** The owner set on one asset group (`null`: none set). */
+export function useAssetGroupOwner(groupId: string | undefined) {
+  return useQuery<{ owner: (OwnerLabel & { origin?: string }) | null }>({
+    queryKey: [...OWNERS_KEY, "group", groupId],
+    queryFn: () => api.get(`/organization-context/asset-groups/${groupId}/owner`),
+    enabled: Boolean(groupId),
+    throwOnError: false,
+    retry: 1,
+  });
+}
+
+/** Set or clear the owner of an asset (by id) or an asset group (by id); administrators only. */
+export function useSetOwner() {
+  const qc = useQueryClient();
+  return useMutation<{ owner: { kind: string; id: string } | null }, Error, { subject: "asset" | "asset_group"; id: string; owner: OwnerChoice }>({
+    mutationFn: ({ subject, id, owner }) =>
+      subject === "asset"
+        ? api.put(`/organization-context/assets/${id}/owner`, owner ?? {})
+        : api.put(`/organization-context/owners/asset_group/${id}`, owner ?? {}),
+    onSettled: () => void qc.invalidateQueries({ queryKey: OWNERS_KEY }),
+  });
+}
