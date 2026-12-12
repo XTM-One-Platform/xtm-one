@@ -1130,7 +1130,7 @@ async def preview_outbound(db: AsyncSession, sync: OrganizationContextSync) -> d
     from app.services import organization_context_outbound as outbound
 
     if (getattr(sync, "direction", None) or "inbound") != "outbound":
-        return {"error": "an inbound sync: preview it with run_organization_import (apply false)."}
+        return {"error": "an inbound sync: preview it with run_inventory_import (apply false)."}
     owner, reason = await _owner(db, sync)
     if owner is None:
         return {"error": reason}
