@@ -6,6 +6,7 @@ import {
   UsersRound, Trash2, X, Users, Pencil, FileText, Gauge, Save, Zap, Key, UserCog, Sparkles, ShieldCheck,
 } from "lucide-react";
 import { GroupAutoJoinCard } from "@/components/groups/GroupAutoJoinCard";
+import { AssignedItemsSection } from "@/components/groups/AssignedItemsSection";
 import { GroupRolesSection } from "@/components/groups/GroupRolesSection";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
@@ -116,7 +117,7 @@ export default function GroupDetail() {
         actions={
           group.builtin ? (
             <Badge variant="outline" className="whitespace-nowrap" data-testid="group-builtin">
-              {t_i18n("Built-in")}
+              {t_i18n("Built-in (group)")}
             </Badge>
           ) : (
             <Button variant="ghost" size="sm" className="text-feedback-error-primary hover:text-feedback-error-primary" onClick={handleDelete}>
@@ -523,7 +524,6 @@ function ManagersSection({ groupId }: { groupId: string }) {
   );
 
   const handleAdd = (userId: string) => {
-    if (!userId) return;
     addManagers.mutate(
       { groupId, userIds: [userId] },
       {
@@ -549,50 +549,27 @@ function ManagersSection({ groupId }: { groupId: string }) {
   };
 
   return (
-    <div className="space-y-4">
+    <>
       {ConfirmEl}
-      <Card>
-        <CardContent className="flex flex-wrap items-start gap-4 p-4">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-sm bg-accent/10">
-            <UserCog className="h-4 w-4 text-accent" />
-          </div>
-          <div className="min-w-0 flex-1 space-y-1">
-            <p className="content-base font-medium">{t_i18n("What a manager sees")}</p>
-            <p className="content-compact text-default-secondary">
-              {t_i18n(
-                "A manager follows the AI usage of the group's current members in Analytics, Traces and Sessions, and through an agent with the platform insights tools: the agents they use, the costs, the errors, exported as CSV. A manager does not have to be a member and gets no other right.",
-              )}
-            </p>
-          </div>
-          <SearchableSelect
-            aria-label={t_i18n("Add a manager")}
-            className="w-72"
-            options={candidates}
-            value=""
-            onValueChange={handleAdd}
-            placeholder={t_i18n("Add a manager...")}
-            emptyMessage={t_i18n("No users to add")}
-            disabled={addManagers.isPending}
-          />
-        </CardContent>
-      </Card>
-
-      {isLoading ? (
-        <div className="flex items-center justify-center py-12">
-          <div className="h-6 w-6 animate-spin rounded-full border-2 border-accent border-t-transparent" />
-        </div>
-      ) : managers.length === 0 ? (
-        <div className="rounded-sm border border-dashed border-elevation-subtle-soft layer-1 bg-elevation-default p-8 text-center">
-          <UserCog className="mx-auto mb-2 h-8 w-8 text-default-disabled" />
-          <p className="content-base text-default-secondary">{t_i18n("No manager yet. Add one to let them follow this group's AI usage.")}</p>
-        </div>
-      ) : (
-        <div className="space-y-2">
-          {managers.map((manager) => (
-            <div
-              key={manager.user_id}
-              className="flex items-center gap-3 rounded-sm border border-elevation-subtle-soft layer-1 bg-elevation-default px-4 py-2.5"
-            >
+      <AssignedItemsSection
+        testId="group-managers"
+        icon={({ size, className }) => <UserCog size={size} className={className} aria-hidden />}
+        title="What a manager sees"
+        text="A manager follows the AI usage of the group's current members in Analytics, Traces and Sessions, and through an agent with the platform insights tools: the agents they use, the costs, the errors, exported as CSV. A manager does not have to be a member and gets no other right."
+        addLabel="Add a manager"
+        addPlaceholder="Add a manager..."
+        addEmpty="No users to add"
+        options={candidates}
+        onAdd={handleAdd}
+        pending={addManagers.isPending}
+        isLoading={isLoading}
+        emptyText="No manager yet. Add one to let them follow this group's AI usage."
+        items={managers.map((manager) => ({
+          id: manager.user_id,
+          removeLabel: t_i18n("Remove manager"),
+          onRemove: () => void handleRemove(manager.user_id, manager.full_name || manager.email),
+          content: (
+            <>
               <div className="min-w-0 flex-1">
                 <p className="truncate content-base font-medium">{manager.full_name || manager.email}</p>
                 <p className="content-caption text-default-secondary">{manager.email}</p>
@@ -605,20 +582,11 @@ function ManagersSection({ groupId }: { groupId: string }) {
                   {t_i18n("since {time}", { time: formatTimeAgo(intl, manager.assigned_at) })}
                 </span>
               )}
-              <Tip content={t_i18n("Remove manager")}>
-                <button
-                  aria-label={t_i18n("Remove manager")}
-                  className="text-default-secondary transition-colors hover:text-feedback-error-primary"
-                  onClick={() => handleRemove(manager.user_id, manager.full_name || manager.email)}
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </Tip>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
+            </>
+          ),
+        }))}
+      />
+    </>
   );
 }
 
