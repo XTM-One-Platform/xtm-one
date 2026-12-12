@@ -2347,7 +2347,8 @@ def legacy_dump(profile: OrganizationProfile) -> dict[str, Any]:
 
     An empty software version (CTEM-11) is left out the same way, and so are
     empty reference exchange rates (#1383), and
-    ticketing sync settings left at their defaults (#917) and the provenance of
+    ticketing sync settings left at their defaults (#917), empty named ticketing
+    targets, rules and default target (#5153) and the provenance of
     a typed row (#1134: ``source`` manual, no ``external_id``, no ``sync_id``).
 
     The always-on block and every reader that dumped the whole profile keep
@@ -2376,8 +2377,13 @@ def legacy_dump(profile: OrganizationProfile) -> dict[str, Any]:
         # #1432: a profile that ships nothing dumps as before.
         dumped.pop("shipped_products", None)
     ticketing = dumped.get("ticketing")
-    if isinstance(ticketing, dict) and ticketing.get("sync") == TicketingSync().model_dump(mode="json"):
-        ticketing.pop("sync", None)
+    if isinstance(ticketing, dict):
+        if ticketing.get("sync") == TicketingSync().model_dump(mode="json"):
+            ticketing.pop("sync", None)
+        # #5153: a profile with no named target, rule or default target dumps as before.
+        for key in ("targets", "rules", "default_target"):
+            if not ticketing.get(key):
+                ticketing.pop(key, None)
     return dumped
 
 
