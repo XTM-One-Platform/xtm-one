@@ -1117,15 +1117,19 @@ async def _run_outbound(
 
 #: Rows of each plan list an outbound preview names; the rest are counted.
 PREVIEW_SAMPLE = 20
+#: Rows of each plan list one preview page names (``page`` 1 and on): every row is reachable by paging.
+PREVIEW_PAGE = 500
 
 
-async def preview_outbound(db: AsyncSession, sync: OrganizationContextSync) -> dict[str, Any]:
+async def preview_outbound(db: AsyncSession, sync: OrganizationContextSync, *, page: int = 0) -> dict[str, Any]:
     """What an outbound run of *sync* would write now, planned as its run-as user; nothing written.
 
     The plan comes from the run's own planner with ``apply=False`` (the read of the platform included),
     so it is the plan the next run would apply. A disabled or paused sync is planned too: the preview is
     how an administrator checks one before re-enabling it. Each plan list is sampled to
-    :data:`PREVIEW_SAMPLE` rows next to its full count.
+    :data:`PREVIEW_SAMPLE` rows next to its full count; *page* 1 and on names rows
+    ``[(page - 1) * PREVIEW_PAGE, page * PREVIEW_PAGE)`` of every list instead, and ``next_page`` says
+    whether a list holds more (OpenCRQ-Platform/opencrq#769: an administrator reads every update target).
     """
     from app.services import organization_context_outbound as outbound
 
@@ -1136,22 +1140,24 @@ async def preview_outbound(db: AsyncSession, sync: OrganizationContextSync) -> d
         return {"error": reason}
     plan, _ids = await outbound.run_outbound(db, sync, user_id=owner.id, apply=False)
     summary = plan.summary()
+    start, size = ((page - 1) * PREVIEW_PAGE, PREVIEW_PAGE) if page > 0 else (0, PREVIEW_SAMPLE)
     counts: dict[str, int] = {}
     sample: dict[str, Any] = {}
     for key, value in summary.items():
         if isinstance(value, list):
             counts[key] = len(value)
-            if value:
-                sample[key] = value[:PREVIEW_SAMPLE]
+            if value[start : start + size]:
+                sample[key] = value[start : start + size]
         elif key != "error" and value not in (None, "", {}):
             sample[key] = value
+    paged = {"page": page, "next_page": page + 1 if any(n > start + size for n in counts.values()) else None}
     return {
         "preview": True,
         "written": False,
         "run_as_user_id": str(owner.id),
         "counts": counts,
         "plan": sample,
-        "sampled_to": PREVIEW_SAMPLE,
+        **(paged if page > 0 else {"sampled_to": PREVIEW_SAMPLE}),
         "error": plan.error or None,
     }
 

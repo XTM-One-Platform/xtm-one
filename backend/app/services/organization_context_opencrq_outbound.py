@@ -42,6 +42,9 @@ logger = logging.getLogger(__name__)
 PUSH_PROCEDURE = "supportingAssets.upsertPushedAssets"
 #: Its withdrawal: removes XTM One's observation of each asset, never another source's.
 WITHDRAW_PROCEDURE = "supportingAssets.withdrawPushedAssets"
+#: Where each pushed asset lives now (OpenCRQ-Platform/opencrq#769): a merge moves XTM One's observation
+#: onto the survivor, so a stored id merged away is re-pointed from it before the run writes.
+RESOLVE_PROCEDURE = "supportingAssets.resolvePushedAssets"
 #: Why a run refuses on an instance that does not serve :data:`PUSH_PROCEDURE` taking ``sameAs``.
 NEEDS_OPENCRQ = (
     f"needs OpenCRQ with {PUSH_PROCEDURE} taking sameAs (OpenCRQ-Platform/opencrq#669, #767): "
@@ -286,6 +289,33 @@ def plan_opencrq_assets_outbound(
     return plan
 
 
+def repoint_stored_ids(
+    ids: Mapping[str, str], held: Iterable[str], resolved: Mapping[str, str]
+) -> tuple[dict[str, str], list[tuple[str, str, str]], list[tuple[str, str]]]:
+    """The stored ids as OpenCRQ holds them now (pure): ``(ids, repointed, missing)``.
+
+    *held* is every supporting asset id OpenCRQ holds; *resolved* is ``{XTM One asset id: supporting asset id}``
+    as :data:`RESOLVE_PROCEDURE` answers it (empty on an OpenCRQ that does not serve it). A stored id
+    OpenCRQ merged into another asset is re-pointed to it (``repointed``); one OpenCRQ no longer holds and
+    no redirect names is dropped (``missing``), so the plan matches the asset again instead of updating
+    an id that is gone and the run never creates before that match.
+    """
+    held_ids = set(held)
+    out: dict[str, str] = {}
+    repointed: list[tuple[str, str, str]] = []
+    missing: list[tuple[str, str]] = []
+    for asset_id, stored in ids.items():
+        now = resolved.get(asset_id)
+        if now and now != stored and now in held_ids:
+            out[asset_id] = now
+            repointed.append((asset_id, stored, now))
+        elif stored in held_ids:
+            out[asset_id] = stored
+        else:
+            missing.append((asset_id, stored))
+    return out, repointed, missing
+
+
 def opencrq_asset_names(assets: Iterable[Mapping[str, Any]]) -> dict[str, str]:
     """``{supporting asset id: name}`` of the OpenCRQ assets read, for the withdrawal preview."""
     return {i: n for a in assets if (i := _text(a.get("id"))) and (n := _text(a.get("name"), 200))}
@@ -343,6 +373,14 @@ def _schema_names(schema: Any, name: str, depth: int) -> bool:
     if isinstance(schema, list):
         return any(_schema_names(v, name, depth + 1) for v in schema)
     return False
+
+
+async def _serves(base_url: str, headers: Any, procedure: str) -> bool:
+    """Whether the connected OpenCRQ serves *procedure* (fail closed)."""
+    from app.integrations.providers.opencrq.procedure_manifest import read_manifest
+
+    manifest = await read_manifest(base_url, headers)
+    return manifest is not None and manifest.serves(procedure)
 
 
 async def _served(base_url: str, headers: Any) -> tuple[bool, bool]:
@@ -409,6 +447,29 @@ async def _read_supporting_assets(base_url: str, headers: Any, tenant: str) -> t
     return list(await asyncio.gather(*(one(i) for i in items if i.get("id")))), None
 
 
+async def _resolve_pushed(
+    base_url: str, headers: Any, tenant: str, asset_ids: Sequence[str]
+) -> tuple[dict[str, str], str | None]:
+    """``{XTM One asset id: supporting asset id}`` OpenCRQ answers for *asset_ids* (:data:`RESOLVE_PROCEDURE`)."""
+    from app.integrations.providers.opencrq._common import _trpc
+
+    out: dict[str, str] = {}
+    for start in range(0, len(asset_ids), PUSH_BATCH):
+        result, err = await _trpc(
+            base_url,
+            headers,
+            RESOLVE_PROCEDURE,
+            "resolve pushed supporting assets",
+            input={"origin": "xtm_one", "sourceAssetIds": list(asset_ids[start : start + PUSH_BATCH])},
+            tenant_id=tenant,
+        )
+        if err:
+            return {}, str(err)
+        for source_id, (supporting_id, _outcome) in push_answers(result).items():
+            out[source_id] = supporting_id
+    return out, None
+
+
 async def _xtm_one_assets(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, list[dict[str, Any]]]:
     """Every record of the organization grouped by its merged asset (a record not yet merged is its own asset)."""
     from app.services import organization_asset_records as records
@@ -453,12 +514,20 @@ async def run_opencrq_assets_outbound(
     existing, err = await _read_supporting_assets(base_url, headers, tenant or "")
     if err:
         return OutboundPlan(error=f"OpenCRQ: {err}"[:500]), all_ids
+    resolved: dict[str, str] = {}
+    if ids and await _serves(base_url, headers, RESOLVE_PROCEDURE):
+        resolved, err = await _resolve_pushed(base_url, headers, tenant or "", list(ids))
+        if err:
+            return OutboundPlan(error=f"OpenCRQ: {err}"[:500]), all_ids
+    stored = ids
+    ids, repointed, missing = repoint_stored_ids(stored, (_text(a.get("id")) for a in existing), resolved)
     row = await org_context.current_version(db)
     organization_id = getattr(row, "organization_id", None) if row is not None else None
     assets = await _xtm_one_assets(db, organization_id) if organization_id else {}
     plan = plan_opencrq_assets_outbound(
         assets, ids, opencrq_identity_index(existing), filters, opencrq_asset_names(existing)
     )
+    plan.repointed, plan.missing = repointed, missing
 
     async def call(procedure: str, label: str, body: dict[str, Any]) -> tuple[Any, Any]:
         return await _trpc(base_url, headers, procedure, label, input=body, mutation=True, tenant_id=tenant or "")
