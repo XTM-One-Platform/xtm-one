@@ -28,13 +28,14 @@ import { StepBar } from "@/components/ui/step-bar";
 import { useToast } from "@/components/ui/toast";
 import { useMe } from "@/hooks/api/useAuthApi";
 import {
-  useApplyOrganizationImport,
   useCreateOrganizationSync,
   useOrganizationImportSources,
   useOrganizationSyncDirections,
   useOrganizationSyncs,
+  useStartOrganizationImport,
   type ImportSectionKey,
   type ImportSourceKey,
+  type OrganizationImportJob,
   type SyncDirection,
 } from "@/hooks/api/useOrganizationContextApi";
 import { useFormatter } from "@/i18n";
@@ -763,7 +764,8 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
   const { t_i18n, intl } = useFormatter();
   const { toast } = useToast();
   const sources = useOrganizationImportSources(open);
-  const apply = useApplyOrganizationImport();
+  // #5216: the import runs as a background job; the dialog closes as soon as the job is started.
+  const apply = useStartOrganizationImport();
   const createSync = useCreateOrganizationSync();
   const directionMatrix = useOrganizationSyncDirections(open);
   // #11994: the import reads, and a sync runs, with the signed-in administrator's permissions.
@@ -847,7 +849,7 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
   };
 
   /** The import saved as a sync: the same source, filters, batch type and removal policy, on the schedule picked. */
-  const saveSync = (imported: boolean) => {
+  const saveSync = (imported: boolean, job?: OrganizationImportJob) => {
     const { section: syncSection, source: syncSource, filters: syncFilters, batch_type } = body();
     createSync.mutate(
       {
@@ -863,25 +865,40 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
       },
       {
         onSuccess: () => {
-          toast({ title: imported ? t_i18n("Profile saved and kept in sync") : t_i18n("Sync saved"), variant: "success" });
+          if (imported && job) return started(job);
+          toast({ title: t_i18n("Sync saved"), variant: "success" });
           close(false);
         },
       },
     );
   };
 
-  // #3923: no preview. Import reads the source whole and saves; the sync, when asked, is saved after it.
+  /** #5216: the job is started, the dialog closes; the source row of Sources and syncs follows the run. */
+  const started = (job: OrganizationImportJob) => {
+    toast({
+      title: job.started === false ? t_i18n("An import from {platform} is already running", { platform }) : t_i18n("Import started"),
+      description: t_i18n("Its progress shows on the {platform} row of Sources and syncs. You are notified when it ends.", { platform }),
+      variant: "info",
+      tag: `org-import-${job.section}-${job.source}`,
+    });
+    close(false);
+  };
+
+  // #3923: no preview. #5216: Import starts the read and save in the background; the sync, when asked, is saved
+  // once the job is started, then the dialog closes.
   const runImport = () => {
     createSync.reset();
-    // The import already saved and only the sync failed: saving the sync again, never a second import.
-    if (keepSync && apply.isSuccess) return saveSync(true);
-    apply.mutate(body(), {
-      onSuccess: (saved) => {
-        if (keepSync) return saveSync(saved.applied);
-        toast({ title: saved.applied ? t_i18n("Organization profile saved") : t_i18n("Nothing new to import"), variant: "success" });
-        close(false);
+    // The import already started and only the sync failed: saving the sync again, never a second import.
+    if (keepSync && apply.isSuccess) return saveSync(true, apply.data);
+    apply.mutate(
+      { ...body(), keep_in_sync: keepSync && !outbound },
+      {
+        onSuccess: (job) => {
+          if (keepSync) return saveSync(true, job);
+          started(job);
+        },
       },
-    });
+    );
   };
 
   const next = () => {
@@ -1150,7 +1167,8 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
   ) : (
     <div className="space-y-3" data-testid="org-import.save">
       <p className="content-compact text-default-secondary">
-        {t_i18n("Import reads {platform} whole, page by page, whatever its size. Rows typed by hand are kept as typed.", { platform })}
+        {t_i18n("Import reads {platform} whole, page by page, whatever its size. Rows typed by hand are kept as typed.", { platform })}{" "}
+        {t_i18n("It runs in the background: this dialog closes at once and the {platform} row of Sources and syncs shows its progress.", { platform })}
       </p>
       <SettingsSwitchField
         id="org-import-remove-gone"
@@ -1171,21 +1189,15 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
         {keepSync && isRunAsModule(source) && <ModuleRunAsField module={source} value={runAs} onChange={setRunAs} active={open} disabled={createSync.isPending} />}
       </SettingsSwitchField>
       {!(keepSync && isRunAsModule(source)) && <OrganizationSharedContextNotice elevation={1} actor={{ mode: keepSync ? "runs" : "reads", who: meLabel }} />}
-      {apply.isPending && (
-        <p className="flex items-center gap-2 content-compact text-default-secondary" aria-live="polite">
-          <Spinner size="sm" />
-          {t_i18n("Importing from {platform}", { platform })}
-        </p>
-      )}
       {apply.isError && (
         <div className="space-y-1" data-testid="org-import.apply-error">
-          <p className="content-compact text-feedback-error-primary">{t_i18n("The import was not saved.")}</p>
+          <p className="content-compact text-feedback-error-primary">{t_i18n("The import was not started.")}</p>
           {reasonOf(apply.error) && <p className="content-compact text-default-secondary">{t_i18n("Reason: {reason}", { reason: reasonOf(apply.error) })}</p>}
         </div>
       )}
       {createSync.isError && (
         <p className="content-compact text-feedback-error-primary" data-testid="org-import.sync-error">
-          {apply.isSuccess ? t_i18n("The import was saved, but not the sync. Try Keep in sync again.") : t_i18n("The sync was not saved. Try again in a moment.")}
+          {apply.isSuccess ? t_i18n("The import started, but the sync was not saved. Try Keep in sync again.") : t_i18n("The sync was not saved. Try again in a moment.")}
         </p>
       )}
     </div>
