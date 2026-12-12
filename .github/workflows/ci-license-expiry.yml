@@ -19,9 +19,10 @@ permissions:
   contents: read
 
 jobs:
+  # The repository guard keeps this job out of the private security mirror (tests/test_workflow_mirror_guard.py).
   test:
     name: Test the deadline script
-    if: github.event_name == 'pull_request'
+    if: (github.repository == 'XTM-One-Platform/xtm-one' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (github.event_name == 'pull_request')
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
@@ -40,7 +41,7 @@ jobs:
 
   check:
     name: Check the CI license deadline
-    if: github.event_name != 'pull_request'
+    if: (github.repository == 'XTM-One-Platform/xtm-one' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (github.event_name != 'pull_request')
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:

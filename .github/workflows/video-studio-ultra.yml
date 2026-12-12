@@ -28,8 +28,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The repository guard keeps this job out of the private security mirror (tests/test_workflow_mirror_guard.py).
   ultra:
     name: Video Studio ultra render (2160p60)
+    if: github.repository == 'XTM-One-Platform/xtm-one' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04
     timeout-minutes: 150
     steps:
@@ -140,7 +142,7 @@ jobs:
   notify-on-failure:
     name: Open an issue when the nightly render fails
     needs: ultra
-    if: always() && github.event_name == 'schedule' && needs.ultra.result == 'failure'
+    if: (github.repository == 'XTM-One-Platform/xtm-one' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (always() && github.event_name == 'schedule' && needs.ultra.result == 'failure')
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:

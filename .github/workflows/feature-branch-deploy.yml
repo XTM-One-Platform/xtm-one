@@ -28,9 +28,10 @@ permissions: {}
 # does. deploy.yml, and the release it dispatches, cancel the deploy of the
 # branch still in progress: a push aborts the deployment of the previous one.
 jobs:
+  # The repository guard keeps this job out of the private security mirror (tests/test_workflow_mirror_guard.py).
   dispatch:
     name: Deploy the branch to staging
-    if: github.event.pull_request.state == 'open' && github.event.pull_request.head.repo.full_name == github.repository
+    if: (github.repository == 'XTM-One-Platform/xtm-one') && (github.event.pull_request.state == 'open' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-26.04
     timeout-minutes: 2
     permissions:

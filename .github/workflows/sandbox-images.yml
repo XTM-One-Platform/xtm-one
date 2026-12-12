@@ -49,8 +49,10 @@ jobs:
   # image, not all of them. The checkout is the pull request's merge commit,
   # or the merge group's, whose first parent is the base, so that diff is the
   # change. A push to main, the weekly run and a manual run build every image.
+  # The repository guard keeps this job out of the private security mirror (tests/test_workflow_mirror_guard.py).
   changes:
     name: Changed inputs
+    if: github.repository == 'XTM-One-Platform/xtm-one' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04
     outputs:
       sandbox: ${{ steps.changed.outputs.sandbox }}
@@ -775,7 +777,7 @@ jobs:
       - sandbox-dev-image-smoke-test
       - sandbox-toolchain-image-smoke-test
       - sandbox-python-digest-check
-    if: ${{ failure() && github.event_name == 'schedule' }}
+    if: (github.repository == 'XTM-One-Platform/xtm-one' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (failure() && github.event_name == 'schedule')
     runs-on: ubuntu-26.04
     permissions:
       issues: write

@@ -33,6 +33,17 @@ When the private fork is used, it is invisible to integrations: **CI does not ru
 2. Before merging, run the full suite on that branch locally: `./scripts/ci-local.sh` (it stands in for the CI that cannot see the fork).
 3. An advisory admin merges it from the advisory ("Merge pull request(s)"; every open pull request of the fork is merged at once, so none may conflict). The commit lands on the public `main` at that moment, with a neutral message, and a release follows right away.
 
+## The private mirror
+
+`XTM-One-Platform/xtm-one-security` is a private copy of this repository, where the advisory fixes will be developed with the full CI available. It is not a fork (a fork of a public repository is public). Its `main` is an exact copy of the public `main`: only the sync updates it, nothing is pushed to it by hand.
+
+- **The sync** (`security-mirror-sync.yml`): on every push to `main`, every `*.*.*` tag, hourly and on demand; a fast-forward-only push of `main` and the tags, so a rejection flags an anomaly.
+- **The pusher**: a Mirror App installed only on the mirror, acting through the `security-mirror-sync` environment. The sync is off until the repository variable `SECURITY_MIRROR_SYNC` is `true`.
+- **The guard**: a push from the sync starts the mirror's workflows, so every job that can start on its own (no `needs`, or a status function such as `always()` that runs it after a skipped job) carries a guard on the repository. The usual one, `github.repository == 'XTM-One-Platform/xtm-one' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'`, still lets a pull request or a manual run use the mirror's CI; the strict one, `github.repository == 'XTM-One-Platform/xtm-one'`, never does: it is on the workflows that deploy, publish or write outside the repository (`deploy.yml`, `docs-pages.yml`, `feature-branch-deploy.yml`, `mcp-registry.yml`, `merge-notice.yml`, `migration-rebase-notice.yml`, `sandbox-image-pin.yml`, `security-mirror-sync.yml`).
+- **New workflows**: one started by a push or a schedule needs the guard on its self-starting jobs, or `backend/tests/test_workflow_mirror_guard.py` fails.
+
+The fix flow in the mirror (branches and pull requests there, then a release pass) is described here once it is in place.
+
 ## When a report was posted publicly
 
 1. Do not discuss it further in the thread. Open a private advisory with the same facts (an advisory can be opened by a maintainer on the reporter's behalf: `SECURITY.md` process).
