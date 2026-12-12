@@ -526,6 +526,9 @@ _INCIDENTS_TIMEOUT = 60
 # (#5095), this read only; a page that had $expand=alerts is then read once
 # without it at this $top.
 _INCIDENTS_RETRY_DELAY = 1.0
+# get_defender_incident lists an incident's alerts by pages of this size; a
+# closing line names the alert_offset of the next page (#5100).
+_INCIDENT_ALERTS_PAGE = 25
 _INCIDENTS_LIGHT_PAGE_SIZE = 10
 # One call stops following pages past this many seconds and answers what it
 # read with a page token, so a long export comes back in resumable chunks.
@@ -1107,9 +1110,14 @@ def build_tools(
         return text
 
     async def get_defender_incident(
-        incident_id: str, include_alerts: bool = True
+        incident_id: str, include_alerts: bool = True, alert_offset: int = 0
     ) -> str:
-        """Get full details of a Defender XDR incident, optionally with alerts."""
+        """Get full details of a Defender XDR incident, optionally with alerts.
+
+        The alerts are listed by pages of ``_INCIDENT_ALERTS_PAGE`` from
+        ``alert_offset``; when more remain, a closing line names the offset of
+        the next page, so no alert is dropped silently (#5100).
+        """
         access_token = await _graph_token()
         if not access_token:
             return _auth_error(_GRAPH_SCOPE)
@@ -1161,8 +1169,13 @@ def build_tools(
 
             alerts = (inc.get("alerts", []) or []) if include_alerts else []
             if alerts:
-                lines.append(f"\nAlerts ({len(alerts)}):")
-                for a in alerts[:25]:
+                total = len(alerts)
+                start = min(max(alert_offset, 0), total)
+                page = alerts[start : start + _INCIDENT_ALERTS_PAGE]
+                lines.append(f"\nAlerts ({total}):")
+                if start:
+                    lines.append(f"  (from alert {start + 1})")
+                for a in page:
                     tactics = ", ".join(a.get("mitreTechniques", []) or []) or "N/A"
                     lines.append(
                         f"  {_sev(a.get('severity'))} [{a.get('severity', '?')}] "
@@ -1171,6 +1184,15 @@ def build_tools(
                         f"    Source: {a.get('serviceSource', '?')} | "
                         f"Status: {a.get('status', '?')} | Techniques: {tactics}"
                     )
+                end = start + len(page)
+                if end < total:
+                    lines.append(
+                        f"  Listed alerts {start + 1} to {end} of {total}. "
+                        f"For the rest, call get_defender_incident again with alert_offset={end}, "
+                        f"or list_defender_alerts with incident_id={inc.get('id', incident_id)}."
+                    )
+                elif not page:
+                    lines.append(f"  alert_offset={alert_offset} is past the last alert ({total}).")
             return "\n".join(lines)
 
     async def update_defender_incident(
@@ -1269,6 +1291,7 @@ def build_tools(
         severity: str = "",
         service_source: str = "",
         count: int = 25,
+        incident_id: str = "",
     ) -> str:
         """List Defender XDR alerts (alerts_v2) with optional filters."""
         access_token = await _graph_token()
@@ -1286,6 +1309,8 @@ def build_tools(
             filters.append(f"severity eq '{_odata_quote(severity)}'")
         if service_source:
             filters.append(f"serviceSource eq '{_odata_quote(service_source)}'")
+        if incident_id:
+            filters.append(f"incidentId eq '{_odata_quote(incident_id)}'")
         if filters:
             params["$filter"] = " and ".join(filters)
 
@@ -3590,6 +3615,11 @@ def build_tools(
                 "properties": {
                     "incident_id": {"type": "string"},
                     "include_alerts": {"type": "boolean", "default": True},
+                    "alert_offset": {
+                        "type": "integer",
+                        "default": 0,
+                        "description": "First alert listed (25 per call); the answer names the next offset.",
+                    },
                 },
                 "required": ["incident_id"],
             },
@@ -3671,6 +3701,10 @@ def build_tools(
                         ),
                     },
                     "count": {"type": "integer", "default": 25},
+                    "incident_id": {
+                        "type": "string",
+                        "description": "Only the alerts of this incident.",
+                    },
                 },
                 "required": [],
             },
