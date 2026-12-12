@@ -347,7 +347,9 @@ function ArtifactHeader({
           <OverflowMenu
             items={switchItems}
             label={t_i18n("Switch artifact")}
-            className="min-w-0 max-w-full"
+            // The library Button wraps its children in a span that keeps its content width:
+            // without min-w-0 on it the name overflows across the header actions (UX r2 probe).
+            className="min-w-0 max-w-full [&>span]:min-w-0 [&>span]:max-w-full"
             trigger={<TruncatedText text={artifact.filename} className="content-base font-medium text-default-primary" />}
           />
         ) : (
