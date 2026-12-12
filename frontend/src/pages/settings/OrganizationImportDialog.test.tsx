@@ -63,37 +63,31 @@ const OLD_OPENCTI = {
   unavailable: Object.fromEntries(["category", "subcategory", "criticality", "internet_facing", "environment", "platform"].map((key) => [key, "no_system_taxonomy"])),
 };
 
-type Counts = { new: number; updated: number; unchanged: number; skipped: number; gone?: number };
-
-const plan = ({ gone = 0, ...counts }: Counts, total: number | null = 3) => ({
-  based_on_version: 7,
-  applied: false,
-  version: null,
-  plan: {
-    section: "assets",
-    source: "opencti",
-    source_total: total,
-    read: 3,
-    counts: { ...counts, gone },
-    new: [],
-    updated: [],
-    skipped: [],
-    gone: Array.from({ length: gone }, (_, i) => `old-${i}`),
-    remove_gone: false,
-    batch_typed: 1,
-    sample: [{ name: "payments-api", category: "host", subcategory: "server", criticality: "high", owner: "Infra team" }],
-    truncated: false,
-    error: null,
-  },
-});
-
-function open() {
+function open(onOpenChange: (next: boolean) => void = () => {}) {
   renderWithProviders(
     <MemoryRouter>
-      <OrganizationImportDialog open onOpenChange={() => {}} />
+      <OrganizationImportDialog open onOpenChange={onOpenChange} />
     </MemoryRouter>,
   );
 }
+
+/** #5216: what POST /import/jobs answers, a job queued for the section and source. */
+const job = (extra: Record<string, unknown> = {}) => ({
+  id: "job-1",
+  section: "assets",
+  source: "opencti",
+  state: "queued",
+  keep_in_sync: false,
+  queued_at: "2026-12-12T17:00:00Z",
+  started_at: null,
+  ended_at: null,
+  progress: null,
+  result: null,
+  error: null,
+  started_by_email: "me.admin@example.com",
+  started: true,
+  ...extra,
+});
 
 /** A choice card of the stepper (the shared OptionCard, a radio). */
 async function choice(key: string) {
@@ -297,22 +291,50 @@ describe("OrganizationImportDialog (#11780)", () => {
     expect(screen.getByRole("button", { name: "Import and keep in sync" })).toBeTruthy();
   });
 
-  it("imports the source whole in one call, the removal policy picked, once Keep in sync is switched off", async () => {
-    post.mockResolvedValue({ ...plan({ new: 0, updated: 0, unchanged: 1, skipped: 0, gone: 2 }), applied: true, version: 8 });
-    open();
+  it("starts the import in the background and closes at once, the removal policy picked, once Keep in sync is switched off (#5216)", async () => {
+    post.mockResolvedValue(job());
+    const onOpenChange = vi.fn();
+    open(onOpenChange);
     await toSave();
     fireEvent.click(screen.getByRole("switch", { name: "Keep in sync" }));
     fireEvent.click(document.getElementById("org-import-remove-gone") as HTMLElement);
     fireEvent.click(screen.getByRole("button", { name: "Import" }));
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith("/organization-context/import/apply", { section: "assets", source: "opencti", filters: {}, batch_type: "generic_asset", remove_gone: true }),
+      expect(post).toHaveBeenCalledWith("/organization-context/import/jobs", {
+        section: "assets",
+        source: "opencti",
+        filters: {},
+        batch_type: "generic_asset",
+        remove_gone: true,
+        keep_in_sync: false,
+      }),
     );
     expect(post).toHaveBeenCalledTimes(1);
+    // The dialog closes as soon as the job is started: the run goes on on the server.
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(post).not.toHaveBeenCalledWith("/organization-context/import/apply", expect.anything());
+  });
+
+  it("closes on a run of the same source already in progress, never a second import (#5216)", async () => {
+    post.mockResolvedValue(job({ state: "running", started: false }));
+    const onOpenChange = vi.fn();
+    open(onOpenChange);
+    await toSave();
+    fireEvent.click(screen.getByRole("switch", { name: "Keep in sync" }));
+    fireEvent.click(screen.getByRole("button", { name: "Import" }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("says on the import step that the run goes on in the background (#5216)", async () => {
+    open();
+    await toSave();
+    expect(screen.getByTestId("org-import.save").textContent).toContain("It runs in the background: this dialog closes at once");
   });
 
   it("imports and keeps in sync: the same source, filters and removal policy saved with the schedule picked (#11913)", async () => {
     post.mockImplementation(async (path: string) => {
-      if (path === "/organization-context/import/apply") return { ...plan({ new: 1, updated: 0, unchanged: 0, skipped: 0 }), applied: true, version: 8 };
+      if (path === "/organization-context/import/jobs") return job({ keep_in_sync: true });
       if (path === "/organization-context/syncs") return { id: "s-1" };
       throw new Error(`unexpected POST ${path}`);
     });
@@ -327,16 +349,16 @@ describe("OrganizationImportDialog (#11780)", () => {
         expect.objectContaining({ section: "assets", source: "opencti", filters: {}, batch_type: "generic_asset", remove_gone: false, frequency: "daily", hour: 6, minute: 0, enabled: true }),
       ),
     );
-    expect(post).toHaveBeenCalledWith("/organization-context/import/apply", expect.objectContaining({ section: "assets", source: "opencti" }));
+    expect(post).toHaveBeenCalledWith("/organization-context/import/jobs", expect.objectContaining({ section: "assets", source: "opencti", keep_in_sync: true }));
   });
 
-  it("never imports twice when only the sync failed", async () => {
+  it("never starts the import twice when only the sync failed", async () => {
     let syncCalls = 0;
     let applyCalls = 0;
     post.mockImplementation(async (path: string) => {
-      if (path === "/organization-context/import/apply") {
+      if (path === "/organization-context/import/jobs") {
         applyCalls += 1;
-        return { ...plan({ new: 1, updated: 0, unchanged: 0, skipped: 0 }), applied: true, version: 8 };
+        return job({ keep_in_sync: true });
       }
       if (path === "/organization-context/syncs") {
         syncCalls += 1;
@@ -379,7 +401,7 @@ describe("OrganizationImportDialog (#11780)", () => {
     expect(screen.getAllByText("Act in OpenCTI as").length).toBeGreaterThan(0);
   });
 
-  it("says a refused import with the backend's reason and saves nothing, never '<platform> could not be read' (#1556, #3923)", async () => {
+  it("says a refused start with the backend's reason and stays open, never '<platform> could not be read' (#1556, #3923, #5216)", async () => {
     const reason = "CrowdStrike Falcon refused the group read (HTTP 401): it needs an API client with the Host groups: Read and Hosts: Read scopes.";
     post.mockRejectedValue(Object.assign(new Error("Request failed"), { status: 422, detail: reason }));
     open();
@@ -387,7 +409,7 @@ describe("OrganizationImportDialog (#11780)", () => {
     fireEvent.click(screen.getByRole("switch", { name: "Keep in sync" }));
     fireEvent.click(screen.getByRole("button", { name: "Import" }));
     const block = await screen.findByTestId("org-import.apply-error");
-    expect(block.textContent).toContain("The import was not saved.");
+    expect(block.textContent).toContain("The import was not started.");
     expect(block.textContent).toContain(`Reason: ${reason}`);
     expect(block.textContent).not.toContain("could not be read");
   });

@@ -13187,6 +13187,7 @@ export type NotificationKind =
   | "work_item_waiting"
   | "builtin_tools_outside_allowlist"
   | "dashboard_alert"
+  | "organization_import"
   | "shared_agent_lending";
 
 /** One notification as the server presents it: the page it opens included. */
