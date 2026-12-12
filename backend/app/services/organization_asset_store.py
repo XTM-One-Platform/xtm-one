@@ -1663,6 +1663,8 @@ class InventoryIdentity:
 
     ``refs`` holds the ``(source, external_id)`` of each of its source records, so a caller can
     tell an asset held only by the record that raised a signal from one another source declares (#4371).
+    ``ref_since`` holds when each of those records was first written (#5144), so a record written
+    after a signal, by the same sighting, is never read as a declaration that predates it.
     """
 
     id: uuid.UUID
@@ -1670,6 +1672,7 @@ class InventoryIdentity:
     owner: str = ""
     source: str = ""
     refs: set[tuple[str, str]] = field(default_factory=set)
+    ref_since: dict[tuple[str, str], datetime] = field(default_factory=dict)
 
 
 @dataclass
@@ -1728,6 +1731,17 @@ async def identifier_index(db: AsyncSession, organization_id: uuid.UUID) -> Iden
                 out.held.setdefault((kind, key), set()).add(asset_id)
         for key in _hostname_fqdns(identifiers):
             out.held.setdefault(("fqdn", key), set()).add(asset_id)
+    # #5144: when each source record was first written, three columns per record.
+    since: dict[tuple[str, str], datetime] = {}
+    for source, external_id, created_at in (
+        await db.execute(
+            select(
+                OrganizationAssetRecord.source, OrganizationAssetRecord.external_id, OrganizationAssetRecord.created_at
+            ).where(OrganizationAssetRecord.organization_id == organization_id)
+        )
+    ).all():
+        if created_at is not None:
+            since[(str(source or ""), str(external_id or ""))] = created_at
     asset = OrganizationAsset
     # The owner alone is read out of ``fields`` (#4152): the whole JSONB of every asset was decoded on the
     # event loop for one value, a 2.5 to 3.3 s web loop stall beside the product reads on ctem.one.
@@ -1745,6 +1759,7 @@ async def identifier_index(db: AsyncSession, organization_id: uuid.UUID) -> Iden
             owner=str(owner or ""),
             source=sources.get(asset_id, ""),
             refs=refs.get(asset_id, set()),
+            ref_since={ref: since[ref] for ref in refs.get(asset_id, set()) if ref in since},
         )
     return out
 
