@@ -63,23 +63,36 @@ query); `PUT /intake/{integration_id}` `{"enabled": bool}` switches it. The
 filter (`FindingFilter`, `filter_clauses`) is the one the distributors'
 preview and push use.
 
-## Assets from findings (#5219)
+`GET /by-source` (every CTEM right, as the source page, XTM One mode) reads
+the findings of one signal source for the last section of its page
+(`SourceFindingsSection`): `provider`, `integration_id` (empty: every
+integration), the kind, state and severity filters, `q`, a sort key of
+`SOURCE_SORT_KEYS` (severity sorts by rank, the id last so a page is stable),
+`offset` and `limit` (at most `SOURCE_PAGE_MAX`). It answers the page and the
+total of every match; each row carries the case its signal joined
+(`cases_of_findings`: same provider, finding `external_id` = signal
+`source_external_id`, organization-scoped on both sides).
 
-A findings reader keeps what it read whatever the inventory holds: no asset
-sync is needed and none is called (`test_findings_intake_guard_5219`). After
-the read, `exposure_finding_assets.reconcile` matches each open finding of the
-integration on the one merged inventory asset its asset key or an identity
-key names (`match_asset`, the matcher the OpenCRQ, OpenAEV and OpenCTI pushes
-also use). The integration's option, `assets_from_findings` on its
-`exposure_intake.state`, says what an unmatched finding's asset becomes:
-`match_only` (default) keeps the finding without an asset, still pushable;
-`create` writes one record per unmatched asset from the finding's identity
-keys, source `<provider>_findings`, `sync_id` `findings:<integration id>`,
-deduped by asset key, removed once no open finding of that integration sits
-on it or another source holds it. `PUT /intake/{integration_id}/assets-from-findings`
-`{"mode": "match_only" | "create"}` sets it; `GET /intake` and the Sources
-rows carry it, and the reader's `last_run` carries `matched`, `unmatched`,
-`assets_created` and `assets_removed` once the inventory step ran.
+### Agent reads (#5188)
+
+The `ctem` built-in group serves `list_exposure_findings` and
+`get_exposure_finding` (`builtin_tools/ctem_findings.py`): the same
+`FindingFilter` and keyset page as `GET /api/v1/exposure-findings` (source,
+integration, kind, state, severity, KEV, CVSS, EPSS, `since`, `asset` or
+`query` text; open findings by default; at most 200 rows a page) and the same
+gate, re-read at each call for the person the turn or run acts for: XTM One
+mode and an administrator. A finding of another organization is answered as
+not found. Nothing is written.
+
+The same group serves the CTEM settings reads of `builtin_tools/ctem_settings.py`
+(#5188): `get_ctem_signals_settings` (signal sources, attack surface, evidence
+health, owned domains, address ranges, intelligence policy) and
+`get_ctem_cases_settings` (prioritization policy, case attention, default owner,
+recompute, ticketing, validation groups, reachability controls, posture target),
+and `get_inventory_summary` (counts and syncs), with the CTEM read right. A
+`get_organization` read of the former inventory or CTEM categories still
+answers for one release, under a `[DEPRECATED]` line naming the tool
+(`MOVED_CATEGORIES`).
 
 ## Configuration page
 

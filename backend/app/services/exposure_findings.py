@@ -324,81 +324,6 @@ async def set_intake(
     return {"integration_id": str(integration_id), "provider": row.provider, "enabled": row.enabled}
 
 
-#: The inventory counts a run carries once its findings were reconciled (#5219 S4, ``exposure_finding_assets``).
-RECONCILE_COUNTS: tuple[str, ...] = ("matched", "unmatched", "assets_created", "assets_removed")
-
-
-def run_status(
-    started: str,
-    *,
-    read: int = 0,
-    written: int = 0,
-    skipped: int = 0,
-    error: str = "",
-    finished: str = "",
-    reconciled: Mapping[str, Any] | None = None,
-) -> dict[str, Any]:
-    """The last run of a findings reader on one integration, as the Sources row shows it (#5219, pure).
-
-    *reconciled* (S4): the findings matched on an inventory asset, those on none, and the assets the source's
-    "Assets from findings" option created and removed; absent when the run did not reach the inventory step.
-    """
-    out: dict[str, Any] = {
-        "started_at": started,
-        "finished_at": finished or _now().isoformat(),
-        "read": max(0, int(read)),
-        "written": max(0, int(written)),
-        "skipped": max(0, int(skipped)),
-        "error": _text(error, 300),
-    }
-    if reconciled is not None:
-        out.update({k: max(0, int(reconciled.get(k) or 0)) for k in RECONCILE_COUNTS})
-    return out
-
-
-async def record_run(db: AsyncSession, integration_id: Any, provider: str, run: Mapping[str, Any]) -> None:
-    """Keep *run* as the last findings read of *integration_id* on its intake row (#5219); commits, never raises.
-
-    A reader that ran says so on the Sources row (rows read, written, skipped, its error); the intake switch
-    is left as it is (a row created here is on, as no row is).
-    """
-    from app.models.exposure_finding import ExposureIntake
-
-    try:
-        iid = uuid.UUID(str(integration_id))
-        row = (
-            await db.execute(select(ExposureIntake).where(ExposureIntake.integration_id == iid))
-        ).scalar_one_or_none()
-        if row is None:
-            row = ExposureIntake(integration_id=iid, provider=provider[:40], enabled=True, state={})
-            db.add(row)
-        row.state = {**(row.state if isinstance(row.state, dict) else {}), "last_run": dict(run)}
-        await db.commit()
-    except Exception:
-        logger.warning("findings reader run of %s not kept on its intake row", provider, exc_info=True)
-        try:
-            await db.rollback()
-        except Exception:
-            logger.debug("rollback after a lost reader run failed", exc_info=True)
-
-
-async def last_runs(db: AsyncSession) -> dict[str, dict[str, Any]]:
-    """Integration id to the last run its findings reader kept (#5219); an integration never read is absent."""
-    from app.models.exposure_finding import ExposureIntake
-
-    try:
-        rows = (await db.execute(select(ExposureIntake.integration_id, ExposureIntake.state))).all()
-    except Exception:  # an unread run never stops the Sources tab
-        logger.debug("findings reader runs not read", exc_info=True)
-        return {}
-    out: dict[str, dict[str, Any]] = {}
-    for iid, state in rows:
-        run = state.get("last_run") if isinstance(state, dict) else None
-        if isinstance(run, dict):
-            out[str(iid).lower()] = run
-    return out
-
-
 async def intake_counts(db: AsyncSession, organization_id: uuid.UUID, *, days: int = 30) -> dict[str, dict[str, Any]]:
     """Per integration id: its open findings seen in the last *days* and its last sighting (#4640, Sources tab)."""
     from app.models.exposure_finding import ExposureFinding as F
@@ -835,6 +760,127 @@ async def list_findings(
     if with_total:
         answer["total"] = int((await db.execute(select(func.count()).select_from(F).where(*clauses))).scalar() or 0)
     return answer
+
+
+# ── one source's findings (#5213, the source page) ─────────────────────────
+
+#: The sortable columns of the source page's Findings table (its column keys).
+SOURCE_SORT_KEYS: tuple[str, ...] = (
+    "finding",
+    "kind",
+    "trigger_path",
+    "severity",
+    "asset",
+    "state",
+    "first_seen",
+    "last_seen",
+)
+#: Most rows one page of the source page's table answers.
+SOURCE_PAGE_MAX = 500
+_SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4, "informational": 4}
+
+
+def _source_order(sort: str, direction: str) -> list[Any]:
+    """The ORDER BY of one sort key of :data:`SOURCE_SORT_KEYS`, ``id`` last so a page is stable."""
+    from sqlalchemy import case as sql_case
+
+    from app.models.exposure_finding import ExposureFinding as F
+
+    severity_rank = sql_case(
+        *[(func.lower(F.severity) == name, rank) for name, rank in _SEVERITY_RANK.items()],
+        else_=9,
+    )
+    column: Any = {
+        "finding": func.lower(func.coalesce(F.title, F.finding_key)),
+        "kind": F.kind,
+        "trigger_path": func.coalesce(F.trigger_path, ""),
+        # Ascending reads most severe first: the rank, never the word.
+        "severity": severity_rank,
+        "asset": func.lower(F.asset_key),
+        "state": F.state,
+        "first_seen": F.first_seen_at,
+        "last_seen": F.last_seen_at,
+    }.get(sort, F.last_seen_at)
+    if direction == "desc":
+        return [column.desc(), F.id.desc()]
+    return [column.asc(), F.id.asc()]
+
+
+async def cases_of_findings(
+    db: AsyncSession, organization_id: uuid.UUID, findings: Iterable[Mapping[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """Finding id -> ``{id, title, state}`` of the case its signal joined (#5213), the :func:`case_backed` match.
+
+    A finding is the same observation as the signal its reader recorded: same provider, and its ``external_id``
+    is the signal's ``source_external_id``. Several signals in several cases: the most recently updated case.
+    """
+    from sqlalchemy import tuple_
+
+    from app.models.ctem_case import CtemCase as C
+    from app.models.ctem_signal import CtemSignal as S
+
+    by_pair: dict[tuple[str, str], list[str]] = {}
+    for finding in findings:
+        external_id = str(finding.get("external_id") or "").strip()
+        if not external_id or not finding.get("id"):
+            continue
+        pair = (str(finding.get("source_provider") or "").strip().lower(), external_id)
+        by_pair.setdefault(pair, []).append(str(finding["id"]))
+    pairs = list(by_pair)
+    out: dict[str, dict[str, Any]] = {}
+    for start in range(0, len(pairs), CASE_MATCH_BATCH):
+        batch = pairs[start : start + CASE_MATCH_BATCH]
+        rows = await db.execute(
+            select(func.lower(S.source_provider), S.source_external_id, C.id, C.title, C.state)
+            .join(C, C.id == S.case_id)
+            .where(
+                S.organization_id == organization_id,
+                C.organization_id == organization_id,
+                tuple_(func.lower(S.source_provider), S.source_external_id).in_(batch),
+            )
+            .order_by(C.updated_at.desc())
+        )
+        for provider, external_id, case_id, title, state in rows.all():
+            for finding_id in by_pair.get((str(provider), str(external_id)), []):
+                out.setdefault(finding_id, {"id": str(case_id), "title": title, "state": state})
+    return out
+
+
+async def list_source_findings(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    flt: FindingFilter,
+    *,
+    sort: str = "last_seen",
+    direction: str = "desc",
+    offset: int = 0,
+    limit: int = 50,
+) -> dict[str, Any]:
+    """One page of the findings *flt* keeps (the source page, #5213): sorted on the server, offset-paged, the total
+    of every match, each row with the case its signal joined (``case``, else ``None``)."""
+    from app.models.exposure_finding import ExposureFinding as F
+
+    clauses = filter_clauses(organization_id, flt)
+    limit = max(1, min(int(limit), SOURCE_PAGE_MAX))
+    rows = list(
+        (
+            await db.execute(
+                select(F)
+                .where(*clauses)
+                .order_by(*_source_order(sort, direction))
+                .offset(max(0, int(offset)))
+                .limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    page = [to_dict(r) for r in rows]
+    cases = await cases_of_findings(db, organization_id, page)
+    for finding in page:
+        finding["case"] = cases.get(finding["id"])
+    total = int((await db.execute(select(func.count()).select_from(F).where(*clauses))).scalar() or 0)
+    return {"findings": page, "total": total}
 
 
 def parse_cursor(raw: str | None) -> tuple[datetime, uuid.UUID] | None:
