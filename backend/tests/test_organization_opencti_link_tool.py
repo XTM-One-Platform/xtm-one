@@ -3,7 +3,7 @@
 ``link_tracked_organization_to_opencti`` runs the Settings > Organization link
 service (``organization_opencti.link_identity``) for the administrator the
 agent acts for. An id OpenCTI does not read outside a draft is refused with a
-message naming the draft and nothing is stored; ``get_organization_context``
+message naming the draft and nothing is stored; ``get_organization``
 tracked rows show the stored link.
 """
 
