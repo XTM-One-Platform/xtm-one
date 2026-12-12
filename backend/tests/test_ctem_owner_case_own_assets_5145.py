@@ -83,15 +83,12 @@ async def test_an_open_defender_case_reroutes_on_its_own_host_and_records_the_ne
 ) -> None:
     calls: list[Any] = []
 
-    async def routed(_db: Any, org: Any, names: Any, primaries: Any, **kw: Any) -> owner_of.Route:
+    async def routed(_db: Any, org: Any, names: Any, **kw: Any) -> owner_of.Route:
         calls.append(list(names))
         return owner_of.Route(SAM, OWN if list(names) == ["desktop-qn6l1c3"] else STALE)
 
     async def installs(_db: Any, _signal: Any, _case: Any = None) -> list[str]:
         raise AssertionError("a case whose signal matched its host never reads the product's installs")
-
-    async def owners(_db: Any, _org: Any) -> dict[str, str]:
-        return {}
 
     async def no_marks(_db: Any, _open: Any) -> dict[Any, str]:
         return {}
@@ -101,7 +98,6 @@ async def test_an_open_defender_case_reroutes_on_its_own_host_and_records_the_ne
 
     monkeypatch.setattr(owner_of, "route_case", routed)
     monkeypatch.setattr(owner_of, "case_asset_names", installs)
-    monkeypatch.setattr(owner_of, "primary_asset_owners", owners)
     monkeypatch.setattr(owner_of, "_fallback_marks", no_marks)
     monkeypatch.setattr(owner_of, "default_owner", no_default)
     _no_decider(monkeypatch, (SAM, "fallback: CTEM decider (administrator)"))

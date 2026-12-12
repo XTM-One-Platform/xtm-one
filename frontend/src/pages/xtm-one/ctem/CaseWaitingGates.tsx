@@ -3,7 +3,7 @@
 /**
  * The decisions a case waits on, inside the phase section they belong to (#2798,
  * Sam 28 Nov 2026: no standalone "Waits for a decision" block on the page; the
- * Scoping and "Re-test and closure" sections mount it with `include`), one line per
+ * Decisions card mounts it with `include`, #5128), one line per
  * waiting gate record, "Waits for <recipient>: <gate>" (#2464). The decision is
  * answered on the page: no link away while its card renders in place (here or
  * in its section); "Open the decision", a DS button, only when the viewer
@@ -46,7 +46,7 @@ export function isScopingDecision(record: Pick<CtemCaseGateRecord, "key" | "phas
   );
 }
 
-/** Whether a waiting record belongs to the "Re-test and closure" section (#2798): every gate no section owns that is not of scoping. */
+/** Whether a waiting record is an end-of-loop decision of the Decisions card (#2798, #5128): every gate no section owns that is not of scoping. */
 export function isClosureDecision(record: Pick<CtemCaseGateRecord, "key" | "phase">): boolean {
   return !SECTION_GATES.has(record.key) && !isScopingDecision(record);
 }

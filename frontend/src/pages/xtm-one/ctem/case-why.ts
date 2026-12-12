@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The why of a case, by case type (#5128, Sam 12 Dec 2026: "Header is all about the why ...
+ * always relevant depending the type of case ... avoiding empty / non relevant").
+ *
+ * The type is read from data the case already carries: the trigger paths of its signals,
+ * its remediation kind, its threat package and its CVE facts. No product-specific case is
+ * named. From the type come the one why line under the title and the fact tiles of the
+ * header; a fact with no value is never returned, so the page draws no "-" tile.
+ *
+ * Each fact is said once (UX r4 B1): the why line names what no tile shows (the threat, the
+ * control, the CVEs), the tiles carry the figures. The severity is never a fact: the header's
+ * priority chip already says it.
+ */
+import type { CtemCaseDetail } from "@/hooks/api/useCtemCasesApi";
+import { ctemCaseMaxCvss, isRestrictedIssue } from "@/hooks/api/useCtemCasesApi";
+
+export type CaseWhyType = "threat" | "vulnerability" | "misconfiguration" | "other";
+
+const THREAT_PATHS = new Set(["relevant_threat", "third_party_event"]);
+const VULNERABILITY_PATHS = new Set(["new_vulnerability", "code_flaw", "proven_exploitable"]);
+const MISCONFIGURATION_PATHS = new Set(["control_decay", "mitigation_regression", "surface_drift", "blind_spot", "new_exposure", "credential_leak", "stale_asset"]);
+const VULNERABILITY_KINDS = new Set(["upgrade", "patch", "version"]);
+const MISCONFIGURATION_KINDS = new Set(["config", "configuration", "control"]);
+
+type WhyCase = Pick<
+  CtemCaseDetail,
+  | "signal_types"
+  | "remediation_kind"
+  | "threat_package"
+  | "kev_count"
+  | "max_cvss"
+  | "max_cvss_version"
+  | "max_epss"
+  | "aggregates_restricted"
+  | "members_facts_unread"
+  | "issues"
+  | "asset_count"
+  | "primary_asset_count"
+  | "scoping"
+  | "product_label"
+  | "title"
+  | "trigger_path"
+>;
+
+/** The type of a case: threat first (an actor or campaign is the why), then the CVE facts, then a control. */
+export function caseWhyType(kase: WhyCase): CaseWhyType {
+  const paths = kase.signal_types ?? [];
+  if (paths.some((p) => THREAT_PATHS.has(p)) || kase.threat_package) return "threat";
+  if (paths.some((p) => VULNERABILITY_PATHS.has(p)) || VULNERABILITY_KINDS.has(kase.remediation_kind)) return "vulnerability";
+  if ((kase.kev_count ?? 0) > 0 || kase.max_cvss != null) return "vulnerability";
+  if (paths.some((p) => MISCONFIGURATION_PATHS.has(p)) || MISCONFIGURATION_KINDS.has(kase.remediation_kind)) return "misconfiguration";
+  return "other";
+}
+
+/** One fact of the header: a part of the why line or a tile, never both. `value` is never empty. */
+export interface CaseWhyFact {
+  key: "relevance" | "exposure" | "kev" | "cvss" | "epss" | "assets" | "primary_assets" | "cve" | "subject" | "path";
+  value: string | number;
+  /** The second number of a fact (the relevance bar, the CVSS version, the CVEs not named), when there is one. */
+  extra?: string | number | null;
+  /** The names of a list fact (the CVEs), joined by the page in the viewer's language. */
+  items?: readonly string[];
+}
+
+/** The facts the why line says in words: the trigger path, the subject and the CVEs. Every other fact is a tile. */
+const LINE_FACTS: ReadonlySet<CaseWhyFact["key"]> = new Set(["path", "subject", "cve"]);
+
+const sameText = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * The control a misconfiguration case is about (UX r5 B1): the product label when the loop set one,
+ * else the subject the first visible open signal names, when it says more than the case title.
+ */
+function controlSubject(kase: WhyCase): string | null {
+  if (kase.product_label) return kase.product_label;
+  for (const issue of kase.issues ?? []) {
+    if (isRestrictedIssue(issue) || !issue.open || issue.source !== "signal") continue;
+    const name = (issue.name ?? "").trim();
+    if (name && !sameText(name, kase.title ?? "")) return name;
+  }
+  return null;
+}
+
+/** The trigger path a misconfiguration case was opened on (UX r5 B1): the first known one of its signals, else the case's own. */
+function misconfigurationPath(kase: WhyCase): string | null {
+  const paths = kase.signal_types ?? [];
+  return paths.find((p) => MISCONFIGURATION_PATHS.has(p)) ?? (kase.trigger_path && MISCONFIGURATION_PATHS.has(kase.trigger_path) ? kase.trigger_path : null);
+}
+
+function firstCves(kase: WhyCase, max = 2): { shown: string[]; more: number } {
+  const all = [
+    ...new Set(
+      (kase.issues ?? [])
+        .filter((issue) => !isRestrictedIssue(issue) && issue.open)
+        .map((issue) => (!isRestrictedIssue(issue) ? (issue.cve ?? "") : ""))
+        .filter((cve) => cve.length > 0),
+    ),
+  ];
+  return { shown: all.slice(0, max), more: Math.max(0, all.length - max) };
+}
+
+/**
+ * The facts of a case by its type, in the order the why line says them; a fact with no value
+ * (no score, 0 KEV, no asset, an unread or restricted aggregate) is left out.
+ */
+export function caseWhyFacts(kase: WhyCase): { type: CaseWhyType; facts: CaseWhyFact[] } {
+  const type = caseWhyType(kase);
+  const facts: CaseWhyFact[] = [];
+  const restricted = kase.aggregates_restricted === true;
+  const assets = !restricted && (kase.asset_count ?? 0) > 0 ? (kase.asset_count as number) : null;
+  const primary = !restricted && (kase.primary_asset_count ?? 0) > 0 ? (kase.primary_asset_count as number) : null;
+  if (type === "threat") {
+    const name = kase.threat_package && !kase.threat_package.restricted ? kase.threat_package.name : null;
+    if (name) facts.push({ key: "subject", value: name });
+    const scoping = kase.scoping;
+    if (scoping?.score != null) facts.push({ key: "relevance", value: scoping.score, extra: scoping.bar });
+    if (scoping) facts.push({ key: "exposure", value: scoping.verdict });
+    if (assets != null) facts.push({ key: "assets", value: assets });
+    if (primary != null) facts.push({ key: "primary_assets", value: primary });
+    return { type, facts };
+  }
+  if (type === "vulnerability") {
+    const cves = firstCves(kase);
+    if (cves.shown.length > 0) facts.push({ key: "cve", value: cves.shown[0], items: cves.shown, extra: cves.more || null });
+    if (!restricted && (kase.kev_count ?? 0) > 0) facts.push({ key: "kev", value: kase.kev_count as number });
+    const cvss = ctemCaseMaxCvss(kase);
+    if (cvss.value != null) facts.push({ key: "cvss", value: cvss.value, extra: kase.max_cvss_version ?? null });
+    if (!restricted && kase.max_epss != null && kase.max_epss > 0) facts.push({ key: "epss", value: kase.max_epss });
+    if (assets != null) facts.push({ key: "assets", value: assets });
+    if (primary != null) facts.push({ key: "primary_assets", value: primary });
+    return { type, facts };
+  }
+  if (type === "misconfiguration") {
+    // The why in words even with no product label (UX r5 B1): the trigger path, then the control.
+    const path = misconfigurationPath(kase);
+    if (path) facts.push({ key: "path", value: path });
+    const subject = controlSubject(kase);
+    if (subject) facts.push({ key: "subject", value: subject });
+  } else if (kase.product_label) {
+    facts.push({ key: "subject", value: kase.product_label });
+  }
+  if (assets != null) facts.push({ key: "assets", value: assets });
+  if (primary != null) facts.push({ key: "primary_assets", value: primary });
+  return { type, facts };
+}
+
+/** The facts the why line says: the trigger path, the subject and the CVEs, never a tile. */
+export function caseWhyLineFacts(facts: readonly CaseWhyFact[]): CaseWhyFact[] {
+  return facts.filter((fact) => LINE_FACTS.has(fact.key));
+}
+
+/** The facts the header draws as tiles: every figure, never one the why line says. */
+export function caseWhyTiles(facts: readonly CaseWhyFact[]): CaseWhyFact[] {
+  return facts.filter((fact) => !LINE_FACTS.has(fact.key));
+}

@@ -1,52 +1,147 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The top band of a case page (#1176, slice 3): when the case was opened, how
- * old it is and when it last changed, and, for an open case, why it needs
- * attention now with the same explained score as the "Act on this first" band
- * of the Cases list (ctem/case-attention.ts) and its next action. A resolved
- * case or an accepted risk shows the dates alone: nothing to act on.
+ * The why of a case, at the top of its page (#5128, Sam 12 Dec 2026: "Header is all about the
+ * why ... always relevant depending the type of case ... avoiding empty / non relevant").
+ *
+ * - One why line, built from the case's own data by its type (ctem/case-why.ts): what no tile
+ *   shows, the threat, the control or the CVEs, joined in the viewer's language. Never a
+ *   model's text, never markdown.
+ * - The fact tiles of that type, each drawn only with a value: no "-", no 0, no "Not scored".
+ *   A fact is said once, in the line or in a tile, never both (UX r4 B1); the severity is the
+ *   header's priority chip, never a tile.
+ * - One compact secondary line: opened, age, last change, due. What the case waits for stays in
+ *   the status chip and the Decisions card, never here (no duplicate).
+ *
+ * A case with neither a why nor a tile shows the dates line alone.
  */
-import type { ReactNode } from "react";
+import type { IconName } from "@filigran/design-system";
 import { Card, CardContent } from "@/components/ui/card";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
-import { TruncatedText } from "@/components/ui/truncated-text";
-import { isOpenCaseState, type CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
+import type { CtemCaseDetail } from "@/hooks/api/useCtemCasesApi";
+import { isOpenCaseState } from "@/hooks/api/useCtemCasesApi";
 import { useCtemRights } from "@/hooks/useCtemRights";
+import { formatList } from "@/lib/format-list";
+import { exactPercent, formatCount } from "@/lib/number-format";
 import { useFormatter } from "@/i18n";
 import { CasesBulkActions } from "./CasesBulkActions";
-import { NEXT_ACTION_DIALOG, useAttentionWhy } from "./CasesAttentionBand";
+import { caseSignalTypeLabel } from "./cases-signal-type";
+import { NEXT_ACTION_DIALOG } from "./CasesAttentionBand";
 import { caseAttention, caseOpenedAt } from "./case-attention";
+import { cvssCellText } from "./case-cvss-line";
+import { CaseIcon } from "./case-icons";
+import { type CaseWhyFact, caseWhyFacts, caseWhyLineFacts, caseWhyTiles } from "./case-why";
 import { CtemWidgetHeader } from "./CtemWidgetHeader";
 import { useCaseAttentionWeights } from "./useCaseAttentionWeights";
 
 const DAY_MS = 24 * 3600 * 1000;
 
-function Fact({ label, children, testId }: { label: string; children: ReactNode; testId: string }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-0.5" data-testid={testId}>
-      <span className="content-caption text-default-secondary">{label}</span>
-      <span className="content-base">{children}</span>
-    </div>
-  );
+/** The verdict of a scoping note, as the value of the Exposure tile (never its label again, UX r4 B1). @i18n-keys */
+const EXPOSURE_VALUE = {
+  "proven affected": "Proven (exposure)",
+  "proven not affected": "Not affected (exposure)",
+  unproven: "Not proven (exposure)",
+} as const;
+
+const FACT_ICON: Record<CaseWhyFact["key"], IconName> = {
+  relevance: "radar",
+  exposure: "shield-check",
+  kev: "triangle-alert",
+  cvss: "thermometer",
+  epss: "activity",
+  assets: "server",
+  primary_assets: "gem",
+  cve: "bug",
+  subject: "signpost",
+  path: "signpost",
+};
+
+type Translate = (key: string, values?: Record<string, string | number>) => string;
+
+function exposureText(value: string, t: Translate): string {
+  return t(EXPOSURE_VALUE[value as keyof typeof EXPOSURE_VALUE] ?? "Not proven (exposure)");
 }
 
-export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseSummary; now: number; onChanged: () => void }) {
-  const { t_i18n } = useFormatter();
-  const whyOf = useAttentionWhy(now);
+// To one decimal: most EPSS are under 1%, which a whole percent would draw as 0% (#4442).
+const percent = (value: number, locale: string): string => exactPercent(locale, value);
+
+/** One fact of the why line, in words: the trigger path by its label, the subject, or the CVEs joined in the viewer's language. */
+function factPhrase(fact: CaseWhyFact, t: Translate, locale: string): string {
+  if (fact.key === "path") {
+    const label = caseSignalTypeLabel(String(fact.value));
+    return label ? t(label) : "";
+  }
+  if (fact.key !== "cve") return String(fact.value);
+  const shown = fact.items ?? [String(fact.value)];
+  // One list, one conjunction (UX r6 B1): "a, b and 1 more", never "a and b and 1 more".
+  const more = fact.extra ? [t("{count, plural, one {# more} other {# more}}", { count: fact.extra })] : [];
+  return formatList([...shown, ...more], locale);
+}
+
+/** One tile: its label and value, read from a fact that has one. */
+function factTile(fact: CaseWhyFact, t: Translate, locale: string): { label: string; value: string } {
+  const n = typeof fact.value === "number" ? fact.value : 0;
+  switch (fact.key) {
+    case "relevance":
+      return {
+        label: t("Relevance"),
+        value:
+          fact.extra != null && typeof fact.extra === "number"
+            ? t("{score} / {bar}", { score: formatCount(locale, n), bar: formatCount(locale, fact.extra) })
+            : formatCount(locale, n),
+      };
+    case "exposure":
+      return { label: t("Exposure (case fact)"), value: exposureText(String(fact.value), t) };
+    case "kev":
+      return { label: t("KEV"), value: formatCount(locale, n) };
+    case "cvss":
+      // Localized as the Affected assets table draws it ("8,8" in fr, UX r4 B2).
+      return { label: t("Max CVSS"), value: cvssCellText(n, fact.extra ? String(fact.extra) : null, locale, t) ?? "" };
+    case "epss":
+      return { label: t("EPSS"), value: percent(n, locale) };
+    case "assets":
+      return { label: t("Assets (case fact)"), value: formatCount(locale, n) };
+    case "primary_assets":
+      return { label: t("Primary assets (case fact)"), value: formatCount(locale, n) };
+    default:
+      return { label: "", value: String(fact.value) };
+  }
+}
+
+/** The why line: the facts no tile shows, in words, joined in the viewer's language (UX r4 B2). */
+function caseWhyLine(facts: readonly CaseWhyFact[], t: Translate, locale: string): string {
+  const line = caseWhyLineFacts(facts);
+  const path = line.find((fact) => fact.key === "path");
+  const pathText = path ? factPhrase(path, t, locale) : "";
+  const phrases = line
+    .filter((fact) => fact.key !== "path")
+    .map((fact) => factPhrase(fact, t, locale))
+    .filter((p) => p.length > 0);
+  const rest = phrases.length > 0 ? formatList(phrases, locale) : "";
+  // A misconfiguration says how it was found, then the control (UX r5 B1): "Control or evidence decay: MFA policy".
+  if (pathText && rest) return t("{label}: {detail}", { label: pathText, detail: rest });
+  return pathText || rest;
+}
+
+export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseDetail; now: number; onChanged: () => void }) {
+  const { t_i18n, intl } = useFormatter();
   const attention = caseAttention(c, now, useCaseAttentionWeights());
   const open = isOpenCaseState(c.state);
   const opened = caseOpenedAt(c);
   const days = opened ? Math.max(0, Math.floor((now - Date.parse(opened)) / DAY_MS)) : null;
-  const why = open ? whyOf(attention) : "";
+  const { type, facts } = caseWhyFacts(c);
+  const why = caseWhyLine(facts, t_i18n, intl.locale);
+  const tiles = caseWhyTiles(facts);
   // A CTEM viewer reads why, never gets the next action (#5130).
   const { decide } = useCtemRights();
-  const dialog = decide ? NEXT_ACTION_DIALOG[attention.next] : undefined;
+  const dialog = open && decide ? NEXT_ACTION_DIALOG[attention.next] : undefined;
+  const due = c.sla_provisional ? c.due_at : (c.sla_due_at ?? c.due_at);
 
   return (
-    <Card data-testid="ctem-case-attention-now">
+    <Card data-testid="ctem-case-attention-now" data-case-type={type}>
       <CardContent className="flex flex-col gap-3 p-4">
-        {open && why && (
+        {/* No why, no title (UX r5 B1): the tiles alone never sit under a "Why" heading. */}
+        {(why || dialog) && (
           <div className="flex min-w-0 flex-col gap-1">
             {/* The shared section title of the CTEM pages, h3 in the case page outline (UX r1 B1). */}
             <CtemWidgetHeader
@@ -61,27 +156,49 @@ export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseSummary; no
                 ) : undefined
               }
             />
-            <div className="content-compact text-default-secondary" data-testid="ctem-case-attention-why">
-              <TruncatedText text={why} />
-            </div>
+            {why && (
+              <p className="content-base min-w-0 break-words" data-testid="ctem-case-attention-why">
+                {why}
+              </p>
+            )}
           </div>
         )}
-        <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-          {/* One word for this date, the why line's "Opened" (UX r1 B2). */}
-          <Fact label={t_i18n("Opened")} testId="ctem-case-created">
-            <DateTimeCell value={opened} />
-          </Fact>
-          <Fact label={t_i18n("Age")} testId="ctem-case-age">
-            {days === null ? "-" : t_i18n("{days, plural, =0 {Today} one {# day} other {# days}}", { days })}
-          </Fact>
-          <Fact label={t_i18n("Last change")} testId="ctem-case-last-change">
-            <DateTimeCell value={c.updated_at ?? c.state_since} />
-          </Fact>
-          <Fact label={t_i18n("Due date")} testId="ctem-case-due">
-            {/* The why line's date: an unproven case's SLA is indicative and shown in the header (#4312, UX r1 B2). */}
-            <DateTimeCell value={c.sla_provisional ? c.due_at : (c.sla_due_at ?? c.due_at)} />
-          </Fact>
-        </div>
+        {tiles.length > 0 && (
+          <ul className="flex min-w-0 flex-wrap gap-2" aria-label={t_i18n("Facts")} data-testid="ctem-case-why-tiles">
+            {tiles.map((fact) => {
+              const tile = factTile(fact, t_i18n, intl.locale);
+              return (
+                <li
+                  key={fact.key}
+                  className="flex min-w-0 items-center gap-2 rounded-md border border-elevation-subtle px-3 py-2"
+                  data-testid={`ctem-case-why-tile-${fact.key}`}
+                >
+                  <CaseIcon name={FACT_ICON[fact.key]} className="text-default-secondary" />
+                  <span className="content-caption text-default-secondary">{tile.label}</span>
+                  <span className="content-base font-medium">{tile.value}</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <p className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 content-compact text-default-secondary" data-testid="ctem-case-dates">
+          {/* One word for this date, as the cases list says it (UX r1 B2). */}
+          <span data-testid="ctem-case-created">
+            {t_i18n("Opened")} <DateTimeCell value={opened} />
+          </span>
+          {days !== null && (
+            <span data-testid="ctem-case-age">{t_i18n("{days, plural, =0 {Today} one {# day} other {# days}}", { days })}</span>
+          )}
+          <span data-testid="ctem-case-last-change">
+            {t_i18n("Last change")} <DateTimeCell value={c.updated_at ?? c.state_since} />
+          </span>
+          {/* The case due date; an unproven case's indicative SLA stays in the header chip (#4312, UX r1 B2). */}
+          {due && (
+            <span data-testid="ctem-case-due">
+              {t_i18n("Due date")} <DateTimeCell value={due} />
+            </span>
+          )}
+        </p>
       </CardContent>
     </Card>
   );

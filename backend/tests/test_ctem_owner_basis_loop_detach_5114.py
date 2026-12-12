@@ -21,13 +21,9 @@ from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_owner as owner_of
 from app.services import ctem_ticketing as tk
-from tests.test_ctem_case_owner import Session, _no_decider, _signal
+from tests.test_ctem_case_owner import Session, _signal
 from tests.test_ctem_ticketing import NOW, SYNC, FakeAdapter, _case
 from tests.test_ctem_ticketing import FakeSession as _FakeSession
-
-PLATFORM = uuid.uuid4()
-OPERATORS = uuid.uuid4()
-
 
 # --- 1. owner basis -------------------------------------------------------------------------
 
@@ -55,43 +51,24 @@ def test_the_routing_version_moved_so_open_cases_are_routed_again() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_web_application_in_the_endpoints_group_falls_to_its_primary_asset(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("CTEM_CASE_DEFAULT_OWNER", raising=False)
-    _no_decider(monkeypatch)
-    web, group = uuid.uuid4(), uuid.uuid4()
+async def test_a_web_application_in_the_endpoints_group_never_inherits_its_owner() -> None:
+    # #5148: the foreign record is excluded from the group it never inherits from (primary assets give no owner).
+    org, web, asset, group = uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     db = Session(
-        [(web, "ctem.octi.filigran.io", "web_application")],  # the record, its category
-        [(group, web, "All endpoints", "operators@example.com")],  # its groups
+        [(web, asset, "web_application", "high")],  # the record, its asset, category and criticality
+        [(group, web)],  # its groups
         [(group, "host"), (group, "mobile_device")],  # what the group's other members are
-        [("customer saas platform", web, None)],  # primary asset links
-        [(PLATFORM, "platform@example.com")],  # users
     )
-    route = await owner_of.route_case(
-        cast("Any", db),
-        uuid.uuid4(),
-        ["ctem.octi.filigran.io"],
-        profile_owners={"customer saas platform": "platform@example.com"},
-    )
-    assert route == owner_of.Route(PLATFORM, "primary asset: customer saas platform")
-    assert "All endpoints" not in (route.reason or "")
+    assets, rank, exclude = await owner_of._case_assets(cast("Any", db), org, ["ctem.octi.filigran.io"])
+    assert assets == [asset] and rank == {asset: 3} and exclude == {asset: {group}}
 
 
 @pytest.mark.asyncio
-async def test_a_host_in_the_endpoints_group_keeps_its_owner(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("CTEM_CASE_DEFAULT_OWNER", raising=False)
-    _no_decider(monkeypatch)
-    host, group = uuid.uuid4(), uuid.uuid4()
-    db = Session(
-        [(host, "desktop-qn6l1c3", "host")],
-        [(group, host, "All endpoints", "operators@example.com")],
-        [(group, "host")],
-        [],
-        [(OPERATORS, "operators@example.com")],
-    )
-    route = await owner_of.route_case(cast("Any", db), uuid.uuid4(), ["desktop-qn6l1c3"], profile_owners={})
-    assert route.owner == OPERATORS and route.reason == "asset group: All endpoints (1 of 1 affected assets)"
+async def test_a_host_in_the_endpoints_group_keeps_its_owner() -> None:
+    org, host, asset, group = uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    db = Session([(host, asset, "host", None)], [(group, host)], [(group, "host")])
+    assets, rank, exclude = await owner_of._case_assets(cast("Any", db), org, ["desktop-qn6l1c3"])
+    assert assets == [asset] and rank == {asset: 0} and exclude == {}
 
 
 @pytest.mark.asyncio

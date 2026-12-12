@@ -416,10 +416,6 @@ function LoopState({ wait, last, unknownAgent }: { wait: CaseLoopWait; last: Cte
               </Badge>
             )}
           </span>
-          <Button variant="outline" size="sm" className="gap-1.5" onClick={() => navigate(`/operations/executions/${last.id}`)}>
-            <Icon name="external-link" size={16} />
-            {t_i18n("Open the run")}
-          </Button>
         </LoopRow>
       )}
     </div>
@@ -429,7 +425,6 @@ function LoopState({ wait, last, unknownAgent }: { wait: CaseLoopWait; last: Cte
 /** A run works the case, failed on it, or the loop owns it between runs: what it did and what it waits on. */
 function WorkedBy({ work, wait }: { work: Extract<CaseWork, { kind: "running" | "failed" | "on" }>; wait: CaseLoopWait }) {
   const { t_i18n, intl } = useFormatter();
-  const navigate = useNavigate();
   const unknownAgent = t_i18n("An agent you cannot see");
   const run = work.kind === "on" ? null : work.run;
   const runAutomation = run ? work.automations.find((a) => a.agentId === run.agent_id) : undefined;
@@ -442,7 +437,7 @@ function WorkedBy({ work, wait }: { work: Extract<CaseWork, { kind: "running" | 
   const queued = run && (run.status === "pending" || run.status === "queued");
   const state =
     work.kind === "failed"
-      ? t_i18n("The last run failed: open it to read why.")
+      ? t_i18n("The last run failed.")
       : work.kind === "running"
         ? queued
           ? t_i18n("Queued since {since}", { since: intl.formatDate(run!.created_at, { dateStyle: "medium", timeStyle: "short" }) })
@@ -487,12 +482,6 @@ function WorkedBy({ work, wait }: { work: Extract<CaseWork, { kind: "running" | 
               )}
             </span>
           </span>
-          {run && (
-            <Button variant="outline" size="sm" className="gap-1.5" onClick={() => navigate(`/operations/executions/${run.id}`)}>
-              <Icon name="external-link" size={16} />
-              {t_i18n("Open the run")}
-            </Button>
-          )}
         </div>
         {work.kind === "on" && (wait.kind === "gate" || work.last) && <LoopState wait={wait} last={work.last} unknownAgent={unknownAgent} />}
       </CardContent>

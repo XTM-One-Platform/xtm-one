@@ -846,7 +846,7 @@ async def fan_out(
         .all()
     )
     await _restore_asks(db, rows)
-    from app.services.ctem_decision_retarget import stale_retarget
+    from app.services.ctem_decision_retarget import stale_evidence_close, stale_retarget
 
     now = datetime.now(UTC)
     answered: list[uuid.UUID] = []
@@ -859,6 +859,12 @@ async def fan_out(
             returned.append(item.id)
             continue
         mapped = member_answer(item.ask, approving=approving, legacy=option_keys is None)
+        if mapped is not None and stale_evidence_close(item, *mapped) is not None:
+            # A close asked before a signal joined its case (#5169): never applied through the group,
+            # asked again on its own card, where the answer path records it and re-runs the case.
+            _back_to_own_card(item, group, now)
+            returned.append(item.id)
+            continue
         if mapped is None:
             # No option of its own gate fits the group's answer: it gets its own card back (#2801).
             _back_to_own_card(item, group, now)

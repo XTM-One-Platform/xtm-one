@@ -244,8 +244,11 @@ const GATE_CHIP_NEXT = {
   cancelled: "Nothing ran from this decision.",
 } as const satisfies Partial<Record<GateChip, string>>;
 
-/** One fact of the details: its icon and label, then its value, on one line. */
-function Field({ label, icon, children, testId }: { label: string; icon: IconName; children: React.ReactNode; testId: string }) {
+/**
+ * One fact of a case record's Details: its icon and label, then its value, on one line. The one detail row of the
+ * CTEM case gate records (#5132 UX r1 B1): a card never draws a page-local term row.
+ */
+function CaseDetailField({ label, icon, children, testId }: { label: string; icon: IconName; children: React.ReactNode; testId: string }) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1" data-testid={testId}>
       <dt className="flex items-center gap-1.5 text-default-secondary" data-icon={icon}>
@@ -401,44 +404,44 @@ export function GateDecisionRecord({
   const facts: React.ReactNode[] = [];
   if (!passed && record.asked_by_agent) {
     facts.push(
-      <Field key="asked-by" label={t_i18n("Asked by")} icon={CASE_FACT_ICON.agent} testId={`${testId}-asked-by`}>
+      <CaseDetailField key="asked-by" label={t_i18n("Asked by")} icon={CASE_FACT_ICON.agent} testId={`${testId}-asked-by`}>
         <CaseFactChip icon={CASE_FACT_ICON.agent} tone="blue" to={`/agents/${record.asked_by_agent.id}`}>
           {record.asked_by_agent.name || t_i18n("Agent")}
         </CaseFactChip>
-      </Field>,
+      </CaseDetailField>,
     );
   }
   if (!passed && !stillWaits && askedOf) {
     facts.push(
-      <Field key="asked-of" label={t_i18n("Asked of")} icon={actorIcon(record.asked_of?.type)} testId={`${testId}-asked-of`}>
+      <CaseDetailField key="asked-of" label={t_i18n("Asked of")} icon={actorIcon(record.asked_of?.type)} testId={`${testId}-asked-of`}>
         {askedOf}
-      </Field>,
+      </CaseDetailField>,
     );
   }
   if (!passed && record.asked_at) {
     facts.push(
-      <Field key="asked-at" label={t_i18n("Asked at")} icon={CASE_FACT_ICON.deadline} testId={`${testId}-asked-at`}>
+      <CaseDetailField key="asked-at" label={t_i18n("Asked at")} icon={CASE_FACT_ICON.deadline} testId={`${testId}-asked-at`}>
         {when(record.asked_at)}
-      </Field>,
+      </CaseDetailField>,
     );
   }
   if (!waiting && wait) {
     facts.push(
-      <Field key="wait" label={t_i18n("Waited")} icon={CASE_FACT_ICON.wait} testId={`${testId}-wait`}>
+      <CaseDetailField key="wait" label={t_i18n("Waited")} icon={CASE_FACT_ICON.wait} testId={`${testId}-wait`}>
         {wait}
-      </Field>,
+      </CaseDetailField>,
     );
   }
   if (answered && surface) {
     facts.push(
-      <Field key="surface" label={t_i18n("Answered from")} icon={CASE_FACT_ICON.channel} testId={`${testId}-surface`}>
+      <CaseDetailField key="surface" label={t_i18n("Answered from")} icon={CASE_FACT_ICON.channel} testId={`${testId}-surface`}>
         {surface}
-      </Field>,
+      </CaseDetailField>,
     );
   }
   if (next && nextWords) {
     facts.push(
-      <Field key="next" label={t_i18n("Next step")} icon={CASE_FACT_ICON.next} testId={`${testId}-next`}>
+      <CaseDetailField key="next" label={t_i18n("Next step")} icon={CASE_FACT_ICON.next} testId={`${testId}-next`}>
         {/* The words the History draws for the event, never its raw kind. */}
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           {nextGate ? (
@@ -459,7 +462,7 @@ export function GateDecisionRecord({
           {next.headline && <span className="min-w-0 text-default-secondary">{next.headline}</span>}
           <span className="whitespace-nowrap text-default-secondary">{when(next.at)}</span>
         </span>
-      </Field>,
+      </CaseDetailField>,
     );
   }
   const hasDetails = facts.length > 0 || !!extraDetails;
