@@ -773,6 +773,11 @@ class AssignmentAdapter(OrchestrationAdapter):
             or "Assignment run was abandoned by the orchestration engine "
             "(deadline exceeded or attempts exhausted)."
         )
+        deadline_exceeded = execution.deadline_at is not None and execution.deadline_at < datetime.now(UTC)
+        # What its attempt did before the engine gave up (#5133): the checkpoint's
+        # completed rounds become the run's log and actions, read before the
+        # tombstone below drops them. Best effort: a failed read keeps the failure.
+        await assignment_run_resume.keep_dead_letter_work(run, deadline=deadline_exceeded)
         # No attempt will come to collect what its partners still work on,
         # whether its attempts handed it back, were resumed, or a first one
         # lost its worker with nothing recorded: they are cancelled here, the
@@ -806,10 +811,7 @@ class AssignmentAdapter(OrchestrationAdapter):
                 engine_state=execution.state,
                 engine_attempts=execution.attempt_count,
                 engine_max_attempts=execution.max_attempts,
-                engine_deadline_exceeded=(
-                    execution.deadline_at is not None
-                    and execution.deadline_at < datetime.now(UTC)
-                ),
+                engine_deadline_exceeded=deadline_exceeded,
             ),
         )
         run.failure_cause = classification.cause.value
