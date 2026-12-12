@@ -918,7 +918,10 @@ explained. A single-platform answer draws the card as before.
 - A recompute never builds a case (#1529). The two ways into a case are a signal
   the scope gate kept (`ctem_case_loop.open_from_signal`) and a split by a
   person or an agent (`create_manual_case`, `create_ctem_case`);
-  `tests/test_ctem_case_creation_paths.py` holds it. Each source issue whose fix
+  `tests/test_ctem_case_creation_paths.py` holds it. Two named exceptions sit
+  outside them: the demo copy (`ctem_case_demo.clone_case`, #3475) and the
+  subject case of a PIR desk draft or rule that names no threat
+  (`pir_desk_case_fold.open_subject_case`, #5122), which has no signal to gate. Each source issue whose fix
   no case holds is recorded as one signal (`services/ctem_source_signals.py`,
   intake `listener`, recorder `system`), idempotent on source, external id and
   fix key: an OpenCTI vulnerability on inventory software is `new_vulnerability`,
