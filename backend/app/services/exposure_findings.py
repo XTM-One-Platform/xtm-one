@@ -683,6 +683,27 @@ def filter_clauses(organization_id: uuid.UUID, flt: FindingFilter) -> list[Any]:
     return clauses
 
 
+async def open_by_provider(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, int]:
+    """#5173: the open findings of the organization per provider key (:func:`provider_key`), largest first.
+
+    What the destination Sources choices and :func:`exposure_distribution.explain_zero` name: a row an older build
+    wrote under a vendor spelling counts under its key, so one provider is never listed twice.
+    """
+    from app.models.exposure_finding import ExposureFinding as F
+
+    rows = await db.execute(
+        select(F.source_provider, func.count())
+        .where(F.organization_id == organization_id, F.state == "open")
+        .group_by(F.source_provider)
+    )
+    out: dict[str, int] = {}
+    for provider, n in rows.all():
+        key = provider_key(provider)
+        if key:
+            out[key] = out.get(key, 0) + int(n or 0)
+    return dict(sorted(out.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
 def to_dict(row: Any) -> dict[str, Any]:
     return {
         "id": str(row.id),
