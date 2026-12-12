@@ -172,7 +172,7 @@ def build_ctem_finding_tools(*, user_id: str) -> tuple[list[ToolDefinition], Cal
             input_schema={
                 "type": "object",
                 "properties": {
-                    "source": {**_strings(), "description": "Source providers (tenable, defender...)."},
+                    "source": {**_strings(), "description": "Source providers, as the findings list them."},
                     "integration_id": _strings(),
                     "kind": _strings(FINDING_KINDS),
                     "state": _strings(FINDING_STATES),
