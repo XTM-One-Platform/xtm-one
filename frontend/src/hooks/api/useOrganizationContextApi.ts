@@ -11,7 +11,7 @@ import type {
   CaseAttentionProfile,
   PrioritizationPolicy,
   SignalSourcesSettings,
-  TicketingSync,
+  TicketingProfile,
   ValidationSampleGroup,
 } from "@/lib/organization-profile";
 
@@ -61,7 +61,7 @@ export interface OrganizationProfile {
   loaded_hourly_rate: number | null;
   currency: string;
   /** The ticketing target; `sync` is how CTEM cases sync with it (#917, absent on an older profile: the defaults). */
-  ticketing: { integration: string; project: string; sync?: TicketingSync };
+  ticketing: TicketingProfile;
   /** The Exposure Posture score aimed for, 0-100 (#11547 S2e); absent or null: no target. */
   posture_target?: number | null;
   /** The CTEM prioritization rules (#11543); the Governance & Risk page reads its accepted risks. */

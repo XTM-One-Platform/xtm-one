@@ -42,9 +42,10 @@ export const RISK_TAB_CARDS = ["risk_appetite"] as const satisfies readonly Prof
 
 /**
  * The cards of the Response tab of CTEM > Cases > Configuration (#5151): who owns a case and who decides it, and how
- * its tickets behave. The ticket behaviour is the profile form's `ticketing` card, moved from Risk and response.
+ * its tickets behave. The ticket behaviour is the profile form's `ticketing` card, moved from Risk and response; the
+ * named ticketing targets and their routing (#5153) follow it as their own card.
  */
-export const RESPONSE_TAB_CARDS = ["ticketing"] as const satisfies readonly ProfileCard[];
+export const RESPONSE_TAB_CARDS = ["ticketing", "ticketing_targets"] as const satisfies readonly ProfileCard[];
 
 /** The tab names (at most three words). @i18n-keys */
 export const PROFILE_TAB_LABELS = {
@@ -60,6 +61,8 @@ export const PROFILE_CARD_TAB = {
   identity: "organization",
   risk_appetite: "risk",
   ticketing: "risk",
+  // The named ticketing targets and their routing (#5153): their own card, so a link lands on it (UX r1 B2 of #5199).
+  ticketing_targets: "risk",
   primary_assets: "business",
   shipped_products: "business",
   tracked_organizations: "business",
@@ -95,6 +98,7 @@ export const INVENTORY_CARD_PATH: Partial<Record<ProfileCard, string>> = {
   // Risk and response moved from Settings to CTEM > Cases > Configuration (#5131), then split in Risk and Response (#5151).
   risk_appetite: CASES_RISK_PATH,
   ticketing: CASES_RESPONSE_PATH,
+  ticketing_targets: CASES_RESPONSE_PATH,
   asset_groups: "/ctem/inventory/asset-groups",
 };
 
