@@ -2398,6 +2398,27 @@ async def _run_autonomous_tick_inner() -> int:
         # ``kb_helpers`` reads as ``False``, since the sweeps import from it.
         embedding_ready = await _probe_embedding_readiness()
 
+        # --- 5a-1. Documents waiting for AI (#5185) ---
+        # AI not usable (switched off, or not licensed: Community Edition, an
+        # expired trial with its AI configuration left in place): no worker
+        # embeds, every recovery sweep below is off, so a ``pending`` document
+        # would be counted as re-indexing forever. Settle it as ``deferred``.
+        # AI usable with a provider: put the deferred documents back in the
+        # queue. Neither calls a model.
+        try:
+            from app.services.kb_helpers import (
+                defer_documents_while_ai_unavailable,
+                requeue_deferred_documents,
+            )
+
+            if not _ai_on:
+                await defer_documents_while_ai_unavailable(db)
+            elif embedding_ready is not False:
+                await requeue_deferred_documents(db)
+        except Exception as e:
+            logger.error("Deferred KB document settlement error: %s", format_exception_message(e), exc_info=True)
+            await db.rollback()
+
         _tick_clock.mark("5a-2")
         # --- 5a-2. Settle workset items behind retries nobody will run ---
         # Outside the gate below on purpose: a missing provider is exactly
