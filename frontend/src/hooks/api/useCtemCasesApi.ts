@@ -678,6 +678,10 @@ interface CtemCaseScoping {
 
 export interface CtemCaseDetail extends CtemCaseSummary {
   keys: string[];
+  /** #5151: the case owner cannot decide; its decision cards go down the fallback chain. Absent on an older API. */
+  owner_cannot_decide?: boolean;
+  /** #5151: an administrator set the case owner; the routing keeps it. Absent on an older API. */
+  owner_pinned?: boolean;
   /** The hosts its visible signals' evidence named that the inventory lacks, never in asset_count (#2890). */
   assets_not_in_inventory?: string[];
   /** How many more such hosts were counted past the server's caps, never listed (#2890). */
@@ -976,55 +980,16 @@ export function useCtemCases(options?: {
   });
 }
 
-/** The open cases of one asset (by name) or of one asset group (by id), as the server pages and sorts them (#5204). */
-export interface CtemCasesScope {
-  asset?: string;
-  assetGroup?: string;
-}
-
-/** A page of a server-paged case table: the API's `total` counts the whole filtered read (#5204). */
-export type CtemCasePage = CtemCaseList & { total?: number };
-
-/** The search, sort and order of a server-paged case table. */
-export interface CtemCasesTableQuery {
-  q?: string;
-  sort?: string;
-  order?: "asc" | "desc";
-}
-
-function scopedCasesQuery(scope: CtemCasesScope, page: CtemCasesTableQuery): string {
-  const params = new URLSearchParams({ open_only: "true" });
-  if (scope.asset?.trim()) params.set("asset", scope.asset.trim());
-  if (scope.assetGroup) params.set("asset_group", scope.assetGroup);
-  if (page.q?.trim()) params.set("q", page.q.trim());
-  if (page.sort) {
-    params.set("sort", page.sort);
-    params.set("order", page.order ?? "asc");
-  }
-  return params.toString();
-}
-
-const scopeReady = (scope: CtemCasesScope) => Boolean(scope.asset?.trim() || scope.assetGroup);
-
-/**
- * One page of the open cases on one asset (an issue the caller sees names it, #1178) or on any asset of an asset
- * group, each case once (#5204): paged and sorted on the server, `total` the whole filtered set.
- */
-export function useCtemCasesForAsset(scope: CtemCasesScope, page: CtemCasesTableQuery & { offset: number; limit: number }) {
-  const query = scopedCasesQuery(scope, page);
-  return useQuery<CtemCasePage>({
-    queryKey: ["ctem-cases", "scoped", query, page.offset, page.limit],
-    queryFn: () => api.get(`/ctem-cases?limit=${page.limit}&offset=${page.offset}&${query}`),
-    enabled: scopeReady(scope),
-    placeholderData: keepPreviousData,
+/** The cases on one asset (an issue the caller sees names it): the Inventory asset page (#1178). */
+export function useCtemCasesForAsset(asset: string | undefined) {
+  const name = asset?.trim() ?? "";
+  return useQuery<CtemCaseList>({
+    queryKey: ["ctem-cases", "asset", name],
+    queryFn: () => readAllCtemCases(`asset=${encodeURIComponent(name)}`),
+    enabled: name !== "",
     retry: ctemCasesRetry,
     throwOnError: false,
   });
-}
-
-/** Every open case of the scope, in the table's sort, read page by page: the CSV export (#5204). */
-export async function readEveryScopedCase(scope: CtemCasesScope, page: CtemCasesTableQuery): Promise<CtemCaseSummary[]> {
-  return (await readAllCtemCases(scopedCasesQuery(scope, page))).cases;
 }
 
 /** The cases one of whose issues reaches a primary asset: the primary asset page (#1980 S2). */
