@@ -716,6 +716,8 @@ export interface DestinationZero {
   layer_open?: number;
   removed_by?: Record<string, number>;
   biggest?: string;
+  /** #5173: the providers the Sources filter left out, with their open findings, largest first. */
+  removed_providers?: Record<string, number>;
 }
 
 /** The last run of a destination (`destination_view` of backend/app/services/exposure_distribution.py). */
@@ -794,11 +796,16 @@ export function useOpenCtiDestinationMarkings(runAsUserId: string, enabled = tru
 
 /** The three destination modules with their live state. Every CTEM right reads it; writes are administrators only (#5130). */
 export function useDestinationModules(enabled = true) {
-  return useQuery<{ modules: DestinationModuleView[]; not_supported_text: string }>({
+  return useQuery<{ modules: DestinationModuleView[]; not_supported_text: string; layer_providers?: Record<string, number> }>({
     queryKey: ["exposure-findings", "destination-modules"],
     queryFn: () => api.get("/exposure-findings/destination-modules"),
     // An answer without modules (an older backend, a stub) reads as no card state, never a crash of the page.
-    select: (data) => ({ modules: Array.isArray(data?.modules) ? data.modules : [], not_supported_text: data?.not_supported_text ?? "" }),
+    // #5173: layer_providers, the open findings per provider key, is what the Sources choices list with counts.
+    select: (data) => ({
+      modules: Array.isArray(data?.modules) ? data.modules : [],
+      not_supported_text: data?.not_supported_text ?? "",
+      layer_providers: data?.layer_providers && typeof data.layer_providers === "object" ? data.layer_providers : {},
+    }),
     enabled,
     retry: 1,
     // #5058: while a run is queued or running the cards are read again, so its result shows without a reload.

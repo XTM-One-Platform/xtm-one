@@ -317,7 +317,9 @@ async def explain_zero(db: Any, organization_id: Any, filters: Mapping[str, Any]
 
     ``{"layer_open": N, "removed_by": {step: M}, "biggest": step}``: the open findings of the organization, then
     the count each filter of :data:`ZERO_STEPS` took away, applied in that order; ``biggest`` names the step that
-    removed the most (``""`` when the layer itself is empty). Never raises: ``{}`` when the count fails.
+    removed the most (``""`` when the layer itself is empty). When the Sources filter removed findings,
+    ``removed_providers`` names each provider it left out with its open count (#5173), largest first. Never raises:
+    ``{}`` when the count fails.
     """
     from dataclasses import replace
 
@@ -356,6 +358,13 @@ async def explain_zero(db: Any, organization_id: Any, filters: Mapping[str, Any]
             if left - now:
                 out["removed_by"][step] = left - now
             left = now
+        if out["removed_by"].get("provider"):
+            from app.services.exposure_findings import open_by_provider, provider_keys
+
+            chosen = set(provider_keys(full.providers))
+            async with db.begin_nested():
+                per_provider = await open_by_provider(db, organization_id)
+            out["removed_providers"] = {p: n for p, n in per_provider.items() if p not in chosen}
     except Exception:  # an explanation never fails the run
         import logging
 
