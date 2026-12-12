@@ -264,14 +264,12 @@ def build_builtin_tool_member_catalog(*, include_disabled: bool = False) -> dict
     pi_defs, _ = build_platform_insights_tools("")
     catalog["platform_insights"] = _extract(pi_defs)
 
-    # Organization profile editing (#11594): every call checks the acting
-    # person is an administrator, so the builder needs no identity here.
-    from app.services.builtin_tools import build_inventory_write_tools, build_organization_context_write_tools
+    # The "Inventory and findings" tile (#5222): reads, summary, findings and writes; every
+    # call applies its own gate, so the builder needs no identity here. The profile writes
+    # ride with the company context checkbox, no tile (the organization_context group is retired).
+    from app.services.builtin_tools import build_inventory_tile_tools
 
-    oc_defs, _ = build_organization_context_write_tools(user_id=None, caller_is_admin=False)
-    catalog["organization_context"] = _extract(oc_defs)
-    # The inventory writes, their own group by domain (#5188), the same administrator rule.
-    inv_defs, _ = build_inventory_write_tools(user_id=None, caller_is_admin=False)
+    inv_defs, _ = build_inventory_tile_tools(user_id=None, caller_is_admin=False)
     catalog["inventory"] = _extract(inv_defs)
 
     # User administration (#250): every call checks the acting person is an
@@ -283,10 +281,12 @@ def build_builtin_tool_member_catalog(*, include_disabled: bool = False) -> dict
 
     # CTEM signal and case tools on any agent (#1748), from the real builder; the
     # former ctem_read / ctem_repair groups are renamed into it (#2443).
-    from app.services.builtin_tools import build_ctem_tools
+    # Two tiles by domain (#5222): signals, and ctem (cases).
+    from app.services.builtin_tools import CTEM_GROUP, SIGNALS_GROUP, build_ctem_group_tools
 
-    ctem_defs, _ = build_ctem_tools(user_id="", agent_id="")
-    catalog["ctem"] = _extract(ctem_defs)
+    for tile in (SIGNALS_GROUP, CTEM_GROUP):
+        tile_defs, _ = build_ctem_group_tools(tile, user_id="", agent_id="")
+        catalog[tile] = _extract(tile_defs)
 
     # Platform Health's one internal group (#1943): memory consolidation (#8258),
     # diagnosis and experiments (#8259), Flow Lab (#8260), module checks (#101 S14),

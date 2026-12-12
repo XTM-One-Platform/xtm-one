@@ -61,8 +61,9 @@ def test_the_hits_gate_is_declared_high_on_the_desk_and_the_loop(structured):
 
 def test_the_orchestrator_holds_the_case_subset_of_the_ctem_group_only():
     agent = _orchestrator()
-    assert "ctem" in agent["builtin_tool_ids"]
-    assert agent["builtin_allowed_tools"] == {"ctem": ["record_ctem_signal", "get_ctem_case"]}
+    # #5222: the signal write rides the signals tile, the case read the ctem tile.
+    assert {"signals", "ctem"} <= set(agent["builtin_tool_ids"])
+    assert agent["builtin_allowed_tools"] == {"signals": ["record_ctem_signal"], "ctem": ["get_ctem_case"]}
 
 
 def test_the_desk_link_field_is_the_one_the_case_fold_reads():

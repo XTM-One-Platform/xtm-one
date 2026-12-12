@@ -65,9 +65,9 @@ describe("CTEM signal trigger (#1409)", () => {
     expect(TRIGGER_LABELS[triggerTile("platform_event", cfg({ event: "run.failed" }))]).toBe(TRIGGER_LABELS.platform_event);
   });
 
-  it("places the tile after Platform event on XTM One only", () => {
+  it("places the CTEM signal and CTEM case tiles after Platform event on XTM One only", () => {
     const types = ["schedule", "manual", "platform_event", "other"];
-    expect(triggerTiles(types, true)).toEqual(["schedule", "manual", "platform_event", CTEM_SIGNAL_TILE, "other"]);
+    expect(triggerTiles(types, true)).toEqual(["schedule", "manual", "platform_event", CTEM_SIGNAL_TILE, "ctem_case", "other"]);
     expect(triggerTiles(types, false)).toEqual(types);
   });
 });

@@ -19,7 +19,6 @@ from app.services.builtin_tools import (
     refused_admin_bound_ids,
 )
 from app.services.builtin_tools import organization_context_write as module
-from app.services.builtin_tools.filtering import AGENT_KEYED_BUILTIN_TOOL_IDS
 
 # A fixed id: it is a parametrize value, and pytest-xdist workers must collect the same ids.
 _ADMIN_ID = "00000000-0000-4000-8000-000000011594"
@@ -39,11 +38,21 @@ def _all_write_tools(**kwargs):
     return [*defs, *inv_defs], merged
 
 
-def test_the_group_is_registered_agent_keyed_and_off_by_default():
-    group = next(g for g in BUILTIN_TOOL_GROUPS if g.id == ORGANIZATION_CONTEXT_WRITE_GROUP)
-    assert group.agent_keyed and not group.default_on
-    assert ORGANIZATION_CONTEXT_WRITE_GROUP in AGENT_KEYED_BUILTIN_TOOL_IDS
-    assert ORGANIZATION_CONTEXT_WRITE_GROUP in ADMIN_BOUND_BUILTIN_TOOL_IDS
+def test_the_profile_group_is_retired_into_the_company_context():
+    # #5222: no tile; a stored id is renamed to the inventory tile and never admin-bound.
+    from app.services.builtin_tool_aliases import current_group_id
+
+    assert all(g.id != ORGANIZATION_CONTEXT_WRITE_GROUP for g in BUILTIN_TOOL_GROUPS)
+    assert current_group_id(ORGANIZATION_CONTEXT_WRITE_GROUP) == "inventory"
+    assert ORGANIZATION_CONTEXT_WRITE_GROUP not in ADMIN_BOUND_BUILTIN_TOOL_IDS
+
+
+def test_the_company_context_writes_offer_update_organization_and_refuse_a_non_admin_per_call():
+    defs, executor = module.build_company_context_write_tools(user_id=_ADMIN_ID, caller_is_admin=False)
+    assert [d.name for d in defs] == [ORGANIZATION_UPDATE_TOOL]
+    assert executor.handler(ORGANIZATION_PROPOSAL_TOOL) is None
+    admin_defs, _ = module.build_company_context_write_tools(user_id=_ADMIN_ID, caller_is_admin=True)
+    assert ORGANIZATION_UPDATE_TOOL in {d.name for d in admin_defs}
 
 
 def test_the_registry_serves_the_bind_restriction_pickers_lock_on():
@@ -51,9 +60,8 @@ def test_the_registry_serves_the_bind_restriction_pickers_lock_on():
 
     assert {g.id for g in BUILTIN_TOOL_GROUPS if g.bind_admin_only} == set(ADMIN_BOUND_BUILTIN_TOOL_IDS)
     payload = {entry["id"]: entry for entry in builtin_tool_groups_payload({})}
-    assert payload[ORGANIZATION_CONTEXT_WRITE_GROUP]["bind_admin_only"] is True
-    # Distinct from admin_only (the General Assistant offer of Platform Insights).
-    assert payload[ORGANIZATION_CONTEXT_WRITE_GROUP]["admin_only"] is False
+    assert payload["user_admin"]["bind_admin_only"] is True
+    assert payload["inventory"]["bind_admin_only"] is False
     assert payload["platform"]["bind_admin_only"] is False
 
 
@@ -814,26 +822,25 @@ async def test_decide_names_a_refusal_and_commits_nothing(monkeypatch):  # #475
 
 
 def test_binding_by_a_non_admin_is_refused_and_an_admin_may_bind():
-    assert refused_admin_bound_ids(["organization_context", "web_search"], caller_is_admin=False) == [
-        "organization_context"
-    ]
-    assert refused_admin_bound_ids(["organization_context"], caller_is_admin=True) == []
+    # user_admin stays bound by an administrator; the retired organization_context id is not (#5222).
+    assert refused_admin_bound_ids(["user_admin", "web_search"], caller_is_admin=False) == ["user_admin"]
+    assert refused_admin_bound_ids(["organization_context", "inventory"], caller_is_admin=False) == []
+    assert refused_admin_bound_ids(["user_admin"], caller_is_admin=True) == []
     # A save that keeps a group an administrator already bound is not a new binding.
-    assert refused_admin_bound_ids(["organization_context"], before=["organization_context"], caller_is_admin=False) == []
+    assert refused_admin_bound_ids(["user_admin"], before=["user_admin"], caller_is_admin=False) == []
 
 
 def test_the_agents_api_refuses_a_non_admin_binding():
     from app.api.v1.agents import _admin_bound_or_403
 
     with pytest.raises(HTTPException) as exc:
-        _admin_bound_or_403(SimpleNamespace(is_admin=False), ["organization_context"])
+        _admin_bound_or_403(SimpleNamespace(is_admin=False), ["user_admin"])
     assert exc.value.status_code == 403
     # The backstop names the card in plain words, never the internal id.
-    assert exc.value.detail == "Only an administrator can add Organization Profile Editing to an agent."
-    assert "organization_context" not in exc.value.detail
-    _admin_bound_or_403(SimpleNamespace(is_admin=True), ["organization_context"])
-    _admin_bound_or_403(SimpleNamespace(is_admin=False), ["web_search"])
-    _admin_bound_or_403(SimpleNamespace(is_admin=False), ["organization_context"], before=["organization_context"])
+    assert "user_admin" not in exc.value.detail
+    _admin_bound_or_403(SimpleNamespace(is_admin=True), ["user_admin"])
+    _admin_bound_or_403(SimpleNamespace(is_admin=False), ["web_search", "inventory"])
+    _admin_bound_or_403(SimpleNamespace(is_admin=False), ["user_admin"], before=["user_admin"])
 
 
 def test_the_built_in_proposal_agents_keep_their_offer():

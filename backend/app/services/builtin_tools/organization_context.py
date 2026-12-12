@@ -329,16 +329,9 @@ def build_organization_context_tool(
         core=True,
         aliases=(DEPRECATED_CONTEXT_TOOL,),
     )
-    # The inventory query functions ride with the profile read (#2443): wherever an agent reads
-    # the profile it queries the assets and software, never a list preloaded into its prompt.
-    from .inventory_query import build_inventory_query_tools
-
-    inventory_defs, inventory_exec = build_inventory_query_tools()
-    for inventory_def in inventory_defs:
-        inventory_handler = inventory_exec.handler(inventory_def.name)
-        if inventory_handler is not None:
-            executor.register(inventory_def.name, inventory_handler)
-    return [definition, *inventory_defs], executor
+    # The inventory query functions are the "Inventory and findings" tile's (#5222,
+    # builtin_tools/inventory_tile.py): the company context offers the profile alone.
+    return [definition], executor
 
 
 def _uuid(value: object) -> uuid.UUID | None:

@@ -38,25 +38,36 @@ from app.services.builtin_tools import (
     offers_ctem_tools,
 )
 from app.services.builtin_tools.ctem import TRIAGE_TOOL
-from app.services.builtin_tools.ctem_admin import CTEM_ADMIN_TOOL_NAMES
-from app.services.builtin_tools.ctem_findings import CTEM_FINDING_TOOL_NAMES
+from app.services.builtin_tools.ctem_admin import CTEM_ADMIN_TOOL_NAMES, TICKET_PRIORITIES_TOOL
 from app.services.builtin_tools.ctem_repair import PASSES_TOOL
-from app.services.builtin_tools.ctem_settings import CTEM_SETTINGS_TOOL_NAMES, INVENTORY_SUMMARY_TOOL
+from app.services.builtin_tools.ctem_settings import (
+    CASES_SETTINGS_TOOL,
+    CASES_SETTINGS_UPDATE_TOOL,
+    SIGNALS_SETTINGS_TOOL,
+    SIGNALS_SETTINGS_UPDATE_TOOL,
+)
 from app.services.builtin_tools.ctem_stage_assessment import STAGE_ASSESSMENT_TOOL
 from app.tools.base import ToolCall
 
 ORG = uuid.uuid4()
-#: The reads the group gained with #5188: the exposure findings, the CTEM settings, the inventory summary.
-DOMAIN_READS = (*CTEM_FINDING_TOOL_NAMES, *CTEM_SETTINGS_TOOL_NAMES, INVENTORY_SUMMARY_TOOL)
-ALL = (
+#: The signals tile (#5222): signals, sources, triage, passes, the signal administration, the signal settings.
+SIGNALS = (
     *CTEM_SIGNAL_TOOL_NAMES,
     TRIAGE_TOOL,
-    *CTEM_CASE_TOOL_NAMES,
     PASSES_TOOL,
-    *CTEM_ADMIN_TOOL_NAMES,
-    STAGE_ASSESSMENT_TOOL,
-    *DOMAIN_READS,
+    *(name for name in CTEM_ADMIN_TOOL_NAMES if name != TICKET_PRIORITIES_TOOL),
+    SIGNALS_SETTINGS_TOOL,
+    SIGNALS_SETTINGS_UPDATE_TOOL,
 )
+#: The ctem tile (#5222): cases, stage assessment, ticket priorities, the case settings.
+CASES = (
+    *CTEM_CASE_TOOL_NAMES,
+    STAGE_ASSESSMENT_TOOL,
+    TICKET_PRIORITIES_TOOL,
+    CASES_SETTINGS_TOOL,
+    CASES_SETTINGS_UPDATE_TOOL,
+)
+ALL = (*SIGNALS, *CASES)
 
 
 @pytest.fixture
@@ -68,18 +79,21 @@ def _agent(slug: str = "my-agent", builtin: bool = False) -> Any:
     return SimpleNamespace(id=uuid.uuid4(), slug=slug, is_builtin=builtin)
 
 
-def test_the_group_is_registered_agent_keyed_with_every_signal_and_case_tool() -> None:
-    group = next(g for g in BUILTIN_TOOL_GROUPS if g.id == "ctem")
-    assert group.agent_keyed and not group.bind_admin_only and not group.admin_only
-    assert "ctem" in AGENT_KEYED_BUILTIN_TOOL_IDS
+def test_the_two_tiles_are_registered_agent_keyed_and_split_the_functions() -> None:
+    for tile in ("ctem", "signals"):
+        group = next(g for g in BUILTIN_TOOL_GROUPS if g.id == tile)
+        assert group.agent_keyed and not group.bind_admin_only and not group.admin_only
+        assert tile in AGENT_KEYED_BUILTIN_TOOL_IDS
     defs, executor = build_ctem_tools(user_id="", agent_id="")
-    assert tuple(d.name for d in defs) == ALL
-    assert all(d.source == "builtin:ctem" for d in defs)
+    assert sorted(d.name for d in defs) == sorted(ALL)
     assert all(executor.handler(name) is not None for name in ALL)
+    assert not set(SIGNALS) & set(CASES)
 
 
 def test_offered_when_bound_in_xtm_one_mode_only(monkeypatch: pytest.MonkeyPatch, xtm_one: None) -> None:
     assert offers_ctem_tools(["ctem"])
+    assert offers_ctem_tools(["signals"], "signals")
+    assert not offers_ctem_tools(["signals"])
     # A former id is canonicalised before wiring (runtime_builtin_tool_ids, #2443).
     assert not offers_ctem_tools(["web_fetch"])
     assert not offers_ctem_tools(None)
@@ -87,37 +101,41 @@ def test_offered_when_bound_in_xtm_one_mode_only(monkeypatch: pytest.MonkeyPatch
     assert not offers_ctem_tools(["ctem"])
 
 
-def test_a_custom_agent_bound_to_the_group_gets_every_tool(xtm_one: None) -> None:
-    wired = ctem_tools_for(_agent(), ["ctem"], user_id=str(uuid.uuid4()))
-    assert wired is not None
-    assert tuple(d.name for d in wired[0]) == ALL
+def test_each_tile_gives_its_own_functions_stamped_with_its_id(xtm_one: None) -> None:
+    for tile, names in (("signals", SIGNALS), ("ctem", CASES)):
+        wired = ctem_tools_for(_agent(), [tile], user_id=str(uuid.uuid4()), group=tile)
+        assert wired is not None
+        assert sorted(d.name for d in wired[0]) == sorted(names)
+        assert {d.source for d in wired[0]} == {f"builtin:{tile}"}
+        for other in set(ALL) - set(names):
+            assert wired[1].handler(other) is None
 
 
 def test_not_wired_without_a_person_or_without_the_binding(xtm_one: None) -> None:
     assert ctem_tools_for(_agent(), ["ctem"], user_id="") is None
     assert ctem_tools_for(_agent(), ["web_fetch"], user_id=str(uuid.uuid4())) is None
+    assert ctem_tools_for(_agent(), ["ctem"], user_id=str(uuid.uuid4()), group="signals") is None
 
 
 def test_no_function_is_offered_twice(xtm_one: None) -> None:
-    # One group (#2443): each function once, the enriched case read included.
-    wired = ctem_tools_for(_agent(), ["ctem"], user_id=str(uuid.uuid4()))
-    assert wired is not None
-    names = [d.name for d in wired[0]]
+    # Both tiles bound: each function once across them.
+    user = str(uuid.uuid4())
+    names: list[str] = []
+    for tile in ("signals", "ctem"):
+        wired = ctem_tools_for(_agent(), ["signals", "ctem"], user_id=user, group=tile)
+        assert wired is not None
+        names += [d.name for d in wired[0]]
     assert len(names) == len(set(names))
     assert {"update_ctem_case", "record_ctem_signal", TRIAGE_TOOL, "get_ctem_case"} <= set(names)
-    # A built-in agent carrying both suites by slug gains the triage tool, the passes read and the
-    # administrator functions (#2830), the stage assessment read (#2936), and the findings, settings and
-    # inventory summary reads (#5188).
+    # A built-in agent carrying both suites by slug gains only what its slug suites do not carry.
     orchestrator = _agent("ctem-vuln-prioritization-orchestrator", builtin=True)
-    wired = ctem_tools_for(orchestrator, ["ctem"], user_id=str(uuid.uuid4()))
-    assert wired is not None
-    assert [d.name for d in wired[0]] == [
-        TRIAGE_TOOL,
-        PASSES_TOOL,
-        *CTEM_ADMIN_TOOL_NAMES,
-        STAGE_ASSESSMENT_TOOL,
-        *DOMAIN_READS,
-    ]
+    carried: list[str] = []
+    for tile in ("signals", "ctem"):
+        wired = ctem_tools_for(orchestrator, ["signals", "ctem"], user_id=user, group=tile)
+        if wired is not None:
+            carried += [d.name for d in wired[0]]
+    assert len(carried) == len(set(carried))
+    assert not set(carried) & (set(CTEM_SIGNAL_TOOL_NAMES) | set(CTEM_CASE_TOOL_NAMES))
 
 
 class _Db:

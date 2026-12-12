@@ -13,9 +13,9 @@
 
 """The inventory query functions every agent reads the organization's assets and software with (#2443, S1).
 
-Core read functions, built next to ``get_organization`` for every agent
-run and turn the profile is offered to (``organization_context_injection.tools_enabled_for``),
-none in Copilot mode (no inventory). Each answers one question with SQL paging,
+Read functions of the "Inventory and findings" tile (built-in group
+``inventory``, ``inventory_tile.py``, #5222), offered where that tile is
+bound, none in Copilot mode (no inventory). Each answers one question with SQL paging,
 filtering and grouping (``services/organization_inventory_query.py``): an
 inventory of thousands of assets is queried, never listed into the prompt or
 paged whole.
@@ -34,7 +34,7 @@ from ._shared import logger
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
-_SOURCE = "builtin:organization_context"
+_SOURCE = "builtin:inventory"
 
 SEARCH_ASSETS = "search_assets"
 GET_ASSET = "get_asset"

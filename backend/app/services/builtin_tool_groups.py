@@ -252,12 +252,23 @@ BUILTIN_TOOL_GROUPS: tuple[BuiltinToolGroup, ...] = (
     # ``ctem`` (#2443, RENAMED_BUILTIN_GROUPS); every function checks the acting
     # person's CTEM right at call time (#2441).
     BuiltinToolGroup(
-        # CTEM signal and case tools on any agent (#1748): the owner's CTEM rights
-        # (administrator, decide, view or own signals) decide the reach.
+        # The signals tile (#5222), split out of ``ctem``: every signal, signal source,
+        # pass and signal setting function. The owner's CTEM rights decide the reach.
+        id="signals",
+        name="Signals",
+        tagline="Record, triage and administer CTEM signals and their sources within the rights of the person you act for",
+        detail="Lets the agent list, record, triage, dismiss, restore and re-check CTEM signals, count and evaluate them, run and read the passes (attack surface, evidence health, inventory staleness), purge, repair or resync them, and read the signal settings (signal sources, attack surface, evidence health, owned domains and address ranges). It acts for the person the turn or run acts for, with the rights of the Signals pages: every administration function is refused unless that person may run it on the page.",
+        category="security",
+        icon="Radar",
+        agent_keyed=True,
+    ),
+    BuiltinToolGroup(
+        # The CTEM cases tile (#1748, #5222): cases, stage assessment, ticket priorities
+        # and the case settings; the owner's CTEM rights decide the reach.
         id="ctem",
         name="CTEM",
-        tagline="Record, triage and manage CTEM signals and cases within the rights of the person you act for",
-        detail="Lets the agent record, list, dismiss, restore and re-check CTEM signals, and open, read and manage CTEM cases: owner, due date, notes, state, validation, tickets and remediation decisions. It acts for the person the turn or run acts for, with the rights of the CTEM pages: an administrator or a member of a group with the CTEM decide right reads and acts on every signal and case, a view right reads them and every change is refused, anyone else works on the signals they recorded and the cases they can see.",
+        tagline="Open, read and manage CTEM cases and their settings within the rights of the person you act for",
+        detail="Lets the agent open, read and manage CTEM cases: owner, due date, notes, state, validation, tickets and remediation decisions, assess a stage, read ticket priorities and read the case settings (exposure policy, risk and response of Cases > Configuration). It acts for the person the turn or run acts for, with the rights of the CTEM pages: an administrator or a member of a group with the CTEM decide right reads and acts on every case, a view right reads them and every change is refused, anyone else works on the cases they can see.",
         category="security",
         icon="ScanEye",
         agent_keyed=True,
@@ -288,30 +299,16 @@ BUILTIN_TOOL_GROUPS: tuple[BuiltinToolGroup, ...] = (
         core=("get_platform_overview", "query_platform_analytics", "query_platform_metrics", "render_chart"),
     ),
     BuiltinToolGroup(
-        # The write side of the organization profile (#11594); every agent
-        # reads it with the core get_organization. Only an
-        # administrator binds it, and a turn wires it for an administrator alone.
-        id="organization_context",
-        name="Organization Profile Editing",
-        tagline="Administrators only: update the organization profile, or propose a change for review",
-        detail="Lets the agent change the organization profile (primary assets, software, risk appetite and the other fields of Settings > Organization) for the administrator it acts for: each change is saved as a new version authored by that administrator, with the agent and the basis kept, so the history can roll it back. It can also propose a change for an administrator to review. Only an administrator can bind it, and the tools are offered only on a turn that acts for an administrator; every agent keeps reading the profile without it.",
-        category="platform",
-        icon="Building2",
-        agent_keyed=True,
-        bind_admin_only=True,
-    ),
-    BuiltinToolGroup(
-        # The inventory writes (#5188), split out of the profile group: assets, asset
-        # groups and software rows, imports and scheduled syncs. Every agent reads the
-        # inventory with the core inventory reads; the same administrator rule binds it.
+        # The "Inventory and findings" tile (#5222): the inventory reads, its summary, the
+        # exposure findings reads and the inventory writes. The former profile write group
+        # (organization_context) is retired: update_organization rides with the company context.
         id="inventory",
-        name="Inventory Editing",
-        tagline="Administrators only: write inventory rows, run imports and manage syncs",
-        detail="Lets the agent write the inventory for the administrator it acts for: add, update or remove assets, asset groups and software rows keyed on their source, run the import of a connected platform and read, schedule, change or run its syncs. Every write is previewed first and rows a person wrote are never touched. Only an administrator can bind it, and the tools are offered only on a turn that acts for an administrator; every agent keeps reading the inventory without it.",
+        name="Inventory and findings",
+        tagline="Query the inventory and the exposure findings; administrators also write rows, imports and syncs",
+        detail="Lets the agent query the organization's inventory (assets, asset groups, software, primary assets, tracked organizations and their changes), read its summary and read the exposure findings. For an administrator it also writes the inventory: add, update or remove assets, asset groups and software rows keyed on their source, run the import of a connected platform and read, schedule, change or run its syncs; every write is previewed first, rows a person wrote are never touched, and each write is refused unless the person the turn or run acts for is an administrator.",
         category="platform",
         icon="Boxes",
         agent_keyed=True,
-        bind_admin_only=True,
     ),
     BuiltinToolGroup(
         # Users and groups for an administrator's agent (#250): the one
