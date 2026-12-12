@@ -24097,7 +24097,6 @@
   "{sources, plural, one {# source} other {# sources}} routed to {paths, plural, =0 {no path yet} one {# path} other {# paths}}": "{sources, plural, one {# source routée} other {# sources routées}} vers {paths, plural, =0 {aucun chemin pour l'instant} one {# chemin} other {# chemins}}",
   "{count, plural, =0 {No source added} one {Source added} other {# sources added}}": "{count, plural, =0 {Aucune source ajoutée} one {Source ajoutée} other {# sources ajoutées}}",
   "The source was not added": "La source n'a pas été ajoutée",
-  "Only an administrator sees and changes the signal sources.": "Seul un administrateur voit et modifie les sources de signaux.",
   "The sources were not changed": "Les sources n'ont pas été modifiées",
   "{count, plural, =0 {Remove no source?} one {Remove this source?} other {Remove # sources?}}": "{count, plural, =0 {Ne retirer aucune source ?} one {Retirer cette source ?} other {Retirer # sources ?}}",
   "{paths, plural, =0 {It feeds no trigger path.} one {Its routes to # trigger path are removed with it.} other {Its routes to # trigger paths are removed with it.}} The signals already recorded stay.": "{paths, plural, =0 {Elle n'alimente aucun chemin de déclenchement.} one {Ses routes vers # chemin de déclenchement sont retirées avec elle.} other {Ses routes vers # chemins de déclenchement sont retirées avec elle.}} Les signaux déjà enregistrés restent.",
