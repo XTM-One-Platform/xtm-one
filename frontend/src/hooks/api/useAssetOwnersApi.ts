@@ -91,6 +91,8 @@ export function useSetOwner() {
       subject === "asset"
         ? api.put(`/organization-context/assets/${id}/owner`, owner ?? {})
         : api.put(`/organization-context/owners/asset_group/${id}`, owner ?? {}),
+    // The inventory dialog and OwnerPicker say a refused owner in their own words: no second, generic toast.
+    meta: { suppressGlobalErrorToast: true },
     onSettled: () => void qc.invalidateQueries({ queryKey: OWNERS_KEY }),
   });
 }
