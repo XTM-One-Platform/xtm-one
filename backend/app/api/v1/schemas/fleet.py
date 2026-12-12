@@ -257,6 +257,8 @@ class FleetCapabilitySlot(BaseModel):
     builtin: FleetSlotBuiltin | None = None
     #: Integrations of the capability this member cannot take, with the reason (#1373).
     blocked: list[FleetSlotBlockedIntegration] = Field(default_factory=list)
+    #: ``ticketing_targets`` when the capability follows the ticketing targets (#5153): read-only here.
+    managed_by: Literal["ticketing_targets"] | None = None
 
 
 class FleetMemberSlots(BaseModel):
@@ -300,6 +302,8 @@ class FleetCapabilityType(BaseModel):
     builtin: FleetSlotBuiltin | None = None
     #: What no member can take, with the reason (#1373): the row says it instead of "Connect one".
     blocked: list[FleetSlotBlockedIntegration] = Field(default_factory=list)
+    #: ``ticketing_targets`` when the row follows the ticketing targets (#5153): read-only, links to them.
+    managed_by: Literal["ticketing_targets"] | None = None
 
 
 class FleetCapabilitySlotsResponse(BaseModel):

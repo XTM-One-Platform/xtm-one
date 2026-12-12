@@ -146,8 +146,14 @@ describe("organization profile form", () => {
     assert.equal(unreadablePlatform("something else"), "");
   });
 
+  it("drops the removed create_on of a profile saved before #5149, so a save never sends it back", () => {
+    const legacy = { ...DEFAULT_TICKETING_SYNC, create_on: "mobilize_p1" };
+    assert.equal("create_on" in ticketingSyncOf(legacy), false);
+    assert.equal("create_on" in DEFAULT_TICKETING_SYNC, false);
+  });
+
   it("keeps the CTEM ticketing sync through a save, cleaned, and adds none to a profile without one (#917)", () => {
-    const sync = { ...DEFAULT_TICKETING_SYNC, create_on: "mobilize_p1" as const, labels: ["ctem"], priority_map: { P1: "Highest" }, status_map: { "Ready for QA": "done" } };
+    const sync = { ...DEFAULT_TICKETING_SYNC, labels: ["ctem"], priority_map: { P1: "Highest" }, status_map: { "Ready for QA": "done" } };
     const withSync: ProfileLike = { ...PROFILE, ticketing: { integration: "int-1", project: "SEC", sync } };
     const kept = fromForm(toForm(withSync));
     assert.ok("profile" in kept);

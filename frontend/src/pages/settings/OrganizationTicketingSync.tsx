@@ -5,7 +5,7 @@
  * with the ticketing target (#917, dev-docs/ctem-ticketing.md).
  *
  * Read view: one tile per setting, the program default named when a value is
- * not set. Edit view: when a case gets its ticket, the record type, the labels,
+ * not set. Edit view: the record type, the labels,
  * the priority per severity, the status mapping (the system's status name to a
  * case ticket status, read before the system's own categories), the Jira
  * resolution mapping (#4935: a ticket closed Won't Do is cancelled, detached and
@@ -47,13 +47,6 @@ import { OrganizationTicketingPolicy } from "./OrganizationTicketingPolicy";
 import type { TicketingSyncRefusal } from "./organization-ticketing-refusal";
 
 /** @i18n-keys */
-const CREATE_ON_LABELS = {
-  mobilize_p1_p2: "At Mobilize, for P1 and P2 cases",
-  mobilize_p1: "At Mobilize, for P1 cases only",
-  manual: "By hand only",
-} as const satisfies Record<TicketingSync["create_on"], string>;
-
-/** @i18n-keys */
 const ON_REOPEN_LABELS = {
   reopen: "Reopen the same ticket",
   linked: "Open a linked ticket",
@@ -85,8 +78,6 @@ const SERVICENOW_RECORD_TYPE_MEANINGS = {
  * what happens when it is empty. @i18n-keys
  */
 const FIELD_INFO = {
-  create_on:
-    "When the CTEM case sync opens the ticket of a case. Example: at Mobilize, for P1 and P2 cases. Used by the Mobilization role through ctem.mobilize; a case never gets a ticket without it. Empty: at Mobilize, for P1 and P2 cases.",
   record_type:
     "The kind of record each ticket is. Example: Task or Bug in Jira, incident or change_request in ServiceNow. Used by the CTEM case sync when it opens a ticket. Empty: the default named under the field.",
   labels:
@@ -155,17 +146,26 @@ export function OrganizationTicketingSync({ sync: stored, provider, editing, onC
 
   if (!editing) {
     // A balanced read grid (#5036): the half-width tiles first, in pairs, then the full-width ones, so no
-    // tile sits beside an empty cell. Seven half tiles without the Jira default assignee (ServiceNow, or
-    // Jira with no target): the last one, Due date from the SLA, spans the row.
+    // tile sits beside an empty cell. Six half tiles without the Jira default assignee (ServiceNow, or Jira
+    // with no target, #5149 removed "Ticket for a case"); with it, Due date from the SLA comes after the
+    // assignee and spans the row.
+    const dueTile = (
+      <SettingsReadField
+        label={t_i18n("Due date from the SLA")}
+        info={info("due_sla")}
+        value={t_i18n(sync.due_date_from_sla ? "On" : "Off")}
+        wide={jiraTarget}
+      />
+    );
     const wideTiles = (
       <>
+        {jiraTarget && dueTile}
         <SettingsReadField label={t_i18n("Status mapping")} info={info("status_map")} value={statusLine} wide />
         {jira && <SettingsReadField label={t_i18n("Resolution mapping")} info={info("resolution_map")} value={resolutionLine} wide />}
       </>
     );
     return (
       <SettingsReadGrid data-testid="settings.organization.ticketing-sync">
-        <SettingsReadField label={t_i18n("Ticket for a case")} info={info("create_on")} value={t_i18n(CREATE_ON_LABELS[sync.create_on])} />
         <SettingsReadField
           label={t_i18n("Record type")}
           info={info("record_type")}
@@ -189,12 +189,7 @@ export function OrganizationTicketingSync({ sync: stored, provider, editing, onC
         <SettingsReadField label={t_i18n("Priority by severity")} info={info("priority")} value={priorityLine} />
         <SettingsReadField label={t_i18n("Done asks for the re-test")} info={info("done_retest")} value={t_i18n(sync.done_starts_retest ? "On" : "Off")} />
         <SettingsReadField label={t_i18n("Case reopened")} info={info("on_reopen")} value={t_i18n(ON_REOPEN_LABELS[sync.on_reopen])} />
-        <SettingsReadField
-          label={t_i18n("Due date from the SLA")}
-          info={info("due_sla")}
-          value={t_i18n(sync.due_date_from_sla ? "On" : "Off")}
-          wide={!jiraTarget}
-        />
+        {!jiraTarget && dueTile}
         {jiraTarget ? jiraFields(false, wideTiles) : wideTiles}
         <OrganizationTicketingPolicy sync={sync} editing={false} set={set} idPrefix={idPrefix} />
       </SettingsReadGrid>
@@ -224,23 +219,6 @@ export function OrganizationTicketingSync({ sync: stored, provider, editing, onC
   return (
     <div className="space-y-4" data-testid="settings.organization.ticketing-sync-form">
       <SettingsFieldGrid>
-        <SettingsField
-          id={`${idPrefix}-create-on`}
-          label={t_i18n("Ticket for a case")}
-          helper={t_i18n("When a case gets its ticket in the ticketing system.")}
-          info={info("create_on")}
-        >
-          <SearchableSelect
-            id={`${idPrefix}-create-on`}
-            aria-labelledby={settingsFieldLabelId(`${idPrefix}-create-on`)}
-            aria-describedby={settingsFieldHintId(`${idPrefix}-create-on`)}
-            searchable="auto"
-            sort={false}
-            options={(Object.keys(CREATE_ON_LABELS) as TicketingSync["create_on"][]).map((value) => ({ value, label: t_i18n(CREATE_ON_LABELS[value]) }))}
-            value={sync.create_on}
-            onValueChange={(value) => set({ create_on: value as TicketingSync["create_on"] })}
-          />
-        </SettingsField>
         <SettingsField
           id={`${idPrefix}-on-reopen`}
           label={t_i18n("Case reopened")}

@@ -384,12 +384,11 @@ async def test_settings_save_goes_on_when_the_jira_scheme_cannot_be_read(monkeyp
     assert await tk.target_problem(_IntegrationSession("jira"), _jira_profile({"P1": "Highest"})) is None
 
 
-def test_create_rule_follows_the_settings():
-    assert tk.should_create(_case(severity="P1"), SYNC)
-    assert tk.should_create(_case(severity="P2"), SYNC)
-    assert not tk.should_create(_case(severity="P3"), SYNC)
-    assert not tk.should_create(_case(severity="P2"), TicketingSync(create_on="mobilize_p1"))
-    assert not tk.should_create(_case(severity="P1"), TicketingSync(create_on="manual"))
+def test_no_create_rule_is_left_in_the_settings() -> None:
+    """#5149: the "Ticket for a case" setting is gone; a profile saved with it still reads."""
+    assert not hasattr(tk, "should_create") and not hasattr(tk, "creation_refusal")
+    assert "create_on" not in TicketingSync.model_fields
+    assert TicketingSync.model_validate({"create_on": "manual", "labels": ["a"]}).labels == ["a"]
 
 
 @pytest.mark.asyncio
@@ -597,7 +596,7 @@ async def test_scheduled_pass_never_creates_then_pulls_pushes_and_raises_the_ret
     counts = await tk.sync_cases(db, events=events, now=NOW)
     assert counts["created"] == 0 and adapter.created == 0
     assert (await tk.sync_case(db, mobilized, adapter, SYNC, integration="i", now=NOW)).notes == [
-        "the settings ask a ticket once the case passes Mobilize"
+        "no ticket yet: propose one through the Mobilize gate, or a person opens it from the case"
     ]
     created = await tk.sync_case(db, mobilized, adapter, SYNC, integration="i", create=True, now=NOW)
     assert created.action == "created" and adapter.created == 1
@@ -633,39 +632,30 @@ class _CountSession(FakeSession):
 
 
 @pytest.mark.asyncio
-async def test_manual_create_on_refuses_an_agent_create_and_a_person_still_creates():
-    """#2901: create_on manual binds an agent's create=true; a person's create opens the ticket."""
-    manual = TicketingSync(create_on="manual")
-    case = _case(severity="P1")
+@pytest.mark.parametrize("state", ["new", "analyzing", "waiting_decision", "remediating", "validating"])
+async def test_an_agent_proposes_a_ticket_at_any_open_stage_and_any_severity(state: str) -> None:
+    """#5149: the agent's create (the Mobilize gate) opens the ticket at any open stage, P3 included; once."""
+    case = _case(severity="P3", state=state)
     adapter = FakeAdapter()
-    refused = await tk.sync_case(FakeSession(), case, adapter, manual, integration="i", create=True, now=NOW)
-    assert adapter.created == 0 and case.tickets == [] and not refused.created
-    assert refused.refused["code"] == tk.REFUSED_MANUAL and "kept for a person" in refused.refused["reason"]
-    assert refused.notes == [refused.refused["reason"]] and not refused.error
-    done = await tk.sync_case(
-        FakeSession(), case, adapter, manual, integration="i", create=True, by_person=True, now=NOW
-    )
+    session: Any = FakeSession()
+    fake: Any = adapter
+    done = await tk.sync_case(session, case, fake, SYNC, integration="i", create=True, now=NOW)
     assert done.action == "created" and adapter.created == 1 and not done.refused
     # Idempotence unchanged: a replayed create finds the same ticket.
-    again = await tk.sync_case(
-        FakeSession(), case, adapter, manual, integration="i", create=True, by_person=True, now=NOW
-    )
+    again = await tk.sync_case(session, case, fake, SYNC, integration="i", create=True, now=NOW)
     assert adapter.created == 1 and again.action != "created"
 
 
 @pytest.mark.asyncio
-async def test_a_severity_the_rule_does_not_cover_is_refused_to_an_agent():
-    """#2901: mobilize_p1 and a P2 case: the agent's create opens nothing."""
+async def test_no_ticket_opens_by_itself_without_a_create() -> None:
+    """#5149: no auto-open: a sync without create on an open P1 case opens nothing and says how to get one."""
     adapter = FakeAdapter()
-    case = _case(severity="P2")
-    outcome = await tk.sync_case(
-        FakeSession(), case, adapter, TicketingSync(create_on="mobilize_p1"), integration="i", create=True, now=NOW
-    )
-    assert adapter.created == 0 and outcome.refused["code"] == tk.REFUSED_SEVERITY
-    covered = await tk.sync_case(
-        FakeSession(), _case(severity="P2"), adapter, SYNC, integration="i", create=True, now=NOW
-    )
-    assert covered.action == "created" and adapter.created == 1
+    case = _case(severity="P1", state="remediating")
+    session: Any = FakeSession()
+    fake: Any = adapter
+    outcome = await tk.sync_case(session, case, fake, SYNC, integration="i", now=NOW)
+    assert adapter.created == 0 and not outcome.created
+    assert any("Mobilize gate" in n for n in outcome.notes)
 
 
 @pytest.mark.asyncio
@@ -738,11 +728,8 @@ async def test_the_mobilization_tool_path_opens_one_ticket_on_create_and_needs_t
     # Without create, a P3 case not yet mobilized gets no ticket.
     answer = await tk.sync_one(FakeSession(), case, now=NOW)
     assert answer["connected"] and answer["ticket"] is None and adapter.created == 0
-    # An agent's create on a P3 case the default rule does not cover is kept for a person (#2901).
+    # #5149: an agent's create on a P3 case at its first stage opens it once, a retry finds it again.
     answer = await tk.sync_one(FakeSession(), case, create=True, now=NOW)
-    assert answer["refused"]["code"] == tk.REFUSED_SEVERITY and answer["ticket"] is None and adapter.created == 0
-    # A person's Mobilize decision: create opens it once, a retry finds it again.
-    answer = await tk.sync_one(FakeSession(), case, create=True, by_person=True, now=NOW)
     assert answer["action"] == "created" and answer["ticket"]["key"] == "ITS-1" and "refused" not in answer
     again = await tk.sync_one(FakeSession(), case, create=True, now=NOW)
     assert again["action"] == "pulled" and adapter.created == 1
@@ -888,10 +875,12 @@ def test_retest_event_is_declared_platform_wide():
 
 def test_sync_settings_default_and_parse_from_a_saved_profile():
     target = TicketingTarget.model_validate({"integration": "abc", "project": "ITS"})
-    assert target.sync.create_on == "mobilize_p1_p2"
     assert target.sync.done_starts_retest is True
+    # #5149: a saved create_on (any value) is dropped on read, never refused.
+    saved = TicketingTarget.model_validate({"integration": "abc", "project": "ITS", "sync": {"create_on": "always"}})
+    assert saved.sync == target.sync
     with pytest.raises(ValueError):
-        TicketingTarget.model_validate({"integration": "abc", "project": "ITS", "sync": {"create_on": "always"}})
+        TicketingTarget.model_validate({"integration": "abc", "project": "ITS", "sync": {"on_reopen": "always"}})
 
 
 def test_every_fix_has_a_stable_code_the_ui_words() -> None:

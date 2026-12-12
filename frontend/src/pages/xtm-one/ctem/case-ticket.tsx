@@ -19,9 +19,17 @@ import { DashboardNotice } from "@/components/ui/dashboard-notice";
 import { Input } from "@/components/ui/input";
 import { SettingsField, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { useTriggerTabIndex } from "@/components/ui/row-target-context";
+import { useToast } from "@/components/ui/toast";
 import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
-import { useRelinkCtemCaseTicket, type CtemCaseTicket, type CtemTicketSyncState, type CtemTicketingTarget } from "@/hooks/api/useCtemCasesApi";
+import {
+  useOpenCtemCaseTicket,
+  useRelinkCtemCaseTicket,
+  type CtemCaseTicket,
+  type CtemTicketSyncState,
+  type CtemTicketingTarget,
+} from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
+import { isForbiddenError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 type Translate = (id: string, values?: Record<string, string | number>) => string;
@@ -104,7 +112,7 @@ function needsRelink(ticket: CtemCaseTicket | null): boolean {
 const RELINK_REFUSAL_LABELS = {
   key_unreadable: "This key could not be read in the ticketing system. Check the key and try again.",
   already_linked: "The case is already linked to this ticket.",
-  no_ticket_to_replace: "The case has no ticket to replace: open its ticket through Mobilize.",
+  no_ticket_to_replace: "The case has no ticket to replace: open its ticket with Open a ticket.",
   case_not_open: "Only an open case gets a new ticket: link an existing one.",
   not_connected: "No ticketing is connected: connect one in the settings.",
 } as const;
@@ -218,6 +226,75 @@ export function CaseTicketRelinkNotice({
         {t_i18n(FIX_LABELS.relink_case)}
       </DashboardNotice>
     </div>
+  );
+}
+
+/**
+ * Why opening the case's ticket changed nothing, by the code the endpoint answers (#5149, POST
+ * /ctem-cases/{id}/ticket/open): the reader's language, never the backend's English note. @i18n-keys
+ */
+const OPEN_REFUSAL_LABELS = {
+  not_connected: "No ticketing is connected: connect one in the settings.",
+  not_opened: "The ticket was not opened. The case sync tries again on its next run.",
+} as const;
+
+/** The localized reason of a refused open: its code, the view-only sentence on a 403, else a generic sentence (never the raw message). */
+function openTicketRefusal(error: unknown, t_i18n: Translate): string {
+  if (isForbiddenError(error)) return t_i18n("You can view this case but not act on it: ask a CTEM decider or an administrator.");
+  const detail = (error as { detail?: unknown } | null)?.detail;
+  const code = detail && typeof detail === "object" ? (detail as { code?: unknown }).code : undefined;
+  if (typeof code === "string" && code in OPEN_REFUSAL_LABELS) return t_i18n(OPEN_REFUSAL_LABELS[code as keyof typeof OPEN_REFUSAL_LABELS]);
+  return t_i18n("The ticket could not be opened. Try again.");
+}
+
+/**
+ * "Open a ticket" on the case page (#5149): a person opens the case's ticket at any open stage, with no
+ * Mobilize decision (the Community Edition path; in the Enterprise Edition an agent proposes it through the
+ * Mobilize gate). Shown only to a reader who may act on the case (a CTEM viewer never sees an action they
+ * cannot take, #5130; UX r1 B1 of #5199), on an open case with ticketing connected and no live ticket; the
+ * case chip shows the ticket once opened.
+ */
+export function CaseTicketOpenButton({
+  tickets,
+  ticketing,
+  caseId,
+  caseOpen,
+  canAct,
+}: {
+  tickets: readonly CtemCaseTicket[] | null | undefined;
+  ticketing?: CtemTicketingTarget;
+  caseId: string;
+  caseOpen: boolean;
+  /** The reader holds the CTEM decide right (or is an administrator): the endpoint answers 403 otherwise. */
+  canAct: boolean;
+}) {
+  const { t_i18n } = useFormatter();
+  const { toast } = useToast();
+  const open = useOpenCtemCaseTicket(caseId);
+  if (!canAct || !caseOpen || !ticketing?.connected || caseTicket(tickets)) return null;
+  const busy = open.isPending;
+  return (
+    <Button
+      variant="outline"
+      disabled={busy}
+      aria-busy={busy || undefined}
+      onClick={() =>
+        open.mutate(undefined, {
+          onSuccess: () => toast({ title: t_i18n("Ticket opened"), variant: "success" }),
+          onError: (err) => toast({ title: t_i18n("No ticket was opened"), description: openTicketRefusal(err, t_i18n), variant: "error" }),
+        })
+      }
+      data-testid="ctem-case-ticket-open"
+    >
+      <span className="grid place-items-center">
+        <span className={cn("col-start-1 row-start-1", busy && "opacity-0")}>{t_i18n("Open a ticket")}</span>
+        {busy && (
+          <span className="col-start-1 row-start-1 inline-flex">
+            <Spinner size="sm" tone="inherit" label={t_i18n("Loading...")} />
+          </span>
+        )}
+      </span>
+    </Button>
   );
 }
 

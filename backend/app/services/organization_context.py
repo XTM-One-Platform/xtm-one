@@ -806,8 +806,14 @@ class TicketingSync(BaseModel):
 
     model_config = _Strict
 
-    #: When a case gets its ticket: when it passes Mobilize and is P1 or P2, P1 only, or by hand.
-    create_on: Literal["mobilize_p1_p2", "mobilize_p1", "manual"] = "mobilize_p1_p2"
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_create_on(cls, data: Any) -> Any:
+        """#5149: the ``create_on`` rule is gone (no auto-open); a profile saved with it still reads."""
+        if isinstance(data, dict) and "create_on" in data:
+            data = {k: v for k, v in data.items() if k != "create_on"}
+        return data
+
     #: The Jira issue type, or the ServiceNow table (``incident``, ``change_request`` or ``problem``,
     #: ``ctem_ticketing.SERVICENOW_TABLES``; another table is refused at save).
     record_type: str = Field(default="", max_length=80)
@@ -1167,12 +1173,117 @@ def normalize_address_ranges(value: list[str]) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+#: The id the legacy single target answers to once named targets exist (#5153): the migration's default.
+LEGACY_TARGET_ID = "default"
+#: Where a GitHub target files its issue: one fixed repository, or the repository the finding is on (#5153).
+REPOSITORY_MODES: tuple[str, ...] = ("fixed", "finding")
+_TARGET_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
+
+
+class NamedTicketingTarget(BaseModel):
+    """One named ticketing target (#5153, ``dev-docs/ctem-ticketing.md`` section 1bis).
+
+    The integration and where it files: a Jira project key, a ServiceNow assignment
+    group (``project``), or a GitHub repository (``repository`` with
+    ``repository_mode`` ``fixed``, or ``finding``: the repository the case's finding
+    is on). ``sync`` carries the per-target issue type, field map, assignee,
+    labels, priority map and status map. ``owner_group`` names the platform group
+    (team) whose cases this target takes first.
+    """
+
+    model_config = _Strict
+
+    id: str = Field(min_length=1, max_length=48)
+    name: str = Field(default="", max_length=120)
+    integration: str = Field(default="", max_length=100)
+    project: str = Field(default="", max_length=200)
+    repository_mode: Literal["fixed", "finding"] = "fixed"
+    #: ``owner/name`` of a GitHub repository (``repository_mode`` ``fixed``).
+    repository: str = Field(default="", max_length=200)
+    #: The platform group (team) whose cases this target takes before any rule.
+    owner_group: str = Field(default="", max_length=100)
+    sync: TicketingSync = Field(default_factory=TicketingSync)
+
+    @field_validator("id")
+    @classmethod
+    def _id_shape(cls, value: str) -> str:
+        if not _TARGET_ID.fullmatch(value):
+            raise ValueError(f"target id {value!r} is lower-case letters, digits and hyphens")
+        return value
+
+
+class TicketingRule(BaseModel):
+    """One ordered routing rule (#5153): every set condition must hold; the first rule that holds wins."""
+
+    model_config = _Strict
+
+    target: str = Field(min_length=1, max_length=48)
+    #: An asset group id one of the case's assets belongs to.
+    asset_group: str = Field(default="", max_length=100)
+    #: An asset type (``host``, ``repository``, ``identity``...) of one of the case's assets.
+    asset_type: str = Field(default="", max_length=60)
+    #: The source that raised the finding (``opencti``, ``github``, ``tenable``...).
+    finding_source: str = Field(default="", max_length=60)
+
+
 class TicketingTarget(BaseModel):
+    """The ticketing of the organization: the legacy single target, and since #5153 named targets and rules.
+
+    With no ``targets`` the legacy fields (``integration``, ``project``, ``sync``)
+    are the one target, read as the default (the migration: nothing changes until a
+    target or a rule is added). ``default_target`` names the target a case takes
+    when no owning team's target and no rule matches.
+    """
+
     model_config = _Strict
 
     integration: str = Field(default="", max_length=100)
     project: str = Field(default="", max_length=200)
     sync: TicketingSync = Field(default_factory=TicketingSync)
+    targets: list[NamedTicketingTarget] = Field(default_factory=list, max_length=50)
+    rules: list[TicketingRule] = Field(default_factory=list, max_length=100)
+    default_target: str = Field(default="", max_length=48)
+
+    @model_validator(mode="after")
+    def _references(self) -> TicketingTarget:
+        ids = [t.id for t in self.targets]
+        if len(ids) != len(set(ids)):
+            raise ValueError("ticketing.targets ids must be unique")
+        known = set(ids) | ({LEGACY_TARGET_ID} if (self.integration or "").strip() else set())
+        for index, rule in enumerate(self.rules):
+            if rule.target not in known:
+                raise ValueError(f"ticketing.rules.{index}.target {rule.target!r} is not a ticketing target")
+            if not (rule.asset_group or rule.asset_type or rule.finding_source):
+                raise ValueError(f"ticketing.rules.{index} sets no condition")
+        if self.default_target and self.default_target not in known:
+            raise ValueError(f"ticketing.default_target {self.default_target!r} is not a ticketing target")
+        return self
+
+    def all_targets(self) -> list[NamedTicketingTarget]:
+        """The named targets, the legacy one first as ``default`` when it is declared and not named again."""
+        out: list[NamedTicketingTarget] = []
+        if (self.integration or "").strip() and not any(t.id == LEGACY_TARGET_ID for t in self.targets):
+            out.append(
+                NamedTicketingTarget(
+                    id=LEGACY_TARGET_ID,
+                    name="Default",
+                    integration=self.integration,
+                    project=self.project,
+                    sync=self.sync,
+                )
+            )
+        out.extend(self.targets)
+        return out
+
+    def target(self, target_id: str) -> NamedTicketingTarget | None:
+        return next((t for t in self.all_targets() if t.id == target_id), None)
+
+    def default(self) -> NamedTicketingTarget | None:
+        """The target a case takes when nothing routes it: ``default_target``, else the legacy, else the first."""
+        targets = self.all_targets()
+        if self.default_target:
+            return self.target(self.default_target)
+        return targets[0] if targets else None
 
 
 class OrganizationProfile(BaseModel):

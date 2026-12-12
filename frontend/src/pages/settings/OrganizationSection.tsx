@@ -102,6 +102,7 @@ import { OrganizationEvidenceHealthCard } from "./OrganizationEvidenceHealthCard
 import { OrganizationOutsideLensCard } from "./OrganizationOutsideLensCard";
 import { OrganizationFxRatesCard } from "./OrganizationFxRatesCard";
 import { CaseRoutingCard } from "../xtm-one/ctem/CaseRoutingCard";
+import { TicketingTargetsSection } from "../xtm-one/ctem/response/TicketingTargetsSection";
 import {
   PROFILE_CARD_PARAM,
   PROFILE_CARD_TAB,
@@ -1706,7 +1707,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
                   value={current.ticketing.integration || NO_VALUE}
                   onValueChange={(value) => {
                     setTicketingRefusal(null);
-                    update({ ticketing: { integration: value === NO_VALUE ? "" : value, project: "" } });
+                    // The legacy target's sync starts over; the named targets and their routing (#5153) are kept.
+                    const { targets, rules, default_target } = current.ticketing;
+                    update({ ticketing: { integration: value === NO_VALUE ? "" : value, project: "", targets, rules, default_target } });
                   }}
                 />
               </SettingsField>
@@ -1765,6 +1768,10 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
               />
             </div>
           </SettingsCard>
+          {/* The named ticketing targets and their routing (#5153): their own card right after the case sync, saved
+              through PATCH alone, landed on by `?card=ticketing_targets` (UX r1 B2 of #5199); the Response tab of
+              #5151 takes it over at its anchor. */}
+          {!editing && show("ticketing_targets") && <TicketingTargetsSection id={`${fieldId}-ticketing_targets`} />}
           {/* The reference rates (#1773): their own card, saved through PATCH alone. The PIR details open from each PIR of the Prioritization policy card (#1974). */}
           {!editing && <OrganizationFxRatesCard id={`${fieldId}-fx_rates`} />}
           {/* How a case gets its owner and the default case owner (#4963): its own card, saved through PATCH alone. */}

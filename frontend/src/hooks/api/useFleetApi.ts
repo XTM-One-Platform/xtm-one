@@ -549,7 +549,12 @@ interface FleetCapabilitySlot {
   builtin?: FleetSlotBuiltin | null;
   /** Integrations of the capability this member cannot take, and why (#1373). */
   blocked?: FleetSlotBlockedIntegration[];
+  /** #5153: bound by the platform from the CTEM ticketing targets; read-only here, changed in CTEM > Response. */
+  managed_by?: FleetCapabilityManagedBy | null;
 }
+
+/** What binds a capability for the fleet (#5153): the CTEM ticketing targets bind the Ticketing capability. */
+type FleetCapabilityManagedBy = "ticketing_targets";
 
 /** An integration of the capability a member cannot take (`FleetSlotBlockedIntegration`, #1373). */
 export interface FleetSlotBlockedIntegration extends FleetSlotIntegration {
@@ -589,6 +594,8 @@ export interface FleetCapabilityType {
   builtin?: FleetSlotBuiltin | null;
   /** What no member can take, and why (#1373): the row names it instead of "Connect one". */
   blocked?: FleetSlotBlockedIntegration[];
+  /** #5153: bound from the CTEM ticketing targets; the row is read-only and links to where they are set. */
+  managed_by?: FleetCapabilityManagedBy | null;
 }
 
 /** The capability slots of one home member (`FleetMemberSlots`). */

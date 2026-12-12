@@ -60,7 +60,7 @@ import { useNow } from "@/hooks/useTick";
 import { CaseLoopLine, CaseUrgencyChip, RetestChip, hasRetestData, retestRank } from "./ctem/case-loop";
 import { CaseNextCheckLine } from "./ctem/case-next-check";
 import { CaseEvidenceReadLine } from "./ctem/case-evidence-read";
-import { CaseTicketChip, CaseTicketRelinkNotice } from "./ctem/case-ticket";
+import { CaseTicketChip, CaseTicketOpenButton, CaseTicketRelinkNotice } from "./ctem/case-ticket";
 import { acceptanceMaxDay } from "./ctem/case-acceptance";
 import { keyVersion } from "./ctem/case-version";
 import { CaseAttackPath } from "./ctem/CaseAttackPath";
@@ -882,6 +882,8 @@ export default function CtemCaseDetail() {
           <>
             {/* Chat about the case with the fleet that runs it, whatever its state (#4629), first message sent (#4773). */}
             <CaseChatButton caseId={kase.id} caseTitle={kase.title} owner={kase.owner_fleet} />
+            {/* #5149: a person opens the case's ticket at any open stage, no Mobilize decision needed. */}
+            <CaseTicketOpenButton tickets={kase.tickets} ticketing={kase.ticketing} caseId={kase.id} caseOpen={isOpenCaseState(kase.state)} canAct={ctemRights.decide} />
             {header.buttons.includes("accept") && (
               <Button variant="outline" onClick={() => open("accept")}>
                 {t_i18n("Accept risk")}

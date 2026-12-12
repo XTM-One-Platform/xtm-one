@@ -1311,6 +1311,22 @@ export function useRelinkCtemCaseTicket(id: string) {
   });
 }
 
+/**
+ * A person opens the case's ticket from the case page (#5149): at any open stage, no Mobilize decision, the
+ * Community Edition path. 422 `{code, message}` (`not_connected`, `not_opened`) when nothing was opened.
+ */
+export function useOpenCtemCaseTicket(id: string) {
+  const qc = useQueryClient();
+  return useMutation<CtemCaseDetail, Error, void>({
+    mutationFn: () => api.post(`/ctem-cases/${id}/ticket/open`, {}),
+    meta: { suppressGlobalErrorToast: true },
+    onSuccess: (data) => {
+      qc.setQueryData(["ctem-cases", "case", id], data);
+      void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });
+    },
+  });
+}
+
 /** One case's status changed from the list (the Kanban's drop, #1503): the case id goes with the change. */
 export function useMoveCtemCase() {
   const qc = useQueryClient();
