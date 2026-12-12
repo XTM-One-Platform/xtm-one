@@ -20625,6 +20625,7 @@
   "No primary asset depends on this organization": "No primary asset depends on this organization",
   "Not exposed: the account is disabled": "Not exposed: the account is disabled",
   "Not in scope: the GitHub asset sync leaves out {reason, select, archived {archived repositories} other {forks}}": "Not in scope: the GitHub asset sync leaves out {reason, select, archived {archived repositories} other {forks}}",
+  "Not in scope: a temporary private fork GitHub opens for a security advisory": "Not in scope: a temporary private fork GitHub opens for a security advisory",
   "Version not verified: matched on {assets, plural, one {# asset} other {# assets}} by software name, no running version proven": "Version not verified: matched on {assets, plural, one {# asset} other {# assets}} by software name, no running version proven",
   "Becomes a case once a primary asset depends on this organization": "Becomes a case once a primary asset depends on this organization",
   "Becomes a case if the account is enabled again": "Becomes a case if the account is enabled again",

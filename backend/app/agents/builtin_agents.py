@@ -3430,7 +3430,12 @@ CTEM_CONTROL_MEASUREMENT_RULE = (
     "whose pass does not close the case is never the recommended one; when no option on the instance can "
     "close it, the first and only decision is the structural one (connect a source that reads versions "
     "or measures the control), any interim scan offered inside that same decision as an extra that does "
-    "not close the case, never as a gate of its own before it. Nothing applies at all (no integration "
+    "not close the case, never as a gate of its own before it. A scanner connected as a signal source "
+    "(list_ctem_signal_sources on code_flaw or new_vulnerability: a GitHub Dependabot or code scanning "
+    "listener, a Defender, Tenable or other scanner sync) is a measuring source even when the software "
+    "inventory lists no scanner product; the card names the connected ones. A repository the "
+    "integration cannot read is an access gap to fix on the integration, never a missing source. "
+    "Nothing applies at all (no integration "
     "and no OpenAEV path): the decision says no measuring source connected, names it as the root cause "
     "and the integration to connect, no scan."
 )
