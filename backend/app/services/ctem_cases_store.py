@@ -1191,17 +1191,8 @@ async def merge_cases(
     now: datetime | None = None,
     audit_user: Any = None,
     actor_kind: str = "system",
-    carry_work: bool = False,
 ) -> CtemCase:
     """Merge cases into *target_id* (``dev-docs/ctem-cases.md`` section 5, manual merge).
-
-    *carry_work* (#5112, a system re-keying such as the PIR desk container fold, never a
-    person's merge of duplicates): the merged case's work is carried instead of cancelled
-    (:func:`_carry_merged_work`: its open items and armed timers re-pointed to the survivor),
-    its record too (:func:`_carry_case_record`: validations, exploitation, attack path, pricing),
-    and the survivor is lifted to the furthest open state of the two. A closed survivor takes the
-    record but not the work, which is cancelled as in #4379. Either way a gate the
-    survivor still waits on with no open decision left is ended (:func:`end_orphan_waits`).
 
     *audit_user*, the person the merge is made for (a ``User``), gets one audit row per
     merged-away case (#2880): its id, title, path, the survivor, the actor and the reason.
@@ -1293,14 +1284,7 @@ async def merge_cases(
                     "merged_at": now.isoformat(),
                 },
             )
-        if carry_work:
-            _carry_case_record(source, target, actor=actor, now=now, db=db)
-        if carry_work and target.state in OPEN_STATES:
-            await _carry_merged_work(db, source, target, now=now)
-        else:
-            # A closed survivor is never reopened by a re-keying and its loop never runs: work
-            # carried onto it would stay open and unseen, so it is cancelled as before (#5112 review).
-            await _cancel_merged_work(db, source, target, now=now, keep_held=actor_kind != "user")
+        await _cancel_merged_work(db, source, target, now=now, keep_held=actor_kind != "user")
         await db.delete(source)
     target.keys = keys
     target.pinned_issues = pinned
@@ -1309,133 +1293,10 @@ async def merge_cases(
     return target
 
 
-#: #5112: the order the open states advance in; a carried merge lifts the survivor to the furthest.
-OPEN_STATE_RANK: dict[str, int] = {state: rank for rank, state in enumerate(OPEN_STATES)}
-#: #5112: the note written on an item a carried merge re-pointed to the survivor.
-CARRIED_ITEM_NOTE = (
-    "Moved to CTEM case {survivor_id}: case {case_id} was merged into it (#5112); nothing was cancelled."
-)
-
-
-def further_state(source_state: str | None, target_state: str | None) -> bool:
-    """Whether *source_state* is an open state further along than the open *target_state* (pure, #5112)."""
-    if source_state not in OPEN_STATE_RANK or target_state not in OPEN_STATE_RANK:
-        return False
-    return OPEN_STATE_RANK[source_state] > OPEN_STATE_RANK[target_state]
-
-
-def carried_validations(target: list[Any] | None, source: list[Any] | None) -> list[dict[str, Any]]:
-    """*target*'s validations then *source*'s not already there, by provider, ref, result and time (pure, #5112)."""
-    out = [dict(v) for v in target or [] if isinstance(v, dict)]
-    seen = {(v.get("provider"), v.get("ref"), v.get("result"), v.get("at")) for v in out}
-    for entry in source or []:
-        if not isinstance(entry, dict):
-            continue
-        mark = (entry.get("provider"), entry.get("ref"), entry.get("result"), entry.get("at"))
-        if mark not in seen:
-            seen.add(mark)
-            out.append(dict(entry))
-    return out
-
-
-def _carry_case_record(source: Any, target: Any, *, actor: str, now: datetime, db: Any) -> bool:
-    """Carry *source*'s evidence onto *target* and lift its state (#5112); whether the state moved.
-
-    Validations and exploitation readings are added (never duplicated); the attack path, the
-    pricing and the validation plan fill what *target* lacks; risk scenarios are joined. When
-    *source* is in an open state further along, *target* moves to it with one ``state`` event.
-    """
-    target.validations = carried_validations(target.validations, source.validations)
-    target.exploitation = carried_validations(target.exploitation, source.exploitation)
-    if not target.attack_path and source.attack_path:
-        target.attack_path = dict(source.attack_path)
-    if target.risk_expected_loss is None and source.risk_expected_loss is not None:
-        target.risk_expected_loss = source.risk_expected_loss
-        target.risk_currency = source.risk_currency
-    scenarios = list(target.risk_scenario_ids or [])
-    target.risk_scenario_ids = scenarios + [s for s in source.risk_scenario_ids or [] if s not in scenarios]
-    target.validation_plan = bool(target.validation_plan or source.validation_plan)
-    if not further_state(source.state, target.state):
-        return False
-    db.add(
-        _event(
-            target.id,
-            actor,
-            "state",
-            from_value=target.state,
-            to_value=source.state,
-            reason=f"carried from case {source.id}, merged into this one (#5112)",
-            at=now,
-        )
-    )
-    target.state = source.state
-    target.state_since = now
-    return True
-
-
-def _repointed(value: Any, source_id: str, target_id: str) -> Any:
-    return value.replace(source_id, target_id) if isinstance(value, str) else value
-
-
-async def _carry_merged_work(db: AsyncSession, source: Any, target: Any, *, now: datetime) -> tuple[int, int]:
-    """Re-point the open items and armed timers of *source* to *target* (#5112); answers how many of each.
-
-    A key or a payload case link naming *source* names *target*; an item only a simulation ties
-    to *source* stays as it is (the survivor carries the validation). An item whose new key an
-    open item of *target* already holds is a duplicate: it is cancelled as a #4379 merge cancels.
-    """
-    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-    from app.services.ctem_case_delete import _armed_timers, _open_items
-    from app.services.work_item_case_decision_fold import prepend_note
-
-    old, new = str(source.id), str(target.id)
-    names = {"case_id": source.id, "survivor_id": target.id}
-    view = _merged_view(source, target)
-    moved = 0
-    for item in await _open_items(db, view):
-        key = _repointed(item.correlation_key, old, new)
-        payload = dict(item.payload or {})
-        linked = {f: payload[f] for f in ("ctem_case_id", "case_id") if str(payload.get(f) or "") == old}
-        if key == item.correlation_key and not linked:
-            continue
-        if key != item.correlation_key:
-            taken = await db.scalar(
-                select(WorkItem.id).where(
-                    WorkItem.correlation_key == key,
-                    WorkItem.status.notin_(WORK_ITEM_TERMINAL_STATUSES),
-                    WorkItem.id != item.id,
-                )
-            )
-            if taken is not None:
-                item.status = "cancelled"
-                item.needs_human = False
-                item.completed_at = now
-                item.result = MERGED_ITEM_RESULT.format(**names)
-                continue
-        item.correlation_key = key
-        for field in linked:
-            payload[field] = new
-        item.payload = payload
-        prepend_note(item, CARRIED_ITEM_NOTE.format(**names), now)
-        moved += 1
-    timers = 0
-    for timer in await _armed_timers(db, view):
-        key = _repointed(timer.correlation_key, old, new)
-        payload = timer.payload if isinstance(timer.payload, dict) else {}
-        fields = [f for f in ("ctem_case_id", "case_id") if str(payload.get(f) or "") == old]
-        if key == timer.correlation_key and not fields:
-            continue
-        timer.correlation_key = key
-        if fields:
-            timer.payload = {**payload, **dict.fromkeys(fields, new)}
-        timers += 1
-    return moved, timers
-
-
 async def end_orphan_waits(db: AsyncSession, case: Any, *, now: datetime) -> int:
     """End every gate *case* waits on whose decision item is no longer open (#5112); how many.
 
-    A merge cancels or re-keys decision items: a ``waited`` gate event left with no open item
+    A merge cancels decision items: a ``waited`` gate event left with no open item
     it may rest on gets the ``decision_withdrawn`` end (``ctem_gate_answer``), so the case's
     ``waiting_on`` never names a gate nobody can answer. A demo case is left as it is.
     """

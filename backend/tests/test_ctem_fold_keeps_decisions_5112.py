@@ -1,11 +1,9 @@
-"""#5112: the container-case fold keeps the decisions, validations and state of the case it re-homes.
+"""#5112: a merge never leaves the survivor waiting on a gate whose decision it cancelled.
 
 The #5088 fold merged a case keyed on an OpenCTI report into the case of the threat the report
-holds (opened in the same instant when none existed) with the #4379 duplicate merge: the survivor
-kept its own ``new`` state, lost the validations, and the open remediation decision, the
-detection-gap items and the loop item were cancelled while ``waiting_on`` still named the gate.
-A system re-keying now merges with ``carry_work`` (the fold's container path left main with
-#5124); a person's merge keeps #4379. A boot repair restores the cases already hit.
+holds with the #4379 duplicate merge: the open remediation decision was cancelled while
+``waiting_on`` still named the gate. The fold's container path left main with #5124; every merge
+now ends such a wait (``end_orphan_waits``, evidence ``decision_withdrawn``).
 """
 
 from __future__ import annotations
@@ -14,7 +12,6 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -27,9 +24,7 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services import ctem_case_loop as loop
 from app.services import ctem_cases_store as store
-from app.services import ctem_fold_merge_repair as repair
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.work_item_owner import add_owner
 
@@ -45,32 +40,6 @@ VALIDATION = {
     "result": "failed",
     "at": EARLIER.isoformat(),
 }
-
-# -- pure ------------------------------------------------------------------------------------------
-
-
-def test_further_state_reads_only_open_states_in_order() -> None:
-    assert store.further_state("waiting_decision", "new")
-    assert not store.further_state("new", "waiting_decision")
-    assert not store.further_state("resolved", "new") and not store.further_state("validating", "resolved")
-
-
-def test_carried_validations_add_the_missing_entries_once() -> None:
-    other = {**VALIDATION, "ref": "sim-2"}
-    assert store.carried_validations([VALIDATION], [VALIDATION, other]) == [VALIDATION, other]
-
-
-def test_the_repair_reads_the_state_and_validations_before_the_merge() -> None:
-    rows = [
-        SimpleNamespace(kind="state", to_value="analyzing", at=EARLIER - timedelta(hours=2)),
-        SimpleNamespace(kind="state", to_value="waiting_decision", at=EARLIER),
-        SimpleNamespace(kind="state", to_value="new", at=NOW + timedelta(minutes=1)),
-        SimpleNamespace(kind="validation", to_value="failed", evidence="openaev:sim-1", at=EARLIER),
-    ]
-    assert repair.state_before(rows, NOW) == "waiting_decision"
-    (restored,) = repair.restored_validations(rows, NOW)
-    assert (restored["provider"], restored["ref"], restored["result"]) == ("openaev", "sim-1", "failed")
-
 
 # -- PostgreSQL ------------------------------------------------------------------------------------
 
@@ -192,90 +161,9 @@ async def _world(sessions: Any, *, threat_case: bool, threat_state: str = "new")
         }
 
 
-async def _carry(sessions: Any, world: dict[str, Any]) -> CtemCase:
-    """The system re-keying merge (``carry_work``) of the report case into the threat case; the survivor."""
-    async with sessions() as session:
-        await store.merge_cases(
-            session,
-            organization_id=world["org"],
-            vertical="cyber",
-            target_id=world["threat"],
-            source_ids=[world["case"]],
-            actor="system",
-            now=NOW,
-            carry_work=True,
-        )
-        await session.commit()
-    async with sessions() as session:
-        survivor: CtemCase | None = await session.get(CtemCase, world["threat"])
-    assert survivor is not None
-    return survivor
-
-
-async def _assert_kept(sessions: Any, world: dict[str, Any], survivor: CtemCase) -> None:
-    from app.services import ctem_gate_answer as answers
-
-    assert survivor.state == "waiting_decision"
-    assert [(v["provider"], v["ref"], v["result"]) for v in survivor.validations] == [("openaev", "sim-1", "failed")]
-    assert survivor.risk_expected_loss == 125000.0
-    async with sessions() as session:
-        for name, item_id in world["items"].items():
-            item = await session.get(WorkItem, item_id)
-            assert item is not None and item.status not in ("cancelled", "done"), (name, item.status, item.result)
-            assert str(survivor.id) in item.correlation_key, (name, item.correlation_key)
-        gaps = [await session.get(WorkItem, world["items"][n]) for n in ("gap1", "gap2")]
-        assert all(g is not None and g.payload["ctem_case_id"] == str(survivor.id) for g in gaps)
-        rows = (
-            (await session.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == survivor.id))).scalars().all()
-        )
-    # waiting_on stays consistent: the gate still waits, and its decision is open on the survivor.
-    assert [w.from_value for w in answers.unpaired_gates(rows)] == [GATE]
-
-
 @pytest.mark.integration
-async def test_a_case_merged_into_a_new_threat_case_carries_its_work_and_state() -> None:
-    async with _database() as sessions:
-        world = await _world(sessions, threat_case=True)
-        survivor = await _carry(sessions, world)
-        await _assert_kept(sessions, world, survivor)
-
-
-@pytest.mark.integration
-async def test_a_merge_into_a_closed_threat_case_cancels_the_work_it_cannot_run() -> None:
-    async with _database() as sessions:
-        world = await _world(sessions, threat_case=True, threat_state="resolved")
-        async with sessions() as session:
-            await store.merge_cases(
-                session,
-                organization_id=world["org"],
-                vertical="cyber",
-                target_id=world["threat"],
-                source_ids=[world["case"]],
-                actor="system",
-                now=NOW,
-                carry_work=True,
-            )
-            await session.commit()
-        async with sessions() as session:
-            for name, item_id in world["items"].items():
-                item = await session.get(WorkItem, item_id)
-                assert item is not None and item.status == "cancelled", (name, item.status if item else None)
-            survivor = await session.get(CtemCase, world["threat"])
-            assert survivor is not None and survivor.state == "resolved"
-            # The record is still carried: the evidence is never lost.
-            assert [v["ref"] for v in survivor.validations] == ["sim-1"]
-            rows = (
-                (await session.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == world["threat"])))
-                .scalars()
-                .all()
-            )
-        from app.services import ctem_gate_answer as answers
-
-        assert answers.unpaired_gates(rows) == []
-
-
-@pytest.mark.integration
-async def test_a_persons_merge_still_cancels_the_merged_away_work() -> None:
+@pytest.mark.parametrize("actor_kind", ["user", "system"])
+async def test_a_merge_cancels_the_merged_away_work_and_ends_the_orphan_wait(actor_kind: str) -> None:
     async with _database() as sessions:
         world = await _world(sessions, threat_case=True)
         async with sessions() as session:
@@ -285,9 +173,9 @@ async def test_a_persons_merge_still_cancels_the_merged_away_work() -> None:
                 vertical="cyber",
                 target_id=world["threat"],
                 source_ids=[world["case"]],
-                actor=str(world["user"].id),
+                actor=str(world["user"].id) if actor_kind == "user" else "system",
                 now=NOW,
-                actor_kind="user",
+                actor_kind=actor_kind,
             )
             await session.commit()
         async with sessions() as session:
@@ -306,63 +194,3 @@ async def test_a_persons_merge_still_cancels_the_merged_away_work() -> None:
         # No gate left naming a cancelled decision.
         assert answers.unpaired_gates(rows) == []
 
-
-@pytest.mark.integration
-async def test_the_repair_restores_a_case_the_old_fold_merged() -> None:
-    async with _database() as sessions:
-        world = await _world(sessions, threat_case=True)
-        async with sessions() as session:
-            session.add(
-                CtemCaseEvent(
-                    case_id=world["case"],
-                    actor="system",
-                    kind="state",
-                    from_value="analyzing",
-                    to_value="waiting_decision",
-                    at=EARLIER,
-                )
-            )
-            session.add(
-                CtemCaseEvent(
-                    case_id=world["case"],
-                    actor="system",
-                    kind="validation",
-                    to_value="failed",
-                    evidence="openaev:sim-1",
-                    at=EARLIER,
-                )
-            )
-            await session.commit()
-        # The pre-#5112 fold: a duplicate merge with the #5088 reason (cancels the 4 items and the desk card).
-        async with sessions() as session:
-            await store.merge_cases(
-                session,
-                organization_id=world["org"],
-                vertical="cyber",
-                target_id=world["threat"],
-                source_ids=[world["case"]],
-                actor="system",
-                reason=f"PIR desk case keyed on the OpenCTI report {REPORT}, which holds the threat APT-Y (#5088)",
-                now=NOW - timedelta(minutes=5),
-            )
-            await session.commit()
-        async with sessions() as session:
-            gate = await session.get(WorkItem, world["items"]["gate"])
-            assert gate is not None and gate.status == "cancelled"
-        pending = loop.PendingEvents()
-        async with sessions() as session:
-            out = await repair.repair_fold_merges(session, now=NOW, pending=pending)
-            await session.commit()
-        assert out["cases"] == 1 and out["items_reopened"] == 5 and out["states_restored"] == 1, out
-        assert out["validations_restored"] == 1, out
-        async with sessions() as session:
-            survivor = await session.get(CtemCase, world["threat"])
-            assert survivor is not None and survivor.state == "waiting_decision"
-            for name, item_id in world["items"].items():
-                item = await session.get(WorkItem, item_id)
-                assert item is not None and item.status in ("open", "blocked"), name
-                assert str(survivor.id) in item.correlation_key, name
-        async with sessions() as session:
-            again = await repair.repair_fold_merges(session, now=NOW, pending=loop.PendingEvents())
-            await session.commit()
-        assert again["items_reopened"] == again["states_restored"] == again["validations_restored"] == 0, again
