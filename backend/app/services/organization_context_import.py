@@ -1653,7 +1653,7 @@ async def _read_opencti(
 ) -> ReadResult:
     from app.integrations.providers.opencti._common import _client, _graphql
     from app.services.ctem_metrics_collector import _user_creds
-    from app.services.organization_context_draft import opencti_pirs, read_all_pirs
+    from app.services.organization_opencti_pirs import opencti_pirs, read_all_pirs
 
     creds = await _user_creds(db, user_id, "opencti")
     if creds is None:

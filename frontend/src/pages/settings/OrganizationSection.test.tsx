@@ -12,12 +12,11 @@ import { RISK_TAB_CARDS } from "@/lib/organization-profile-tabs";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
-  api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn(), postForm: vi.fn() },
+  api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }));
 
 vi.mock("@/hooks/usePlatformConfig", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/usePlatformConfig")>()),
-  useAgenticAIEnabled: () => agenticEnabled,
   useIsXtmOne: () => xtmOneMode,
 }));
 
@@ -27,7 +26,6 @@ vi.mock("@/lib/commands/CommandsProvider", async (importOriginal) => ({
   useCommandSections: () => {},
 }));
 
-let agenticEnabled = true;
 /** Writes the router's current path, so a test reads where a link went. */
 function LocationProbe() {
   const location = useLocation();
@@ -39,20 +37,6 @@ beforeEach(() => {
   xtmOneMode = true;
 });
 
-/** The header's one "Draft" button (#1991) opens the Draft dialog; no menu. */
-async function openDraft() {
-  fireEvent.click(screen.getByTestId("settings.organization.draft-open"));
-  return screen.findByRole("dialog", { name: "Draft" });
-}
-/** The dialog's own Draft button runs the pass. */
-function runDraft(dialog: HTMLElement) {
-  fireEvent.click(within(dialog).getByRole("button", { name: "Draft" }));
-}
-/** A connected OpenCTI, so the dialog runs the platforms pass. */
-function withOpenCti() {
-  const base = get.getMockImplementation()!;
-  get.mockImplementation(async (path: string) => (path === "/integrations" ? [{ id: "i-1", name: "OpenCTI", provider: "opencti" }] : base(path)));
-}
 /** The cards CTEM > Inventory mounts in place of the three tabs that left Settings (#1178, #1690). */
 const INVENTORY_CARDS = {
   business: ["primary_assets", "shipped_products", "tracked_organizations"],
@@ -86,12 +70,11 @@ const get = vi.mocked(api.get);
 const put = vi.mocked(api.put);
 const patch = vi.mocked(api.patch);
 const post = vi.mocked(api.post);
-const postForm = vi.mocked(api.postForm);
 
 const CONTEXT: OrganizationContextResponse = {
-  version: 3,
+  revision: 3,
   source: "form",
-  created_at: "2026-11-05T10:00:00Z",
+  updated_at: "2026-11-05T10:00:00Z",
   author_user_id: null,
   profile: {
     name: "Acme",
@@ -112,7 +95,6 @@ const CONTEXT: OrganizationContextResponse = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  agenticEnabled = true;
   get.mockImplementation(async (path: string) => {
     if (path === "/organization-context") return CONTEXT;
     if (path === "/organizations") return [];
@@ -246,9 +228,8 @@ describe("OrganizationSection panels (#12329, #1690)", () => {
     expect(within(panel).getByText(/^Pick the currency first/)).toBeTruthy();
     expect(screen.queryByTestId("settings.organization.panel-organization")).toBeNull();
     expect(screen.queryByTestId("settings.organization.enterprise-knowledge")).toBeNull();
-    // The profile's header, its version line, Draft and Edit move with the tab to CTEM > Cases > Configuration.
+    // The profile's header and its Edit move with the tab to CTEM > Cases > Configuration (Draft removed, #5187).
     expect(screen.getByTestId("settings.organization.edit")).toBeTruthy();
-    expect(screen.getByTestId("settings.organization.draft-open")).toBeTruthy();
   });
 
   it("reads Risk and response with no write action for a reader: no Edit, no Draft (#5131)", async () => {
@@ -548,7 +529,7 @@ describe("OrganizationSection", () => {
     const base = get.getMockImplementation()!;
     const tech = Array.from({ length: 150 }, (_, i) => ({ product: `Product ${String(i).padStart(3, "0")}`, vendor: i === 7 ? "" : "Vendor", cpe: "" }));
     get.mockImplementation(async (path: string) => (path === "/organization-context" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: tech } } : base(path)));
-    patch.mockResolvedValue({ ...CONTEXT, version: 4 });
+    patch.mockResolvedValue({ ...CONTEXT, revision: 4 });
     renderPage("technology");
     // Read mode names the row that needs attention on the card header.
     expect((await screen.findByTestId("settings.organization.attention-software")).textContent).toBe("1 needs attention");
@@ -574,11 +555,11 @@ describe("OrganizationSection", () => {
     fireEvent.click(save);
     await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
     expect(put).not.toHaveBeenCalled();
-    const [path, body] = patch.mock.calls[0] as [string, { fields: Record<string, unknown> & { software: { product: string }[] }; based_on_version: number }];
+    const [path, body] = patch.mock.calls[0] as [string, { fields: Record<string, unknown> & { software: { product: string }[] }; revision: number }];
     expect(path).toBe("/organization-context");
     // The network check of #1752: the card's own list alone travels, never another field or an asset row.
     expect(Object.keys(body.fields)).toEqual(["software"]);
-    expect(body.based_on_version).toBe(CONTEXT.version);
+    expect(body.revision).toBe(CONTEXT.revision);
     expect(body.fields.software).toHaveLength(151);
     expect(body.fields.software[150].product).toBe("Jira");
   });
@@ -616,7 +597,7 @@ describe("OrganizationSection", () => {
     const base = get.getMockImplementation()!;
     const tech = [{ product: "Jira", vendor: "Atlassian", cpe: "" }, { product: "Slack", vendor: "", cpe: "" }];
     get.mockImplementation(async (path: string) => (path === "/organization-context" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: tech } } : base(path)));
-    patch.mockResolvedValue({ ...CONTEXT, version: 4 });
+    patch.mockResolvedValue({ ...CONTEXT, revision: 4 });
     renderPage("technology");
     // Paste a list waits for the card's Edit.
     expect(screen.queryByTestId("settings.organization.paste-software")).toBeNull();
@@ -658,7 +639,7 @@ describe("OrganizationSection", () => {
     const base = get.getMockImplementation()!;
     const tech = [{ product: "Jira", vendor: "Atlassian", cpe: "", version: "9.12.2" }];
     get.mockImplementation(async (path: string) => (path === "/organization-context" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: tech } } : base(path)));
-    patch.mockResolvedValue({ ...CONTEXT, version: 4 });
+    patch.mockResolvedValue({ ...CONTEXT, revision: 4 });
     renderPage("technology");
     const row = (await screen.findByText("Jira")).closest("tr")!;
     expect(within(row).getByText("9.12.2")).toBeTruthy();
@@ -737,7 +718,7 @@ describe("OrganizationSection", () => {
   });
 
   it("saves the edited profile as a form version", async () => {
-    put.mockResolvedValue({ ...CONTEXT, version: 4 });
+    put.mockResolvedValue({ ...CONTEXT, revision: 4 });
     renderPage("risk");
     await screen.findByTestId("settings.organization.panel-risk");
     fireEvent.click(screen.getByRole("button", { name: /^Edit$/ }));
@@ -918,7 +899,6 @@ describe("OrganizationSection", () => {
     );
     expect(await screen.findByTestId("settings.organization.panel-organization")).toBeTruthy();
     expect(screen.queryByTestId("settings.organization.panel-risk")).toBeNull();
-    expect(screen.getByTestId("settings.organization.setup-guide")).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Save/ })).toBeTruthy();
   });
 
@@ -935,175 +915,19 @@ describe("OrganizationSection", () => {
     expect(await screen.findByRole("img", { name: "Linked to OpenCRQ" })).toBeTruthy();
   });
 
-  it("restores the primary assets of a past version alone, from the version it starts from (#1558)", async () => {
-    const base = get.getMockImplementation()!;
-    get.mockImplementation(async (path: string) => {
-      if (path === "/organization-context") return { ...CONTEXT, version: 46, profile: { ...CONTEXT.profile, primary_assets: [] } };
-      if (path.startsWith("/organization-context/versions?"))
-        return [
-          { version: 46, source: "form", created_at: "2026-11-23T10:00:00Z", author_user_id: null, missing_fields: [], primary_assets: 0 },
-          { version: 28, source: "form", created_at: "2026-11-20T10:00:00Z", author_user_id: null, missing_fields: [], primary_assets: 2 },
-        ];
-      if (path === "/organization-context/versions/28")
-        return {
-          ...CONTEXT,
-          version: 28,
-          profile: {
-            ...CONTEXT.profile,
-            primary_assets: [
-              { name: "Payments", business_service: "", owner: "", criticality: "critical", opencrq_asset_id: "" },
-              { name: "Ledger", business_service: "", owner: "", criticality: "high", opencrq_asset_id: "" },
-            ],
-          },
-        };
-      return base(path);
-    });
-    post.mockResolvedValue({ ...CONTEXT, version: 47, profile: { ...CONTEXT.profile, primary_assets: [{ name: "Payments" }, { name: "Ledger" }] } });
-    renderPage("business");
-    fireEvent.click(await screen.findByRole("button", { name: /Restore from a past version/ }));
-    const dialog = await screen.findByTestId("settings.organization.restore-dialog");
-    // The current version is never offered; the newest one holding primary assets is picked and previewed.
-    expect(within(dialog).queryByText("Version 46")).toBeNull();
-    expect(await within(dialog).findByText("Ledger")).toBeTruthy();
-    // The preview badges carry the criticality words of the card, never the bare "High" key (#1567 UX r2 B2).
-    expect(within(dialog).getByText("High (criticality)")).toBeTruthy();
-    expect(within(dialog).getByText("Critical (criticality)")).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Restore version 28" }));
-    await waitFor(() =>
-      expect(post).toHaveBeenCalledWith("/organization-context/versions/28/restore", { fields: ["primary_assets"], based_on_version: 46 }),
-    );
-  });
-
-  it("shows a refused restore inline in the dialog and offers a reload of the versions on a 409 (#1567 UX B2)", async () => {
-    const base = get.getMockImplementation()!;
-    get.mockImplementation(async (path: string) => {
-      if (path === "/organization-context") return { ...CONTEXT, version: 46, profile: { ...CONTEXT.profile, primary_assets: [] } };
-      if (path.startsWith("/organization-context/versions?"))
-        return [{ version: 28, source: "form", created_at: "2026-11-20T10:00:00Z", author_user_id: null, missing_fields: [], primary_assets: 1 }];
-      if (path === "/organization-context/versions/28")
-        return { ...CONTEXT, version: 28, profile: { ...CONTEXT.profile, primary_assets: [{ name: "Ledger", business_service: "", owner: "", criticality: "high", opencrq_asset_id: "" }] } };
-      return base(path);
-    });
-    post.mockRejectedValue(Object.assign(new Error("The profile changed since version 46 (now version 47)."), { status: 409 }));
-    renderPage("business");
-    fireEvent.click(await screen.findByRole("button", { name: /Restore from a past version/ }));
-    const dialog = await screen.findByTestId("settings.organization.restore-dialog");
-    expect(await within(dialog).findByText("Ledger")).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Restore version 28" }));
-    const alert = await within(dialog).findByRole("alert");
-    expect(alert.textContent).toContain("The profile changed since version 46");
-    expect(within(alert).getByRole("button", { name: "Reload the versions" })).toBeTruthy();
-  });
-
-  it("draws one Draft button, no menu, and no path to the asset import, the stepper or a fill agent (#1991)", async () => {
-    renderWithProviders(<MemoryRouter><OrganizationSection /></MemoryRouter>);
-    await screen.findByTestId("settings.organization.identity");
-    const draft = screen.getByTestId("settings.organization.draft-open");
-    expect(draft.textContent).toBe(" Draft");
-    expect(draft.getAttribute("aria-haspopup")).toBeNull();
-    fireEvent.click(draft);
-    const dialog = await screen.findByRole("dialog", { name: "Draft" });
-    expect(screen.queryByRole("menuitem")).toBeNull();
-    expect(within(dialog).queryByText(/Quick setup|From a connected integration|From the platforms/)).toBeNull();
-  });
-
-  it("drafts from the platforms without a model: platform fields of the two tabs only, reviewed, nothing saved before Save (#1991)", async () => {
-    agenticEnabled = false;
-    withOpenCti();
-    post.mockImplementation(async (path: string) => {
-      if (path !== "/organization-context/draft") throw new Error(`unexpected POST ${path}`);
-      return {
-        based_on_version: 3,
-        profile: { ...CONTEXT.profile, name: "Acme SA", pir_ids: ["pir-1"], software: [{ product: "CrowdStrike Falcon", vendor: "", cpe: "" }] },
-        filled: [
-          { field: "name", source: "opencti", detail: "Acme SA" },
-          { field: "pir_ids", source: "opencti", detail: "1 PIR(s)" },
-          { field: "software", source: "openaev", detail: "1 product(s)" },
-        ],
-        unavailable: ["OpenCRQ: no OpenCRQ integration is connected (tenant id 42)"],
-        missing_fields: [],
-      };
-    });
-    put.mockResolvedValue({ ...CONTEXT, version: 4, source: "ai_draft" });
-    renderWithProviders(<MemoryRouter><OrganizationSection /></MemoryRouter>);
-    await screen.findByTestId("settings.organization.identity");
-    const dialog = await openDraft();
-    expect(within(dialog).getByTestId("ai-draft.no-model")).toBeTruthy();
-    expect(within(dialog).queryByLabelText(/^Description/)).toBeNull();
-    runDraft(dialog);
-    await within(dialog).findByTestId("ai-draft.review");
-    expect(postForm).not.toHaveBeenCalled();
-    // The scope guard: the PIRs and the software are not proposed on Settings.
-    expect(within(dialog).getByTestId("ai-draft.row.name")).toBeTruthy();
-    expect(within(dialog).queryByTestId("ai-draft.row.pir_ids")).toBeNull();
-    expect(within(dialog).queryByTestId("ai-draft.row.software")).toBeNull();
-    expect(within(dialog).getByTestId("ai-draft.group.organization")).toBeTruthy();
-    expect(dialog.textContent).toContain("OpenCRQ could not be read");
-    expect(dialog.textContent).not.toContain("tenant id");
-    expect(put).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Accept Organization name" }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save accepted (1)" }));
-    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
-    const [, body] = put.mock.calls[0] as [string, { profile: { name: string; pir_ids: string[] }; source: string }];
-    expect(body.profile.name).toBe("Acme SA");
-    expect(body.profile.pir_ids).toEqual(CONTEXT.profile.pir_ids);
-  });
-
-  it("merges the platforms and the AI in one review, the platform value first, each with its source (#1991)", async () => {
-    withOpenCti();
-    post.mockResolvedValue({
-      based_on_version: 3,
-      profile: { ...CONTEXT.profile, sector: "Banking" },
-      filled: [{ field: "sector", source: "opencti", detail: "Banking" }],
-      unavailable: [],
-      missing_fields: [],
-    });
-    postForm.mockResolvedValue({
-      based_on_version: 3,
-      proposals: [
-        { field: "sector", value: "Insurance", source: "document:brief.pdf", confidence: "high", basis: "insurer", check: false, current: "Finance", conflict: true },
-        { field: "size", value: "1001-5000", source: "document:brief.pdf", confidence: "high", basis: "4,000 people", check: false, current: "", conflict: false },
-        { field: "primary_assets", value: [{ name: "Core" }], source: "document:brief.pdf", confidence: "high", basis: "", check: false, current: [], conflict: false },
-      ],
-      not_supported: ["pir_ids", "loaded_hourly_rate"],
-      suggested_pirs: ["Ransomware"],
-      unavailable: [],
-      notes: [],
-      usage: {},
-    });
-    renderWithProviders(<MemoryRouter><OrganizationSection /></MemoryRouter>);
-    await screen.findByTestId("settings.organization.identity");
-    const dialog = await openDraft();
-    fireEvent.change(within(dialog).getByLabelText(/^Description/), { target: { value: "insurer" } });
-    runDraft(dialog);
-    await within(dialog).findByTestId("ai-draft.review");
-    expect(post).toHaveBeenCalledWith("/organization-context/draft", {});
-    expect(postForm).toHaveBeenCalledTimes(1);
-    expect(within(dialog).getByTestId("ai-draft.row.sector").textContent).toContain("Banking");
-    expect(within(dialog).getByTestId("ai-draft.row.size")).toBeTruthy();
-    expect(within(dialog).queryByTestId("ai-draft.row.primary_assets")).toBeNull();
-    const notSupported = within(dialog).getByText(/Not supported:/).textContent ?? "";
-    expect(notSupported).toContain("Loaded hourly rate");
-    expect(notSupported).not.toContain("Priority intelligence requirements");
-  });
-
-  it("opens in edit mode with the Draft menu and the setup guide when the first-login setup sends ?setup=1 (#9173 S3)", async () => {
+  it("opens in edit mode with the save bar when ?setup=1 asks for it, nothing saved before Save (#5187)", async () => {
     renderWithProviders(
       <MemoryRouter initialEntries={["/settings/organization?setup=1"]}>
         <OrganizationSection />
       </MemoryRouter>,
     );
-    expect(await screen.findByTestId("settings.organization.setup-guide")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Draft" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /Save/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
-    expect(screen.getByRole("button", { name: /Save/ })).toBeTruthy();
-    // Nothing is saved before the form's Save.
+    expect(screen.queryByTestId("settings.organization.setup-guide")).toBeNull();
     expect(post).not.toHaveBeenCalled();
     expect(put).not.toHaveBeenCalled();
-    // Cancel leaves the setup: the page is back in read mode and the guide is gone.
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByTestId("settings.organization.setup-guide")).toBeNull());
-    expect(screen.getByRole("button", { name: /^Edit$/ })).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Edit$/ })).toBeTruthy());
   });
 
   it("a link to one card (?card=) focuses the card on CTEM > Inventory > Business (CTEM calls to action, #1690)", async () => {
@@ -1143,118 +967,17 @@ describe("OrganizationSection", () => {
     expect(within(card).queryAllByRole("button").some((button) => button.hasAttribute("aria-expanded"))).toBe(false);
   });
 
-  it("marks the dialog's Draft button aria-busy while the draft is pending (#9102 A2)", async () => {
-    withOpenCti();
-    let resolveDraft: (value: unknown) => void = () => {};
-    post.mockImplementation(() => new Promise((resolve) => (resolveDraft = resolve)));
+  it("draws Edit as the one header action: no Draft, no version line, no onboarding (#5187)", async () => {
     renderWithProviders(<MemoryRouter><OrganizationSection /></MemoryRouter>);
     await screen.findByTestId("settings.organization.identity");
-    const dialog = await openDraft();
-    const draftButton = () => within(dialog).getByRole("button", { name: "Draft" });
-    expect(draftButton().getAttribute("aria-busy")).toBeNull();
-    runDraft(dialog);
-    await waitFor(() => expect(draftButton().getAttribute("aria-busy")).toBe("true"));
-    resolveDraft({ based_on_version: 3, profile: CONTEXT.profile, filled: [], unavailable: [], missing_fields: CONTEXT.missing_fields });
-    expect(await within(dialog).findByTestId("ai-draft.review")).toBeTruthy();
+    expect(screen.getByTestId("settings.organization.edit")).toBeTruthy();
+    expect(screen.queryByTestId("settings.organization.draft-open")).toBeNull();
+    expect(screen.queryByText(/^Version \d+, saved/)).toBeNull();
+    expect(screen.queryByTestId("settings.organization.continue-onboarding")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Restore from a past version/ })).toBeNull();
   });
 
-  it("never puts the backend's text in the toast when the platforms draft fails (#9102 A1)", async () => {
-    agenticEnabled = false;
-    withOpenCti();
-    post.mockRejectedValue(new Error("upstream 502 from tenant id 42"));
-    // The app MutationCache raises the global error toast: mount it, so a second toast would show here.
-    renderWithProviders(<MemoryRouter><OrganizationSection /></MemoryRouter>, { client: testQueryClient({ appMutationCache: true }) });
-    await screen.findByTestId("settings.organization.identity");
-    runDraft(await openDraft());
-    expect(await screen.findAllByText(/The draft could not be made/)).toHaveLength(1);
-    expect(screen.queryByText(/tenant id/)).toBeNull();
-  });
-
-  it("names the source of the saved version in the header (#9102 A3)", async () => {
-    get.mockImplementation(async (path: string) => {
-      if (path === "/organization-context") return { ...CONTEXT, source: "draft" };
-      if (path === "/integrations") return [];
-      throw new Error(`unexpected GET ${path}`);
-    });
-    renderWithProviders(<MemoryRouter><OrganizationSection /></MemoryRouter>);
-    expect(await screen.findByText(/Version 3, saved .* from a draft of the platforms/)).toBeTruthy();
-  });
-
-  describe("Draft, the AI pass (#9484, S-b, #1991)", () => {
-    const AI_DRAFT = {
-      based_on_version: 3,
-      proposals: [
-        { field: "size", value: "1001-5000", source: "description", confidence: "high", basis: "4,000 people", check: false, current: "", conflict: false },
-        { field: "sector", value: "Insurance", source: "description", confidence: "high", basis: "insurer", check: false, current: "Finance", conflict: true },
-        { field: "loaded_hourly_rate", value: 90, source: "description", confidence: "medium", basis: "", check: true, current: null, conflict: false },
-        { field: "regions", value: ["FR"], source: "description", confidence: "high", basis: "France", check: false, current: ["FR"], conflict: false },
-      ],
-      not_supported: ["currency"],
-      suggested_pirs: [],
-      unavailable: [],
-      notes: [],
-      usage: {},
-    };
-
-    it("calls no model before the Draft click", async () => {
-      renderWithProviders(<MemoryRouter><OrganizationSection /></MemoryRouter>);
-      await screen.findByTestId("settings.organization.identity");
-      expect(await openDraft()).toBeTruthy();
-      expect(postForm).not.toHaveBeenCalled();
-      expect(post).not.toHaveBeenCalled();
-    });
-
-    it("Accept all skips conflicts and Check this, and saves only the accepted rows as ai_draft", async () => {
-      postForm.mockResolvedValue(AI_DRAFT);
-      put.mockResolvedValue({ ...CONTEXT, version: 4, source: "ai_draft" });
-      renderWithProviders(<MemoryRouter><OrganizationSection /></MemoryRouter>);
-      await screen.findByTestId("settings.organization.identity");
-      const dialog = await openDraft();
-      fireEvent.change(within(dialog).getByLabelText(/^Description/), { target: { value: "insurer, 4,000 people, France" } });
-      runDraft(dialog);
-      await screen.findByTestId("ai-draft.review");
-      expect(postForm).toHaveBeenCalledTimes(1);
-      // The unchanged proposal is collapsed, never a row to accept; an unsupported field of the two tabs is named.
-      expect(screen.queryByTestId("ai-draft.row.regions")).toBeNull();
-      expect(screen.getByText(/Not supported:/).textContent).toContain("Currency");
-      fireEvent.click(screen.getByRole("button", { name: "Accept all" }));
-      expect(screen.getByRole("status").textContent).toBe("Accepted 1, skipped 2 to review");
-      expect(put).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByRole("button", { name: "Save accepted (1)" }));
-      await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
-      const [, body] = put.mock.calls[0] as [string, { profile: { size: string; sector: string }; source: string; sources: Record<string, unknown> }];
-      expect(body.source).toBe("ai_draft");
-      expect(body.profile.size).toBe("1001-5000");
-      // The typed sector is not replaced without its own accept.
-      expect(body.profile.sector).toBe("Finance");
-      expect(Object.keys(body.sources)).toEqual(["size"]);
-    });
-
-    it("shows amounts with their unit and labels the row editor with the field name", async () => {
-      postForm.mockResolvedValue(AI_DRAFT);
-      renderWithProviders(<MemoryRouter><OrganizationSection /></MemoryRouter>);
-      await screen.findByTestId("settings.organization.identity");
-      const dialog = await openDraft();
-      fireEvent.change(within(dialog).getByLabelText(/^Description/), { target: { value: "insurer" } });
-      runDraft(dialog);
-      const row = await screen.findByTestId("ai-draft.row.loaded_hourly_rate");
-      expect(row.textContent).toMatch(/Proposed: .*90.* per hour/);
-      fireEvent.click(within(row).getByRole("button", { name: /^Edit$/ }));
-      const editor = within(row).getByRole("textbox", { name: "Loaded hourly rate" });
-      expect(editor.getAttribute("aria-labelledby")).toBe("ai-draft-edit-loaded_hourly_rate-label");
-    });
-
-    it("says in one line that documents and AI need a model when none is available, with no lock (#1991)", async () => {
-      agenticEnabled = false;
-      renderWithProviders(<MemoryRouter><OrganizationSection /></MemoryRouter>);
-      await screen.findByTestId("settings.organization.identity");
-      const dialog = await openDraft();
-      expect(within(dialog).getByTestId("ai-draft.no-model").textContent).toBe("Documents and AI need a model: this draft reads the connected platforms only.");
-      // No platform connected and no model: nothing to draft from.
-      expect((within(dialog).getByRole("button", { name: "Draft" }) as HTMLButtonElement).disabled).toBe(true);
-      expect(postForm).not.toHaveBeenCalled();
-    });
-
+  describe("the profile form", () => {
     it("hides the summary cards in edit mode so the form starts at the top", async () => {
       renderWithProviders(<MemoryRouter><OrganizationSection /></MemoryRouter>);
       expect(await screen.findByTestId("settings.organization.overview")).toBeTruthy();

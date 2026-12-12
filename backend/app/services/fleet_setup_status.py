@@ -13,8 +13,8 @@
 
 """Where the guided setup of the CTEM loop fleet stands, step by step (#1087, CTEM-33 slice 2).
 
-The first-connection setup (``app.services.organization_setup_prompt``) walks
-an administrator through six steps: organization, modules, ecosystem, gates,
+The guided setup of the CTEM loop (opened from the command center and the
+CTEM loop fleet page) walks an administrator through six steps: organization, modules, ecosystem, gates,
 preview, enable. Each step saves on its own; this module tells the flow, when
 it opens again, which step to resume on and what each step already holds, read
 from the platform as it is (the profile, the module registrations, the loop
@@ -36,7 +36,12 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.services.organization_setup_prompt import STEPS
+#: The setup version this build carries: the recorded step progress of an older version reads empty.
+SETUP_VERSION = "ctem-loop-1"
+
+#: The steps of the guided flow, in order.
+STEPS: tuple[str, ...] = ("organization", "modules", "ecosystem", "gates", "preview", "enable")
+STEP_STATES: tuple[str, ...] = ("done", "skipped")
 
 #: The CTEM modules the loop works with, in the order the Modules step lists them.
 LOOP_MODULES: tuple[str, ...] = ("opencti", "openaev", "opencrq")
@@ -122,6 +127,28 @@ def slot_summary(member_slots: Iterable[Iterable[Mapping[str, Any]]]) -> dict[st
     return best
 
 
+def steps_of(progress: Any, version: str = SETUP_VERSION) -> dict[str, str]:
+    """The recorded step states of *version* (``platform_settings.setup_prompt_progress``); another reads empty."""
+    if not isinstance(progress, dict) or progress.get("version") != version:
+        return {}
+    steps = progress.get("steps") or {}
+    return {k: str(v) for k, v in steps.items() if k in STEPS and v in STEP_STATES}
+
+
+def record_step(progress: Any, *, step: str, state: str, version: str = SETUP_VERSION) -> dict[str, Any]:
+    """The new progress value with *step* recorded as done or skipped (a new dict, so the JSON column changes).
+
+    Progress of an older version is dropped: a new setup version starts clean.
+    """
+    if step not in STEPS:
+        raise ValueError(f"unknown step {step!r}")
+    if state not in STEP_STATES:
+        raise ValueError(f"unknown step state {state!r}")
+    steps = steps_of(progress, version)
+    steps[step] = state
+    return {"version": version, "steps": dict(steps)}
+
+
 def _live_state(ready: bool) -> str:
     return STEP_READY if ready else STEP_TODO
 
@@ -136,7 +163,7 @@ def setup_status(
 ) -> SetupStatus:
     """Each step's state and facts, and the step to resume on.
 
-    *recorded* is ``organization_setup_prompt.steps_of`` (step -> ``done`` or
+    *recorded* is :func:`steps_of` (step -> ``done`` or
     ``skipped``, current version only); *modules* the CTEM modules with an
     active registration; *slots* :func:`slot_summary`.
     """

@@ -19,7 +19,7 @@
  * B4 of #9443).
  */
 import { type FormEvent, type HTMLAttributes, useEffect, useId, useState } from "react";
-import { Archive, Check, Lock, Network, Pencil, Plus, Sparkles } from "lucide-react";
+import { Archive, Check, Network, Pencil, Plus } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -28,7 +28,6 @@ import { DataTable, type DataTableColumn, type DataTableFilter } from "@/compone
 import { EmptyState } from "@/components/ui/empty-state";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { AgenticGateDialogControlled } from "@/components/ui/license-gate-dialog";
 import { SearchableSelect, type SelectOption } from "@/components/ui/searchable-select";
 import { SettingsCard, SettingsField, SettingsFieldGrid, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { useToast } from "@/components/ui/toast";
@@ -44,13 +43,10 @@ import {
   useOrganizations,
   useUpdateOrganization,
 } from "@/hooks/api/useOrganizationsApi";
-import { useAiActionDisabled } from "@/hooks/useAiDisabled";
 import { useDebounce } from "@/hooks/useDebounce";
-import { useAgenticAIEnabled } from "@/hooks/usePlatformConfig";
 import { useFormatter } from "@/i18n";
 import { CRITICALITY_LABELS } from "@/lib/organization-profile";
 
-import { TrackedOrganizationsAiDraftDialog } from "./TrackedOrganizationsAiDraftDialog";
 import { Spinner } from "@filigran/design-system";
 
 /** @i18n-keys */
@@ -127,12 +123,6 @@ export function TrackedOrganizations({ readOnly = false, ...cardProps }: Tracked
    * that took its place (the next one, else the previous one), or "Add an organization" when none is left.
    */
   const [focusAfterArchive, setFocusAfterArchive] = useState<{ archivedId: string; nextId: string | null } | null>(null);
-  /** "Draft with AI" (#9484 S-c2): the dialog when AI is licensed and on, else the single CTA system of #9173. */
-  const agenticEnabled = useAgenticAIEnabled();
-  const aiActionDisabled = useAiActionDisabled();
-  const aiAvailable = agenticEnabled && !aiActionDisabled;
-  const [aiDraftOpen, setAiDraftOpen] = useState(false);
-  const [aiGateOpen, setAiGateOpen] = useState(false);
 
   const tracked = (data ?? []).filter((o) => o.role === "tracked" && !o.archived_at);
   const pending = create.isPending || updateOrg.isPending;
@@ -473,27 +463,14 @@ export function TrackedOrganizations({ readOnly = false, ...cardProps }: Tracked
       )}
       action={
         readOnly ? undefined : (
-        <span className="inline-flex gap-2">
-          <Button
-            variant="secondary"
-            className="gap-1.5"
-            disabled={isLoading || !!editing}
-            onClick={() => (aiAvailable ? setAiDraftOpen(true) : setAiGateOpen(true))}
-          >
-            {aiAvailable ? <Sparkles className="h-4 w-4" /> : <Lock className="h-4 w-4" />} {t_i18n("Draft with AI")}
-          </Button>
           <Button id={addButtonId} className="gap-1.5" disabled={isLoading || !!editing} onClick={() => openForm({ id: "new", value: EMPTY })}>
             <Plus className="h-4 w-4" /> {t_i18n("Add an organization")}
           </Button>
-        </span>
         )
       }
     >
       {ConfirmEl}
       {formDialog}
-      {/* Both mounted only once opened: the draft dialog navigates (it needs the router), the CTA reads the licence. */}
-      {aiDraftOpen && <TrackedOrganizationsAiDraftDialog open={aiDraftOpen} onOpenChange={setAiDraftOpen} />}
-      {aiGateOpen && <AgenticGateDialogControlled open={aiGateOpen} onOpenChange={setAiGateOpen} feature={t_i18n("Draft with AI")} />}
       {!isLoading && tracked.length === 0 ? (
         <EmptyState
           variant="inset"

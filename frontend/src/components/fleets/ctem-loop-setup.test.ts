@@ -98,7 +98,7 @@ describe("the command center's setup entry (Sam, 23 Nov 2026)", () => {
 });
 
 describe("ctem-loop-setup", () => {
-  it("walks the six steps of organization_setup_prompt.STEPS in order, each with a title and an intro", () => {
+  it("walks the six steps of fleet_setup_status.STEPS in order, each with a title and an intro", () => {
     expect(SETUP_STEPS).toEqual(["organization", "modules", "ecosystem", "gates", "preview", "enable"]);
     for (const key of SETUP_STEPS) {
       expect(SETUP_STEP_TITLES[key]).toBeTruthy();

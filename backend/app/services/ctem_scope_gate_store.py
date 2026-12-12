@@ -2297,10 +2297,10 @@ async def recheck_parked(
     seen_within_days: int = 0,
     deadline: float | None = None,
 ) -> dict[str, int]:
-    """#1505: the unmatched signals decided before the organization's newest profile version, decided again.
+    """#1505: the unmatched signals decided before the organization's last profile save, decided again.
 
     A change to assets, groups, primary assets, owned domains, software or
-    shipped products writes a new profile version; every ``to_validate``
+    shipped products saves the profile (``updated_at``); every ``to_validate``
     signal last decided before it is decided again, *batch* per call, oldest
     first. Each is read with its recorder's OpenCRQ read. A signal the gate
     confirms waits for the case sweep, which groups it by case key, so a
@@ -2310,7 +2310,7 @@ async def recheck_parked(
     days; 0, the default every production caller passes since #4282, takes every parked
     signal whatever its age, so a CVE parked for months is placed once its product is added.
     """
-    from app.models.organization_context import OrganizationContextVersion
+    from app.models.organization_context import OrganizationProfileRecord
 
     at = now or datetime.now(UTC)
     rules = [CtemSignal.state == "to_validate"]
@@ -2319,10 +2319,10 @@ async def recheck_parked(
 
     latest = (
         select(
-            OrganizationContextVersion.organization_id,
-            func.max(OrganizationContextVersion.created_at).label("changed_at"),
+            OrganizationProfileRecord.organization_id,
+            func.max(OrganizationProfileRecord.updated_at).label("changed_at"),
         )
-        .group_by(OrganizationContextVersion.organization_id)
+        .group_by(OrganizationProfileRecord.organization_id)
         .subquery()
     )
     rows = list(

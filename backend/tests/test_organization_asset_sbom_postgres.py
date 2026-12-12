@@ -24,7 +24,7 @@ from app.models.organization_asset import (
     OrganizationAsset,
     OrganizationAssetSbom,
 )
-from app.models.organization_context import OrganizationContextVersion
+from app.models.organization_context import OrganizationProfileRecord
 from app.services import organization_asset_store as store
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -66,7 +66,7 @@ async def _setup(session: AsyncSession, rows: list[dict[str, Any]]) -> tuple[uui
     session.add(org)
     await session.flush()
     session.add(
-        OrganizationContextVersion(organization_id=org.id, version=1, profile={"assets_exposure": rows}, source="api")
+        OrganizationProfileRecord(organization_id=org.id, revision=1, profile={"assets_exposure": rows}, source="api")
     )
     await session.flush()
     await store.ensure_built(session)
@@ -114,11 +114,14 @@ async def test_the_sbom_follows_its_asset_through_a_rebuild_and_a_merge() -> Non
     async with _database() as sessions, sessions() as session:
         org, asset_id = await _setup(session, [SERVER])
         await store.import_sbom(session, org, asset_id, data=json.dumps(APP).encode())
-        session.add(
-            OrganizationContextVersion(
-                organization_id=org, version=2, profile={"assets_exposure": [SERVER, SERVER_MDM]}, source="api"
+        # One profile row per organization since #5187: the next save rewrites it at revision 2.
+        row = (
+            await session.execute(
+                select(OrganizationProfileRecord).where(OrganizationProfileRecord.organization_id == org)
             )
-        )
+        ).scalar_one()
+        row.revision = 2
+        row.profile = {"assets_exposure": [SERVER, SERVER_MDM]}
         await session.flush()
         await store.ensure_built(session)
         await session.commit()

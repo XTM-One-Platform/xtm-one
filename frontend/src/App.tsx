@@ -180,7 +180,6 @@ const AuditLogs = lazyWithRetry(() => import("@/pages/AuditLogs"));
 const FiligranExperience = lazyWithRetry(() => import("@/pages/FiligranExperience"));
 const AiAdoption = lazyWithRetry(() => import("@/pages/AiAdoption"));
 const Settings = lazyWithRetry(() => import("@/pages/Settings"));
-const TrackedOrganizationsAiDraftReview = lazyWithRetry(() => import("@/pages/settings/TrackedOrganizationsAiDraftReview"));
 const Profile = lazyWithRetry(() => import("@/pages/Profile"));
 /* One agent account: its activity, decisions and replies. */
 const AgentAccountPage = lazyWithRetry(() => import("@/pages/profile/agent-accounts/AgentAccountPage"));
@@ -856,7 +855,6 @@ export default function App() {
             ? <Navigate to="/" replace />
             : <AdminRoute><Page><AiAdoption /></Page></AdminRoute>
         } />
-        <Route path="/settings/organization/tracked/ai-draft/:proposalId" element={<AdminRoute><Page><TrackedOrganizationsAiDraftReview /></Page></AdminRoute>} />
         {/* Risk and response moved to CTEM > Cases > Configuration (#5131): the former path lands there for every reader. */}
         <Route path="/settings/organization/profile/risk" element={<CtemRoute><RetiredRiskRedirect /></CtemRoute>} />
         <Route path="/settings/:tab?/:section?" element={<AdminRoute><Page><Settings /></Page></AdminRoute>} />

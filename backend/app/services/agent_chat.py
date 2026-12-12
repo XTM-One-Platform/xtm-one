@@ -4955,20 +4955,7 @@ async def run_agent_chat(
                         agent=agent,
                     )
                 )
-            # The write-proposal tool of the profile (#9484, S-a2): the CTEM
-            # Assistant and Platform Health, for an administrator only; it
-            # stores a pending proposal and never writes the profile.
-            from app.services.builtin_tools import build_organization_proposal_tool, offers_organization_proposals
-
             _caller_admin = bool(getattr(user_record, "is_admin", False))
-            if offers_organization_proposals(agent.slug, is_builtin=agent.is_builtin, caller_is_admin=_caller_admin):
-                composite.add_tools(
-                    *build_organization_proposal_tool(
-                        user_id=user_id,
-                        caller_is_admin=_caller_admin,
-                        conversation_id=str(conversation_id) if conversation_id else None,
-                    )
-                )
             # The organization profile write group (#11594): bound to the
             # agent by an administrator, wired only when the verified caller
             # of this turn is an administrator; each executor checks again.
@@ -4986,9 +4973,6 @@ async def run_agent_chat(
                         caller_is_admin=_caller_admin,
                         agent_name=agent.name,
                         conversation_id=str(conversation_id) if conversation_id else None,
-                        include_proposal=not offers_organization_proposals(
-                            agent.slug, is_builtin=agent.is_builtin, caller_is_admin=_caller_admin
-                        ),
                     )
                 )
             # User and group administration (#250): the same rule, bound by an
@@ -5032,12 +5016,6 @@ async def run_agent_chat(
 
             if await offers_learned_lesson_tool(is_builtin=agent.is_builtin, agent=agent):
                 composite.add_tools(*build_learned_lesson_tool(agent_id=str(agent.id), user_id=user_id))
-            # The onboarding interview of the profile (#11224): an
-            # administrator's turn only, the profile API being admin-only.
-            if _caller_admin:
-                from app.services.builtin_tools import build_organization_onboarding_tool
-
-                composite.add_tools(*build_organization_onboarding_tool(user_id=user_id, caller_is_admin=True))
             # The agent accounts it operates for the person asking:
             # for them alone, under the same conditions.
             await _add_own_account_tools(composite, db, user_id, agent, agent_builtin_tool_ids)

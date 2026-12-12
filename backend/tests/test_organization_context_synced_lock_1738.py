@@ -46,12 +46,14 @@ def _store(
     """
     saved: list[Any] = []
     row = SimpleNamespace(
+        revision=1,
         version=1,
         profile=stored,
         organization_id=_ORG,
         source="form",
         sources=None,
         created_at=None,
+        updated_at=None,
         author_user_id=None,
     )
 
@@ -63,13 +65,16 @@ def _store(
         return profile.model_copy(update={"assets_exposure": [oc.AssetEntry.model_validate(r) for r in records]})
 
     async def save_version(_db: Any, profile: Any, **kwargs: Any) -> Any:
+        oc.check_revision(kwargs.get("expected_revision"), saved[-1] if saved else row)
         new = SimpleNamespace(
+            revision=len(saved) + 2,
             version=len(saved) + 2,
             profile=profile.model_dump(mode="json"),
             organization_id=_ORG,
             source=kwargs.get("source"),
             sources=kwargs.get("sources"),
             created_at=None,
+            updated_at=None,
             author_user_id=None,
         )
         saved.append(new)
@@ -89,7 +94,7 @@ def _store(
     monkeypatch.setattr(oc, "hydrated_profile", hydrated_profile)
     monkeypatch.setattr(oc, "save_version", save_version)
     monkeypatch.setattr("app.services.ctem_ticketing.target_problem", no_problem)
-    monkeypatch.setattr("app.services.organization_context_draft.name_saved_pirs", named)
+    monkeypatch.setattr("app.services.organization_opencti_pirs.name_saved_pirs", named)
     return saved
 
 
@@ -110,7 +115,7 @@ async def test_a_put_of_the_get_body_passes_after_a_sync_moved_last_seen(monkeyp
     body["owned_domains"] = ["example.com"]
     db: Any = _Db()
     await api.save_organization_context(
-        api.SaveOrganizationContextRequest(profile=body, based_on_version=1),
+        api.SaveOrganizationContextRequest(profile=body, revision=1),
         db=db,
         admin=SimpleNamespace(id=uuid.uuid4()),
     )
@@ -127,7 +132,7 @@ async def test_a_hand_edit_of_a_synced_field_is_still_refused(monkeypatch: pytes
     db: Any = _Db()
     with pytest.raises(HTTPException) as exc:
         await api.save_organization_context(
-            api.SaveOrganizationContextRequest(profile=body, based_on_version=1),
+            api.SaveOrganizationContextRequest(profile=body, revision=1),
             db=db,
             admin=SimpleNamespace(id=uuid.uuid4()),
         )
@@ -142,7 +147,7 @@ async def test_a_patch_saves_its_fields_alone(monkeypatch: pytest.MonkeyPatch) -
     saved = _store(monkeypatch, stored, records)
     db: Any = _Db()
     await api.patch_organization_context(
-        api.PatchOrganizationContextRequest(fields={"owned_domains": ["a.example", "b.example"]}, based_on_version=1),
+        api.PatchOrganizationContextRequest(fields={"owned_domains": ["a.example", "b.example"]}, revision=1),
         db=db,
         admin=SimpleNamespace(id=uuid.uuid4()),
     )
@@ -164,7 +169,7 @@ async def test_a_put_ignores_the_rows_once_the_records_own_them(monkeypatch: pyt
     body["owned_domains"] = ["example.com"]
     db: Any = _Db()
     answer = await api.save_organization_context(
-        api.SaveOrganizationContextRequest(profile=body, based_on_version=1),
+        api.SaveOrganizationContextRequest(profile=body, revision=1),
         db=db,
         admin=SimpleNamespace(id=uuid.uuid4()),
     )
@@ -183,7 +188,7 @@ async def test_a_put_without_rows_saves_while_a_sync_rewrites_them(monkeypatch: 
     saved = _store(monkeypatch, stored, records, imported=True)
     db: Any = _Db()
     answer = await api.save_organization_context(
-        api.SaveOrganizationContextRequest(profile={"owned_domains": ["example.com"]}, based_on_version=1),
+        api.SaveOrganizationContextRequest(profile={"owned_domains": ["example.com"]}, revision=1),
         db=db,
         admin=SimpleNamespace(id=uuid.uuid4()),
     )
@@ -201,7 +206,7 @@ async def test_a_put_without_rows_keeps_the_stored_lists_before_the_import(monke
     saved = _store(monkeypatch, stored, [_SYNCED])
     db: Any = _Db()
     answer = await api.save_organization_context(
-        api.SaveOrganizationContextRequest(profile={"owned_domains": ["example.com"]}, based_on_version=1),
+        api.SaveOrganizationContextRequest(profile={"owned_domains": ["example.com"]}, revision=1),
         db=db,
         admin=SimpleNamespace(id=uuid.uuid4()),
     )
@@ -209,26 +214,6 @@ async def test_a_put_without_rows_keeps_the_stored_lists_before_the_import(monke
     assert [a["name"] for a in saved[-1].profile["assets_exposure"]] == ["Laptop-1"]
     assert [g["name"] for g in saved[-1].profile["asset_groups"]] == ["dmz"]
     assert "assets_exposure" not in answer.profile
-
-
-@pytest.mark.asyncio
-async def test_a_restore_of_rows_alone_is_refused_once_the_records_own_them(monkeypatch: pytest.MonkeyPatch) -> None:
-    saved = _store(monkeypatch, {"assets_exposure": [_SYNCED]}, [_SYNCED], imported=True)
-
-    async def get_version(_db: Any, version: int, _org: Any = None) -> Any:
-        return SimpleNamespace(version=version, profile={"assets_exposure": []}, organization_id=_ORG)
-
-    monkeypatch.setattr(oc, "get_version", get_version)
-    db: Any = _Db()
-    with pytest.raises(HTTPException) as exc:
-        await api.restore_organization_context_version(
-            1,
-            api.RestoreOrganizationContextRequest(fields=["assets_exposure"], based_on_version=1),
-            db=db,
-            admin=SimpleNamespace(id=uuid.uuid4()),
-        )
-    assert exc.value.status_code == 422 and "own history" in exc.value.detail
-    assert saved == [] and not db.committed
 
 
 @pytest.mark.asyncio
@@ -250,7 +235,7 @@ async def test_a_stale_patch_is_refused(monkeypatch: pytest.MonkeyPatch) -> None
     saved = _store(monkeypatch, {}, [])
     with pytest.raises(HTTPException) as exc:
         await api.patch_organization_context(
-            api.PatchOrganizationContextRequest(fields={"owned_domains": ["x.example"]}, based_on_version=7),
+            api.PatchOrganizationContextRequest(fields={"owned_domains": ["x.example"]}, revision=7),
             db=_Db(),
             admin=SimpleNamespace(id=uuid.uuid4()),
         )

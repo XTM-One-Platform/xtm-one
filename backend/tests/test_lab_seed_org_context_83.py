@@ -13,12 +13,11 @@ NAMES = (
     "LAB_ORG_PROFILE",
     "LAB_ORG_TECH_STACK",
     "LAB_ORG_COMPLETE_PROFILE",
-    "LAB_ORG_SETUP_PROMPT_STATES",
     "LAB_ORG_CONTEXT_STATES",
     "LAB_CTEM_KEV_TAILORED_STATES",
     "LAB_CTEM_OPENCTI_STATES",
     "lab_switch",
-    "seed_org_ai_draft_stub",
+    "seed_org_profile",
     "seed_org_context",
 )
 
@@ -27,9 +26,9 @@ def _api(state: str, calls: list):
     def api(method, path, token=None, body=None):
         calls.append((method, path, body))
         if path == "/organization-context" and method == "GET":
-            return {"version": None}
+            return {"revision": None}
         if path == "/organization-context" and method == "PUT":
-            return {"version": 1}
+            return {"revision": 1}
         if path.startswith("/ctem-metrics/posture"):
             return {"context": {"state": state, "missing_fields": [] if state == "complete" else ["software"]}}
         return {}
@@ -37,13 +36,12 @@ def _api(state: str, calls: list):
     return api
 
 
-def test_missing_saves_no_profile_and_dismisses_the_setup_dialog():
+def test_missing_saves_no_profile():
     calls: list = []
     ns = _lab_namespace(*NAMES, api=_api("missing", calls), env={"LAB_ORG_CONTEXT": "missing"})
-    assert ns["seed_org_ai_draft_stub"]("t", BASE)["id"] == "profile version None"
+    assert ns["seed_org_profile"]("t", BASE)["id"] == "profile revision None"
     assert ns["seed_org_context"]("t", BASE) == {"id": "missing, 1 field(s) missing", "url": f"{BASE}/ctem/scoping"}
-    assert not [c for c in calls if c[0] == "PUT"]
-    assert ("POST", "/organization-context/setup-prompt", {"outcome": "dismissed"}) in calls
+    assert not [c for c in calls if c[0] in ("PUT", "POST")]
 
 
 def test_complete_saves_every_field_a_ctem_stage_reads():
@@ -87,12 +85,17 @@ def test_the_declared_labs_are_the_screens_lab_with_the_switch():
         assert {k: v for k, v in service.items() if k not in ("env", "description")} == {
             k: v for k, v in screens.items() if k not in ("env", "description")
         }, name
-    assert not any("LAB_ORG_CONTEXT" in s.get("env", {}) for n, s in services.items() if "context" not in n)
+    # The generic briefing labs read the missing state too (#5187: the setup prompt switch is gone).
+    assert not any(
+        "LAB_ORG_CONTEXT" in s.get("env", {})
+        for n, s in services.items()
+        if "context" not in n and not n.startswith("lab-ctem-briefing-generic")
+    )
 
 
 def test_every_xtm_one_lab_runs_the_seed_after_the_profile_stub():
     seed = _lab_source("seed_entities")
     assert "seeded[f'org context {state}'] = seed_org_context(token, base)" in seed
     assert "skipped['org context']" in seed
-    assert seed.index("seed_org_ai_draft_stub(token, base)") < seed.index("seed_org_context(token, base)")
-    assert "lab_switch('LAB_ORG_CONTEXT', LAB_ORG_CONTEXT_STATES) != 'missing'" in _lab_source("seed_org_ai_draft_stub")
+    assert seed.index("seed_org_profile(token, base)") < seed.index("seed_org_context(token, base)")
+    assert "lab_switch('LAB_ORG_CONTEXT', LAB_ORG_CONTEXT_STATES) != 'missing'" in _lab_source("seed_org_profile")

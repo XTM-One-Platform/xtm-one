@@ -108,7 +108,7 @@ export function AssetMatchingCard() {
     if ("invalid" in parsed) return;
     // #1752: the matching rules alone travel, never the asset rows.
     save.mutate(
-      { fields: { asset_identity: parsed.profile.asset_identity }, based_on_version: context.version ?? null },
+      { fields: { asset_identity: parsed.profile.asset_identity }, revision: context.revision ?? null },
       {
         onSuccess: () => {
           setDraft(null);

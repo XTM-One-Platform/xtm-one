@@ -86,8 +86,6 @@ def test_the_home_state_labs_are_the_same_lab_with_one_switch_each():
         "lab-model-less-light": {"LAB_DEFAULT_MODEL": "none", "LAB_THEME": "light"},
         "lab-ai-off": {"LAB_AI": "off"},
         "lab-group-ai-off": {"LAB_PEER_GROUP_AI": "off"},
-        "lab-org-setup-prompt": {"LAB_ORG_SETUP_PROMPT": "on"},
-        "lab-org-setup-prompt-light": {"LAB_ORG_SETUP_PROMPT": "on", "LAB_THEME": "light"},
         # Organization rows written by platform syncs next to typed rows (#1345).
         "lab-org-synced": {"LAB_ORG_SYNCED": "on"},
         "lab-org-synced-light": {"LAB_ORG_SYNCED": "on", "LAB_THEME": "light"},
@@ -115,20 +113,18 @@ def test_the_home_state_labs_are_the_same_lab_with_one_switch_each():
         "LAB_LANGFUSE",
         "LAB_SMTP",
         "LAB_LICENSE_SOURCE",
-        "LAB_ORG_SETUP_PROMPT",
         "LAB_ORG_SYNCED",
         "LAB_PERF_THREAD",
         "LAB_WORKER",
     } & set(lab["env"])
 
 
-def test_lab_org_setup_prompt_leaves_the_profile_unsaved_and_reads_propose_true_back():
-    """#10247: ``LAB_ORG_SETUP_PROMPT=on`` renders the first-login setup dialog of #9173 S3 on the real API."""
+def test_the_lab_profile_seed_saves_once_and_names_its_revision():
+    """#5187: ``seed_org_profile`` saves ``LAB_ORG_PROFILE`` when none is saved and reads ``revision`` back."""
     calls: list[tuple[str, str]] = []
     answers: dict = {
-        ("GET", "/organization-context"): {"version": None},
-        ("PUT", "/organization-context"): {"version": 1},
-        ("GET", "/organization-context/setup-prompt"): {"propose": True, "outcome": None, "answered_at": None},
+        ("GET", "/organization-context"): {"revision": None},
+        ("PUT", "/organization-context"): {"revision": 1},
     }
 
     def api(method, path, token=None, body=None):
@@ -138,33 +134,24 @@ def test_lab_org_setup_prompt_leaves_the_profile_unsaved_and_reads_propose_true_
     names = (
         "LAB_ORG_PROFILE",
         "LAB_ORG_TECH_STACK",
-        "LAB_ORG_SETUP_PROMPT_STATES",
         "LAB_ORG_CONTEXT_STATES",
         "LAB_CTEM_KEV_TAILORED_STATES",
         "LAB_CTEM_OPENCTI_STATES",
         "lab_switch",
-        "seed_org_ai_draft_stub",
-        "seed_org_setup_prompt",
+        "seed_org_profile",
     )
     base = "http://localhost:3100"
-    # Switch off (every other lab): version 1 is saved as today.
-    assert _lab_namespace(*names, api=api)["seed_org_ai_draft_stub"]("t", base)["id"] == "profile version 1"
+    assert _lab_namespace(*names, api=api)["seed_org_profile"]("t", base)["id"] == "profile revision 1"
     assert ("PUT", "/organization-context") in calls
 
     calls.clear()
-    switched = _lab_namespace(*names, api=api, env={"LAB_ORG_SETUP_PROMPT": "on"})
-    assert switched["seed_org_ai_draft_stub"]("t", base)["id"] == "profile version None"
+    missing = _lab_namespace(*names, api=api, env={"LAB_ORG_CONTEXT": "missing"})
+    assert missing["seed_org_profile"]("t", base)["id"] == "profile revision None"
     assert ("PUT", "/organization-context") not in calls
-    assert switched["seed_org_setup_prompt"]("t", base) == {"id": "propose true", "url": f"{base}/"}
-
-    answers[("GET", "/organization-context/setup-prompt")] = {"propose": False, "outcome": "dismissed"}
-    with pytest.raises(RuntimeError, match="the setup proposal answered"):
-        switched["seed_org_setup_prompt"]("t", base)
 
     seed = _lab_source("seed_entities")
-    assert "seeded['org setup prompt'] = seed_org_setup_prompt(token, base)" in seed
-    assert seed.index("seed_org_ai_draft_stub(") < seed.index("seed_org_setup_prompt(") < seed.index("seeded.json")
-    assert "if lab_switch('LAB_ORG_SETUP_PROMPT', LAB_ORG_SETUP_PROMPT_STATES) == 'on':" in seed
+    assert "seed_org_setup_prompt" not in seed and "seed_tracked_ai_draft" not in seed
+    assert seed.index("seed_org_profile(") < seed.index("seeded.json")
 
 
 def _lab_namespace(*names: str, env: dict[str, str] | None = None, **extra) -> dict:
@@ -1275,64 +1262,6 @@ def test_the_organizations_seed_plans_a_primary_and_three_tracked_rows():
     seed = ast.unparse(functions["seed_entities"])
     assert "seed_organizations(base)" in seed and "skipped['organizations']" in seed
     assert seed.index("seed_organizations(base)") < seed.index("seeded.json")
-
-
-def _seed_tracked_ai_draft_module():
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location("lab_seed_tracked_ai_draft", LAB.parent / "seed_tracked_ai_draft.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def test_the_tracked_ai_draft_seed_covers_every_review_row_state():
-    """#9761: four pending rows (high, medium, low, a long name), one conflict, a failed batch of two."""
-    from app.models.organization import ORGANIZATION_CRITICALITIES, ORGANIZATION_RELATIONSHIPS
-    from app.services.organization_tracked_ai_draft import CONFIDENCES, MAX_NAMES, NAME_MAX_CHARS, Row
-
-    module = _seed_tracked_ai_draft_module()
-    rows = module.rows("Lab sample monitored partner", "00000000-0000-4000-8000-000000000001")
-    assert len(rows) == 7 <= MAX_NAMES and len({r["name"] for r in rows}) == 7
-    assert set(rows[0]) == set(Row(name="x", relationship="provider").as_dict())
-    by_status: dict[str, list[dict]] = {}
-    for row in rows:
-        by_status.setdefault(row["status"], []).append(row)
-    pending, conflict, error = by_status["pending"], by_status["conflict"], by_status["error"]
-    assert len(pending) == 4 and len(conflict) == 1 and len(error) == 2
-    # Every pending row is one store_tracked_draft accepts.
-    assert all(r["relationship"] in ORGANIZATION_RELATIONSHIPS for r in pending)
-    assert all(r["criticality"] in ORGANIZATION_CRITICALITIES for r in pending)
-    assert {r["confidence"] for r in pending} == set(CONFIDENCES)
-    assert any(len(r["name"]) > 80 for r in pending) and all(len(r["name"]) <= NAME_MAX_CHARS for r in rows)
-    # Two OpenCTI matches with the exact one preset, and rows with no match.
-    two = [r for r in pending if len(r["opencti_matches"]) == 2]
-    assert len(two) == 1 and two[0]["opencti_organization_id"] == two[0]["opencti_matches"][0]["id"]
-    assert two[0]["opencti_matches"][0]["name"] == two[0]["name"]
-    assert sum(1 for r in pending if not r["opencti_matches"] and not r["opencti_organization_id"]) >= 1
-    # The matches are fixture identities the lab's OpenCTI stub reads back.
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location("lab_asgi_fixture", LAB.parent / "lab_asgi.py")
-    source = spec.loader.get_source("lab_asgi_fixture")
-    for row in pending:
-        for match in row["opencti_matches"]:
-            assert match["id"] in source and match["name"] in source, match
-    assert conflict[0]["already_tracked_id"] and conflict[0]["name"] == "Lab sample monitored partner"
-    assert all(r["error"] == module.BATCH_ERROR for r in error)
-
-    script = ast.unparse(ast.parse((LAB.parent / "seed_tracked_ai_draft.py").read_text(encoding="utf-8")))
-    assert "store_tracked_draft(db" in script and "OrganizationContextProposal.status == 'pending'" in script
-    tree = ast.parse(LAB.read_text(encoding="utf-8"))
-    functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
-    helper = ast.unparse(functions["seed_tracked_ai_draft"])
-    for part in ("'seed_tracked_ai_draft.py'", "sys.executable", "env=seed_script_env()", "'organizations.json'",
-                 "'tracked org ai-draft'", "/settings/organization/tracked/ai-draft/", "stderr_summary(process.stderr)"):
-        assert part in helper, part
-    seed = ast.unparse(functions["seed_entities"])
-    call = "seed_tracked_ai_draft(base)"
-    assert call in seed and "skipped['tracked org ai-draft']" in seed
-    assert seed.index("seed_organizations(base)") < seed.index(call) < seed.index("seeded.json")
 
 
 def _seed_fleet_runs_module():
@@ -2521,9 +2450,9 @@ def test_the_lab_pir_stub_answers_the_shape_the_route_unpacks(monkeypatch):
     import typing
 
     from app.api.v1 import organization_context as route
-    from app.services import ctem_metrics_collector, organization_context, organization_context_draft
+    from app.services import ctem_metrics_collector, organization_context, organization_opencti_pirs
 
-    original = organization_context_draft.list_pirs
+    original = organization_opencti_pirs.list_pirs
     arity = len(typing.get_args(typing.get_type_hints(original)["return"]))
     module, _ = _lab_asgi_module(monkeypatch)
 
@@ -2535,9 +2464,9 @@ def test_the_lab_pir_stub_answers_the_shape_the_route_unpacks(monkeypatch):
 
     monkeypatch.setattr(ctem_metrics_collector, "_user_creds", user_creds)
     monkeypatch.setattr(organization_context, "current_version", current_version)
-    monkeypatch.setattr(organization_context_draft, "list_pirs", original)
+    monkeypatch.setattr(organization_opencti_pirs, "list_pirs", original)
     assert module.stub_opencti_pirs({"LAB_OPENCTI_PIRS": "1"}) is True
-    answer = asyncio.run(organization_context_draft.list_pirs(None, user_id="admin"))
+    answer = asyncio.run(organization_opencti_pirs.list_pirs(None, user_id="admin"))
     assert len(answer) == arity
 
     response = asyncio.run(route.list_organization_pirs(db=None, admin=types.SimpleNamespace(id="admin")))
@@ -2550,13 +2479,13 @@ def test_the_lab_answers_the_pir_picker_from_its_fixture(monkeypatch):
     import asyncio
     import types
 
-    from app.services import ctem_metrics_collector, organization_context, organization_context_draft
+    from app.services import ctem_metrics_collector, organization_context, organization_opencti_pirs
 
-    original = organization_context_draft.list_pirs
+    original = organization_opencti_pirs.list_pirs
     module, _ = _lab_asgi_module(monkeypatch)
-    assert organization_context_draft.list_pirs is original
+    assert organization_opencti_pirs.list_pirs is original
     assert module.stub_opencti_pirs({}) is False
-    assert organization_context_draft.list_pirs is original
+    assert organization_opencti_pirs.list_pirs is original
 
     fixture = module.LAB_OPENCTI_PIRS
     assert 8 <= len(fixture) <= 10
@@ -2574,9 +2503,9 @@ def test_the_lab_answers_the_pir_picker_from_its_fixture(monkeypatch):
 
     monkeypatch.setattr(ctem_metrics_collector, "_user_creds", user_creds)
     monkeypatch.setattr(organization_context, "current_version", current_version)
-    monkeypatch.setattr(organization_context_draft, "list_pirs", original)
+    monkeypatch.setattr(organization_opencti_pirs, "list_pirs", original)
     assert module.stub_opencti_pirs({"LAB_OPENCTI_PIRS": "1"}) is True
-    stub = organization_context_draft.list_pirs
+    stub = organization_opencti_pirs.list_pirs
     assert stub is not original
 
     rows, unavailable, opencti_url = asyncio.run(stub(None, user_id="admin"))
@@ -2661,7 +2590,7 @@ def test_the_lab_answers_the_opencrq_sync_plan_from_its_fixture(monkeypatch):
     assert "/organization-context/opencrq-sync" in probe and "/settings/organization" in probe
     seed = ast.unparse(functions["seed_entities"])
     assert "seeded['OpenCRQ sync stub'] = seed_opencrq_sync_stub(token, base)" in seed
-    assert seed.index("seed_org_ai_draft_stub(") < seed.index("seed_opencrq_sync_stub(")
+    assert seed.index("seed_org_profile(") < seed.index("seed_opencrq_sync_stub(")
     assert seed.index("seed_opencrq_sync_stub(") < seed.index("seeded.json")
 
 
@@ -4353,10 +4282,10 @@ def test_the_ctem_actions_lab_is_the_same_lab_with_the_switch_and_ai_on():
         "lab-ctem-actions": {"LAB_CTEM_ACTIONS": "on"},
         "lab-ctem-actions-light": {"LAB_CTEM_ACTIONS": "on", "LAB_THEME": "light"},
         # #11340: the generic-context states of the command center, each with its light twin.
-        "lab-ctem-briefing-generic": {"LAB_CTEM_ACTIONS": "on", "LAB_ORG_SETUP_PROMPT": "on"},
+        "lab-ctem-briefing-generic": {"LAB_CTEM_ACTIONS": "on", "LAB_ORG_CONTEXT": "missing"},
         "lab-ctem-briefing-generic-light": {
             "LAB_CTEM_ACTIONS": "on",
-            "LAB_ORG_SETUP_PROMPT": "on",
+            "LAB_ORG_CONTEXT": "missing",
             "LAB_THEME": "light",
         },
         "lab-ctem-kev-tailored": {"LAB_CTEM_ACTIONS": "on", "LAB_CTEM_KEV_TAILORED": "on"},
@@ -4505,7 +4434,7 @@ def test_the_ctem_actions_are_read_back_ready_after_the_active_runs_are_deleted(
 def test_the_generic_briefing_and_the_tailored_kev_are_read_back_on_their_labs():
     """#11340: each state of the command center's generic-context notices is read back and logged, or raises."""
     answers: dict = {
-        ("GET", "/organization-context"): {"version": None},
+        ("GET", "/organization-context"): {"revision": None},
         ("GET", "/ctem-metrics/briefing"): {"status": "ready"},
         ("GET", "/ctem-metrics/posture"): {
             "headline": {"kev_tailored_count": 3, "kev_tailored_products": ["Microsoft Exchange Server", "FortiOS"]},
@@ -4522,8 +4451,8 @@ def test_the_generic_briefing_and_the_tailored_kev_are_read_back_on_their_labs()
         "id": "3 tailored KEVs on Microsoft Exchange Server, FortiOS",
         "url": f"{base}/",
     }
-    answers[("GET", "/organization-context")] = {"version": 1}
-    with pytest.raises(RuntimeError, match="version 1"):
+    answers[("GET", "/organization-context")] = {"revision": 1}
+    with pytest.raises(RuntimeError, match="revision 1"):
         ns["seed_ctem_generic_briefing"]("t", base)
     answers[("GET", "/ctem-metrics/posture")] = {"headline": {"kev_tailored_count": None}}
     with pytest.raises(RuntimeError, match="kev_tailored_count is None"):
@@ -4544,23 +4473,22 @@ def test_lab_ctem_kev_tailored_saves_the_tech_stack_with_the_profile_only_when_o
     def api(method, path, token=None, body=None):
         if method == "PUT":
             saved.append(body["profile"])
-            return {"version": 1}
-        return {"version": None}
+            return {"revision": 1}
+        return {"revision": None}
 
     names = (
         "LAB_ORG_PROFILE",
         "LAB_ORG_TECH_STACK",
-        "LAB_ORG_SETUP_PROMPT_STATES",
         "LAB_ORG_CONTEXT_STATES",
         "LAB_CTEM_KEV_TAILORED_STATES",
         "LAB_CTEM_OPENCTI_STATES",
         "lab_switch",
-        "seed_org_ai_draft_stub",
+        "seed_org_profile",
     )
-    _lab_namespace(*names, api=api)["seed_org_ai_draft_stub"]("t", "http://localhost:3100")
+    _lab_namespace(*names, api=api)["seed_org_profile"]("t", "http://localhost:3100")
     assert "software" not in saved[-1]
     ns = _lab_namespace(*names, api=api, env={"LAB_CTEM_KEV_TAILORED": "on"})
-    ns["seed_org_ai_draft_stub"]("t", "http://localhost:3100")
+    ns["seed_org_profile"]("t", "http://localhost:3100")
     assert saved[-1]["software"] == [dict(e) for e in ns["LAB_ORG_TECH_STACK"]]
     assert len(parse_profile(saved[-1]).software) == len(ns["LAB_ORG_TECH_STACK"]) >= 3
 

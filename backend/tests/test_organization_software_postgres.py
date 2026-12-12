@@ -28,7 +28,7 @@ from app.models.organization_asset import (
     OrganizationAssetSoftware,
     OrganizationSoftware,
 )
-from app.models.organization_context import OrganizationContextVersion
+from app.models.organization_context import OrganizationProfileRecord
 from app.services import organization_asset_store as store
 from app.services import organization_software_store as sw
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -79,7 +79,7 @@ async def _setup(session: AsyncSession, rows: list[dict[str, Any]]) -> uuid.UUID
     session.add(org)
     await session.flush()
     session.add(
-        OrganizationContextVersion(organization_id=org.id, version=1, profile={"assets_exposure": rows}, source="api")
+        OrganizationProfileRecord(organization_id=org.id, revision=1, profile={"assets_exposure": rows}, source="api")
     )
     await session.flush()
     await store.ensure_built(session)
@@ -88,11 +88,15 @@ async def _setup(session: AsyncSession, rows: list[dict[str, Any]]) -> uuid.UUID
 
 
 async def _profile(session: AsyncSession, org: uuid.UUID, version: int, rows: list[dict[str, Any]]) -> None:
-    session.add(
-        OrganizationContextVersion(
-            organization_id=org, version=version, profile={"assets_exposure": rows}, source="api"
-        )
-    )
+    # One profile row per organization since #5187: a later save rewrites it at the next revision.
+    row = (
+        await session.execute(select(OrganizationProfileRecord).where(OrganizationProfileRecord.organization_id == org))
+    ).scalar_one_or_none()
+    if row is None:
+        row = OrganizationProfileRecord(organization_id=org, source="api")
+        session.add(row)
+    row.revision = version
+    row.profile = {"assets_exposure": rows}
     await session.flush()
     await store.ensure_built(session, org)
     await session.commit()

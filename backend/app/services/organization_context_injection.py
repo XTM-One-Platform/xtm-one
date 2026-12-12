@@ -257,11 +257,11 @@ def render_summary(
         labels = dict(CONTRACT_FIELDS)
         missing = [labels[path] for path in run_missing]
         tail = "Not filled: " + (", ".join(missing) if missing else "none") + ". Never guess a missing field."
-        head = f"{SUMMARY_HEADER}\nThe organization you work for (profile version {row.version})."
+        head = f"{SUMMARY_HEADER}\nThe organization you work for."
         body = wrap_untrusted(json.dumps(facts, ensure_ascii=False), "organization profile", stable=True)
         return "\n".join([head, body, tail])[:SUMMARY_MAX_CHARS]
     head = (
-        f"{SUMMARY_HEADER}\nThe organization you work for (profile version {row.version}). "
+        f"{SUMMARY_HEADER}\nThe organization you work for. "
         "The rest is in the categories below: read only the one your work needs with "
         'get_organization_context(category="software", query="cisco") (it pages); category="*" lists them.'
     )

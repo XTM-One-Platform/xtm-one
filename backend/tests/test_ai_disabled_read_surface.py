@@ -445,9 +445,6 @@ _EXEMPT_PLATFORM_ADMINISTRATION = {
     "save_organization_context",
     # The field-scoped save of that profile (#1738): the same hand save, its fields alone.
     "patch_organization_context",
-    # Restoring fields of a past version of that profile (#1473): the same hand
-    # save, with the same checks; stored data reaching no model.
-    "restore_organization_context_version",
     # Settings > Organization (#11533): the platform default of the organization
     # summary cascade; a stored switch reaching no model, editable with AI off.
     "save_organization_context_injection",
@@ -457,9 +454,6 @@ _EXEMPT_PLATFORM_ADMINISTRATION = {
     # Assets and exposure from a CSV (#11543): an administrator previewing or
     # saving stored asset rows of that profile; no model involved.
     "import_organization_assets",
-    # The draft of that profile from OpenCTI, OpenAEV and OpenCRQ (#8987): the
-    # platforms' data mapped to fields, no model involved, nothing saved.
-    "draft_organization_context",
     # The import of one profile section from one platform (#11780): the platform's
     # rows mapped to fields and saved, no preview step (#3923); no model involved.
     "apply_organization_import",
@@ -508,22 +502,12 @@ _EXEMPT_PLATFORM_ADMINISTRATION = {
     # the same write addressed by the inventory's asset id (#5152).
     "set_asset_owner",
     "set_canonical_asset_owner",
-    # A change proposed from chat for that profile (#9484 S-a2): an
-    # administrator accepting or rejecting a stored proposal. Accepted fields are
-    # saved as the next version, accepted organizations created with monitoring
-    # off; no model involved, so it stays decidable with AI off.
-    "decide_organization_context_proposal",
-    # The first-login organization setup proposal (#9173, S3): an administrator
-    # answering it once (set up now, later, dismiss). A stored flag reaching no
-    # model; with AI off the profile form it opens stays editable.
-    "answer_setup_prompt",
-    # The guided setup's step progress (#1087, CTEM-33): a done or skipped mark per
-    # step, stored on the settings row; it reaches no model and enables nothing (the
+    # The guided CTEM loop setup's step progress (#1087, CTEM-33; under /fleets since #5187): a done or
+    # skipped mark per step, stored on the settings row; it reaches no model and enables nothing (the
     # fleet enable step goes through enable_fleet_automations, which is gated).
-    "record_setup_step",
-    # Settings > Platform "Reset onboarding": an administrator clearing that stored
-    # answer and progress so the setup is proposed again; it reaches no model.
-    "reset_setup_prompt",
+    "record_ctem_loop_setup_step",
+    # Settings > Platform "Reset onboarding": an administrator clearing that stored progress; no model.
+    "reset_ctem_loop_setup",
     # Settings > Organization, tracked organizations (#9157): an administrator
     # adding, editing, archiving an organization or saving its profile. Stored
     # company data reaching no model; monitoring stays off.

@@ -16,7 +16,7 @@ import pytest
 from app.services import organization_context as oc
 from app.services import organization_context_categories as cats
 from app.services import organization_context_injection as inj
-from app.services import organization_context_proposals as proposals
+from app.services import organization_profile_changes as proposals
 
 PRIMARY = SimpleNamespace(role="primary")
 
@@ -67,7 +67,7 @@ def test_pir_details_are_settable_and_read_with_the_pir() -> None:
 
 
 def test_a_bad_pir_cadence_is_refused() -> None:
-    with pytest.raises(proposals.ProposalError, match="pir_details"):
+    with pytest.raises(proposals.ProfileChangeError, match="pir_details"):
         proposals.validate_field_changes(
             PRIMARY, {}, [{"field": "pir_details", "value": {"p1": {"review_cadence": "daily"}}}]
         )
@@ -105,7 +105,7 @@ def test_an_empty_membership_rule_matches_nothing() -> None:
 
 
 def test_an_unchanged_value_is_confirmed_on_request_only() -> None:
-    with pytest.raises(proposals.ProposalError, match="confirm: true"):
+    with pytest.raises(proposals.ProfileChangeError, match="confirm: true"):
         proposals.validate_field_changes(PRIMARY, {"sector": "Retail"}, [{"field": "sector", "value": "Retail"}])
     kept = proposals.validate_field_changes(
         PRIMARY,
@@ -114,7 +114,7 @@ def test_an_unchanged_value_is_confirmed_on_request_only() -> None:
     )
     assert kept[0]["confirmed"] is True
     assert kept[0]["conflict"] is False
-    with pytest.raises(proposals.ProposalError, match="empty"):
+    with pytest.raises(proposals.ProfileChangeError, match="empty"):
         proposals.validate_field_changes(PRIMARY, {}, [{"field": "sector", "value": "", "confirm": True}])
 
 

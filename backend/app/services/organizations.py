@@ -29,7 +29,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization import ORGANIZATION_CRITICALITIES, ORGANIZATION_RELATIONSHIPS, Organization
-from app.models.organization_context import OrganizationContextVersion
+from app.models.organization_context import OrganizationProfileRecord
 from app.services import organization_context as org_context
 
 #: The argument of ``get_organization_context`` that lists the tracked organizations.
@@ -289,7 +289,7 @@ def render_tracked_list(organizations: list[Organization]) -> str:
     return "\n".join(lines)
 
 
-def render_tracked_for_agent(organization: Organization, row: OrganizationContextVersion | None) -> str:
+def render_tracked_for_agent(organization: Organization, row: OrganizationProfileRecord | None) -> str:
     """A tracked organization's profile as an agent reads it: filled fields quarantined, missing ones named."""
     from app.services.content_safety import wrap_untrusted
 
@@ -310,7 +310,7 @@ def render_tracked_for_agent(organization: Organization, row: OrganizationContex
     return "\n".join(
         [
             header,
-            f"Profile version {row.version} (saved {row.created_at:%Y-%m-%d %H:%M} UTC, source {row.source}). "
+            f"Profile saved {row.updated_at:%Y-%m-%d %H:%M} UTC (source {row.source}). "
             "Fields not filled: "
             + (", ".join(labels[p] for p in missing) if missing else "none")
             + ". The loss of any exposure is the primary organization's: read its profile too.",

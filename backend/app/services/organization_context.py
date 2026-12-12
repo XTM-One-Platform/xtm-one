@@ -9,10 +9,10 @@ the free-text ``company-context`` knowledge base as the source agents
 reason from: a stage analyst ranks by the primary assets it reads here and
 names what is missing instead of guessing it.
 
-Storage is ``organization_context_versions``: a save inserts the next
-version of one organization, its current profile is the highest one.
-Since #9157 every version belongs to an organization
-(``models/organization.py``): a reader that names none reads the primary
+Storage is ``organization_profiles``: one row per organization, edited in
+place with a ``revision`` that rises on every save (#5187; the version
+history was removed). Every profile belongs to an organization
+(``models/organization.py``, #9157): a reader that names none reads the primary
 organization, exactly as before; the tracked organizations and their
 smaller profile are ``services/organizations.py``'s. :func:`missing_fields`
 is the single answer to "what is not filled", used by the tool, the API
@@ -31,7 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.organization_context import ORGANIZATION_CONTEXT_SOURCES, OrganizationContextVersion
+from app.models.organization_context import ORGANIZATION_CONTEXT_SOURCES, OrganizationProfileRecord
 
 _ISO_COUNTRY = re.compile(r"^[A-Z]{2}$")
 _CURRENCY = re.compile(r"^[A-Z]{3}$")
@@ -1248,10 +1248,6 @@ class OrganizationProfile(BaseModel):
     #: target line of the CTEM Governance & Risk page (#11547 S2e). Empty: no target,
     #: the page asks for one. Not a contract field and never preloaded.
     posture_target: int | None = Field(default=None, ge=0, le=100)
-    #: The contract fields the person chose to skip in the chat onboarding
-    #: (``services/organization_onboarding.py``, #11224). Not a contract field:
-    #: ``missing_fields`` still reports them; the onboarding no longer asks.
-    onboarding_skipped: list[str] = Field(default_factory=list, max_length=20)
 
     @model_validator(mode="before")
     @classmethod
@@ -1272,12 +1268,6 @@ class OrganizationProfile(BaseModel):
         data["assets_exposure"] = [row for row in rows if not _is_legacy_group(row)]
         data["asset_groups"] = groups
         return data
-
-    @field_validator("onboarding_skipped")
-    @classmethod
-    def _skipped_paths(cls, value: list[str]) -> list[str]:
-        paths = {path for path, _label in CONTRACT_FIELDS}
-        return [path for path in dict.fromkeys(str(v).strip() for v in value) if path in paths]
 
     @field_validator("validation_sample_groups")
     @classmethod
@@ -1523,7 +1513,7 @@ POLICY_SETTABLE_PATHS: tuple[str, ...] = (
 )
 
 #: The settable paths beyond the contract fields whose provenance a save keeps too (#1773): what an
-#: agent or the API may write (``organization_context_proposals``), so every written field says who and why.
+#: agent or the API may write (``organization_profile_changes``), so every written field says who and why.
 PROVENANCE_EXTRA_PATHS: tuple[str, ...] = (
     *POLICY_SETTABLE_PATHS,
     "owned_domains",
@@ -1537,7 +1527,7 @@ PROVENANCE_EXTRA_PATHS: tuple[str, ...] = (
 
 
 def accepted_sources(raw: dict[str, Any] | None) -> dict[str, dict[str, str]] | None:
-    """The provenance an ``ai_draft`` save keeps: the settable fields only, ``source`` and ``basis`` bounded.
+    """The provenance an agent's save keeps: the settable fields only, ``source`` and ``basis`` bounded.
 
     An entry may also carry ``confirmed_at`` (#1773): the value was confirmed
     unchanged at that time, by ``source``, on ``basis``.
@@ -1572,9 +1562,9 @@ def _of_organization(organization_id: uuid.UUID | None) -> ColumnElement[bool]:
     from app.models.organization import Organization
 
     if organization_id is not None:
-        return OrganizationContextVersion.organization_id == organization_id
+        return OrganizationProfileRecord.organization_id == organization_id
     primary = select(Organization.id).where(Organization.role == "primary").scalar_subquery()
-    return OrganizationContextVersion.organization_id == primary
+    return OrganizationProfileRecord.organization_id == primary
 
 
 #: Parsed profiles by (version row id, version), newest last (#3164): see :func:`cached_profile`.
@@ -1583,12 +1573,12 @@ _PARSED_MAX = 8
 
 
 def cached_profile(row: Any) -> OrganizationProfile:
-    """``parse_profile(row.profile)``, parsed once per saved version on this worker (#3164).
+    """``parse_profile(row.profile)``, parsed once per saved revision on this worker (#3164).
 
-    A version row is written once and a save inserts the next one, so its id and number name
-    its content. The one in-place write (the ``pir_names`` backfill) keeps every other field:
-    read ``pir_names`` from the row, never from here. A row without an id or a version (a test
-    double, an unsaved draft) is parsed each time.
+    Every save raises the row's revision, so its id and revision name its content. The one
+    in-place write that keeps the revision (the ``pir_names`` backfill) keeps every other field:
+    read ``pir_names`` from the row, never from here. A row without an id or a revision (a test
+    double, an unsaved profile) is parsed each time.
     """
     row_id, number = getattr(row, "id", None), getattr(row, "version", None)
     if row_id is None or not isinstance(number, int):
@@ -1605,22 +1595,17 @@ def cached_profile(row: Any) -> OrganizationProfile:
 
 async def current_version(
     db: AsyncSession, organization_id: uuid.UUID | None = None
-) -> OrganizationContextVersion | None:
-    """The latest saved version of *organization_id* (the primary when ``None``), or ``None``."""
+) -> OrganizationProfileRecord | None:
+    """The saved profile row of *organization_id* (the primary when ``None``), or ``None``."""
     return (
-        await db.execute(
-            select(OrganizationContextVersion)
-            .where(_of_organization(organization_id))
-            .order_by(OrganizationContextVersion.version.desc())
-            .limit(1)
-        )
+        await db.execute(select(OrganizationProfileRecord).where(_of_organization(organization_id)).limit(1))
     ).scalar_one_or_none()
 
 
 async def current_version_key(
     db: AsyncSession, organization_id: uuid.UUID | None = None
 ) -> tuple[uuid.UUID, int] | None:
-    """``(organization_id, version)`` of :func:`current_version`, without its profile (#4671).
+    """``(organization_id, revision)`` of :func:`current_version`, without its profile (#4671).
 
     A key of what the profile names (the matcher stack's cache key) needs the number alone:
     :func:`current_version` loads and decodes the whole profile JSONB on the event loop, 62 to
@@ -1628,9 +1613,8 @@ async def current_version_key(
     """
     found = (
         await db.execute(
-            select(OrganizationContextVersion.organization_id, OrganizationContextVersion.version)
+            select(OrganizationProfileRecord.organization_id, OrganizationProfileRecord.revision)
             .where(_of_organization(organization_id))
-            .order_by(OrganizationContextVersion.version.desc())
             .limit(1)
         )
     ).first()
@@ -1675,7 +1659,7 @@ async def agent_list_counts(db: AsyncSession, organization_id: uuid.UUID | None)
 
 
 async def hydrated_profile(
-    db: AsyncSession, row: OrganizationContextVersion | None, *, whole: bool = False
+    db: AsyncSession, row: OrganizationProfileRecord | None, *, whole: bool = False
 ) -> OrganizationProfile:
     """The profile of *row* with ``assets_exposure`` and ``asset_groups`` read from the asset records (#1543).
 
@@ -1767,7 +1751,7 @@ async def _records_fingerprint(db: AsyncSession, organization_id: uuid.UUID) -> 
 
 async def current_profile(
     db: AsyncSession, organization_id: uuid.UUID | None = None
-) -> tuple[OrganizationContextVersion | None, OrganizationProfile]:
+) -> tuple[OrganizationProfileRecord | None, OrganizationProfile]:
     """``(latest version, its profile with the asset lists from the records)``: what a reader of assets uses."""
     row = await current_version(db, organization_id)
     return row, await hydrated_profile(db, row)
@@ -1775,7 +1759,7 @@ async def current_profile(
 
 async def software_profile(
     db: AsyncSession, organization_id: uuid.UUID | None = None
-) -> tuple[OrganizationContextVersion | None, OrganizationProfile]:
+) -> tuple[OrganizationProfileRecord | None, OrganizationProfile]:
     """:func:`current_profile` with its software read from the Software entities (#1495), for the CTEM gates.
 
     The software the organization runs is the Software entities of the asset
@@ -1802,7 +1786,7 @@ async def software_profile(
     return row, profile.model_copy(update={"software": entries})
 
 
-async def software_count(db: AsyncSession, row: OrganizationContextVersion | None) -> int:
+async def software_count(db: AsyncSession, row: OrganizationProfileRecord | None) -> int:
     """``len(software_profile(db)[1].software)`` for the saved *row*, without hydrating its assets (#3164).
 
     The software of :func:`software_profile` reads only the typed rows of the
@@ -1834,7 +1818,7 @@ async def software_count(db: AsyncSession, row: OrganizationContextVersion | Non
 
 async def context_missing_fields(
     db: AsyncSession, organization_id: uuid.UUID | None = None
-) -> tuple[OrganizationContextVersion | None, list[str]]:
+) -> tuple[OrganizationProfileRecord | None, list[str]]:
     """``(latest version, missing_fields(software_profile(...)))`` without building the profile (#3164).
 
     The contract fields read neither the asset records nor the software rows
@@ -1887,56 +1871,33 @@ def _software_entries(software: list[dict[str, Any]], typed: list[dict[str, Any]
     ]
 
 
-async def list_versions(
-    db: AsyncSession, *, limit: int = 20, organization_id: uuid.UUID | None = None
-) -> list[OrganizationContextVersion]:
-    """The latest *limit* versions of *organization_id* (the primary when ``None``), newest first."""
-    return list(
-        (
-            await db.execute(
-                select(OrganizationContextVersion)
-                .where(_of_organization(organization_id))
-                .order_by(OrganizationContextVersion.version.desc())
-                .limit(max(1, min(limit, 100)))
-            )
+class StaleRevisionError(Exception):
+    """The profile was saved by someone else since the revision the caller read (answered 409)."""
+
+    def __init__(self, expected: int | None, current: int | None) -> None:
+        self.expected = expected
+        self.current = current
+        super().__init__(
+            f"The profile changed since revision {expected} (now revision {current}). Reload it and apply the change again."
         )
-        .scalars()
-        .all()
-    )
 
 
-async def get_version(
-    db: AsyncSession, version: int, organization_id: uuid.UUID | None = None
-) -> OrganizationContextVersion | None:
-    """Version *version* of *organization_id* (the primary when ``None``), or ``None`` (#1473)."""
-    return (
-        await db.execute(
-            select(OrganizationContextVersion)
-            .where(_of_organization(organization_id), OrganizationContextVersion.version == version)
-            .limit(1)
-        )
-    ).scalar_one_or_none()
+def check_revision(expected: int | None, current: OrganizationProfileRecord | None) -> None:
+    """Raise :class:`StaleRevisionError` when *expected* is given and is not *current*'s revision (#5187).
 
-
-def restored_profile(
-    current: dict[str, Any], past: dict[str, Any], fields: list[str]
-) -> tuple[dict[str, Any], list[str]]:
-    """*current* with *fields* taken from *past* (every field of *past* when empty); ``(profile, fields)``.
-
-    ``ValueError`` names a field the profile does not have.
+    ``None`` (a caller that read nothing) skips the check; ``0`` asks for a profile never saved.
     """
-    known = set(OrganizationProfile.model_fields)
-    wanted = [f for f in dict.fromkeys(str(f).strip() for f in fields) if f] or sorted(known)
-    unknown = [f for f in wanted if f not in known]
-    if unknown:
-        raise ValueError(f"not a field of the organization profile: {', '.join(unknown)}")
-    restored = dict(current)
-    for name in wanted:
-        if name in past:
-            restored[name] = past[name]
-        else:
-            restored.pop(name, None)
-    return restored, wanted
+    if expected is None:
+        return
+    now = current.revision if current is not None else 0
+    if int(expected) != now:
+        raise StaleRevisionError(int(expected), now)
+
+
+def changed_fields(before: dict[str, Any] | None, after: dict[str, Any]) -> list[str]:
+    """The top-level profile fields whose stored value differs between *before* and *after*, sorted (#5187)."""
+    old = before or {}
+    return sorted(name for name in set(old) | set(after) if old.get(name) != after.get(name))
 
 
 async def save_version(
@@ -1947,16 +1908,21 @@ async def save_version(
     author_user_id: uuid.UUID | None,
     organization_id: uuid.UUID | None = None,
     sources: dict[str, Any] | None = None,
-) -> OrganizationContextVersion:
-    """Insert *profile* as the next version of *organization_id* (the caller commits).
+    expected_revision: int | None = None,
+    audit_summary: str = "",
+) -> OrganizationProfileRecord:
+    """Write *profile* in place as the profile of *organization_id* (the caller commits; #5187).
 
     ``None`` saves the primary organization's profile, creating the primary
     on a platform that has none yet (a fresh install). *profile* is any
     validated profile model: the primary's :class:`OrganizationProfile` or a
-    tracked organization's (``services/organizations.py``). Two saves racing
-    for the same number: the unique ``(organization_id, version)`` index
-    refuses the second, which the API answers 409. *sources* is the
-    provenance an ``ai_draft`` save keeps (field -> ``{source, basis}``).
+    tracked organization's (``services/organizations.py``). The row's
+    ``revision`` rises by one; *expected_revision* (the revision the caller
+    read) raises :class:`StaleRevisionError` when another save came in
+    between, checked under a row lock. *sources* is the per-field provenance
+    (field -> ``{source, basis}``) merged over the stored one. The audit log
+    gets one entry naming the author and the fields that changed (none when
+    nothing changed). The name stays ``save_version`` until PR 3 of #5187.
     """
     if source not in ORGANIZATION_CONTEXT_SOURCES:
         raise ValueError(f"source must be one of {', '.join(ORGANIZATION_CONTEXT_SOURCES)}")
@@ -1969,20 +1935,23 @@ async def save_version(
         if saved_name and primary.name != saved_name:
             primary.name = saved_name
         organization_id = primary.id
-    latest = (
+    row = (
         await db.execute(
-            select(func.max(OrganizationContextVersion.version)).where(
-                OrganizationContextVersion.organization_id == organization_id
-            )
+            select(OrganizationProfileRecord)
+            .where(OrganizationProfileRecord.organization_id == organization_id)
+            .with_for_update()
         )
-    ).scalar()
+    ).scalar_one_or_none()
+    check_revision(expected_revision, row)
+    stored = dict(row.profile or {}) if row is not None else None
+    next_revision = (row.revision if row is not None else 0) + 1
     # Since #1543 the asset records are the source of truth: the asset and group lists of the saved
     # profile (an old client, an import or a sync still on this path) become row writes first, only
     # the rows that differ, each re-matching its own identity cluster. A hand row gets its id written
     # back on *profile* before the dump, so the next save addresses it exactly.
     from app.services import organization_asset_records as records
 
-    if await _asset_lists_changed(db, organization_id, profile, latest):
+    if _asset_lists_changed(stored, profile):
         held = await asset_list_counts(db, organization_id)
         await records.apply_profile_lists(
             db,
@@ -1990,38 +1959,75 @@ async def save_version(
             profile,
             origin="profile",
             actor=f"{source}:{author_user_id or ''}".rstrip(":"),
-            profile_version=int(latest or 0) + 1,
+            profile_version=next_revision,
             # A list read from records past the model's cap is a page: what it lacks is not deleted.
             remove_missing=not held or held["assets_exposure"] <= PROFILE_ASSET_CAP,
         )
     elif await records.is_imported(db, organization_id):
-        if await records.imported_version(db, organization_id) >= int(latest or 0):
-            await records.mark_version(db, organization_id, int(latest or 0) + 1)
-    # #2583 point 7: the signal recorders cache the source exclusions; a new profile version drops them.
+        if await records.imported_version(db, organization_id) >= next_revision - 1:
+            await records.mark_version(db, organization_id, next_revision)
+    # #2583 point 7: the signal recorders cache the source exclusions; a new profile drops them.
     from app.services.ctem_signal_sources import forget_exclusions
 
     forget_exclusions()
-    row = OrganizationContextVersion(
-        organization_id=organization_id,
-        version=int(latest or 0) + 1,
-        profile=profile.model_dump(mode="json"),
-        source=source,
-        sources=sources or None,
-        author_user_id=author_user_id,
-    )
-    db.add(row)
+    dumped = profile.model_dump(mode="json")
+    merged_sources = {**dict((row.sources or {}) if row is not None else {}), **(sources or {})} or None
+    if row is None:
+        row = OrganizationProfileRecord(organization_id=organization_id, revision=1)
+        db.add(row)
+    else:
+        row.revision = next_revision
+    row.profile = dumped
+    row.source = source
+    row.sources = merged_sources
+    row.author_user_id = author_user_id
     await db.flush()
+    await _audit_save(db, row, stored, author_user_id=author_user_id, source=source, summary=audit_summary)
     return row
+
+
+async def _audit_save(
+    db: AsyncSession,
+    row: OrganizationProfileRecord,
+    before: dict[str, Any] | None,
+    *,
+    author_user_id: uuid.UUID | None,
+    source: str,
+    summary: str,
+) -> None:
+    """One audit entry for a profile save: the author, the source and the fields changed (#5187).
+
+    Nothing is written when no field changed. A save with no author (a
+    scheduled sync without an owner) is recorded as a system action anchored
+    on nobody it could name, so it is skipped: the sync keeps its own run log.
+    """
+    fields = changed_fields(before, dict(row.profile or {}))
+    if not fields or author_user_id is None:
+        return
+    from app.models.user import User
+    from app.services.audit import log_audit
+
+    user = await db.get(User, author_user_id)
+    if user is None:
+        return
+    await log_audit(
+        db,
+        user=user,
+        action="update" if before is not None else "create",
+        entity_type="organization_profile",
+        entity_id=row.organization_id,
+        entity_name=str((row.profile or {}).get("name") or "organization profile")[:200],
+        summary=(summary or f"Organization profile revision {row.revision} saved ({source}): {', '.join(fields)}")[:500],
+        details={"revision": row.revision, "source": source, "fields": fields},
+    )
 
 
 def _list_dump(rows: Any) -> list[Any]:
     return [r.model_dump(mode="json") if hasattr(r, "model_dump") else dict(r) for r in rows or []]
 
 
-async def _asset_lists_changed(
-    db: AsyncSession, organization_id: uuid.UUID, profile: BaseModel, latest: int | None
-) -> bool:
-    """Whether *profile* changes the asset or group list of the latest stored version (#1543).
+def _asset_lists_changed(stored: dict[str, Any] | None, profile: BaseModel) -> bool:
+    """Whether *profile* changes the asset or group list of the stored profile (#1543).
 
     A writer that edits another field bases its profile on the stored JSON,
     whose lists no longer see the row API, agent and import writes. Applying
@@ -2031,17 +2037,8 @@ async def _asset_lists_changed(
     """
     if getattr(profile, "assets_exposure", None) is None:
         return False
-    if not latest:
+    if stored is None:
         return True
-    stored = (
-        await db.execute(
-            select(OrganizationContextVersion.profile).where(
-                OrganizationContextVersion.organization_id == organization_id,
-                OrganizationContextVersion.version == int(latest),
-            )
-        )
-    ).scalar()
-    stored = stored if isinstance(stored, dict) else {}
     for name in ("assets_exposure", "asset_groups"):
         before = [dict(r) for r in stored.get(name) or [] if isinstance(r, dict)]
         if _list_dump(getattr(profile, name, None)) != [
@@ -2304,7 +2301,7 @@ CATEGORY_SCOPE_NOTE = (
 
 
 def render_for_agent(
-    row: OrganizationContextVersion | None,
+    row: OrganizationProfileRecord | None,
     *,
     ctem_work: bool = True,
     asset_counts: dict[str, int] | None = None,
@@ -2340,14 +2337,13 @@ def render_for_agent(
         for key, value in legacy_dump(profile).items()
         if value not in ("", [], None)
         and not (isinstance(value, dict) and not any(value.values()))
-        and key != "onboarding_skipped"
         # Copilot mode: the identity alone reaches an agent (#1690).
         and (not identity or key in IDENTITY_FIELDS)
     }
     labels = dict(CONTRACT_FIELDS)
     exposure = "" if identity else exposure_line(profile, asset_counts)
     lines = [
-        f"Organization profile, version {row.version} (saved {row.created_at:%Y-%m-%d %H:%M} UTC, source {row.source}).",
+        f"Organization profile (saved {row.updated_at:%Y-%m-%d %H:%M} UTC, source {row.source}).",
         "Cite the fields you used. Fields not filled: "
         + (", ".join(labels[path] for path in missing) if missing else "none")
         + "."

@@ -18,7 +18,7 @@
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { landOnCard } from "@/lib/land-on-card";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { Building2, Coins, Link2, Lock, MessageSquare, Package, Pencil, Plus, RefreshCw, Server, Shield, Sparkles } from "lucide-react";
+import { Building2, Coins, Link2, Package, Pencil, Plus, RefreshCw, Server, Shield } from "lucide-react";
 import { TagInput } from "@/components/ui/tag-input";
 
 import { Badge } from "@/components/ui/badge";
@@ -46,15 +46,11 @@ import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { ISO_3166_NUMERIC } from "@/components/presentation/blocks/chart-map-countries";
 import { useIntegrationElements, useIntegrations } from "@/hooks/api/useIntegrationApi";
 import { useToast } from "@/components/ui/toast";
-import { AgenticGateDialogControlled } from "@/components/ui/license-gate-dialog";
-import { useAgenticAIEnabled, useIsXtmOne } from "@/hooks/usePlatformConfig";
-import { useAiActionDisabled } from "@/hooks/useAiDisabled";
-import { OrganizationAiDraftDialog } from "./OrganizationAiDraftDialog";
+import { useIsXtmOne } from "@/hooks/usePlatformConfig";
 import { OrganizationAssetsImportDialog } from "./OrganizationAssetsImportDialog";
 import { OrganizationIntelligencePolicyCard } from "./OrganizationIntelligencePolicyCard";
 import { EXPOSURE_SECTIONS, type ExposureCard, type ExposureIssue, OrganizationExposureCards, exposureIssueFromRefusal, exposureIssues } from "./OrganizationExposureCards";
 import { type TicketingRefusal, type TicketingSyncRefusal, ticketingRefusalOf, ticketingRefusalText, ticketingSyncRefusalOf } from "./organization-ticketing-refusal";
-import { primeOrganizationOnboarding } from "@/lib/organization-onboarding";
 import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { exactCount, formatCount } from "@/lib/number-format";
@@ -77,7 +73,6 @@ import {
   FIELD_LABELS,
   IMPORT_SOURCE_NAMES,
   IMPORT_SOURCE_PROVIDER,
-  PLATFORM_NAMES,
   type ProfileForm,
   SIZE_BANDS,
   TICKETING_PROJECT_ELEMENT,
@@ -96,8 +91,6 @@ import { useSyncedRemoval } from "./OrganizationSyncedRemoval";
 import { ProviderLogo } from "@/components/ui/provider-logo";
 import { columnEditable, LOCAL_FIELDS, SOURCE_KIND_LABELS, sourceKind, sourcePlatform, type Provenance } from "@/lib/organization-provenance";
 import { OrganizationContextInjectionCard } from "./OrganizationContextInjectionCard";
-import { OrganizationPrimaryAssetsRestoreDialog } from "./OrganizationPrimaryAssetsRestoreDialog";
-import { OrganizationProposalsCard } from "./OrganizationProposalsCard";
 import { OrganizationEvidenceHealthCard } from "./OrganizationEvidenceHealthCard";
 import { OrganizationOutsideLensCard } from "./OrganizationOutsideLensCard";
 import { OrganizationFxRatesCard } from "./OrganizationFxRatesCard";
@@ -110,7 +103,6 @@ import {
   SETTINGS_PROFILE_TABS,
   type ProfileCard,
   type ProfileTab,
-  changedTabs,
   FORM_PROFILE_TABS,
   CASES_RISK_PATH,
   profileFieldHref,
@@ -203,7 +195,7 @@ function RowAwareTipTrigger({ className, role, ariaLabel, children }: { classNam
 }
 
 export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {}) {
-  const { t_i18n, locale, intl } = useFormatter();
+  const { t_i18n, locale } = useFormatter();
   // The whole page, or only the cards an embedding page names.
   const full = !embed;
   // The page header: the whole page, or an embedding page that edits with the profile form (#5131).
@@ -222,8 +214,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   const reader = embed?.readOnly === true;
   const synced = useSyncedRemoval(!reader);
   const { data, isLoading } = useOrganizationContext();
-  // In the reader's locale, as every date next to a DataTable (data-table-locale-dates gate).
-  const savedAt = data?.created_at ? intl.formatDate(new Date(data.created_at), { dateStyle: "medium", timeStyle: "short" }) : "";
   // Every refusal of the form's Save is said by the page (inline on its field or its own toast): no global toast (#2887 UX A1).
   const save = useSaveOrganizationContext({ quietErrors: true });
   // #1752: a card saves its own fields alone (PATCH); the asset rows never travel with them.
@@ -236,8 +226,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   // Primary assets are an Inventory source (#1754): their sources are configured and run in CTEM > Inventory > Sources
   // like every other source, nothing is pre-provisioned and the card names none of them (Sam, 24 Nov 2026, #1883).
   const [form, setForm] = useState<ProfileForm | null>(null);
-  // "Restore from a past version" on the primary-asset card (#1558).
-  const [restoreOpen, setRestoreOpen] = useState(false);
   // The amount field the last Save refused: marked aria-invalid (the Input adapter draws the error border) until edited.
   const [invalidField, setInvalidField] = useState<AmountField | null>(null);
   // The exposure rows are checked live once a Save was refused for them (UX B3), and the API's refusal is drawn on its row.
@@ -256,10 +244,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   const [focusAfter, setFocusAfter] = useState<{ targets: (() => HTMLElement | null | undefined)[] } | null>(null);
   // The list cards folded away in read mode (#12256 slice 2): a long page reads as its headers and counts.
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
-  // The first-login setup (#9173, S3): "Set up now" lands here with ?setup=1; the form opens with the Draft menu.
+  // "Set up organization context" lands here with ?setup=1: the form opens on the first field not filled.
   const [searchParams, setSearchParams] = useSearchParams();
   const setupRequested = searchParams.get("setup") === "1";
-  const [setupGuide, setSetupGuide] = useState(false);
   // The active tab is a segment of the path (#12329, path routes #10203): a link opens it, Back
   // returns to the previous one; the query (?setup=1) is kept.
   const location = useLocation();
@@ -360,15 +347,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   );
   const currencySuffix = current?.currency || t_i18n("currency");
   const dirty = editing && JSON.stringify(withLists(form)) !== JSON.stringify(saved);
-  // The open form as a profile, for "With AI" from the form: its proposals are reviewed against what is typed.
-  const formProfile = useMemo(() => {
-    if (!form) return null;
-    const parsed = fromForm(withLists(form));
-    return "invalid" in parsed ? null : (parsed.profile as OrganizationProfile);
-    // withLists reads listEdits, the one other input.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form, listEdits]);
-
   useEffect(() => {
     if (!focusTarget) return undefined;
     const element = document.getElementById(focusTarget);
@@ -464,7 +442,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     // The asset and group rows are written through their own row APIs on CTEM > Inventory (#1752 slice 3b): never here.
     if (field === "assets_exposure" || field === "asset_groups") return;
     // Every card patches its field alone; the PIRs are the Intelligence policy's own rows (#2435).
-    patch.mutate({ fields: { [field]: parsed.profile[field] }, based_on_version: data.version ?? null }, options);
+    patch.mutate({ fields: { [field]: parsed.profile[field] }, revision: data.revision ?? null }, options);
   };
   // One list card in edit (#12256): the other cards stay as they read; the form is not opened.
   const startListEdit = (key: ListKey) => {
@@ -483,7 +461,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     const parsed = fromForm({ ...toForm(data.profile), [key]: committedValues(listEdits[key]!.rows as EditRow<unknown>[]) });
     if ("invalid" in parsed) return;
     const kept = committedValues(listEdits[key]!.rows as EditRow<Provenance>[]);
-    patch.mutate({ fields: { [key]: parsed.profile[key] }, based_on_version: data.version ?? null }, {
+    patch.mutate({ fields: { [key]: parsed.profile[key] }, revision: data.revision ?? null }, {
       onSuccess: () => {
         // The synced rows removed with "Exclude from this sync" go on their sync's exclusions (#1134).
         synced.commit(kept);
@@ -517,7 +495,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     setCheckExposure(false);
     setRefusedIssue(null);
     setScoreInvalid(false);
-    setSetupGuide(false);
   };
   // Leaving the page with an unsaved edit asks first (#12329); a tab switch never loses it.
   const leaveGuard = editing || LIST_KEYS.some((key) => listEdits[key] !== undefined) || exposureEdit !== null;
@@ -531,7 +508,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   // The form opens on the first Settings tab with a field not filled (#1975).
   useEffect(() => {
     if (!setupRequested || !data) return;
-    setSetupGuide(true);
     setForm((prev) => prev ?? toForm(data.profile));
     const firstMissing = xtmOne ? tabsOfFields(data.missing_fields ?? []).find((key) => settingsTabs.includes(key)) : undefined;
     if (!embed && firstMissing && firstMissing !== tab) {
@@ -603,23 +579,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     if (!editing) startEdit();
     setFocusTarget(`${fieldId}-${MISSING_TARGET[path] ?? path}`);
   };
-  // "Draft" (#1991): one dialog, the platforms always and the AI when a model is available, never at page load.
-  const agenticEnabled = useAgenticAIEnabled();
-  const aiActionDisabled = useAiActionDisabled();
-  const aiAvailable = agenticEnabled && !aiActionDisabled;
-  const [aiDraftOpen, setAiDraftOpen] = useState(false);
-  const [aiGateOpen, setAiGateOpen] = useState(false);
   const [assetsImportOpen, setAssetsImportOpen] = useState(false);
-  // The chat onboarding (#11224): a new chat with the default assistant interviews for the fields left.
-  const startOnboarding = () => {
-    if (!aiAvailable) {
-      setAiGateOpen(true);
-      return;
-    }
-    primeOrganizationOnboarding(t_i18n);
-    navigate("/chat");
-  };
-  const connectedPlatforms = [...new Set(integrations.map((integration) => integration.provider).filter((provider) => provider in PLATFORM_NAMES))];
 
   const submit = () => {
     if (!form) return;
@@ -1433,7 +1393,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
                 <div className="max-w-xs space-y-1 content-compact">
                   <p>
                     {t_i18n(
-                      "What every agent and fleet reads before it ranks, scopes or estimates: your sector, regions, primary assets, software, intelligence requirements, risk appetite and costs. Agents cite the fields they used and name the ones not filled, never guess them. Each save is a new version.",
+                      "What every agent and fleet reads before it ranks, scopes or estimates: your sector, regions, primary assets, software, intelligence requirements, risk appetite and costs. Agents cite the fields they used and name the ones not filled, never guess them. Each save is recorded in the audit log.",
                     )}
                   </p>
                   <p data-testid="settings.organization.shared">{t_i18n("Shared context: the whole profile is visible to every user and every agent of this XTM One platform.")}</p>
@@ -1441,41 +1401,17 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
               }
             />
           </h3>
-          {data?.version != null && data.created_at && (
-            <p className="content-compact text-default-secondary">
-              {/* The source the API returns for the saved version: a draft of the platforms or the form; another keeps the plain line. */}
-              {data.source === "draft"
-                ? t_i18n("Version {version}, saved {date} from a draft of the platforms", { version: data.version, date: savedAt })
-                : data.source === "form"
-                  ? t_i18n("Version {version}, saved {date} from the form", { version: data.version, date: savedAt })
-                  : t_i18n("Version {version}, saved {date}", { version: data.version, date: savedAt })}
-            </p>
-          )}
         </div>
-        {/* A reader follows the profile, never edits it (#5131): no Draft, no Edit rendered. */}
-        {!reader && (!editing || setupGuide) && (
+        {/* A reader follows the profile, never edits it (#5131): no Edit rendered. Edit is the one action (#5187). */}
+        {!reader && !editing && (
           <div className="flex shrink-0 items-center gap-2">
-            {/* One "Draft" button (#1991): the platforms and the AI in one pass, one review, nothing saved before Save. */}
-            {/* A card in edit keeps the page's Edit, Draft and jumps disabled: each opens the whole form
+            {/* A card in edit keeps the page's Edit and jumps disabled: each opens the whole form
                 and would drop the card's rows without a word (UX r1 B1 on #12261). */}
             <Tip content={cardOpen ? t_i18n("Save or cancel the edit first.") : ""} wrap="auto">
-              <Button
-                variant="secondary"
-                className="gap-1.5"
-                onClick={() => setAiDraftOpen(true)}
-                disabled={isLoading || !data || cardOpen !== null}
-                data-testid="settings.organization.draft-open"
-              >
-                <Sparkles className="h-3.5 w-3.5" /> {t_i18n("Draft")}
+              <Button className="gap-1.5" onClick={startEdit} disabled={isLoading || !data || cardOpen !== null} data-testid="settings.organization.edit">
+                <Pencil className="h-3.5 w-3.5" /> {t_i18n("Edit")}
               </Button>
             </Tip>
-            {!editing && (
-              <Tip content={cardOpen ? t_i18n("Save or cancel the edit first.") : ""} wrap="auto">
-                <Button className="gap-1.5" onClick={startEdit} disabled={isLoading || !data || cardOpen !== null} data-testid="settings.organization.edit">
-                  <Pencil className="h-3.5 w-3.5" /> {t_i18n("Edit")}
-                </Button>
-              </Tip>
-            )}
           </div>
         )}
       </div>
@@ -1484,15 +1420,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       {/* One tab left on Settings (#5131, Sam 12 Dec 2026): Risk and response moved to CTEM > Cases > Configuration,
           so the profile draws no tab bar. */}
 
-      {setupGuide && editing && (
-        <p data-testid="settings.organization.setup-guide" className="rounded-sm border border-elevation-subtle p-3 content-base">
-          {t_i18n("Draft reads your platforms and documents and proposes values to review. Nothing is saved until you click Save.")}
-        </p>
-      )}
-
       {/* One compact row instead of the four figure cards (#12329): the completeness is per tab on the tab
-          bar, the fields not filled sit at the top of their tab, and onboarding stays one click away. */}
-      {/* A reader gets no fields-not-filled row and no onboarding button (UX r1 B3 on #5142): both start filling the profile. */}
+          bar, and the fields not filled sit at the top of their tab. The chat onboarding was removed with #5187. */}
+      {/* A reader gets no fields-not-filled row (UX r1 B3 on #5142): it starts filling the profile. */}
       {withHeader && !reader && missing.length > 0 && !editing && (
         <div data-testid="settings.organization.overview" className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-elevation-subtle px-3 py-2 content-base">
           <p>
@@ -1513,10 +1443,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
               );
             })}
           </p>
-          <Button data-testid="settings.organization.continue-onboarding" variant="secondary" className="gap-1.5" onClick={startOnboarding}>
-            {aiAvailable ? <MessageSquare className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
-            {t_i18n("Continue onboarding in chat")}
-          </Button>
         </div>
       )}
 
@@ -1788,21 +1714,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
             action={
               <>
                 {attention("primary_assets")}
-                {!reader && !listOpen("primary_assets") && (
-                  // An icon button: a third labelled action wraps the card title at 1080 (UX round 1 B1, #1567).
-                  <Tip content={editing || cardOpen ? t_i18n("Save or cancel the edit first.") : t_i18n("Restore from a past version")} wrap="auto">
-                    <Button
-                      variant="secondary"
-                      size="icon"
-                      aria-label={t_i18n("Restore from a past version")}
-                      data-testid="settings.organization.primary-assets-restore"
-                      disabled={editing || cardOpen !== null}
-                      onClick={() => setRestoreOpen(true)}
-                    >
-                      <Icon name="rotate-ccw" size={16} aria-hidden />
-                    </Button>
-                  </Tip>
-                )}
                 {listEditAction("primary_assets")}
                 {pasteAction("primary_assets")}
                 {listOpen("primary_assets") && (
@@ -1846,7 +1757,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
                   rowTestId="settings.organization.primary-asset-row"
                 />
               ))}
-            <OrganizationPrimaryAssetsRestoreDialog open={restoreOpen} onOpenChange={setRestoreOpen} currentVersion={data?.version ?? null} />
           </SettingsCard>
 
           {/* What the organization ships (#1432), apart from the software inventory it runs: CTEM resolves a vulnerability on one to its repositories. */}
@@ -1974,8 +1884,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
           {tab === "exposure" && (
           <div role="tabpanel" aria-label={t_i18n(PROFILE_TAB_LABELS.exposure)} className="space-y-4" data-testid="settings.organization.panel-exposure">
             {missingIn("exposure")}
-            {/* The field changes proposed outside the form, the loop trace's scope proposal first among them (CTEM-30). */}
-            {full && <OrganizationProposalsCard />}
             {/* The asset and group tables are CTEM > Inventory's, on the row APIs (#1752 slice 3b). */}
             {exposureCards((["prioritization_policy"] as const).filter(show))}
             {/* The OpenCTI PIRs, each with its own minimum score and signals switch (#2435). */}
@@ -1996,35 +1904,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
         </div>
       )}
 
-      {data && aiDraftOpen && (
-        <OrganizationAiDraftDialog
-          open={aiDraftOpen}
-          onOpenChange={setAiDraftOpen}
-          profile={formProfile ?? data.profile}
-          platforms={connectedPlatforms}
-          aiAvailable={aiAvailable}
-          // From the open form (the setup path): "Apply accepted (n)" fills the form, its own Save writes it.
-          onApply={
-            editing
-              ? (merged) => {
-                  // The form opens on the first tab with proposals; each tab the draft changed is marked (#12329).
-                  const next = toForm(merged);
-                  const before = form ? withLists(form) : next;
-                  const drafted = PROFILE_TABS.filter((key) => changedTabs(before, next).has(key));
-                  setListEdits({});
-                  setForm(next);
-                  goToTab(drafted[0] ?? null);
-                }
-              : undefined
-          }
-          // Saved from read mode: the default assistant takes over for the fields left (#11224).
-          onSaved={editing ? undefined : startOnboarding}
-        />
-      )}
       {assetsImportOpen && <OrganizationAssetsImportDialog open={assetsImportOpen} onOpenChange={setAssetsImportOpen} />}
       {pasteFor && listOpen(pasteFor) && pasteDialog(pasteFor)}
       {synced.element}
-      <AgenticGateDialogControlled open={aiGateOpen} onOpenChange={setAiGateOpen} feature={t_i18n("Continue onboarding in chat")} />
     </div>
   );
 }

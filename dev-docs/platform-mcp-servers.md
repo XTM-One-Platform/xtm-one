@@ -387,10 +387,7 @@ card entirely when none is connected.
   one (#3946):
   - `test_integration` runs `POST /integrations/{id}/test` itself, with its visibility check,
     and records the status;
-  - `list_organization_proposals` and `decide_organization_proposal`
-    (`builtin_tools/organization_proposal_review.py`) are the Settings > Organization review.
-    The administrator is re-read at the call, the decision is audited, and the decide tool is
-    `always_ask`;
   - in XTM One mode, `run_ctem_pass` and `get_ctem_pass_outcomes`
     (`ctem.ctem_mcp_admin_tools`), the administrator is re-read by `ctem_admin._admin`.
-  - A read-only key keeps `list_organization_proposals` and `get_ctem_pass_outcomes`.
+  - A read-only key keeps `get_ctem_pass_outcomes`. The organization proposal review tools
+    were removed with the profile proposals (#5187): the profile is edited in Settings > Organization.

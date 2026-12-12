@@ -156,8 +156,6 @@
  "tests/test_opencti_capability_precheck.py": 3,
  "tests/test_opencti_playbook_node_filters.py": 2,
  "tests/test_orchestration_reconciler.py": 5,
- "tests/test_organization_context_ai_draft.py": 26,
- "tests/test_organization_tracked_ai_draft.py": 24,
  "tests/test_output_schema_no_regression.py": 50,
  "tests/test_output_schema_regex.py": 11,
  "tests/test_pdf_shading.py": 3,

@@ -1217,20 +1217,6 @@ export function useCtemSignalPaths() {
   });
 }
 
-/**
- * "Propose to raise the scope" on a watchlisted signal (CTEM-30): stores an
- * organization context proposal an administrator accepts in Settings >
- * Organization. Nothing changes in the profile until then; never a gate.
- */
-export function useProposeSignalScope() {
-  const qc = useQueryClient();
-  return useMutation<{ proposal_id: string; status: string; field: string; value: string }, Error, string>({
-    mutationFn: (id) => api.post(`/ctem-signals/${encodeURIComponent(id)}/propose-scope`, {}),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["ctem-signals"] }),
-    meta: { suppressGlobalErrorToast: true },
-  });
-}
-
 /** What a person may do to signals from the Signals page (#1505; `TRIAGE_ACTIONS` in ctem_scope_gate_store.py). */
 export type CtemSignalTriageAction = "dismiss" | "restore" | "recheck";
 

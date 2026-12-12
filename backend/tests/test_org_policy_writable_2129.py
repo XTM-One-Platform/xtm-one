@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.services import organization_context as org_context
-from app.services import organization_context_proposals as proposals
+from app.services import organization_profile_changes as proposals
 
 
 def _primary() -> SimpleNamespace:
@@ -52,7 +52,7 @@ def test_a_policy_rule_change_validates_and_normalises() -> None:
 
 def test_an_invalid_policy_value_is_refused_with_its_path() -> None:
     current = org_context.OrganizationProfile().model_dump(mode="json")
-    with pytest.raises(proposals.ProposalError, match=r"prioritization_policy\.cvss_min"):
+    with pytest.raises(proposals.ProfileChangeError, match=r"prioritization_policy\.cvss_min"):
         proposals.validate_field_changes(
             _primary(),
             current,

@@ -38,7 +38,6 @@ LEGACY = {
     "loaded_hourly_rate": None,
     "currency": "EUR",
     "ticketing": {"integration": "", "project": ""},
-    "onboarding_skipped": [],
 }
 
 

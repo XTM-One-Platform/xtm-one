@@ -66,7 +66,7 @@ const OLD_OPENCTI = {
 type Counts = { new: number; updated: number; unchanged: number; skipped: number; gone?: number };
 
 const plan = ({ gone = 0, ...counts }: Counts, total: number | null = 3) => ({
-  based_on_version: 7,
+  based_on_revision: 7,
   applied: false,
   version: null,
   plan: {

@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.organization import Organization
 from app.models.organization_asset import OrganizationAssetSoftware, OrganizationSoftware, OrganizationSoftwareVersion
-from app.models.organization_context import OrganizationContextVersion
+from app.models.organization_context import OrganizationProfileRecord
 from app.services import organization_asset_store as store
 from app.services import organization_inventory_query as query
 from app.services import organization_software_store as sw
@@ -56,7 +56,7 @@ async def _setup(session: AsyncSession, rows: list[dict[str, Any]]) -> uuid.UUID
     session.add(org)
     await session.flush()
     session.add(
-        OrganizationContextVersion(organization_id=org.id, version=1, profile={"assets_exposure": rows}, source="api")
+        OrganizationProfileRecord(organization_id=org.id, revision=1, profile={"assets_exposure": rows}, source="api")
     )
     await session.flush()
     await store.ensure_built(session)

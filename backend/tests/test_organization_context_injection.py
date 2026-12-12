@@ -133,7 +133,7 @@ def test_the_index_is_generated_from_the_model() -> None:
     list_fields = {
         field
         for field, info in oc.OrganizationProfile.model_fields.items()
-        if get_origin(info.annotation) is list and field not in ("regions", "onboarding_skipped", "fx_rates")
+        if get_origin(info.annotation) is list and field not in ("regions", "fx_rates")
     }
     # The object fields read as a category (#11543, #1691): their rules or settings are their rows.
     assert {c.field for c in cats.CATEGORIES if c.field} == list_fields | {"prioritization_policy", "attack_surface"}
