@@ -33,13 +33,18 @@ LEARNED_LESSON_TOOL = "record_learned_lesson"
 _SOURCE = "builtin:learned_skill"
 
 
-def offers_learned_lesson_tool(*, is_builtin: bool) -> bool:
-    """Whether a turn or run of this agent is offered the tool (built-ins, XTM One mode only)."""
+def offers_learned_lesson_tool(*, is_builtin: bool, agent: object = None) -> bool:
+    """Whether a turn or run of this agent is offered the tool (XTM One mode only).
+
+    A built-in, or a CTEM agent (the copy of a CTEM fleet fork, any agent holding
+    the ``ctem`` group): a fork keeps learning from its operators.
+    """
     from app.core.config import settings
+    from app.services.builtin_learned_skill import is_ctem_agent
 
     if settings.is_copilot_like:
         return False
-    return bool(is_builtin)
+    return bool(is_builtin) or (agent is not None and is_ctem_agent(agent))
 
 
 def build_learned_lesson_tool(
@@ -47,7 +52,7 @@ def build_learned_lesson_tool(
 ) -> tuple[list[ToolDefinition], CallableToolExecutor]:
     """The lesson tool of built-in agent *agent_id*; versions name *run_id*."""
 
-    async def _record(title: str = "", text: str = "", mode: str = "append") -> str:
+    async def _record(title: str = "", text: str = "", mode: str = "append", scope: str = "agent") -> str:
         from app.core.database import async_session
         from app.models.agent import Agent
         from app.services import builtin_learned_skill as learned
@@ -60,10 +65,17 @@ def build_learned_lesson_tool(
         try:
             async with async_session() as db:
                 agent = await db.get(Agent, agent_uuid)
-                if agent is None or not agent.is_builtin:
-                    return "Refused: only a built-in agent keeps a learned skill."
+                if agent is None or not learned.keeps_learned_skill(agent):
+                    return "Refused: only a built-in or a CTEM agent keeps a learned skill."
                 outcome = await learned.record_lesson(
-                    db, agent, title=title, text=text, mode=mode or "append", run_id=run_id, author_id=author
+                    db,
+                    agent,
+                    title=title,
+                    text=text,
+                    mode=mode or "append",
+                    run_id=run_id,
+                    author_id=author,
+                    scope=scope or "agent",
                 )
                 await db.commit()
                 return json.dumps(outcome, ensure_ascii=False)
@@ -95,6 +107,11 @@ def build_learned_lesson_tool(
                 "title": {"type": "string", "description": "Section title, one topic."},
                 "text": {"type": "string", "description": "The lesson, at most 1500 characters."},
                 "mode": {"type": "string", "enum": ["append", "revise", "remove"]},
+                "scope": {
+                    "type": "string",
+                    "enum": ["agent", "organization"],
+                    "description": "organization (CTEM): a person's standing decision every CTEM agent reads.",
+                },
             },
             "required": ["title"],
         },

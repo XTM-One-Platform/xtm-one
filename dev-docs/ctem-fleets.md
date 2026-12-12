@@ -2901,6 +2901,32 @@ as its canonical group scoped to the functions it granted
 `tests/test_ctem_seed_user_memory_1837.py` and
 `tests/test_ctem_seed_canonical_tool_ids_1837.py`.
 
+### Learning from operators
+
+The loop adapts to each organization from its context, its integrations and
+what its operators tell it. The CTEM guardrails keep a person's own data and
+private preferences with that person, and treat a person's decision about how
+the organization runs its loop (what to propose, recommend, skip or route) as an
+organization lesson (`CTEM_OPERATOR_LEARNING_RULE` in
+`agents/builtin_agents.py`, appended to `CTEM_SEED_GUARDRAILS`). A standing
+preference ("next time", "stop proposing", "propose X instead") is applied and
+recorded with `record_learned_lesson` `scope: organization`; a one-time answer
+("not this time") stays on the case. The Gate answered listener reads the
+answer's free text for such a decision (`CTEM_GATE_LEARNING_SENTENCE`).
+
+Organization lessons land in one company-managed skill, "CTEM operator
+decisions for <organization>" (tag `ctem-operator-decisions`), bound pinned to
+every CTEM agent (tagged `ctem` or holding the `ctem` group, a fork's copies
+included), so the member that ranks or words an action reads what the
+orchestrator was told. It has its own 12,000-character budget, apart from each
+agent's learned skill, where harness workarounds live. Precedence: recorded
+decisions and the organization context win over persona defaults for judgment
+choices only (the recommended scope, the measurement order of choice, the
+route); the gates, the autonomy level, the honesty rules, OpenAEV scenario
+integrity, the re-test before close and the card quality rules stay locked. A
+copied agent of a fork keeps learning: it is offered the lesson tool and gets
+its own learned skill. Pinned by `tests/test_ctem_operator_learning_5190.py`.
+
 ### 14.1 Upgrade of an instance seeded with the eight former fleets
 
 Three optional keys of a fleet entry, read by `app/agents/fleet_seed.py`:

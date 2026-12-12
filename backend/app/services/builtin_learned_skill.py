@@ -25,6 +25,14 @@ one section per topic, appended or revised, every change a
 to the agent and pinned ``always`` so each run reads it. An administrator
 views, edits, freezes (tag :data:`FROZEN_TAG`) or clears it from the skill
 page, and reverts a lesson with the existing skill rollback.
+
+CTEM agents also share one organization skill, "CTEM operator decisions for
+<organization>" (tag :data:`OPERATOR_DECISIONS_TAG`): the standing decisions a
+person states about how the organization runs its loop ("next time, stop
+proposing X"), written with ``scope="organization"`` and bound pinned to every
+CTEM agent, a fork's agents included, so the member that ranks or words an
+action reads what the orchestrator was told. Its own cap keeps harness
+workarounds in the per-agent skills from crowding the decisions out.
 """
 
 from __future__ import annotations
@@ -50,12 +58,23 @@ SECTION_MAX_CHARS = 1500
 TITLE_MAX_CHARS = 80
 #: Share of the cap from which an answer tells the agent to consolidate (#2697).
 NEAR_CAP_RATIO = 0.9
+#: Tag of the CTEM operator-decisions skill every CTEM agent reads.
+OPERATOR_DECISIONS_TAG = "ctem-operator-decisions"
+#: Where a lesson goes: the agent's own skill, or the organization's operator decisions.
+SCOPES = ("agent", "organization")
 #: Sections a cap refusal lists, largest first, so the refusal stays short.
 _CAP_SECTIONS_LISTED = 10
 
 _EMPTY_BODY = (
     "Lessons this agent learned while working for this organization. "
     "Each section is one durable lesson; the history keeps who wrote it and in which run.\n"
+)
+
+
+_EMPTY_DECISIONS_BODY = (
+    "Standing decisions people made about how this organization runs its CTEM loop. Each section "
+    "is one decision: what it covers, who decided and when. They win over the personas' defaults for "
+    "judgment choices only, never over the gates, the autonomy level or the quality rules.\n"
 )
 
 
@@ -170,7 +189,9 @@ def apply_lesson(body: str | None, title: str, text: str, *, mode: str = "append
             raise LessonError(f"the section would pass {SECTION_MAX_CHARS} characters: revise it instead")
         gap = "\n" if section else ""
         updated = f"{current[:start]}{section}{gap}{current[end:].lstrip()}".rstrip() + "\n"
-    if len(updated) > LEARNED_SKILL_MAX_CHARS:
+    # A change that does not grow the body always passes: an over-cap skill
+    # (an administrator's edit, a rollback) can still shrink.
+    if len(updated) > LEARNED_SKILL_MAX_CHARS and len(updated) > len(current):
         raise LessonCapError(size=len(current), needed=len(updated) - len(current), sections=section_sizes(current))
     return updated
 
@@ -184,20 +205,89 @@ async def find_learned_skill(db: AsyncSession, agent_id: Any) -> Any:
     return next((s for s in rows if tag in (s.tags or [])), None)
 
 
-async def ensure_learned_skill(db: AsyncSession, agent: Any, *, author_id: uuid.UUID | None) -> Any:
-    """The learned skill of a built-in *agent*, created empty, bound and pinned ``always``.
+def keeps_learned_skill(agent: Any) -> bool:
+    """Whether *agent* keeps a learned skill: a built-in, or a CTEM agent (a fork's copy included)."""
+    return bool(getattr(agent, "is_builtin", False)) or is_ctem_agent(agent)
 
-    The binding goes on the agent's customer layer (``skill_ids``,
-    ``skill_load_modes``) and is recorded in ``customer_fields`` so the seed keeps it.
-    """
-    from app.api.v1.helpers import resolve_company_managed_owner_id
-    from app.models.agent_skill import AgentSkill
+
+def is_ctem_agent(agent: Any) -> bool:
+    """A CTEM agent: tagged ``ctem`` (a seeded one and its copies) or holding the ``ctem`` group."""
+    from app.services.organization_context import holds_ctem_tools
+
+    return "ctem" in (getattr(agent, "tags", None) or []) or holds_ctem_tools(agent)
+
+
+def _bind_pinned(agent: Any, skill: Any) -> None:
+    """Bind *skill* to *agent* pinned ``always``; a built-in keeps it on its customer layer."""
     from app.services.builtin_customer_layer import record_customer_fields
+
+    sid = str(skill.id)
+    ids = [str(s) for s in (agent.skill_ids or [])]
+    modes = dict(agent.skill_load_modes or {})
+    if sid in ids and modes.get(sid) == "always":
+        return
+    if sid not in ids:
+        agent.skill_ids = [*ids, sid]
+    modes[sid] = "always"
+    agent.skill_load_modes = modes
+    if getattr(agent, "is_builtin", False):
+        record_customer_fields(agent, {"skill_ids", "skill_load_modes"})
+
+
+async def find_operator_decisions_skill(db: AsyncSession) -> Any:
+    """The organization's CTEM operator-decisions skill, or None."""
+    from app.models.agent_skill import AgentSkill
+
+    rows = (await db.execute(select(AgentSkill).where(AgentSkill.is_company_managed.is_(True)))).scalars().all()
+    return next((s for s in rows if OPERATOR_DECISIONS_TAG in (s.tags or [])), None)
+
+
+async def ensure_operator_decisions_skill(db: AsyncSession, *, author_id: uuid.UUID | None) -> Any:
+    """The CTEM operator-decisions skill, created empty and bound pinned to every CTEM agent."""
+    from app.api.v1.helpers import resolve_company_managed_owner_id
+    from app.models.agent import Agent
+    from app.models.agent_skill import AgentSkill
     from app.services.organizations import get_primary
     from app.services.skill_versioning import create_skill_version
 
-    if not getattr(agent, "is_builtin", False):
-        raise LessonError("only a built-in agent has a learned skill")
+    skill = await find_operator_decisions_skill(db)
+    if skill is None:
+        primary = await get_primary(db)
+        org = (getattr(primary, "name", None) or "").strip() or "this organization"
+        skill = AgentSkill(
+            user_id=await resolve_company_managed_owner_id(db),
+            is_company_managed=True,
+            name=f"CTEM operator decisions for {org}"[:200],
+            description="Standing decisions people made about how this organization runs its CTEM loop. Read it each run.",
+            content=_EMPTY_DECISIONS_BODY,
+            tags=[LEARNED_TAG, OPERATOR_DECISIONS_TAG],
+            enabled=True,
+            hide_from_chat=True,
+        )
+        db.add(skill)
+        await db.flush()
+        await create_skill_version(db, skill, author_id=author_id, commit_message="created empty")
+    for member in (await db.execute(select(Agent))).scalars().all():
+        if is_ctem_agent(member):
+            _bind_pinned(member, skill)
+    return skill
+
+
+async def ensure_learned_skill(db: AsyncSession, agent: Any, *, author_id: uuid.UUID | None) -> Any:
+    """The learned skill of *agent* (a built-in or a CTEM agent), created empty, bound and pinned ``always``.
+
+    On a built-in the binding goes on the customer layer (``skill_ids``,
+    ``skill_load_modes``) and is recorded in ``customer_fields`` so the seed
+    keeps it. A CTEM agent is also bound to the operator-decisions skill when
+    the organization has one, so a fork made after the first decision reads it.
+    """
+    from app.api.v1.helpers import resolve_company_managed_owner_id
+    from app.models.agent_skill import AgentSkill
+    from app.services.organizations import get_primary
+    from app.services.skill_versioning import create_skill_version
+
+    if not keeps_learned_skill(agent):
+        raise LessonError("only a built-in or a CTEM agent has a learned skill")
     skill = await find_learned_skill(db, agent.id)
     if skill is None:
         primary = await get_primary(db)
@@ -217,15 +307,11 @@ async def ensure_learned_skill(db: AsyncSession, agent: Any, *, author_id: uuid.
         db.add(skill)
         await db.flush()
         await create_skill_version(db, skill, author_id=author_id, commit_message="created empty")
-    sid = str(skill.id)
-    ids = [str(s) for s in (agent.skill_ids or [])]
-    modes = dict(agent.skill_load_modes or {})
-    if sid not in ids or modes.get(sid) != "always":
-        if sid not in ids:
-            agent.skill_ids = [*ids, sid]
-        modes[sid] = "always"
-        agent.skill_load_modes = modes
-        record_customer_fields(agent, {"skill_ids", "skill_load_modes"})
+    _bind_pinned(agent, skill)
+    if is_ctem_agent(agent):
+        decisions = await find_operator_decisions_skill(db)
+        if decisions is not None:
+            _bind_pinned(agent, decisions)
     return skill
 
 
@@ -238,11 +324,19 @@ async def record_lesson(
     mode: str,
     run_id: str | None,
     author_id: uuid.UUID | None,
+    scope: str = "agent",
 ) -> dict[str, Any]:
-    """Write one lesson into *agent*'s learned skill, as a new version naming *run_id*."""
+    """Write one lesson into *agent*'s learned skill, or with *scope* ``organization``
+    into the CTEM operator decisions every CTEM agent reads, as a new version naming *run_id*."""
     from app.services.skill_versioning import create_skill_version
 
+    if scope not in SCOPES:
+        raise LessonError("scope is agent or organization")
     skill = await ensure_learned_skill(db, agent, author_id=author_id)
+    if scope == "organization":
+        if not is_ctem_agent(agent):
+            raise LessonError("scope organization is for CTEM agents: write it to your own skill")
+        skill = await ensure_operator_decisions_skill(db, author_id=author_id)
     if is_frozen(skill):
         raise LessonError("an administrator froze this learned skill: nothing is written")
     head = _clean_title(title)
@@ -259,5 +353,6 @@ async def record_lesson(
         "version": version.version_number,
         "section": head,
         "mode": mode,
+        "scope": scope,
         **size_report(updated),
     }
