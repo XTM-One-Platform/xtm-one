@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** The pure half of `ExposureFindingsTable` (#5213): which of its columns a page shows. */
+/** The pure half of `SourceFindingsSection` (#5213): which of its columns a page shows. */
 import type { ExposureFindingRow } from "@/hooks/api/useCtemSignalsApi";
 
 /** Columns a page may leave out when every row of it is empty there (the identity columns never are). */

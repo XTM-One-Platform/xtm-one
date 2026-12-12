@@ -7,9 +7,10 @@
  *
  * Shown by default: the finding, its type, its trigger path, its severity, its asset, the case it joined (with the
  * case state) and its last sighting, newest first. Behind Columns: the CVE or indicator key, its state at the source
- * and its first sighting. A column empty on every row of the page is left out (no empty column on screen).
+ * and its first sighting. A column empty on every row of the page is left out (no empty column on screen). A row whose
+ * finding joined a case opens that case (the whole row, never a link in a cell, #12070).
  */
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
@@ -27,7 +28,7 @@ import { readTableState, storedPageSize } from "@/lib/data-table-state";
 import { caseDetailPath } from "../cases-kanban";
 import { CASE_STATE_LABEL, CaseStateChip } from "../cases-shared";
 import { severityLabelKey } from "../ctem-viz";
-import { nonEmptyColumns } from "./exposure-findings-table";
+import { nonEmptyColumns } from "./source-findings";
 import { FINDING_KIND_LABEL, findingKindLabel } from "./signals-sources-model";
 
 const URL_KEY = "fd_";
@@ -42,7 +43,7 @@ const FINDING_STATE_LABEL = { open: "Open (finding)", fixed: "Fixed (finding)" }
 /** The severities a finding carries, most severe first (the filter's order). */
 const SEVERITIES = ["critical", "high", "medium", "low"] as const;
 
-export function ExposureFindingsTable({
+export function SourceFindingsSection({
   provider,
   integrationId,
   pathLabel,
@@ -105,15 +106,7 @@ export function ExposureFindingsTable({
       fill: true,
       sortValue: (f) => (f.title || f.finding_key).toLowerCase(),
       csv: (f) => f.title || f.finding_key,
-      cell: (f) =>
-        f.source_link ? (
-          <a href={f.source_link} target="_blank" rel="noreferrer" className="block min-w-[12rem] text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
-            <TruncatedText text={f.title || f.finding_key} className="block" />
-          </a>
-        ) : (
-          <TruncatedText text={f.title || f.finding_key} className="block min-w-[12rem]" />
-        ),
-      interactive: true,
+      cell: (f) => <TruncatedText text={f.title || f.finding_key} className="block min-w-[12rem]" />,
     },
     {
       key: "kind",
@@ -155,15 +148,12 @@ export function ExposureFindingsTable({
       cell: (f) =>
         f.case ? (
           <span className="flex min-w-0 items-center gap-2">
-            <Link to={caseDetailPath(f.case.id)} className="min-w-0 text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
-              <TruncatedText text={f.case.title} className="block max-w-[14rem]" />
-            </Link>
+            <TruncatedText text={f.case.title} className="block max-w-[14rem]" />
             {f.case.state in CASE_STATE_LABEL && <CaseStateChip state={f.case.state as CtemCaseState} />}
           </span>
         ) : (
           <span className="whitespace-nowrap text-default-secondary">{t_i18n("No case")}</span>
         ),
-      interactive: true,
       hideable: true,
     },
     {
@@ -213,6 +203,7 @@ export function ExposureFindingsTable({
           rows={rows}
           columns={nonEmptyColumns(columns, rows)}
           rowKey={(f) => f.id}
+          rowHref={(f) => (f.case ? caseDetailPath(f.case.id) : undefined)}
           server={{ total: data?.total ?? 0 }}
           urlKey={URL_KEY}
           storageKey={STORAGE_KEY}

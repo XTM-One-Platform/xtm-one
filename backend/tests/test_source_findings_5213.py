@@ -26,7 +26,8 @@ AT = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
 
 
 def _sql(statement: Any) -> str:
-    return str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+    dialect = cast(Any, postgresql).dialect()
+    return str(statement.compile(dialect=dialect, compile_kwargs={"literal_binds": True}))
 
 
 def _row(**over: Any) -> SimpleNamespace:
@@ -80,7 +81,8 @@ class _Db:
     """Answers each execute in order and keeps the SQL it was sent."""
 
     def __init__(self, answers: list[_Result]) -> None:
-        self.answers, self.sql = answers, []
+        self.answers: list[_Result] = answers
+        self.sql: list[str] = []
 
     async def execute(self, statement: Any) -> _Result:
         self.sql.append(_sql(statement))
@@ -133,7 +135,7 @@ def test_every_sort_key_orders_with_the_id_last() -> None:
         for direction in ("asc", "desc"):
             order = ef._source_order(key, direction)
             assert len(order) == 2
-            assert str(order[-1].compile(dialect=postgresql.dialect())).startswith("exposure_findings.id")
+            assert _sql(order[-1]).startswith("exposure_findings.id")
 
 
 def test_the_page_size_is_bounded() -> None:

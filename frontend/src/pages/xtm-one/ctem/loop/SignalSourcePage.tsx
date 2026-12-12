@@ -11,7 +11,7 @@
  *   (`PlatformSourceEnableDialog`), and for a custom webhook its setup, secret rotation, test delivery and mapping
  *   (`WebhookSourceDialog`);
  * - Activity: its findings of the last 30 days, its last finding, and its signals;
- * - Findings: every finding it produced, paged on the server (`ExposureFindingsTable`, #5213).
+ * - Findings: every finding it produced, paged on the server (`SourceFindingsSection`, #5213).
  * Pause keeps its routes; Remove takes them with it, the confirmation naming the paths it feeds.
  */
 import { useMemo, useState, type ReactNode } from "react";
@@ -67,7 +67,7 @@ import {
   sourcesOfPath,
 } from "./signals-sources-model";
 import { WebhookSourceDialog } from "./WebhookSourceDialog";
-import { ExposureFindingsTable } from "./ExposureFindingsTable";
+import { SourceFindingsSection } from "./SourceFindingsSection";
 
 /** The tone of the source's state chip, as the path page draws its status: never green unless it reads signals. */
 const SOURCE_STATE_TONE: Record<AddedSourceState, HotTone> = {
@@ -561,7 +561,7 @@ export default function SignalSourcePage() {
             </CardContent>
           </Card>
 
-          <ExposureFindingsTable provider={source.provider} integrationId={source.integration_id} pathLabel={(id) => t_i18n(pathById.get(id)?.label ?? id)} />
+          <SourceFindingsSection provider={source.provider} integrationId={source.integration_id} pathLabel={(id) => t_i18n(pathById.get(id)?.label ?? id)} />
 
           {isAdmin && <AddPathsDialog source={source} paths={paths} open={addingPaths} onOpenChange={setAddingPaths} />}
           {isAdmin && hook && <WebhookSourceDialog open={hookOpen} pathId={hook.trigger_path} pathLabel={t_i18n(pathById.get(hook.trigger_path)?.label ?? hook.trigger_path)} source={hook} onClose={() => setHookOpen(false)} />}

@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import type { ExposureFindingRow } from "@/hooks/api/useCtemSignalsApi";
 import { exposureSourceFindingsUrl } from "@/hooks/api/useCtemSignalsApi";
-import { nonEmptyColumns } from "./exposure-findings-table";
+import { nonEmptyColumns } from "./source-findings";
 
 const row = (over: Partial<ExposureFindingRow> = {}): ExposureFindingRow => ({
   id: "f1",

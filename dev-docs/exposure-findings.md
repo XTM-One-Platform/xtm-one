@@ -63,6 +63,16 @@ query); `PUT /intake/{integration_id}` `{"enabled": bool}` switches it. The
 filter (`FindingFilter`, `filter_clauses`) is the one the distributors'
 preview and push use.
 
+`GET /by-source` (every CTEM right, as the source page, XTM One mode) reads
+the findings of one signal source for the last section of its page
+(`SourceFindingsSection`): `provider`, `integration_id` (empty: every
+integration), the kind, state and severity filters, `q`, a sort key of
+`SOURCE_SORT_KEYS` (severity sorts by rank, the id last so a page is stable),
+`offset` and `limit` (at most `SOURCE_PAGE_MAX`). It answers the page and the
+total of every match; each row carries the case its signal joined
+(`cases_of_findings`: same provider, finding `external_id` = signal
+`source_external_id`, organization-scoped on both sides).
+
 ## Configuration page
 
 `/ctem/signals/configuration/<tab>` (frontend `SignalsConfiguration`), opened
