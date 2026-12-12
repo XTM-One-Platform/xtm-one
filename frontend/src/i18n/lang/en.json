@@ -24413,5 +24413,14 @@
   "The person or team that decides a case card when its owner cannot decide and no member of the owning team can.": "The person or team that decides a case card when its owner cannot decide and no member of the owning team can.",
   "Example: a security leads team that decides.": "Example: a security leads team that decides.",
   "Read by the decision routing of every case card.": "Read by the decision routing of every case card.",
-  "Empty: the CTEM Operators decide.": "Empty: the CTEM Operators decide."
+  "Empty: the CTEM Operators decide.": "Empty: the CTEM Operators decide.",
+  "Code flaw": "Code flaw",
+  "Misconfiguration": "Misconfiguration",
+  "Search cases by title": "Search cases by title",
+  "Search findings": "Search findings",
+  "No case matches this search": "No case matches this search",
+  "No finding matches these filters": "No finding matches these filters",
+  "No finding on this asset.": "No finding on this asset.",
+  "No open case on the assets of this group.": "No open case on the assets of this group.",
+  "No finding on the assets of this group.": "No finding on the assets of this group."
 }
