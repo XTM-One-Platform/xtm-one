@@ -750,6 +750,11 @@ async def test_the_mobilization_tool_path_without_ticketing_is_a_reason(monkeypa
     assert answer == {"connected": False, "reason": tk.NOT_CONNECTED, "settings": tk.SETTINGS_PATH}
 
 
+def test_the_settings_link_opens_the_ticket_behaviour_card_on_the_response_tab() -> None:
+    # #5224: the Ticket behaviour card moved to the Response tab with #5151; the Risk tab has no such card.
+    assert tk.SETTINGS_PATH == "/ctem/cases/configuration/response?card=ticketing"
+
+
 def test_the_ticket_creation_is_never_paused_by_the_mobilize_gate() -> None:
     """#1675: the Mobilize decision is one work item; sync_ctem_case_ticket always runs."""
     from app.agents.builtin_fleet_docs import BUILTIN_FLEET_STRUCTURED
