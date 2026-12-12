@@ -24410,5 +24410,6 @@
   "Artifact": "アーティファクト",
   "Resize the artifact panel": "アーティファクトパネルのサイズを変更",
   "The artifact could not be opened": "アーティファクトを開けませんでした",
-  "Open {filename}": "{filename} を開く"
+  "Open {filename}": "{filename} を開く",
+  "Drafted detection rules": "作成済みの検知ルール"
 }
