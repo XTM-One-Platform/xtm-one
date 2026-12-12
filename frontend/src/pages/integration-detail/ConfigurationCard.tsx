@@ -42,6 +42,7 @@ import { useApprovalsInUse } from "@/hooks/api/useToolApprovals";
 import type { Integration, ProviderCatalogItem } from "@/types";
 import { RegistrationEditableFields } from "./RegistrationEditableFields";
 import { usesAdminOAuthApp } from "./admin-oauth-app";
+import { ExtraConfigField } from "./ExtraConfigValue";
 
 /**
  * `canManage` gates editing with every lock applied; `isRegistrationOnly`
@@ -133,6 +134,11 @@ export function ConfigurationCard({ integration, catalogEntry, canManage, isRegi
   // JSON type through the edit form instead of degrading to strings.
   const schemaTypeByKey = new Map(
     (catalogEntry?.settings_schema ?? []).map((s) => [s.key, s.type]),
+  );
+  // The catalog's own label of each event, so a managed webhook's events read as words (#5207).
+  const eventLabels = useMemo<Record<string, string>>(
+    () => Object.fromEntries((catalogEntry?.available_events ?? []).map((e) => [e.event, e.label])),
+    [catalogEntry],
   );
   // Shared with the creation form; mirrors what the API redacts.
   const isSecretKey = (key: string) => isSecretExtraKey(key, schemaTypeByKey.get(key));
@@ -594,14 +600,12 @@ export function ConfigurationCard({ integration, catalogEntry, canManage, isRegi
               notice: it says "the fields below", which must be only the editable ones. */}
           {integration.extra_config && Object.entries(integration.extra_config)
             .filter(([key]) => !isSecretKey(key) && !(hiddenExtraKeys ?? []).includes(key) && !registrationEditableKeys.includes(key))
+            /* extra_config values can be non-strings (booleans from bundle
+               toggles, arrays like Jira sites, the managed GitHub webhooks):
+               read as words, lists and chips, never raw JSON or a raw key, and
+               an empty value renders nothing, its label included (#5207). */
             .map(([key, value]) => (
-              <div key={key}>
-                <div className="content-compact text-default-secondary mb-1">{editableExtraFields[key] || key}</div>
-                {/* extra_config values can be non-strings (booleans from bundle
-                    toggles, arrays like Jira sites) — serialize instead of
-                    rendering "[object Object]" */}
-                <p className="content-base font-mono-plex">{typeof value === "string" ? value : JSON.stringify(value)}</p>
-              </div>
+              <ExtraConfigField key={key} configKey={key} value={value} catalogLabel={editableExtraFields[key]} eventLabels={eventLabels} />
             ))
           }
           {isRegistrationOnly && (
