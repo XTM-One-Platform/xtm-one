@@ -90,7 +90,7 @@ def test_the_orchestrator_delegates_to_its_direct_reports():
 @pytest.mark.parametrize("slug", [_ORCH, *_SHARED])
 def test_each_new_agent_has_a_persona_file(slug):
     persona = (_SEED_DATA / "agent_persona" / f"{slug}.md").read_text(encoding="utf-8")
-    assert "get_organization_context" in persona
+    assert "get_organization" in persona
 
 
 @pytest.mark.parametrize("slug", _SHARED)

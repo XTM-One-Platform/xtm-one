@@ -11,7 +11,8 @@ remediation item a person or a case delete had cancelled weeks before.
 Now:
 
 - every entry carries ``key``, the gap key (``openaev:detection-desk:gap:<asset>:<technique>:<root
-  cause>``, :data:`app.agents.openaev_detection_desk.GAP_KEY_SHAPE`), and the prompts write the list
+  cause>``, :data:`app.agents.openaev_detection_desk.GAP_KEY_SHAPE`; #5206: a gap of a CTEM case
+  carries the case id before the asset, the ``decision_key`` the case tool answers), and the prompts write the list
   with ``unique_by_json {"open_gaps": "key"}`` (:data:`OPEN_GAPS_UNIQUE_BY`);
 - :func:`normalise_open_gaps` derives the key of an entry in any of the old shapes and folds two
   entries of one gap into one (the keyed entry's fields win, the other's fill the blanks); an entry
@@ -122,6 +123,8 @@ _TECHNIQUE_FIELDS = ("technique_id", "technique", "tech", "t")
 _ROOT_FIELDS = ("root_cause", "rc", "cause")
 _ITEM_FIELDS = ("item_id", "item", "remediation_item", "remediation_item_id", "work_item_id")
 _KEY_FIELDS = ("key", "gap_key", "gap", "item", "correlation_key")
+#: #5206: the field naming the CTEM case a gap was proposed on.
+_CASE_FIELDS = ("ctem_case_id", "case_id")
 
 #: #5107: where the gaps that left the desk state for good are kept (abandoned, re-test unavailable).
 GAPS_ARCHIVE_KEY = f"{STATE_KEY}:gaps-archive"
@@ -165,6 +168,9 @@ def _canonical(key: str) -> str:
     parts = key[len(GAP_PREFIX) :].split(":")
     if len(parts) == 3 and all(p.strip() for p in parts):
         return f"{GAP_PREFIX}{detection_gap_key(parts[0], parts[1], parts[2])}"
+    if len(parts) == 4 and _UUID.match(parts[0]) and all(p.strip() for p in parts[1:]):
+        # #5206: a gap of a CTEM case, its case first.
+        return f"{GAP_PREFIX}{parts[0].lower()}:{detection_gap_key(parts[1], parts[2], parts[3])}"
     return key
 
 
@@ -172,7 +178,8 @@ def is_valid_gap_key(key: str) -> bool:
     """Whether *key* is a gap key a remediation item can carry (#5107). Pure.
 
     A configuration item key (followed by a platform type), or ``<asset>:<technique>:<root cause>``
-    after the gap prefix, three non-empty parts, the cause one of the enumerated root causes.
+    after the gap prefix, three non-empty parts, the cause one of the enumerated root causes; #5206:
+    a gap of a CTEM case carries the case id (a uuid) before those three parts.
     """
     if not isinstance(key, str):
         return False
@@ -181,6 +188,8 @@ def is_valid_gap_key(key: str) -> bool:
     if not key.startswith(GAP_PREFIX):
         return False
     parts = key[len(GAP_PREFIX) :].split(":")
+    if len(parts) == 4 and _UUID.match(parts[0]):
+        parts = parts[1:]
     return len(parts) == 3 and all(p.strip() and p == p.strip() for p in parts) and parts[2] in ROOT_CAUSES
 
 
@@ -206,7 +215,10 @@ def gap_entry_key(entry: dict[str, Any], item_keys: dict[str, str] | None = None
             return _canonical(value.strip())
     asset, technique, root = _text(entry, _ASSET_FIELDS), _text(entry, _TECHNIQUE_FIELDS), _text(entry, _ROOT_FIELDS)
     if asset and technique and root:
-        return f"{GAP_PREFIX}{detection_gap_key(asset, technique, root)}"
+        # #5206: a gap of a CTEM case is that case's own gap, keyed with the case first.
+        case = _text(entry, _CASE_FIELDS).lower()
+        scope = f"{case}:" if _UUID.match(case) else ""
+        return f"{GAP_PREFIX}{scope}{detection_gap_key(asset, technique, root)}"
     item = entry_item_id(entry)
     found = (item_keys or {}).get(item, "") if item else ""
     if found.startswith(GAP_PREFIX):
