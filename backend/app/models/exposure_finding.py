@@ -15,7 +15,18 @@ findings, so they can be distributed (#4639) without opening a CTEM case.
   marks a finding it no longer lists fixed; a cut read closes nothing.
 - ``last_used_at`` moves when a path routed the finding (or, from S2, a
   destination took it); a finding unused for
-  ``EXPOSURE_FINDINGS_UNUSED_RETENTION_DAYS`` is deleted.
+  ``EXPOSURE_FINDINGS_UNUSED_RETENTION_DAYS`` is deleted, unless it is linked
+  to an inventory asset (#5204).
+- ``asset_id`` is the canonical inventory asset the finding is on (#5204),
+  resolved with the inventory identity index (``services/exposure_finding_assets``).
+  It carries no foreign key: the canonical store is rewritten by
+  delete-and-insert keeping the asset ids (``refresh_clusters``,
+  ``rebuild_from_records``), and an ``ON DELETE SET NULL`` would drop every link
+  at each rebuild. An id whose asset is gone is read as unlinked and resolved
+  again by the hourly pass. ``asset_linked_at`` is when the link was last
+  resolved (``None``: never tried); retention never deletes a finding the
+  linker has not tried, so a finding on an asset is never deleted before its
+  link is known. A linked finding still moves to ``fixed`` as before.
 - A secret is kept by its fingerprint, never its value.
 
 ``ExposureIntake`` is the intake switch of one integration, stored apart from
@@ -68,6 +79,8 @@ class ExposureFinding(Base):
         Index("ix_exposure_findings_org_source", "organization_id", "source_provider", "state"),
         # The retention pass: the findings no path and no destination used lately.
         Index("ix_exposure_findings_last_used", "last_used_at"),
+        # #5204: the findings of one asset (the asset and asset group pages), open first, newest sighting first.
+        Index("ix_exposure_findings_org_asset", "organization_id", "asset_id", "state", "last_seen_at"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -107,6 +120,10 @@ class ExposureFinding(Base):
     fixed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: The last time a path routed it or a destination took it; null: never used.
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: #5204: the canonical inventory asset it is on (``organization_assets.id``, no foreign key: see above).
+    asset_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    #: #5204: when its asset link was last resolved; null: never tried (retention then keeps it).
+    asset_linked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
 

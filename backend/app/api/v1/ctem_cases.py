@@ -270,6 +270,10 @@ async def list_ctem_cases(
     limit: int = Query(default=50, ge=1, le=store.MAX_PAGE),
     offset: int = Query(default=0, ge=0),
     include_demo: bool = Query(default=False),
+    asset_group: uuid.UUID | None = Query(default=None),
+    open_only: bool = Query(default=False),
+    sort: Literal["title", "state", "priority", "due"] | None = Query(default=None),
+    order: Literal["asc", "desc"] = Query(default="asc"),
     *,
     response: Response,
     db: AsyncSession = Depends(get_db),
@@ -284,6 +288,11 @@ async def list_ctem_cases(
     ``include_demo`` adds the demo copies (#3475), hidden from the list, the board and the counts
     otherwise; administrators only, ignored for anyone else. The ``Server-Timing`` header names
     the time of each phase (#1986).
+
+    #5204: ``asset_group`` keeps the cases on any asset of that inventory group, each case once (the
+    asset group page); ``open_only`` keeps every case not resolved; ``sort`` (``title``, ``state``,
+    ``priority``, ``due``) and ``order`` order the whole filtered set before the page; ``total``
+    answers the rows of that set, so a table pages on the server.
     """
     _require_xtm_one()
     include_demo = include_demo and bool(getattr(user, "is_admin", False))
@@ -301,7 +310,11 @@ async def list_ctem_cases(
             "details_unavailable": [],
             "details_unavailable_reasons": {},
             "ticketing": {"connected": False, "reason": ticketing.NOT_CONNECTED, "settings": ticketing.SETTINGS_PATH},
+            "total": 0,
         }
+    group_names: tuple[str, ...] | None = None
+    if asset_group is not None:
+        group_names = await _asset_group_names(db, primary.id, asset_group)
     # Cases stay current with no button (s.4.3): a viewer whose last recompute is
     # older than the interval gets one in the background; the list re-reads on its frame.
     from app.services import ctem_cases_refresh as refresh
@@ -320,12 +333,15 @@ async def list_ctem_cases(
             asset=asset,
             primary_asset=primary_asset,
             signal_types=tuple(signal_types),
+            asset_names=group_names,
+            open_only=open_only,
         ),
         continuation=offset > 0,
     )
     view, counts = read.view, read.counts
+    ordered = sort_rows(read.rows, sort, order) if sort else read.rows
     # Each page owns its rows: the phases below write on them, the shared read stays as built.
-    rows = copy.deepcopy(read.rows[max(0, offset) : max(0, offset) + max(1, limit)])
+    rows = copy.deepcopy(ordered[max(0, offset) : max(0, offset) + max(1, limit)])
     # The CTEM phase of each case on the page and what it waits on (#1503): the list groups by
     # phase, the Kanban lays its columns out by it, a case waiting for decision says on whom.
     from app.services import ctem_case_delete as case_delete
@@ -377,6 +393,8 @@ async def list_ctem_cases(
         "freshness": fresh,
         # The label of each trigger path a row's signal_types names (#2556): the Signal type filter.
         "signal_types": SIGNAL_TYPE_LABELS,
+        # #5204: the rows of the whole filtered read, so a table pages on the server.
+        "total": len(read.rows),
     }
     response.headers["Server-Timing"] = view_of.server_timing(phases)
     # The same phases in the logs (#4152): the list p90 is read from them, never from a browser.
@@ -398,6 +416,56 @@ class _ListFilters:
     asset: str | None
     primary_asset: str | None
     signal_types: tuple[str, ...]
+    #: #5204: the asset names of an asset group (``None``: no group filter).
+    asset_names: tuple[str, ...] | None = None
+    open_only: bool = False
+
+
+#: #5204: the priority rank the ``priority`` sort reads, most urgent first.
+_PRIORITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+
+
+def sort_rows(rows: list[dict[str, Any]], sort: str, order: str) -> list[dict[str, Any]]:
+    """*rows* ordered by one list column (#5204), the list order kept as the tie-break; a missing due date last."""
+    reverse = order == "desc"
+    if sort == "due":
+        dated = [r for r in rows if r.get("due_at")]
+        undated = [r for r in rows if not r.get("due_at")]
+        return sorted(dated, key=lambda r: str(r["due_at"]), reverse=reverse) + undated
+    if sort == "priority":
+        return sorted(rows, key=lambda r: _PRIORITY_ORDER.get(str(r.get("priority")), 9), reverse=reverse)
+    if sort == "state":
+        rank = {s: i for i, s in enumerate(CASE_STATES)}
+        return sorted(rows, key=lambda r: rank.get(str(r.get("state")), len(rank)), reverse=reverse)
+    return sorted(rows, key=lambda r: str(r.get("title") or "").casefold(), reverse=reverse)
+
+
+async def _asset_group_names(db: AsyncSession, organization_id: uuid.UUID, group_id: uuid.UUID) -> tuple[str, ...]:
+    """The names of the inventory assets of one asset group, and their records' names (#5204); 404 when unknown."""
+    from sqlalchemy import select
+
+    from app.models.organization_asset import OrganizationAsset
+    from app.models.organization_asset_record import OrganizationAssetGroup
+    from app.services.organization_asset_store import assets_in_groups
+
+    found = (
+        await db.execute(
+            select(OrganizationAssetGroup.id).where(
+                OrganizationAssetGroup.organization_id == organization_id, OrganizationAssetGroup.id == group_id
+            )
+        )
+    ).scalar()
+    if found is None:
+        raise HTTPException(status_code=404, detail="No asset group with this id")
+    names = (
+        await db.execute(
+            select(OrganizationAsset.name).where(
+                OrganizationAsset.organization_id == organization_id,
+                OrganizationAsset.id.in_(assets_in_groups(organization_id, [group_id])),
+            )
+        )
+    ).scalars()
+    return tuple(sorted({str(n) for n in names if str(n or "").strip()}))
 
 
 @dataclass(frozen=True)
@@ -524,6 +592,8 @@ async def _list_read(db: AsyncSession, filters: _ListFilters) -> _ListRead:
             limit=len(cases) + 1,
             offset=0,
             owner_group_ids=owner_groups,
+            asset_names=filters.asset_names,
+            open_only=filters.open_only,
         )
     lap("rows")
     with view_of.timed_sync("visibility"):

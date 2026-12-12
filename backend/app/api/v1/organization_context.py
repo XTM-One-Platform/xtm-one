@@ -1876,6 +1876,94 @@ async def list_asset_group_members(
     }
 
 
+FindingSort = Literal["finding", "kind", "severity", "state", "source", "first_seen", "last_seen"]
+
+
+async def _findings_reader(db: AsyncSession, user: User) -> None:
+    """#5204: the findings of an asset are CTEM data: XTM One mode and a CTEM read right, as the findings API reads."""
+    from app.api.v1.exposure_findings import require_ctem_reader
+
+    await require_ctem_reader(db=db, user=user)
+
+
+@router.get("/assets/{asset_id}/findings")
+async def list_asset_findings(
+    asset_id: uuid.UUID,
+    state: list[Literal["open", "fixed"]] = Query(default=[]),
+    q: str = Query(default="", max_length=100),
+    sort: FindingSort | None = Query(default=None),
+    order: Literal["asc", "desc"] = Query(default="asc"),
+    limit: int = Query(default=25, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """One page of the exposure findings on one inventory asset (#5204): open first, newest sighting first.
+
+    ``state`` narrows the page and its ``total``; ``counts`` (open, fixed) stay those of the whole asset.
+    """
+    from sqlalchemy import select
+
+    from app.models.organization_asset import OrganizationAsset
+    from app.services import exposure_finding_assets
+
+    await _findings_reader(db, user)
+    org = await _built_store(db)
+    if (
+        org is None
+        or (
+            await db.execute(
+                select(OrganizationAsset.id).where(
+                    OrganizationAsset.organization_id == org, OrganizationAsset.id == asset_id
+                )
+            )
+        ).scalar()
+        is None
+    ):
+        raise HTTPException(status_code=404, detail="Asset not found")
+    return await exposure_finding_assets.list_for_assets(
+        db, org, asset_id, states=state, q=q, sort=sort or "", order=order, limit=limit, offset=offset
+    )
+
+
+@router.get("/asset-groups/{group_id}/findings")
+async def list_asset_group_findings(
+    group_id: uuid.UUID,
+    state: list[Literal["open", "fixed"]] = Query(default=[]),
+    q: str = Query(default="", max_length=100),
+    sort: FindingSort | None = Query(default=None),
+    order: Literal["asc", "desc"] = Query(default="asc"),
+    limit: int = Query(default=25, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """One page of the exposure findings on every inventory asset of one asset group (#5204), joined on the link."""
+    from app.services import exposure_finding_assets
+    from app.services import organization_asset_records as records
+    from app.services.organization_asset_store import assets_in_groups
+
+    await _findings_reader(db, user)
+    org = await _built_store(db)
+    if org is None:
+        raise HTTPException(status_code=404, detail="No asset group with this id")
+    try:
+        group = await records.get_group(db, org, group_id)
+    except records.RecordError as exc:
+        raise _record_http_error(exc) from None
+    return await exposure_finding_assets.list_for_assets(
+        db,
+        org,
+        assets_in_groups(org, [group.id]),
+        states=state,
+        q=q,
+        sort=sort or "",
+        order=order,
+        limit=limit,
+        offset=offset,
+    )
+
+
 @router.get("/primary-assets/link-counts")
 async def list_primary_asset_link_counts(
     db: AsyncSession = Depends(get_db),

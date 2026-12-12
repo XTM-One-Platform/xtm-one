@@ -2741,7 +2741,9 @@ class Settings(BaseSettings):
     ctem_signal_watchlist_retention_days: int = 90
     #   - #4642: an exposure finding (``exposure_findings``) no CTEM path and no
     #     distribution destination used, not seen for this many days, is deleted.
-    #     0 keeps them.
+    #     #5204: only a finding linked to no inventory asset; a finding on an
+    #     asset stays (it still moves to fixed) and comes under this rule again
+    #     once its asset leaves the inventory. 0 keeps them.
     exposure_findings_unused_retention_days: int = 30
     #   - The same for an unmatched (``to_validate``) signal; within the window it
     #     is also the bound of the profile-change re-decision (``recheck_parked``),
