@@ -68,6 +68,12 @@ def _pages(total: int, size: int = 50) -> list[dict[str, Any]]:
     return pages
 
 
+@pytest.fixture(autouse=True)
+def _no_retry_wait(monkeypatch):
+    """#5095: the jittered wait before a 500 is tried again is not slept in tests."""
+    monkeypatch.setattr(df, "_INCIDENTS_RETRY_DELAY", 0.0)
+
+
 async def _run(monkeypatch, graph: _Graph, name: str, **arguments: Any):
     monkeypatch.setattr(df, "safe_request", graph)
     return await _run_with_request(monkeypatch, name, **arguments)
@@ -331,7 +337,9 @@ async def test_two_timeouts_answer_the_error(monkeypatch):
 @pytest.mark.asyncio
 async def test_a_failure_after_the_first_page_says_where_to_resume(monkeypatch):
     first = {"value": [_incident(n) for n in range(50)], "@odata.nextLink": f"{_URL}?$skiptoken=p50"}
-    graph = _Graph([first, "Error: Microsoft Defender server error (500) while trying to list incidents."])
+    error = "Error: Microsoft Defender server error (500) while trying to list incidents."
+    # #5095: the 500 is tried once more before the partial answer.
+    graph = _Graph([first, error, error])
 
     result = await _run(monkeypatch, graph, "list_defender_incidents", count=100)
 
@@ -347,7 +355,8 @@ async def test_a_failure_after_the_first_page_says_where_to_resume(monkeypatch):
 async def test_a_server_error_after_pages_keeps_the_json_export_partial(monkeypatch):
     """#4770: a 5xx takes the same path as a timeout: what was read, partial, a token and a hint."""
     error = "Error: Microsoft Defender server error (500) while trying to list incidents."
-    graph = _Graph([*_skip_pages(100), error])
+    # #5095: the page is tried twice, then once more without $expand=alerts.
+    graph = _Graph([*_skip_pages(100), error, error, error])
 
     result = await _run(
         monkeypatch, graph, "list_defender_incidents", created_after="2026-06-01", count=1000, output="json"
@@ -360,8 +369,7 @@ async def test_a_server_error_after_pages_keeps_the_json_export_partial(monkeypa
     assert body["error"] == error
     assert _skip_of(body["next_page"]) == "100"
     assert "output='text'" in body["hint"]
-    # A 5xx is not a timeout: the page is not tried a second time.
-    assert len(graph.calls) == 3
+    assert len(graph.calls) == 5
 
 
 def _skip_of(url: str) -> str:
