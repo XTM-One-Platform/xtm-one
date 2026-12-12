@@ -50,7 +50,37 @@ closes nothing.
 `last_used_at` moves when a path routed the finding (or, from S2, a
 destination took it). The `exposure findings retention` background pass
 (hourly) deletes the findings not seen and not used for
-`EXPOSURE_FINDINGS_UNUSED_RETENTION_DAYS` (30 by default, 0 keeps them).
+`EXPOSURE_FINDINGS_UNUSED_RETENTION_DAYS` (30 by default, 0 keeps them), but
+only the ones on no inventory asset (#5204): a finding linked to an asset is
+kept whatever its age (it still moves to `fixed`), and one whose link was never
+resolved is kept until the linker has tried it.
+
+## Inventory asset link (#5204)
+
+`asset_id` is the canonical inventory asset (`organization_assets.id`) the
+finding is on, `asset_linked_at` when that link was last resolved
+(`services/exposure_finding_assets.py`). The resolution reuses the inventory
+identity index (`organization_asset_store.identifier_index`, the tiers of
+`lookup_assets`): the source reference `(provider, asset_key)` of a record
+first, else the asset key and each identity key, the first naming exactly one
+asset. It runs at record time for the assets a read wrote (in a savepoint) and
+in the hourly pass before the retention for the rest: rows never tried (the
+backfill of the rows of before #5204, a bounded batch per organization), rows
+whose asset left the inventory (unlinked, then under the 30-day rule), and
+unlinked rows tried before the inventory last changed (a re-keyed or merged
+asset). The column carries no foreign key: the canonical store is rewritten by
+delete-and-insert keeping its ids, and `ON DELETE SET NULL` would drop every
+link at each rebuild; reads join the existing assets.
+
+Reads: `GET /api/v1/organization-context/assets/{id}/findings` and
+`GET /api/v1/organization-context/asset-groups/{id}/findings` (a CTEM read
+right, XTM One mode): offset pages up to 500, `sort` (finding, kind, severity,
+state, source, first_seen, last_seen) and `order`, `state` (open, fixed), `q`,
+the `total` of the filter and `counts` by state; the group read joins
+`organization_asset_store.assets_in_groups` on the indexed link. The asset and
+asset group pages draw them, with the open cases of the asset or group from
+`GET /ctem-cases?asset=` / `?asset_group=` (`open_only`, `sort`, `order`, `q`,
+`total`).
 
 ## Read API
 
@@ -88,15 +118,8 @@ The same group serves the CTEM settings reads of `builtin_tools/ctem_settings.py
 (#5188): `get_ctem_signals_settings` (signal sources, attack surface, evidence
 health, owned domains, address ranges, intelligence policy) and
 `get_ctem_cases_settings` (prioritization policy, case attention, default owner,
-recompute, ticketing, validation groups, reachability controls, posture target,
-risk appetite, decision fallback),
-and `get_inventory_summary` (counts and syncs), with the CTEM read right. The
-writes sit on the same tiles (#5222): `update_ctem_signals_settings` (owned
-domains, address ranges, attack surface, evidence health) on signals and
-`update_ctem_cases_settings` (the prioritization policy rules, the validation
-sample) on ctem, administrators only, validated and versioned as
-`update_organization` saves; `update_organization` refuses those paths and names
-the write that owns each. A
+recompute, ticketing, validation groups, reachability controls, posture target),
+and `get_inventory_summary` (counts and syncs), with the CTEM read right. A
 `get_organization` read of the former inventory or CTEM categories still
 answers for one release, under a `[DEPRECATED]` line naming the tool
 (`MOVED_CATEGORIES`).
