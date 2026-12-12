@@ -2931,6 +2931,7 @@ def record_applied_change(
     *,
     actor: str = rules.SYSTEM_ACTOR,
     now: datetime | None = None,
+    gated: bool = False,
 ) -> CtemCase:
     """Write a change applied through a bound integration under ``ctem.production_change`` (#2061).
 
@@ -2942,7 +2943,8 @@ def record_applied_change(
     outputs as ``proposed_change``, never written here. One ``applied_change`` event:
     ``from`` the integration, ``to`` the kind, ``reason`` what was pushed,
     ``evidence`` ``{ids, rollback}`` as JSON. The rollback is required: a change
-    nobody can revert is refused. An open case moves to ``remediating``. The
+    nobody can revert is refused. An open case moves to ``remediating``, unless it
+    waits on an open gate (*gated*, #5115: the event is written, the case stays). The
     gate itself is written by :func:`record_gate`. The caller commits.
     """
     import json
@@ -2978,7 +2980,7 @@ def record_applied_change(
             evidence=json.dumps({"ids": ids, "rollback": rollback}),
         )
     )
-    moved = case_status.after_applied_change(case, at, actor=actor, evidence=f"{kind} via {integration}")
+    moved = case_status.after_applied_change(case, at, actor=actor, evidence=f"{kind} via {integration}", gated=gated)
     if moved is not None:
         db.add(moved)
     return case
@@ -2996,6 +2998,7 @@ def record_treatment_plan(
     *,
     actor: str = rules.SYSTEM_ACTOR,
     now: datetime | None = None,
+    gated: bool = False,
 ) -> CtemCase:
     """Attach the OpenCRQ treatment plan a remediation decision created to the case (CTEM-18-UI, #1068).
 
@@ -3005,7 +3008,7 @@ def record_treatment_plan(
     ``evidence`` the url; the view serves the name and the url only to a viewer
     who reads OpenCRQ. *previous* is the plan already attached (the newest
     event): the same plan again writes nothing. A new plan moves an open case to
-    ``remediating`` (#1503). The caller commits.
+    ``remediating`` (#1503), unless it waits on an open gate (*gated*, #5115). The caller commits.
     """
     if not isinstance(plan, dict):
         raise rules.CaseRuleError("treatment_plan must be an object with id, name and url")
@@ -3038,7 +3041,9 @@ def record_treatment_plan(
             evidence=url or None,
         )
     )
-    moved = case_status.after_remediation_plan(case, now or datetime.now(UTC), actor=actor, evidence=url or plan_id)
+    moved = case_status.after_remediation_plan(
+        case, now or datetime.now(UTC), actor=actor, evidence=url or plan_id, gated=gated
+    )
     if moved is not None:
         db.add(moved)
     return case

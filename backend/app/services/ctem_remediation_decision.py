@@ -904,6 +904,17 @@ def decision_deadline(
     return (current + timedelta(hours=hours) if hours else None), sla
 
 
+def decision_due_at(ask: Any) -> datetime | None:
+    """The due date of a remediation decision item: its ask's deadline, in UTC (#5115). Pure.
+
+    The ask's deadline alone reaches no staleness rule: the stale flag and the
+    ``work_item.past_due`` tick read ``due_at``. ``None`` when the ask has no deadline.
+    """
+    if not isinstance(ask, dict):
+        return None
+    return _utc(ask.get("deadline"))
+
+
 def decision_description(summary: str, case_url: str, case_id: Any, decision: Decision) -> str:
     """The work item description of a waiting remediation decision (#4793).
 
