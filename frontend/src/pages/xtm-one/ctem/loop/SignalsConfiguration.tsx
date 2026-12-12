@@ -8,11 +8,12 @@
  * - Sources: one row per integration of a finding source, its intake switch (#4642: off, the integration is never
  *   read and its deliveries keep nothing), the kinds of finding it produces, its open findings of 30 days, its last
  *   sighting, the trigger paths it can feed and its state. Administrators switch the intake; a reader sees it.
+ *   Last read (#5219): when the source's findings reader last ran, "Not read yet" when none did, or its error.
  * - Paths: the trigger paths by lens and the sources each one routes (the former signal sources page, #1519),
  *   with the case opening switch.
  * - Destinations: OpenCRQ, OpenCTI and OpenAEV, each off by default, its state read live (SignalsDestinationsTab, #4787).
  */
-import { useState } from "react";
+import { useState, type HTMLAttributes } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { BackButton } from "@/components/ui/back-button";
@@ -122,6 +123,23 @@ function PathCount({ count }: { count: number }) {
   return (
     <span tabIndex={rowIsTarget ? undefined : 0} className="whitespace-nowrap tabular-nums rounded-sm" data-testid="ctem-signals-source-paths">
       {t_i18n("{count, plural, =0 {No path} one {# path} other {# paths}}", { count })}
+    </span>
+  );
+}
+
+/** A row's failed read, its error on hover: one tab stop of its own only when the row is not the target (#12070). */
+function ReadError(props: HTMLAttributes<HTMLSpanElement>) {
+  const { t_i18n } = useFormatter();
+  const rowIsTarget = useRowIsTarget();
+  return (
+    <span
+      {...props}
+      tabIndex={rowIsTarget ? undefined : 0}
+      className="flex items-center gap-1.5 whitespace-nowrap rounded-sm"
+      data-testid="ctem-signals-source-read-error"
+    >
+      <Icon name="circle-alert" size={16} className="shrink-0 text-feedback-error-primary" aria-hidden />
+      {t_i18n("Error")}
     </span>
   );
 }
@@ -251,6 +269,27 @@ function SourcesTab() {
       firstSort: "desc",
       hideable: true,
       // Steps aside below 56rem (the 844 px card at 1080), still in the Columns pill and the CSV, as on main (#4670).
+      hideBelow: "4xl",
+    },
+    {
+      // #5219: when its findings reader last ran, never "0, no error" when none ran; the error on hover.
+      key: "last_read",
+      header: "Last read",
+      cell: (r) => {
+        if (!r.findings_reader) return <span className="text-default-secondary">-</span>;
+        const run = r.last_run;
+        if (!run) return <span className="whitespace-nowrap text-default-secondary">{t_i18n("Not read yet")}</span>;
+        if (!run.error) return <DateTimeCell value={run.finished_at} />;
+        return (
+          <Tip content={t_i18n("Last read failed: {error}", { error: run.error })}>
+            <ReadError />
+          </Tip>
+        );
+      },
+      csv: (r) => (r.last_run ? r.last_run.error || r.last_run.finished_at : ""),
+      hideable: true,
+      interactive: true,
+      // Steps aside with Produces and Last finding below 56rem, so the 1080 card never scrolls.
       hideBelow: "4xl",
     },
     {

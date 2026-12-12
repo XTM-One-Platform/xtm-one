@@ -11,6 +11,8 @@
  *   (`PlatformSourceEnableDialog`), and for a custom webhook its setup, secret rotation, test delivery and mapping
  *   (`WebhookSourceDialog`);
  * - Activity: its findings of the last 30 days, its last finding, and its signals;
+ * - Findings reader (#5219): for a source with a findings reader of its own, its last run and the "Assets from
+ *   findings" option (match only, or create the asset in the inventory);
  * - Findings: every finding it produced, paged on the server (`SourceFindingsSection`, #5213).
  * Pause keeps its routes; Remove takes them with it, the confirmation naming the paths it feeds.
  */
@@ -26,6 +28,8 @@ import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { EntityPageHeader, EntityPageHeaderSkeleton } from "@/components/ui/entity-page-header";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ProviderLogo } from "@/components/ui/provider-logo";
+import { SegmentedFilter } from "@/components/ui/segmented-filter";
+import { SettingsField } from "@/components/ui/settings-form";
 import { useToast } from "@/components/ui/toast";
 import { ToneBadge, type HotTone } from "@/components/ui/tone-badge";
 import { TruncatedText } from "@/components/ui/truncated-text";
@@ -39,6 +43,8 @@ import {
   useCtemSourceCatalog,
   useCtemWebhookSources,
   useDestinationModules,
+  useSetAssetsFromFindings,
+  type AssetsFromFindings,
   type CtemAddedSource,
   type CtemPlatformSource,
   type CtemSignalPath,
@@ -155,6 +161,119 @@ function AddPathsDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** The options of "Assets from findings" (#5219) and what each one does. @i18n-keys */
+const ASSETS_FROM_FINDINGS_LABEL = { match_only: "Match only", create: "Create in inventory" } as const satisfies Record<AssetsFromFindings, string>;
+const ASSETS_FROM_FINDINGS_HELP = {
+  match_only: "A finding on no inventory asset is kept and pushed, without an asset.",
+  create: "A finding on no inventory asset creates its asset from the finding's identity, owned by this source. The asset leaves once no open finding of this source sits on it.",
+} as const satisfies Record<AssetsFromFindings, string>;
+
+/**
+ * The findings reader of a source (#5219): it reads the source's findings on its own schedule, whatever inventory
+ * sync is configured, then reconciles them in the inventory. Its last run (read, kept, skipped, then matched, on no
+ * asset, assets created and removed, or its error) and the source's "Assets from findings" option.
+ */
+function FindingsReaderCard({ source, canConfigure }: { source: CtemAddedSource; canConfigure: boolean }) {
+  const { t_i18n } = useFormatter();
+  const { toast } = useToast();
+  const { count } = useNumberFormat();
+  const setMode = useSetAssetsFromFindings();
+  const mode: AssetsFromFindings = source.assets_from_findings === "create" ? "create" : "match_only";
+  const run = source.last_run ?? null;
+  const reconciled = run && run.matched !== undefined;
+  const change = (next: AssetsFromFindings) => {
+    if (next === mode || !source.integration_id) return;
+    setMode.mutate(
+      { integrationId: source.integration_id, mode: next },
+      {
+        onSuccess: () => toast({ title: t_i18n("Option saved"), description: t_i18n("Applied at its next read."), variant: "success" }),
+        onError: (err) => toast({ title: t_i18n("The option was not changed"), description: err.message, variant: "error" }),
+      },
+    );
+  };
+  return (
+    <Card data-testid="ctem-signal-source-reader">
+      <CardHeader>
+        <CardTitle>{t_i18n("Findings reader")}</CardTitle>
+        <p className="content-compact text-default-secondary">
+          {t_i18n("Its findings are read on their own schedule, whatever inventory sync is configured.")}
+        </p>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {run ? (
+          <>
+            <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" data-testid="ctem-signal-source-reader-run">
+              <Fact label={t_i18n("Last read")}>
+                <DateTimeCell value={run.finished_at} />
+              </Fact>
+              <Fact label={t_i18n("Findings read")} testId="ctem-signal-source-reader-read">
+                <span className="tabular-nums">{count(run.read)}</span>
+              </Fact>
+              <Fact label={t_i18n("Findings kept")}>
+                <span className="tabular-nums">{count(run.written)}</span>
+              </Fact>
+              <Fact label={t_i18n("Findings skipped")}>
+                <span className="tabular-nums">{count(run.skipped)}</span>
+              </Fact>
+              {reconciled && (
+                <>
+                  <Fact label={t_i18n("Matched on an asset")} testId="ctem-signal-source-reader-matched">
+                    <span className="tabular-nums">{count(run.matched ?? 0)}</span>
+                  </Fact>
+                  <Fact label={t_i18n("On no asset")} testId="ctem-signal-source-reader-unmatched">
+                    <span className="tabular-nums">{count(run.unmatched ?? 0)}</span>
+                  </Fact>
+                  <Fact label={t_i18n("Assets created")} testId="ctem-signal-source-reader-created">
+                    <span className="tabular-nums">{count(run.assets_created ?? 0)}</span>
+                  </Fact>
+                  <Fact label={t_i18n("Assets removed")}>
+                    <span className="tabular-nums">{count(run.assets_removed ?? 0)}</span>
+                  </Fact>
+                </>
+              )}
+            </dl>
+            {run.error && (
+              <p className="flex min-w-0 items-start gap-1.5 content-compact text-feedback-error-primary" data-testid="ctem-signal-source-reader-error">
+                <Icon name="circle-alert" size={16} className="mt-0.5 shrink-0" aria-hidden />
+                <span className="min-w-0 break-words">{t_i18n("Last read failed: {error}", { error: run.error })}</span>
+              </p>
+            )}
+          </>
+        ) : (
+          <p className="content-compact text-default-secondary" data-testid="ctem-signal-source-reader-never">
+            {t_i18n("No reader ran on this source yet.")}
+          </p>
+        )}
+        <SettingsField
+          id="ctem-signal-source-assets-from-findings"
+          label={t_i18n("Assets from findings")}
+          helper={t_i18n(ASSETS_FROM_FINDINGS_HELP[mode])}
+        >
+          {canConfigure ? (
+            <SegmentedFilter
+              options={(Object.keys(ASSETS_FROM_FINDINGS_LABEL) as AssetsFromFindings[]).map((key) => ({
+                key,
+                label: t_i18n(ASSETS_FROM_FINDINGS_LABEL[key]),
+                disabled: setMode.isPending,
+              }))}
+              value={mode}
+              onChange={change}
+              selection="radio"
+              size="md"
+              ariaLabel={t_i18n("Assets from findings")}
+              testId="ctem-signal-source-assets-from-findings"
+            />
+          ) : (
+            <p className="content-base" data-testid="ctem-signal-source-assets-from-findings" data-mode={mode}>
+              {t_i18n(ASSETS_FROM_FINDINGS_LABEL[mode])}
+            </p>
+          )}
+        </SettingsField>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -560,6 +679,8 @@ export default function SignalSourcePage() {
               </dl>
             </CardContent>
           </Card>
+
+          {source.findings_reader && source.integration_id && <FindingsReaderCard source={source} canConfigure={isAdmin} />}
 
           <SourceFindingsSection provider={source.provider} integrationId={source.integration_id} pathLabel={(id) => t_i18n(pathById.get(id)?.label ?? id)} />
 

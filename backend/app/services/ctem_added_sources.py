@@ -460,9 +460,10 @@ async def list_sources(
     every integration), ``kinds`` (what its provider produces), ``findings_30d`` and ``last_seen_at`` (its
     open findings seen in 30 days and its last sighting), ``last_run`` (#5219: its findings reader's last run on
     that integration, ``None`` when no reader ran), ``assets_from_findings`` (#5219 S4: ``match_only`` or ``create``,
-    the source's option for a finding on no inventory asset). *providers*, *states* and *kinds* keep the rows
-    carrying one of them; *integration_id* keeps the rows of that integration (with one provider, the one
-    source a source page reads, whatever its rank among the others); *sort* is ``key:asc|desc`` over
+    the source's option for a finding on no inventory asset), ``findings_reader`` (#5219 S5: its provider has a
+    findings reader of its own that reconciles in the inventory, so the option applies). *providers*, *states*
+    and *kinds* keep the rows carrying one of them; *integration_id* keeps the rows of that integration (with
+    one provider, the one source a source page reads, whatever its rank among the others); *sort* is ``key:asc|desc`` over
     :data:`SORT_KEYS`. The organization's added sources are one bounded list (one row per integration of a
     signal provider), read whole, then filtered, sorted and paged, so a sort on a computed column (paths,
     state, findings) orders every match, not one page.
@@ -529,9 +530,10 @@ async def list_sources(
     counts = await intake_counts(db, organization_id)
     # #5219: what the source's findings reader did last, so a row never reads "0, no error" when nothing ran.
     runs = await last_runs(db)
-    from app.services.exposure_finding_assets import MATCH_ONLY, STATE_KEY, modes
+    from app.services.exposure_finding_assets import MATCH_ONLY, STATE_KEY, modes, reader_providers
 
     options = await modes(db)
+    readers = reader_providers()
     kinds_of = provider_kinds()
     wanted_states = {s for s in states if s}
     wanted_kinds = {k for k in kinds if k}
@@ -572,6 +574,8 @@ async def list_sources(
                 "last_seen_at": seen.get("last_seen_at"),
                 "last_run": runs.get((source.integration_id or "").lower()),
                 STATE_KEY: options.get((source.integration_id or "").lower(), MATCH_ONLY),
+                # #5219 S5: the source has a findings reader of its own, so its option applies.
+                "findings_reader": source.provider in readers,
             }
         )
     ordered = sort_rows(out, sort)

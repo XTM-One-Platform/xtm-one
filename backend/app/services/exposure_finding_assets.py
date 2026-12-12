@@ -303,6 +303,18 @@ async def reconcile(
     return result
 
 
+def reader_providers() -> frozenset[str]:
+    """The providers whose findings reader reconciles here, so their "Assets from findings" option applies.
+
+    The scanner and EDR readers (``ctem_scanner_findings.READERS``) and the code readers
+    (``ctem_code_findings_sync.PROVIDERS``); the Sources page offers the option on those sources alone.
+    """
+    from app.services.ctem_code_findings_sync import PROVIDERS
+    from app.services.ctem_scanner_findings import READERS
+
+    return frozenset({*READERS, *PROVIDERS})
+
+
 async def modes(db: AsyncSession) -> dict[str, str]:
     """Integration id to its option; an integration with no row or no option is :data:`MATCH_ONLY` (absent)."""
     from app.models.exposure_finding import ExposureIntake
