@@ -76,7 +76,7 @@ SIGNALS_WRITABLE: tuple[str, ...] = ("owned_domains", "address_ranges", "attack_
 def cases_writable() -> tuple[str, ...]:
     """The paths ``update_ctem_cases_settings`` sets: the policy rules (#2129) and the validation sample (#3056)."""
     from app.services.organization_context import POLICY_SETTABLE_PATHS
-    from app.services.organization_context_proposals import VALIDATION_SAMPLE_FIELD
+    from app.services.organization_profile_changes import VALIDATION_SAMPLE_FIELD
 
     return (*POLICY_SETTABLE_PATHS, VALIDATION_SAMPLE_FIELD)
 
@@ -261,12 +261,12 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
             logger.warning("Inventory summary read failed", exc_info=True)
             return "Error: the inventory summary could not be read right now. Say so; do not guess it."
 
-    async def _write(allowed: tuple[str, ...], label: str, changes: Any, based_on_version: Any) -> str:
+    async def _write(allowed: tuple[str, ...], label: str, changes: Any, revision: Any) -> str:
         """Set *allowed* settings as Settings saves them: an administrator re-read at the call (#5222 S3)."""
         from app.core.config import settings
         from app.core.database import async_session
         from app.models.user import User
-        from app.services import organization_context_proposals as proposals
+        from app.services import organization_profile_changes as profile_changes
         from app.services.audit import log_audit
 
         if settings.is_copilot_like:
@@ -282,11 +282,12 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
                 person = await db.get(User, scope)
                 if person is None or not getattr(person, "is_admin", False):
                     return f"Refused: only an administrator changes the CTEM {label} settings. Nothing was changed."
-                outcome = await proposals.apply_changes(
+                outcome = await profile_changes.apply_changes(
                     db,
                     author_user_id=scope,
                     changes=changes,
-                    based_on_version=based_on_version if isinstance(based_on_version, int) else None,
+                    agent_name=f"CTEM {label} settings",
+                    revision=revision if isinstance(revision, int) else None,
                 )
                 await log_audit(
                     db,
@@ -296,24 +297,24 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
                     entity_id=outcome["organization_id"],
                     entity_name=f"CTEM {label} settings",
                     summary=f"CTEM {label} settings saved by an agent: {', '.join(outcome['fields'])}",
-                    details={"version": outcome["version"], "fields": outcome["fields"]},
+                    details={"revision": outcome["revision"], "fields": outcome["fields"]},
                 )
                 await db.commit()
-        except proposals.ProposalError as exc:
+        except profile_changes.ProfileChangeError as exc:
             return f"Not saved: {exc}"
         except Exception:
             logger.warning("CTEM %s settings write failed", label, exc_info=True)
             return f"Error: the CTEM {label} settings could not be saved right now. Say so; nothing was changed."
         return (
-            f"Saved version {outcome['version']} of the CTEM {label} settings: {', '.join(outcome['fields'])}. "
+            f"Saved revision {outcome['revision']} of the CTEM {label} settings: {', '.join(outcome['fields'])}. "
             "Every user and agent reads them from now on."
         )
 
-    async def _update_signals(changes: list[Any] | None = None, based_on_version: int | None = None) -> str:
-        return await _write(SIGNALS_WRITABLE, "signals", changes, based_on_version)
+    async def _update_signals(changes: list[Any] | None = None, revision: int | None = None) -> str:
+        return await _write(SIGNALS_WRITABLE, "signals", changes, revision)
 
-    async def _update_cases(changes: list[Any] | None = None, based_on_version: int | None = None) -> str:
-        return await _write(cases_writable(), "cases", changes, based_on_version)
+    async def _update_cases(changes: list[Any] | None = None, revision: int | None = None) -> str:
+        return await _write(cases_writable(), "cases", changes, revision)
 
     def _write_schema(paths: str) -> dict[str, Any]:
         return {
@@ -324,7 +325,7 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
                     "description": f"Changes {{field, value, basis}}; field one of {paths}.",
                     "items": {"type": "object"},
                 },
-                "based_on_version": {"type": "integer", "description": "The version you read; a newer one refuses."},
+                "revision": {"type": "integer", "description": "The revision you read; a newer one refuses."},
             },
             "required": ["changes"],
         }

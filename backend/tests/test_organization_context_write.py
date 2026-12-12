@@ -48,7 +48,7 @@ def test_the_profile_group_is_retired_into_the_company_context():
 def test_the_company_context_writes_offer_update_organization_and_refuse_a_non_admin_per_call():
     defs, executor = module.build_company_context_write_tools(user_id=_ADMIN_ID, caller_is_admin=False)
     assert [d.name for d in defs] == [ORGANIZATION_UPDATE_TOOL]
-    assert executor.handler(ORGANIZATION_PROPOSAL_TOOL) is None
+    assert executor.handler("propose_organization_context_change") is None
     admin_defs, _ = module.build_company_context_write_tools(user_id=_ADMIN_ID, caller_is_admin=True)
     assert ORGANIZATION_UPDATE_TOOL in {d.name for d in admin_defs}
 

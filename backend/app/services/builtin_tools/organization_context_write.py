@@ -1165,7 +1165,6 @@ def build_company_context_write_tools(
     caller_is_admin: bool,
     agent_name: str = "",
     conversation_id: str | None = None,
-    include_proposal: bool = True,
 ) -> tuple[list[ToolDefinition], CallableToolExecutor]:
     """The profile writes the company context checkbox carries (#5222), no tile of their own.
 
@@ -1180,7 +1179,6 @@ def build_company_context_write_tools(
         caller_is_admin=caller_is_admin,
         agent_name=agent_name,
         conversation_id=conversation_id,
-        include_proposal=include_proposal,
     )
     if caller_is_admin and user_id:
         return defs, executor
