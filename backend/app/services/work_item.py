@@ -5928,13 +5928,13 @@ async def answer_work_item(
             join_not_applied_note,
             not_applied_note,
             rerun_for_joined_signals,
-            stale_evidence_close,
+            stale_evidence_answer,
             stale_retarget,
         )
         from app.services.decision_ask import keeps_waiting
 
         grouped = ctem_decision_groups.is_group_key(item.correlation_key)
-        joined = None if grouped else stale_evidence_close(item, key, label, words)
+        joined = None if grouped else stale_evidence_answer(item, key, label, words)
         if joined is not None:
             # A close asked before a signal joined the case (#5169): recorded, never applied; the item keeps
             # waiting with its ask, the case goes back to analysis and its loop runs to file it anew.

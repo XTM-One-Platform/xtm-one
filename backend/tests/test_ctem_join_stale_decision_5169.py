@@ -190,6 +190,14 @@ def test_any_other_answer_or_an_unflagged_decision_applies(option: str | None) -
     assert retarget.stale_evidence_close(_decision("c"), "reject_and_close") is None
 
 
+def test_the_chosen_option_decides_over_the_typed_text() -> None:
+    flagged = _decision("c", payload={retarget.STALE_EVIDENCE_KEY: True, retarget.JOINED_SIGNALS_KEY: ["s1"]})
+    assert retarget.stale_evidence_answer(flagged, "approve", "Approve", "Resolve after the patch ships") is None
+    assert retarget.stale_evidence_answer(flagged, "reject_and_close", "Reject and close", "ok") == ["s1"]
+    assert retarget.stale_evidence_answer(flagged, "", None, "Close it, not relevant") == ["s1"]
+    assert retarget.stale_evidence_answer(flagged, "", None, "Keep it open") is None
+
+
 def test_the_not_applied_note_names_the_joined_signals() -> None:
     note = retarget.join_not_applied_note(["s1", "s2"])
     assert note.startswith("not applied:") and "s1, s2" in note and "filed anew" in note

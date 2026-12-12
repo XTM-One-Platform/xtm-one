@@ -318,6 +318,15 @@ def stale_evidence_close(item: Any, *options: object) -> list[str] | None:
     return joined
 
 
+def stale_evidence_answer(item: Any, key: str, label: str | None, words: str | None) -> list[str] | None:
+    """``stale_evidence_close`` on an answer: the chosen option (*key*, *label*) decides; the typed *words* are read
+    only when no option was chosen, so a note such as "Resolve after the patch ships" never turns an approve into
+    a close. Pure."""
+    if key:
+        return stale_evidence_close(item, key, label)
+    return stale_evidence_close(item, words)
+
+
 def join_not_applied_note(signals: list[str]) -> str:
     """The words a close answered on a decision a joined signal outdated is recorded with (pure)."""
     return JOIN_NOT_APPLIED_NOTE.format(signals=", ".join(signals))
