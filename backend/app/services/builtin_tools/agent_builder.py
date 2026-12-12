@@ -4309,7 +4309,9 @@ def build_agent_builder_tool(
                 return id_err
             tid = str(task_uuid)
         else:
-            agent_uuid, id_err = _validate_id_arg(agent_id, "agent_id")
+            # #5237: an 8+ hexadecimal prefix of a visible agent is taken for its full id, as get_agent
+            # does; an ambiguous one is refused naming the agents it starts.
+            agent_uuid, id_err = await _id_arg(agent_id, "agent_id")
             if id_err:
                 return id_err
             if not isinstance(prompt, str) or not prompt.strip():

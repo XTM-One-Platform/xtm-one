@@ -272,6 +272,69 @@ async def test_an_agent_owned_card_turned_needs_human_after_the_marker_is_handle
         assert second["kept_closed"] == 1, second
 
 
+def test_only_a_no_threat_stamp_of_a_draft_or_rule_is_read_again() -> None:
+    """#5236: a pre-#5138 no-threat stamp gives way to the subject case; every other stamp stays terminal."""
+
+    def stamp(reason: str) -> dict[str, Any]:
+        return {pir.UNRESOLVABLE_KEY: {"version": pir.UPGRADE_REPAIR_VERSION, "reason": reason}}
+
+    draft = pir.Card("draft", DRAFT)
+    hits = pir.Card("hits", RULE)
+    assert pir.stamped_no_threat(stamp(f"draft {DRAFT} stages no threat"), draft)
+    assert pir.stamped_no_threat(stamp(f"rule {RULE} indicates no threat"), hits)
+    assert not pir.stamped_no_threat(stamp(f"draft {DRAFT} is gone (validated or deleted)"), draft)
+    assert not pir.stamped_no_threat(stamp(f"Report {GROUP} holds no threat"), pir.Card("followup", GROUP))
+    old = {pir.UNRESOLVABLE_KEY: {"version": "5074", "reason": f"draft {DRAFT} stages no threat"}}
+    assert not pir.stamped_no_threat(old, draft) and not pir.stamped_no_threat({}, draft)
+
+
+async def _stamp(sessions: Any, card_id: uuid.UUID, reason: str) -> None:
+    async with sessions() as session:
+        card = await session.get(WorkItem, card_id)
+        assert card is not None
+        card.payload = {pir.UNRESOLVABLE_KEY: {"version": pir.UPGRADE_REPAIR_VERSION, "reason": reason}}
+        await session.commit()
+
+
+@pytest.mark.integration
+async def test_a_card_stamped_no_threat_before_5138_gets_its_subject_case() -> None:
+    """#5236: the 5088.2 stamp a pre-#5138 fold wrote no longer skips the card."""
+    async with _database() as sessions:
+        world = await _people(sessions)
+        draft = await _card(sessions, world, f"opencti:pir-desk:approval:draft:{DRAFT}")
+        hits = await _card(sessions, world, f"opencti:pir-desk:followup:hits:{RULE}")
+        await _stamp(sessions, draft, f"draft {DRAFT} stages no threat")
+        await _stamp(sessions, hits, f"rule {RULE} indicates no threat")
+        read = _reader(
+            draft=pir.EntityRead(gone=f"draft {DRAFT} stages no threat", no_threat=True),
+            hits=pir.EntityRead(gone=f"rule {RULE} indicates no threat", no_threat=True),
+        )
+        counts = await _repair(sessions, read)
+        assert counts["subject_cases"] == 2 and counts["unresolvable"] == 0 and counts["unresolved"] == 0, counts
+        cases = await _cases(sessions)
+        assert sorted(k for c in cases for k in c.keys) == sorted(
+            [f"manual:pir-desk-draft/{DRAFT}", f"manual:pir-desk-hits/{RULE}"]
+        )
+        async with sessions() as session:
+            for card_id in (draft, hits):
+                card = await session.get(WorkItem, card_id)
+                assert card is not None and card.payload.get("ctem_case_id")
+                assert pir.UNRESOLVABLE_KEY not in card.payload
+        again = await _repair(sessions, read)
+        assert again["opened"] == 0 and len(await _cases(sessions)) == 2, again
+
+
+@pytest.mark.integration
+async def test_a_card_stamped_gone_stays_unresolvable() -> None:
+    async with _database() as sessions:
+        world = await _people(sessions)
+        draft = await _card(sessions, world, f"opencti:pir-desk:approval:draft:{DRAFT}")
+        await _stamp(sessions, draft, f"draft {DRAFT} is gone (validated or deleted)")
+        counts = await _repair(sessions, _reader())
+        assert counts["unresolvable"] == 1 and counts["subject_cases"] == 0, counts
+        assert await _cases(sessions) == []
+
+
 # -- report ----------------------------------------------------------------------------------------
 
 
