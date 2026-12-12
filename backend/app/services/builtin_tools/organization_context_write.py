@@ -628,13 +628,11 @@ def build_organization_context_write_tools(
                 if plan.error or not apply:
                     return json.dumps(answer, default=str)
                 if plan.on_records:
-                    # #5173: the findings layer first, kept even when the asset lock is busy.
-                    await imp.keep_findings_layer(db, plan, user_id=person.id)
                     # Assets and asset groups (#1543): row writes on the records, never a profile version.
                     written = await imp.apply_record_import(
                         db, plan, actor=(f"agent:{agent_name}" if agent_name else f"agent:{person.id}")[:120]
                     )
-                    if plan.software or plan.findings:  # #5136: findings without a software inventory too
+                    if plan.software:  # #5219: an inventory write records no finding
                         written += await imp.store_endpoint_software(db, plan, user_id=person.id)
                     await db.commit()
                     answer.update(applied=bool(written))
