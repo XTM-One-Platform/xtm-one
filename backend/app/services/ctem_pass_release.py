@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Give the scheduled CTEM pass slots back once per build, when its rollout completes (#4996).
+"""Give the scheduled CTEM pass slots back once per build, when its rollout completes (#4996, #5102).
 
 The attack surface, evidence health and inventory staleness passes each hold a
 time-based cadence slot in Redis (``SET NX EX``): a build that changes a pass's
@@ -17,13 +17,24 @@ release itself, else the follow-up of a mixed rollout, #4701). It:
   builds serving at once never start a duplicate pass (the next tick's
   ``SET NX`` on the slot still serialises the run);
 - only deletes the slot: the inventory cursor a run cut by its deadline kept
-  (#3578) stays, and the next tick resumes from it.
+  (#3578) stays, and the next tick resumes from it;
+- gives a pass's slot back only when the build changes that pass (#5102): the
+  source of the modules each pass declares (:data:`PASS_MODULES`) is hashed and
+  compared with the fingerprint the last release stored, so a deploy that does
+  not touch a pass keeps its cadence (the provider-billed attack surface pass
+  no longer runs once per deploy). With no stored fingerprint or an unreadable
+  source, the two free passes are released as before and the attack surface
+  slot is kept (:data:`KEEP_WHEN_UNKNOWN`); an administrator still forces a
+  pass with ``run_ctem_pass``.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import importlib.util
 import logging
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -37,6 +48,16 @@ PASSES: tuple[str, ...] = ("attack_surface", "evidence_health", "inventory_stale
 #: How often a running pass is read again, and how long the release waits for it at most.
 POLL_SECONDS = 30.0
 MAX_WAIT_SECONDS = 30 * 60.0
+#: The modules whose source makes each pass's logic: a build that changes one of them releases the pass (#5102).
+PASS_MODULES: dict[str, tuple[str, ...]] = {
+    "attack_surface": ("app.services.ctem_attack_surface",),
+    "evidence_health": ("app.services.ctem_evidence_health",),
+    "inventory_staleness": ("app.services.ctem_inventory_staleness", "app.services.ctem_case_rescope"),
+}
+#: The passes whose slot is kept when the change cannot be told (it spends provider query credits).
+KEEP_WHEN_UNKNOWN: frozenset[str] = frozenset({"attack_surface"})
+#: The fingerprint of the pass's modules at the last release of its slot.
+FINGERPRINT_KEY = "ctem:pass-release:fingerprint:{name}"
 
 
 def _modules() -> dict[str, Any]:
@@ -74,6 +95,59 @@ async def _claim_build(version: str, git_sha: str) -> bool:
         return False
 
 
+def pass_fingerprint(name: str) -> str | None:
+    """The sha256 of the source of the modules *name* declares; None when one cannot be read."""
+    digest = hashlib.sha256()
+    try:
+        for module in PASS_MODULES[name]:
+            spec = importlib.util.find_spec(module)
+            if spec is None or not spec.origin:
+                return None
+            digest.update(module.encode())
+            digest.update(Path(spec.origin).read_bytes())
+    except Exception:
+        logger.info("CTEM pass release: the source of the %s pass could not be read", name, exc_info=True)
+        return None
+    return digest.hexdigest()
+
+
+async def _stored_fingerprint(name: str) -> str | None:
+    try:
+        from app.core.redis import redis_client
+
+        client = await redis_client()
+        value = await client.get(FINGERPRINT_KEY.format(name=name))
+    except Exception:
+        logger.debug("CTEM pass release: the stored fingerprint of %s could not be read", name)
+        return None
+    if isinstance(value, bytes):
+        value = value.decode()
+    return str(value) if value else None
+
+
+async def _store_fingerprint(name: str, fingerprint: str) -> None:
+    try:
+        from app.core.redis import redis_client
+
+        client = await redis_client()
+        await client.set(FINGERPRINT_KEY.format(name=name), fingerprint)
+    except Exception:
+        logger.debug("CTEM pass release: the fingerprint of %s could not be stored", name)
+
+
+async def _changed(name: str) -> tuple[bool, str | None]:
+    """Whether this build changes *name*'s logic, and the fingerprint to store when its slot is settled.
+
+    Unknown (no stored fingerprint, unreadable source): released, except the passes of
+    :data:`KEEP_WHEN_UNKNOWN`, which keep their cadence.
+    """
+    current = await asyncio.to_thread(pass_fingerprint, name)
+    previous = await _stored_fingerprint(name) if current else None
+    if current is None or previous is None:
+        return name not in KEEP_WHEN_UNKNOWN, current
+    return current != previous, current
+
+
 async def _running(name: str) -> bool:
     from app.services import ctem_pass_runs
 
@@ -100,7 +174,15 @@ async def release_pass_slots_for_build(
         modules = _modules()
         released: list[str] = []
         waited = 0.0
+        unchanged: list[str] = []
         for name in PASSES:
+            changed, fingerprint = await _changed(name)
+            if not changed:
+                # #5102: the build does not touch this pass; its cadence slot is kept.
+                if fingerprint:
+                    await _store_fingerprint(name, fingerprint)
+                unchanged.append(name)
+                continue
             while await _running(name) and waited < max_wait_seconds:
                 await asyncio.sleep(poll_seconds)
                 waited += poll_seconds
@@ -108,8 +190,16 @@ async def release_pass_slots_for_build(
                 logger.info("CTEM pass release: %s still runs, its slot is kept for its cadence", name)
                 continue
             await modules[name].release_pass_slot()
+            if fingerprint:
+                await _store_fingerprint(name, fingerprint)
             released.append(name)
-        logger.info("CTEM pass slots released for build %s (%s): %s", version, git_sha, ", ".join(released))
+        logger.info(
+            "CTEM pass slots released for build %s (%s): %s; kept, unchanged by the build: %s",
+            version,
+            git_sha,
+            ", ".join(released) or "none",
+            ", ".join(unchanged) or "none",
+        )
         return released
     except Exception:
         logger.warning("CTEM pass release failed", exc_info=True)

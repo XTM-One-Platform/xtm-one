@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""#4996: the CTEM pass slots are given back once per build when its rollout completes."""
+"""#4996: the CTEM pass slots are given back once per build when its rollout completes.
+
+#5102: only the slots of the passes the build changes (their modules' source fingerprint).
+"""
 
 from __future__ import annotations
 
@@ -25,6 +28,9 @@ class _FakeRedis:
         self.store[key] = value
         return True
 
+    async def get(self, key):
+        return self.store.get(key)
+
     async def delete(self, key):
         self.store.pop(key, None)
 
@@ -38,7 +44,12 @@ def _release(**over) -> dict:
 def world(monkeypatch):
     redis = _FakeRedis()
     released: list[str] = []
-    state = SimpleNamespace(redis=redis, released=released, purge=False, running=set())
+    # Every pass's code differs from the last release by default (the #4996 cases).
+    state = SimpleNamespace(
+        redis=redis, released=released, purge=False, running=set(), fp={n: "v1" for n in rel.PASSES}
+    )
+    for name in rel.PASSES:
+        redis.store[rel.FINGERPRINT_KEY.format(name=name)] = "v0"
 
     async def redis_client():
         return redis
@@ -60,8 +71,13 @@ def world(monkeypatch):
     monkeypatch.setattr(redis_mod, "redis_client", redis_client)
     monkeypatch.setattr(rel, "_modules", lambda: {n: module(n) for n in rel.PASSES})
     monkeypatch.setattr(rel, "_purge_running", purge_running)
+    monkeypatch.setattr(rel, "pass_fingerprint", lambda name: state.fp.get(name))
     monkeypatch.setattr(ctem_pass_runs, "read", read)
     return state
+
+
+def _claims(store: dict) -> dict:
+    return {k: v for k, v in store.items() if not k.startswith("ctem:pass-release:fingerprint:")}
 
 
 @pytest.mark.asyncio
@@ -75,7 +91,7 @@ async def test_a_complete_release_gives_every_pass_slot_back(world):
 async def test_a_mixed_rollout_gives_nothing_back(world):
     assert await rel.release_pass_slots_for_build(_release(rollout_complete=False)) == []
     assert world.released == []
-    assert world.redis.store == {}
+    assert _claims(world.redis.store) == {}
 
 
 @pytest.mark.asyncio
@@ -84,7 +100,8 @@ async def test_the_same_build_releases_once(world):
     assert await rel.release_pass_slots_for_build(_release()) == []
     assert await rel.release_pass_slots_for_build(_release(follow_up=True)) == []
     assert world.released == list(rel.PASSES)
-    # Another build is released again.
+    # Another build that changes every pass is released again.
+    world.fp = {n: "v2" for n in rel.PASSES}
     assert await rel.release_pass_slots_for_build(_release(git_sha="fff0000aaa")) == list(rel.PASSES)
 
 
@@ -94,7 +111,7 @@ async def test_nothing_is_released_while_a_purge_runs(world):
     assert await rel.release_pass_slots_for_build(_release()) == []
     assert world.released == []
     # The build is not claimed: a later refresh after the purge may still release.
-    assert world.redis.store == {}
+    assert _claims(world.redis.store) == {}
 
 
 @pytest.mark.asyncio
@@ -119,6 +136,54 @@ async def test_a_running_pass_ending_during_the_wait_is_released(world, monkeypa
         rel.PASSES
     )
     assert sleeps == [1.0]
+
+
+@pytest.mark.asyncio
+async def test_a_build_that_changes_no_pass_keeps_every_slot(world):
+    """#5102: a deploy that does not touch the pass modules keeps their cadence."""
+    await rel.release_pass_slots_for_build(_release())
+    world.released.clear()
+    for sha in ("1111111aaa", "2222222bbb"):
+        assert await rel.release_pass_slots_for_build(_release(git_sha=sha)) == []
+    assert world.released == []
+
+
+@pytest.mark.asyncio
+async def test_only_the_changed_pass_is_released(world):
+    await rel.release_pass_slots_for_build(_release())
+    world.released.clear()
+    world.fp["attack_surface"] = "v2"
+    assert await rel.release_pass_slots_for_build(_release(git_sha="3333333ccc")) == ["attack_surface"]
+    # Released once: the next build with the same code keeps it.
+    assert await rel.release_pass_slots_for_build(_release(git_sha="4444444ddd")) == []
+    assert world.released == ["attack_surface"]
+
+
+@pytest.mark.asyncio
+async def test_no_stored_fingerprint_keeps_the_attack_surface_slot(world):
+    """First release after the upgrade: the free passes as before, the provider-billed pass kept."""
+    for name in rel.PASSES:
+        world.redis.store.pop(rel.FINGERPRINT_KEY.format(name=name))
+    assert await rel.release_pass_slots_for_build(_release()) == ["evidence_health", "inventory_staleness"]
+    # Every fingerprint is now stored: an unchanged next build releases nothing.
+    assert all(world.redis.store[rel.FINGERPRINT_KEY.format(name=n)] == "v1" for n in rel.PASSES)
+    assert await rel.release_pass_slots_for_build(_release(git_sha="5555555eee")) == []
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_source_keeps_the_attack_surface_slot(world):
+    world.fp = {n: None for n in rel.PASSES}
+    assert await rel.release_pass_slots_for_build(_release()) == ["evidence_health", "inventory_staleness"]
+    assert world.released == ["evidence_health", "inventory_staleness"]
+
+
+def test_every_pass_declares_its_modules_and_they_fingerprint():
+    assert set(rel.PASS_MODULES) == set(rel.PASSES)
+    assert rel.KEEP_WHEN_UNKNOWN.issubset(rel.PASSES)
+    prints = {name: rel.pass_fingerprint(name) for name in rel.PASSES}
+    assert all(p and len(p) == 64 for p in prints.values())
+    assert len(set(prints.values())) == len(rel.PASSES)
+    assert prints == {name: rel.pass_fingerprint(name) for name in rel.PASSES}
 
 
 @pytest.mark.asyncio
