@@ -24195,7 +24195,7 @@
   "Findings push to {module} enabled": "{module} への検出事項の送信を有効にしました",
   "The destination was not enabled": "送信先は有効になりませんでした",
   "{source} purged": "{source} を完全削除済み",
-  "{source} ({count, plural, one {# open finding} other {# open findings}})": "{source} (未解決の検出事項 {count, plural, other {# 件}})",
+  "{count, plural, one {# open finding} other {# open findings}}": "未解決の検出事項 {count, plural, other {# 件}}",
   "{source} ({count})": "{source} ({count})",
   "Its findings are withdrawn at the next run.": "その検出事項は次回の実行で取り下げられます。",
   "Disable the push to {module}?": "{module} への送信を無効にしますか？",
