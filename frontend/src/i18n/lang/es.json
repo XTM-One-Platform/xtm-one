@@ -24446,5 +24446,8 @@
   "Open, copy and export every version": "Abrir, copiar y exportar cada versión",
   "Also save new versions": "También guardar nuevas versiones",
   "Artifacts shared with me": "Artefactos compartidos conmigo",
-  "This artifact is not available.": "Este artefacto no está disponible."
+  "This artifact is not available.": "Este artefacto no está disponible.",
+  "Chat about it": "Hablar de ello en el chat",
+  "Chat about {filename}": "Hablar de {filename} en el chat",
+  "The chat could not open.": "No se pudo abrir el chat."
 }
