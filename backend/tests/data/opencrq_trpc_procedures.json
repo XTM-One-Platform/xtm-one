@@ -2,7 +2,7 @@
   "pinnedFrom": {
     "repository": "OpenCRQ-Platform/opencrq",
     "path": "back/trpc-procedures.json",
-    "commit": "31465e685b10c81a3a81a1bd8a393cec7f18656e"
+    "commit": "c86f0ae0adcc404f24d61a0df79834e70c73810a"
   },
   "formatVersion": 1,
   "procedures": [
@@ -431,7 +431,15 @@
       "type": "query"
     },
     {
+      "path": "crqIndicators.getFixAssetGains",
+      "type": "query"
+    },
+    {
       "path": "crqIndicators.getLatestRun",
+      "type": "query"
+    },
+    {
+      "path": "crqIndicators.getMeasuredControlTests",
       "type": "query"
     },
     {
@@ -451,7 +459,31 @@
       "type": "query"
     },
     {
+      "path": "crqIndicators.getScenarioMeasuredControls",
+      "type": "query"
+    },
+    {
+      "path": "crqIndicators.getScenarioMeasuredLevers",
+      "type": "query"
+    },
+    {
+      "path": "crqIndicators.getScenarioOutsideHarvestReach",
+      "type": "query"
+    },
+    {
+      "path": "crqIndicators.getScenarioPriorityMisconfigurations",
+      "type": "query"
+    },
+    {
+      "path": "crqIndicators.getScenarioRetentionWhatIf",
+      "type": "query"
+    },
+    {
       "path": "crqIndicators.getScopeScenarioTefs",
+      "type": "query"
+    },
+    {
+      "path": "crqIndicators.getSupplierPostQuantum",
       "type": "query"
     },
     {
@@ -472,6 +504,10 @@
     },
     {
       "path": "crqIndicators.getTefMode",
+      "type": "query"
+    },
+    {
+      "path": "crqIndicators.getTefSuggestion",
       "type": "query"
     },
     {
@@ -1147,6 +1183,10 @@
       "type": "query"
     },
     {
+      "path": "platformCapabilities.nobodyHasAccessYet",
+      "type": "query"
+    },
+    {
       "path": "platformGroups.addRoleToPlatformGroup",
       "type": "mutation"
     },
@@ -1296,6 +1336,10 @@
     },
     {
       "path": "riskScenarios.getDerivedSupportingAssets",
+      "type": "query"
+    },
+    {
+      "path": "riskScenarios.getEntryInitialAccessTechniques",
       "type": "query"
     },
     {
@@ -1471,11 +1515,67 @@
       "type": "mutation"
     },
     {
+      "path": "suppliers.createSupplier",
+      "type": "mutation"
+    },
+    {
+      "path": "suppliers.deleteSuppliers",
+      "type": "mutation"
+    },
+    {
+      "path": "suppliers.getSupplier",
+      "type": "query"
+    },
+    {
+      "path": "suppliers.getSupplierCompromiseSignal",
+      "type": "query"
+    },
+    {
+      "path": "suppliers.getSupplierCtemCases",
+      "type": "query"
+    },
+    {
+      "path": "suppliers.getSupplierEndpoints",
+      "type": "query"
+    },
+    {
+      "path": "suppliers.getSupplierReports",
+      "type": "query"
+    },
+    {
+      "path": "suppliers.getSupplierTargetingThreats",
+      "type": "query"
+    },
+    {
+      "path": "suppliers.getSuppliers",
+      "type": "query"
+    },
+    {
+      "path": "suppliers.searchEndpointCandidates",
+      "type": "query"
+    },
+    {
+      "path": "suppliers.searchThreatIntelOrganizations",
+      "type": "query"
+    },
+    {
+      "path": "suppliers.setSupplierEndpoints",
+      "type": "mutation"
+    },
+    {
+      "path": "suppliers.updateSupplier",
+      "type": "mutation"
+    },
+    {
       "path": "supportingAssets.createAssetEvidence",
       "type": "mutation"
     },
     {
       "path": "supportingAssets.createSupportingAsset",
+      "type": "mutation"
+    },
+    {
+      "path": "supportingAssets.dedupeAssets",
       "type": "mutation"
     },
     {
@@ -1531,6 +1631,10 @@
       "type": "query"
     },
     {
+      "path": "supportingAssets.getLastScan",
+      "type": "query"
+    },
+    {
       "path": "supportingAssets.getOpenaevPosture",
       "type": "query"
     },
@@ -1552,6 +1656,14 @@
     },
     {
       "path": "supportingAssets.getTechniquesByCategory",
+      "type": "query"
+    },
+    {
+      "path": "supportingAssets.getTlsPqcVerdict",
+      "type": "query"
+    },
+    {
+      "path": "supportingAssets.getTlsPqcVerdictHistory",
       "type": "query"
     },
     {
@@ -1596,6 +1708,22 @@
     },
     {
       "path": "supportingAssets.updateSupportingAsset",
+      "type": "mutation"
+    },
+    {
+      "path": "supportingAssets.upsertPushedAssets",
+      "type": "mutation"
+    },
+    {
+      "path": "supportingAssets.upsertPushedEvidence",
+      "type": "mutation"
+    },
+    {
+      "path": "supportingAssets.withdrawPushedAssets",
+      "type": "mutation"
+    },
+    {
+      "path": "supportingAssets.withdrawPushedEvidence",
       "type": "mutation"
     },
     {
@@ -1767,6 +1895,22 @@
       "type": "mutation"
     },
     {
+      "path": "usageTelemetry.getStatus",
+      "type": "query"
+    },
+    {
+      "path": "usageTelemetry.recordPageOpens",
+      "type": "mutation"
+    },
+    {
+      "path": "users.getPlatformUser",
+      "type": "query"
+    },
+    {
+      "path": "users.getPlatformUsers",
+      "type": "query"
+    },
+    {
       "path": "users.getUser",
       "type": "query"
     },
@@ -1804,10 +1948,6 @@
     },
     {
       "path": "xtm.lookup",
-      "type": "query"
-    },
-    {
-      "path": "xtm.products",
       "type": "query"
     },
     {
