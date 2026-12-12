@@ -2143,6 +2143,33 @@ async def _findings_integration_id(db: AsyncSession, source: str, user_id: Any) 
     return str(integ.id) if integ is not None else None
 
 
+async def keep_findings_layer(db: AsyncSession, plan: ImportPlan, *, user_id: Any = None) -> None:
+    """Write the findings layer of *plan*'s read before any asset write takes the organization's lock (#5173).
+
+    The layer has no asset lock of its own: written first, in its own committed transaction, a read whose
+    asset write then meets :class:`OrganizationAssetsBusyError` keeps its findings (a Defender sync lost
+    them at each busy retry). :func:`store_endpoint_software` then routes them without writing them again.
+    """
+    from app.services.organization_asset_store import ENDPOINT_SOFTWARE_FORMATS
+    from app.services.organizations import get_primary
+
+    if not plan.findings or plan.error or plan.source not in ENDPOINT_SOFTWARE_FORMATS:
+        return
+    if plan.findings_recorded.get("layer_kept"):
+        return
+    primary = await get_primary(db)
+    if primary is None:
+        return
+    from app.services import ctem_code_findings
+
+    plan.findings_recorded = await ctem_code_findings.record_layer(
+        plan.findings,
+        organization_id=primary.id,
+        spec=ctem_code_findings.spec_of(plan.source),
+        integration_id=await _findings_integration_id(db, plan.source, user_id),
+    )
+
+
 async def store_endpoint_software(db: AsyncSession, plan: ImportPlan, *, user_id: Any = None) -> int:
     """After a saved plan of an endpoint source, store each device's software and rebuild the store.
 
@@ -2170,8 +2197,9 @@ async def store_endpoint_software(db: AsyncSession, plan: ImportPlan, *, user_id
         from app.services import ctem_code_findings
 
         spec = ctem_code_findings.spec_of(plan.source)
+        kept = dict(plan.findings_recorded) if plan.findings_recorded.get("layer_kept") else {}
         # #4207: a GitLab finding gone from the list while its package is still pinned is not closed.
-        plan.findings_recorded = await ctem_code_findings.record_findings(
+        routed = await ctem_code_findings.record_findings(
             db,
             plan.findings,
             organization_id=primary.id,
@@ -2180,7 +2208,10 @@ async def store_endpoint_software(db: AsyncSession, plan: ImportPlan, *, user_id
             integration_id=await _findings_integration_id(db, plan.source, user_id),
             # #5136: the findings layer is kept once read, committed apart from the routing that follows.
             layer_committed=True,
+            # #5173: already written by keep_findings_layer, before the asset lock.
+            layer_kept=bool(kept),
         )
+        plan.findings_recorded = {**kept, **routed}
     if plan.repositories and user_id:
         # Dependencies matched to OpenCTI vulnerabilities, PURL first (#1331, slice 4).
         from app.services import ctem_dependency_matches

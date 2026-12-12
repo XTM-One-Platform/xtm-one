@@ -155,6 +155,44 @@ GITHUB = FindingSpec(
 )
 
 
+async def record_layer(
+    findings: Mapping[str, list[dict[str, Any]]],
+    *,
+    organization_id: uuid.UUID,
+    spec: FindingSpec,
+    integration_id: str | None = None,
+) -> dict[str, Any]:
+    """The findings layer of a sync's read, committed on its own before the asset writes (#5173); never raises.
+
+    A read whose asset write then meets the organization's busy asset lock (another writer running) keeps its
+    findings: before, they were written after the lock and lost with the run. Answers the counts
+    :func:`record_findings` merges (``layer_written``, ``layer_errors``, ``layer_error``) and ``layer_kept``.
+    """
+    from app.core.config import settings
+
+    if settings.is_copilot_like or not findings:
+        return {}
+    from app.services import exposure_findings
+
+    try:
+        rows, _keys = exposure_findings.rows_of_read(findings, spec.fields, trigger_path=spec.trigger_path)
+        layer = await exposure_findings.record_committed(
+            organization_id=organization_id,
+            provider=spec.provider,
+            source_kind=spec.source_kind or "sync",
+            integration_id=integration_id,
+            rows=rows,
+        )
+    except Exception as exc:
+        logger.warning("CTEM %s sync findings layer not written", spec.provider, exc_info=True)
+        return {"layer_errors": len(findings), "layer_error": f"{type(exc).__name__}: {str(exc)[:200]}"}
+    counts: dict[str, Any] = {"layer_written": layer.written, "layer_kept": True}
+    if layer.errors:
+        counts["layer_errors"] = layer.errors
+        counts["layer_error"] = layer.error
+    return counts
+
+
 def spec_of(source: str) -> FindingSpec:
     """The finding spec of an asset sync *source* (GitLab by default)."""
     return {"defender": DEFENDER_TVM, "github": GITHUB}.get(source, GITLAB)
@@ -232,6 +270,7 @@ async def record_findings(
     software: Mapping[str, list[dict[str, Any]]] | None = None,
     integration_id: str | None = None,
     layer_committed: bool = False,
+    layer_kept: bool = False,
 ) -> dict[str, Any]:
     """Record the findings of a sync (per project or device id, each read whole) and close the gone ones.
 
@@ -246,6 +285,9 @@ async def record_findings(
     #5136: *layer_committed* writes the findings layer in a transaction of its own, committed before the
     routing (a sync's read is kept even when a rollout cuts the routing); the counts carry what the layer
     took (``layer_written``, ``layer_errors``, ``layer_error``), so the sync's last result says it.
+
+    #5173: *layer_kept* says :func:`record_layer` already wrote this read's layer before the asset writes:
+    the layer is not written twice, only routed.
     """
     from app.core.config import settings
 
@@ -265,6 +307,8 @@ async def record_findings(
 
         # #4642: the findings layer first, routing or not; the caller passes only a read that completed.
         layer_rows, layer_keys = exposure_findings.rows_of_read(findings, spec.fields, trigger_path=spec.trigger_path)
+        if layer_kept:
+            layer_rows = {}
         layer_args: dict[str, Any] = {
             "organization_id": organization_id,
             "provider": spec.provider,
@@ -273,11 +317,13 @@ async def record_findings(
             "rows": layer_rows,
         }
         layer = (
-            await exposure_findings.record_committed(**layer_args)
+            exposure_findings.RecordResult()
+            if layer_kept
+            else await exposure_findings.record_committed(**layer_args)
             if layer_committed
             else await exposure_findings.record(db, **layer_args)
         )
-        if layer_committed:
+        if layer_committed and not layer_kept:
             # The sync's own read: what the layer took is said on its last result (#5136).
             counts["layer_written"] = layer.written
             if layer.errors:
