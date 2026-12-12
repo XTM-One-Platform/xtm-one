@@ -651,7 +651,9 @@ async def test_a_case_delete_is_refused_to_a_non_administrator(api):
     assert api.db.commits == 0
 
 
-async def test_a_ctem_reader_reads_the_case_routing_and_a_person_without_a_right_is_refused(api, monkeypatch):
+async def test_a_ctem_reader_reads_the_case_routing_and_a_person_without_a_right_is_refused(
+    api: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """#5131: CTEM > Cases > Configuration shows the case routing read-only to every CTEM reader;
     the routing read is no longer administrators only, a person with no CTEM right still gets 403."""
     from app.services import ctem_access, ctem_case_owner
