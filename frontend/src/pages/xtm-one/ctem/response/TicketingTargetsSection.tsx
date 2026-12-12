@@ -69,7 +69,7 @@ const REPOSITORY_MODE_LABELS = {
 
 /** The info bubble of each field, the same text in read and edit mode. @i18n-keys */
 const FIELD_INFO = {
-  name: "What the teams call this target, shown in the rules and on the case. Example: Infrastructure. Empty: the target's id.",
+  name: "What the teams call this target, shown in the rules and on the case. Example: Infrastructure. Required.",
   integration: "The connected Jira, ServiceNow or GitHub integration this target files through. Example: the IT team's Jira. A target without one is refused on save.",
   where: "Where the target files its tickets: a Jira project key, a ServiceNow assignment group, or a GitHub repository. Example: INFRA. Checked on save.",
   repository: "The GitHub repository the issues are opened in, as owner/name. Example: acme/infra. Required in this mode.",
@@ -87,6 +87,7 @@ const FIELD_HELPER = {
   name: "The name the rules and the case show.",
   integration: "The integration that files this target's tickets.",
   where: "A Jira project key, a ServiceNow group, or a GitHub repository.",
+  where_github: "One fixed repository, or the repository each finding is on.",
   repository: "owner/name",
   owner_group: "The team whose cases come here first.",
   asset_group: "The rule holds for an asset of this group.",
@@ -102,9 +103,12 @@ function legacyTarget(ticketing: TicketingProfile, name: string): NamedTicketing
   return { id: LEGACY_TARGET_ID, name, integration: ticketing.integration, project: ticketing.project, repository_mode: "fixed", repository: "", owner_group: "" };
 }
 
-/** A draft as saved: blank target names named from their id, rules with no condition or target dropped. */
+/**
+ * A draft as saved: names and keys trimmed, rules with no condition or target dropped. A blank name is
+ * never filled from the internal id (UX r2 B3 of #5199): the save refuses it inline first.
+ */
 function cleanDraft(draft: Draft): Draft {
-  const targets = (draft.targets ?? []).map((t) => ({ ...t, name: t.name.trim() || t.id, project: t.project.trim(), repository: t.repository.trim() }));
+  const targets = (draft.targets ?? []).map((t) => ({ ...t, name: t.name.trim(), project: t.project.trim(), repository: t.repository.trim() }));
   const ids = new Set([LEGACY_TARGET_ID, ...targets.map((t) => t.id)]);
   const rules = (draft.rules ?? [])
     .map((r) => ({ ...r, asset_type: r.asset_type.trim(), finding_source: r.finding_source.trim() }))
@@ -128,10 +132,13 @@ export function TicketingTargetsSection({ id = TICKETING_TARGETS_ANCHOR }: { id?
   const { data: context } = useOrganizationContext();
   const save = usePatchOrganizationContext();
   const { data: integrations = [] } = useIntegrations();
-  const { data: groups = [] } = useGroups();
-  const assetGroups = useAssetGroups({ throwOnError: false }).data?.items ?? [];
+  const { data: groups = [], isSuccess: groupsLoaded } = useGroups();
+  const assetGroupsQuery = useAssetGroups({ throwOnError: false });
+  const assetGroups = assetGroupsQuery.data?.items ?? [];
   const [draft, setDraft] = useState<Draft | null>(null);
   const [openSync, setOpenSync] = useState<string | null>(null);
+  // Set by a refused save: the inline errors show from then on (UX r2 B3 of #5199).
+  const [checked, setChecked] = useState(false);
 
   const ticketing: TicketingProfile = context?.profile.ticketing ?? { integration: "", project: "" };
   const stored: Draft = { targets: ticketing.targets ?? [], rules: ticketing.rules ?? [], default_target: ticketing.default_target ?? "" };
@@ -142,16 +149,22 @@ export function TicketingTargetsSection({ id = TICKETING_TARGETS_ANCHOR }: { id?
   const integrationOf = (value: string) => ticketingIntegrations.find((i) => i.id === value || i.provider === value);
   const providerOf = (value: string) => integrationOf(value)?.provider ?? "";
   // A deleted integration, team, asset group or target reads as a named state, never its id (UX r1 B8 of #5199).
+  // A target with no name yet reads "Target N", never its internal id (UX r2 B3 of #5199).
+  const targetLabel = (t: NamedTicketingTarget) => t.name.trim() || t_i18n("Target {position}", { position: targets.indexOf(t) + 1 });
   const targetName = (targetId: string) => {
     const found = targets.find((t) => t.id === targetId);
-    return found ? found.name || found.id : t_i18n("Deleted target");
+    return found ? targetLabel(found) : t_i18n("Deleted target");
   };
+  // A stored team or asset group the lists no longer hold stays chosen in edit, named as in read mode (UX r2 B1 of #5199).
+  const deletedOption = (value: string, known: boolean, label: string) => (value && known ? [{ value, label }] : []);
+  const teamGone = (groupId: string) => groupsLoaded && !groups.some((g) => g.id === groupId);
+  const assetGroupGone = (groupId: string) => assetGroupsQuery.isSuccess && !assetGroups.some((g) => g.id === groupId);
   const integrationName = (value: string) => integrationOf(value)?.name ?? t_i18n("Integration no longer available");
   const groupName = (groupId: string) => groups.find((g) => g.id === groupId)?.name ?? t_i18n("Deleted team");
   const assetGroupName = (groupId: string) => assetGroups.find((g) => g.id === groupId)?.name ?? t_i18n("Deleted asset group");
   const assetTypeName = (type: string) =>
     type in ASSET_CATEGORY_LABELS ? t_i18n(ASSET_CATEGORY_LABELS[type as keyof typeof ASSET_CATEGORY_LABELS]) : type;
-  const help = (key: keyof typeof FIELD_HELPER) => ({ helper: t_i18n(FIELD_HELPER[key]), info: t_i18n(FIELD_INFO[key]) });
+  const help = (key: keyof typeof FIELD_HELPER & keyof typeof FIELD_INFO) => ({ helper: t_i18n(FIELD_HELPER[key]), info: t_i18n(FIELD_INFO[key]) });
   // The pickers of a rule (UX r1 B5 of #5199): the known asset types and finding sources, never free text;
   // a stored value the lists no longer hold stays chosen.
   const assetTypeOptions = (current: string) => {
@@ -200,8 +213,13 @@ export function TicketingTargetsSection({ id = TICKETING_TARGETS_ANCHOR }: { id?
     setDraft({ ...current, rules: [...(current.rules ?? []), { target: targets[0]?.id ?? "", asset_group: "", asset_type: "", finding_source: "" }] });
   const removeRule = (index: number) => setDraft({ ...current, rules: (current.rules ?? []).filter((_, i) => i !== index) });
 
+  const unnamed = (t: NamedTicketingTarget) => t.name.trim() === "";
   const onSave = () => {
     if (!context || draft === null) return;
+    if ((draft.targets ?? []).some(unnamed)) {
+      setChecked(true);
+      return;
+    }
     const cleaned = cleanDraft(draft);
     save.mutate(
       { fields: { ticketing: { ...ticketing, ...cleaned } }, based_on_version: context.version ?? null },
@@ -209,6 +227,7 @@ export function TicketingTargetsSection({ id = TICKETING_TARGETS_ANCHOR }: { id?
         onSuccess: () => {
           setDraft(null);
           setOpenSync(null);
+          setChecked(false);
           toast({ title: t_i18n("Ticketing targets saved. The next case sync routes the open cases."), variant: "success" });
         },
         onError: (err) => toast({ title: t_i18n("Ticketing targets were not saved"), description: refusalText(err, err.message), variant: "error" }),
@@ -222,7 +241,10 @@ export function TicketingTargetsSection({ id = TICKETING_TARGETS_ANCHOR }: { id?
       rule.asset_type && t_i18n("asset type {type}", { type: assetTypeName(rule.asset_type) }),
       rule.finding_source && t_i18n("finding source {source}", { source: signalProviderName(rule.finding_source, t_i18n) }),
     ].filter(Boolean) as string[];
-    return t_i18n("{conditions}: {target}", { conditions: formatList(conditions, intl.locale), target: targetName(rule.target) });
+    // Sentence case: the line starts with a capital (UX r2 A3 of #5199).
+    const joined = formatList(conditions, intl.locale);
+    const sentence = joined.charAt(0).toLocaleUpperCase(intl.locale) + joined.slice(1);
+    return t_i18n("{conditions}: {target}", { conditions: sentence, target: targetName(rule.target) });
   };
 
   const readView = (
@@ -234,7 +256,7 @@ export function TicketingTargetsSection({ id = TICKETING_TARGETS_ANCHOR }: { id?
           {targets.map((t) => (
             <li key={t.id} className="rounded-sm border border-elevation-subtle px-3 py-2" data-testid={`ctem-ticketing-targets.target-${t.id}`}>
               <SettingsReadGrid>
-                <SettingsReadField label={t_i18n("Name")} info={t_i18n(FIELD_INFO.name)} value={t.id === defaultId ? t_i18n("{name} (default)", { name: t.name || t.id }) : t.name || t.id} />
+                <SettingsReadField label={t_i18n("Name")} info={t_i18n(FIELD_INFO.name)} value={t.id === defaultId ? t_i18n("{name} (default)", { name: targetLabel(t) }) : targetLabel(t)} />
                 <SettingsReadField label={t_i18n("Integration")} info={t_i18n(FIELD_INFO.integration)} value={integrationName(t.integration)} />
                 <SettingsReadField label={t_i18n("Files in")} info={t_i18n(FIELD_INFO.where)} value={where(t)} />
                 <SettingsReadField label={t_i18n("Owning team")} info={t_i18n(FIELD_INFO.owner_group)} value={t.owner_group ? groupName(t.owner_group) : t_i18n("None")} />
@@ -271,11 +293,18 @@ export function TicketingTargetsSection({ id = TICKETING_TARGETS_ANCHOR }: { id?
     return (
       <li key={t.id} className="space-y-3 rounded-sm border border-elevation-subtle p-3" data-testid={`ctem-ticketing-targets.edit-${t.id}`}>
         <SettingsFieldGrid>
-          <SettingsField id={`${fieldId}-name`} label={t_i18n("Name")} {...help("name")}>
+          <SettingsField
+            id={`${fieldId}-name`}
+            label={t_i18n("Name")}
+            required
+            error={checked && unnamed(t) ? t_i18n("Name the target.") : undefined}
+            {...help("name")}
+          >
             <Input
               id={`${fieldId}-name`}
               aria-labelledby={settingsFieldLabelId(`${fieldId}-name`)}
               aria-describedby={settingsFieldHintId(`${fieldId}-name`)}
+              aria-invalid={checked && unnamed(t) ? true : undefined}
               placeholder={t_i18n("Infrastructure")}
               value={t.name}
               onChange={(e) => setTarget(index, { name: e.target.value })}
@@ -299,7 +328,7 @@ export function TicketingTargetsSection({ id = TICKETING_TARGETS_ANCHOR }: { id?
           </SettingsField>
           {github ? (
             <>
-              <SettingsField id={`${fieldId}-mode`} label={t_i18n("Files in")} {...help("where")}>
+              <SettingsField id={`${fieldId}-mode`} label={t_i18n("Files in")} helper={t_i18n(FIELD_HELPER.where_github)} info={t_i18n(FIELD_INFO.where)}>
                 <SearchableSelect
                   id={`${fieldId}-mode`}
                   aria-labelledby={settingsFieldLabelId(`${fieldId}-mode`)}
@@ -342,7 +371,7 @@ export function TicketingTargetsSection({ id = TICKETING_TARGETS_ANCHOR }: { id?
               aria-describedby={settingsFieldHintId(`${fieldId}-owner`)}
               searchable="auto"
               pinned={[{ value: NONE, label: t_i18n("None") }]}
-              options={groups.map((g) => ({ value: g.id, label: g.name }))}
+              options={[...groups.map((g) => ({ value: g.id, label: g.name })), ...deletedOption(t.owner_group, teamGone(t.owner_group), t_i18n("Deleted team"))]}
               value={toPicker(t.owner_group)}
               onValueChange={(value) => setTarget(index, { owner_group: fromPicker(value) })}
             />
@@ -384,7 +413,10 @@ export function TicketingTargetsSection({ id = TICKETING_TARGETS_ANCHOR }: { id?
               aria-describedby={settingsFieldHintId(`${fieldId}-group`)}
               searchable="auto"
               pinned={[{ value: NONE, label: t_i18n("Any") }]}
-              options={assetGroups.map((g) => ({ value: g.id, label: g.name }))}
+              options={[
+                ...assetGroups.map((g) => ({ value: g.id, label: g.name })),
+                ...deletedOption(rule.asset_group, assetGroupGone(rule.asset_group), t_i18n("Deleted asset group")),
+              ]}
               value={toPicker(rule.asset_group)}
               onValueChange={(value) => setRule(index, { asset_group: fromPicker(value) })}
             />
@@ -420,7 +452,7 @@ export function TicketingTargetsSection({ id = TICKETING_TARGETS_ANCHOR }: { id?
               aria-describedby={settingsFieldHintId(`${fieldId}-target`)}
               sort={false}
               placeholder={t_i18n("Choose a target")}
-              options={targets.map((t) => ({ value: t.id, label: t.name || t.id }))}
+              options={targets.map((t) => ({ value: t.id, label: targetLabel(t) }))}
               value={rule.target}
               onValueChange={(value) => setRule(index, { target: value })}
             />
@@ -462,7 +494,7 @@ export function TicketingTargetsSection({ id = TICKETING_TARGETS_ANCHOR }: { id?
             aria-describedby={settingsFieldHintId("ctem-ticketing-default")}
             sort={false}
             pinned={[{ value: NONE, label: t_i18n("The first target") }]}
-            options={targets.map((t) => ({ value: t.id, label: t.name || t.id }))}
+            options={targets.map((t) => ({ value: t.id, label: targetLabel(t) }))}
             value={toPicker(current.default_target)}
             onValueChange={(value) => setDraft({ ...current, default_target: fromPicker(value) })}
           />
@@ -476,7 +508,7 @@ export function TicketingTargetsSection({ id = TICKETING_TARGETS_ANCHOR }: { id?
           <Icon name="plus" size={16} aria-hidden /> {t_i18n("Add rule")}
         </Button>
       </div>
-      <SettingsSaveBar dirty={dirty} saving={save.isPending} saveDisabled={!dirty} onSave={onSave} onCancel={() => { setDraft(null); setOpenSync(null); }} />
+      <SettingsSaveBar dirty={dirty} saving={save.isPending} saveDisabled={!dirty} onSave={onSave} onCancel={() => { setDraft(null); setOpenSync(null); setChecked(false); }} />
     </div>
   );
 
