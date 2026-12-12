@@ -170,7 +170,142 @@ def assets_block(assets: Sequence[AssetFacts], *, limit: int = INLINE_ASSET_LIMI
     return lines, assets_csv(assets)
 
 
+def uses_named_targets(ticketing: TicketingTarget) -> bool:
+    """Whether routing applies (#5153): a named target or a rule exists; else the legacy single-target sync, as before."""
+    return bool(ticketing.targets or ticketing.rules)
+
+
+def _norm(value: object) -> str:
+    return " ".join(str(value or "").split()).casefold()
+
+
+async def case_asset_facts(db: Any, case: Any) -> list[AssetFacts]:
+    """What routing reads of *case*'s assets (#5153): names from its signals, owner, groups and type from the inventory.
+
+    The names are the ones the case page reads (``ctem_case_owner.case_signal_asset_names``);
+    the finding source is the signal's provider and the repository its evidence's. An
+    asset the inventory does not hold keeps its name, source and repository: it routes on
+    rules and the default. A store that cannot be read answers the names alone.
+    """
+    import logging
+
+    from sqlalchemy import select
+
+    from app.models.ctem_signal import CtemSignal
+    from app.services.ctem_case_owner import case_signal_asset_names
+
+    case_id = getattr(case, "id", None)
+    if case_id is None:
+        return []
+    facts: dict[str, AssetFacts] = {}
+    try:
+        async with db.begin_nested():
+            signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case_id))).scalars().all()
+    except Exception:  # the store never breaks a ticket
+        logging.getLogger(__name__).info("CTEM case %s routing facts unavailable", case_id, exc_info=True)
+        return []
+    for signal in signals:
+        evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
+        repository = str(evidence.get("repository") or "").strip()
+        for name in case_signal_asset_names(signal):
+            facts.setdefault(
+                name,
+                AssetFacts(name=name, finding_source=str(signal.source_provider or ""), repository=repository),
+            )
+    if not facts:
+        return []
+    try:
+        async with db.begin_nested():
+            return await _with_inventory(db, getattr(case, "organization_id", None), list(facts.values()))
+    except Exception:  # the inventory never breaks a ticket
+        logging.getLogger(__name__).info("CTEM case %s inventory facts unavailable", case_id, exc_info=True)
+        return list(facts.values())
+
+
+async def _with_inventory(db: Any, organization_id: Any, assets: list[AssetFacts]) -> list[AssetFacts]:
+    """*assets* with the owner group, owner label, asset groups and type the inventory holds for each name."""
+    from dataclasses import replace
+
+    from sqlalchemy import select
+
+    from app.models.group import Group
+    from app.models.organization_asset import OrganizationAsset
+    from app.models.organization_asset_record import OrganizationAssetGroupMember, OrganizationAssetRecord
+    from app.models.user import User
+    from app.services.organization_asset_owners import effective_owners
+
+    if organization_id is None:
+        return assets
+    by_key = {_norm(a.name): a for a in assets}
+    rows = (
+        await db.execute(
+            select(OrganizationAsset.id, OrganizationAsset.name_key).where(
+                OrganizationAsset.organization_id == organization_id,
+                OrganizationAsset.name_key.in_(list(by_key)),
+            )
+        )
+    ).all()
+    ids = {asset_id: str(key) for asset_id, key in rows}
+    if not ids:
+        return assets
+    types: dict[Any, str] = {}
+    groups: dict[Any, set[str]] = {}
+    for asset_id, category, group_id in (
+        await db.execute(
+            select(
+                OrganizationAssetRecord.asset_id,
+                OrganizationAssetRecord.category,
+                OrganizationAssetGroupMember.group_id,
+            )
+            .outerjoin(
+                OrganizationAssetGroupMember, OrganizationAssetGroupMember.record_id == OrganizationAssetRecord.id
+            )
+            .where(OrganizationAssetRecord.asset_id.in_(list(ids)))
+        )
+    ).all():
+        if category and category != "generic_asset":
+            types.setdefault(asset_id, str(category))
+        if group_id is not None:
+            groups.setdefault(asset_id, set()).add(str(group_id))
+    owners = await effective_owners(db, organization_id, list(ids))
+    group_ids = {o.owner.group_id for o in owners.values() if o.owner is not None and o.owner.group_id is not None}
+    user_ids = {
+        o.owner.user_id
+        for o in owners.values()
+        if o.owner is not None and o.owner.group_id is None and o.owner.user_id is not None
+    }
+    labels: dict[Any, str] = {}
+    if group_ids:
+        labels.update((await db.execute(select(Group.id, Group.name).where(Group.id.in_(group_ids)))).all())
+    if user_ids:
+        labels.update((await db.execute(select(User.id, User.full_name).where(User.id.in_(user_ids)))).all())
+    out = dict(by_key)
+    for asset_id, key in ids.items():
+        base = by_key.get(key)
+        if base is None:
+            continue
+        owner = owners.get(asset_id)
+        ref = owner.owner if owner is not None else None
+        ref_id = (ref.group_id if ref.group_id is not None else ref.user_id) if ref is not None else None
+        out[key] = replace(
+            base,
+            owner_group=str(ref.group_id) if ref is not None and ref.group_id is not None else "",
+            owner_label=str(labels.get(ref_id) or "") if ref_id is not None else "",
+            groups=tuple(sorted(groups.get(asset_id, ()))),
+            asset_type=types.get(asset_id, base.asset_type),
+        )
+    return list(out.values())
+
+
+def repository_of(routed: Routed) -> str:
+    """The repository a ``finding``-mode GitHub target files in for *routed*: the first asset's that names one."""
+    return next((a.repository for a in routed.assets if a.repository), "")
+
+
 # --- GitHub issues adapter ------------------------------------------------------
+
+#: GitHub refuses a comment body past 65,536 characters.
+GITHUB_COMMENT_LIMIT = 65_000
 
 _REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")
 
@@ -339,6 +474,11 @@ class GitHubIssuesAdapter:
 
     async def comment(self, key: str, text: str) -> None:
         await self._call("post", f"{self._issue_path(key)}/comments", f"comment on {key}", json={"body": text})
+
+    async def attach(self, key: str, filename: str, text: str) -> None:
+        """GitHub issues take no file through the API: the CSV is a comment, cut to the comment limit."""
+        room = GITHUB_COMMENT_LIMIT - len(filename) - 20
+        await self.comment(key, f"{filename}:\n```csv\n{text[:room]}\n```")
 
     async def read_status(self, key: str) -> Any:
         return self._remote(await self._call("get", self._issue_path(key), f"read {key}"))

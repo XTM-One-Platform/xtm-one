@@ -674,15 +674,32 @@ def is_detached(ticket: object) -> bool:
     return isinstance(ticket, dict) and bool((ticket.get("sync") or {}).get("detached_at"))
 
 
-def managed_ticket(case: CtemCase) -> dict[str, Any] | None:
+#: The target id a ticket entry without one answers to: the legacy single target (#5153).
+LEGACY_TICKET_TARGET = "default"
+
+
+def ticket_target(ticket: object) -> str:
+    """The named target a ticket entry belongs to (#5153): ``sync.target``, else the legacy ``default``."""
+    if not isinstance(ticket, dict):
+        return LEGACY_TICKET_TARGET
+    return str((ticket.get("sync") or {}).get("target") or LEGACY_TICKET_TARGET)
+
+
+def _of_target(ticket: object, target: str) -> bool:
+    """Whether *ticket* belongs to *target*; an empty *target* takes any (the single-target sync)."""
+    return not target or ticket_target(ticket) == target
+
+
+def managed_ticket(case: CtemCase, target: str = "") -> dict[str, Any] | None:
     """The ticket the sync manages on *case* (the newest one carrying a sync record, a pending creation and a
-    retired ticket aside)."""
+    retired ticket aside); with *target* (#5153), the one of that named target."""
     for ticket in reversed(list(case.tickets or [])):
         if (
             isinstance(ticket, dict)
             and ticket.get("sync")
             and not is_pending_creation(ticket)
             and not is_retired(ticket)
+            and _of_target(ticket, target)
         ):
             return ticket
     return None
@@ -886,10 +903,10 @@ def is_pending_creation(ticket: object) -> bool:
     return isinstance(ticket, dict) and bool((ticket.get("sync") or {}).get("pending_create"))
 
 
-def pending_creation(case: CtemCase) -> dict[str, Any] | None:
-    """The failed creation the scheduled pass retries on *case* (#2888), else ``None``."""
+def pending_creation(case: CtemCase, target: str = "") -> dict[str, Any] | None:
+    """The failed creation the scheduled pass retries on *case* (#2888), else ``None``; per *target* (#5153)."""
     for ticket in reversed(list(case.tickets or [])):
-        if isinstance(ticket, dict) and is_pending_creation(ticket):
+        if isinstance(ticket, dict) and is_pending_creation(ticket) and _of_target(ticket, target):
             return ticket
     return None
 
@@ -924,6 +941,7 @@ def _record_failed_creation(
     now: datetime,
     preconditions: Sequence[str] = (),
     steps: Sequence[str] = (),
+    target: str = "",
 ) -> None:
     """Keep a creation refused after the Mobilize decision on the case, as a pending entry (#2888).
 
@@ -935,7 +953,7 @@ def _record_failed_creation(
     creation carried are kept on the entry, so the retry opens the same ticket (#4801).
     The caller commits.
     """
-    previous = pending_creation(case)
+    previous = pending_creation(case, target)
     attempts = int(((previous or {}).get("sync") or {}).get("attempts") or 0) + 1
     entry = {
         "integration": (integration or "").strip()[:80],
@@ -956,16 +974,76 @@ def _record_failed_creation(
             next_retry_at=(now + retry_delay(attempts)).isoformat(),
             preconditions=[str(p) for p in preconditions if str(p).strip()],
             steps=clean_steps(list(steps)),
+            **_target_extra(target),
         ),
     }
-    kept = [dict(t) for t in (case.tickets or []) if not is_pending_creation(t)]
+    kept = [dict(t) for t in (case.tickets or []) if not (is_pending_creation(t) and _of_target(t, target))]
     case.tickets = [*kept, entry][-20:]
 
 
-def _drop_pending_creation(case: CtemCase) -> None:
+def _drop_pending_creation(case: CtemCase, target: str = "") -> None:
     """Remove the pending creation entry of *case* once its ticket exists or the case closed (#2888)."""
-    if pending_creation(case) is not None:
-        case.tickets = [dict(t) for t in (case.tickets or []) if not is_pending_creation(t)]
+    if pending_creation(case, target) is not None:
+        case.tickets = [dict(t) for t in (case.tickets or []) if not (is_pending_creation(t) and _of_target(t, target))]
+
+
+def targeted_draft(case: CtemCase, draft: TicketDraft, *, target: str, asset_lines: Sequence[str] = ()) -> TicketDraft:
+    """*draft* as the ticket of one named target (#5153): its own correlation and the assets routed to it (pure).
+
+    The legacy ``default`` target keeps the case's correlation, so a ticket opened before
+    #5153 is found again and the migration opens no second ticket.
+    """
+    from app.services.ctem_ticketing_targets import correlation_for
+
+    correlation = correlation_for(draft.correlation, target, legacy=target == LEGACY_TICKET_TARGET)
+    lines = draft.description.split("\n")
+    at = next((i for i, line in enumerate(lines) if line.startswith("Correlation: ")), len(lines))
+    if at < len(lines):
+        lines[at] = f"Correlation: {correlation} (keep it: XTM One finds this ticket by it)"
+    lines[at:at] = list(asset_lines)
+    return replace(draft, correlation=correlation, description="\n".join(lines))
+
+
+async def attach_assets(adapter: Any, key: str, csv_text: str) -> None:
+    """Attach the asset CSV of a long list to a new ticket (#5153); a provider without attachments gets a comment.
+
+    Never fails the creation: the ticket exists and its body names how many assets the CSV holds.
+    """
+    attach = getattr(adapter, "attach", None)
+    try:
+        if attach is not None:
+            await attach(key, "affected-assets.csv", csv_text)
+        else:
+            limit = DESCRIPTION_LIMITS.get(getattr(adapter, "provider", ""), DESCRIPTION_LIMITS["servicenow"])
+            await adapter.comment(key, "Affected assets (CSV):\n```\n" + csv_text[: max(limit - 40, 0)] + "\n```")
+    except TicketingError as exc:
+        logger.warning("CTEM ticket %s: asset CSV not attached: %s", key, exc)
+
+
+def _target_extra(target: str) -> dict[str, str]:
+    """The ``target`` a sync record carries (#5153): none for the legacy target, so its entries stay as before."""
+    return {"target": target} if target and target != LEGACY_TICKET_TARGET else {}
+
+
+def managed_tickets(case: CtemCase) -> list[dict[str, Any]]:
+    """Every ticket the sync manages on *case*, one per target (#5153): the newest of each, oldest target first."""
+    seen: dict[str, dict[str, Any]] = {}
+    for ticket in reversed(list(case.tickets or [])):
+        if (
+            isinstance(ticket, dict)
+            and ticket.get("sync")
+            and not is_pending_creation(ticket)
+            and not is_retired(ticket)
+            and not is_detached(ticket)
+        ):
+            seen.setdefault(ticket_target(ticket), ticket)
+    return list(reversed(list(seen.values())))
+
+
+def every_ticket_done(case: CtemCase) -> bool:
+    """Whether every ticket the sync manages on *case* is done (#5153): the case's re-test waits for the last one."""
+    tickets = managed_tickets(case)
+    return bool(tickets) and all(t.get("status") == "done" for t in tickets)
 
 
 def _sync_record(state: str, now: datetime, adapter: Any, correlation: str, **extra: Any) -> dict[str, Any]:
@@ -1020,6 +1098,9 @@ async def ensure_ticket(
     preconditions: Sequence[str] = (),
     steps: Sequence[str] = (),
     policy: Any = None,
+    target: str = "",
+    asset_lines: Sequence[str] = (),
+    attachment: str = "",
 ) -> SyncOutcome:
     """Give *case* its ticket, once: the managed ticket, else one found by correlation, else a new one.
 
@@ -1028,10 +1109,20 @@ async def ensure_ticket(
     ticket carries *preconditions* (#2947) and the approved *steps* (#4801). With
     *policy* (an agent's create, #4904) the members the eligibility policy sets apart
     are left off the ticket's asset line.
+
+    *target* (#5153) is the named target the ticket belongs to: one ticket per (case,
+    target), on its own correlation (:func:`ctem_ticketing_targets.correlation_for`; the
+    legacy ``default`` keeps the case's). Its *asset_lines* (the assets routed to it,
+    grouped by owner) replace the case-wide asset line, and *attachment* (the CSV of a
+    list too long for the body) is attached to the new ticket.
     """
     now = now or datetime.now(UTC)
     outcome = SyncOutcome()
-    if managed_ticket(case) is not None or adopt_recorded_ticket(case, adapter, integration=integration, now=now):
+    if target:
+        if managed_ticket(case, target) is not None:
+            outcome.notes.append("already linked")
+            return outcome
+    elif managed_ticket(case) is not None or adopt_recorded_ticket(case, adapter, integration=integration, now=now):
         outcome.notes.append("already linked")
         return outcome
     from app.services import ctem_case_versions
@@ -1049,9 +1140,11 @@ async def ensure_ticket(
         base_url=base_url,
         provider=adapter.provider,
         preconditions=preconditions,
-        assets=assets,
+        assets=None if target and asset_lines else assets,
         steps=steps,
     )
+    if target:
+        draft = targeted_draft(case, draft, target=target, asset_lines=asset_lines)
     try:
         remote = await adapter.find(draft.correlation)
         # #4935: a ticket detached from the case (closed by its owner, or by a person) is never taken back.
@@ -1074,9 +1167,10 @@ async def ensure_ticket(
             now=now,
             preconditions=preconditions,
             steps=steps,
+            target=target,
         )
         return outcome
-    _drop_pending_creation(case)
+    _drop_pending_creation(case, target)
     case_loop.record_ticket(
         db,
         case,
@@ -1086,9 +1180,17 @@ async def ensure_ticket(
         status=remote.status,
         now=now,
         sync=_sync_record(
-            "in_sync", now, adapter, draft.correlation, external_status=remote.external_status, priority=remote.priority
+            "in_sync",
+            now,
+            adapter,
+            draft.correlation,
+            external_status=remote.external_status,
+            priority=remote.priority,
+            **_target_extra(target),
         ),
     )
+    if outcome.created and attachment:
+        await attach_assets(adapter, remote.key, attachment)
     if outcome.created:
         outcome.description = draft.description
         _note_scope_disagreement(db, case, scope, now)
@@ -1172,11 +1274,12 @@ async def push_case_state(
     *,
     base_url: str = "",
     now: datetime | None = None,
+    target: str = "",
 ) -> SyncOutcome:
-    """Carry a case change to its ticket: fields, and the status the case state asks for."""
+    """Carry a case change to its ticket (of *target*, #5153): fields, and the status the case state asks for."""
     now = now or datetime.now(UTC)
     outcome = SyncOutcome()
-    ticket = managed_ticket(case)
+    ticket = managed_ticket(case, target)
     if ticket is None:
         return outcome
     if closed_by_owner(ticket):
@@ -1243,6 +1346,7 @@ async def push_case_state(
                     correlation,
                     external_status=linked.external_status,
                     priority=linked.priority,
+                    **_target_extra(ticket_target(ticket)),
                 ),
             )
             await _note_refused_fields(db, case, adapter, linked, now, comment=True)
@@ -1276,6 +1380,7 @@ async def push_case_state(
             external_status=remote.external_status,
             priority=remote.priority,
             closed_by_case=bool(wanted) and not reopen,
+            **_target_extra(ticket_target(ticket)),
         ),
     )
     await _note_refused_fields(db, case, adapter, remote, now, comment=False)
@@ -1291,16 +1396,18 @@ async def pull_ticket_status(
     *,
     remote: RemoteTicket | None = None,
     now: datetime | None = None,
+    target: str = "",
 ) -> SyncOutcome:
     """Read the ticket's status (or take the one an inbound event carried) onto the case.
 
     A ticket that reaches ``done`` while the case is still worked asks for the
     re-test (``retest_requested``) when ``done_starts_retest``: the case closes
-    on the re-test, never on the ticket.
+    on the re-test, never on the ticket. With *target* (#5153) the ticket of that
+    named target, and the re-test waits until every ticket of the case is done.
     """
     now = now or datetime.now(UTC)
     outcome = SyncOutcome()
-    ticket = managed_ticket(case)
+    ticket = managed_ticket(case, target)
     if ticket is None:
         return outcome
     if closed_by_owner(ticket):
@@ -1353,10 +1460,11 @@ async def pull_ticket_status(
             and remote.status in ("done", "cancelled"),
             # #4935: a reopen ``on_reopen: off`` declined stays declined until a newer failed re-test.
             reopen_declined_at=(ticket.get("sync") or {}).get("reopen_declined_at"),
+            **_target_extra(ticket_target(ticket)),
         ),
     )
     outcome.updated = before != remote.status
-    refreshed = managed_ticket(case)
+    refreshed = managed_ticket(case, target)
     if refreshed is not None and closed_by_owner(refreshed):
         # #4935: closed by its owner without the work done: no re-test, detached, never reopened.
         detach_ticket(db, case, refreshed, now, reason=owner_closure_reason(refreshed))
@@ -1369,6 +1477,7 @@ async def pull_ticket_status(
         and remote.status == "done"
         and case.state in OPEN_STATES
         and getattr(sync, "done_starts_retest", True)
+        and (not target or every_ticket_done(case))
     ):
         outcome.retest_requested = True
     return outcome
@@ -2074,8 +2183,11 @@ async def sync_cases(
         counts["not_connected"] = 1
         return counts
     profile = oc.parse_profile(row.profile)
+    from app.services.ctem_ticketing_targets import uses_named_targets
+
+    routed = uses_named_targets(profile.ticketing)
     adapter = await adapter_for(db, profile)
-    if isinstance(adapter, str):
+    if isinstance(adapter, str) and not routed:
         counts["not_connected"] = 1
         return counts
     sync = profile.ticketing.sync
@@ -2094,9 +2206,20 @@ async def sync_cases(
         .all()
     )
     for case in cases:
-        outcome = await sync_case(
-            db, case, adapter, sync, integration=integration, base_url=base_url, events=events, now=now
-        )
+        if routed:
+            # #5153: one ticket per (case, target) across the named targets.
+            outcome = await sync_case_routed(db, case, profile, base_url=base_url, events=events, now=now)
+        else:
+            outcome = await sync_case(
+                db,
+                case,
+                cast(TicketingAdapter, adapter),
+                sync,
+                integration=integration,
+                base_url=base_url,
+                events=events,
+                now=now,
+            )
         if outcome.action == "created":
             counts["created"] += int(outcome.created)
         elif outcome.action == "pushed":
@@ -2400,10 +2523,29 @@ async def sync_one(
     if row is None or row.organization_id != case.organization_id:
         return {"connected": False, "reason": NOT_CONNECTED, "settings": SETTINGS_PATH}
     profile = oc.parse_profile(row.profile)
+    from app.services.ctem_ticketing_targets import uses_named_targets
+
+    routed = uses_named_targets(profile.ticketing) and not (detach or relink_key.strip() or recreate)
     adapter = await adapter_for(db, profile)
-    if isinstance(adapter, str):
+    if isinstance(adapter, str) and not routed:
         return {"connected": False, "reason": adapter, "settings": SETTINGS_PATH}
-    if detach:
+    if routed:
+        # #5153: the case's assets routed to its named targets, one ticket per (case, target).
+        outcome = await sync_case_routed(
+            db,
+            case,
+            profile,
+            base_url=base_url,
+            events=events,
+            now=now,
+            create=create,
+            by_person=by_person,
+            preconditions=preconditions,
+            steps=steps if create else (),
+        )
+    elif isinstance(adapter, str):
+        return {"connected": False, "reason": adapter, "settings": SETTINGS_PATH}
+    elif detach:
         # #4935: one ticket out of the sync, without linking or opening another.
         outcome = detach_managed_ticket(db, case, now=now, actor=actor, reason=detach_reason)
         _frame_if_moved(events, case, outcome, now or datetime.now(UTC))
@@ -2446,6 +2588,8 @@ async def sync_one(
         "notes": outcome.notes,
         "ticket": managed_ticket(case),
     }
+    if routed:
+        answer["tickets"] = managed_tickets(case)
     if outcome.code:
         answer["code"] = outcome.code
     if outcome.description:
@@ -2454,6 +2598,201 @@ async def sync_one(
     if outcome.refused:
         answer["refused"] = outcome.refused
     return answer
+
+
+#: #5153: a ticket is moved to another target at most once in this window (damping of an owner that flips).
+MOVE_DAMPING = timedelta(hours=24)
+#: #5153: the reason a ticket closed because the case's assets now route to another target.
+MOVED_REASON = "moved"
+
+
+def _merge_outcome(into: SyncOutcome, step: SyncOutcome, target: str) -> None:
+    """Fold one target's step into the case outcome (#5153); notes are prefixed with the target."""
+    into.created = into.created or step.created
+    into.updated = into.updated or step.updated
+    into.retest_requested = into.retest_requested or step.retest_requested
+    into.error = into.error or step.error
+    into.notes.extend(f"{target}: {n}" for n in step.notes)
+    into.refused = into.refused or step.refused
+    into.code = into.code or step.code
+    if step.description and not into.description:
+        into.description = step.description
+
+
+def move_due(ticket: dict[str, Any], now: datetime) -> bool:
+    """Whether a ticket whose target no longer takes the case may move now (#5153): not within :data:`MOVE_DAMPING`."""
+    since = _when(ticket.get("at")) or _when((ticket.get("sync") or {}).get("since"))
+    return since is None or now - since >= MOVE_DAMPING
+
+
+async def _move_ticket(
+    db: AsyncSession,
+    case: CtemCase,
+    profile: Any,
+    ticket: dict[str, Any],
+    *,
+    to: Sequence[str],
+    links: Sequence[str],
+    now: datetime,
+) -> SyncOutcome:
+    """Close *ticket* as moved (#5153): a comment naming the new ticket(s), status cancelled, retired from the sync.
+
+    Its target no longer takes any asset of the case (an owner changed). A ticket already
+    done is retired as it is. A failure keeps the ticket and is retried at the next pass.
+    """
+    target_id = ticket_target(ticket)
+    target = profile.ticketing.target(target_id)
+    reason = f"{MOVED_REASON} to {', '.join(to) or 'another target'}"
+    if ticket.get("status") not in ("done", "cancelled") and target is not None:
+        repo = parse_ticket_repository(str(ticket.get("key") or ""))
+        adapter = await adapter_for(db, profile, target=target, repository=repo)
+        if isinstance(adapter, str):
+            return SyncOutcome(error=adapter, notes=[f"{ticket.get('key')} not moved: {adapter}"])
+        where = ", ".join(links) or ", ".join(to) or "another team's ticket"
+        try:
+            await adapter.comment(
+                str(ticket["key"]),
+                f"Moved by XTM One: the assets of CTEM case {case.id} now belong to another team. Follow it on {where}.",
+            )
+            draft = draft_of(case, target.sync, provider=adapter.provider)
+            await adapter.update(str(ticket["key"]), draft, status="cancelled")
+        except TicketingError as exc:
+            return SyncOutcome(error=str(exc), notes=[f"{ticket.get('key')} not moved: {exc}"])
+    retire_ticket(case, ticket, now, reason=reason)
+    return SyncOutcome(updated=True, notes=[f"{ticket.get('key')} closed as {reason}"])
+
+
+def parse_ticket_repository(key: str) -> str:
+    """The repository of a GitHub ticket key ``owner/name#N``, else empty (#5153)."""
+    from app.services.ctem_ticketing_targets import parse_key
+
+    return parse_key(key)[0]
+
+
+async def sync_case_routed(
+    db: AsyncSession,
+    case: CtemCase,
+    profile: Any,
+    *,
+    base_url: str = "",
+    events: case_loop.PendingEvents | None = None,
+    now: datetime | None = None,
+    create: bool = False,
+    by_person: bool = False,
+    preconditions: Sequence[str] = (),
+    steps: Sequence[str] = (),
+) -> SyncOutcome:
+    """One sync step on *case* across its named targets (#5153). The caller commits.
+
+    The case's assets are routed (:func:`ctem_ticketing_targets.route`): one ticket per
+    (case, target), never per asset, listing the assets routed to it grouped by owner
+    (the rest in an attached CSV past the inline limit). Each target's ticket is created
+    (on *create*, the gate passed once for the case), retried when its creation failed,
+    pushed or pulled as :func:`sync_case` does for the single target. The re-test is
+    asked once every ticket of the case is done. A ticket whose target no longer takes
+    any asset of the case (an owner changed) is closed as moved with a link to the new
+    ticket, at most once per :data:`MOVE_DAMPING`.
+    """
+    from app.services import ctem_ticketing_targets as tt
+
+    now = now or datetime.now(UTC)
+    outcome = SyncOutcome()
+    ticketing = profile.ticketing
+    routed = tt.route(ticketing, await tt.case_asset_facts(db, case))
+    if not routed:
+        outcome.notes.append("no ticketing target takes this case")
+        return outcome
+    gated_once: dict[str, str] | None = None
+    gate_read = False
+    new_links: list[str] = []
+    for part in routed:
+        target = part.target
+        adapter = await adapter_for(db, profile, target=target, repository=tt.repository_of(part))
+        if isinstance(adapter, str):
+            outcome.notes.append(f"{target.id}: {adapter}")
+            continue
+        sync = target.sync
+        ticket = managed_ticket(case, target.id)
+        if ticket is None:
+            pending = pending_creation(case, target.id)
+            if pending is not None and case.state not in OPEN_STATES:
+                _drop_pending_creation(case, target.id)
+                continue
+            lines, attachment = tt.assets_block(part.assets)
+            if pending is not None and not create:
+                if not retry_due(pending, now):
+                    continue
+                kept_preconditions, kept_steps = pending_plan(pending)
+                step = await ensure_ticket(
+                    db,
+                    case,
+                    adapter,
+                    sync,
+                    integration=target.integration,
+                    base_url=base_url,
+                    now=now,
+                    preconditions=kept_preconditions,
+                    steps=kept_steps,
+                    target=target.id,
+                    asset_lines=lines,
+                    attachment=attachment,
+                )
+            elif create and case.state in OPEN_STATES:
+                if not gate_read:
+                    gated_once = await _gate_create(
+                        db, case, sync, integration=target.integration, now=now, by_person=by_person, steps=steps
+                    )
+                    gate_read = True
+                if gated_once:
+                    outcome.refused = gated_once
+                    outcome.notes.append(gated_once["reason"])
+                    return outcome
+                step = await ensure_ticket(
+                    db,
+                    case,
+                    adapter,
+                    sync,
+                    integration=target.integration,
+                    base_url=base_url,
+                    now=now,
+                    preconditions=preconditions,
+                    steps=steps,
+                    policy=None if by_person else sync,
+                    target=target.id,
+                    asset_lines=lines,
+                    attachment=attachment,
+                )
+            else:
+                continue
+            step.action = "created"
+            refreshed = managed_ticket(case, target.id)
+            if refreshed is not None:
+                new_links.append(str(refreshed.get("url") or refreshed.get("key") or ""))
+        else:
+            wanted = target_status(case)
+            if (wanted and ticket.get("status") != wanted) or needs_reopen(case, ticket):
+                step = await push_case_state(db, case, adapter, sync, base_url=base_url, now=now, target=target.id)
+                step.action = "pushed"
+            else:
+                step = await pull_ticket_status(db, case, adapter, sync, now=now, target=target.id)
+                step.action = "pulled"
+            new_links.append(str(ticket.get("url") or ticket.get("key") or ""))
+        if outcome.action == "none" or step.action == "created":
+            outcome.action = step.action
+        _merge_outcome(outcome, step, target.id)
+    wanted_targets = {p.target.id for p in routed}
+    for ticket in managed_tickets(case):
+        if ticket_target(ticket) in wanted_targets or not move_due(ticket, now):
+            continue
+        moved = await _move_ticket(
+            db, case, profile, ticket, to=sorted(wanted_targets), links=[x for x in new_links if x], now=now
+        )
+        _merge_outcome(outcome, moved, ticket_target(ticket))
+    if outcome.retest_requested:
+        _raise_retest(events, case, now, db=db)
+    ask_loop_after_detach(db, events, case, outcome, now)
+    _frame_if_moved(events, case, outcome, now)
+    return outcome
 
 
 #: The correlation keys of a case's ``ctem.mobilize`` decision item (``ctem_case_gate_records.GATE_ITEM_PREFIXES``).
@@ -2628,9 +2967,12 @@ async def apply_inbound_status(
     if row is None:
         return None
     profile = oc.parse_profile(row.profile)
-    if (profile.ticketing.integration or "").strip() != str(integration_id):
+    # #5153: a named target's integration counts too; its own sync settings map the status.
+    named = next((t for t in profile.ticketing.targets if (t.integration or "").strip() == str(integration_id)), None)
+    legacy = (profile.ticketing.integration or "").strip() == str(integration_id)
+    if not legacy and named is None:
         return None
-    sync = profile.ticketing.sync
+    sync = profile.ticketing.sync if legacy or named is None else named.sync
     cases = (
         (
             await db.execute(
@@ -2645,8 +2987,17 @@ async def apply_inbound_status(
         .all()
     )
     source = cast(TicketingAdapter, _InboundSource(provider))
+    uses_targets = bool(profile.ticketing.targets or profile.ticketing.rules)
     for case in cases:
-        ticket = managed_ticket(case)
+        # #5153: a case holds one ticket per target: the one with this key, else the single managed one.
+        ticket = next(
+            (
+                t
+                for t in managed_tickets(case)
+                if str(t.get("key")) == key and str(t.get("integration")) == str(integration_id)
+            ),
+            None,
+        ) or managed_ticket(case)
         managed = (
             ticket is not None
             and str(ticket.get("key")) == key
@@ -2679,7 +3030,8 @@ async def apply_inbound_status(
             external_status=f"{status_name} ({resolution})" if resolution and category == "done" else status_name,
         )
         # The status is given (``remote``): pull_ticket_status reads only the adapter's provider name.
-        outcome = await pull_ticket_status(db, case, source, sync, remote=remote, now=now)
+        target = ticket_target(ticket) if uses_targets else ""
+        outcome = await pull_ticket_status(db, case, source, sync, remote=remote, now=now, target=target)
         if outcome.retest_requested:
             _raise_retest(events, case, now, db=db)
         ask_loop_after_detach(db, events, case, outcome, now)
