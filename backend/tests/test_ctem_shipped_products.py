@@ -15,7 +15,7 @@ from app.services import ctem_signal_listeners as listeners
 from app.services import organization_context as oc
 from app.services import organization_context_categories as categories
 from app.services import organization_context_rows as rows
-from app.services.organization_context_proposals import _contract_paths
+from app.services.organization_profile_changes import _contract_paths
 
 TODAY = date(2026, 11, 23)
 CVE = "CVE-2026-12345"

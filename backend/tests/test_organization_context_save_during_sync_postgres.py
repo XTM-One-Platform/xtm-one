@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.api.v1 import organization_context as api
 from app.models.organization import Organization
-from app.models.organization_context import OrganizationContextVersion
+from app.models.organization_context import OrganizationProfileRecord
 from app.models.user import User
 from app.services import organization_asset_records as records
 from app.services import organization_context as org_context
@@ -57,9 +57,9 @@ async def _imported_primary(sessions: async_sessionmaker[AsyncSession]) -> tuple
         session.add_all([admin, org])
         await session.flush()
         session.add(
-            OrganizationContextVersion(
+            OrganizationProfileRecord(
                 organization_id=org.id,
-                version=1,
+                revision=1,
                 profile={"assets_exposure": [_SYNCED], "owned_domains": []},
                 source="api",
             )
@@ -75,7 +75,7 @@ async def _save(
 ) -> api.OrganizationContextResponse:
     async with sessions() as session:
         return await api.save_organization_context(
-            api.SaveOrganizationContextRequest(profile=body, based_on_version=1), db=session, admin=admin
+            api.SaveOrganizationContextRequest(profile=body, revision=1), db=session, admin=admin
         )
 
 

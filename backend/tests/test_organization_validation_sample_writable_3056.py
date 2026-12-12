@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.services import organization_context as org_context
-from app.services import organization_context_proposals as proposals
+from app.services import organization_profile_changes as proposals
 
 PRIMARY = SimpleNamespace(role="primary")
 TRACKED = SimpleNamespace(role="tracked")
@@ -79,7 +79,7 @@ def test_two_entries_for_one_platform_keep_the_last_one():
 
 
 def test_an_unknown_platform_is_refused_with_the_field_named():
-    with pytest.raises(proposals.ProposalError, match="validation_sample_groups"):
+    with pytest.raises(proposals.ProfileChangeError, match="validation_sample_groups"):
         proposals.validate_field_changes(
             PRIMARY,
             {},
@@ -97,7 +97,7 @@ async def test_a_synced_group_passes_the_inventory_check():
 async def test_a_group_absent_from_the_inventory_is_refused_naming_the_import():
     db = _Inventory(set())
     entries = [{"field": "validation_sample_groups", "value": SAMPLE}]
-    with pytest.raises(proposals.ProposalError, match="run_organization_import") as refused:
+    with pytest.raises(proposals.ProfileChangeError, match="run_organization_import") as refused:
         await proposals.check_sample_groups(db, uuid.uuid4(), entries)  # type: ignore[arg-type]
     assert SYNCED in str(refused.value)
     assert "asset_groups" in str(refused.value)
@@ -118,7 +118,7 @@ def _patch_target(monkeypatch, *, profile: dict | None = None):
         return target
 
     async def current_version(_db, _organization_id):
-        return SimpleNamespace(version=4, profile=profile or {}) if profile is not None else None
+        return SimpleNamespace(revision=4, profile=profile or {}) if profile is not None else None
 
     monkeypatch.setattr(orgs, "resolve", resolve)
     monkeypatch.setattr(org_context, "current_version", current_version)
@@ -137,14 +137,14 @@ class _Session(_Inventory):
         return None
 
 
-async def test_update_saves_a_new_version_with_the_sample_group(monkeypatch):
+async def test_update_saves_the_profile_with_the_sample_group(monkeypatch):
     _patch_target(monkeypatch, profile={})
     saved: dict = {}
 
     async def save_version(_db, profile, **kwargs):
         saved["profile"] = profile
         saved.update(kwargs)
-        return SimpleNamespace(version=5)
+        return SimpleNamespace(revision=5)
 
     monkeypatch.setattr(org_context, "save_version", save_version)
     outcome = await proposals.apply_changes(
@@ -153,7 +153,7 @@ async def test_update_saves_a_new_version_with_the_sample_group(monkeypatch):
         changes=[{"field": "validation_sample_groups", "value": SAMPLE, "basis": "approved sample"}],
         agent_name="CTEM Assistant",
     )
-    assert outcome["version"] == 5
+    assert outcome["revision"] == 5
     assert outcome["fields"] == ["validation_sample_groups"]
     assert [g.model_dump() for g in saved["profile"].validation_sample_groups] == SAMPLE
 
@@ -165,35 +165,9 @@ async def test_update_with_an_unsynced_group_saves_nothing(monkeypatch):
         raise AssertionError("nothing is saved")
 
     monkeypatch.setattr(org_context, "save_version", save_version)
-    with pytest.raises(proposals.ProposalError, match="run_organization_import"):
+    with pytest.raises(proposals.ProfileChangeError, match="run_organization_import"):
         await proposals.apply_changes(
             _Session(set()),  # type: ignore[arg-type]
             author_user_id=uuid.uuid4(),
             changes=[{"field": "validation_sample_groups", "value": SAMPLE}],
         )
-
-
-async def test_a_proposal_stores_the_sample_group_for_an_administrator(monkeypatch):
-    _patch_target(monkeypatch, profile={})
-    db = _Session({SYNCED})
-    row = await proposals.propose(
-        db,  # type: ignore[arg-type]
-        author_user_id=uuid.uuid4(),
-        changes=[{"field": "validation_sample_groups", "value": SAMPLE, "basis": "approved sample"}],
-    )
-    assert row.kind == "fields"
-    assert [p["field"] for p in row.proposals] == ["validation_sample_groups"]
-    assert row.proposals[0]["value"] == SAMPLE
-    assert db.added == [row]
-
-
-async def test_a_proposal_with_an_unsynced_group_is_refused(monkeypatch):
-    _patch_target(monkeypatch, profile={})
-    db = _Session(set())
-    with pytest.raises(proposals.ProposalError, match="run_organization_import"):
-        await proposals.propose(
-            db,  # type: ignore[arg-type]
-            author_user_id=uuid.uuid4(),
-            changes=[{"field": "validation_sample_groups", "value": SAMPLE}],
-        )
-    assert db.added == []

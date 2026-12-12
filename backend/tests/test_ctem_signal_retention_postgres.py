@@ -194,7 +194,7 @@ async def test_a_parked_signal_45_days_old_is_never_deleted_whatever_the_window(
 async def test_a_profile_change_decides_again_every_parked_signal_whatever_its_age(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.models.organization_context import OrganizationContextVersion
+    from app.models.organization_context import OrganizationProfileRecord
     from app.services import ctem_scope_gate_store as store
 
     async with _database() as sessions:
@@ -204,7 +204,14 @@ async def test_a_profile_change_decides_again_every_parked_signal_whatever_its_a
             for row in (await session.execute(select(CtemSignal))).scalars():
                 row.updated_at = stale
             session.add(
-                OrganizationContextVersion(organization_id=ids["org"], version=2, created_at=NOW - timedelta(hours=1))
+                OrganizationProfileRecord(
+                    organization_id=ids["org"],
+                    revision=2,
+                    profile={},
+                    source="form",
+                    created_at=NOW - timedelta(days=90),
+                    updated_at=NOW - timedelta(hours=1),
+                )
             )
             await session.commit()
         picked: list[str] = []

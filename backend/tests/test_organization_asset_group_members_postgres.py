@@ -24,7 +24,7 @@ from app.models.organization_asset_record import (
     OrganizationAssetGroupMember,
     OrganizationAssetRecord,
 )
-from app.models.organization_context import OrganizationContextVersion
+from app.models.organization_context import OrganizationProfileRecord
 from app.services import organization_asset_records as records
 from app.services import organization_asset_store as store
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -47,7 +47,7 @@ async def _primary(session: AsyncSession, assets: list[dict[str, Any]]) -> uuid.
     session.add(org)
     await session.flush()
     session.add(
-        OrganizationContextVersion(organization_id=org.id, version=1, profile={"assets_exposure": assets}, source="api")
+        OrganizationProfileRecord(organization_id=org.id, revision=1, profile={"assets_exposure": assets}, source="api")
     )
     await session.flush()
     assert await store.ensure_built(session) == org.id

@@ -91,11 +91,11 @@ def _server_first() -> tuple[CompositeToolExecutor, _Recorder, _Recorder]:
     composite = CompositeToolExecutor()
     builtin, server = _Recorder("builtin"), _Recorder("server")
     composite.add_tools(
-        [_tool("update_integration", SERVER), _tool("list_organization_proposals", SERVER)],
+        [_tool("update_integration", SERVER), _tool("list_organization_syncs", SERVER)],
         cast(ToolExecutor, server),
     )
     composite.add_tools(
-        [_tool("update_integration", "builtin"), _tool("list_organization_proposals", "builtin")],
+        [_tool("update_integration", "builtin"), _tool("list_organization_syncs", "builtin")],
         cast(ToolExecutor, builtin),
     )
     return composite, builtin, server
@@ -105,7 +105,7 @@ def test_a_server_tool_loaded_first_is_moved_to_its_suffixed_name_not_dropped() 
     composite, _, _ = _server_first()
     names = [d.name for d in composite.all_tools]
 
-    for name in ("update_integration", "list_organization_proposals"):
+    for name in ("update_integration", "list_organization_syncs"):
         alias = shadowed_server_tool_name(name, SERVER)
         assert names.count(name) == 1
         assert composite.get_tool_source(name) == "builtin"
@@ -115,13 +115,13 @@ def test_a_server_tool_loaded_first_is_moved_to_its_suffixed_name_not_dropped() 
 
 def test_server_first_calls_reach_the_instance_their_name_says() -> None:
     composite, builtin, server = _server_first()
-    alias = shadowed_server_tool_name("list_organization_proposals", SERVER)
+    alias = shadowed_server_tool_name("list_organization_syncs", SERVER)
 
     asyncio.run(composite.execute_tool(ToolCall(id="c3", name=alias, arguments={})))
-    asyncio.run(composite.execute_tool(ToolCall(id="c4", name="list_organization_proposals", arguments={})))
+    asyncio.run(composite.execute_tool(ToolCall(id="c4", name="list_organization_syncs", arguments={})))
 
-    assert [c.name for c in server.calls] == ["list_organization_proposals"]
-    assert [c.name for c in builtin.calls] == ["list_organization_proposals"]
+    assert [c.name for c in server.calls] == ["list_organization_syncs"]
+    assert [c.name for c in builtin.calls] == ["list_organization_syncs"]
 
 
 def test_binding_the_server_again_does_not_duplicate_the_suffixed_tool() -> None:
