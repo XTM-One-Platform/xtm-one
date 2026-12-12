@@ -13,7 +13,7 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 */
 
-import { Zap } from "lucide-react";
+import { Icon } from "@filigran/design-system";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { useFormatter } from "@/i18n";
@@ -27,7 +27,7 @@ export function EventTriggersCard({ catalogEntry }: { catalogEntry: ProviderCata
     <Card>
       <CardHeader className="pb-3">
         <CardTitle className="content-base flex items-center gap-2">
-          <Zap className="h-4 w-4 text-accent" />
+          <Icon name="zap" size={16} className="text-accent" aria-hidden />
           {t_i18n("Event Triggers")}
           <Badge variant="cyan" className="content-caption ml-auto">{t_i18n("{count} events", { count: catalogEntry.available_events.length })}</Badge>
         </CardTitle>
@@ -36,7 +36,7 @@ export function EventTriggersCard({ catalogEntry }: { catalogEntry: ProviderCata
         {catalogEntry.available_events.map((event) => (
           <div key={event.event} className="rounded-sm bg-elevation-hover p-3 space-y-1.5">
             <div className="flex items-center gap-2">
-              <Zap className="h-3 w-3 text-accent" />
+              <Icon name="zap" size={16} className="text-accent" aria-hidden />
               <span className="content-base font-medium">{t_text(event.label)}</span>
               <Badge variant="outline" className="text-[9px] ml-auto">
                 {event.mechanism ?? "polling"}
