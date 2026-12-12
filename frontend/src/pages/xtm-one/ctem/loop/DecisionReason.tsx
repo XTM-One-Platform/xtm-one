@@ -75,6 +75,9 @@ const REASON_SENTENCE = {
   advisory_fork: "Not in scope: a temporary private fork GitHub opens for a security advisory",
   version_not_verified:
     "Version not verified: matched on {assets, plural, one {# asset} other {# assets}} by software name, no running version proven",
+  // #5238: every asset running the product reports a version at or above the CVE's fix.
+  version_not_affected:
+    "Not affected: {assets, plural, one {# asset runs} other {# assets run}} the product at a version at or above its fix",
   finding_note: "OpenAEV note ({type}): context, not a weakness",
   finding_passive: "Passive OpenAEV observation: seen by third-party lookups only",
   finding_orphan: "OpenAEV finding linked to no asset, host or inject",
@@ -113,6 +116,7 @@ const NEXT_STEP = {
   account_disabled: "Becomes a case if the account is enabled again",
   repository_not_imported: "Decided again once the GitHub asset sync includes {reason, select, archived {archived repositories} other {forks}}",
   version_not_verified: "Becomes a case once an asset reports the affected product with its version",
+  version_not_affected: "Becomes a case if an asset reports a version below the fix",
   finding_note: "Becomes a case if OpenAEV reports a weakness on this host",
   finding_passive: "Becomes a case if an active test confirms it",
   finding_orphan: "Becomes a case if OpenAEV links it to an asset",
