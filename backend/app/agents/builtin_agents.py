@@ -1716,9 +1716,9 @@ BUILTIN_AGENTS: list[dict] = [
         "persona": "remediation-rule-type-detector",
         "name": "Rule Type Detector",
         "description": (
-            "Determines optimal detection rule types, severity, and "
-            "field configurations for CrowdStrike IOA or Splunk SPL "
-            "based on malware analysis."
+            "Picks the detection platform the organization runs (else Sigma, "
+            "never a vendor default) and the rule types, severity and field "
+            "configurations for it, based on malware analysis."
         ),
         "icon": "Search",
         "disable_chat": True,

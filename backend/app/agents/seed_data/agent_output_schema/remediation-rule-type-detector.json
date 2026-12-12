@@ -5,9 +5,22 @@
       "type": "string",
       "enum": [
         "crowdstrike",
-        "splunk"
+        "splunk",
+        "microsoft_defender",
+        "microsoft_sentinel",
+        "elastic",
+        "sigma"
       ],
-      "description": "Target detection platform"
+      "description": "Target detection platform: the one named in the payload, else the organization's EDR, XDR or SIEM, else sigma (portable)"
+    },
+    "platform_source": {
+      "type": "string",
+      "enum": [
+        "payload",
+        "organization_software",
+        "none"
+      ],
+      "description": "Where the platform came from; none means no platform was found and the rule is Sigma"
     },
     "primary_rule_type": {
       "type": "string",
@@ -52,6 +65,7 @@
   },
   "required": [
     "platform",
+    "platform_source",
     "primary_rule_type",
     "action",
     "severity",
