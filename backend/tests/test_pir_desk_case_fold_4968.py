@@ -63,8 +63,8 @@ def test_with_case_and_linked_case() -> None:
 
 def test_the_repair_has_its_own_version_marker() -> None:
     # #5088 bumps the version so the boot repair names and re-homes the cases 5074.1 opened.
-    assert pir.UPGRADE_REPAIR_VERSION == "5088.1"
-    assert pir.UPGRADE_MARKER_KEY.endswith(":5088.1")
+    assert pir.UPGRADE_REPAIR_VERSION == "5088.2"
+    assert pir.UPGRADE_MARKER_KEY.endswith(":5088.2")
 
 
 def _hunt_facts(dedupe: str, **evidence: Any) -> gate.SignalFacts:

@@ -341,6 +341,16 @@ def fix_of(signal: CtemSignal) -> CaseFix:
             title=_TITLES.get(kind, "Remediate {subject}").format(subject=subject)[:COLUMN_MAX],
             aliases=tuple(dict.fromkeys(k for k in former if k != threat)),
         )
+    canonical_threat = normalized_threat_key(key) if signal.subject_kind == "threat" else key
+    if canonical_threat != key:
+        # #5088: a threat subject that is an OpenCTI id, from any source, keys on threat/opencti:<id>, the
+        # key the OpenCTI writers use; a case opened on the bare key before is still joined.
+        return CaseFix(
+            key=_bounded_key(canonical_threat),
+            kind=kind,
+            title=_TITLES.get(kind, "Remediate {subject}").format(subject=subject)[:COLUMN_MAX],
+            aliases=(key,),
+        )
     if kind == "manual" and signal.subject_kind == "vulnerability":
         exposure = _manual_exposure_key(signal)
         if exposure:
@@ -372,6 +382,19 @@ def fix_of(signal: CtemSignal) -> CaseFix:
         return CaseFix(key=key, kind=kind, title=decay.format(asset=asset)[:COLUMN_MAX])
     title = _TITLES.get(kind, "Remediate {subject}").format(subject=subject)[:COLUMN_MAX]
     return CaseFix(key=key, kind=kind, title=title)
+
+
+#: #5088: a bare threat key on an OpenCTI id (``<kind>:threat/<id>``), never written since: the fold rewrites it.
+BARE_OPENCTI_THREAT_KEY = re.compile(
+    r"^(?P<kind>[a-z_]+):threat/(?P<id>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
+)
+
+
+def normalized_threat_key(key: object) -> str:
+    """*key* with a bare ``<kind>:threat/<OpenCTI id>`` written ``<kind>:threat/opencti:<id>`` (pure, #5088)."""
+    text_ = str(key or "")
+    match = BARE_OPENCTI_THREAT_KEY.match(text_.strip().lower())
+    return f"{match['kind']}:threat/opencti:{match['id']}" if match else text_
 
 
 #: #4953: the OpenCTI types of a threat object (the relevant_threat listener's types), keyed on their internal id.

@@ -2586,9 +2586,13 @@ stages no threat, or whose rule indicates none, is recorded `unresolvable` on th
 (payload `_pir_desk_case_unresolvable`, a note), left for a person and never retried; it does
 not hold the marker. An unreadable OpenCTI keeps the card `unresolved` with its reason in
 `unresolved_reasons`.
-Names and containers (version `5088.1`): the reader is the card's person, else the owner of the
-organization's company-managed OpenCTI integration (`organization_reader`); a card with neither is
-`unresolvable`, so the pass completes and writes its marker. A follow-up card's subject is read
+Names and containers (version `5088.2`): the readers are tried in order (`reader_candidates`): the
+card's person, the owners of the company-managed OpenCTI integrations, then the people the open
+desk cards wait for. A reader OpenCTI refuses (`AUTH_REQUIRED`, a rejected token) is skipped for
+the next one and not asked again in the pass (`lookup_as_anyone`); a name a listener already gave
+the same OpenCTI id names the case with no read (`known_name`). Every reader refused, or none: the
+card is `unresolvable` and a fold case keeps its id title with a note (`backfill_unreadable`), so
+the pass completes and writes its marker instead of rerunning at every boot. A follow-up card's subject is read
 for its type and name (`lookup_entity`, `stixCoreObject` with `representative` and the
 `objects` of a container): a threat opens or joins its case; a Report, Grouping or Case is
 about the threats it holds (never a case keyed on a container), one holding none is
@@ -2596,7 +2600,11 @@ about the threats it holds (never a case keyed on a container), one holding none
 `Respond to <name>`; with no name read the id stays and the evidence says why (`label_unread`).
 The same pass repairs the cases the fold opened before (`backfill_fold_cases`): a case titled
 with the raw id is renamed in place; a case keyed on a container is merged into the case of the
-threat it holds (`merge_cases`), its PIR desk cards moved and the container key dropped. Each
+threat it holds (`merge_cases`), its PIR desk cards moved and the container key dropped; when
+only the container case holds open decisions it is the survivor (titled from the threat), so no
+person's decision is cancelled by the merge. A case key `<kind>:threat/<OpenCTI id>` is written
+`<kind>:threat/opencti:<id>` (`normalize_threat_keys`, and `fix_of` at write through
+`normalized_threat_key`, the bare key kept as an alias), so one threat is one case. Each
 signal handled is marked `pir_desk_backfill`, so a second pass changes nothing. A case lists the
 open PIR desk cards linked to it (payload `ctem_case_id`) among its pending decisions
 (`ctem_gate_order.pending_decisions`).
