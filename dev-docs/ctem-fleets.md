@@ -953,9 +953,7 @@ click runs one pass: the connected platforms (`POST
 /organization-context/ai-draft`, metered) when a model is available; the
 platform values come first, the AI completes the fields they left, and both
 land in the one review below. The draft proposes only the fields of the two
-profile form tabs (Organization on Settings; Risk and response on CTEM >
-Cases > Configuration, which carries the same header, Draft and Edit for
-administrators and reads read-only for everyone else): the frontend
+Settings tabs (Organization; Risk and response): the frontend
 `isSettingsDraftField` and the backend `OUT_OF_SCOPE_PATHS`
 (`services/organization_context_ai_draft.py`) drop primary assets, software,
 the inventory rows and the PIRs, which CTEM > Inventory > Sources and the
@@ -2602,14 +2600,9 @@ for its type and name (`lookup_entity`, `stixCoreObject` with `representative` a
 about the threats it holds (never a case keyed on a container), one holding none is
 `unresolvable`. The hunt signal carries the threat's name as `subject_label`, so its case is
 `Respond to <name>`; with no name read the id stays and the evidence says why (`label_unread`).
-The same pass repairs the cases the fold opened before (`backfill_fold_cases`): a case titled
-with the raw id is renamed in place; a case keyed on a container is merged into the case of the
-threat it holds (`merge_cases`), its PIR desk cards moved and the container key dropped; when
-only the container case holds open decisions it is the survivor (titled from the threat), so no
-person's decision is cancelled by the merge. A case key `<kind>:threat/<OpenCTI id>` is written
+A case key `<kind>:threat/<OpenCTI id>` is written
 `<kind>:threat/opencti:<id>` (`normalize_threat_keys`, and `fix_of` at write through
-`normalized_threat_key`, the bare key kept as an alias), so one threat is one case. Each
-signal handled is marked `pir_desk_backfill`, so a second pass changes nothing. A case lists the
+`normalized_threat_key`, the bare key kept as an alias), so one threat is one case. A case lists the
 open PIR desk cards linked to it (payload `ctem_case_id`) among its pending decisions
 (`ctem_gate_order.pending_decisions`).
 Tests: `tests/test_pir_desk_case_fold_4968.py`, `tests/test_pir_desk_case_fold_5074.py`,
@@ -2717,7 +2710,7 @@ The `open_gaps` list is held by code, not only by the prompts
   remediation item id). Stored entries are never re-checked by a write.
 - **Reconcile**: the CTEM background pass `detection desk gaps` runs
   `reconcile_state_rows` once per `RECONCILE_PASS_SECONDS` (one replica, a
-  Redis slot), and the boot repair once per `UPGRADE_VERSION`. An empty entry
+  Redis slot); there is no boot repair. An empty entry
   is dropped; an entry with no gap key, a malformed one or no remediation item
   (after taking the id of the item filed under its key) moves to
   `abandoned_gaps` with its reason, like a cancelled remediation. The item an

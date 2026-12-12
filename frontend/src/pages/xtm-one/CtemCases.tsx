@@ -55,13 +55,11 @@ import { CaseEvidenceReadCell, caseEvidenceRead } from "./ctem/case-evidence-rea
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useMe, useUserDirectoryByIds } from "@/hooks/api/useAuthApi";
 import { useAuth } from "@/hooks/useAuth";
+import { useCtemRights } from "@/hooks/useCtemRights";
 import { CTEM_CASE_STATES, useCtemCaseOpening, useCtemCases, type CtemCaseOpenedBy, type CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
 import { CasesBulkActions } from "./ctem/CasesBulkActions";
 import { CasesDeleteAction } from "./ctem/CasesDeleteAction";
 import { CasesFreshness } from "./ctem/CasesFreshness";
-import { CASES_CONFIGURATION_PATH } from "@/lib/organization-profile-tabs";
-import { Button } from "@/components/ui/button";
-import { Icon } from "@filigran/design-system";
 import { CaseOpeningOffEmptyState, CaseOpeningSwitch } from "./ctem/CaseOpeningSwitch";
 import { CASES_DEMO_PARAM, readShowDemo } from "./ctem/cases-demo-param";
 import { ListPageHeader } from "@/components/ui/list-page-header";
@@ -95,6 +93,7 @@ export default function CtemCases() {
   const { t_i18n, intl } = useFormatter();
   const { data: me } = useMe();
   const { isAdmin } = useAuth();
+  const ctemRights = useCtemRights();
   const [searchParams, setSearchParams] = useSearchParams();
   // The demo copies (#3475) by the hidden route alone (#3549): `?c_demo=1`, administrators only,
   // no control on screen says they exist.
@@ -422,20 +421,13 @@ export default function CtemCases() {
     <div className="space-y-6">
       {/* The app's standard list header (#1367, Sam 23 Nov 2026: no band with a surface and a border): the
           definition behind the "i", no refresh button (cases recompute by themselves, dev-docs/ctem-cases.md
-          s.4.3). Top right, Configuration (#5131, Sam 12 Dec 2026), drawn as the Inventory's, for every reader:
-          the page reads read-only without the administrator right. The "Updated ..." line is gone; a product
-          that did not answer is still said below the header. */}
+          s.4.3); the freshness line says when. */}
       <ListPageHeader
         title={t_i18n("Cases")}
         info={t_i18n("Open issues grouped by the fix that closes them. You see the cases holding at least one issue you can see in OpenCTI or OpenAEV.")}
         infoLabel={t_i18n("About cases")}
-        actions={
-          <Button variant="secondary" className="gap-1.5" onClick={() => navigate(CASES_CONFIGURATION_PATH)} data-testid="ctem-cases-configuration-open">
-            <Icon name="settings" size={16} aria-hidden /> {t_i18n("Configuration")}
-          </Button>
-        }
+        actions={<CasesFreshness freshness={data?.freshness} now={now} />}
       />
-      <CasesFreshness freshness={data?.freshness} />
 
       {/* The scope is one choice among four: the shared SegmentedFilter radio, as Signals draws its
           state scope (UX r1 B1 on #1515); the toggles beside it combine, as pressed chips. */}
@@ -463,20 +455,25 @@ export default function CtemCases() {
         columns={columns}
         rowKey={(c) => c.id}
         rowHref={(c) => `/ctem/cases/${c.id}`}
-        selection={{
-          selected,
-          onChange: setSelected,
-          actions: (
-            <>
-              <CasesBulkActions
-                cases={cases.filter((c) => selected.includes(c.id))}
-                onDone={() => setSelected([])}
-              />
-              {/* Administrators only (#1723): the component draws nothing for anyone else. */}
-              <CasesDeleteAction caseIds={selected} onDone={() => setSelected([])} />
-            </>
-          ),
-        }}
+        // A CTEM viewer has no bulk action, so no row selection either (#5130).
+        selection={
+          ctemRights.decide
+            ? {
+                selected,
+                onChange: setSelected,
+                actions: (
+                  <>
+                    <CasesBulkActions
+                      cases={cases.filter((c) => selected.includes(c.id))}
+                      onDone={() => setSelected([])}
+                    />
+                    {/* Administrators only (#1723): the component draws nothing for anyone else. */}
+                    <CasesDeleteAction caseIds={selected} onDone={() => setSelected([])} />
+                  </>
+                ),
+              }
+            : undefined
+        }
         // The row's Delete is an administrator's (#1723): no actions column for anyone else.
         rowActions={isAdmin ? (c) => <CasesDeleteAction row caseIds={[c.id]} onDone={() => setSelected((s) => s.filter((id) => id !== c.id))} /> : undefined}
         rowActionsWidth={48}
