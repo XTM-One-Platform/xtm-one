@@ -93,6 +93,8 @@ FOLLOWUP_DUE = "Follow-up due"
 #: package and its hits are recorded as signals, so the scope gate opens or joins the threat's case
 #: (one case per OpenCTI id, #4953), and the case is read for its verdict.
 CASE_TOOLS: tuple[str, ...] = ("record_ctem_signal", "get_ctem_case")
+#: #5222: the same functions per tile: the signal write is the ``signals`` tile's, the case read the ``ctem`` tile's.
+CASE_TOOLS_BY_TILE: dict[str, list[str]] = {"signals": ["record_ctem_signal"], "ctem": ["get_ctem_case"]}
 #: #4968: the payload field every desk item about a threat names its CTEM case by
 #: (``work_item_ctem_case.CASE_LINK_FIELD``), so the case's decision fold sees it.
 CASE_LINK_FIELD = "ctem_case_id"
@@ -249,9 +251,9 @@ PIR_DESK_AGENTS: list[dict[str, Any]] = [
         "temperature": 0.2,
         "tags": ["builtin", "opencti", "cti", "fleet", "pir-desk"],
         "platform_targets": _TARGETS,
-        "builtin_tool_ids": ["work_items", "shared_state", "generate_file", "ctem"],
-        # #4968: the case subset: record a top threat's hunt package and hits, read the case.
-        "builtin_allowed_tools": {"ctem": list(CASE_TOOLS)},
+        "builtin_tool_ids": ["work_items", "shared_state", "generate_file", "signals", "ctem"],
+        # #4968: record a top threat's hunt package and hits (signals tile), read the case (ctem tile, #5222).
+        "builtin_allowed_tools": {tile: list(fns) for tile, fns in CASE_TOOLS_BY_TILE.items()},
         "integration_template_bindings": ["opencti"],
         "handover_agent_slugs": [*_DELEGATES, *_CONSULTS],
         "handover_type_slugs": {**{s: "delegate" for s in _DELEGATES}, **{s: "consult" for s in _CONSULTS}},

@@ -17,14 +17,16 @@ def _analyst(slug: str) -> dict:
 
 def test_the_discovery_analyst_is_seeded_with_the_passes_read() -> None:
     discovery = _analyst("ctem-discovery-analyst")
-    assert discovery["builtin_tool_ids"] == ["ctem"]
-    assert discovery["builtin_allowed_tools"] == {"ctem": [_ASSESSMENT, _PASSES]}
+    # The passes read is a function of the signals tile since #5222.
+    assert discovery["builtin_tool_ids"] == ["ctem", "signals"]
+    assert discovery["builtin_allowed_tools"] == {"ctem": [_ASSESSMENT], "signals": [_PASSES]}
 
 
 def test_the_other_stage_analysts_keep_their_one_read() -> None:
     others = [a for a in _STAGE_AGENTS if a["slug"] != "ctem-discovery-analyst"]
     assert len(others) == 4
     for analyst in others:
+        assert analyst["builtin_tool_ids"] == ["ctem"], analyst["slug"]
         assert analyst["builtin_allowed_tools"] == {"ctem": [_ASSESSMENT]}, analyst["slug"]
         assert _PASSES not in analyst["persona"], analyst["slug"]
 
@@ -32,7 +34,7 @@ def test_the_other_stage_analysts_keep_their_one_read() -> None:
 def test_the_allowlist_keeps_the_passes_and_the_slug_carried_signal_tools() -> None:
     allowed = _analyst("ctem-discovery-analyst")["builtin_allowed_tools"]
     tools = [
-        SimpleNamespace(name=_PASSES, source="builtin:ctem", core=False),
+        SimpleNamespace(name=_PASSES, source="builtin:signals", core=False),
         SimpleNamespace(name=_ASSESSMENT, source="builtin:ctem", core=False),
         SimpleNamespace(name="list_ctem_cases", source="builtin:ctem", core=False),
         # The signal tools the analyst holds by its slug keep their own source.
