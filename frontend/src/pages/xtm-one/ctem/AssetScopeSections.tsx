@@ -28,7 +28,8 @@ const KIND_LABELS = {
   misconfiguration: "Misconfiguration",
   code_flaw: "Code flaw",
   secret: "Secret",
-  exposure: "Exposure",
+  // Its own key: the generic "Exposure" reads 公開範囲 (asset exposure) in ja, a finding kind reads 露出 (UX r1 B3 on #5217).
+  exposure: "Exposure (finding kind)",
 } as const satisfies Record<string, string>;
 
 /** The finding states as the filter and the chip name them. @i18n-keys */
@@ -138,24 +139,35 @@ export function ScopedFindingsSection({
       header: "Finding",
       cell: (f) => (
         <div className="min-w-0">
-          <TruncatedText text={f.finding_key} className="max-w-[20rem] font-medium" />
-          {f.title && f.title !== f.finding_key && <TruncatedText text={f.title} className="max-w-[20rem] content-caption text-default-secondary" />}
+          <TruncatedText text={f.finding_key} className="font-medium" />
+          {f.title && f.title !== f.finding_key && <TruncatedText text={f.title} className="content-caption text-default-secondary" />}
         </div>
       ),
       csv: (f) => f.finding_key,
       sortValue: (f) => f.finding_key,
+      // The Finding column takes the width the others leave and cuts with its ellipsis; every other column keeps its
+      // cells on one line (Kind and State never break mid-word in ja or wrap in fr; UX r1 B1 and B2 on #5217).
+      fill: true,
     },
     ...(scope === "asset-groups"
       ? [
           {
             key: "asset",
             header: "Asset",
-            cell: (f: AssetFinding) => <TruncatedText text={f.asset_name} className="max-w-[16rem]" />,
+            cell: (f: AssetFinding) => <TruncatedText text={f.asset_name} className="max-w-[12rem]" />,
             csv: (f: AssetFinding) => f.asset_name,
           } satisfies DataTableColumn<AssetFinding>,
         ]
       : []),
-    { key: "kind", header: "Kind", cell: (f) => t_i18n(labelOf(KIND_LABELS, f.kind)), csv: (f) => f.kind, sortValue: (f) => f.kind },
+    {
+      key: "kind",
+      header: "Kind",
+      cell: (f) => <span className="whitespace-nowrap [word-break:keep-all]">{t_i18n(labelOf(KIND_LABELS, f.kind))}</span>,
+      csv: (f) => f.kind,
+      sortValue: (f) => f.kind,
+      // The group table also names the asset: Kind steps aside there in the 810 px card at 1080 (measured 810/810).
+      ...(scope === "asset-groups" ? { hideBelow: "6xl" as const } : {}),
+    },
     {
       key: "severity",
       header: "Severity",
@@ -166,7 +178,7 @@ export function ScopedFindingsSection({
     {
       key: "state",
       header: "State",
-      cell: (f) => t_i18n(labelOf(STATE_LABELS, f.state)),
+      cell: (f) => <span className="whitespace-nowrap [word-break:keep-all]">{t_i18n(labelOf(STATE_LABELS, f.state))}</span>,
       csv: (f) => f.state,
       sortValue: (f) => f.state,
     },
@@ -182,8 +194,18 @@ export function ScopedFindingsSection({
       csv: (f) => f.source_provider,
       sortValue: (f) => f.source_provider,
       hideable: true,
+      // Secondary columns step aside in a narrow card (the 810 px card at 1080) instead of scrolling the table sideways.
+      hideBelow: "6xl",
     },
-    { key: "first_seen", header: "First seen", cell: (f) => <DateTimeCell value={f.first_seen_at} />, csv: (f) => f.first_seen_at, sortValue: (f) => f.first_seen_at, hideable: true },
+    {
+      key: "first_seen",
+      header: "First seen",
+      cell: (f) => <DateTimeCell value={f.first_seen_at} />,
+      csv: (f) => f.first_seen_at,
+      sortValue: (f) => f.first_seen_at,
+      hideable: true,
+      hideBelow: "6xl",
+    },
     { key: "last_seen", header: "Last seen", cell: (f) => <DateTimeCell value={f.last_seen_at} />, csv: (f) => f.last_seen_at, sortValue: (f) => f.last_seen_at },
   ];
   return (

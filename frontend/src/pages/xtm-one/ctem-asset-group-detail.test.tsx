@@ -53,7 +53,7 @@ vi.mock("@/hooks/api/useOrganizationAssetsApi", async (importOriginal) => ({
       id: `f-${i}`,
       source_provider: "tenable",
       finding_key: `CVE-2026-000${i}`,
-      kind: "vulnerability",
+      kind: i === 1 ? "exposure" : "vulnerability",
       severity: "high",
       state: "open",
       title: null,
@@ -112,6 +112,8 @@ describe("CtemAssetGroupDetail", () => {
     expect(scoped.findings[scoped.findings.length - 1]).toEqual(["asset-groups", "g-1", expect.objectContaining({ offset: 0, limit: 25 })]);
     expect(screen.getAllByTestId("ctem-asset-case-row")).toHaveLength(1);
     expect(screen.getAllByTestId("ctem-asset-finding-row")).toHaveLength(2);
+    // The exposure finding kind reads through its own key, never the asset-exposure word (UX r1 B3 on #5217).
+    expect(screen.getByText("Exposure")).toBeTruthy();
     const order = ["asset-cases", "asset-findings", "asset-group-members"].map((id) => document.getElementById(id));
     expect(order.every(Boolean)).toBe(true);
     expect(order[0]!.compareDocumentPosition(order[1]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

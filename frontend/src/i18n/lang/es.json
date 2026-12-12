@@ -24352,6 +24352,7 @@
   "Not affected (exposure)": "No afectado",
   "Not proven (exposure)": "No probada",
   "Exposure (case fact)": "Exposición",
+  "Exposure (finding kind)": "Exposición",
   "Assets (case fact)": "Activos",
   "Primary assets (case fact)": "Activos primarios",
   "Pick a day from {first} to {last}.": "Elija un día del {first} al {last}.",
