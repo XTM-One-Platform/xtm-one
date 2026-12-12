@@ -39,6 +39,11 @@ vi.mock("./ctem/CaseWorkCard", async (importOriginal) => {
   };
 });
 
+// The case actions follow the CTEM decide right (#5130); the chat stays for everyone who reads the case.
+const rights = vi.hoisted(() => ({ decide: true, configure: false }));
+vi.mock("@/hooks/useCtemRights", () => ({ useCtemRights: () => rights }));
+vi.mock("./ctem/CaseChatButton", () => ({ CaseChatButton: () => <button type="button" data-testid="ctem-case-chat">Chat</button> }));
+
 vi.mock("@/hooks/api/useAuthApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useAuthApi")>()),
   useMe: () => ({ data: { id: "u1", ctem_vertical: "cyber" } }),
@@ -138,6 +143,33 @@ function page(client?: QueryClient) {
   );
 }
 
+describe("CtemCaseDetail header actions by CTEM right (#5130)", () => {
+  it("shows a CTEM decide member Accept risk, the next step and the More actions menu, with the chat", async () => {
+    rights.decide = true;
+    page();
+    expect(await screen.findByRole("button", { name: "Accept risk" })).toBeInTheDocument();
+    expect(screen.getByTestId("ctem-case-primary-action")).toBeInTheDocument();
+    // The header draws the menu once per width (EntityHeaderMoreActions); one wrapper holds them.
+    expect(within(screen.getByTestId("ctem-case-more-actions")).getAllByRole("button", { name: "More actions" }).length).toBeGreaterThan(0);
+    expect(screen.getByTestId("ctem-case-chat")).toBeInTheDocument();
+  });
+
+  it("shows a CTEM viewer the chat alone: no Accept risk, no Start, no More actions, no next action", async () => {
+    rights.decide = false;
+    try {
+      page();
+      expect(await screen.findByTestId("ctem-case-chat")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Accept risk" })).toBeNull();
+      expect(screen.queryByTestId("ctem-case-primary-action")).toBeNull();
+      expect(screen.queryByTestId("ctem-case-more-actions")).toBeNull();
+      expect(screen.queryByTestId("ctem-cases-single-assign")).toBeNull();
+      expect(screen.queryByTestId("ctem-cases-single-due")).toBeNull();
+    } finally {
+      rights.decide = true;
+    }
+  });
+});
+
 describe("CtemCaseDetail first paint (#1986)", () => {
   it("draws the header from the cached list row while the case is read", () => {
     state.loading = true;
@@ -174,19 +206,21 @@ describe("CtemCaseDetail restricted members (#11613)", () => {
     expect(restricted!.textContent).toBe("Restricted");
   });
 
-  it("shows the visible issues", () => {
+  it("shows the visible issues and the restricted count in the summary", () => {
     state.notFound = false;
     page();
     expect(screen.getByText("CVE-2024-0001")).toBeInTheDocument();
+    expect(screen.getByText("1 restricted")).toBeInTheDocument();
   });
 
-  it("draws no KEV, CVSS or assets tile when a member is read without details: unknown is no fact (#1931, #5128)", () => {
+  it("says why KEV, CVSS and assets are unknown when a member is read without details (UX round 1 on #1931, B1)", () => {
     state.notFound = false;
     state.aggregatesRestricted = true;
     page();
-    expect(screen.queryByTestId("ctem-case-why-tile-kev")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("ctem-case-why-tile-assets")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("ctem-case-why-tile-epss")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Unknown: 1 open issue not readable with details")).toHaveLength(3);
+    expect(screen.getByText("1 without details")).toBeInTheDocument();
+    expect(screen.queryByText("All visible to you")).not.toBeInTheDocument();
+    expect(screen.queryByText("On the issues you can see")).not.toBeInTheDocument();
     state.aggregatesRestricted = false;
   });
 
@@ -222,54 +256,94 @@ describe("CtemCaseDetail restricted members (#11613)", () => {
     state.stubWorkCard = false;
   });
 
-  // #5128: the four-tile row (Open issues, KEV, Max CVSS, Assets) is gone; the why panel draws the case's facts with a value only.
-  it("draws no tile row of its own on a closed case: the status chip says it is closed (#5128)", () => {
+  it("counts the members of a closed case open at source apart (#2675)", () => {
     state.notFound = false;
     state.closed = true;
     page();
-    expect(screen.queryByText("Open at source")).not.toBeInTheDocument();
+    expect(screen.getByText("Open at source")).toBeInTheDocument();
+    expect(screen.getByText("Case closed by decision")).toBeInTheDocument();
     expect(screen.queryByText("Open issues")).not.toBeInTheDocument();
-    expect(screen.getByTestId("ctem-case-attention-now")).toBeInTheDocument();
     state.closed = false;
   });
 
-  it("draws no CVSS tile and never 'Not scored' when nothing carries a CVSS (#5128)", () => {
+  it.each([
+    ["accepted_risk", "closed_by_decision", "Case closed, risk accepted"],
+    ["mitigated_watching", null, "Case mitigated, watching"],
+    ["resolved", "fixed", "Case closed as fixed"],
+    ["resolved", "not_exposed", "Case closed as not exposed"],
+    ["resolved", "not_relevant", "Case closed as not relevant"],
+    ["resolved", "dismissed", "Case dismissed by a person"],
+    ["resolved", null, "Case closed"],
+  ])("says the true status of a %s case (kind %s) under the open-at-source count (UX round 1 on #2678, B1)", (closedState, kind, line) => {
+    state.notFound = false;
+    state.closed = true;
+    state.closedState = closedState;
+    state.resolutionKind = kind;
+    page();
+    expect(screen.getByText(line)).toBeInTheDocument();
+    expect(screen.queryByText("Case closed by decision")).not.toBeInTheDocument();
+    state.closed = false;
+    state.closedState = "resolved";
+    state.resolutionKind = "closed_by_decision";
+  });
+
+  it("says a case whose visible issues carry no CVSS is not scored (#2630)", () => {
     state.notFound = false;
     state.noCvss = true;
     state.issuesCvss = false;
     page();
-    expect(screen.queryByTestId("ctem-case-why-tile-cvss")).not.toBeInTheDocument();
-    expect(screen.queryByText(/Not scored/)).not.toBeInTheDocument();
+    // The case's EPSS still says how likely exploitation is when nothing carries a CVSS (#4442).
+    expect(screen.getByText("Not scored, EPSS 94%")).toBeInTheDocument();
     state.noCvss = false;
     state.issuesCvss = true;
   });
 
-  it("reads the CVSS tile from a visible issue when the case has no max_cvss, as the issues table does (#2645, #5128)", () => {
+  it("agrees with the issues table when the case has no max_cvss but a visible issue has a CVSS (UX round 1 on #2645, B1)", () => {
     state.notFound = false;
     state.noCvss = true;
     page();
-    expect(screen.getByTestId("ctem-case-why-tile-cvss")).toHaveTextContent("9.8");
+    expect(screen.queryByText("Not scored")).not.toBeInTheDocument();
+    // KEV and Max CVSS both carry the scope subtitle: the card reads the issues' 9.8, never "-"; the EPSS follows it (#4442).
+    expect(screen.getAllByText("On the issues you can see")).toHaveLength(1);
+    expect(screen.getByText("On the issues you can see, EPSS 94%")).toBeInTheDocument();
     state.noCvss = false;
   });
 
-  it("names the CVSS version on the tile (#4442, #5128)", () => {
+  it.each([
+    ["4", "opencti", "CVSS v4 (OpenCTI), EPSS 94%"],
+    ["3", "advisory", "CVSS v3 (advisory), EPSS 94%"],
+    [null, "advisory", "CVSS (advisory), EPSS 94%"],
+  ])("names the CVSS version %s and source %s of the case's max CVSS, then its EPSS (#4442)", (version, source, line) => {
     state.notFound = false;
-    state.cvssVersion = "4";
-    state.cvssSource = "opencti";
+    state.cvssVersion = version;
+    state.cvssSource = source;
     page();
-    expect(screen.getByTestId("ctem-case-why-tile-cvss")).toHaveTextContent("(v4)");
+    expect(screen.getByText(line)).toBeInTheDocument();
     state.cvssVersion = null;
     state.cvssSource = null;
   });
 
-  it("draws no CVSS tile when the CVE facts are unread for the reader, never a '-' (#2645, #5128)", () => {
+  it("leaves the EPSS out when the case carries none (#4442)", () => {
+    state.notFound = false;
+    state.cvssVersion = "4";
+    state.cvssSource = "opencti";
+    state.noEpss = true;
+    page();
+    expect(screen.getByText("CVSS v4 (OpenCTI)")).toBeInTheDocument();
+    expect(screen.queryByText(/EPSS \d/)).not.toBeInTheDocument();
+    state.cvssVersion = null;
+    state.cvssSource = null;
+    state.noEpss = false;
+  });
+
+  it("says the CVSS is unknown, never not scored, when CVE facts are unread for the reader (UX round 1 on #2645, B1)", () => {
     state.notFound = false;
     state.noCvss = true;
     state.issuesCvss = false;
     state.factsUnread = 4;
     page();
-    expect(screen.queryByTestId("ctem-case-why-tile-cvss")).not.toBeInTheDocument();
-    expect(screen.queryByText(/Not scored/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Not scored")).not.toBeInTheDocument();
+    expect(screen.getByText("Unknown: CVE facts not readable for you")).toBeInTheDocument();
     state.noCvss = false;
     state.issuesCvss = true;
     state.factsUnread = 0;

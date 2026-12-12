@@ -30,9 +30,13 @@ import { useToast } from "@/components/ui/toast";
 import { Input } from "@/components/ui/input";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useMe, useUserDirectoryByIds } from "@/hooks/api/useAuthApi";
+import { useCtemRights } from "@/hooks/useCtemRights";
 import {
   CTEM_CASE_LIST_KEY,
   cachedCaseSummary,
+  ctemCaseMaxCvss,
+  ctemCaseClosedLine,
+  isClosedCaseState,
   isOpenCaseState,
   isRestrictedIssue,
   useCtemCase,
@@ -55,6 +59,7 @@ import { CaseAuditTrail } from "./ctem/CaseAuditTrail";
 import { timelineOutcome, type TimelineOutcome } from "@/lib/ctem-fleet-timeline";
 import { isNotFoundError } from "@/lib/api";
 import { exactCount, formatCount } from "@/lib/number-format";
+import { primaryAssetsLine } from "./ctem/case-primary-assets";
 import { useNow } from "@/hooks/useTick";
 import { CaseLoopLine, CaseUrgencyChip, RetestChip, hasRetestData, retestRank } from "./ctem/case-loop";
 import { CaseNextCheckLine } from "./ctem/case-next-check";
@@ -73,7 +78,8 @@ import {
   pqcDeadlineRiskText,
 } from "./ctem/pqc-compliance";
 import { GATE_LABEL, GATE_OUTCOME_LABEL, GATE_REASON_LABEL, gateReason, gateRowDetail, isGateOutcome, isUserId } from "./ctem/case-gates";
-import { cvssCellText } from "./ctem/case-cvss-line";
+import { advisorySeverityText } from "./ctem/case-severity";
+import { cvssCellText, cvssSourceText, withEpss } from "./ctem/case-cvss-line";
 import { CaseRemediationDecision } from "./ctem/CaseRemediationDecision";
 import { CaseAnalystReview } from "./ctem/CaseAnalystReview";
 import { CaseValidation } from "./ctem/CaseValidation";
@@ -82,7 +88,7 @@ import { CaseDataContext } from "./ctem/CaseDataContext";
 import { CaseRisk } from "./ctem/CaseRisk";
 import { CaseTreatmentPlan } from "./ctem/CaseTreatmentPlan";
 import { CaseMobilization } from "./ctem/CaseMobilization";
-import { CaseDecisions } from "./ctem/CasePhaseSections";
+import { CaseClosure, CaseScoping } from "./ctem/CasePhaseSections";
 import { APPLIED_CHANGE_KIND_LABEL, appliedChangeKindLabel, isAppliedChangeKind } from "./ctem/case-mobilization";
 import { CaseRunningVersions } from "./ctem/CaseRunningVersions";
 import { CaseAffectedAssets } from "./ctem/CaseAffectedAssets";
@@ -112,7 +118,7 @@ import { owningTeam } from "./ctem/case-owner-why";
 import { CASE_STATE_LABEL, CaseOwner, CaseOwnerTeam, CaseStateChip, CaseToValidateChip } from "./ctem/cases-shared";
 import { EntityHeaderMoreActions, EntityPageHeader } from "@/components/ui/entity-page-header";
 import type { OverflowMenuItem } from "@/components/ui/overflow-menu";
-import { caseActionDef, caseHeaderActions, type CaseActionId } from "./ctem/case-actions";
+import { caseActionDef, caseHeaderActions, primaryCaseAction, type CaseActionId } from "./ctem/case-actions";
 import { useCaseActionDialogs } from "./ctem/CasesBulkActions";
 import { useCaseDelete } from "./ctem/CasesDeleteAction";
 
@@ -138,6 +144,10 @@ function inDays(days: number): string {
    the shared components that take a glyph component: they size them through className. */
 type Glyph = ComponentProps<typeof StatCard>["icon"];
 const CaseGlyph = (({ className }: { className?: string }) => <Icon name="briefcase" size={16} className={className} />) as unknown as Glyph;
+const IssuesGlyph = (({ className }: { className?: string }) => <Icon name="activity" size={16} className={className} />) as unknown as Glyph;
+const KevGlyph = (({ className }: { className?: string }) => <Icon name="triangle-alert" size={16} className={className} />) as unknown as Glyph;
+const ScoreGlyph = (({ className }: { className?: string }) => <Icon name="thermometer" size={16} className={className} />) as unknown as Glyph;
+const AssetsGlyph = (({ className }: { className?: string }) => <Icon name="server" size={16} className={className} />) as unknown as Glyph;
 
 /** The cell of a restricted row: the word, nothing about the issue (#11613). */
 function RestrictedCell() {
@@ -269,6 +279,7 @@ export default function CtemCaseDetail() {
   const { t_i18n, intl } = useFormatter();
   const { toast } = useToast();
   const { data: me } = useMe();
+  const ctemRights = useCtemRights();
   const { data: kase, isLoading, error, isError, refetch } = useCtemCase(id);
   const agenticLicensed = useAgenticAIEnabled();
   const { data: caseRuns } = useCtemCaseRuns(id, agenticLicensed);
@@ -600,6 +611,28 @@ export default function CtemCaseDetail() {
     });
 
   const ownerName = personName(kase.owner_user_id);
+  const restricted = kase.restricted_count;
+  // A closed case works none of its members: those still open at source are shown apart (#2675).
+  const caseClosed = isClosedCaseState(kase.state);
+  // A member seen without its details makes KEV, CVSS and asset counts unknown, never computed (UX round 1 on #1931, B1).
+  const aggregatesRestricted = kase.aggregates_restricted === true;
+  const withoutDetails = kase.members_without_details ?? 0;
+  const maxCvss = ctemCaseMaxCvss(kase);
+  const aggregatesSubtitle = aggregatesRestricted
+    ? t_i18n("Unknown: {count, plural, one {# open issue} other {# open issues}} not readable with details", { count: withoutDetails })
+    : t_i18n("On the issues you can see");
+  // The case's own max CVSS names its version and source, then the highest EPSS follows (#4442).
+  const maxCvssLine =
+    maxCvss.basis === "not_scored"
+      ? // An advisory's severity says how bad it is when no member carries a CVSS (#4362).
+        kase.max_severity
+        ? advisorySeverityText(kase.max_severity, t_i18n)
+        : t_i18n("Not scored")
+      : maxCvss.basis === "facts_unread"
+        ? t_i18n("Unknown: CVE facts not readable for you")
+        : ((maxCvss.basis === "case" ? cvssSourceText(kase, t_i18n) : null) ?? aggregatesSubtitle);
+  const maxCvssSubtitle =
+    maxCvss.basis === "facts_unread" || aggregatesRestricted ? maxCvssLine : withEpss(maxCvssLine, kase.max_epss, intl.locale, t_i18n);
   // The Re-test column exists only when a member carries the OpenAEV lifecycle,
   // so an older case looks the same as before (UX round 1 on #962, B1).
   const showRetest = hasRetestData(kase.issues ?? []);
@@ -790,8 +823,9 @@ export default function CtemCaseDetail() {
   // (secondary first), every other case action in the More actions menu, disabled with its reason
   // when the state refuses it. Before remediation a person starts it (with an owner, #1503); in
   // remediation or validation they resolve it.
-  const header = caseHeaderActions(kase.state, true, caseDelete.allowed);
-  const primaryKind = header.buttons[header.buttons.length - 1] as "start" | "resolve" | "reopen";
+  // A CTEM viewer reads the case and chats about it, never acts on it (#5130): no Accept risk, no primary, no menu.
+  const header = caseHeaderActions(kase.state, ctemRights.decide, caseDelete.allowed);
+  const primaryKind = (header.buttons[header.buttons.length - 1] ?? primaryCaseAction(kase.state)) as "start" | "resolve" | "reopen";
   const primary = { label: t_i18n(caseActionDef(primaryKind).label), kind: primaryKind };
   const runAction = (action: CaseActionId) => {
     if (action === "merge") setMergeAsked(true);
@@ -884,11 +918,17 @@ export default function CtemCaseDetail() {
                 {t_i18n("Accept risk")}
               </Button>
             )}
-            <Button onClick={() => open(primary.kind)}>
-              {primary.label}
-            </Button>
+            {header.buttons.length > 0 && (
+              <Button onClick={() => open(primary.kind)} data-testid="ctem-case-primary-action">
+                {primary.label}
+              </Button>
+            )}
             {/* Every other case action, the same set as the Cases bulk bar (#1751), at every width. */}
-            <EntityHeaderMoreActions items={[]} menuOnly={moreActions} />
+            {moreActions.length > 0 && (
+              <span className="contents" data-testid="ctem-case-more-actions">
+                <EntityHeaderMoreActions items={[]} menuOnly={moreActions} />
+              </span>
+            )}
           </>
         }
       />
@@ -899,7 +939,7 @@ export default function CtemCaseDetail() {
       {/* #3174: a ticket gone from its system is relinked or recreated here, in the body, never in the header row. */}
       <CaseTicketRelinkNotice tickets={kase.tickets} caseId={kase.id} caseOpen={isOpenCaseState(kase.state)} />
 
-      {/* The why of the case by its type, its facts with a value only, then its dates on one line (#5128). */}
+      {/* Why now, created, age, last change and due (#1176): the same explained score as the Cases list. */}
       <CaseAttentionNow c={kase} now={now} onChanged={() => void refetch()} />
 
       {kase.state === "accepted_risk" && (
@@ -915,6 +955,37 @@ export default function CtemCaseDetail() {
           </CardContent>
         </Card>
       )}
+
+      <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+        <StatCard
+          icon={IssuesGlyph}
+          label={caseClosed ? t_i18n("Open at source") : t_i18n("Open issues")}
+          value={caseClosed ? (kase.open_at_source_count ?? 0) : kase.open_issue_count}
+          subtitle={
+            caseClosed
+              ? t_i18n(ctemCaseClosedLine(kase.state, kase.resolution_kind) ?? "Case closed")
+              : restricted > 0
+                ? t_i18n("{count, plural, one {# restricted} other {# restricted}}", { count: restricted })
+                : aggregatesRestricted
+                  ? t_i18n("{count, plural, one {# without details} other {# without details}}", { count: withoutDetails })
+                  : t_i18n("All visible to you")
+          }
+        />
+        <StatCard icon={KevGlyph} label={t_i18n("KEV")} value={formatCount(intl.locale, kase.kev_count)} subtitle={aggregatesSubtitle} />
+        <StatCard
+          icon={ScoreGlyph}
+          label={t_i18n("Max CVSS")}
+          value={formatCount(intl.locale, maxCvss.value)}
+          // The card agrees with the issues of the page; "-" always says why (#2630, UX round 1 on #2645, B1).
+          subtitle={maxCvssSubtitle}
+        />
+        <StatCard
+          icon={AssetsGlyph}
+          label={t_i18n("Assets")}
+          value={formatCount(intl.locale, kase.asset_count)}
+          subtitle={aggregatesRestricted ? aggregatesSubtitle : (primaryAssetsLine(kase, t_i18n) ?? aggregatesSubtitle)}
+        />
+      </div>
 
       {/* Running versions next to Affected assets on a wide page, stacked below it or when one card stands alone (#2750);
           no row when neither card renders, so the page keeps no empty spacing slot. */}
@@ -952,6 +1023,9 @@ export default function CtemCaseDetail() {
           />
         )}
 
+        {/* Every decision inside its phase (#2798): scoping first, the end-of-loop closes last. */}
+        <CaseScoping state={kase.state} gates={kase.gates} otherDecisions={kase.other_decisions} history={kase.history} personName={personName} scoping={kase.scoping} />
+
         <CaseExploitation entries={kase.exploitation} />
 
         <CaseAttackPath reading={kase.attack_path} />
@@ -984,8 +1058,7 @@ export default function CtemCaseDetail() {
 
         <CaseMobilization history={kase.history} tickets={kase.tickets} gates={kase.gates} personName={personName} />
 
-        {/* The decisions no other section owns, scoping's and the end-of-loop closes, in one card (#2798, #5128). */}
-        <CaseDecisions state={kase.state} gates={kase.gates} otherDecisions={kase.other_decisions} history={kase.history} personName={personName} />
+        <CaseClosure state={kase.state} gates={kase.gates} otherDecisions={kase.other_decisions} history={kase.history} personName={personName} />
       </CaseLoopProvider>
 
       <Card>
