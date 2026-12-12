@@ -2626,7 +2626,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 )
                 db.add(event)
                 await db.flush()
-                item_key = _desk_gap_item_key(str(decision_key).strip(), gap_key)
+                item_key = _desk_gap_item_key(str(decision_key).strip(), gap_key, str(case.id))
                 before = next((g for g in known if g.get("key") == gap_key), None)
                 try:
                     filed = await _file_desk_gap(case, item_key, root_cause, remediation, detail, recommendation)
@@ -2705,17 +2705,19 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         legacy = f"{inject}:{asset}"
         return legacy if legacy in keys else ""
 
-    def _desk_gap_item_key(decision_key: str, gap_key: str) -> str:
-        """The correlation key of a gap's decision item (#4380).
+    def _desk_gap_item_key(decision_key: str, gap_key: str, case_id: str) -> str:
+        """The correlation key of a gap's decision item (#4380), scoped to its case (#5206).
 
         A desk key (``openaev:detection-desk:gap:``, not the per-platform configuration key) is
-        rewritten to the gap's identity, whatever ids the caller appended, so every simulation of
-        the same gap dedupes on one item; any other key is the caller's own, kept.
+        rewritten to the case and the gap's identity, whatever ids the caller appended, so every
+        simulation of the same gap on the same case dedupes on one item, and another case with the
+        same asset, technique and root cause files its own; any other key is the caller's own, kept.
         """
         from app.agents.openaev_detection_desk import CONFIGURATION_PREFIX, REMEDIATION_PREFIX
+        from app.services.ctem_detection_gap_merge import case_gap_item_key
 
         if decision_key.startswith(REMEDIATION_PREFIX) and not decision_key.startswith(CONFIGURATION_PREFIX):
-            return f"{REMEDIATION_PREFIX}{gap_key}"[:200]
+            return case_gap_item_key(case_id, gap_key)
         return decision_key[:200]
 
     async def _note_desk_gap(filed: dict[str, Any], detail: dict[str, Any], before: dict[str, Any] | None) -> bool:

@@ -22,6 +22,14 @@ An item whose identity cannot be read (no technique, no root cause), the per-pla
 configuration items (``...gap:no-platform-``) and an item held by a live run are left as they are.
 :func:`run_upgrade_merge` runs it once per :data:`UPGRADE_MERGE_VERSION`, at boot, one replica at
 a time under an advisory lock; the merge is idempotent, so a second run finds nothing to do.
+
+#5206: a gap proposed on a CTEM case is that case's decision. Its item is keyed
+``<prefix><case id>:<asset>:<technique>:<root cause>`` (:func:`case_gap_item_key`), so a second case
+with the same asset, technique and root cause files its own item and an answer on one case never
+settles the other. The merge groups by case too (an item names its case in ``payload.ctem_case_id``;
+a caseless item keeps the key without a case), and the version bump re-keys the open items filed
+before #5206. A case whose gap events name another case's open item gets its own item, a copy of
+that one for this case (:func:`plan_case_splits`), and its events name the new item.
 """
 
 from __future__ import annotations
@@ -29,6 +37,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import uuid
 from collections import defaultdict
 from datetime import UTC, datetime
 from typing import Any
@@ -47,11 +56,27 @@ CONFIGURATION_PREFIX = f"{GAP_PREFIX}no-platform-"
 #: The case event kind of a detection gap (``ctem_cases_view.DETECTION_GAP_KIND``).
 GAP_EVENT_KIND = "detection_gap"
 #: The merge rules the boot run last ran for; a new rule bumps it so the next boot merges again.
-UPGRADE_MERGE_VERSION = "4380"
+#: #5206: per case, and the items of before it re-keyed with their case.
+UPGRADE_MERGE_VERSION = "5206"
 UPGRADE_MARKER_KEY = f"ctem:detection-gap-merge:{UPGRADE_MERGE_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-detection-gap-merge"
 _ROOT_CAUSE_LINE = re.compile(r"Root cause:\s*([a-z_]+)", re.IGNORECASE)
 _OPEN = ("open", "claimed", "in_progress", "blocked")
+
+
+def case_gap_item_key(case_id: str, gap_key: str) -> str:
+    """The correlation key of a case's gap decision item (#5206): the case, then the gap's identity. Pure.
+
+    ``<prefix><case id>:<asset>:<technique>:<root cause>``, at most 200 characters; an empty case
+    keeps the caseless key ``<prefix><asset>:<technique>:<root cause>``.
+    """
+    case = str(case_id or "").strip()
+    return f"{GAP_PREFIX}{case}:{gap_key}"[:200] if case else f"{GAP_PREFIX}{gap_key}"[:200]
+
+
+def item_case(payload: dict[str, Any] | None) -> str:
+    """The CTEM case a desk gap item was filed for (``payload.ctem_case_id``), ``""`` when none. Pure."""
+    return str((payload or {}).get("ctem_case_id") or "").strip().lower()
 
 
 def _legacy_parts(key: str) -> tuple[str, str] | None:
@@ -131,7 +156,8 @@ def plan_item_merges(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The merges to make: one per group of two or more items with one identity, oldest kept. Pure.
 
     Each *items* entry carries ``id``, ``created_at``, ``scope`` (who sees it: user, workspace,
-    owner) and ``identity``; an entry without identity is left out. Each merge names ``keep``,
+    owner), ``identity`` and ``case`` (#5206: the case it was filed for, ``""`` for none); an entry
+    without identity is left out. Items of two cases never merge. Each merge names ``keep``,
     ``drop`` (oldest first) and ``identity``; a lone item whose key is still the old one is a
     merge with no ``drop``, so it takes the new key.
     """
@@ -139,12 +165,12 @@ def plan_item_merges(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for item in items:
         if item.get("identity") is None:
             continue
-        groups[(*item["scope"], *item["identity"])].append(item)
+        groups[(*item["scope"], str(item.get("case") or ""), *item["identity"])].append(item)
     out: list[dict[str, Any]] = []
     for group in groups.values():
         group.sort(key=lambda i: (i["created_at"], str(i["id"])))
         keep, drop = group[0], group[1:]
-        new_key = f"{GAP_PREFIX}{':'.join(keep['identity'])}"[:200]
+        new_key = case_gap_item_key(str(keep.get("case") or ""), ":".join(keep["identity"]))
         if not drop and keep.get("correlation_key") == new_key:
             continue
         out.append({"keep": keep, "drop": drop, "identity": keep["identity"], "key": new_key})
@@ -217,6 +243,7 @@ async def merge_duplicate_gap_items(db: AsyncSession, *, dry_run: bool = True) -
             "created_at": row.created_at or datetime.min.replace(tzinfo=UTC),
             "correlation_key": row.correlation_key,
             "scope": (str(row.user_id), str(row.workspace_id), str(row.owner_agent_id), bool(row.is_company_managed)),
+            "case": item_case(row.payload if isinstance(row.payload, dict) else None),
             "identity": item_identity(
                 str(row.correlation_key or ""),
                 row.payload if isinstance(row.payload, dict) else None,
@@ -251,8 +278,21 @@ async def merge_duplicate_gap_items(db: AsyncSession, *, dry_run: bool = True) -
             merged_into[dropped] = keep["id"]
     rekeys = plan_event_rekeys(events, merged_into if not dry_run else {})
     out["rekeyed_events"] = len(rekeys)
+    # #5206: a case whose gap names another case's open item gets its own.
+    by_id: dict[str, dict[str, Any]] = {str(i["id"]): i for i in items if i["identity"] is not None}
+    splits = plan_case_splits(events, {k: v for k, v in by_id.items() if k not in merged_into}, merged_into)
+    out["split_items"] = len(splits)
     if dry_run:
         return out
+    for split in splits:
+        new_id = await _apply_split(db, split)
+        if not new_id:
+            out["split_items"] -= 1
+            continue
+        for row in split["events"]:
+            detail = _detail(row)
+            detail["item_id"] = new_id
+            row.evidence = json.dumps(detail, ensure_ascii=False)
     for row, key, new_item in rekeys:
         row.from_value = key
         if new_item:
@@ -262,6 +302,89 @@ async def merge_duplicate_gap_items(db: AsyncSession, *, dry_run: bool = True) -
     await db.flush()
     logger.info("CTEM #4380 detection gap merge: %s", out)
     return out
+
+
+def plan_case_splits(
+    events: list[Any], items: dict[str, dict[str, Any]], merged_into: dict[str, str] | None = None
+) -> list[dict[str, Any]]:
+    """The case items to file (#5206): one per case whose gap proposals name another case's open item. Pure.
+
+    *items* maps an open desk gap item id to its entry (``case``, ``identity``, ``row``); an event
+    naming a merged-away item (*merged_into*) names the item it was merged into. Each split names
+    ``case_id``, ``source`` (the other case's item entry), ``key`` (the case-scoped key) and
+    ``events`` (this case's proposals naming the source item, to point to the new one). An item
+    with no case, or of the same case, is never split.
+    """
+    merged = merged_into or {}
+    splits: dict[tuple[str, str], dict[str, Any]] = {}
+    for row in sorted(events, key=lambda e: e.at or datetime.min.replace(tzinfo=UTC)):
+        if str(row.to_value or "").startswith("answered:"):
+            continue
+        named = str(_detail(row).get("item_id") or "")
+        source = items.get(merged.get(named, named))
+        case = str(row.case_id or "").strip().lower()
+        if source is None or not case or not source.get("case") or source["case"] == case:
+            continue
+        split = splits.setdefault(
+            (case, source["id"]),
+            {
+                "case_id": case,
+                "source": source,
+                "key": case_gap_item_key(case, ":".join(source["identity"])),
+                "events": [],
+            },
+        )
+        split["events"].append(row)
+    return list(splits.values())
+
+
+async def _apply_split(db: AsyncSession, split: dict[str, Any]) -> str:
+    """File the case's own decision item, a copy of the other case's (#5206); its id, ``""`` when refused."""
+    from app.models.ctem_case import CtemCase
+    from app.services.company_managed_writes import agent_writer
+    from app.services.work_item import create_work_item
+
+    source = split["source"]
+    row = source["row"]
+    case_id = split["case_id"]
+    try:
+        case = await db.get(CtemCase, uuid.UUID(case_id))
+        other = await db.get(CtemCase, uuid.UUID(source["case"]))
+    except ValueError:
+        case = other = None
+    title = str(getattr(case, "title", "") or "").strip()
+    other_title = str(getattr(other, "title", "") or "").strip()
+    ask = dict(row.ask) if isinstance(row.ask, dict) else None
+    if ask and title and other_title:
+        # The card names this case, never the other one.
+        ask["context"] = str(ask.get("context") or "").replace(other_title, title, 1)
+    title = title or "this CTEM case"
+    description = str(row.description or "").replace(f"CTEM case {source['case']}.", f"CTEM case {case_id}.", 1)
+    note = (
+        f"Filed for this case at upgrade (#5206): the gap was recorded on item {source['id']} of case {source['case']}."
+    )
+    try:
+        made = await create_work_item(
+            user_id=str(row.user_id) if row.user_id else None,
+            title=f"Detection gap on case: {title}"[:200],
+            description=f"{description}\n\n{note}".strip(),
+            owner_agent_id=str(row.owner_agent_id) if row.owner_agent_id else None,
+            created_by_agent_id=str(row.created_by_agent_id) if row.created_by_agent_id else None,
+            priority=str(row.priority or "high"),
+            correlation_key=split["key"],
+            payload={**(row.payload if isinstance(row.payload, dict) else {}), "ctem_case_id": case_id},
+            is_company_managed=bool(row.is_company_managed),
+            workspace_id=row.workspace_id,
+            needs_human=True,
+            ask=ask,
+            dedupe=True,
+            dedupe_by="key",
+            writer=agent_writer(is_company_managed=bool(row.is_company_managed), agent_id=row.owner_agent_id),
+        )
+    except Exception as exc:
+        logger.info("CTEM #5206 gap split: case %s not filed (%s)", case_id, format_exception_message(exc))
+        return ""
+    return str((made or {}).get("id") or "")
 
 
 async def _apply_merge(merge: dict[str, Any], by_item: dict[str, dict[str, Any]]) -> list[str]:
