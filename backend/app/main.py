@@ -56,6 +56,7 @@ from app.api.v1 import (
     agents,
     ai,
     ai_adoption,
+    ai_gateway_usage,
     annotations,
     api_keys,
     app_lock,
@@ -4530,6 +4531,10 @@ application.include_router(
 # The LM Studio console: /api/v1/integrations/{id}/lmstudio/...
 application.include_router(
     lmstudio.router, prefix="/api/v1/integrations", tags=["integrations"]
+)
+# The AI Gateway usage pages: /api/v1/integrations/{id}/ai-gateway-usage/...
+application.include_router(
+    ai_gateway_usage.router, prefix="/api/v1/integrations", tags=["integrations"]
 )
 # The Email signature cards: /api/v1/integrations/{id}/email-signature
 # and /api/v1/agents/{id}/email-signatures.

@@ -19,11 +19,10 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * `GET /evaluations/{id}/cost-summary`, which adds the runs up as the Activity tab's Cost
  * column does; hidden where the deployment hides cost data.
  */
-import type { ComponentProps } from "react";
-import { Icon } from "@filigran/design-system";
 import { DiffBadge } from "@/components/ui/diff-badge";
 import { InfoLabel } from "@/components/ui/info-tip";
 import { StatCard } from "@/components/ui/stat-card";
+import { statCardGlyph } from "@/components/ui/stat-card-glyph";
 import { useEvaluationCostSummary } from "@/hooks/api/useEvaluationApi";
 import { useCostDataAvailability } from "@/hooks/useCostDataAvailability";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
@@ -42,11 +41,7 @@ const COST_CARD_NOTES = {
   partial: "Only {priced} of the {entries} entries counted have a recorded cost: the total adds up those.",
 } as const;
 
-/** A card glyph, rendered by the library <Icon name> (no direct lucide-react import). */
-const cardGlyph = (name: ComponentProps<typeof Icon>["name"]) =>
-  (({ className }: { className?: string }) => <Icon name={name} size={16} className={className} aria-hidden />) as unknown as ComponentProps<
-    typeof StatCard
-  >["icon"];
+const cardGlyph = statCardGlyph;
 // The library has no coin: a price tag for the cost, a stack for the batch.
 const TotalGlyph = cardGlyph("tag");
 const BatchGlyph = cardGlyph("layers");

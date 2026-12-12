@@ -27,6 +27,8 @@ import {
   AbliterationPoliciesTab,
   AbliterationProjectsTab,
   AbliterationUsageTab,
+  GatewayModelsTab,
+  GatewayUsageTab,
   LMStudioModelsTab,
   LMStudioPlatformProviderCard,
   MeraGPTModelsTab,
@@ -87,6 +89,24 @@ export const PROVIDER_EXTRA_TABS: Record<string, ProviderExtraTab[]> = {
       label: "API Spec",
       icon: FileCode2,
       render: (integration) => <OpenAPISpecTab integration={integration} />,
+    },
+  ],
+  // This platform's usage of the Filigran AI Gateway, as its customer: the
+  // reader's own calls or, for those allowed, the whole platform's, and the
+  // models the gateway offers. Everyone who sees the integration; the server
+  // decides which usage each reader may open.
+  ai_gateway_usage: [
+    {
+      key: "usage",
+      label: "Usage",
+      icon: Gauge,
+      render: (integration) => <GatewayUsageTab integration={integration} />,
+    },
+    {
+      key: "models",
+      label: "Models",
+      icon: Boxes,
+      render: (integration) => <GatewayModelsTab integration={integration} />,
     },
   ],
   // The LM Studio console: the server's models (loaded or not), loading,
