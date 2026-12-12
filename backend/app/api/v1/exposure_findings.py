@@ -235,14 +235,19 @@ async def list_destination_modules(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_ctem_reader),
 ) -> dict[str, Any]:
-    """One card per module (OpenCRQ, OpenCTI, OpenAEV): not connected, unreachable, not supported, off, on or paused."""
+    """One card per module (OpenCRQ, OpenCTI, OpenAEV): not connected, unreachable, not supported, off, on or paused.
+
+    ``layer_providers`` (#5173): the open findings of the layer per provider key, what the Sources choices list.
+    """
     _require_xtm_one()
     from app.services import exposure_destinations as dest
     from app.services import exposure_distribution as distribution
 
+    primary = await get_primary(db)
     return {
         "modules": [await dest.module_view(db, m, user.id) for m in distribution.DESTINATIONS],
         "not_supported_text": distribution.NOT_SUPPORTED,
+        "layer_providers": await findings.open_by_provider(db, primary.id) if primary is not None else {},
     }
 
 
