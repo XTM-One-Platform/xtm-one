@@ -525,6 +525,16 @@ def _stored_rows(submitted: dict[str, Any], stored: dict[str, Any]) -> tuple[dic
     return kept, ignored
 
 
+async def _rebind_ticketing(db: AsyncSession, before: Any, profile: Any) -> None:
+    """Rebind the fleets' Ticketing capability when the ticketing targets change (#5153); the caller commits."""
+    from app.services.ctem_ticketing_targets import rebind_ticketing_capability
+
+    after = profile.ticketing.model_dump(mode="json")
+    if ((before or {}).get("ticketing") or None) == after:
+        return
+    await rebind_ticketing_capability(db, profile.ticketing)
+
+
 async def _audit_default_owner(db: AsyncSession, admin: User, before: Any, profile: Any) -> None:
     """One audit entry when the default case owner changes (#4963); the caller commits.
 
@@ -583,6 +593,7 @@ async def patch_organization_context(
     try:
         row = await org_context.save_version(db, profile, source="form", author_user_id=admin.id)
         await _audit_default_owner(db, admin, stored, profile)
+        await _rebind_ticketing(db, stored, profile)
         await db.commit()
     except IntegrityError:
         await db.rollback()
@@ -654,6 +665,7 @@ async def save_organization_context(
             sources=org_context.accepted_sources(body.sources) if body.source == "ai_draft" else None,
         )
         await _audit_default_owner(db, admin, current.profile if current is not None else None, profile)
+        await _rebind_ticketing(db, current.profile if current is not None else None, profile)
         await db.commit()
     except IntegrityError:
         await db.rollback()
@@ -729,6 +741,7 @@ async def restore_organization_context_version(
     sources = {name: {"source": f"restored from v{version}", "basis": basis} for name in fields}
     try:
         row = await org_context.save_version(db, profile, source="api", author_user_id=admin.id, sources=sources)
+        await _rebind_ticketing(db, stored, profile)
         await db.commit()
     except IntegrityError:
         await db.rollback()
