@@ -14,6 +14,7 @@ import { Checkbox, Chip, Icon, type IconName } from "@filigran/design-system";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CompactFigure } from "@/components/ui/compact-figure";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
@@ -172,7 +173,7 @@ export default function SignalPathPage() {
   const { toast } = useToast();
   // Every CTEM right reads the path (#5130); only an administrator changes its routes and settings.
   const { configure: isAdmin } = useCtemRights();
-  const { count } = useNumberFormat();
+  const { count, exactCount } = useNumberFormat();
   const { pathId = "" } = useParams();
   const { data, isLoading } = useCtemSignalPaths();
   const paths = data?.paths ?? [];
@@ -259,7 +260,12 @@ export default function SignalPathPage() {
       hideable: true,
       sortValue: (r) => r.findings_30d ?? 0,
       csv: (r) => r.findings_30d ?? 0,
-      cell: (r) => <span className="whitespace-nowrap tabular-nums">{count(r.findings_30d ?? 0)}</span>,
+      // The compact count with its exact value on hover (#5233).
+      cell: (r) => (
+        <CompactFigure exact={exactCount(r.findings_30d ?? 0)} testId="ctem-signal-path-source-findings">
+          {count(r.findings_30d ?? 0)}
+        </CompactFigure>
+      ),
     },
     {
       key: "last_seen",
@@ -296,7 +302,7 @@ export default function SignalPathPage() {
           <>
             {(path.total ?? 0) > 0 && (
               <Button variant="secondary" onClick={() => navigate(signalsHref({ path: path.id }))} data-testid="ctem-signal-path-open-signals">
-                {t_i18n("Open signals")} <span className="tabular-nums">{count(path.total ?? 0)}</span>
+                {t_i18n("Open signals")} <CompactFigure exact={exactCount(path.total ?? 0)}>{count(path.total ?? 0)}</CompactFigure>
               </Button>
             )}
             {isAdmin && <CaseOpeningSwitch testId="ctem-signal-path-case-opening" />}

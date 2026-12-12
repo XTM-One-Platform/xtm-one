@@ -310,6 +310,27 @@ describe("the path page (#4686 slice 3a)", () => {
     expect(post.mock.calls[1]).toEqual(["/ctem-signals/routes", { routes: [{ trigger_path: "code_flaw", source_key: "aikido:listener", integration_id: "a2" }] }]);
   });
 
+  it("draws a source's findings compact with the exact value on hover (#5233)", async () => {
+    mockAdminReads();
+    const reads = get.getMockImplementation();
+    get.mockImplementation(async (url: string) => {
+      if (url.startsWith("/ctem-signals/added-sources") && !url.startsWith("/ctem-signals/added-sources/catalog")) {
+        const sources = ADDED.map((s) => (s.integration_id === "a1" ? { ...s, findings_30d: 4213 } : s));
+        return { total: sources.length, offset: 0, limit: 200, sources };
+      }
+      return reads?.(url);
+    });
+    renderPage("code_flaw");
+    const rows = await screen.findAllByTestId("ctem-signal-path-source");
+    const main = rows.find((r) => r.textContent?.includes("Aikido main")) as HTMLElement;
+    const figure = within(main).getByTestId("ctem-signal-path-source-findings");
+    expect(figure).toHaveTextContent("4.2K");
+    expect(figure).toHaveAttribute("title", "4,213");
+    // A figure drawn whole carries no tooltip.
+    const labs = rows.find((r) => r.textContent?.includes("Aikido labs")) as HTMLElement;
+    expect(within(labs).getByTestId("ctem-signal-path-source-findings")).not.toHaveAttribute("title");
+  });
+
   it("says when the path does not exist", async () => {
     mockAdminReads();
     renderPage("nope");
