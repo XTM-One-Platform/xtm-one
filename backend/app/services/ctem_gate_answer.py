@@ -15,12 +15,15 @@ The answer bookkeeping now does both, in the transaction that closes the item:
 - :func:`apply_answer` writes the ``answered`` gate event when the newest event of
   that gate is an unpaired ``waited`` (``ctem_case_loop.record_gate``), so
   ``waiting_on`` stops naming it;
-- an answer that starts work (any option but a decline, a close or a park, see
-  :func:`starts_work`) moves a case in ``waiting_decision`` to the gate's next
+- an answer that starts work (any option but a decline, a close, a park or an
+  accept, see :func:`starts_work`) moves a case in ``waiting_decision`` to the gate's next
   status (``GATE_NEXT``, ``validating`` for ``ctem.validation.non_readonly``) or
   ``analyzing``, unless another decision or an evidence request of the case is
-  still open. An answer that starts nothing (decline, close, free text) moves
-  nothing: the run decides, as #1675 wants.
+  still open. An answer that starts nothing (decline, close, accept, free text)
+  moves nothing: the run decides, as #1675 wants. Accepting the risk is a
+  person's state change with a reason and a review date (#5170): an accept answer
+  never moves the case to the gate's next status (``remediating`` for
+  ``ctem.remediation.decision``).
 
 :func:`repair` pairs the historical ``waited`` events whose decision was answered
 before this fix; :func:`run_upgrade_repair` runs it once per
@@ -40,6 +43,7 @@ gate reads as an ended wait with no answer: no person, no option, no latency.
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime
@@ -66,6 +70,11 @@ _VALIDATION_GATE = "ctem.validation.non_readonly"
 _STARTS_NOTHING: frozenset[str] = frozenset(
     {"decline", "do_not_run", "reject", "park", "later", "not_now", "no", "keep_waiting", "wait", "cancel"}
 )
+#: Option keys that accept the risk (#5170): a person's state change, never the work a gate starts.
+_ACCEPTS_RISK: frozenset[str] = frozenset({"accept_risk", "accept", "accept_the_risk", "accepted_risk"})
+#: The head of a key or label that accepts the risk, separators read as spaces (#5170).
+_ACCEPT_HEADS: tuple[str, ...] = ("accept the risk", "accept risk")
+_SEPARATORS = re.compile(r"[\s_-]+")
 #: The decision statuses that end a gate's wait.
 _ANSWERED = "answered"
 #: The outcome of a gate wait that ended without an answer (#4777): its decision was withdrawn or the case closed.
@@ -89,11 +98,23 @@ def gate_key(correlation_key: object) -> tuple[str, str] | None:
     return (_VALIDATION_GATE if gate == _LAUNCH_GATE else gate), case_id
 
 
-def starts_work(option: object) -> bool:
+def accepts_risk(option: object, label: object = None) -> bool:
+    """Whether an answer with *option* (its key, or its *label*) accepts the risk (#5170). Pure."""
+    for value in (option, label):
+        text = _SEPARATORS.sub(" ", str(value or "").strip().casefold()).strip()
+        if not text:
+            continue
+        if text.replace(" ", "_") in _ACCEPTS_RISK or text.startswith(_ACCEPT_HEADS):
+            return True
+    return False
+
+
+def starts_work(option: object, label: object = None) -> bool:
     """Whether an answer with *option* starts the gate's next step. Pure.
 
-    A free-text answer (no option), a decline, a park or the close option starts
-    nothing: the "Gate answered" run reads it and decides (#1675).
+    A free-text answer (no option), a decline, a park, the close option or an
+    accept (its key, or its *label* when given: "Accept the risk: ...", #5170)
+    starts nothing: the "Gate answered" run reads it and decides (#1675).
     """
     from app.services import ctem_cases as rules
     from app.services.ctem_decision_groups import DECLINE_KEYS
@@ -102,6 +123,8 @@ def starts_work(option: object) -> bool:
     if not key:
         return False
     if key in _STARTS_NOTHING or key in {k.casefold() for k in DECLINE_KEYS}:
+        return False
+    if accepts_risk(key, label):
         return False
     return not rules.closes_case(key)
 
@@ -226,12 +249,15 @@ async def apply_answer(
     option: str | None,
     by: str | None,
     now: datetime | None = None,
+    label: str | None = None,
 ) -> bool:
     """Write what an answer to *item* means on its case; ``True`` when anything was written.
 
     *item* is the gate decision being answered (its ``correlation_key`` names the
-    gate and the case); *option* the option key chosen, *by* who answered (a user
-    id when known). The caller commits; nothing is published here (the item's own
+    gate and the case); *option* the option key chosen, *label* its label as the
+    card showed it, *by* who answered (a user id when known). An accept answer
+    (:func:`accepts_risk`) pairs the wait and moves nothing (#5170).
+    The caller commits; nothing is published here (the item's own
     transition carries the answer to the "Gate answered" run).
     """
     from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
@@ -280,7 +306,7 @@ async def apply_answer(
             wrote = True
         except rules.CaseRuleError:
             logger.warning("CTEM gate answer: gate %s of case %s not recorded", gate, case.id)
-    if case.state != "waiting_decision" or not starts_work(option):
+    if case.state != "waiting_decision" or not starts_work(option, label):
         return wrote
     own_key = getattr(item, "correlation_key", None)
     others = {k for k in await open_gate_item_keys(db, str(case.id)) if k != own_key}
