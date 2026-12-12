@@ -1374,6 +1374,130 @@ async def recover_stuck_documents(
 
 
 # ---------------------------------------------------------------------------
+# Deferred documents: waiting for AI (#5185)
+# ---------------------------------------------------------------------------
+#
+# A document can only be embedded while AI is usable (``agentic_gate``: AI
+# switched on and licensed). On a Community Edition deployment, or one whose
+# trial expired with its AI configuration left in place, the worker refuses the
+# embedding job and every recovery sweep is off. Left ``pending``, the document
+# stayed counted as work in progress forever: the dashboard showed
+# "Re-indexing in progress" with nothing running. ``deferred`` is the explicit
+# state for it: never counted as in progress, never sent to a provider, and
+# put back in the queue by the autonomous tick once AI is usable again.
+
+#: The status of a document waiting for AI to be usable before it is embedded.
+DEFERRED_STATUS = "deferred"
+
+#: Cap on how many deferred documents are re-queued per tick once AI is back,
+#: the same bound as the stuck-document sweep.
+_DEFERRED_REQUEUE_BATCH_SIZE = _STUCK_DOCUMENT_BATCH_SIZE
+
+
+async def defer_documents_while_ai_unavailable(
+    db: AsyncSession,
+    *,
+    processing_threshold_seconds: int | None = None,
+) -> int:
+    """Settle the documents no worker will embed while AI is not usable.
+
+    Called by the autonomous tick when the background AI gate refuses. Every
+    ``pending`` document becomes ``deferred`` (no job can embed it: the worker
+    refuses document jobs while AI is off), and so does a ``processing`` one
+    whose ``updated_at`` is past the processing threshold: its worker is gone.
+    A ``processing`` document inside the threshold is left alone, the job that
+    started before AI went off finishes (FR-013). This is also what reconciles
+    the rows a deployment already holds stuck in ``pending``, at its first
+    tick, with no manual step. Returns the number of documents deferred.
+    """
+    if processing_threshold_seconds is None:
+        processing_threshold_seconds = _processing_threshold_seconds()
+    processing_cutoff = datetime.now(UTC) - timedelta(seconds=processing_threshold_seconds)
+    result = await _execute_with_schema_cache_retry(
+        db,
+        update(KnowledgeDocument)
+        .where(
+            or_(
+                KnowledgeDocument.status == "pending",
+                and_(
+                    KnowledgeDocument.status == "processing",
+                    KnowledgeDocument.updated_at < processing_cutoff,
+                ),
+            )
+        )
+        .values(status=DEFERRED_STATUS)
+        .execution_options(synchronize_session=False),
+    )
+    await db.commit()
+    deferred = int(result.rowcount or 0)
+    if deferred:
+        logger.info(
+            "Deferred %d knowledge document(s) until AI is usable again: "
+            "no embedding runs while AI is off or not licensed",
+            deferred,
+        )
+    return deferred
+
+
+async def requeue_deferred_documents(
+    db: AsyncSession,
+    *,
+    batch_size: int = _DEFERRED_REQUEUE_BATCH_SIZE,
+) -> int:
+    """Put deferred documents back in the queue once AI is usable again.
+
+    Called by the autonomous tick when the AI gate lets work through and an
+    embedding provider is configured. Each batch flips ``deferred`` back to
+    ``pending`` (committed before the enqueue, as the stuck-document sweep
+    does) and enqueues the documents for the person recorded on each one
+    (:func:`enqueue_reembedding`); a lost enqueue is then the stuck-document
+    sweep's to recover. Returns the number of documents re-queued.
+    """
+    result = await _execute_with_schema_cache_retry(
+        db,
+        select(KnowledgeDocument)
+        .where(KnowledgeDocument.status == DEFERRED_STATUS)
+        .order_by(KnowledgeDocument.updated_at.asc())
+        .limit(max(1, batch_size))
+        .with_for_update(skip_locked=True),
+    )
+    docs = list(result.scalars().all())
+    if not docs:
+        return 0
+    now = datetime.now(UTC)
+    doc_ids: list[str] = []
+    for doc in docs:
+        doc.status = "pending"
+        doc.updated_at = now
+        doc_ids.append(str(doc.id))
+    await db.commit()
+    await enqueue_reembedding(doc_ids)
+    logger.info("Re-queued %d deferred knowledge document(s): AI is usable again", len(doc_ids))
+    return len(doc_ids)
+
+
+async def defer_document(doc_id: str) -> bool:
+    """Mark one ``pending`` document ``deferred``: its job was refused because
+    AI is not usable. Whether the row changed; never raises."""
+    try:
+        async with async_session() as db:
+            result = await db.execute(
+                update(KnowledgeDocument)
+                .where(
+                    KnowledgeDocument.id == uuid.UUID(str(doc_id)),
+                    KnowledgeDocument.status == "pending",
+                )
+                .values(status=DEFERRED_STATUS)
+                .execution_options(synchronize_session=False)
+            )
+            await db.commit()
+            return bool(result.rowcount)
+    except Exception:
+        logger.warning("Could not defer document %s", doc_id, exc_info=True)
+        return False
+
+
+# ---------------------------------------------------------------------------
 # Failed-document auto-retry (self-healing for ``error`` docs)
 # ---------------------------------------------------------------------------
 
