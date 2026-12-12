@@ -21,6 +21,7 @@ import { SettingsField, SettingsFieldGrid, settingsFieldHintId, settingsFieldLab
 import { SettingsReadField } from "@/components/ui/settings-read-view";
 import { Tip } from "@/components/ui/tooltip";
 import { useTicketingSyncOptions } from "@/hooks/api/useOrganizationContextApi";
+import { useAuth } from "@/hooks/useAuth";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
@@ -65,6 +66,9 @@ interface Props {
 export function OrganizationTicketingJiraFields({ sync, target, editing, set, idPrefix, refusal = null, onRefusalClear, wideTiles }: Props) {
   const { t_i18n } = useFormatter();
   const { count } = useNumberFormat();
+  // The Jira options are an administrators-only read (#4899): a reader of CTEM > Cases > Configuration (#5131) sees
+  // the saved values, never a 403.
+  const { isAdmin } = useAuth();
   const [userQuery, setUserQuery] = useState("");
   const searchedUsers = useDebounce(userQuery.trim(), USER_SEARCH_DEBOUNCE_MS);
   const settledProject = useDebounce(target.project, TARGET_DEBOUNCE_MS);
@@ -72,13 +76,14 @@ export function OrganizationTicketingJiraFields({ sync, target, editing, set, id
   const options = useTicketingSyncOptions(
     { integration: target.integration, project: settledProject, record_type: settledRecordType, assignee: sync.assignee },
     searchedUsers,
-    true,
+    isAdmin,
   );
   // While the target's read has not answered (a project or record type still typed, or its first read
   // pending), the card says it is reading and keeps the picker shapes: the not-read wording comes only
   // from an answer or a failure (UX r3 B1, r4 B2 of #4918). A new assignee or user search of the same
   // target keeps the previous answer on screen (placeholder data), so it never reads as Loading (r4 B1).
-  const reading = settledProject !== target.project || settledRecordType !== sync.record_type || options.isPending;
+  // A reader never reads the options: no Loading that never ends, the saved values are said as not read.
+  const reading = isAdmin && (settledProject !== target.project || settledRecordType !== sync.record_type || options.isPending);
   const fields = reading ? null : (options.data?.fields ?? null);
   // Never a raw Jira id where a person reads (UX r1 B1 of #4918): a name not read is a named state.
   const fieldName = (fieldId: string) =>

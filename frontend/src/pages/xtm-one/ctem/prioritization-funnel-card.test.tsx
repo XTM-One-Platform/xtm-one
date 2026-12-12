@@ -85,7 +85,7 @@ describe("PrioritizationFunnel", () => {
     // Each call to action opens the tab and card of its field (Exposure for assets, Business for primary assets...), never the first tab.
     expect(screen.getByRole("link", { name: "Add your assets and exposure" }).getAttribute("href")).toBe("/ctem/inventory?card=assets_exposure");
     expect(screen.getByRole("link", { name: "Map primary assets to assets" }).getAttribute("href")).toBe("/ctem/inventory/business?card=primary_assets");
-    expect(screen.getByRole("link", { name: "Set a prioritization policy" }).getAttribute("href")).toBe("/ctem/inventory/exposure?card=prioritization_policy");
+    expect(screen.getByRole("link", { name: "Set a prioritization policy" }).getAttribute("href")).toBe("/ctem/cases/configuration?card=prioritization_policy");
     expect(screen.getByTestId("ctem-funnel-count-open_issues").textContent).toBe("Not available yet");
   });
 

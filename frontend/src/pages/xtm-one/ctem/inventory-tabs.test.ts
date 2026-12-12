@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { INVENTORY_CARD_PATH, PROFILE_CARD_TAB, isInventoryTab, profileFieldHref, type ProfileCard } from "@/lib/organization-profile-tabs";
+import { CASES_CONFIGURATION_PATH, CASES_RISK_PATH, INVENTORY_CARD_PATH, PROFILE_CARD_TAB, isInventoryTab, profileFieldHref, type ProfileCard } from "@/lib/organization-profile-tabs";
 import { EXPOSURE_TAB_CARDS, INVENTORY_TABS, RETIRED_TABS } from "./inventory-tabs";
 import { INVENTORY_PATH } from "./inventory";
 
@@ -15,22 +15,26 @@ function tabOfPath(path: string): string | null {
   return RETIRED_TABS[tab] ?? tab;
 }
 
-/** #1511: no profile card that moved to CTEM > Inventory is reachable by URL only. */
+/** The pages of CTEM > Cases > Configuration (#5131): Exposure policy, the bare path, and Risk and response. */
+const CASES_CONFIGURATION_PAGES = new Set([CASES_CONFIGURATION_PATH, CASES_RISK_PATH]);
+
+/** #1511: no profile card that moved to a CTEM page is reachable by URL only. */
 describe("CTEM > Inventory tabs", () => {
   const drawn = new Set<string>(INVENTORY_TABS.map((tab) => tab.key));
-  const inventoryCards = (Object.keys(PROFILE_CARD_TAB) as ProfileCard[]).filter((card) => isInventoryTab(PROFILE_CARD_TAB[card]));
+  const ctemCards = (Object.keys(PROFILE_CARD_TAB) as ProfileCard[]).filter((card) => isInventoryTab(PROFILE_CARD_TAB[card]));
 
-  it("lands every inventory card on a tab the page draws", () => {
-    for (const card of inventoryCards) {
+  it("lands every CTEM card on a tab the Inventory draws or on a Cases configuration tab", () => {
+    for (const card of ctemCards) {
       const path = INVENTORY_CARD_PATH[card];
       expect(path, card).toBeDefined();
-      expect(drawn.has(tabOfPath(path!) ?? ""), `${card} -> ${path}`).toBe(true);
+      expect(drawn.has(tabOfPath(path!) ?? "") || CASES_CONFIGURATION_PAGES.has(path!), `${card} -> ${path}`).toBe(true);
     }
   });
 
-  it("draws the settings cards on the Exposure policy tab", () => {
-    for (const card of EXPOSURE_TAB_CARDS) expect(INVENTORY_CARD_PATH[card]).toBe(`${INVENTORY_PATH}/exposure`);
-    expect(profileFieldHref("owned_domains")).toBe("/ctem/inventory/exposure?card=outside_lens");
-    expect(profileFieldHref("address_ranges")).toBe("/ctem/inventory/exposure?card=outside_lens");
+  it("draws no Exposure policy tab any more: its cards are the Exposure policy tab of Cases > Configuration (#5131)", () => {
+    expect(drawn.has("exposure")).toBe(false);
+    for (const card of EXPOSURE_TAB_CARDS) expect(INVENTORY_CARD_PATH[card]).toBe(CASES_CONFIGURATION_PATH);
+    expect(profileFieldHref("owned_domains")).toBe("/ctem/cases/configuration?card=outside_lens");
+    expect(profileFieldHref("address_ranges")).toBe("/ctem/cases/configuration?card=outside_lens");
   });
 });

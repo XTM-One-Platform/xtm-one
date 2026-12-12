@@ -8,6 +8,7 @@ import { api } from "@/lib/api";
 import { renderWithProviders, testQueryClient } from "@/testing/providers";
 import type { OrganizationContextResponse } from "@/hooks/api/useOrganizationContextApi";
 import { PRIMARY_ASSET_WIDTHS, OrganizationSection } from "./OrganizationSection";
+import { RISK_TAB_CARDS } from "@/lib/organization-profile-tabs";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
@@ -64,6 +65,15 @@ const INVENTORY_CARDS = {
  */
 function renderPage(tab?: string) {
   const embedded = tab === "business" || tab === "technology" || tab === "exposure" ? INVENTORY_CARDS[tab] : null;
+  // Risk and response is the tab of CTEM > Cases > Configuration since #5131: the profile form's header with its cards.
+  if (tab === "risk") {
+    return renderWithProviders(
+      <MemoryRouter initialEntries={["/ctem/cases/configuration/risk"]}>
+        <OrganizationSection embed={{ cards: RISK_TAB_CARDS, header: true }} />
+        <LocationProbe />
+      </MemoryRouter>,
+    );
+  }
   return renderWithProviders(
     <MemoryRouter initialEntries={[embedded ? "/ctem/inventory" : tab ? `/settings/organization/profile/${tab}` : "/settings/organization"]}>
       <OrganizationSection embed={embedded ? { cards: embedded } : undefined} />
@@ -210,13 +220,13 @@ describe("OrganizationSection identity header and threshold previews (#9173 S2)"
 });
 
 describe("OrganizationSection panels (#12329, #1690)", () => {
-  it("draws two tabs in Settings, Organization then Risk and response; the Business cards live on CTEM > Inventory (#1975, #1690)", async () => {
+  it("draws the organization profile alone in Settings, with no tab bar; Risk and response lives on CTEM > Cases (#5131)", async () => {
     renderPage();
     const panel = await screen.findByTestId("settings.organization.panel-organization");
-    // Each tab's name leads with its label; its missing count follows (UX r1 B1 on #1984).
-    expect(screen.getAllByRole("tab").map((tab) => tab.getAttribute("data-testid"))).toEqual(["settings.organization.tab-organization", "settings.organization.tab-risk"]);
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.split(/\d/)[0])).toEqual(["Organization", "Risk and response"]);
-    expect(screen.getByTestId("settings.organization.tabs")).toBeTruthy();
+    // One tab left (Sam, 12 Dec 2026): no tab bar.
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    expect(screen.queryByTestId("settings.organization.tabs")).toBeNull();
+    expect(screen.queryByTestId("settings.organization.panel-risk")).toBeNull();
     // Organization: the identity, the enterprise knowledge and the agents' context (#1975: no Knowledge and sources page).
     expect(within(panel).getByTestId("settings.organization.identity")).toBeTruthy();
     expect(within(panel).getByTestId("settings.organization.enterprise-knowledge")).toBeTruthy();
@@ -228,15 +238,40 @@ describe("OrganizationSection panels (#12329, #1690)", () => {
     expect(screen.queryByTestId("settings.organizations")).toBeNull();
   });
 
-  it("draws the risk appetite, the case sync, the rates and the PIR details on Risk and response (#1975)", async () => {
+  it("draws the risk appetite, the case sync, the rates and the PIR details on Risk and response (#1975, #5131)", async () => {
     renderPage("risk");
     const panel = await screen.findByTestId("settings.organization.panel-risk");
-    expect(screen.getByRole("tab", { name: /^Risk and response/ }).getAttribute("aria-selected")).toBe("true");
     expect(within(panel).getByRole("heading", { name: /Risk appetite/ })).toBeTruthy();
+    // An administrator keeps the instruction; a reader reads the fact alone (UX r2 B1 on #5142).
+    expect(within(panel).getByText(/^Pick the currency first/)).toBeTruthy();
     expect(screen.queryByTestId("settings.organization.panel-organization")).toBeNull();
     expect(screen.queryByTestId("settings.organization.enterprise-knowledge")).toBeNull();
-    // The profile's header, Draft and Edit stay on both tabs.
+    // The profile's header, its version line, Draft and Edit move with the tab to CTEM > Cases > Configuration.
     expect(screen.getByTestId("settings.organization.edit")).toBeTruthy();
+    expect(screen.getByTestId("settings.organization.draft-open")).toBeTruthy();
+  });
+
+  it("reads Risk and response with no write action for a reader: no Edit, no Draft (#5131)", async () => {
+    renderWithProviders(
+      <MemoryRouter initialEntries={["/ctem/cases/configuration/risk"]}>
+        <OrganizationSection embed={{ cards: RISK_TAB_CARDS, readOnly: true, header: true }} />
+      </MemoryRouter>,
+    );
+    const panel = await screen.findByTestId("settings.organization.panel-risk");
+    expect(within(panel).getByTestId("settings.organization.risk")).toBeTruthy();
+    expect(screen.queryByTestId("settings.organization.edit")).toBeNull();
+    expect(screen.queryByTestId("settings.organization.draft-open")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Edit/ })).toBeNull();
+    // No fields-not-filled row, chip or onboarding button for a reader (UX r1 B3 on #5142).
+    expect(screen.queryByTestId("settings.organization.overview")).toBeNull();
+    expect(screen.queryByTestId("settings.organization.missing")).toBeNull();
+    expect(screen.queryByTestId("settings.organization.continue-onboarding")).toBeNull();
+    // A reader has no Edit: the cards state the fact, never an instruction to set a field (UX r2 B1 on #5142).
+    expect(within(panel).getByText(/^Every amount below is in this currency\./)).toBeTruthy();
+    expect(within(panel).queryByText(/Pick the currency first/)).toBeNull();
+    expect(within(panel).queryByText(/Set the ticketing integration and project/)).toBeNull();
+    // Never an administrators-only read for a reader: the Jira options.
+    expect(get).not.toHaveBeenCalledWith(expect.stringMatching(/^\/organization-context\/ticketing\/sync-options/));
   });
 
   it("mounts only the cards an embedding page names, with no header, tab bar or Sources panel (#1178)", async () => {
@@ -324,17 +359,14 @@ describe("OrganizationSection", () => {
     expect(missing.textContent).toContain("Loaded hourly rate");
   });
 
-  it("marks each tab with its own missing count and its own unsaved edits (UX r1 B1 on #1984)", async () => {
+  it("names the other page's missing count as a link to where it lives, with no tab bar marker (#5131, UX r1 B2 on #5142)", async () => {
     renderPage("risk");
     await screen.findByTestId("settings.organization.overview");
-    // size on Organization, loaded_hourly_rate on Risk and response: one each, on its own tab.
-    expect(screen.getByTestId("settings.organization.tab-organization-missing").textContent).toContain("1 field not filled");
-    expect(screen.getByTestId("settings.organization.tab-risk-missing").textContent).toContain("1 field not filled");
-    fireEvent.click(screen.getByTestId("settings.organization.edit"));
-    fireEvent.change(await screen.findByRole("textbox", { name: "Loaded hourly rate" }), { target: { value: "120" } });
-    // Only the tab whose field changed reads Unsaved; the count markers leave while the form is open.
-    await waitFor(() => expect(screen.getByTestId("settings.organization.tab-risk-unsaved")).toBeTruthy());
-    expect(screen.queryByTestId("settings.organization.tab-organization-unsaved")).toBeNull();
+    // size on Organization, loaded_hourly_rate on Risk and response: the row counts this page and links the other.
+    const other = screen.getByTestId("settings.organization.overview-organization");
+    expect(other.textContent).toBe("1 more on Settings > Organization > Profile");
+    expect(other.getAttribute("href")).toBe("/settings/organization");
+    expect(screen.queryByTestId("settings.organization.tab-organization-missing")).toBeNull();
     expect(screen.queryByTestId("settings.organization.tab-risk-missing")).toBeNull();
   });
 
@@ -350,8 +382,8 @@ describe("OrganizationSection", () => {
     // loaded_hourly_rate here, size on Organization; pir_ids is reported on CTEM > Inventory with the Prioritization
     // policy (#1889). The row counts this tab and names the other one (UX r1 B1 on #1984).
     // The first sentence ends before the other tab's count (UX r2 B1 on #1984).
-    expect(overview.textContent).toContain("1 field not filled on this tab, reported by every agent that needs it. 1 more on Organization.");
-    expect(screen.getByTestId("settings.organization.overview-organization").textContent).toContain("1 more on Organization.");
+    expect(overview.textContent).toContain("1 field not filled on this page, reported by every agent that needs it. 1 more on Settings > Organization > Profile");
+    expect(screen.getByTestId("settings.organization.overview-organization").textContent).toContain("1 more on Settings > Organization > Profile");
     expect(screen.queryByTestId("settings.save-bar")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Loaded hourly rate" }));
     const rate = await screen.findByRole("textbox", { name: "Loaded hourly rate" });
@@ -761,8 +793,8 @@ describe("OrganizationSection", () => {
     );
     // The app MutationCache raises the global error toast: mount it, so a generic toast would show here (UX A1).
     renderWithProviders(
-      <MemoryRouter initialEntries={["/settings/organization/profile/risk"]}>
-        <OrganizationSection />
+      <MemoryRouter initialEntries={["/ctem/cases/configuration/risk"]}>
+        <OrganizationSection embed={{ cards: RISK_TAB_CARDS, header: true }} />
       </MemoryRouter>,
       { client: testQueryClient({ appMutationCache: true }) },
     );
@@ -816,7 +848,7 @@ describe("OrganizationSection", () => {
   // The PIR list lives on the Prioritization policy of CTEM > Inventory > Exposure policy (#1889).
   const renderPolicy = () =>
     renderWithProviders(
-      <MemoryRouter initialEntries={["/ctem/inventory/exposure"]}>
+      <MemoryRouter initialEntries={["/ctem/cases/configuration"]}>
         <OrganizationSection embed={{ cards: ["prioritization_policy"] }} />
       </MemoryRouter>,
     );
@@ -855,7 +887,7 @@ describe("OrganizationSection", () => {
 
   it("never mounts the PIR sources for a reader of the Prioritization policy: no administrators-only syncs or sources read (#1938)", async () => {
     renderWithProviders(
-      <MemoryRouter initialEntries={["/ctem/inventory/exposure"]}>
+      <MemoryRouter initialEntries={["/ctem/cases/configuration"]}>
         <OrganizationSection embed={{ cards: ["prioritization_policy"], readOnly: true }} />
       </MemoryRouter>,
     );
@@ -870,12 +902,13 @@ describe("OrganizationSection", () => {
     expect(within(panel).getByTestId("settings.organization.enterprise-knowledge")).toBeTruthy();
     expect(within(panel).queryByTestId("organization-sources")).toBeNull();
     expect(screen.queryByTestId("settings.organization.knowledge-header")).toBeNull();
-    expect(screen.getByRole("tab", { name: /^Organization/ }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
   });
 
-  it("opens ?setup on the first tab with a field not filled, with the save bar (#1975)", async () => {
+  it("opens ?setup on the Organization profile with the save bar; a risk field is set on CTEM > Cases (#1975, #5131)", async () => {
+    // The Organization tab mounts the enterprise knowledge card: every list read answers a list.
     get.mockImplementation(async (path: string) =>
-      path === "/organizations" || path === "/integrations" ? [] : { ...CONTEXT, missing_fields: ["risk_appetite.approval_threshold"] },
+      path === "/organization-context" ? { ...CONTEXT, missing_fields: ["risk_appetite.approval_threshold"] } : [],
     );
     renderWithProviders(
       <MemoryRouter initialEntries={["/settings/organization?setup=1"]}>
@@ -883,7 +916,8 @@ describe("OrganizationSection", () => {
         <LocationProbe />
       </MemoryRouter>,
     );
-    expect(await screen.findByTestId("settings.organization.panel-risk")).toBeTruthy();
+    expect(await screen.findByTestId("settings.organization.panel-organization")).toBeTruthy();
+    expect(screen.queryByTestId("settings.organization.panel-risk")).toBeNull();
     expect(screen.getByTestId("settings.organization.setup-guide")).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Save/ })).toBeTruthy();
   });

@@ -11,8 +11,9 @@ const state = vi.hoisted(() => ({
   routing: undefined as CtemCaseRouting | undefined,
   saved: [] as unknown[],
   directoryPending: false,
+  isAdmin: true,
 }));
-vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: true }) }));
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: state.isAdmin }) }));
 vi.mock("@/hooks/api/useCtemCasesApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useCtemCasesApi")>()),
   useCtemCaseRouting: () => ({ data: state.routing, isError: false }),
@@ -41,6 +42,21 @@ const routing = (over: Partial<CtemCaseRouting> = {}): CtemCaseRouting => ({
 });
 
 describe("case owner routing card (#4963)", () => {
+  it("shows the routing to a reader read-only: the steps and the owner, no Edit (#5131)", () => {
+    state.isAdmin = false;
+    state.routing = routing();
+    state.stored = "lab-analytics-01@filigran.io";
+    try {
+      renderWithProviders(<CaseRoutingCard />);
+      expect(screen.getByTestId("ctem-case-routing.steps")).toBeTruthy();
+      expect(screen.getByTestId("ctem-case-routing.default-owner-name").textContent).toBe("Lab analytics user 01");
+      expect(screen.queryByTestId("ctem-case-routing.edit")).toBeNull();
+    } finally {
+      state.isAdmin = true;
+      state.stored = "";
+    }
+  });
+
   it("lists the four routing steps in order with the open cases each routed", () => {
     state.routing = routing();
     renderWithProviders(<CaseRoutingCard />);

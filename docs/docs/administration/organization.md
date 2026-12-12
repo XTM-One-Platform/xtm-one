@@ -116,12 +116,12 @@ Above the form, a box lists the fields not filled yet: the same list agents repo
 
 - `Organization name`, `Organization size` (a band of employees), `Sector` and `Sub-sector`.
 - `Regions of operation`: two-letter country codes, separated by commas (`FR, DE, US`).
-- `Annual loss threshold` and `Approval threshold`: your risk appetite, as amounts.
+- `Annual loss threshold` and `Approval threshold`: your risk appetite, as amounts. They, the currency, the loaded hourly rate and the **CTEM case sync** card are on **CTEM > Cases > Configuration > Risk and response**: everyone who sees Cases reads them; administrators edit them there with the same `Edit`, `Draft` and `Save`.
 - `Currency`: a three-letter currency code (`EUR`), and `Loaded hourly rate`: the cost of an hour of your team's work.
 - `Ticketing integration` and `Ticketing project`: where CTEM cases become tickets (for example `jira` and `SEC`). The target counts as filled only when both are set. Both sit at the top of the **CTEM case sync** card, before the rules that say how a case opens, updates and closes its ticket.
 - On a Jira target, the card also sets **Project fields by severity** and the **Default assignee**. A project field is one of the project's create-screen fields (for example a service desk's own Severity field) with a value per case severity, picked from the values the field offers; every ticket carries it on create and update. The default assignee is a user picked from the project's assignable users; new tickets are assigned to them, and a person who reassigns a ticket keeps it. A value Jira does not accept is refused at save on the control that holds it. When the project's fields or users cannot be read, the card says why (for example an integration that is not authorized) with a link to **Integrations** and a **Retry** button. ServiceNow targets do not show these settings.
 
-The **Priority intelligence requirements (PIRs)** are not on this page: pick them on **CTEM > Inventory > Exposure policy > Prioritization policy**, next to the two PIR score thresholds (`PIR score minimum: vulnerabilities` and `PIR score minimum: threat activity`). The list is picked from the PIRs of your connected OpenCTI: it filters the two PIR playbooks and raises the context score of a threat or a vulnerability flagged in one. Select `Edit` on the card, change the list, then `Save`.
+The **Priority intelligence requirements (PIRs)** are not on this page: pick them on **CTEM > Cases > Configuration > Exposure policy > Prioritization policy**, next to the two PIR score thresholds (`PIR score minimum: vulnerabilities` and `PIR score minimum: threat activity`). The list is picked from the PIRs of your connected OpenCTI: it filters the two PIR playbooks and raises the context score of a threat or a vulnerability flagged in one. Select `Edit` on the card, change the list, then `Save`.
 
 A value that is not valid (a region that is not a country code, an amount that is not a number) is refused, and the message names the field.
 
@@ -237,7 +237,9 @@ A sync keeps the source, the filters, the batch type, the choice for the rows th
 - **Daily**, at a time in a time zone.
 - **Weekly**, on a day at a time in a time zone.
 
-A section can carry several syncs, for example one per source or one per filter set. **Sync all** is one more schedule that runs every enabled section sync in the order they were saved. **Run now** runs a sync at once without moving its next scheduled run.
+A section can carry several syncs, for example one per source or one per filter set. **Sync all** is one more schedule that runs every enabled section sync in the order they were saved. **Run now** queues a sync: the scheduler runs it within a minute, one sync after the other, without moving its next scheduled run. **Run all syncs** queues every enabled sync of the page the same way. While a sync runs its row reads **Running**, its icon turning, its last run **Running since** the start time, and its controls are off until it ends; a sync waiting for the scheduler reads **Queued**. A sync that meets another writer of the organization's assets (an agent, an import) waits behind it, queued, and is never recorded as failed. The page header counts the syncs running and queued.
+
+Every person with a CTEM right reads `CTEM` > `Inventory` > `Configuration` (the sources, the syncs, their history and Asset matching), read-only; adding, editing, running and deleting a sync stay with administrators.
 
 **Settings > Organization > Syncs** lists them: the section, the source, the filters, the schedule, the last run (when, rows added, updated and removed, or its error on hover), the next run, the status (**Enabled**, **Paused** with its reason on hover, **Disabled**) and the enabled switch, with **Run now**, **Edit** (schedule and switch) and **Delete** on each row. **Add Sync all** appears once a section sync exists. Deleting a sync stops its schedule; the rows it imported stay in the profile.
 

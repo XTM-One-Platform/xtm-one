@@ -7,7 +7,7 @@
  * as fast as ten.
  */
 import { useEffect, useState } from "react";
-import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
+import { Navigate, useSearchParams } from "react-router-dom";
 import { BackButton } from "@/components/ui/back-button";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -32,6 +32,7 @@ import { useFormatter } from "@/i18n";
 import { readTableState, storedPageSize } from "@/lib/data-table-state";
 import { formatCount } from "@/lib/number-format";
 import { ListPageHeader } from "@/components/ui/list-page-header";
+import { PageConfigurationButton } from "@/components/ui/page-configuration-button";
 import { CategoryMark, OsMark, SourceLogo } from "./ctem/inventory-icons";
 import { AssetFacetSidebar, AssetFacetsButton, FACETS_BESIDE_QUERY, SIDEBAR_FACETS } from "./ctem/AssetFacetSidebar";
 import { useMediaQuery } from "@/hooks/useCompactToolbar";
@@ -42,7 +43,8 @@ import { AssetMatchingCard, InventorySourcesCard } from "./ctem/InventorySources
 import { ValidationSampleCard } from "./ctem/ValidationSampleCard";
 import { SoftwareTab } from "./ctem/SoftwareTab";
 import { INVENTORY_LABEL, INVENTORY_PATH, assetCategory, assetCategoryLabel, assetFieldLabel, criticalityShortLabel, sourceLabel } from "./ctem/inventory";
-import { BUSINESS_TAB_CARDS, EXPOSURE_TAB_CARDS, INVENTORY_TABS, RETIRED_TABS, type InventoryTab } from "./ctem/inventory-tabs";
+import { BUSINESS_TAB_CARDS, INVENTORY_TABS, RETIRED_TABS, type InventoryTab } from "./ctem/inventory-tabs";
+import { CASES_CONFIGURATION_PATH } from "@/lib/organization-profile-tabs";
 
 const ASSETS_URL_KEY = "a_";
 const ASSETS_STORAGE_KEY = "ctem-inventory-assets";
@@ -344,7 +346,6 @@ export default function CtemInventory() {
   const add: AddRequest = { open: adding, onClose: () => setAdding(false) };
   // Asset matching is read by everyone, edited by administrators inside its own card, under the syncs table.
   const matchingLink = tab === "sources" && searchParams.get(MATCHING_PARAM) === "1";
-  const navigate = useNavigate();
   useEffect(() => {
     if (!matchingLink || !isAdmin) return;
     document.querySelector('[data-testid="ctem-inventory.matching"]')?.scrollIntoView({ block: "start" });
@@ -359,13 +360,16 @@ export default function CtemInventory() {
   }, [matchingLink, isAdmin, setSearchParams]);
   // Sources is a page of its own, not a tab (#1367, point 4): the standard back link to the inventory, its title, the
   // syncs table, then Asset matching below it with no click (Sam, 23 Nov 2026: no header button).
-  // The sources and syncs are read and written by administrators only (the API answers 403 to a reader): a reader
-  // who opens the URL lands on the inventory (UX round 1 on #1476, B2).
+  // #5131 (Sam, 12 Dec 2026): every reader of the inventory follows its sources and syncs, read-only; the writes stay
+  // administrators only.
   if (RETIRED_TABS[tab]) return <Navigate to={`${INVENTORY_PATH}/${RETIRED_TABS[tab]}`} replace />;
-  if (tab === "sources" && !isAdmin) {
-    return authLoading ? null : <Navigate to={INVENTORY_PATH} replace />;
+  // The Exposure policy tab moved to CTEM > Cases > Configuration (#5131): an old link lands there, its ?card= kept.
+  if (tab === "exposure") {
+    const query = searchParams.toString();
+    return <Navigate to={`${CASES_CONFIGURATION_PATH}${query ? `?${query}` : ""}`} replace />;
   }
   if (tab === "sources") {
+    if (authLoading) return null;
     return (
       <div className="space-y-4" data-testid="ctem-inventory-sources-page">
         <BackButton to={INVENTORY_PATH} label="Back to Inventory" />
@@ -389,15 +393,11 @@ export default function CtemInventory() {
         infoLabel={t_i18n("About the inventory")}
         actions={
           <span className="flex flex-wrap items-center gap-2">
-              {/* Configuration, a secondary action top right (#1367, point 4: a button, not a tab), for administrators only:
-                  the sources API is admin-only (UX round 1 on #1476, B2). Named and drawn as the Signals page's Configuration
-                  (Sam, 11 Dec 2026): the page holds the inventory's sources and its destinations. Secondary before the filled
-                  action, which stays at the right end (design-system Page-title actions). */}
-              {isAdmin && (
-                <Button variant="secondary" className="gap-1.5" onClick={() => navigate(`${INVENTORY_PATH}/sources`)} data-testid="ctem-inventory-sources">
-                  <Icon name="settings" size={16} aria-hidden /> {t_i18n("Configuration")}
-                </Button>
-              )}
+              {/* Configuration, a secondary action top right (#1367, point 4: a button, not a tab), for every reader (#5131:
+                  read-only for non-administrators). Named and drawn as the Signals page's Configuration (Sam, 11 Dec 2026):
+                  the page holds the inventory's sources and its destinations. Secondary before the filled action, which
+                  stays at the right end (design-system Page-title actions). */}
+              <PageConfigurationButton to={`${INVENTORY_PATH}/sources`} testId="ctem-inventory-sources" />
               {isAdmin && (tab === "assets" || tab === "asset-groups") && (
                 // The tab's add action, outside the table toolbar (UX round 1 on #1375, B1), the page's primary action
                 // (Sam, 23 Nov 2026: Add filled, Sources outlined).
@@ -413,10 +413,7 @@ export default function CtemInventory() {
         }
       />
       <DetailTabs<InventoryTab> ariaLabel={t_i18n("Inventory sections")} active={tab} tabs={[...INVENTORY_TABS]} />
-      {tab === "exposure" ? (
-        // Read for everyone; each card's Edit is drawn for administrators only (#1511).
-        <OrganizationSection embed={{ cards: EXPOSURE_TAB_CARDS, readOnly: !isAdmin }} />
-      ) : tab === "business" ? (
+      {tab === "business" ? (
         // The business inputs moved from Settings > Organization (#1690): read for everyone, Edit for administrators.
         <OrganizationSection embed={{ cards: BUSINESS_TAB_CARDS, readOnly: !isAdmin }} />
       ) : tab === "asset-groups" ? (

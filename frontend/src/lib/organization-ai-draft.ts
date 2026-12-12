@@ -19,15 +19,16 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * so the dialog and its tests read one definition of "safe to accept in bulk".
  */
 import type { AiDraftProposal, OrganizationDraftResponse, OrganizationProfile } from "@/hooks/api/useOrganizationContextApi";
-import { SETTINGS_PROFILE_TABS, tabOfField } from "@/lib/organization-profile-tabs";
+import { FORM_PROFILE_TABS, tabOfField } from "@/lib/organization-profile-tabs";
 
 /**
- * The scope guard of Settings > Organization's Draft (#1991): a field the two tabs (Organization, Risk and response)
- * draw. Inventory fields and the PIRs belong to CTEM > Inventory and the Prioritization policy card: never proposed here.
+ * The scope guard of the profile form's Draft (#1991): a field of its two tabs (Organization on Settings, Risk and
+ * response on CTEM > Cases > Configuration, #5131). Inventory fields and the PIRs belong to their CTEM cards: never
+ * proposed here.
  */
 export function isSettingsDraftField(path: string): boolean {
   const tab = tabOfField(path);
-  return tab !== null && (SETTINGS_PROFILE_TABS as readonly string[]).includes(tab);
+  return tab !== null && (FORM_PROFILE_TABS as readonly string[]).includes(tab);
 }
 
 function valueAt(profile: OrganizationProfile, path: string): unknown {

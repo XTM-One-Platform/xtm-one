@@ -8,6 +8,9 @@ import {
   PROFILE_TABS,
   PROFILE_TAB_LABELS,
   SETTINGS_PROFILE_TABS,
+  FORM_PROFILE_TABS,
+  CASES_CONFIGURATION_PATH,
+  RETIRED_RISK_PATH,
   changedTabs,
   groupByTab,
   isInventoryTab,
@@ -23,9 +26,11 @@ import { EXPOSURE_SECTIONS } from "@/pages/settings/OrganizationExposureCards";
 
 /** Coverage of the five tabs (#12329): a new field or card cannot be added without a tab. */
 describe("organization profile tabs", () => {
-  it("has five tabs, each named in at most three words, two of them drawn by Settings (#1975)", () => {
+  it("has five tabs, each named in at most three words, one of them drawn by Settings (#5131)", () => {
     expect(PROFILE_TABS).toHaveLength(5);
-    expect(SETTINGS_PROFILE_TABS).toEqual(["organization", "risk"]);
+    expect(SETTINGS_PROFILE_TABS).toEqual(["organization"]);
+    // The profile form still edits two tabs: Risk and response lives on CTEM > Cases > Configuration.
+    expect(FORM_PROFILE_TABS).toEqual(["organization", "risk"]);
     expect(PROFILE_TAB_LABELS.organization).toBe("Organization");
     expect(PROFILE_TAB_LABELS.risk).toBe("Risk and response");
     // No Knowledge and sources tab or page any more (#1975): its cards are on the Organization tab.
@@ -61,7 +66,7 @@ describe("organization profile tabs", () => {
     expect(tabOfField("sector")).toBe("organization");
     // The PIRs are the Intelligence policy's of CTEM > Inventory (#2435).
     expect(tabOfField("pir_ids")).toBe("exposure");
-    expect(profileFieldHref("pir_ids")).toBe("/ctem/inventory/exposure?card=intelligence_policy");
+    expect(profileFieldHref("pir_ids")).toBe("/ctem/cases/configuration?card=intelligence_policy");
     expect(tabOfField("accepted_risks")).toBe("exposure");
     expect(tabOfField("enterprise_knowledge")).toBe("organization");
     expect(tabOfField("unknown_field")).toBeNull();
@@ -90,20 +95,24 @@ describe("organization profile tabs", () => {
   it("links a field to its tab and card, never to the bare first tab when the field lives elsewhere", () => {
     expect(profileFieldHref("primary_assets")).toBe("/ctem/inventory/business?card=primary_assets");
     // The technology and exposure cards live on CTEM > Inventory (#1178).
-    expect(profileFieldHref("prioritization_policy")).toBe("/ctem/inventory/exposure?card=prioritization_policy");
-    expect(profileFieldHref("accepted_risks")).toBe("/ctem/inventory/exposure?card=prioritization_policy");
+    expect(profileFieldHref("prioritization_policy")).toBe("/ctem/cases/configuration?card=prioritization_policy");
+    expect(profileFieldHref("accepted_risks")).toBe("/ctem/cases/configuration?card=prioritization_policy");
     expect(profileFieldHref("assets_exposure")).toBe("/ctem/inventory?card=assets_exposure");
     expect(profileFieldHref("software")).toBe("/ctem/inventory/software?card=software");
     expect(profileFieldHref("tracked_organizations")).toBe("/ctem/inventory/business?card=tracked_organizations");
     expect(profileFieldHref("sector")).toBe("/settings/organization?card=identity");
-    expect(profileFieldHref("risk_appetite.approval_threshold")).toBe("/settings/organization/profile/risk?card=risk_appetite");
+    // Risk and response moved to CTEM > Cases > Configuration (#5131).
+    expect(profileFieldHref("risk_appetite.approval_threshold")).toBe("/ctem/cases/configuration/risk?card=risk_appetite");
+    expect(profileFieldHref("ticketing.project")).toBe("/ctem/cases/configuration/risk?card=ticketing");
+    expect(RETIRED_RISK_PATH).toBe("/settings/organization/profile/risk");
     expect(profileFieldHref("enterprise_knowledge")).toBe("/settings/organization?card=enterprise_knowledge");
     expect(profileFieldHref("nope")).toBe("/settings/organization");
-    // Every field lands on its own Settings tab, or on CTEM > Inventory when its card moved there.
+    // Every field lands on its own Settings tab, or on the CTEM page its card moved to (Inventory, Cases > Configuration).
     for (const field of Object.keys(PROFILE_FIELD_CARD)) {
       const [path] = profileFieldHref(field).split("?");
       const tab = tabOfField(field)!;
-      if (isInventoryTab(tab)) expect(path.startsWith("/ctem/inventory"), field).toBe(true);
+      if (tab === "risk") expect(path.startsWith(CASES_CONFIGURATION_PATH), field).toBe(true);
+      else if (isInventoryTab(tab)) expect(path.startsWith("/ctem/inventory") || path.startsWith(CASES_CONFIGURATION_PATH), field).toBe(true);
       else expect(profileTabOfPath(path), field).toBe(tab);
     }
   });

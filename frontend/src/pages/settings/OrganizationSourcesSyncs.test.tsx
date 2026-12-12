@@ -212,27 +212,77 @@ describe("OrganizationSourcesSyncs (#1276)", () => {
     await waitFor(() => expect(post).toHaveBeenCalledWith("/organization-context/sources/api/rows", { mode: "purge" }));
   });
 
-  it("runs a sync now and reports its counts", async () => {
+  it("queues a sync with Run now; the row says Queued, no toast repeats it (#5131)", async () => {
     serve([sync()], [source()]);
-    post.mockResolvedValue(sync({ last_result: { added: 5, updated: 0, removed: 1, version: 10, error: null } }));
+    post.mockResolvedValue(sync({ queued: true }));
     render();
     const [row] = await rows();
     fireEvent.click(within(row).getByRole("button", { name: "Run OpenCTI now" }));
     await waitFor(() => expect(post).toHaveBeenCalledWith("/organization-context/syncs/s-1/run", {}));
-    expect(await screen.findByText("5 added, 0 updated, 1 removed")).toBeTruthy();
+    expect(screen.queryByText("The sync ran and failed")).toBeNull();
+    expect(screen.queryByText("Sync run")).toBeNull();
   });
 
-  it("shows a warning toast carrying the warning text, never Sync run, when Run now ends with a warning (#2795)", async () => {
-    serve([sync()], [source()]);
-    post.mockResolvedValue(
-      sync({ last_result: { added: 0, updated: 2, removed: 0, version: null, error: null, warning: "Held signals not decided again: closed transaction" } }),
-    );
+  it("shows a running sync with its turning icon and start, its controls off with the reason (#5131)", async () => {
+    serve([sync({ running_since: "2026-12-12T05:10:00Z" })], [source()]);
     render();
     const [row] = await rows();
-    fireEvent.click(within(row).getByRole("button", { name: "Run OpenCTI now" }));
-    expect(await screen.findByText("The sync ran with a warning")).toBeTruthy();
-    expect(screen.getByText("Held signals not decided again: closed transaction")).toBeTruthy();
-    expect(screen.queryByText("Sync run")).toBeNull();
+    expect(within(row).getByTestId("organization-sources.running").textContent).toContain("Running");
+    expect(within(row).getByTestId("organization-sources.running").querySelector(".motion-safe\\:animate-spin")).toBeTruthy();
+    expect(row.textContent).toContain("Running since");
+    expect((within(row).getByRole("button", { name: "Run OpenCTI now" }) as HTMLButtonElement).disabled).toBe(true);
+    // The summary counts it, and Run all syncs waits for it to end.
+    expect(screen.getByTestId("organization-sources.summary").textContent).toContain("1 running");
+    expect((screen.getByRole("button", { name: /Run all syncs/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.pointerDown(within(row).getByRole("button", { name: /Actions on/ }), { button: 0, ctrlKey: false });
+    const edit = await screen.findByRole("menuitem", { name: /Edit/ });
+    expect(edit.getAttribute("aria-disabled") ?? edit.getAttribute("data-disabled")).not.toBeNull();
+    expect(screen.getAllByText("Sync running").length).toBeGreaterThan(0);
+  });
+
+  it("shows a queued sync and counts it in the summary (#5131)", async () => {
+    serve([sync({ queued: true }), sync({ id: "s-2", source: "openaev", section: "software" })], [source(), source({ key: "openaev", display_name: "OpenAEV", sync_ids: ["s-2"] })]);
+    render();
+    const all = await rows();
+    const queued = all.find((row) => row.textContent?.includes("OpenCTI"));
+    expect(within(queued!).getByTestId("organization-sources.queued").textContent).toContain("Queued");
+    expect(screen.getByTestId("organization-sources.summary").textContent).toContain("1 queued");
+  });
+
+  it("says a running sync after a failed run in the neutral tone, never the old error (UX r1 B1 on #5142)", async () => {
+    serve(
+      [
+        sync({ running_since: "2026-12-12T05:10:00Z", last_run_at: "2026-12-12T04:00:00Z", last_result: { error: "OrganizationAssetsBusyError" } }),
+        sync({ id: "s-2", source: "openaev", section: "software", queued: true, last_run_at: "2026-12-12T04:00:00Z", last_result: { error: "boom" } }),
+      ],
+      [source(), source({ key: "openaev", display_name: "OpenAEV", sync_ids: ["s-2"] })],
+    );
+    render();
+    const all = await rows();
+    const running = all.find((row) => row.textContent?.includes("OpenCTI"))!;
+    const queued = all.find((row) => row.textContent?.includes("OpenAEV"))!;
+    expect(within(running).getByTestId("organization-sources.last-busy").textContent).toContain("Running since");
+    expect(within(running).queryByTestId("organization-sources.last-error")).toBeNull();
+    expect(within(queued).getByTestId("organization-sources.last-busy")).toBeTruthy();
+    expect(within(queued).queryByTestId("organization-sources.last-error")).toBeNull();
+  });
+
+  it("shows a reader every row and state, with no Run, Add or edit control (#5131)", async () => {
+    auth.isAdmin = false;
+    serve([sync({ running_since: "2026-12-12T05:10:00Z" })], [source()]);
+    renderWithProviders(
+      <MemoryRouter>
+        <OrganizationSourcesSyncs scope="inventory" />
+      </MemoryRouter>,
+    );
+    const [row] = await rows();
+    expect(within(row).getByTestId("organization-sources.running")).toBeTruthy();
+    expect(within(row).queryByRole("button", { name: "Run OpenCTI now" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Add a sync/ })).toBeNull();
+    fireEvent.pointerDown(within(row).getByRole("button", { name: /Actions on/ }), { button: 0, ctrlKey: false });
+    expect(await screen.findByRole("menuitem", { name: "View history" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Edit" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: /Delete/ })).toBeNull();
   });
 
   it("disables a sync from its menu", async () => {
@@ -367,17 +417,6 @@ describe("OrganizationSourcesSyncs (#1276)", () => {
     expect(within(screen.getByTestId("organization-sources.summary")).getByRole("button", { name: "1 warning" })).toBeTruthy();
   });
 
-  it("says how many signals are left in the Run now warning toast (#4206)", async () => {
-    serve([sync()], [source()]);
-    post.mockResolvedValue(sync({ last_result: { added: 0, updated: 3, removed: 0, version: null, error: null, recheck_truncated: true, recheck_remaining: 45 } }));
-    render();
-    const [row] = await rows();
-    fireEvent.click(within(row).getByRole("button", { name: "Run OpenCTI now" }));
-    expect(await screen.findByText("The sync ran with a warning")).toBeTruthy();
-    expect(screen.getByText("45 signals left for the next run")).toBeTruthy();
-    expect(screen.queryByText("Sync run")).toBeNull();
-  });
-
   it("names an agent or partner row by its source, its agent on the subline (lab retest of #1294, D2)", async () => {
     serve(
       [],
@@ -428,34 +467,22 @@ describe("OrganizationSourcesSyncs (#1276)", () => {
     expect(runAll.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByText(/Add a Sync all schedule|Add Sync all/)).toBeNull();
     fireEvent.click(runAll);
-    expect(await screen.findByText("2 syncs started")).toBeTruthy();
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
     expect(post).toHaveBeenNthCalledWith(1, "/organization-context/syncs/s-1/run", {});
     expect(post).toHaveBeenNthCalledWith(2, "/organization-context/syncs/s-2/run", {});
     expect(post).not.toHaveBeenCalledWith("/organization-context/syncs", expect.anything());
-    // The list is read again after each run, so the Last run cells follow.
-    await waitFor(() => expect(get.mock.calls.filter(([path]) => path === `/organization-context/syncs?scope=${scope}`).length).toBeGreaterThanOrEqual(3));
+    // The list is read again once the syncs are queued, so their rows follow.
+    await waitFor(() => expect(get.mock.calls.filter(([path]) => path === `/organization-context/syncs?scope=${scope}`).length).toBeGreaterThanOrEqual(2));
   });
 
-  it("reports the syncs that failed after Run all syncs", async () => {
+  it("says only the syncs Run all syncs could not queue, never a busy failure (#5131)", async () => {
     serve([sync({ id: "s-1" }), sync({ id: "s-2", source: "openaev", section: "software" })], [source(), source({ key: "openaev", display_name: "OpenAEV", sync_ids: ["s-2"] })]);
-    post.mockResolvedValueOnce(sync({ id: "s-1" })).mockRejectedValueOnce(new Error("Timeout"));
+    post.mockResolvedValueOnce(sync({ id: "s-1", queued: true })).mockRejectedValueOnce(new Error("The sync is disabled"));
     render("inventory");
     await rows();
     fireEvent.click(screen.getByRole("button", { name: /Run all syncs/ }));
-    expect(await screen.findByText("1 sync failed")).toBeTruthy();
-  });
-
-  it("counts the syncs that ran with a warning apart from the failed ones after Run all syncs (#2795)", async () => {
-    serve([sync({ id: "s-1" }), sync({ id: "s-2", source: "openaev", section: "software" })], [source(), source({ key: "openaev", display_name: "OpenAEV", sync_ids: ["s-2"] })]);
-    post
-      .mockResolvedValueOnce(sync({ id: "s-1", last_result: { added: 0, updated: 1, removed: 0, version: null, error: null, warning: "Held signals not decided again" } }))
-      .mockRejectedValueOnce(new Error("Timeout"));
-    render("inventory");
-    await rows();
-    fireEvent.click(screen.getByRole("button", { name: /Run all syncs/ }));
-    expect(await screen.findByText("1 sync failed")).toBeTruthy();
-    expect(await screen.findByText("1 sync ran with a warning")).toBeTruthy();
+    expect(await screen.findByText("1 sync could not be queued")).toBeTruthy();
+    expect(screen.queryByText(/OrganizationAssetsBusyError/)).toBeNull();
   });
 
   it("shows no Run all syncs to a reader", async () => {
