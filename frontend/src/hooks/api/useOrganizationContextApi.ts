@@ -11,7 +11,7 @@ import type {
   CaseAttentionProfile,
   PrioritizationPolicy,
   SignalSourcesSettings,
-  TicketingProfile,
+  TicketingSync,
   ValidationSampleGroup,
 } from "@/lib/organization-profile";
 
@@ -61,7 +61,7 @@ export interface OrganizationProfile {
   loaded_hourly_rate: number | null;
   currency: string;
   /** The ticketing target; `sync` is how CTEM cases sync with it (#917, absent on an older profile: the defaults). */
-  ticketing: TicketingProfile;
+  ticketing: { integration: string; project: string; sync?: TicketingSync };
   /** The Exposure Posture score aimed for, 0-100 (#11547 S2e); absent or null: no target. */
   posture_target?: number | null;
   /** The CTEM prioritization rules (#11543); the Governance & Risk page reads its accepted risks. */
@@ -641,6 +641,99 @@ export function useApplyOrganizationImport() {
     onSuccess: (result) => {
       if (result.applied) qc.invalidateQueries({ queryKey: KEY });
     },
+    meta: { suppressGlobalErrorToast: true },
+  });
+}
+
+/** What a running import read so far (#5216): its phase, the pages and rows of that phase, the rows of every phase. */
+export interface ImportJobProgress {
+  phase: string;
+  pages: number;
+  rows: number;
+  total_rows: number;
+}
+
+/** A platform import run in the background (#5216): one per section and source at a time. */
+export interface OrganizationImportJob {
+  id: string;
+  section: ImportSectionKey;
+  source: ImportSourceKey;
+  state: "queued" | "running" | "done" | "failed";
+  keep_in_sync: boolean;
+  queued_at: string | null;
+  started_at: string | null;
+  ended_at: string | null;
+  progress: ImportJobProgress | null;
+  result: {
+    new?: number;
+    updated?: number;
+    unchanged?: number;
+    skipped?: number;
+    removed?: number;
+    read?: number;
+    applied?: boolean;
+    duration_seconds?: number;
+    warning?: string;
+  } | null;
+  /** The detail of a failed run (the platform's own words, English), shown in the tooltip only. */
+  error: string | null;
+  /** Why a failed run failed (#5221 B4), worded in each language; null unless failed. */
+  error_code?: "timeout" | "interrupted" | "unreachable" | "refused" | "unexpected" | null;
+  started_by_email: string | null;
+  /** False when a run of the same section and source was already in progress: the answer is that run. */
+  started?: boolean;
+}
+
+export const isImportJobActive = (job: Pick<OrganizationImportJob, "state">): boolean => job.state === "queued" || job.state === "running";
+
+const IMPORT_JOBS = [...KEY, "import-jobs"] as const;
+
+/** #5216: how often the jobs are read again while one runs. */
+export const IMPORT_FOLLOW_MS = 3000;
+
+/** Start the import in the background (#5216): answers at once with the job, the dialog closes. */
+export function useStartOrganizationImport() {
+  const qc = useQueryClient();
+  return useMutation<OrganizationImportJob, Error, ImportRequestBody & { keep_in_sync?: boolean }>({
+    mutationFn: (body) => api.post("/organization-context/import/jobs", body),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: IMPORT_JOBS });
+    },
+    meta: { suppressGlobalErrorToast: true },
+  });
+}
+
+/** Run the last import of a section from a platform again, with its filters and choices (#5216 Retry). */
+export function useRetryOrganizationImport() {
+  const qc = useQueryClient();
+  return useMutation<OrganizationImportJob, Error, Pick<OrganizationImportJob, "section" | "source">>({
+    mutationFn: ({ section, source }) => api.post(`/organization-context/import/jobs/${section}/${source}/retry`, {}),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: IMPORT_JOBS });
+    },
+    meta: { suppressGlobalErrorToast: true },
+  });
+}
+
+/**
+ * The platform imports of the last day (#5216), read again every IMPORT_FOLLOW_MS while one runs. When a run ends,
+ * everything it may have written is read again (the profile, the inventory, the sources), so the page follows it
+ * without a reload.
+ */
+export function useOrganizationImportJobs(enabled = true) {
+  const qc = useQueryClient();
+  return useQuery<OrganizationImportJob[]>({
+    queryKey: IMPORT_JOBS,
+    queryFn: async () => {
+      const before = qc.getQueryData<OrganizationImportJob[]>(IMPORT_JOBS) ?? [];
+      const jobs = await api.get<OrganizationImportJob[]>("/organization-context/import/jobs");
+      const ended = jobs.some((job) => !isImportJobActive(job) && before.some((was) => was.id === job.id && isImportJobActive(was)));
+      if (ended) void qc.invalidateQueries({ queryKey: KEY, predicate: (query) => query.queryKey[1] !== "import-jobs" });
+      return jobs;
+    },
+    enabled,
+    refetchInterval: (query) => (Array.isArray(query.state.data) && query.state.data.some(isImportJobActive) ? IMPORT_FOLLOW_MS : false),
+    throwOnError: false,
     meta: { suppressGlobalErrorToast: true },
   });
 }
