@@ -237,7 +237,9 @@ A sync keeps the source, the filters, the batch type, the choice for the rows th
 - **Daily**, at a time in a time zone.
 - **Weekly**, on a day at a time in a time zone.
 
-A section can carry several syncs, for example one per source or one per filter set. **Sync all** is one more schedule that runs every enabled section sync in the order they were saved. **Run now** runs a sync at once without moving its next scheduled run.
+A section can carry several syncs, for example one per source or one per filter set. **Sync all** is one more schedule that runs every enabled section sync in the order they were saved. **Run now** queues a sync: the scheduler runs it within a minute, one sync after the other, without moving its next scheduled run. **Run all syncs** queues every enabled sync of the page the same way. While a sync runs its row reads **Running**, its icon turning, its last run **Running since** the start time, and its controls are off until it ends; a sync waiting for the scheduler reads **Queued**. A sync that meets another writer of the organization's assets (an agent, an import) waits behind it, queued, and is never recorded as failed. The page header counts the syncs running and queued.
+
+Every person with a CTEM right reads `CTEM` > `Inventory` > `Configuration` (the sources, the syncs, their history and Asset matching), read-only; adding, editing, running and deleting a sync stay with administrators.
 
 **Settings > Organization > Syncs** lists them: the section, the source, the filters, the schedule, the last run (when, rows added, updated and removed, or its error on hover), the next run, the status (**Enabled**, **Paused** with its reason on hover, **Disabled**) and the enabled switch, with **Run now**, **Edit** (schedule and switch) and **Delete** on each row. **Add Sync all** appears once a section sync exists. Deleting a sync stops its schedule; the rows it imported stay in the profile.
 

@@ -360,18 +360,16 @@ export default function CtemInventory() {
   }, [matchingLink, isAdmin, setSearchParams]);
   // Sources is a page of its own, not a tab (#1367, point 4): the standard back link to the inventory, its title, the
   // syncs table, then Asset matching below it with no click (Sam, 23 Nov 2026: no header button).
-  // The sources and syncs are read and written by administrators only (the API answers 403 to a reader): a reader
-  // who opens the URL lands on the inventory (UX round 1 on #1476, B2).
+  // #5131 (Sam, 12 Dec 2026): every reader of the inventory follows its sources and syncs, read-only; the writes stay
+  // administrators only.
   if (RETIRED_TABS[tab]) return <Navigate to={`${INVENTORY_PATH}/${RETIRED_TABS[tab]}`} replace />;
   // The Exposure policy tab moved to CTEM > Cases > Configuration (#5131): an old link lands there, its ?card= kept.
   if (tab === "exposure") {
     const query = searchParams.toString();
     return <Navigate to={`${CASES_CONFIGURATION_PATH}${query ? `?${query}` : ""}`} replace />;
   }
-  if (tab === "sources" && !isAdmin) {
-    return authLoading ? null : <Navigate to={INVENTORY_PATH} replace />;
-  }
   if (tab === "sources") {
+    if (authLoading) return null;
     return (
       <div className="space-y-4" data-testid="ctem-inventory-sources-page">
         <BackButton to={INVENTORY_PATH} label="Back to Inventory" />
@@ -395,15 +393,13 @@ export default function CtemInventory() {
         infoLabel={t_i18n("About the inventory")}
         actions={
           <span className="flex flex-wrap items-center gap-2">
-              {/* Configuration, a secondary action top right (#1367, point 4: a button, not a tab), for administrators only:
-                  the sources API is admin-only (UX round 1 on #1476, B2). Named and drawn as the Signals page's Configuration
-                  (Sam, 11 Dec 2026): the page holds the inventory's sources and its destinations. Secondary before the filled
-                  action, which stays at the right end (design-system Page-title actions). */}
-              {isAdmin && (
-                <Button variant="secondary" className="gap-1.5" onClick={() => navigate(`${INVENTORY_PATH}/sources`)} data-testid="ctem-inventory-sources">
-                  <Icon name="settings" size={16} aria-hidden /> {t_i18n("Configuration")}
-                </Button>
-              )}
+              {/* Configuration, a secondary action top right (#1367, point 4: a button, not a tab), for every reader (#5131:
+                  read-only for non-administrators). Named and drawn as the Signals page's Configuration (Sam, 11 Dec 2026):
+                  the page holds the inventory's sources and its destinations. Secondary before the filled action, which
+                  stays at the right end (design-system Page-title actions). */}
+              <Button variant="secondary" className="gap-1.5" onClick={() => navigate(`${INVENTORY_PATH}/sources`)} data-testid="ctem-inventory-sources">
+                <Icon name="settings" size={16} aria-hidden /> {t_i18n("Configuration")}
+              </Button>
               {isAdmin && (tab === "assets" || tab === "asset-groups") && (
                 // The tab's add action, outside the table toolbar (UX round 1 on #1375, B1), the page's primary action
                 // (Sam, 23 Nov 2026: Add filled, Sources outlined).

@@ -99,6 +99,8 @@ _TRANSIENT_ERRORS = (
 #: HTTP throttle and unavailable statuses, matched as whole numbers: never digits inside an id or a count.
 _TRANSIENT_STATUSES = re.compile(r"\b(?:429|503)\b")
 RETRY_DELAYS: tuple[timedelta, ...] = (timedelta(minutes=5), timedelta(minutes=15), timedelta(minutes=30))
+#: #5131: a sync that met another writer of the organization's assets waits this long, queued, never failed.
+BUSY_RETRY = timedelta(minutes=1)
 #: Watchlist signals one recheck savepoint decides again; halved on a statement timeout (#2629).
 RECHECK_SYNC_BATCH = 100
 #: The smallest recheck batch before the recheck gives up for this run.
@@ -386,7 +388,9 @@ async def _take_lock(sync_id: uuid.UUID) -> bool:
 
     try:
         redis = await redis_client()
-        return bool(await redis.set(f"copilot:org_context_sync:{sync_id}", "1", nx=True, ex=LOCK_SECONDS))
+        # #5131: the value is the run's start, read by the Sources page's "Running since".
+        started = datetime.now(UTC).isoformat()
+        return bool(await redis.set(f"copilot:org_context_sync:{sync_id}", started, nx=True, ex=LOCK_SECONDS))
     except Exception as exc:  # no Redis: the tick lock still serialises the scheduler
         logger.warning("Organization sync lock unavailable: %s", format_exception_message(exc))
         return True
@@ -449,6 +453,45 @@ async def lock_seconds_left(sync_id: uuid.UUID) -> int | None:
     if ttl is None or int(ttl) == -2:
         return None
     return max(0, int(ttl)) if int(ttl) >= 0 else LOCK_SECONDS
+
+
+async def running_since(sync_id: uuid.UUID) -> str | None:
+    """When the run holding the lock of *sync_id* started (#5131): ``None`` when no run holds it.
+
+    ``""`` when a run holds it but its start is unknown (a lock taken by an older build). Never raises.
+    """
+    from app.core.redis import redis_client
+
+    try:
+        redis = await redis_client()
+        value = await redis.get(f"copilot:org_context_sync:{sync_id}")
+    except Exception as exc:  # no Redis: nothing says a run is in progress
+        logger.warning("Organization sync lock unreadable: %s", format_exception_message(exc))
+        return None
+    if value is None:
+        return None
+    text = value.decode() if isinstance(value, bytes) else str(value)
+    try:
+        return datetime.fromisoformat(text).isoformat()
+    except ValueError:
+        return ""
+
+
+def is_queued(sync: Any, *, running: bool, now: datetime | None = None) -> bool:
+    """Whether *sync* waits for the scheduler (#5131): enabled, unpaused, not running, and due now or waiting
+    behind another writer of the organization's assets."""
+    due = getattr(sync, "next_run_at", None)
+    if (
+        running
+        or due is None
+        or not bool(getattr(sync, "enabled", False))
+        or str(getattr(sync, "paused_reason", "") or "")
+    ):
+        return False
+    last = getattr(sync, "last_result", None)
+    if isinstance(last, dict) and last.get("queued_behind_writer"):
+        return True
+    return bool(due <= (now or datetime.now(UTC)))
 
 
 async def assets_busy(db: AsyncSession) -> bool:
@@ -1157,9 +1200,15 @@ async def _record_failure(
     # #3509: a recheck the last committed run owed survives this failure.
     keep_source_recheck_owed(failed.section, result, failed.last_result if isinstance(failed.last_result, dict) else {})
     if isinstance(exc, records_busy_error()):
-        # #4190: another writer held the organization's asset lock; a retry, never a failure.
-        result["busy"] = True
-        result["transient"] = True
+        # #4190, #5131: another writer held the organization's asset lock. The sync is queued behind it,
+        # never failed: the last run it records stays the previous one, and it runs again at the next tick
+        # after BUSY_RETRY.
+        previous = dict(failed.last_result) if isinstance(failed.last_result, dict) else {}
+        previous["queued_behind_writer"] = True
+        failed.last_result = previous
+        failed.next_run_at = now + BUSY_RETRY
+        await db.commit()
+        return
     failed.next_run_at = schedule_after(failed, result, prior_attempts=prior, now=now)
     ended = datetime.now(UTC)
     result["ended_at"] = ended.isoformat()

@@ -1,5 +1,5 @@
-// The Sources page of CTEM > Inventory is for administrators only (UX round 1 on #1476, B2): the sources and syncs
-// API answers 403 to a reader, so a reader sees no Sources button and a reader opening the URL lands on the inventory.
+// The Configuration (sources) page of CTEM > Inventory: #5131 (Sam, 12 Dec 2026) opens it read-only to every reader of
+// the inventory, never hidden; the writes stay administrators only.
 
 import { describe, expect, it, vi } from "vitest";
 import { screen } from "@testing-library/react";
@@ -44,7 +44,7 @@ function page(path: string) {
   );
 }
 
-describe("CtemInventory sources for administrators only", () => {
+describe("CtemInventory sources, read-only for readers (#5131)", () => {
   it("shows the Configuration button to an administrator, named as on the Signals page", () => {
     auth.isAdmin = true;
     page("/ctem/inventory");
@@ -74,19 +74,19 @@ describe("CtemInventory sources for administrators only", () => {
     expect(screen.getByTestId("matching-card")).toBeTruthy();
   });
 
-  it("shows no Sources button to a reader", () => {
+  it("shows the Configuration button to a reader too", () => {
     auth.isAdmin = false;
     page("/ctem/inventory");
-    expect(screen.queryByTestId("ctem-inventory-sources")).toBeNull();
+    expect(screen.getByTestId("ctem-inventory-sources").textContent).toContain("Configuration");
     auth.isAdmin = true;
   });
 
-  it("sends a reader who opens the Sources URL to the inventory", () => {
+  it("opens the Sources page to a reader, never a redirect", () => {
     auth.isAdmin = false;
     page("/ctem/inventory/sources");
-    expect(screen.queryByTestId("ctem-inventory-sources-page")).toBeNull();
-    expect(screen.queryByTestId("sources-card")).toBeNull();
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toContain("Inventory");
+    expect(screen.getByTestId("ctem-inventory-sources-page")).toBeTruthy();
+    expect(screen.getByTestId("sources-card")).toBeTruthy();
+    expect(screen.getByTestId("matching-card")).toBeTruthy();
     auth.isAdmin = true;
   });
 });

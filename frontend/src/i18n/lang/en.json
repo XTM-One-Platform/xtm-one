@@ -18497,7 +18497,6 @@
   "Saving it makes your own platform token the one its runs read with.": "Saving it makes your own platform token the one its runs read with.",
   "Sync all": "Sync all",
   "Sync deleted": "Sync deleted",
-  "Sync run": "Sync run",
   "Sync saved": "Sync saved",
   "Syncs": "Syncs",
   "The day of the week the run starts.": "The day of the week the run starts.",
@@ -18507,12 +18506,7 @@
   "The sync could not be saved": "The sync could not be saved",
   "The sync could not run": "The sync could not run",
   "The syncs could not run": "The syncs could not run",
-  "{count, plural, one {# sync failed} other {# syncs failed}}": "{count, plural, one {# sync failed} other {# syncs failed}}",
-  "{count, plural, one {# sync ran with a warning} other {# syncs ran with a warning}}": "{count, plural, one {# sync ran with a warning} other {# syncs ran with a warning}}",
-  "{count, plural, one {# sync started} other {# syncs started}}": "{count, plural, one {# sync started} other {# syncs started}}",
   "Run all syncs": "Run all syncs",
-  "The sync ran and failed": "The sync ran and failed",
-  "The sync ran with a warning": "The sync ran with a warning",
   "Signals left for the next run": "Signals left for the next run",
   "{count, plural, one {# signal left for the next run} other {# signals left for the next run}}": "{count, plural, one {# signal left for the next run} other {# signals left for the next run}}",
   "The sync was not saved. Try again in a moment.": "The sync was not saved. Try again in a moment.",
@@ -24348,5 +24342,11 @@
   "Kind of finding not supported": "Kind of finding not supported",
   "About the cases configuration": "About the cases configuration",
   "Cases configuration sections": "Cases configuration sections",
-  "How cases are prioritized, routed and synced with your ticketing. Every person who sees Cases reads it; administrators edit it.": "How cases are prioritized, routed and synced with your ticketing. Every person who sees Cases reads it; administrators edit it."
+  "How cases are prioritized, routed and synced with your ticketing. Every person who sees Cases reads it; administrators edit it.": "How cases are prioritized, routed and synced with your ticketing. Every person who sees Cases reads it; administrators edit it.",
+  "Running since {time}": "Running since {time}",
+  "Sync running": "Sync running",
+  "Sync queued": "Sync queued",
+  "Syncs running": "Syncs running",
+  "{count, plural, one {# running} other {# running}}": "{count, plural, one {# running} other {# running}}",
+  "{count, plural, one {# sync could not be queued} other {# syncs could not be queued}}": "{count, plural, one {# sync could not be queued} other {# syncs could not be queued}}"
 }
