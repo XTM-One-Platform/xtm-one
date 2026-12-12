@@ -117,7 +117,9 @@ export function SourceFindingsSection({
       header: "Type",
       sortValue: (f) => f.kind,
       csv: (f) => f.kind,
-      cell: (f) => <span className="whitespace-nowrap">{t_i18n(findingKindOneLabel(f.kind))}</span>,
+      // Capped so a long kind (fr "Erreur de configuration") is cut, never widens the table past its card at 1080
+      // (UX r2 B1 on #5218).
+      cell: (f) => <TruncatedText text={t_i18n(findingKindOneLabel(f.kind))} className="block max-w-[8rem]" />,
       hideable: true,
     },
     {
@@ -165,7 +167,9 @@ export function SourceFindingsSection({
     },
     {
       key: "last_seen",
-      header: "Last seen",
+      // A column header of its own (fr "Dernière vue", es "Última vez"): the long sentence of "Last seen" pushed the
+      // table past its card at 1080 (UX r2 B1 on #5218).
+      header: "Last seen (column)",
       firstSort: "desc",
       sortValue: (f) => f.last_seen_at ?? "",
       csv: (f) => f.last_seen_at ?? "",

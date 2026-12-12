@@ -50,6 +50,8 @@ describe("signals sources model", () => {
     // One finding's kind is singular (UX r1 B2 on #5218).
     expect(findingKindOneLabel("code_flaw")).toBe("Code flaw");
     expect(findingKindOneLabel("misconfiguration")).toBe("Misconfiguration");
+    // Its own key, never the asset attribute "Exposure" (ja 公開範囲; UX r2 B2 on #5218).
+    expect(findingKindOneLabel("exposure")).toBe("Exposure (finding kind)");
     expect(findingKindOneLabel("other")).toBe("other");
   });
 

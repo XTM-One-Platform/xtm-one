@@ -137,7 +137,8 @@ export const FINDING_KIND_ONE_LABEL = {
   vulnerability: "Vulnerability",
   code_flaw: "Code flaw",
   secret: "Secret",
-  exposure: "Exposure",
+  // Its own key: "Exposure" is the asset's internet exposure (ja 公開範囲), not this kind (ja 露出; UX r2 B2 on #5218).
+  exposure: "Exposure (finding kind)",
   misconfiguration: "Misconfiguration",
 } as const satisfies Record<keyof typeof FINDING_KIND_LABEL, string>;
 
