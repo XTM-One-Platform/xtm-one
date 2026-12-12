@@ -699,7 +699,7 @@ async def _skip_because_ai_is_disabled(job: str, subject: str) -> bool:
         return False
 
     logger.info(
-        "%s: skipping %s for %s. It stays pending and runs once AI is "
+        "%s: skipping %s for %s. It waits and runs once AI is "
         "available again.",
         "AI is disabled on this deployment"
         if refusal == AI_DISABLED_CODE
