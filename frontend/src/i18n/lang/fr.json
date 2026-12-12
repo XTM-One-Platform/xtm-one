@@ -20869,7 +20869,6 @@
   "An account or an email address of your domains is written by a leak source": "Un compte ou une adresse e-mail de vos domaines est écrit par une source de fuites",
   "A report or incident names one of your tracked organizations": "Un rapport ou un incident cite l'une de vos organisations suivies",
   "The evidence health pass finds a supporting asset with no evidence": "La passe de santé des preuves trouve un actif de soutien sans preuve",
-  "Not computed yet": "Pas encore calculé",
   "{count, plural, one {{products} did not answer at {time}, cases unchanged.} other {{products} did not answer at {time}, cases unchanged.}}": "{count, plural, one {{products} n'a pas répondu à {time}, cas inchangés.} other {{products} n'ont pas répondu à {time}, cas inchangés.}}",
   "Open the {product} integration": "Ouvrir l'intégration {product}",
   "Add a sync": "Ajouter une synchronisation",
@@ -21877,9 +21876,6 @@
   "Case opening was not changed": "L'ouverture des cas n'a pas été modifiée",
   "CTEM case opening turned on or off": "Ouverture des cas CTEM activée ou désactivée",
   "Risk and response": "Risque et réponse",
-  "Organization profile tabs": "Onglets du profil de l'organisation",
-  "Unsaved": "Non enregistré",
-  "{count, plural, one {# field not filled} other {# fields not filled}}": "{count, plural, one {# champ non rempli} other {# champs non remplis}}",
   "{count, plural, one {# field not filled on this tab, reported by every agent that needs it.} other {# fields not filled on this tab, reported by every agent that needs them.}}": "{count, plural, one {# champ non rempli dans cet onglet, signalé par chaque agent qui en a besoin.} other {# champs non remplis dans cet onglet, signalés par chaque agent qui en a besoin.}}",
   "Every field of this tab is filled.": "Tous les champs de cet onglet sont remplis.",
   "{count, plural, one {# more on {tab}.} other {# more on {tab}.}}": "{count, plural, one {# de plus dans {tab}.} other {# de plus dans {tab}.}}",
@@ -24349,5 +24345,8 @@
   "Asset matches several in the module": "Actif correspondant à plusieurs dans le module",
   "Asset without an identifier": "Actif sans identifiant",
   "No CVE, not accepted by the module": "Sans CVE, refusé par le module",
-  "Kind of finding not supported": "Type de constat non pris en charge"
+  "Kind of finding not supported": "Type de constat non pris en charge",
+  "About the cases configuration": "À propos de la configuration des cas",
+  "Cases configuration sections": "Sections de la configuration des cas",
+  "How cases are prioritized, routed and synced with your ticketing. Every person who sees Cases reads it; administrators edit it.": "Comment les cas sont priorisés, attribués et synchronisés avec votre outil de tickets. Toute personne qui voit les cas la consulte ; les administrateurs la modifient."
 }
