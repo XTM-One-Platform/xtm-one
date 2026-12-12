@@ -31,6 +31,8 @@ export interface RowRef {
   id: string;
   source?: string;
   external_id?: string;
+  /** The canonical asset an asset record is in (its owner is set there, #5205); absent on a group. */
+  asset_id?: string;
 }
 
 /** Whether *row* is owned by a platform sync (read-only by hand but for its local fields). */
@@ -44,8 +46,16 @@ export function fieldEditable(section: InventorySection, row: { source?: string;
 }
 
 /** The asset records behind canonical assets (what a row write addresses); a ref of an older API without id is skipped. */
-export function recordRefs(assets: readonly { records?: readonly { id?: string; source: string; external_id: string }[] }[]): RowRef[] {
-  return assets.flatMap((a) => (a.records ?? []).flatMap((r) => (r.id ? [{ id: r.id, source: r.source, external_id: r.external_id }] : [])));
+export function recordRefs(assets: readonly { id?: string; records?: readonly { id?: string; source: string; external_id: string }[] }[]): RowRef[] {
+  return assets.flatMap((a) =>
+    (a.records ?? []).flatMap((r) => (r.id ? [{ id: r.id, source: r.source, external_id: r.external_id, ...(a.id ? { asset_id: a.id } : {}) }] : [])),
+  );
+}
+
+/** The subjects an owner write addresses (#5205): each asset once (several records may share one), or each group. */
+export function ownerSubjects(section: InventorySection, rows: readonly RowRef[]): string[] {
+  const ids = section === "asset_groups" ? rows.map((row) => row.id) : rows.flatMap((row) => (row.asset_id ? [row.asset_id] : []));
+  return [...new Set(ids)];
 }
 
 /** The patch of each row: a synced row takes only its local fields; a row where nothing applies counts as locked. */

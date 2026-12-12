@@ -5,7 +5,9 @@
  * management", as in OpenAEV). One dialog for the assets and the asset groups: Add creates a row entered by hand,
  * Update changes one row, the bulk form changes the selected rows. Since #1543 each write is one row API call (the
  * asset record or the group, by id), never the whole profile. A field a platform sync sends is locked on its rows
- * (point 3): it renders disabled with the reason, and the backend refuses the same change.
+ * (point 3): it renders disabled with the reason, and the backend refuses the same change. The owner (#5205) is a
+ * team or a person picked as on the asset page, set through the owner API once the rows are written, never the free
+ * text `owner` of the row; only an administrator sees it.
  */
 import { useEffect, useState } from "react";
 import { Textarea } from "@filigran/design-system";
@@ -18,7 +20,9 @@ import { SearchableSelect, type SelectOption } from "@/components/ui/searchable-
 import { SettingsField, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
+import { useAssetGroupOwner, useEffectiveOwners, useSetOwner, type EffectiveOwner, type OwnerChoice, type OwnerLabel } from "@/hooks/api/useAssetOwnersApi";
 import {
+  type AssetRecord,
   useAssetGroups,
   useAssetRecord,
   useCreateAssetGroup,
@@ -30,11 +34,13 @@ import {
   type RowPatch,
   type RowsOutcome,
 } from "@/hooks/api/useOrganizationAssetsApi";
+import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
 import { ASSET_CATEGORY_LABELS, ASSET_CRITICALITY_LABELS, parseTypeValue, typeOptions, typeValue } from "@/lib/asset-taxonomy";
 import { ENVIRONMENT_LABELS, EXPOSURE_LABELS } from "@/lib/organization-import-filters";
 import type { GroupMembershipRule } from "@/lib/organization-profile";
-import { fieldEditable, membershipRuleOf, nameProblem, newAssetGroupRow, newAssetRow, rowPatches, type InventorySection, type RowRef } from "./inventory-entries";
+import { NO_OWNER, OwnerSelect, assetPickerOwners, fallbackLabel, ownerChoice, ownerValue } from "./AssetOwner";
+import { fieldEditable, membershipRuleOf, nameProblem, newAssetGroupRow, newAssetRow, ownerSubjects, rowPatches, type InventorySection, type RowRef } from "./inventory-entries";
 
 /** What the dialog does: create a row, change one (by id), or change the selected rows. */
 export type EntryDialogMode = { kind: "add" } | { kind: "update"; id: string } | { kind: "bulk"; rows: RowRef[] };
@@ -47,6 +53,18 @@ const NONE = "__none__";
 type Draft = Record<string, string>;
 /** The values of one row the form starts from. */
 type RowValues = RowRef & Record<string, unknown>;
+/** The owner one row starts from (#5205): set on it, what removing it leaves, or unreadable. */
+interface RowOwner {
+  current: OwnerLabel | null;
+  fallback: EffectiveOwner | null;
+  unavailable: boolean;
+}
+/** The owner writes of one save: the subjects written and the ones the API refused. */
+interface OwnersOutcome {
+  written: number;
+  failed: number;
+}
+const NO_ROW_OWNER: RowOwner = { current: null, fallback: null, unavailable: false };
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 /** A list field of the draft (kept as JSON in the string draft). */
@@ -60,7 +78,7 @@ const listOf = (value: string | undefined): string[] => {
 };
 
 function draftOf(section: InventorySection, row: RowValues | undefined, bulk: boolean): Draft {
-  if (bulk) return { criticality: KEEP, internet_facing: KEEP, environment: KEEP, group: KEEP, owner: "" };
+  if (bulk) return { criticality: KEEP, internet_facing: KEEP, environment: KEEP, group: KEEP };
   if (section === "asset_groups") {
     const g = row ?? (newAssetGroupRow({}) as unknown as RowValues);
     const rule = (g.membership_rule ?? {}) as Partial<GroupMembershipRule>;
@@ -70,7 +88,6 @@ function draftOf(section: InventorySection, row: RowValues | undefined, bulk: bo
       criticality: text(g.criticality) || "unknown",
       environment: text(g.environment) || NONE,
       internet_facing: text(g.internet_facing) || "unknown",
-      owner: text(g.owner),
       rule_tags: JSON.stringify(rule.tags ?? []),
       rule_categories: JSON.stringify(rule.categories ?? []),
       rule_name_contains: rule.name_contains ?? "",
@@ -83,20 +100,19 @@ function draftOf(section: InventorySection, row: RowValues | undefined, bulk: bo
     criticality: text(a.criticality) || "unknown",
     environment: text(a.environment) || NONE,
     internet_facing: text(a.internet_facing) || "unknown",
-    owner: text(a.owner),
     group: text(a.group) || NONE,
   };
 }
 
-/** The patch a draft sets: a kept bulk field and an untouched bulk owner set nothing. */
+/** The patch a draft sets: a kept bulk field sets nothing; the owner is never in it (#5205: the owner API sets it). */
 function patchOf(section: InventorySection, draft: Draft, bulk: boolean): RowPatch {
   const out: RowPatch = {};
   const take = (key: string) => {
     const value = draft[key];
-    if (value === undefined || value === KEEP || (bulk && key === "owner" && !value.trim())) return;
-    out[key] = value === NONE ? "" : key === "owner" || key === "name" || key === "description" ? value.trim() : value;
+    if (value === undefined || value === KEEP) return;
+    out[key] = value === NONE ? "" : key === "name" || key === "description" ? value.trim() : value;
   };
-  const keys = section === "asset_groups" ? ["name", "description", "criticality", "environment", "internet_facing", "owner"] : ["name", "criticality", "environment", "internet_facing", "owner", "group"];
+  const keys = section === "asset_groups" ? ["name", "description", "criticality", "environment", "internet_facing"] : ["name", "criticality", "environment", "internet_facing", "group"];
   keys.forEach(take);
   // The membership rule of a group (#1773): one value, set whole from its three fields.
   if (section === "asset_groups" && !bulk) out.membership_rule = membershipRuleOf(listOf(draft.rule_tags), listOf(draft.rule_categories), draft.rule_name_contains ?? "");
@@ -138,9 +154,28 @@ export function InventoryEntryDialog({ section, mode, onOpenChange, onSaved }: I
  */
 function EntryLoader({ section, mode, onClose, onSaved }: { section: InventorySection; mode: EntryDialogMode; onClose: () => void; onSaved?: () => void }) {
   const { t_i18n } = useFormatter();
+  const { isAdmin } = useAuth();
   const isGroup = section === "asset_groups";
   const groups = useAssetGroups({ throwOnError: false });
   const record = useAssetRecord(!isGroup && mode.kind === "update" ? mode.id : undefined);
+  // The owner one row starts from (#5205), for an administrator: an asset's effective owner, a group's own owner.
+  const ownerAssetId = isAdmin && !isGroup && mode.kind === "update" ? ((record.data as AssetRecord | undefined)?.asset_id ?? undefined) : undefined;
+  const assetOwner = useEffectiveOwners(ownerAssetId ? [ownerAssetId] : []);
+  const groupOwner = useAssetGroupOwner(isAdmin && isGroup && mode.kind === "update" ? mode.id : undefined);
+  let rowOwner: RowOwner = NO_ROW_OWNER;
+  let ownerPending = false;
+  if (isAdmin && mode.kind === "update") {
+    if (isGroup) {
+      ownerPending = groupOwner.isLoading;
+      rowOwner = { current: groupOwner.data?.owner ?? null, fallback: null, unavailable: groupOwner.isError };
+    } else if (ownerAssetId) {
+      ownerPending = assetOwner.isLoading;
+      rowOwner = { ...assetPickerOwners(assetOwner.data?.items[ownerAssetId]), unavailable: assetOwner.isError };
+    } else if (record.data) {
+      // A record the identity engine has not matched to an asset yet has no owner to set.
+      rowOwner = { ...NO_ROW_OWNER, unavailable: true };
+    }
+  }
   let row: RowValues | undefined;
   if (mode.kind === "update") {
     row = isGroup ? (groups.data?.items.find((g) => g.id === mode.id) as RowValues | undefined) : (record.data as RowValues | undefined);
@@ -149,7 +184,7 @@ function EntryLoader({ section, mode, onClose, onSaved }: { section: InventorySe
     if (!row && (gone || read.isError)) {
       return <EntryReadFailure section={section} mode={mode} gone={gone} onRetry={() => void read.refetch()} onClose={onClose} />;
     }
-    if (!row) {
+    if (!row || ownerPending) {
       return (
         <DialogContent size="md" data-testid="ctem-entry-dialog">
           <DialogHeader>
@@ -163,7 +198,7 @@ function EntryLoader({ section, mode, onClose, onSaved }: { section: InventorySe
       );
     }
   }
-  return <EntryForm section={section} mode={mode} row={row} groups={groups.data?.items ?? []} onClose={onClose} onSaved={onSaved} />;
+  return <EntryForm section={section} mode={mode} row={row} rowOwner={rowOwner} canSetOwner={isAdmin} groups={groups.data?.items ?? []} onClose={onClose} onSaved={onSaved} />;
 }
 
 /** The dialog's own error state when the row it updates cannot be read: the list behind it stays on screen. */
@@ -210,6 +245,8 @@ function EntryForm({
   section,
   mode,
   row,
+  rowOwner,
+  canSetOwner,
   groups,
   onClose,
   onSaved,
@@ -217,6 +254,8 @@ function EntryForm({
   section: InventorySection;
   mode: EntryDialogMode;
   row: RowValues | undefined;
+  rowOwner: RowOwner;
+  canSetOwner: boolean;
   groups: { id: string; name: string }[];
   onClose: () => void;
   onSaved?: () => void;
@@ -228,9 +267,27 @@ function EntryForm({
   const updateAssets = useUpdateAssetRecords();
   const createGroup = useCreateAssetGroup();
   const updateGroups = useUpdateAssetGroups();
-  const pending = createAsset.isPending || updateAssets.isPending || createGroup.isPending || updateGroups.isPending;
+  const setOwner = useSetOwner();
+  const pending = createAsset.isPending || updateAssets.isPending || createGroup.isPending || updateGroups.isPending || setOwner.isPending;
   const bulk = mode.kind === "bulk";
   const [draft, setDraft] = useState<Draft>(() => draftOf(section, row, bulk));
+  // The owner picked (#5205): a bulk form keeps each row's owner until a choice is made, Update opens on the row's own.
+  const ownerStart = bulk ? KEEP : mode.kind === "update" ? ownerValue(rowOwner.current) : NO_OWNER;
+  const [ownerDraft, setOwnerDraft] = useState(ownerStart);
+  const ownerWanted = canSetOwner && !rowOwner.unavailable && ownerDraft !== ownerStart;
+  const ownerPinned: SelectOption[] = bulk
+    ? [
+        { value: KEEP, label: t_i18n("Keep as is") },
+        { value: NO_OWNER, label: t_i18n("Remove the owner set on the rows") },
+      ]
+    : [{ value: NO_OWNER, label: mode.kind === "update" ? fallbackLabel(rowOwner.fallback, t_i18n) : t_i18n("None") }];
+  const ownersNotSaved = (count: number) =>
+    t_i18n("{count, plural, one {The owner of # row was not saved.} other {The owners of # rows were not saved.}}", { count });
+  /** Set the owner picked on each asset or group, through the owner API; a refused write is counted, never thrown. */
+  const writeOwners = async (ids: readonly string[], owner: OwnerChoice): Promise<OwnersOutcome> => {
+    const settled = await Promise.allSettled(ids.map((id) => setOwner.mutateAsync({ subject: isGroup ? "asset_group" : "asset", id, owner })));
+    return { written: settled.filter((s) => s.status === "fulfilled").length, failed: settled.filter((s) => s.status === "rejected").length };
+  };
   const [error, setError] = useState("");
   const set = (key: string) => (value: string) => setDraft((d) => ({ ...d, [key]: value }));
   const groupNames = groups.map((g) => g.name).filter((n) => n.trim());
@@ -240,10 +297,11 @@ function EntryForm({
 
   const title = t_i18n(dialogTitle(section, mode));
 
-  const done = (locks: number, outcome?: RowsOutcome) => {
-    if (outcome && outcome.refused.length > 0) {
-      setError(outcome.refused.map((r) => r.reason).join("\n"));
-      if (outcome.written === 0) return;
+  const done = (locks: number, outcome?: RowsOutcome, owners?: OwnersOutcome) => {
+    const problems = [...(outcome?.refused.map((r) => r.reason) ?? []), ...(owners?.failed ? [ownersNotSaved(owners.failed)] : [])];
+    if (problems.length > 0) {
+      setError(problems.join("\n"));
+      if ((outcome?.written ?? 0) === 0 && (owners?.written ?? 0) === 0) return;
     }
     toast({
       title: mode.kind === "add" ? t_i18n("Entry added") : t_i18n("Changes saved"),
@@ -253,7 +311,7 @@ function EntryForm({
       variant: "success",
     });
     onSaved?.();
-    if (!outcome || outcome.refused.length === 0) onClose();
+    if (problems.length === 0) onClose();
   };
 
   const onSubmit = () => {
@@ -266,16 +324,27 @@ function EntryForm({
       }
     }
     const onError = (e: Error) => setError(e.message);
+    const owner = ownerChoice(ownerDraft);
     if (mode.kind === "add") {
       const value = isGroup ? newAssetGroupRow(patch as never) : newAssetRow(patch as never);
-      // The strings of the new row, and a group's membership rule (#1773).
-      const body = Object.fromEntries(Object.entries(value).filter(([key, v]) => typeof v === "string" || key === "membership_rule")) as RowPatch;
-      (isGroup ? createGroup : createAsset).mutate(body, { onSuccess: () => done(0), onError });
+      // The strings of the new row, and a group's membership rule (#1773); never the legacy free-text owner (#5205).
+      const body = Object.fromEntries(Object.entries(value).filter(([key, v]) => key !== "owner" && (typeof v === "string" || key === "membership_rule"))) as RowPatch;
+      // The owner picked is set once the row exists; the row is added either way, a refused owner is said in a toast.
+      const added = (subject: string | null | undefined) => {
+        if (!ownerWanted) return done(0);
+        void (subject ? writeOwners([subject], owner) : Promise.resolve({ written: 0, failed: 1 })).then((o) => {
+          if (o.failed) toast({ title: t_i18n("The owner was not saved"), description: ownersNotSaved(o.failed), variant: "error" });
+          done(0);
+        });
+      };
+      if (isGroup) createGroup.mutate(body, { onSuccess: (created) => added(created.id), onError });
+      else createAsset.mutate(body, { onSuccess: (created) => added(created.asset_id), onError });
       return;
     }
     const rows = mode.kind === "update" ? [row!] : mode.rows;
     const { patches, locked: locks } = rowPatches(section, rows, patch);
-    if (patches.length === 0) {
+    const ownerIds = ownerWanted ? ownerSubjects(section, rows) : [];
+    if (patches.length === 0 && ownerIds.length === 0) {
       if (locks) done(locks);
       else onClose();
       return;
@@ -289,13 +358,16 @@ function EntryForm({
       groupsOfPatch.set(key, entry);
     }
     const update = isGroup ? updateGroups : updateAssets;
-    void Promise.all([...groupsOfPatch.values()].map((g) => update.mutateAsync(g)))
-      .then((outcomes) =>
-        done(locks, {
-          written: outcomes.reduce((n, o) => n + o.written, 0),
-          refused: outcomes.flatMap((o) => o.refused),
-        }),
-      )
+    const rowsWrite: Promise<RowsOutcome | undefined> =
+      patches.length === 0
+        ? Promise.resolve(undefined)
+        : Promise.all([...groupsOfPatch.values()].map((g) => update.mutateAsync(g))).then((outcomes) => ({
+            written: outcomes.reduce((n, o) => n + o.written, 0),
+            refused: outcomes.flatMap((o) => o.refused),
+          }));
+    // The rows first, then the owner of each asset or group they are (#5205).
+    void rowsWrite
+      .then(async (outcome) => done(locks, outcome, ownerIds.length > 0 ? await writeOwners(ownerIds, owner) : undefined))
       .catch(onError);
   };
 
@@ -411,14 +483,31 @@ function EntryForm({
         >
           {select("environment", translated(ENVIRONMENT_LABELS), { none: true })}
         </SettingsField>
-        <SettingsField
-          id="entry-owner"
-          label={t_i18n("Owner")}
-          helper={bulk ? t_i18n("Left empty, each row keeps its owner.") : t_i18n("The team or person who fixes its exposures, for example Payments team.")}
-          info={t_i18n("A team name or an email address. CTEM cases on this row name the owner as the one to act. Left empty, the cases name no owner.")}
-        >
-          <Input id="entry-owner" aria-labelledby={settingsFieldLabelId("entry-owner")} value={draft.owner} onChange={(e) => set("owner")(e.target.value)} maxLength={200} />
-        </SettingsField>
+        {canSetOwner && (
+          <SettingsField
+            id="entry-owner"
+            label={t_i18n("Owner")}
+            helper={
+              rowOwner.unavailable
+                ? t_i18n("The owner could not be loaded. The other fields still save.")
+                : bulk
+                  ? t_i18n("Kept as is, each row keeps its owner.")
+                  : t_i18n("The team or person who fixes its exposures, for example Payments team.")
+            }
+            info={t_i18n("A team or a person of this platform. CTEM cases name the owner as the one to act. An asset without an owner of its own takes its group's owner, else the default case owner.")}
+          >
+            <OwnerSelect
+              id="entry-owner"
+              labelledBy={settingsFieldLabelId("entry-owner")}
+              current={bulk ? null : rowOwner.current}
+              pinned={ownerPinned}
+              value={ownerDraft}
+              onValueChange={setOwnerDraft}
+              disabled={rowOwner.unavailable}
+              className="w-full"
+            />
+          </SettingsField>
+        )}
         {!isGroup && (
           <SettingsField
             id="entry-group"

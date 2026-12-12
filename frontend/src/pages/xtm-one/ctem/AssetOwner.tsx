@@ -93,6 +93,72 @@ export function OwnerCell({ effective, failed }: { effective: EffectiveOwner | u
 }
 
 /**
+ * The team-then-person select of an owner (#5152, #5205): the teams, then the people the search finds, the current
+ * owner and the last pick kept by name when the search no longer lists them, and the caller's pinned choices above.
+ * Controlled: the asset page saves a pick at once, the inventory dialog keeps it until Save.
+ */
+export function OwnerSelect({
+  id,
+  labelledBy,
+  current,
+  value,
+  onValueChange,
+  pinned,
+  disabled,
+  className = "w-full min-w-[14rem]",
+}: {
+  id?: string;
+  labelledBy: string;
+  /** The owner set on the subject itself, kept by name in the list. */
+  current: OwnerLabel | null;
+  value: string;
+  onValueChange: (value: string) => void;
+  pinned: readonly SelectOption[];
+  disabled?: boolean;
+  className?: string;
+}) {
+  const { t_i18n } = useFormatter();
+  const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState<SelectOption | null>(null);
+  const { data: groups } = useGroups();
+  const { data: people } = useUserDirectory(query);
+  const term = query.trim().toLowerCase();
+  const teamOptions: SelectOption[] = (groups ?? [])
+    .filter((g) => !term || g.name.toLowerCase().includes(term))
+    .map((g) => ({
+      value: `group:${g.id}`,
+      label: g.name,
+      group: t_i18n("Teams"),
+      description: t_i18n("{count, plural, =0 {no member} one {# member} other {# members}}", { count: g.member_count }),
+    }));
+  const peopleOptions: SelectOption[] = (people ?? []).map((p) => ({ value: `user:${p.id}`, label: p.full_name || p.email, description: p.email, group: t_i18n("People") }));
+  const listed = [...teamOptions, ...peopleOptions];
+  const currentValue = ownerValue(current);
+  const kept: SelectOption[] = [
+    ...(current ? [{ value: currentValue, label: ownerName(current, t_i18n), description: ownerDetail(current, t_i18n) }] : []),
+    ...(picked && picked.value === value && picked.value !== currentValue ? [{ value: picked.value, label: picked.label, description: picked.description }] : []),
+  ].filter((o) => !listed.some((l) => l.value === o.value));
+  const onPick = (next: string) => {
+    setPicked([...kept, ...listed].find((o) => o.value === next) ?? null);
+    onValueChange(next);
+  };
+  return (
+    <SearchableSelect
+      id={id}
+      aria-labelledby={labelledBy}
+      className={className}
+      options={[...kept, ...listed]}
+      pinned={pinned}
+      onSearchChange={setQuery}
+      placeholder={t_i18n("Search a team or a person")}
+      value={value}
+      onValueChange={onPick}
+      disabled={disabled}
+    />
+  );
+}
+
+/**
  * The owner picker of an administrator: teams then people, the current owner kept by name, and pinned the choice
  * that removes the owner set here, named by what the subject then resolves to (`fallback`: the inherited group
  * owner or the default case owner; "No owner" only when nothing remains). Saves at once through PUT, then the owner
@@ -117,23 +183,8 @@ export function OwnerPicker({
 }) {
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
-  const [query, setQuery] = useState("");
-  const { data: groups } = useGroups();
-  const { data: people } = useUserDirectory(query);
   const save = useSetOwner();
-  const term = query.trim().toLowerCase();
-  const teamOptions: SelectOption[] = (groups ?? [])
-    .filter((g) => !term || g.name.toLowerCase().includes(term))
-    .map((g) => ({
-      value: `group:${g.id}`,
-      label: g.name,
-      group: t_i18n("Teams"),
-      description: t_i18n("{count, plural, =0 {no member} one {# member} other {# members}}", { count: g.member_count }),
-    }));
-  const peopleOptions: SelectOption[] = (people ?? []).map((p) => ({ value: `user:${p.id}`, label: p.full_name || p.email, description: p.email, group: t_i18n("People") }));
   const value = ownerValue(current);
-  const kept: SelectOption[] =
-    current && ![...teamOptions, ...peopleOptions].some((o) => o.value === value) ? [{ value, label: ownerName(current, t_i18n), description: ownerDetail(current, t_i18n) }] : [];
   const onPick = (next: string) => {
     if (next === value) {
       onDone();
@@ -153,13 +204,10 @@ export function OwnerPicker({
   };
   return (
     <div className="flex items-center gap-2">
-      <SearchableSelect
-        aria-labelledby={labelledBy}
-        className="w-full min-w-[14rem]"
-        options={[...kept, ...teamOptions, ...peopleOptions]}
+      <OwnerSelect
+        labelledBy={labelledBy}
+        current={current}
         pinned={[{ value: NO_OWNER, label: fallbackLabel(fallback, t_i18n) }]}
-        onSearchChange={setQuery}
-        placeholder={t_i18n("Search a team or a person")}
         value={value}
         onValueChange={onPick}
         disabled={save.isPending}
