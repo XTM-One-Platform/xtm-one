@@ -24410,5 +24410,6 @@
   "Artifact": "Artefact",
   "Resize the artifact panel": "Redimensionner le panneau de l'artefact",
   "The artifact could not be opened": "L'artefact n'a pas pu être ouvert",
-  "Open {filename}": "Ouvrir {filename}"
+  "Open {filename}": "Ouvrir {filename}",
+  "Drafted detection rules": "Règles de détection rédigées"
 }
