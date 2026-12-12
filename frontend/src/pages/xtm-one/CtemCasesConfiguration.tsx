@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * CTEM > Cases > Configuration (#5131, Sam 12 Dec 2026): how cases are opened and handled, in two tabs.
+ * CTEM > Cases > Configuration (#5131, #5151, Sam 12 Dec 2026): how cases are opened and handled, in three tabs.
  * - Exposure policy: the prioritization and intelligence policies, the outside lens and the evidence health pass,
  *   moved from CTEM > Inventory (#1511), each card's own Edit for administrators.
- * - Risk and response: the risk appetite and costs, the CTEM case sync, the reference rates and the case owner
- *   routing, moved from Settings > Organization (#1975), edited with the whole profile form (version line, Draft,
- *   Edit), the same save path and the same profile versioning.
- * Every person who sees Cases reads both tabs; a non-administrator reads them only (no Edit, Draft, Save, Add or
+ * - Risk: the risk appetite and costs and the reference rates, moved from Settings > Organization (#1975), edited
+ *   with the whole profile form (version line, Draft, Edit), the same save path and the same profile versioning.
+ * - Response (#5151): who owns a case (the owner routing and the default case owner), who decides it (the decision
+ *   routing and its fallback) and how its tickets behave (the profile form's ticket behaviour card). The ticketing
+ *   targets and the ticket routing of #5153 mount in the slot below the ticket behaviour.
+ * Every person who sees Cases reads every tab; a non-administrator reads them only (no Edit, Draft, Save, Add or
  * delete rendered), the writes stay administrators only on the API.
  */
 import { Navigate, useLocation } from "react-router-dom";
@@ -17,32 +19,41 @@ import { ListPageHeader } from "@/components/ui/list-page-header";
 import { useAuth } from "@/hooks/useAuth";
 import { useTabParam } from "@/hooks/useTabParam";
 import { useFormatter } from "@/i18n";
-import { CASES_CONFIGURATION_PATH, CASES_RISK_PATH, PROFILE_TAB_LABELS, RISK_TAB_CARDS } from "@/lib/organization-profile-tabs";
+import { CASES_CONFIGURATION_PATH, CASES_RESPONSE_PATH, CASES_RISK_PATH, PROFILE_TAB_LABELS, RESPONSE_TAB_CARDS, RISK_TAB_CARDS } from "@/lib/organization-profile-tabs";
 import { OrganizationSection } from "@/pages/settings/OrganizationSection";
+import { CaseRoutingCard } from "./ctem/CaseRoutingCard";
+import { DecisionRoutingCard } from "./ctem/DecisionRoutingCard";
 import { EXPOSURE_TAB_CARDS } from "./ctem/inventory-tabs";
 
-export type CasesConfigurationTab = "exposure" | "risk";
+export type CasesConfigurationTab = "exposure" | "risk" | "response";
 
-/** The tabs, in order: Exposure policy is the bare path, Risk and response `/risk` (English labels, translated by DetailTabs). */
+/** The tabs, in order: Exposure policy is the bare path, Risk `/risk`, Response `/response` (English labels, translated by DetailTabs). */
 export const CASES_CONFIGURATION_TABS = [
   { key: "exposure", label: "Exposure policy", to: CASES_CONFIGURATION_PATH, testId: "ctem-cases-configuration.tab-exposure" },
   { key: "risk", label: PROFILE_TAB_LABELS.risk, to: CASES_RISK_PATH, testId: "ctem-cases-configuration.tab-risk" },
+  { key: "response", label: "Response", to: CASES_RESPONSE_PATH, testId: "ctem-cases-configuration.tab-response" },
 ] as const satisfies readonly { key: CasesConfigurationTab; label: string; to: string; testId: string }[];
 
+/** The tab a path segment names; an unknown segment reads as the first tab. */
+export function casesConfigurationTabOf(raw: string | null | undefined): CasesConfigurationTab {
+  return raw === "risk" || raw === "response" ? raw : "exposure";
+}
+
 /**
- * The former Settings > Organization > Profile > Risk and response path (#1975): it lands on the Risk and response tab
- * here, its query (`?card=`) kept. Routed outside the administrators-only Settings routes, so any reader's old link works.
+ * The former Settings > Organization > Profile > Risk and response path (#1975): it lands on the Risk tab here, its
+ * query (`?card=`) kept; a link to the ticket behaviour card (`?card=ticketing`) lands on Response (#5151). Routed
+ * outside the administrators-only Settings routes, so any reader's old link works.
  */
 export function RetiredRiskRedirect() {
   const { search } = useLocation();
-  return <Navigate to={`${CASES_RISK_PATH}${search}`} replace />;
+  const card = new URLSearchParams(search).get("card");
+  return <Navigate to={`${card === "ticketing" ? CASES_RESPONSE_PATH : CASES_RISK_PATH}${search}`} replace />;
 }
 
 export default function CtemCasesConfiguration() {
   const { t_i18n } = useFormatter();
   const [raw] = useTabParam<CasesConfigurationTab>("exposure");
-  // An unknown segment reads as the first tab.
-  const tab: CasesConfigurationTab = raw === "risk" ? "risk" : "exposure";
+  const tab = casesConfigurationTabOf(raw);
   const { isAdmin } = useAuth();
   return (
     <div className="space-y-4" data-testid="ctem-cases-configuration">
@@ -61,6 +72,17 @@ export default function CtemCasesConfiguration() {
       {tab === "risk" ? (
         // The profile form's own tab (#5131): the header with the version line, Draft and Edit for administrators.
         <OrganizationSection key="risk" embed={{ cards: RISK_TAB_CARDS, readOnly: !isAdmin, header: true }} />
+      ) : tab === "response" ? (
+        <div className="space-y-4" data-testid="ctem-cases-configuration.panel-response">
+          {/* Ownership (#4963, #5148): the owner routing steps and the default case owner, saved on their own. */}
+          <CaseRoutingCard id="ctem-cases-configuration-ownership" />
+          {/* Decision routing (#5151): every decision of a case goes to its owner, then the fallback chain. */}
+          <DecisionRoutingCard id="ctem-cases-configuration-decision-routing" />
+          {/* Ticket behaviour: the profile form's ticketing card, moved from Risk and response (#5151). */}
+          <OrganizationSection key="response" embed={{ cards: RESPONSE_TAB_CARDS, readOnly: !isAdmin, header: true }} />
+          {/* Slot for the ticketing targets and the ticket routing of #5153 (lane C): <TicketingTargetsSection />,
+              anchor id `ticketing-targets`, mounted here by whichever of #5151 and #5153 merges second. */}
+        </div>
       ) : (
         // Read for everyone; each card's Edit is drawn for administrators only (#1511).
         <OrganizationSection key="exposure" embed={{ cards: EXPOSURE_TAB_CARDS, readOnly: !isAdmin }} />

@@ -171,6 +171,8 @@ EXPOSURE_FIELDS: tuple[str, ...] = (
     "validation_reachability_controls",
     # Default case owner (#4963): read by the case routing, never dumped into the always-on block.
     "case_default_owner",
+    # Decision fallback (#5151): read by the decision routing, never dumped into the always-on block.
+    "case_decision_fallback",
 )
 #: Profile fields read by a CTEM page only (#11547 S2e), never dumped into the
 #: always-on block and not contract fields, like the parts above.
@@ -1244,6 +1246,10 @@ class OrganizationProfile(BaseModel):
     #: The default case owner (#4963): an account email or a platform group name, the third step of the
     #: case routing (``services/ctem_case_owner.py``). Empty: the ``CTEM_CASE_DEFAULT_OWNER`` seed.
     case_default_owner: str = Field(default="", max_length=320)
+    #: The Decision fallback (#5151): ``user:<uuid>`` or ``group:<uuid>``, the person or group a case decision
+    #: goes to when neither its owner nor its owning group can decide (``services/ctem_decision_routing.py``).
+    #: Empty: the CTEM Operators (the groups granting decide).
+    case_decision_fallback: str = Field(default="", max_length=60, pattern=r"^((user|group):[0-9a-fA-F-]{36})?$")
     #: The Exposure Posture score (0-100) the organization aims for, drawn as the
     #: target line of the CTEM Governance & Risk page (#11547 S2e). Empty: no target,
     #: the page asks for one. Not a contract field and never preloaded.
