@@ -273,6 +273,13 @@ refused and writes nothing, never falling back to `createSupportingAsset`. Befor
 new asset to the OpenCRQ asset holding one of its connector records, else to the one a strong identity key (hostname
 / FQDN, cloud resource id, device id, hardware UUID, normalised URL) names exactly; a name alone never links. An asset leaving XTM One or the filters withdraws XTM One's observation only.
 
+Merged ids (OpenCRQ #769): OpenCRQ's dedupe folds a copy into its survivor and moves XTM One's observation with it.
+Before it plans, a run reads `supportingAssets.resolvePushedAssets` (when served) for every stored id and re-points one
+OpenCRQ merged away to the asset now holding the observation (`repointed` in the plan); a stored id OpenCRQ no longer
+holds with no redirect is dropped (`missing_targets`) and the asset is matched again (`linked` or `create`), never
+updated on the id gone. `run_organization_sync` with `preview` and `page` 1 and on names every row of each plan list,
+500 a page, with `next_page`; without `page` it samples 20.
+
 ### Outbound to OpenCTI (#1982 S3)
 
 An outbound `assets` sync to `opencti` (`backend/app/services/organization_context_opencti_outbound.py`)
