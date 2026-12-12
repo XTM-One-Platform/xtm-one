@@ -35,7 +35,8 @@ role, the platform default role's capabilities of that family. So the built-in
 CTEM Viewer role, which every account carries through the CTEM Viewers group,
 narrows nobody's general capabilities, and a general role narrows no CTEM
 right. The ``Default`` role carries no CTEM capability: CTEM is reached through
-a role that carries it, never by default.
+a role that carries it, never by default. A role saved with no capability at
+all still counts for the general family and grants nothing, as before #5157.
 """
 
 from __future__ import annotations
@@ -148,18 +149,33 @@ def _family(caps: Iterable[str], family: frozenset[str]) -> frozenset[str]:
     return frozenset(c for c in caps if c in family)
 
 
+def _carries(role: frozenset[str], family: frozenset[str]) -> bool:
+    """Whether *role* counts for *family*: it holds a capability of it, or (general family)
+    it holds no capability at all.
+
+    A role saved with no capability is how an administrator gives a group nothing
+    (#4093): it stays restrictive for the general family, so its members resolve
+    to the empty set instead of the platform default. Only a role carrying
+    capabilities of the other family alone (a CTEM role) is skipped.
+    """
+    if role & family:
+        return True
+    return not role and family == ALL_GENERAL
+
+
 async def _platform_state(db: AsyncSession) -> tuple[bool, frozenset[str]]:
     """(whether any general role is narrower than every general capability, the default role's capabilities).
 
-    A role carrying no general capability (a CTEM role) restricts nothing.
+    A role carrying only CTEM capabilities restricts nothing; a role carrying no
+    capability at all restricts every general capability, as before #5157.
     """
     global _cache
     cached = _cache
     if cached is not None and cached[2] > time.monotonic():
         return cached[0], cached[1]
     rows = (await db.execute(select(Role.capabilities, Role.platform_default))).all()
-    general = [_family(clean_capabilities(caps), ALL_GENERAL) for caps, _ in rows]
-    restricted = any(g and g != ALL_GENERAL for g in general)
+    roles = [frozenset(clean_capabilities(caps)) for caps, _ in rows]
+    restricted = any(_carries(role, ALL_GENERAL) and _family(role, ALL_GENERAL) != ALL_GENERAL for role in roles)
     defaults = [frozenset(clean_capabilities(caps)) for caps, is_default in rows if is_default]
     # No default role row (a database the seed has not reached yet): every general capability.
     default_caps = defaults[0] if defaults else ALL_GENERAL
@@ -186,8 +202,7 @@ async def _role_capabilities_of(db: AsyncSession, person: uuid.UUID) -> list[fro
 
 def _resolve(roles: list[frozenset[str]], default_caps: frozenset[str], family: frozenset[str]) -> frozenset[str]:
     """One family's capabilities: the union over the roles carrying any of it, else the default's."""
-    carrying = [_family(caps, family) for caps in roles]
-    carrying = [caps for caps in carrying if caps]
+    carrying = [_family(caps, family) for caps in roles if _carries(caps, family)]
     if not carrying:
         return _family(default_caps, family)
     held: set[str] = set()

@@ -113,6 +113,35 @@ async def test_no_group_role_gets_the_platform_default():
 
 
 @pytest.mark.asyncio
+async def test_empty_role_stays_restrictive_for_the_general_family():
+    """A role saved with no capability gives its members nothing (#5157 review), not the default."""
+    db = _Db([(ALL, True), ([], False)], [[]])
+    assert await caps.capabilities_of(db, _person()) == frozenset()
+
+
+@pytest.mark.asyncio
+async def test_empty_role_grants_no_ctem_capability():
+    db = _Db([(list(caps.GENERAL_CAPABILITIES), True), ([], False)], [[]])
+    assert await caps.ctem_capabilities_of(db, uuid.uuid4()) == frozenset()
+
+
+@pytest.mark.asyncio
+async def test_ctem_only_role_narrows_no_general_capability():
+    """The CTEM Viewer role every account carries is skipped by the general family."""
+    viewer = [caps.CTEM_SIGNALS_VIEW, caps.CTEM_CASES_VIEW]
+    db = _Db([(list(caps.GENERAL_CAPABILITIES), True), (viewer, False)])
+    assert await caps.capabilities_of(db, _person()) == caps.ALL_GENERAL
+    assert db.executed == 1
+
+
+@pytest.mark.asyncio
+async def test_ctem_only_role_beside_a_narrow_role_keeps_the_default():
+    viewer = [caps.CTEM_SIGNALS_VIEW, caps.CTEM_CASES_VIEW]
+    db = _Db([(CHAT_ONLY, True), (viewer, False)], [viewer])
+    assert await caps.capabilities_of(db, _person()) == frozenset(CHAT_ONLY)
+
+
+@pytest.mark.asyncio
 async def test_refusal_names_the_capability(monkeypatch):
     audited = []
 
