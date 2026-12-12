@@ -95,10 +95,10 @@ class ImportRefusedError(Exception):
 
 @dataclass
 class ImportOutcome:
-    """What one import did: its plan, the version it started from, whether it saved, and its counts."""
+    """What one import did: its plan, the profile revision it started from, whether it saved, and its counts."""
 
     plan: Any
-    based_on_version: int | None
+    based_on_revision: int | None
     applied: bool = False
     version: int | None = None
     rows_written: int = 0
@@ -133,12 +133,12 @@ async def apply_import(
     filters: dict[str, Any],
     batch_type: str = "",
     remove_gone: bool = False,
-    based_on_version: int | None = None,
+    revision: int | None = None,
 ) -> ImportOutcome:
     """Import one section from one platform and save it (#11780; the route's body before #5216); commits.
 
     The source is read whole, page by page (#3923). An unreadable platform is :class:`ImportRefusedError`
-    422 with its reason, nothing saved; another save since *based_on_version* (when given) is 409.
+    422 with its reason, nothing saved; another save since *revision* (when given) is 409 (#5187).
     """
     from app.services import organization_context as org_context
     from app.services import organization_context_import as imp
@@ -157,9 +157,9 @@ async def apply_import(
     await db.commit()
     if plan.error:
         raise ImportRefusedError(422, plan.error)
-    if based_on_version is not None and based_on_version != version:
+    if revision is not None and revision != (version or 0):
         raise ImportRefusedError(409, "The profile changed while importing. Import again.")
-    outcome = ImportOutcome(plan=plan, based_on_version=version)
+    outcome = ImportOutcome(plan=plan, based_on_revision=version)
     if plan.on_records:
         # Assets and asset groups (#1543): row writes on the records, no profile version, no 5,000 cap.
         written = await imp.apply_record_import(db, plan, actor=f"import:{admin.id}") if plan.has_writes else 0
@@ -189,14 +189,14 @@ async def apply_import(
         return outcome
     try:
         saved = await org_context.save_version(
-            db, plan.profile, source="draft", author_user_id=admin.id, sources=imp.provenance(plan, filters)
+            db, plan.profile, source="import", author_user_id=admin.id, sources=imp.provenance(plan, filters)
         )
         if plan.software:
             await imp.store_endpoint_software(db, plan, user_id=admin.id)
         await db.commit()
     except IntegrityError:
         await db.rollback()
-        raise ImportRefusedError(409, "Another version was saved at the same time. Reload and import again.") from None
+        raise ImportRefusedError(409, "Another save came in at the same time. Reload and import again.") from None
     outcome.applied = True
     outcome.version = saved.version
     return outcome
