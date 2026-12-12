@@ -2680,8 +2680,8 @@ export const CTEM_PRIORITY_CONFIG: Record<string, { label: string; tone: HotTone
 };
 
 /** Products that feed the CTEM command center. OpenCRQ is registration-driven
- *  like the others (the Filigran license carries `sub_licenses.opencrq_ids`); its
- *  dashboard pill shows a "Soon" placeholder only until an instance registers.
+ *  like the others (the Filigran license carries `sub_licenses.opencrq_ids`) and
+ *  generally available: its pill is the same Connect / connected pill (#5185).
  *
  *  NOTE on connecting: OpenCTI / OpenAEV / OpenCRQ are `registration_only` - they are
  *  NOT connected from XTM One; the platform registers itself inbound by adding

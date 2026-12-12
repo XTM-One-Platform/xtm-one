@@ -46,7 +46,7 @@ type DocumentSort = "created_at" | "filename" | "knowledge_base" | "status";
 const PAGE_SIZE = 25;
 const URL_KEY = "doc_";
 const SCOPE_PARAM = "kb_ids";
-const STATUSES = ["ready", "pending", "processing", "error"] as const;
+const STATUSES = ["ready", "pending", "processing", "deferred", "error"] as const;
 const SORT_KEYS: readonly DocumentSort[] = ["created_at", "filename", "knowledge_base", "status"];
 const DEFAULT_SORT: DataTableSort = { key: "created_at", direction: "desc" };
 const DEFAULTS: DataTableDefaults = { sort: DEFAULT_SORT, pageSize: PAGE_SIZE };
@@ -74,6 +74,8 @@ const STATUS_LABELS: Record<(typeof STATUSES)[number], string> = {
   ready: "Ready",
   pending: "Pending",
   processing: "Processing",
+  // Waiting for AI to be usable again before it is embedded (#5185).
+  deferred: "Waiting for AI",
   error: "Error",
 };
 

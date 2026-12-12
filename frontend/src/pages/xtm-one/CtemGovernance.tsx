@@ -469,7 +469,6 @@ export default function CtemGovernance() {
 
         <HeroCard
           title={t_i18n("SLA adherence")}
-          chips={<Badge variant="outline" className="content-caption">{t_i18n("Soon")}</Badge>}
           testId="ctem-governance-sla"
         >
           <div className="flex items-start gap-3">

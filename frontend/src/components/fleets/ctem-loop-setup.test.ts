@@ -77,6 +77,11 @@ describe("the command center's setup entry (Sam, 23 Nov 2026)", () => {
     expect(dashboardSetupEntryShown(facts({ fleetAutomationsOn: [0, 3] }))).toBe(false);
   });
 
+  it("is not drawn on Community Edition, where the hero offers the trial and the license (#5185)", () => {
+    expect(dashboardSetupEntryShown(facts({ communityEdition: true }))).toBe(false);
+    expect(dashboardSetupEntryShown(facts({ communityEdition: false }))).toBe(true);
+  });
+
   it("is gone for good once the person closed it", () => {
     expect(dashboardSetupEntryShown(facts({ dismissed: [SETUP_ENTRY_DISMISS_KEY] }))).toBe(false);
   });

@@ -10,7 +10,7 @@ import { MemoryRouter } from "react-router-dom";
 import { renderWithProviders } from "@/testing/providers";
 import { KBHealthWarnings } from "./KBHealthWarnings";
 
-const state = vi.hoisted(() => ({ licensed: false, kbs: [] as unknown[], reembedPending: false }));
+const state = vi.hoisted(() => ({ licensed: false, kbs: [] as unknown[], reembedPending: false, embeddingProvider: null as string | null }));
 
 const QUEUED_KB = {
   id: "kb-1",
@@ -45,7 +45,7 @@ vi.mock("@/hooks/api/useSettingsApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useSettingsApi")>()),
   // A reasoning model exists, so only the embedding state is under test.
   useAvailableModels: () => ({ data: [{ id: "m-1" }] }),
-  useGeneralAssistantConfig: () => ({ data: { embedding_provider: null, embedding_provider_id: null } }),
+  useGeneralAssistantConfig: () => ({ data: { embedding_provider: state.embeddingProvider, embedding_provider_id: null } }),
 }));
 
 function renderWarnings() {
@@ -73,6 +73,26 @@ describe("KBHealthWarnings indexing stalled notice", () => {
   });
 });
 
+describe("KBHealthWarnings re-indexing notice (#5185)", () => {
+  it("stays silent when AI is not usable, even with an embedding provider left from an expired trial", () => {
+    state.licensed = false;
+    state.embeddingProvider = "openai";
+    state.kbs = [QUEUED_KB];
+    renderWarnings();
+    expect(screen.queryByText("Re-indexing in progress")).toBeNull();
+    state.embeddingProvider = null;
+  });
+
+  it("shows while documents are queued, AI is licensed and an embedding provider is set", () => {
+    state.licensed = true;
+    state.embeddingProvider = "openai";
+    state.kbs = [QUEUED_KB];
+    renderWarnings();
+    expect(screen.getByText("Re-indexing in progress")).toBeTruthy();
+    state.embeddingProvider = null;
+  });
+});
+
 describe("KBHealthWarnings stale embeddings list", () => {
   const stale = (id: string, name: string, chunks: number) => ({
     ...QUEUED_KB,
@@ -81,6 +101,13 @@ describe("KBHealthWarnings stale embeddings list", () => {
     pending_count: 0,
     stale_tuple_count: 1,
     stale_chunk_count: chunks,
+  });
+
+  it("is not drawn when AI is not licensed: nothing can re-embed (#5185)", () => {
+    state.licensed = false;
+    state.kbs = [stale("kb-a", "Alpha", 3)];
+    renderWarnings();
+    expect(screen.queryByText("Knowledge bases have stale embeddings")).toBeNull();
   });
 
   it("lists the stale knowledge bases in the shared data table, most stale chunks first, with search and export", () => {

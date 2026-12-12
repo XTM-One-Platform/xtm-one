@@ -61,14 +61,16 @@ export function PlatformSplash({
         <div className="absolute top-0 right-0 w-[32rem] h-[32rem] bg-accent/[0.06] rounded-full blur-3xl -translate-y-1/2 translate-x-1/3 pointer-events-none" />
         <div className="absolute bottom-0 left-0 w-96 h-96 bg-accent/[0.04] rounded-full blur-3xl translate-y-1/2 -translate-x-1/3 pointer-events-none" />
 
-        <div className="relative flex flex-col items-center text-center space-y-6 max-w-3xl mx-auto">
+        <div className="relative flex flex-col items-center text-center space-y-6 max-w-4xl mx-auto">
           <div className="flex flex-col items-center gap-3">
             {logo}
             {badge}
           </div>
 
           <div className="space-y-3">
-            <h1 className="text-3xl md:text-4xl font-bold font-sans-geologica leading-tight">
+            {/* Two lines at most in every locale, words kept whole (ja breaks inside
+                words otherwise): #5185, UX round 1 B2. */}
+            <h1 className="text-3xl md:text-4xl font-bold font-sans-geologica leading-tight text-balance break-keep">
               {headline}
             </h1>
             {description && (
@@ -119,7 +121,7 @@ export function PlatformSplash({
         <div className="flex items-center justify-center gap-2 text-default-secondary">
           <Shield className="h-3.5 w-3.5" />
           <span className="text-[11px] uppercase tracking-wider font-medium">
-            {t_i18n("Built by Filigran: the team behind OpenCTI & OpenAEV")}
+            {t_i18n("Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ")}
           </span>
         </div>
         {footer}
