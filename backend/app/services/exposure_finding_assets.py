@@ -1,22 +1,36 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""Findings to inventory assets: one matcher, and the per-source option "Assets from findings" (#5219 S4).
+"""Exposure findings on inventory assets (#5204): the link, its upkeep and the per-asset read.
 
-Sam, 12 Dec 2026: "0 dependencies, the reconciliation is done within our inventory ... if the finding carry an
-asset, the asset is created on the fly, or not ... an option during source of signals/findings configuration".
+A finding (``exposure_findings``) names its asset as its reader keys it
+(``asset_key``) and by the names and identity keys the source gave
+(``identity_keys``). This module resolves that to the canonical inventory asset
+(``organization_assets.id``) with the inventory identity index the asset lookup
+already reads (:func:`organization_asset_store.identifier_index`, the tiers of
+``lookup_assets``), never a matcher of its own:
 
-- A findings reader (``ctem_scanner_findings``, ``ctem_code_findings_sync``) keeps what it read in the findings
-  layer whatever the inventory holds; no inventory sync is needed and none is called.
-- :func:`asset_key_index` and :func:`match_asset` are the one matcher: a finding sits on the one merged asset
-  whose identity values name its asset key or one of its identity keys. The distributors (OpenCRQ, OpenAEV,
-  OpenCTI) and :func:`reconcile` read it, so a finding lands on the asset every push names.
-- Per source integration, :data:`MATCH_ONLY` (the default) keeps an unmatched finding in the layer, pushable,
-  with no asset; :data:`CREATE` writes one inventory record per unmatched asset from the finding's identity
-  keys, owned by that source (``source`` the provider, ``sync_id`` ``findings:<integration id>``), deduped by
-  its asset key, and removed once no open finding of that integration sits on it or another source holds it.
+1. the source reference ``(provider, asset_key)`` of one of the asset's records;
+2. else the asset key, then each identity key, read through
+   :meth:`IdentifierIndex.match`; the first value naming exactly one asset wins,
+   a value two assets hold (a shared IP) is skipped.
 
-The option lives on the integration's intake row (``exposure_intake.state``), beside its last run: no schema
-change. Rules only, no model call; nothing is written to a source.
+One resolution per ``(organization, provider, asset key)``: every finding of one
+asset of one read lands on the same inventory asset, written by one ``UPDATE``.
+
+When the link is written:
+
+- at record time, for the assets a read wrote (:func:`link_read`, called by
+  ``exposure_findings.record``), in a savepoint: a failure leaves the rows
+  unlinked and the hourly pass resolves them;
+- by the hourly findings pass (:func:`link_pending`, before the retention):
+  findings never tried (deliveries, the rows of before #5204: the backfill), the
+  ones whose asset left the inventory, and the unlinked ones tried before the
+  inventory last changed (a re-keyed or merged asset).
+
+``asset_id`` carries no foreign key: the canonical store is rewritten by
+delete-and-insert keeping its asset ids, and ``ON DELETE SET NULL`` would drop
+every link at each rebuild. A read joins the existing assets, so an id whose
+asset is gone is read as unlinked.
 """
 
 from __future__ import annotations
@@ -25,323 +39,307 @@ import logging
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
-#: The option values: keep an unmatched finding without an asset, or create the asset from the finding.
-MATCH_ONLY = "match_only"
-CREATE = "create"
-MODES: tuple[str, ...] = (MATCH_ONLY, CREATE)
-#: The key of the option on ``exposure_intake.state``.
-STATE_KEY = "assets_from_findings"
-#: The ``sync_id`` prefix of the records this module writes: ``findings:<integration id>``.
-SYNC_PREFIX = "findings:"
-#: The suffix of the ``source`` of those records (:func:`source_of`).
-SOURCE_SUFFIX = "_findings"
-#: Row fields whose value names an asset the way a finding's ``asset_key`` does.
-ASSET_KEY_FIELDS: tuple[str, ...] = ("cloud_resource_id", "hostname", "fqdn", "serial", "device_id", "external_id")
-#: Records one upsert carries (``organization_asset_records.MAX_BATCH`` is the hard cap).
-WRITE_BATCH = 2000
-#: Assets created per run at most: the rest wait for the next run, counted.
-MAX_CREATED = 20_000
+#: Asset keys one hourly pass resolves per organization; the rest waits for the next pass (kept by retention).
+LINK_BATCH = 5000
+#: Asset keys one ``UPDATE`` names.
+UPDATE_CHUNK = 500
+#: The sortable columns of an asset's findings (the table's column keys).
+SORT_KEYS: tuple[str, ...] = (
+    "finding",
+    "kind",
+    "severity",
+    "state",
+    "source",
+    "first_seen",
+    "last_seen",
+)
+#: Most rows one page answers.
+MAX_PAGE = 500
+_SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4, "informational": 4}
 
 
-def norm(value: Any) -> str:
-    """The form an identity value is compared in (pure): trimmed, case-folded, no trailing dot."""
-    return str(value or "").strip().casefold().rstrip(".")
+def _now() -> datetime:
+    return datetime.now(UTC)
 
 
-def asset_key_index(assets: Mapping[str, Sequence[Mapping[str, Any]]]) -> dict[str, str]:
-    """``{normalised key: XTM One asset id}`` of every asset's identity values; a key two assets share is dropped."""
-    seen: dict[str, set[str]] = {}
-    for asset_id, rows in assets.items():
-        for row in rows:
-            for name in ASSET_KEY_FIELDS:
-                raw = row.get(name)
-                for value in raw if isinstance(raw, list) else [raw]:
-                    key = norm(value)
-                    if key:
-                        seen.setdefault(key, set()).add(asset_id)
-    return {k: next(iter(v)) for k, v in seen.items() if len(v) == 1}
+@dataclass(frozen=True)
+class AssetIndex:
+    """The organization's inventory as the linker reads it: the identifier index and the record references."""
 
+    index: Any
+    #: ``(source lower-case, external id)`` -> the asset ids of the records with that reference.
+    refs: Mapping[tuple[str, str], frozenset[uuid.UUID]]
 
-def finding_keys(finding: Mapping[str, Any]) -> list[str]:
-    """The asset key then the identity keys of *finding* (pure)."""
-    return [str(finding.get("asset_key") or ""), *[str(k) for k in finding.get("identity_keys") or []]]
-
-
-def match_asset(finding: Mapping[str, Any], index: Mapping[str, str]) -> tuple[str, str]:
-    """``(XTM One asset id, "")`` of the one asset *finding* sits on, else ``("", skip reason)`` (pure).
-
-    No match is ``asset_unresolved``, two assets ``asset_ambiguous``.
-    """
-    matches = {index[n] for n in (norm(k) for k in finding_keys(finding)) if n in index}
-    if len(matches) != 1:
-        return "", ("asset_unresolved" if not matches else "asset_ambiguous")
-    return next(iter(matches)), ""
-
-
-def mode_of(state: Any) -> str:
-    """The option an intake ``state`` holds (pure): :data:`MATCH_ONLY` unless it says :data:`CREATE`."""
-    value = state.get(STATE_KEY) if isinstance(state, Mapping) else None
-    return CREATE if value == CREATE else MATCH_ONLY
-
-
-def sync_id(integration_id: Any) -> str:
-    return f"{SYNC_PREFIX}{str(integration_id or '').lower()}"[:64]
-
-
-def source_of(provider: str) -> str:
-    """The ``source`` of a record created from *provider*'s findings: ``<provider>_findings`` (pure).
-
-    Never the provider's own source, so a created record never shares a ``(source, external_id)`` with the
-    record that provider's asset sync wrote for the same device (a Defender device id is both).
-    """
-    return f"{str(provider or '').strip().lower()[:60] or 'source'}{SOURCE_SUFFIX}"
-
-
-def _is_id(value: str, asset_key: str) -> bool:
-    """Whether *value* is the reader's own asset id (its asset key or a UUID), never a host name (pure)."""
-    if value == asset_key:
-        return True
-    try:
-        uuid.UUID(value)
-    except ValueError:
-        return False
-    return True
-
-
-def asset_row(provider: str, integration_id: Any, finding: Mapping[str, Any]) -> dict[str, Any] | None:
-    """The inventory record a finding's asset is created as (pure); ``None`` when it names nothing usable.
-
-    The name is its first host-like key (FQDN, then hostname), else its asset key. A key that reads as a code
-    repository makes a ``source_code`` / ``code_repository`` record with its URL; a host key or an address a
-    ``host``; anything else a ``generic_asset``. Only identity the finding carries is written.
-    """
-    from app.services import organization_asset_identity as identity
-
-    asset_key = str(finding.get("asset_key") or "").strip()
-    if not asset_key:
+    def resolve(self, provider: str, asset_key: str, identity_keys: Iterable[str]) -> uuid.UUID | None:
+        """The one inventory asset a finding of *provider* keyed *asset_key* sits on, else ``None`` (pure)."""
+        held = self.refs.get((str(provider or "").strip().lower(), str(asset_key or "").strip()))
+        if held and len(held) == 1:
+            return next(iter(held))
+        for value in dict.fromkeys([asset_key, *identity_keys]):
+            text_value = str(value or "").strip()
+            if not text_value:
+                continue
+            _kind, found = self.index.match(text_value)
+            if len(found) == 1:
+                asset_id: uuid.UUID = found[0].id
+                return asset_id
         return None
-    # The reader's own asset key (a device id, a scanner uuid) is never read as a host name: only the
-    # identity keys the source gave name the host; a repository may be named by either.
-    keys = [k for k in (str(v).strip() for v in finding.get("identity_keys") or []) if k and not _is_id(k, asset_key)]
-    fqdns = list(dict.fromkeys(f for k in keys if (f := identity.normalize_identifier("fqdn", k))))
-    hosts = list(dict.fromkeys(h for k in keys if (h := identity.normalize_identifier("hostname", k))))
-    ips = list(dict.fromkeys(i for k in keys if (i := identity.normalize_identifier("ip", k))))[:10]
-    repos = list(dict.fromkeys(r for k in [*keys, asset_key] if (r := identity.normalize_identifier("repository", k))))
-    row: dict[str, Any] = {
-        "source": source_of(provider),
-        "external_id": asset_key[:200],
-        "sync_id": sync_id(integration_id),
-    }
-    if repos and str(finding.get("kind") or "") == "code_flaw":
-        row.update(
-            name=repos[0].split("/", 1)[1][:200],
-            category="source_code",
-            subcategory="code_repository",
-            url=f"https://{repos[0]}"[:500],
-        )
-        return row
-    name = (fqdns[0] if fqdns else "") or next((k for k in keys if identity.normalize_identifier("hostname", k)), "")
-    row["name"] = (name or asset_key)[:200]
-    if fqdns or hosts or ips:
-        row["category"] = "host"
-        if fqdns:
-            row["fqdn"] = fqdns[0][:255]
-        if hosts:
-            row["hostname"] = hosts[0][:255]
-        if ips:
-            row["ip"] = ips
-    else:
-        row["category"] = "generic_asset"
-    return row
 
 
-@dataclass
-class Reconciled:
-    """What :func:`reconcile` did on one integration's open findings."""
+async def asset_index(db: AsyncSession, organization_id: uuid.UUID) -> AssetIndex:
+    """The inventory of *organization_id* for :meth:`AssetIndex.resolve`, read once."""
+    from app.services import organization_asset_store as store
 
-    matched: int = 0
-    unmatched: int = 0
-    assets_created: int = 0
-    assets_removed: int = 0
-    error: str = ""
-
-    def as_run(self) -> dict[str, int]:
-        return {
-            "matched": self.matched,
-            "unmatched": self.unmatched,
-            "assets_created": self.assets_created,
-            "assets_removed": self.assets_removed,
-        }
+    index = await store.identifier_index(db, organization_id)
+    refs: dict[tuple[str, str], set[uuid.UUID]] = {}
+    for asset in index.assets.values():
+        for source, external_id in asset.refs:
+            refs.setdefault((source.strip().lower(), external_id.strip()), set()).add(asset.id)
+    return AssetIndex(index=index, refs={k: frozenset(v) for k, v in refs.items()})
 
 
-async def _open_assets(
-    db: AsyncSession, organization_id: uuid.UUID, provider: str, integration_id: str
-) -> list[dict[str, Any]]:
-    """One open finding per asset key of *integration_id*: its asset key, identity keys and kind."""
-    from app.models.exposure_finding import ExposureFinding as F
-    from app.services.exposure_findings import provider_key
-
-    rows = (
-        await db.execute(
-            select(F.asset_key, F.identity_keys, F.kind)
-            .where(
-                F.organization_id == organization_id,
-                F.source_provider == provider_key(provider),
-                F.integration_id == integration_id,
-                F.state == "open",
-            )
-            .distinct(F.asset_key)
-            .order_by(F.asset_key)
-        )
-    ).all()
-    return [{"asset_key": a, "identity_keys": list(k or []), "kind": kind} for a, k, kind in rows]
-
-
-async def _own_count(db: AsyncSession, organization_id: uuid.UUID, source: str, own: str) -> int:
-    from app.models.organization_asset_record import OrganizationAssetRecord as R
-
-    return int(
-        (
-            await db.execute(
-                select(func.count()).where(R.organization_id == organization_id, R.source == source, R.sync_id == own)
-            )
-        ).scalar()
-        or 0
-    )
-
-
-def plan(
-    findings: Iterable[Mapping[str, Any]],
-    others: Mapping[str, Sequence[Mapping[str, Any]]],
-    *,
+async def _write_links(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
     provider: str,
-    integration_id: Any,
-    mode: str,
-) -> tuple[Reconciled, list[dict[str, Any]]]:
-    """``(counts, rows to keep)``: each asset matched on the inventory *others* hold, and in :data:`CREATE`
-    mode the record of each unmatched asset (pure).
+    links: Mapping[str, uuid.UUID | None],
+    *,
+    integration_id: str | None = None,
+    now: datetime,
+) -> int:
+    """Write the resolved asset of each asset key of *provider*; answer the rows changed."""
+    from app.models.exposure_finding import ExposureFinding as F
 
-    *others* is the inventory without the records this integration created, so an asset another source now
-    holds is matched and its created record leaves.
+    by_target: dict[uuid.UUID | None, list[str]] = {}
+    for key, target in links.items():
+        by_target.setdefault(target, []).append(key)
+    changed = 0
+    for target, keys in by_target.items():
+        for start in range(0, len(keys), UPDATE_CHUNK):
+            where = [
+                F.organization_id == organization_id,
+                F.source_provider == provider,
+                F.asset_key.in_(keys[start : start + UPDATE_CHUNK]),
+            ]
+            if integration_id is not None:
+                where.append(F.integration_id == integration_id)
+            done = await db.execute(
+                update(F)
+                .where(*where)
+                .values(asset_id=target, asset_linked_at=now)
+                .execution_options(synchronize_session=False)
+            )
+            changed += int(getattr(done, "rowcount", 0) or 0)
+    return changed
+
+
+async def link_read(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    provider: str,
+    integration_id: str,
+    rows: Mapping[str, Sequence[Any]],
+    assets: Iterable[str],
+    now: datetime | None = None,
+) -> int:
+    """Link the findings a read wrote for *assets* (``FindingRow`` lists by asset key); never raises.
+
+    Runs in a savepoint: a failure is logged and leaves the rows unlinked for the hourly pass.
     """
-    index = asset_key_index(others)
-    out = Reconciled()
-    rows: list[dict[str, Any]] = []
-    for finding in findings:
-        asset_id, _reason = match_asset(finding, index)
-        if asset_id:
-            out.matched += 1
-            continue
-        out.unmatched += 1
-        if mode == CREATE and len(rows) < MAX_CREATED and (row := asset_row(provider, integration_id, finding)):
-            rows.append(row)
-    return out, rows
-
-
-async def reconcile(
-    db: AsyncSession, organization_id: uuid.UUID, provider: str, integration_id: Any, *, mode: str
-) -> Reconciled:
-    """Match the open findings of *integration_id* on the inventory, and apply its option; commits, never raises.
-
-    Called by a findings reader after a complete read only. A busy inventory (another writer holds the lock)
-    leaves the findings as they are and says so in ``error``: the next run reconciles.
-    """
-    from app.services import organization_asset_records as records
-    from app.services.organization_context_opencrq_outbound import asset_rows_by_asset
-
-    iid = str(integration_id or "").lower()
-    own = sync_id(iid)
-    source = source_of(provider)
-    result = Reconciled()
+    wanted = [a for a in dict.fromkeys(assets) if a]
+    if not wanted:
+        return 0
     try:
-        findings = await _open_assets(db, organization_id, provider, iid)
-        pairs: list[tuple[str, dict[str, Any]]] = []
-        after: tuple[str, uuid.UUID] | None = None
-        while True:
-            batch = await records.asset_rows(db, organization_id, limit=records.MAX_BATCH, after=after)
-            pairs.extend(
-                (str(r.asset_id or r.id), records.record_row(r))
-                for r in batch
-                if not (r.source == source and r.sync_id == own)
+        async with db.begin_nested():
+            inventory = await asset_index(db, organization_id)
+            links: dict[str, uuid.UUID | None] = {}
+            for asset in wanted:
+                keys = list(dict.fromkeys(k for row in rows.get(asset, ()) for k in getattr(row, "identity_keys", ())))
+                links[asset] = inventory.resolve(provider, asset, keys)
+            return await _write_links(
+                db, organization_id, provider, links, integration_id=integration_id, now=now or _now()
             )
-            if len(batch) < records.MAX_BATCH:
-                break
-            after = (batch[-1].name_key, batch[-1].id)
-        result, rows = plan(findings, asset_rows_by_asset(pairs), provider=provider, integration_id=iid, mode=mode)
-        if not rows and not await _own_count(db, organization_id, source, own):
-            return result
-        actor = f"findings:{source}"
-        for start in range(0, len(rows), WRITE_BATCH):
-            written = await records.upsert_records(
-                db, organization_id, rows[start : start + WRITE_BATCH], origin=f"sync:{own}", actor=actor
-            )
-            result.assets_created += len(written.created)
-        removed = await records.remove_gone(
-            db,
-            organization_id,
-            source=source,
-            sync_id=own,
-            seen_external_ids=[r["external_id"] for r in rows],
-            actor=actor,
-        )
-        result.assets_removed = len(removed)
-        await db.commit()
-    except Exception as exc:  # the findings stay kept; the inventory step says why it did not run
-        logger.warning("assets from findings of %s %s not reconciled", provider, iid, exc_info=True)
+    except Exception:
+        logger.warning("exposure findings of a %s read: asset links not written", provider, exc_info=True)
+        return 0
+
+
+def pending_clause(organization_id: uuid.UUID, inventory_changed_at: datetime | None) -> Any:
+    """The findings of *organization_id* whose link is owed: never tried, asset gone, or tried before the last change."""
+    from app.models.exposure_finding import ExposureFinding as F
+    from app.models.organization_asset import OrganizationAsset as A
+
+    asset_there = exists().where(A.id == F.asset_id, A.organization_id == organization_id)
+    owed = [
+        F.asset_linked_at.is_(None),
+        and_(F.asset_id.is_not(None), ~asset_there),
+    ]
+    if inventory_changed_at is not None:
+        owed.append(and_(F.asset_id.is_(None), F.asset_linked_at < inventory_changed_at))
+    return and_(F.organization_id == organization_id, or_(*owed))
+
+
+async def link_pending(db: AsyncSession, *, now: datetime | None = None, batch: int = LINK_BATCH) -> int:
+    """The hourly pass: resolve the owed links of every organization, *batch* asset keys each; answer rows changed.
+
+    The caller commits. One organization failing is logged and skipped, never the pass.
+    """
+    from app.models.exposure_finding import ExposureFinding as F
+    from app.models.organization_asset import OrganizationAsset as A
+
+    at = now or _now()
+    changed = 0
+    orgs = (await db.execute(select(F.organization_id).distinct())).scalars().all()
+    for organization_id in orgs:
         try:
-            await db.rollback()
+            async with db.begin_nested():
+                changed_at = (
+                    await db.execute(select(func.max(A.updated_at)).where(A.organization_id == organization_id))
+                ).scalar()
+                # The longest-owed first (never tried, then the oldest try), so a batch cap never starves a key.
+                groups = (
+                    await db.execute(
+                        select(F.source_provider, F.asset_key)
+                        .where(pending_clause(organization_id, changed_at))
+                        .group_by(F.source_provider, F.asset_key)
+                        .order_by(func.min(F.asset_linked_at).asc().nulls_first(), F.source_provider, F.asset_key)
+                        .limit(batch)
+                    )
+                ).all()
+                if not groups:
+                    continue
+                inventory = await asset_index(db, organization_id)
+                wanted: dict[str, list[str]] = {}
+                for provider, asset_key in groups:
+                    wanted.setdefault(provider, []).append(asset_key)
+                by_provider: dict[str, dict[str, uuid.UUID | None]] = {}
+                for provider, keys in wanted.items():
+                    # The identity keys of one finding per asset key: a source gives the same for every finding
+                    # of one asset, and an asset of a large read holds thousands of rows.
+                    identity: dict[str, list[str]] = {}
+                    for start in range(0, len(keys), UPDATE_CHUNK):
+                        for asset_key, identity_keys in (
+                            await db.execute(
+                                select(F.asset_key, F.identity_keys)
+                                .where(
+                                    F.organization_id == organization_id,
+                                    F.source_provider == provider,
+                                    F.asset_key.in_(keys[start : start + UPDATE_CHUNK]),
+                                )
+                                .distinct(F.asset_key)
+                                .order_by(F.asset_key, F.last_seen_at.desc())
+                            )
+                        ).all():
+                            identity[asset_key] = [str(k) for k in identity_keys or []]
+                    by_provider[provider] = {
+                        key: inventory.resolve(provider, key, identity.get(key, [])) for key in keys
+                    }
+                for provider, links in by_provider.items():
+                    changed += await _write_links(db, organization_id, provider, links, now=at)
         except Exception:
-            logger.debug("rollback after a lost reconcile failed", exc_info=True)
-        result.error = f"assets from findings: {type(exc).__name__}: {str(exc)[:160]}"
-    return result
+            logger.warning("exposure findings of %s: asset links not resolved", organization_id, exc_info=True)
+    return changed
 
 
-def reader_providers() -> frozenset[str]:
-    """The providers whose findings reader reconciles here, so their "Assets from findings" option applies.
-
-    The scanner and EDR readers (``ctem_scanner_findings.READERS``) and the code readers
-    (``ctem_code_findings_sync.PROVIDERS``); the Sources page offers the option on those sources alone.
-    """
-    from app.services.ctem_code_findings_sync import PROVIDERS
-    from app.services.ctem_scanner_findings import READERS
-
-    return frozenset({*READERS, *PROVIDERS})
+# ── read: the findings of one asset or of an asset group ─────────────────────
 
 
-async def modes(db: AsyncSession) -> dict[str, str]:
-    """Integration id to its option; an integration with no row or no option is :data:`MATCH_ONLY` (absent)."""
-    from app.models.exposure_finding import ExposureIntake
+def _sort_column(key: str) -> Any:
+    from app.models.exposure_finding import ExposureFinding as F
 
-    try:
-        rows = (await db.execute(select(ExposureIntake.integration_id, ExposureIntake.state))).all()
-    except Exception:  # an unread option never stops a reader: match only
-        logger.debug("assets from findings options not read", exc_info=True)
-        return {}
-    return {str(iid).lower(): CREATE for iid, state in rows if mode_of(state) == CREATE}
+    if key == "severity":
+        return case({k: v for k, v in _SEVERITY_RANK.items()}, value=func.lower(func.coalesce(F.severity, "")), else_=9)
+    if key == "state":
+        # Open first when ascending.
+        return case((F.state == "open", 0), else_=1)
+    return {
+        "finding": F.finding_key,
+        "kind": F.kind,
+        "source": F.source_provider,
+        "first_seen": F.first_seen_at,
+        "last_seen": F.last_seen_at,
+    }[key]
 
 
-async def set_mode(
-    db: AsyncSession, integration_id: uuid.UUID, *, provider: str, mode: str, actor: str | None = None
+async def list_for_assets(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    assets: Any,
+    *,
+    states: Sequence[str] = (),
+    q: str = "",
+    sort: str = "",
+    order: str = "asc",
+    limit: int = 25,
+    offset: int = 0,
 ) -> dict[str, Any]:
-    """Set one integration's option; the caller commits. The intake switch and the last run are kept."""
-    from app.models.exposure_finding import ExposureIntake
+    """One page of the findings on *assets* (an asset id, or a subquery of asset ids), with the total and state counts.
 
-    if mode not in MODES:
-        raise ValueError(f"mode must be one of {', '.join(MODES)}")
-    row = (
-        await db.execute(select(ExposureIntake).where(ExposureIntake.integration_id == integration_id))
-    ).scalar_one_or_none()
-    if row is None:
-        row = ExposureIntake(integration_id=integration_id, provider=provider[:40], enabled=True, state={})
-        db.add(row)
-    row.state = {**(row.state if isinstance(row.state, dict) else {}), STATE_KEY: mode}
-    row.changed_by = (actor or "")[:64] or None
-    await db.flush()
-    return {"integration_id": str(integration_id), "provider": row.provider, STATE_KEY: mode}
+    Default order: open first, then the newest sighting. *sort* is one of :data:`SORT_KEYS`, ``id`` breaks ties.
+    The counts by state ignore *states*, so the filter's choices keep their figures.
+    """
+    from app.models.exposure_finding import ExposureFinding as F
+    from app.models.organization_asset import OrganizationAsset as A
+    from app.services import exposure_findings as ef
+
+    on_asset = F.asset_id == assets if isinstance(assets, uuid.UUID) else F.asset_id.in_(assets)
+    base = [
+        F.organization_id == organization_id,
+        on_asset,
+        exists().where(A.id == F.asset_id, A.organization_id == organization_id),
+    ]
+    if q.strip():
+        like = f"%{q.strip().lower()[:100]}%"
+        base.append(
+            or_(
+                func.lower(F.finding_key).like(like),
+                func.lower(func.coalesce(F.title, "")).like(like),
+                func.lower(F.source_provider).like(like),
+            )
+        )
+    counts = {
+        str(state): int(n or 0)
+        for state, n in (await db.execute(select(F.state, func.count()).where(*base).group_by(F.state))).all()
+    }
+    where = [*base, F.state.in_(list(states))] if states else base
+    total = int((await db.execute(select(func.count()).select_from(F).where(*where))).scalar() or 0)
+    if sort in SORT_KEYS:
+        column = _sort_column(sort)
+        ordering = [column.desc() if order == "desc" else column.asc(), F.id.desc()]
+    else:
+        ordering = [_sort_column("state").asc(), F.last_seen_at.desc(), F.id.desc()]
+    size = max(1, min(int(limit or 25), MAX_PAGE))
+    rows = (
+        (await db.execute(select(F).where(*where).order_by(*ordering).offset(max(0, int(offset))).limit(size)))
+        .scalars()
+        .all()
+    )
+    ids = {r.asset_id for r in rows if r.asset_id}
+    names = (
+        {i: str(n or "") for i, n in (await db.execute(select(A.id, A.name).where(A.id.in_(list(ids))))).all()}
+        if ids
+        else {}
+    )
+    return {
+        "items": [
+            ef.to_dict(r)
+            | {
+                "asset_id": str(r.asset_id) if r.asset_id else None,
+                "asset_name": names.get(r.asset_id, "") if r.asset_id else "",
+            }
+            for r in rows
+        ],
+        "total": total,
+        "offset": max(0, int(offset)),
+        "limit": size,
+        "counts": {"open": counts.get("open", 0), "fixed": counts.get("fixed", 0)},
+    }

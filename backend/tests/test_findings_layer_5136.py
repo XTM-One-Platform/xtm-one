@@ -65,24 +65,21 @@ class _Client:
 
 
 async def test_two_devices_with_their_cves_reach_the_read() -> None:
-    """#5219: the findings reader, apart from the asset sync, reads every device of the export."""
-    from app.services import ctem_scanner_findings
-
     client = _Client(
         {
             "SoftwareVulnerabilitiesByMachine": _Resp(
                 200, {"value": [_vuln(M1, "CVE-2026-0001"), _vuln(M1, "CVE-2026-0002"), _vuln(M2, "CVE-2026-0003")]}
             ),
-            "/machines": _Resp(200, {"value": [M1]}),
+            "SoftwareInventoryByMachine": _Resp(200, {"value": []}),
+            "/machines": _Resp(200, {"value": [M1, M2]}),
         }
     )
-    read = await ctem_scanner_findings.read_defender("t", client=client)
-    assert sorted(f["cve_id"] for f in read.records[M1["id"]]) == ["CVE-2026-0001", "CVE-2026-0002"]
-    # A device the /machines list does not carry is kept with the name the export gives.
-    assert [f["cve_id"] for f in read.records[M2["id"]]] == ["CVE-2026-0003"]
+    read = await microsoft.read_defender("t", {}, limit=10, client=client)
+    assert sorted(f["cve_id"] for f in read.findings[M1["id"]]) == ["CVE-2026-0001", "CVE-2026-0002"]
+    assert [f["cve_id"] for f in read.findings[M2["id"]]] == ["CVE-2026-0003"]
 
 
-async def test_an_unreadable_software_inventory_says_nothing_of_the_findings() -> None:
+async def test_an_unreadable_software_inventory_still_reads_the_vulnerabilities() -> None:
     client = _Client(
         {
             "SoftwareVulnerabilitiesByMachine": _Resp(200, {"value": [_vuln(M1, "CVE-2026-0001")]}),
@@ -91,11 +88,13 @@ async def test_an_unreadable_software_inventory_says_nothing_of_the_findings() -
         }
     )
     read = await microsoft.read_defender("t", {}, limit=10, client=client)
-    assert read.software_error and not hasattr(read, "findings")
+    assert read.software_error and read.findings[M1["id"]][0]["cve_id"] == "CVE-2026-0001"
 
 
-async def test_the_defender_asset_sync_result_carries_no_findings(monkeypatch: pytest.MonkeyPatch) -> None:
-    """#5219: the asset sync reads no finding, so neither its read nor its plan carries any."""
+async def test_a_refused_export_is_carried_to_the_sync_result_naming_the_permission(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Acceptance 1: the devices still sync; ``findings_error`` names Vulnerability.Read.All on the run."""
     client = _Client(
         {
             "SoftwareVulnerabilitiesByMachine": _Resp(403, {}),
@@ -114,11 +113,28 @@ async def test_the_defender_asset_sync_result_carries_no_findings(monkeypatch: p
     monkeypatch.setattr(microsoft, "access_token", _token)
     monkeypatch.setattr(microsoft, "read_defender", _reader)
     result = await imp._read_microsoft(cast(AsyncSession, None), "u", "defender", {})
-    assert len(result.rows) == 1 and not hasattr(result, "findings")
+    assert len(result.rows) == 1 and "Vulnerability.Read.All" in result.findings_error
     plan = imp.ImportPlan(section="assets", source="defender", source_total=1, read=1)
-    assert not hasattr(plan, "findings") and not hasattr(plan, "findings_recorded")
-    # The inventory run's last result has no findings block any more (the reader reports its own run).
-    assert not hasattr(syncs, "findings_result") and not hasattr(syncs, "findings_warning")
+    plan.findings_error = result.findings_error
+    block = syncs.findings_result(plan)
+    assert block["read"] == 0 and "Vulnerability.Read.All" in block["unread"]
+
+
+def test_the_sync_result_counts_the_read_the_layer_and_the_signals() -> None:
+    plan = imp.ImportPlan(section="assets", source="defender", source_total=2, read=2)
+    plan.findings = {"m1": [{}, {}], "m2": [{}]}
+    plan.findings_recorded = {"recorded": 2, "closed": 0, "layer_written": 2, "layer_errors": 1, "layer_error": "x"}
+    assert syncs.findings_result(plan) == {"read": 3, "written": 2, "asset_errors": 1, "error": "x", "signals": 2}
+    assert syncs.findings_result(imp.ImportPlan(section="assets", source="intune", source_total=0, read=0)) == {}
+
+
+def test_a_written_read_with_a_layer_error_is_never_said_not_read() -> None:
+    """Review of #5143: only ``unread`` is a read failure; a layer or routing error follows a kept read."""
+    assert syncs.findings_warning({"read": 3, "unread": "Vulnerability.Read.All"}).startswith("Findings not read: ")
+    partly = syncs.findings_warning({"read": 3, "written": 2, "asset_errors": 1, "error": "x"})
+    assert partly == "Findings partly written: x"
+    assert syncs.findings_warning({"read": 3, "written": 3, "error": "routing"}).startswith("Findings partly written: ")
+    assert syncs.findings_warning({"read": 3, "written": 3, "signals": 3}) == ""
 
 
 # ── the layer write ───────────────────────────────────────────────────────
@@ -156,8 +172,19 @@ def _rows(device: str, *cves: str) -> list[ef.FindingRow]:
     ]
 
 
-async def test_one_bad_device_skips_one_asset_never_the_read() -> None:
-    """Acceptance 2: the other device's findings are written; the result counts 1 asset in error."""
+async def test_one_bad_device_skips_one_asset_never_the_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Acceptance 2: the other device's findings are written; the result counts 1 asset in error.
+
+    The record-time asset link (#5204) runs in its own savepoint and is covered by
+    ``test_exposure_finding_assets_5204_postgres.py``; it is stubbed here so the rollback
+    count is the per-asset write's alone.
+    """
+    from app.services import exposure_finding_assets
+
+    async def _no_link(*_args: Any, **_kwargs: Any) -> int:
+        return 0
+
+    monkeypatch.setattr(exposure_finding_assets, "link_read", _no_link)
     db = _Db(bad_asset="bad-device")
     done = await ef.record(
         cast(AsyncSession, db),

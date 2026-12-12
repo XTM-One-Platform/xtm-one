@@ -21,7 +21,8 @@ read covered whole has its no-longer-listed findings marked ``fixed``.
 The read API (:func:`list_findings`) and the distributors' preview share one
 filter (:class:`FindingFilter`, :func:`filter_clauses`). Findings no path and no
 destination used for ``exposure_findings_unused_retention_days`` are deleted by
-:func:`expire_unused`. Rules only, no model call; nothing is written to a source.
+:func:`expire_unused`, unless they are on an inventory asset (#5204, the link is
+``exposure_finding_assets``). Rules only, no model call; nothing is written to a source.
 """
 
 from __future__ import annotations
@@ -324,81 +325,6 @@ async def set_intake(
     return {"integration_id": str(integration_id), "provider": row.provider, "enabled": row.enabled}
 
 
-#: The inventory counts a run carries once its findings were reconciled (#5219 S4, ``exposure_finding_assets``).
-RECONCILE_COUNTS: tuple[str, ...] = ("matched", "unmatched", "assets_created", "assets_removed")
-
-
-def run_status(
-    started: str,
-    *,
-    read: int = 0,
-    written: int = 0,
-    skipped: int = 0,
-    error: str = "",
-    finished: str = "",
-    reconciled: Mapping[str, Any] | None = None,
-) -> dict[str, Any]:
-    """The last run of a findings reader on one integration, as the Sources row shows it (#5219, pure).
-
-    *reconciled* (S4): the findings matched on an inventory asset, those on none, and the assets the source's
-    "Assets from findings" option created and removed; absent when the run did not reach the inventory step.
-    """
-    out: dict[str, Any] = {
-        "started_at": started,
-        "finished_at": finished or _now().isoformat(),
-        "read": max(0, int(read)),
-        "written": max(0, int(written)),
-        "skipped": max(0, int(skipped)),
-        "error": _text(error, 300),
-    }
-    if reconciled is not None:
-        out.update({k: max(0, int(reconciled.get(k) or 0)) for k in RECONCILE_COUNTS})
-    return out
-
-
-async def record_run(db: AsyncSession, integration_id: Any, provider: str, run: Mapping[str, Any]) -> None:
-    """Keep *run* as the last findings read of *integration_id* on its intake row (#5219); commits, never raises.
-
-    A reader that ran says so on the Sources row (rows read, written, skipped, its error); the intake switch
-    is left as it is (a row created here is on, as no row is).
-    """
-    from app.models.exposure_finding import ExposureIntake
-
-    try:
-        iid = uuid.UUID(str(integration_id))
-        row = (
-            await db.execute(select(ExposureIntake).where(ExposureIntake.integration_id == iid))
-        ).scalar_one_or_none()
-        if row is None:
-            row = ExposureIntake(integration_id=iid, provider=provider[:40], enabled=True, state={})
-            db.add(row)
-        row.state = {**(row.state if isinstance(row.state, dict) else {}), "last_run": dict(run)}
-        await db.commit()
-    except Exception:
-        logger.warning("findings reader run of %s not kept on its intake row", provider, exc_info=True)
-        try:
-            await db.rollback()
-        except Exception:
-            logger.debug("rollback after a lost reader run failed", exc_info=True)
-
-
-async def last_runs(db: AsyncSession) -> dict[str, dict[str, Any]]:
-    """Integration id to the last run its findings reader kept (#5219); an integration never read is absent."""
-    from app.models.exposure_finding import ExposureIntake
-
-    try:
-        rows = (await db.execute(select(ExposureIntake.integration_id, ExposureIntake.state))).all()
-    except Exception:  # an unread run never stops the Sources tab
-        logger.debug("findings reader runs not read", exc_info=True)
-        return {}
-    out: dict[str, dict[str, Any]] = {}
-    for iid, state in rows:
-        run = state.get("last_run") if isinstance(state, dict) else None
-        if isinstance(run, dict):
-            out[str(iid).lower()] = run
-    return out
-
-
 async def intake_counts(db: AsyncSession, organization_id: uuid.UUID, *, days: int = 30) -> dict[str, dict[str, Any]]:
     """Per integration id: its open findings seen in the last *days* and its last sighting (#4640, Sources tab)."""
     from app.models.exposure_finding import ExposureFinding as F
@@ -570,6 +496,19 @@ async def record(
                 )
         except Exception:
             logger.warning("exposure findings of a %s read: legacy rows not replaced", provider, exc_info=True)
+    if written_assets:
+        # #5204: the inventory asset of each asset the read wrote; a failure leaves them to the hourly pass.
+        from app.services import exposure_finding_assets
+
+        await exposure_finding_assets.link_read(
+            db,
+            organization_id=organization_id,
+            provider=provider,
+            integration_id=iid,
+            rows=rows,
+            assets=written_assets,
+            now=at,
+        )
     logger.info(
         "exposure findings of a %s read: %d written, %d fixed, %d skipped, %d asset(s) in error",
         provider,
@@ -631,7 +570,12 @@ async def mark_used(
 
 
 async def expire_unused(db: AsyncSession, *, days: int | None = None, now: datetime | None = None) -> int:
-    """Delete the findings no path and no destination used for *days* (the setting by default); 0 keeps them."""
+    """Delete the findings no path and no destination used for *days* (the setting by default); 0 keeps them.
+
+    #5204: only a finding on no inventory asset, and only once its link was resolved: a finding linked to an
+    asset is kept whatever its age, and one the linker has not tried yet is kept until it has (the hourly pass
+    links before it expires). A finding whose asset left the inventory is unlinked by that pass, then expires.
+    """
     from app.core.config import settings
     from app.models.exposure_finding import ExposureFinding
 
@@ -643,6 +587,8 @@ async def expire_unused(db: AsyncSession, *, days: int | None = None, now: datet
         delete(ExposureFinding).where(
             ExposureFinding.last_seen_at < cut,
             or_(ExposureFinding.last_used_at.is_(None), ExposureFinding.last_used_at < cut),
+            ExposureFinding.asset_id.is_(None),
+            ExposureFinding.asset_linked_at.is_not(None),
         )
     )
     return int(getattr(done, "rowcount", 0) or 0)
