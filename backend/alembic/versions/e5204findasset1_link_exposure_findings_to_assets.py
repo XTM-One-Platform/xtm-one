@@ -20,7 +20,7 @@ Lock profile: two nullable columns without a default are a catalog change
 both columns.
 
 Revision ID: e5204findasset1
-Revises: o5150assetown01
+Revises: o5188orgcats01
 Create Date: 2026-12-12 16:30:00.000000
 """
 
@@ -34,7 +34,7 @@ from app.core.migration_ddl import column_exists, create_index_in_place, set_loc
 revision: str = "e5204findasset1"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "o5150assetown01"
+down_revision: str | Sequence[str] | None = "o5188orgcats01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
