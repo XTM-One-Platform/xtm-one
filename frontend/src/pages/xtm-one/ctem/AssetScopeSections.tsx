@@ -16,6 +16,7 @@ import type { DataTableState } from "@/lib/data-table-state";
 import { AssetSection } from "./AssetOverview";
 import { CasePriorityChip, CaseStateChip } from "./cases-shared";
 import { severityLabelKey } from "./ctem-viz";
+import { findingValue } from "./finding-value";
 import { INVENTORY_PATH, sourceLabel } from "./inventory";
 import { SourceLogo } from "./inventory-icons";
 
@@ -138,13 +139,16 @@ export function ScopedFindingsSection({
       key: "finding",
       header: "Finding",
       cell: (f) => (
+        // #5242: the finding's own value as the bold line; its title under it only when it says more.
         <div className="min-w-0">
-          <TruncatedText text={f.finding_key} className="font-medium" />
-          {f.title && f.title !== f.finding_key && <TruncatedText text={f.title} className="content-caption text-default-secondary" />}
+          <TruncatedText text={findingValue(f)} className="font-medium" />
+          {f.title && !f.title.includes(findingValue(f)) && (
+            <TruncatedText text={f.title} className="content-caption text-default-secondary" />
+          )}
         </div>
       ),
-      csv: (f) => f.finding_key,
-      sortValue: (f) => f.finding_key,
+      csv: (f) => findingValue(f),
+      sortValue: (f) => findingValue(f).toLowerCase(),
       // The Finding column takes the width the others leave and cuts with its ellipsis; every other column keeps its
       // cells on one line (Kind and State never break mid-word in ja or wrap in fr; UX r1 B1 and B2 on #5217).
       fill: true,

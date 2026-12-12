@@ -99,8 +99,16 @@ def fingerprint(secret_ref: str) -> str:
     return hashlib.sha256(secret_ref.encode("utf-8")).hexdigest()
 
 
+#: #5242: the prefix of the key of a finding known by the source's own finding id (an OpenAEV port or service).
+SOURCE_ID_PREFIX = "id:"
+
+
 def finding_key(evidence: Mapping[str, Any], *, ref: str = "") -> str:
-    """CVE, else the scanner's check id, else the code rule and location, else the signal's subject (pure)."""
+    """CVE, else the scanner's check id, else the source's finding id, else the code rule and location, else the subject.
+
+    #5242: ``source_finding_id`` is the id a source gives one finding of its own (an OpenAEV port, service or host
+    it found), so two exposures of one asset are two findings, never one keyed on the asset (pure).
+    """
     for candidate in (evidence.get("cve_id"), ref):
         cve = str(candidate or "").strip().upper()
         if _CVE.match(cve):
@@ -108,6 +116,9 @@ def finding_key(evidence: Mapping[str, Any], *, ref: str = "") -> str:
     check = _text(evidence.get("check_id") or evidence.get("plugin_id") or evidence.get("rule_id"), 200)
     if check:
         return f"check:{check}"
+    own = _text(evidence.get("source_finding_id"), _MAX["key"] - len(SOURCE_ID_PREFIX))
+    if own:
+        return f"{SOURCE_ID_PREFIX}{own}"
     rule = _text(evidence.get("rule") or evidence.get("affected_package") or evidence.get("policy"), 150)
     where = _text(evidence.get("manifest_path") or evidence.get("location") or evidence.get("path"), 140)
     if rule:
@@ -116,6 +127,51 @@ def finding_key(evidence: Mapping[str, Any], *, ref: str = "") -> str:
 
 
 _GHSA = re.compile(r"\bGHSA(?:-[23456789cfghjmpqrvwx]{4}){3}\b", re.IGNORECASE)
+#: #5242: the type word a source writes before the value of a finding (OpenAEV ``PORTSCAN 10.0.0.1:443 (http)``).
+_TYPE_WORD = re.compile(r"^(?:PORTSCAN|PORT|IPV4|IPV6|COMPUTER|ASSET|TEXT|VULNERABILITY|WEAKNESS)\s+(?=\S)")
+#: #5242: the key prefixes that only tell how a key was built, never shown.
+_KEY_PREFIXES: tuple[str, ...] = ("check:", "code:", "id:")
+
+
+def _without_asset(title: str, assets: Iterable[str]) -> str:
+    """*title* without its trailing ``on <asset>`` when it names one of *assets* (pure)."""
+    lowered = title.lower()
+    for asset in sorted({a.strip() for a in assets if a and a.strip()}, key=len, reverse=True):
+        cut = lowered.rfind(f" on {asset.lower()}")
+        if cut > 0 and lowered[cut + 4 :].startswith(asset.lower()):
+            return title[:cut].strip()
+    return title.strip()
+
+
+def main_value(finding: Mapping[str, Any]) -> str:
+    """#5242: what one finding is, its asset aside: the primary line of every findings list (pure).
+
+    A vulnerability: its CVE (or advisory) and the installed version; a secret: its type and a short
+    fingerprint; any other kind: the source's own words without the ``on <asset>`` it appends and the type
+    word it starts with (``135.148.64.35:443 (http)``), else the check, rule or location of its key. Never
+    the asset key, unless the finding names nothing else. *finding* is a :func:`to_dict` row.
+    """
+    key = str(finding.get("finding_key") or "").strip()
+    asset = str(finding.get("asset_key") or "").strip()
+    assets = [asset, *(str(a) for a in finding.get("identity_keys") or [])]
+    title = _without_asset(str(finding.get("title") or ""), assets)
+    kind = str(finding.get("kind") or "")
+    if _CVE.match(key):
+        version = str(finding.get("installed_version") or "").strip()
+        return f"{key} {version}".strip()
+    if kind == "secret":
+        stamp = str(finding.get("secret_fingerprint") or "")[:8]
+        what = title or "Secret"
+        return f"{what} ({stamp})" if stamp else what
+    if title:
+        bare = _TYPE_WORD.sub("", title).strip()
+        return bare or title
+    for prefix in _KEY_PREFIXES:
+        if key.startswith(prefix) and prefix != "id:":
+            return key[len(prefix) :]
+    if key and key.lower() != asset.lower() and not key.startswith("id:"):
+        return key
+    return key or asset
 
 
 def ghsa_id(value: Any) -> str:
@@ -212,6 +268,10 @@ def from_signal_fields(fields: Mapping[str, Any], *, asset_key: str, trigger_pat
     evidence: Mapping[str, Any] = fields.get("evidence") or {}
     key = finding_key(evidence, ref=str(fields.get("ref") or ""))
     asset = _text(asset_key, _MAX["key"])
+    external = _text(fields.get("external_id"), _MAX["key"] - len(SOURCE_ID_PREFIX))
+    if key and key.strip().lower() == asset.lower() and external:
+        # #5242: a key that fell back to the asset would fold every finding of the asset into one row.
+        key = f"{SOURCE_ID_PREFIX}{external}"
     if not key or not asset:
         return None
     kind = PATH_KINDS[trigger_path]
@@ -726,6 +786,12 @@ async def open_by_provider(db: AsyncSession, organization_id: uuid.UUID) -> dict
 
 
 def to_dict(row: Any) -> dict[str, Any]:
+    out = _row_dict(row)
+    out["main_value"] = main_value(out)  # #5242: the primary line of every findings list
+    return out
+
+
+def _row_dict(row: Any) -> dict[str, Any]:
     return {
         "id": str(row.id),
         "source_provider": row.source_provider,

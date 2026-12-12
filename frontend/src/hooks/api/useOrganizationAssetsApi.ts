@@ -425,6 +425,8 @@ export interface AssetFinding {
   id: string;
   source_provider: string;
   finding_key: string;
+  /** What the finding is, its asset aside (#5242): the CVE and version, the port and service, the check. */
+  main_value?: string;
   kind: string;
   severity: string | null;
   state: "open" | "fixed";

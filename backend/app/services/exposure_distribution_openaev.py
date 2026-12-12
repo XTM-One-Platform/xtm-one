@@ -146,8 +146,9 @@ def finding_body(finding: Mapping[str, Any], identity: Mapping[str, Any]) -> dic
     if not any(identity.get(k) for k in ("hostname", "ips", "mac_addresses", "cloud_id")):
         return None
     body: dict[str, Any] = {"external_id": external_id[:256], "cve": cve, **identity}
-    if title := str(finding.get("title") or "").strip():
-        body["name"] = title[:255]
+    # #5242: the finding's own value, never the asset its title ends on.
+    if name := str(finding.get("main_value") or finding.get("title") or "").strip():
+        body["name"] = name[:255]
     if observed := finding.get("last_seen_at") or finding.get("first_seen_at"):
         body["observed_at"] = observed
     return body
