@@ -24424,5 +24424,14 @@
   "The members of this group lose the capabilities of \"{name}\" unless another of their groups carries it.": "The members of this group lose the capabilities of \"{name}\" unless another of their groups carries it.",
   "Role added": "Role added",
   "Role removed": "Role removed",
-  "The roles could not be updated": "The roles could not be updated"
+  "The roles could not be updated": "The roles could not be updated",
+  "Code flaw": "Code flaw",
+  "Misconfiguration": "Misconfiguration",
+  "Search cases by title": "Search cases by title",
+  "Search findings": "Search findings",
+  "No case matches this search": "No case matches this search",
+  "No finding matches these filters": "No finding matches these filters",
+  "No finding on this asset.": "No finding on this asset.",
+  "No open case on the assets of this group.": "No open case on the assets of this group.",
+  "No finding on the assets of this group.": "No finding on the assets of this group."
 }
