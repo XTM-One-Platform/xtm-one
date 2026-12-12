@@ -24393,6 +24393,6 @@
   "Remove the owner set on the rows": "Retirer le propriétaire défini sur les lignes",
   "{count, plural, one {The owner of # row was not saved.} other {The owners of # rows were not saved.}}": "{count, plural, one {Le propriétaire de # ligne n'a pas été enregistré.} other {Les propriétaires de # lignes n'ont pas été enregistrés.}}",
   "The owner could not be loaded. The other fields still save.": "Le propriétaire n'a pas pu être chargé. Les autres champs s'enregistrent quand même.",
-  "Kept as is, each row keeps its owner.": "Laissé tel quel, chaque ligne garde son propriétaire.",
-  "A team or a person of this platform. CTEM cases name the owner as the one to act. An asset without an owner of its own takes its group's owner, else the default case owner.": "Une équipe ou une personne de cette plateforme. Les cas CTEM désignent le propriétaire comme celui qui doit agir. Un actif sans propriétaire propre prend celui de son groupe, sinon le propriétaire par défaut des cas."
+  "A team or a person of this platform. CTEM cases name the owner as the one to act. An asset without an owner of its own takes its group's owner, else the default case owner.": "Une équipe ou une personne de cette plateforme. Les cas CTEM désignent le propriétaire comme celui qui doit agir. Un actif sans propriétaire propre prend celui de son groupe, sinon le propriétaire par défaut des cas.",
+  "Not loaded": "Non chargé"
 }
