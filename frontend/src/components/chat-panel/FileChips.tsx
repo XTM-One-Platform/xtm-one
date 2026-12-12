@@ -327,7 +327,7 @@ function LiveFileChip({
           onClick={onOpenArtifact}
           aria-label={t_i18n("Open {filename}", { filename: att.filename })}
           className="shrink-0"
-          icon={<DsIcon name="panel-right" size={16} aria-hidden />}
+          icon={<DsIcon name="eye" size={16} aria-hidden />}
         />
       )}
       {att.download_url && (

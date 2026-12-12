@@ -1,0 +1,146 @@
+/*
+Copyright (c) 2025-2026 Filigran SAS
+
+This file is part of the XTM One Enterprise Edition ("EE") and is
+licensed under the XTM One Enterprise Edition License (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    https://github.com/XTM-One-Platform/xtm-one/blob/main/LICENSE
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+*/
+
+import { describe, expect, it } from "vitest";
+import {
+  ARTIFACT_PROGRESS_EVENT,
+  EMPTY_ARTIFACTS,
+  activeArtifact,
+  artifactLanguage,
+  artifactsReducer,
+  exportFilename,
+  parseCsv,
+  prettyJson,
+  tokenizeLine,
+  type ArtifactsState,
+} from "./artifacts";
+
+function progress(state: ArtifactsState, frame: Record<string, unknown>): ArtifactsState {
+  return artifactsReducer(state, {
+    type: "progress",
+    frame: { event: ARTIFACT_PROGRESS_EVENT, tool: "generate_file", tool_call_id: "t1", filename: "rule.sigma", ...frame },
+  });
+}
+
+describe("artifactLanguage", () => {
+  it("names the text formats and leaves the others to their preview", () => {
+    expect(artifactLanguage("notes.md")).toBe("markdown");
+    expect(artifactLanguage("hunt.KQL")).toBe("kql");
+    expect(artifactLanguage("detect.yar")).toBe("yara");
+    expect(artifactLanguage("et.rules")).toBe("suricata");
+    expect(artifactLanguage("deck.pdf")).toBeNull();
+    expect(artifactLanguage("chart.png")).toBeNull();
+    expect(artifactLanguage("README")).toBeNull();
+    expect(artifactLanguage(null)).toBeNull();
+  });
+});
+
+describe("artifactsReducer", () => {
+  it("opens the panel on the first frame and appends at the offset", () => {
+    let s = progress(EMPTY_ARTIFACTS, { offset: 0, append: "title: x\n", done: false });
+    s = progress(s, { offset: 9, append: "level: high\n", done: false });
+    const shown = activeArtifact(s);
+    expect(shown?.artifact.language).toBe("sigma");
+    expect(shown?.version.content).toBe("title: x\nlevel: high\n");
+    expect(shown?.version.complete).toBe(false);
+    s = progress(s, { offset: 21, append: "", done: true });
+    expect(activeArtifact(s)?.version.complete).toBe(true);
+  });
+
+  it("never duplicates text when a frame is replayed", () => {
+    let s = progress(EMPTY_ARTIFACTS, { offset: 0, append: "abc" });
+    s = progress(s, { offset: 0, append: "abc" });
+    s = progress(s, { offset: 3, append: "def" });
+    expect(activeArtifact(s)?.version.content).toBe("abcdef");
+  });
+
+  it("does not reopen a panel the reader closed during the turn, until the next turn", () => {
+    let s = progress(EMPTY_ARTIFACTS, { offset: 0, append: "a" });
+    s = artifactsReducer(s, { type: "close" });
+    s = progress(s, { offset: 1, append: "b" });
+    expect(activeArtifact(s)).toBeNull();
+    expect(s.artifacts[0].versions[0].content).toBe("ab");
+    s = artifactsReducer(s, { type: "turn-start" });
+    s = progress(s, { tool_call_id: "t2", offset: 0, append: "c" });
+    expect(activeArtifact(s)?.version.content).toBe("c");
+  });
+
+  it("makes a second call on the same file a new version and keeps the old one", () => {
+    let s = progress(EMPTY_ARTIFACTS, { offset: 0, append: "v1", done: true });
+    s = progress(s, { tool_call_id: "t2", offset: 0, append: "v2", done: true });
+    const shown = activeArtifact(s);
+    expect(shown?.artifact.versions.map((v) => v.content)).toEqual(["v1", "v2"]);
+    expect(shown?.index).toBe(1);
+    s = artifactsReducer(s, { type: "select-version", index: 0 });
+    expect(activeArtifact(s)?.version.content).toBe("v1");
+  });
+
+  it("gives a streamed version its file id once the stored file loads", () => {
+    let s = progress(EMPTY_ARTIFACTS, { offset: 0, append: "body", done: true });
+    s = artifactsReducer(s, { type: "loaded", fileId: "ABC", filename: "rule.sigma", content: "body", open: true });
+    expect(s.artifacts[0].versions).toHaveLength(1);
+    expect(s.artifacts[0].versions[0].fileId).toBe("abc");
+  });
+
+  it("marks a too large artifact without its text", () => {
+    const s = progress(EMPTY_ARTIFACTS, { too_large: true, done: true });
+    expect(activeArtifact(s)?.version.tooLarge).toBe(true);
+  });
+
+  it("ignores other events and non-artifact files", () => {
+    expect(progress(EMPTY_ARTIFACTS, { event: "page_action_required" })).toBe(EMPTY_ARTIFACTS);
+    expect(progress(EMPTY_ARTIFACTS, { filename: "x.pdf", append: "x" })).toBe(EMPTY_ARTIFACTS);
+  });
+});
+
+describe("renderers", () => {
+  it("parses quoted CSV fields and TSV", () => {
+    expect(parseCsv('a,b\n"x, y","say ""hi"""\n')).toEqual([
+      ["a", "b"],
+      ["x, y", 'say "hi"'],
+    ]);
+    expect(parseCsv("a\tb\n1\t2")).toEqual([
+      ["a", "b"],
+      ["1", "2"],
+    ]);
+  });
+
+  it("pretty prints JSON and leaves a partial text alone", () => {
+    expect(prettyJson('{"a":1}')).toBe('{\n  "a": 1\n}');
+    expect(prettyJson('{"a":')).toBe('{"a":');
+  });
+
+  it("highlights keys, comments and keywords", () => {
+    const sigma = tokenizeLine("  Image|endswith: '\\cmd.exe' # shell", "sigma");
+    expect(sigma.find((t) => t.kind === "key")?.text).toBe("Image|endswith");
+    expect(sigma.find((t) => t.kind === "comment")?.text).toBe("# shell");
+    const kql = tokenizeLine('SigninLogs | where ResultType != "0" // failures', "kql");
+    expect(kql.some((t) => t.kind === "keyword" && t.text === "where")).toBe(true);
+    expect(kql.some((t) => t.kind === "string" && t.text === '"0"')).toBe(true);
+    expect(kql.map((t) => t.text).join("")).toBe('SigninLogs | where ResultType != "0" // failures');
+    const yara = tokenizeLine("rule Evil { condition: any of them }", "yara");
+    expect(yara.filter((t) => t.kind === "keyword").map((t) => t.text)).toEqual(["rule", "condition", "any", "of", "them"]);
+  });
+
+  it("keeps an unclosed string to its line", () => {
+    const tokens = tokenizeLine('msg:"unterminated', "suricata");
+    expect(tokens.map((t) => t.text).join("")).toBe('msg:"unterminated');
+  });
+
+  it("names an export after the source file", () => {
+    expect(exportFilename("report.md", "html")).toBe("report.html");
+    expect(exportFilename("notes", "pdf")).toBe("notes.pdf");
+  });
+});

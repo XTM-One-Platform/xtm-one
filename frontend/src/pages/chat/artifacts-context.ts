@@ -34,7 +34,7 @@ import {
 import type { ArtifactPlacement } from "@/components/chat-panel/ArtifactPanel";
 
 /** What a file card needs to open its artifact. */
-export interface ArtifactFileRef {
+interface ArtifactFileRef {
   file_id?: string | null;
   filename: string;
   download_url?: string | null;
@@ -52,7 +52,7 @@ export function useArtifactOpener(): ArtifactOpener | null {
 }
 
 /** Reads a stored file's text with the reader's session; past the cap it reads nothing. */
-export async function fetchArtifactText(url: string): Promise<string | null> {
+async function fetchArtifactText(url: string): Promise<string | null> {
   const token = getToken();
   const headers: Record<string, string> = {};
   if (token) headers.Authorization = `Bearer ${token}`;

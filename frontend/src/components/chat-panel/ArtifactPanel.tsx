@@ -162,7 +162,7 @@ function HtmlPreview({ html, title }: { html: string; title: string }) {
   );
 }
 
-export function ArtifactBody({
+function ArtifactBody({
   version,
   language,
   filename,
@@ -199,7 +199,7 @@ export function ArtifactBody({
 
 /* ---------- Header ---------- */
 
-function useArtifactExport(artifact: Artifact, version: ArtifactVersion) {
+function useArtifactExport(version: ArtifactVersion) {
   const { toast } = useToast();
   const { t_i18n } = useFormatter();
   const save = (content: string, filename: string, type: string) => {
@@ -247,7 +247,7 @@ function ArtifactHeader({
   onView: (view: "preview" | "source") => void;
 } & Omit<ArtifactPanelProps, "state" | "placement">) {
   const { t_i18n } = useFormatter();
-  const { save, copy } = useArtifactExport(artifact, version);
+  const { save, copy } = useArtifactExport(version);
   const count = artifact.versions.length;
   const ext = sourceExtension(artifact.filename);
   const exportItems: OverflowMenuItem[] = [
@@ -345,7 +345,7 @@ function ArtifactHeader({
               data-testid="artifact-placement"
               aria-label={placement === "drawer" ? t_i18n("Open in a dialog") : t_i18n("Open beside the chat")}
               onClick={() => onPlacementChange(placement === "drawer" ? "dialog" : "drawer")}
-              icon={<DsIcon name={placement === "drawer" ? "maximize" : "minimize"} size={16} aria-hidden />}
+              icon={<DsIcon name={placement === "drawer" ? "maximize-2" : "shrink"} size={16} aria-hidden />}
             />
           </Tip>
           <Tip content={t_i18n("Close")}>
@@ -453,7 +453,7 @@ function ArtifactView(props: ArtifactPanelProps & { fill?: boolean }) {
  * slides in (width from 0) the moment an artifact opens, so the transcript
  * column resizes smoothly instead of jumping.
  */
-export function ArtifactDrawer(props: ArtifactPanelProps) {
+function ArtifactDrawer(props: ArtifactPanelProps) {
   const { t_i18n } = useFormatter();
   const open = props.placement === "drawer" && !!activeArtifact(props.state);
   const panel = useResizableWidth({
@@ -505,7 +505,7 @@ export function ArtifactDrawer(props: ArtifactPanelProps) {
 }
 
 /** The dialog placement: the same view, wide, over the chat. */
-export function ArtifactDialog(props: ArtifactPanelProps) {
+function ArtifactDialog(props: ArtifactPanelProps) {
   const shown = activeArtifact(props.state);
   const open = props.placement === "dialog" && !!shown;
   return (

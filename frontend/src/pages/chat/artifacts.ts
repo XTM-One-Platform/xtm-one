@@ -84,16 +84,6 @@ export type ArtifactLanguage =
   | "suricata"
   | "eql";
 
-/** The detection rule languages: a case lists them as rules. */
-export const DETECTION_LANGUAGES: ReadonlySet<ArtifactLanguage> = new Set([
-  "sigma",
-  "kql",
-  "spl",
-  "yara",
-  "suricata",
-  "eql",
-]);
-
 /** The artifact language of a file name, `null` when the file keeps its own preview. */
 export function artifactLanguage(filename: string | null | undefined): ArtifactLanguage | null {
   if (!filename) return null;
