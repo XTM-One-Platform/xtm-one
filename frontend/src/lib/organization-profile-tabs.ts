@@ -37,7 +37,7 @@ export const CASES_CONFIGURATION_PATH = "/ctem/cases/configuration";
 export const CASES_RISK_PATH = `${CASES_CONFIGURATION_PATH}/risk`;
 
 /** The cards of the Risk and response tab of CTEM > Cases > Configuration (#5131), edited by the profile form. */
-export const RISK_TAB_CARDS = ["risk_appetite", "ticketing"] as const satisfies readonly ProfileCard[];
+export const RISK_TAB_CARDS = ["risk_appetite", "ticketing", "ticketing_targets"] as const satisfies readonly ProfileCard[];
 
 /** The tab names (at most three words). @i18n-keys */
 export const PROFILE_TAB_LABELS = {
@@ -53,6 +53,8 @@ export const PROFILE_CARD_TAB = {
   identity: "organization",
   risk_appetite: "risk",
   ticketing: "risk",
+  // The named ticketing targets and their routing (#5153): their own card, so a link lands on it (UX r1 B2 of #5199).
+  ticketing_targets: "risk",
   primary_assets: "business",
   shipped_products: "business",
   tracked_organizations: "business",
@@ -88,6 +90,7 @@ export const INVENTORY_CARD_PATH: Partial<Record<ProfileCard, string>> = {
   // Risk and response moved from Settings to CTEM > Cases > Configuration (#5131).
   risk_appetite: CASES_RISK_PATH,
   ticketing: CASES_RISK_PATH,
+  ticketing_targets: CASES_RISK_PATH,
   asset_groups: "/ctem/inventory/asset-groups",
 };
 

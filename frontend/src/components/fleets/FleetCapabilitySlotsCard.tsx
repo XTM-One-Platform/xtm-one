@@ -62,7 +62,7 @@ import {
 } from "@/hooks/api/useFleetApi";
 import { useFormatter } from "@/i18n";
 import { formatList } from "@/lib/format-list";
-import { CASES_RISK_PATH } from "@/lib/organization-profile-tabs";
+import { profileCardHref } from "@/lib/organization-profile-tabs";
 import { cn } from "@/lib/utils";
 
 import {
@@ -98,7 +98,7 @@ import { FleetFoldHeader } from "./FleetFoldHeader";
 import { fleetRefusalMessage } from "./fleet-refusals";
 
 /** Where the CTEM ticketing targets are set (#5153): the Ticketing capability they bind is read-only on the fleet. */
-const TICKETING_TARGETS_HREF = `${CASES_RISK_PATH}?card=ticketing#ticketing-targets`;
+const TICKETING_TARGETS_HREF = profileCardHref("ticketing_targets");
 
 /** Ten rows a page: the Members table stays one short scroll away (no nested scroll box). */
 const SLOTS_PAGE_SIZE = 10;

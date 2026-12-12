@@ -366,8 +366,10 @@ def slot_states(
     """Each slot of *role_label* for an agent holding *bindings*.
 
     A capability in *managed* (#5153) shows the managed ids the agent holds
-    (any provider) as its bound set, no candidate, nothing blocked: ``filled``
-    when one is bound, else ``unavailable``.
+    (any provider) as its bound set and no candidate: ``filled`` when one is
+    bound, else ``unavailable``. A managed integration the agent cannot hold
+    (not connected, or personal on a company-managed agent) is ``blocked``
+    with its reason, so the type row reads Not usable and names it.
 
     *connected* are the integrations the reader can see; one whose
     ``connected`` flag is off is never a candidate. A company-managed agent
@@ -407,7 +409,16 @@ def slot_states(
                 for iid in managed_slot.integration_ids
                 if iid in held_any
             ]
-            candidates, blocked = [], []
+            candidates = []
+            # A target's integration the agent cannot hold is named with why (UX r1 B3 of #5199), never a
+            # silent "None connected": not connected, or personal on a company-managed agent.
+            blocked = [
+                replace(by_id[iid], reason=_blocked_reason(by_id[iid], company_managed_only))
+                for iid in managed_slot.integration_ids
+                if iid not in held_any
+                and iid in by_id
+                and (not by_id[iid].connected or (company_managed_only and not by_id[iid].company_managed))
+            ]
         # A built-in option fills the slot by itself: never "None connected".
         if bound or builtin is not None:
             state = SLOT_FILLED

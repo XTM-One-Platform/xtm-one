@@ -98,6 +98,25 @@ def test_a_managed_slot_whose_member_holds_nothing_reads_unavailable_and_the_typ
     assert types["notification"].managed_by is None
 
 
+def test_a_personal_target_on_a_company_managed_agent_is_blocked_and_the_row_reads_not_usable() -> None:
+    # UX r1 B3 of #5199: never a silent "None connected" when the targets' integrations are personal.
+    managed = slots.ticketing_managed(_ticketing(NamedTicketingTarget(id="ops", integration=J2)))
+    connected = [_ref(J2, "jira", company=False)]
+    states = slots.slot_states("Mobilization", {}, connected, _CATALOG, company_managed_only=True, managed=managed)
+    ticketing = next(s for s in states if s.capability == "ticketing")
+    assert ticketing.state == slots.SLOT_UNAVAILABLE
+    assert [(b.integration_id, b.reason) for b in ticketing.blocked] == [(J2, slots.BLOCKED_NOT_COMPANY_MANAGED)]
+    member = slots.TypeMember(
+        member_id="m", agent_id="a", name="n", role_label="Mobilization", can_edit=True, bound=[], custom=False
+    )
+    row = next(t for t in slots.type_states([(member, states)]) if t.capability == "ticketing")
+    assert row.state == slots.TYPE_NOT_USABLE
+    assert [b.integration_id for b in row.blocked] == [J2]
+    # A personal agent takes it: nothing blocked.
+    personal = slots.slot_states("Mobilization", {}, connected, _CATALOG, managed=managed)
+    assert next(s for s in personal if s.capability == "ticketing").blocked == []
+
+
 def test_rebinding_keeps_only_the_targets_on_ticketing_providers_and_adds_github() -> None:
     bindings = {"jira": [J1, J2], "chat": ["c1"], "github": ["other-repo-binding"]}
     out, skipped = slots.ticketing_bindings(bindings, [_ref(J2, "jira"), _ref(GH, "github")], _CATALOG)

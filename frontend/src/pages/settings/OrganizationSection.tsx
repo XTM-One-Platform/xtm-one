@@ -1768,13 +1768,14 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
               />
             </div>
           </SettingsCard>
+          {/* The named ticketing targets and their routing (#5153): their own card right after the case sync, saved
+              through PATCH alone, landed on by `?card=ticketing_targets` (UX r1 B2 of #5199); the Response tab of
+              #5151 takes it over at its anchor. */}
+          {!editing && show("ticketing_targets") && <TicketingTargetsSection id={`${fieldId}-ticketing_targets`} />}
           {/* The reference rates (#1773): their own card, saved through PATCH alone. The PIR details open from each PIR of the Prioritization policy card (#1974). */}
           {!editing && <OrganizationFxRatesCard id={`${fieldId}-fx_rates`} />}
           {/* How a case gets its owner and the default case owner (#4963): its own card, saved through PATCH alone. */}
           {!editing && <CaseRoutingCard id={`${fieldId}-case_routing`} />}
-          {/* The named ticketing targets and their routing (#5153): their own card, saved through PATCH alone; the
-              Response tab of #5151 takes it over at its anchor. */}
-          {!editing && <TicketingTargetsSection />}
           </div>
           )}
 

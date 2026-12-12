@@ -29,6 +29,7 @@ import {
   type CtemTicketingTarget,
 } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
+import { isForbiddenError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 type Translate = (id: string, values?: Record<string, string | number>) => string;
@@ -237,8 +238,9 @@ const OPEN_REFUSAL_LABELS = {
   not_opened: "The ticket was not opened. The case sync tries again on its next run.",
 } as const;
 
-/** The localized reason of a refused open: its code, else a generic sentence (never the raw message). */
+/** The localized reason of a refused open: its code, the view-only sentence on a 403, else a generic sentence (never the raw message). */
 function openTicketRefusal(error: unknown, t_i18n: Translate): string {
+  if (isForbiddenError(error)) return t_i18n("You can view this case but not act on it: ask a CTEM decider or an administrator.");
   const detail = (error as { detail?: unknown } | null)?.detail;
   const code = detail && typeof detail === "object" ? (detail as { code?: unknown }).code : undefined;
   if (typeof code === "string" && code in OPEN_REFUSAL_LABELS) return t_i18n(OPEN_REFUSAL_LABELS[code as keyof typeof OPEN_REFUSAL_LABELS]);
@@ -248,24 +250,28 @@ function openTicketRefusal(error: unknown, t_i18n: Translate): string {
 /**
  * "Open a ticket" on the case page (#5149): a person opens the case's ticket at any open stage, with no
  * Mobilize decision (the Community Edition path; in the Enterprise Edition an agent proposes it through the
- * Mobilize gate). Shown only on an open case with ticketing connected and no live ticket; the case chip
- * shows the ticket once opened.
+ * Mobilize gate). Shown only to a reader who may act on the case (a CTEM viewer never sees an action they
+ * cannot take, #5130; UX r1 B1 of #5199), on an open case with ticketing connected and no live ticket; the
+ * case chip shows the ticket once opened.
  */
 export function CaseTicketOpenButton({
   tickets,
   ticketing,
   caseId,
   caseOpen,
+  canAct,
 }: {
   tickets: readonly CtemCaseTicket[] | null | undefined;
   ticketing?: CtemTicketingTarget;
   caseId: string;
   caseOpen: boolean;
+  /** The reader holds the CTEM decide right (or is an administrator): the endpoint answers 403 otherwise. */
+  canAct: boolean;
 }) {
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
   const open = useOpenCtemCaseTicket(caseId);
-  if (!caseOpen || !ticketing?.connected || caseTicket(tickets)) return null;
+  if (!canAct || !caseOpen || !ticketing?.connected || caseTicket(tickets)) return null;
   const busy = open.isPending;
   return (
     <Button

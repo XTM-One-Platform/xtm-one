@@ -31,7 +31,10 @@ import { useIntegrations } from "@/hooks/api/useIntegrationApi";
 import { useAssetGroups } from "@/hooks/api/useOrganizationAssetsApi";
 import { useOrganizationContext, usePatchOrganizationContext } from "@/hooks/api/useOrganizationContextApi";
 import { useAuth } from "@/hooks/useAuth";
+import { useCtemSignalPaths } from "@/hooks/api/useCtemSignalsApi";
 import { useFormatter } from "@/i18n";
+import { ASSET_CATEGORY_LABELS } from "@/lib/asset-taxonomy";
+import { formatList } from "@/lib/format-list";
 import {
   LEGACY_TARGET_ID,
   TICKETING_PROJECT_ELEMENT,
@@ -42,12 +45,19 @@ import {
   type TicketingRule,
 } from "@/lib/organization-profile";
 import { OrganizationTicketingSync } from "@/pages/settings/OrganizationTicketingSync";
+import { BUILT_IN_SIGNAL_SOURCE_LABEL } from "@/components/ui/source-badge";
+import { signalProviderName } from "@/pages/xtm-one/ctem/loop/SignalLoopTrace";
 
 /** The anchor the fleet's Ticketing row and the Response tab link to. */
 const TICKETING_TARGETS_ANCHOR = "ticketing-targets";
 
-/** The value of "no choice" in a picker. */
-const NONE = "";
+/**
+ * The value of "no choice" in a picker: a non-empty sentinel, so the pinned label ("None", "Any", "The first
+ * target") shows in the field instead of a blank box (UX r1 B6 of #5199); stored as "".
+ */
+const NONE = "__none__";
+const toPicker = (value: string | undefined) => value || NONE;
+const fromPicker = (value: string) => (value === NONE ? "" : value);
 
 type Draft = Pick<TicketingProfile, "targets" | "rules" | "default_target">;
 
@@ -59,10 +69,31 @@ const REPOSITORY_MODE_LABELS = {
 
 /** The info bubble of each field, the same text in read and edit mode. @i18n-keys */
 const FIELD_INFO = {
+  name: "What the teams call this target, shown in the rules and on the case. Example: Infrastructure. Empty: the target's id.",
+  integration: "The connected Jira, ServiceNow or GitHub integration this target files through. Example: the IT team's Jira. A target without one is refused on save.",
   where: "Where the target files its tickets: a Jira project key, a ServiceNow assignment group, or a GitHub repository. Example: INFRA. Checked on save.",
+  repository: "The GitHub repository the issues are opened in, as owner/name. Example: acme/infra. Required in this mode.",
   owner_group: "The team whose cases this target takes before any rule. Example: Infrastructure. Empty: only the rules and the default send cases here.",
+  asset_group: "Only an affected asset of this asset group matches. Example: Servers. Any: every asset group.",
+  asset_type: "Only an affected asset of this type matches. Example: Host. Any: every type.",
+  finding_source: "Only an asset whose finding came from this source matches. Example: Tenable. Any: every source.",
+  rule_target: "The target that opens the ticket for the assets this rule takes. Example: Infrastructure.",
   rules: "Read in order for each affected asset that no team's target takes: the first rule whose every condition holds sends the asset to its target. Example: asset group Servers to the Infrastructure target.",
   default_target: "The target of an asset no team's target and no rule takes. Example: the Security team's Jira project. Empty: the first target.",
+} as const;
+
+/** The help line of each field, always visible under it. @i18n-keys */
+const FIELD_HELPER = {
+  name: "The name the rules and the case show.",
+  integration: "The integration that files this target's tickets.",
+  where: "A Jira project key, a ServiceNow group, or a GitHub repository.",
+  repository: "owner/name",
+  owner_group: "The team whose cases come here first.",
+  asset_group: "The rule holds for an asset of this group.",
+  asset_type: "The rule holds for an asset of this type.",
+  finding_source: "The rule holds for a finding from this source.",
+  rule_target: "Where the ticket of the matching assets is opened.",
+  default_target: "Where an asset no team and no rule takes goes.",
 } as const;
 
 /** The legacy single target, shown as a named one so it can be the default and a rule's target. */
@@ -90,9 +121,10 @@ function refusalText(error: unknown, fallback: string): string {
 }
 
 export function TicketingTargetsSection({ id = TICKETING_TARGETS_ANCHOR }: { id?: string }) {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, intl } = useFormatter();
   const { toast } = useToast();
   const { isAdmin } = useAuth();
+  const { data: signalPaths } = useCtemSignalPaths();
   const { data: context } = useOrganizationContext();
   const save = usePatchOrganizationContext();
   const { data: integrations = [] } = useIntegrations();
@@ -109,9 +141,30 @@ export function TicketingTargetsSection({ id = TICKETING_TARGETS_ANCHOR }: { id?
   const ticketingIntegrations = integrations.filter((i) => i.provider in TICKETING_PROJECT_ELEMENT);
   const integrationOf = (value: string) => ticketingIntegrations.find((i) => i.id === value || i.provider === value);
   const providerOf = (value: string) => integrationOf(value)?.provider ?? "";
-  const targetName = (targetId: string) => targets.find((t) => t.id === targetId)?.name || targetId;
-  const groupName = (groupId: string) => groups.find((g) => g.id === groupId)?.name ?? groupId;
-  const assetGroupName = (groupId: string) => assetGroups.find((g) => g.id === groupId)?.name ?? groupId;
+  // A deleted integration, team, asset group or target reads as a named state, never its id (UX r1 B8 of #5199).
+  const targetName = (targetId: string) => {
+    const found = targets.find((t) => t.id === targetId);
+    return found ? found.name || found.id : t_i18n("Deleted target");
+  };
+  const integrationName = (value: string) => integrationOf(value)?.name ?? t_i18n("Integration no longer available");
+  const groupName = (groupId: string) => groups.find((g) => g.id === groupId)?.name ?? t_i18n("Deleted team");
+  const assetGroupName = (groupId: string) => assetGroups.find((g) => g.id === groupId)?.name ?? t_i18n("Deleted asset group");
+  const assetTypeName = (type: string) =>
+    type in ASSET_CATEGORY_LABELS ? t_i18n(ASSET_CATEGORY_LABELS[type as keyof typeof ASSET_CATEGORY_LABELS]) : type;
+  const help = (key: keyof typeof FIELD_HELPER) => ({ helper: t_i18n(FIELD_HELPER[key]), info: t_i18n(FIELD_INFO[key]) });
+  // The pickers of a rule (UX r1 B5 of #5199): the known asset types and finding sources, never free text;
+  // a stored value the lists no longer hold stays chosen.
+  const assetTypeOptions = (current: string) => {
+    const keys = (Object.keys(ASSET_CATEGORY_LABELS) as (keyof typeof ASSET_CATEGORY_LABELS)[]).filter((k) => k !== "generic_asset");
+    const options = keys.map((k) => ({ value: k, label: t_i18n(ASSET_CATEGORY_LABELS[k]) }));
+    return current && !keys.includes(current as (typeof keys)[number]) ? [...options, { value: current, label: current }] : options;
+  };
+  const sourceOptions = (current: string) => {
+    const providers = new Set<string>(Object.keys(BUILT_IN_SIGNAL_SOURCE_LABEL));
+    for (const path of signalPaths?.paths ?? []) for (const s of path.sources ?? []) providers.add(s.provider);
+    if (current) providers.add(current);
+    return [...providers].map((p) => ({ value: p, label: signalProviderName(p, t_i18n) }));
+  };
   const defaultId = current.default_target || targets[0]?.id || "";
   const dirty = draft !== null && JSON.stringify(cleanDraft(draft)) !== JSON.stringify(cleanDraft(stored));
 
@@ -124,7 +177,7 @@ export function TicketingTargetsSection({ id = TICKETING_TARGETS_ANCHOR }: { id?
     setDraft({ ...current, targets: (current.targets ?? []).map((t, i) => (i === index ? { ...t, ...patch } : t)) });
   const addTarget = () => {
     const taken = targets.map((t) => t.id);
-    const next: NamedTicketingTarget = { id: targetIdOf(t_i18n("Target"), taken), name: "", integration: "", project: "", repository_mode: "fixed", repository: "", owner_group: "" };
+    const next: NamedTicketingTarget = { id: targetIdOf("target", taken), name: "", integration: "", project: "", repository_mode: "fixed", repository: "", owner_group: "" };
     setDraft({ ...current, targets: [...(current.targets ?? []), next] });
   };
   const removeTarget = (index: number) => {
@@ -166,10 +219,10 @@ export function TicketingTargetsSection({ id = TICKETING_TARGETS_ANCHOR }: { id?
   const ruleLine = (rule: TicketingRule) => {
     const conditions = [
       rule.asset_group && t_i18n("asset group {name}", { name: assetGroupName(rule.asset_group) }),
-      rule.asset_type && t_i18n("asset type {type}", { type: rule.asset_type }),
-      rule.finding_source && t_i18n("finding source {source}", { source: rule.finding_source }),
+      rule.asset_type && t_i18n("asset type {type}", { type: assetTypeName(rule.asset_type) }),
+      rule.finding_source && t_i18n("finding source {source}", { source: signalProviderName(rule.finding_source, t_i18n) }),
     ].filter(Boolean) as string[];
-    return t_i18n("{conditions}: {target}", { conditions: conditions.join(" · "), target: targetName(rule.target) });
+    return t_i18n("{conditions}: {target}", { conditions: formatList(conditions, intl.locale), target: targetName(rule.target) });
   };
 
   const readView = (
@@ -181,8 +234,8 @@ export function TicketingTargetsSection({ id = TICKETING_TARGETS_ANCHOR }: { id?
           {targets.map((t) => (
             <li key={t.id} className="rounded-sm border border-elevation-subtle px-3 py-2" data-testid={`ctem-ticketing-targets.target-${t.id}`}>
               <SettingsReadGrid>
-                <SettingsReadField label={t_i18n("Target")} value={t.id === defaultId ? t_i18n("{name} (default)", { name: t.name || t.id }) : t.name || t.id} />
-                <SettingsReadField label={t_i18n("Integration")} value={integrationOf(t.integration)?.name ?? t.integration} />
+                <SettingsReadField label={t_i18n("Name")} info={t_i18n(FIELD_INFO.name)} value={t.id === defaultId ? t_i18n("{name} (default)", { name: t.name || t.id }) : t.name || t.id} />
+                <SettingsReadField label={t_i18n("Integration")} info={t_i18n(FIELD_INFO.integration)} value={integrationName(t.integration)} />
                 <SettingsReadField label={t_i18n("Files in")} info={t_i18n(FIELD_INFO.where)} value={where(t)} />
                 <SettingsReadField label={t_i18n("Owning team")} info={t_i18n(FIELD_INFO.owner_group)} value={t.owner_group ? groupName(t.owner_group) : t_i18n("None")} />
               </SettingsReadGrid>
@@ -218,31 +271,39 @@ export function TicketingTargetsSection({ id = TICKETING_TARGETS_ANCHOR }: { id?
     return (
       <li key={t.id} className="space-y-3 rounded-sm border border-elevation-subtle p-3" data-testid={`ctem-ticketing-targets.edit-${t.id}`}>
         <SettingsFieldGrid>
-          <SettingsField id={`${fieldId}-name`} label={t_i18n("Name")}>
+          <SettingsField id={`${fieldId}-name`} label={t_i18n("Name")} {...help("name")}>
             <Input
               id={`${fieldId}-name`}
               aria-labelledby={settingsFieldLabelId(`${fieldId}-name`)}
+              aria-describedby={settingsFieldHintId(`${fieldId}-name`)}
               placeholder={t_i18n("Infrastructure")}
               value={t.name}
               onChange={(e) => setTarget(index, { name: e.target.value })}
             />
           </SettingsField>
-          <SettingsField id={`${fieldId}-integration`} label={t_i18n("Integration")}>
+          <SettingsField id={`${fieldId}-integration`} label={t_i18n("Integration")} {...help("integration")}>
             <SearchableSelect
               id={`${fieldId}-integration`}
               aria-labelledby={settingsFieldLabelId(`${fieldId}-integration`)}
+              aria-describedby={settingsFieldHintId(`${fieldId}-integration`)}
               searchable="auto"
-              options={ticketingIntegrations.map((i) => ({ value: i.id, label: i.name }))}
+              placeholder={t_i18n("Choose an integration")}
+              options={[
+                ...ticketingIntegrations.map((i) => ({ value: i.id, label: i.name })),
+                // A target whose integration was deleted keeps it chosen, named as such (UX r1 B8).
+                ...(t.integration && !integrationOf(t.integration) ? [{ value: t.integration, label: t_i18n("Integration no longer available") }] : []),
+              ]}
               value={t.integration}
               onValueChange={(value) => setTarget(index, { integration: value, project: "", repository: "" })}
             />
           </SettingsField>
           {github ? (
             <>
-              <SettingsField id={`${fieldId}-mode`} label={t_i18n("Files in")} info={t_i18n(FIELD_INFO.where)}>
+              <SettingsField id={`${fieldId}-mode`} label={t_i18n("Files in")} {...help("where")}>
                 <SearchableSelect
                   id={`${fieldId}-mode`}
                   aria-labelledby={settingsFieldLabelId(`${fieldId}-mode`)}
+                  aria-describedby={settingsFieldHintId(`${fieldId}-mode`)}
                   sort={false}
                   options={(Object.keys(REPOSITORY_MODE_LABELS) as NamedTicketingTarget["repository_mode"][]).map((value) => ({ value, label: t_i18n(REPOSITORY_MODE_LABELS[value]) }))}
                   value={t.repository_mode}
@@ -250,7 +311,7 @@ export function TicketingTargetsSection({ id = TICKETING_TARGETS_ANCHOR }: { id?
                 />
               </SettingsField>
               {t.repository_mode === "fixed" && (
-                <SettingsField id={`${fieldId}-repository`} label={t_i18n("Repository")} helper={t_i18n("owner/name")}>
+                <SettingsField id={`${fieldId}-repository`} label={t_i18n("Repository")} {...help("repository")}>
                   <Input
                     id={`${fieldId}-repository`}
                     aria-labelledby={settingsFieldLabelId(`${fieldId}-repository`)}
@@ -263,25 +324,27 @@ export function TicketingTargetsSection({ id = TICKETING_TARGETS_ANCHOR }: { id?
               )}
             </>
           ) : (
-            <SettingsField id={`${fieldId}-project`} label={t_i18n("Files in")} info={t_i18n(FIELD_INFO.where)}>
+            <SettingsField id={`${fieldId}-project`} label={t_i18n("Files in")} {...help("where")}>
               <Input
                 id={`${fieldId}-project`}
                 aria-labelledby={settingsFieldLabelId(`${fieldId}-project`)}
+                aria-describedby={settingsFieldHintId(`${fieldId}-project`)}
                 placeholder="INFRA"
                 value={t.project}
                 onChange={(e) => setTarget(index, { project: e.target.value })}
               />
             </SettingsField>
           )}
-          <SettingsField id={`${fieldId}-owner`} label={t_i18n("Owning team")} info={t_i18n(FIELD_INFO.owner_group)}>
+          <SettingsField id={`${fieldId}-owner`} label={t_i18n("Owning team")} {...help("owner_group")}>
             <SearchableSelect
               id={`${fieldId}-owner`}
               aria-labelledby={settingsFieldLabelId(`${fieldId}-owner`)}
+              aria-describedby={settingsFieldHintId(`${fieldId}-owner`)}
               searchable="auto"
               pinned={[{ value: NONE, label: t_i18n("None") }]}
               options={groups.map((g) => ({ value: g.id, label: g.name }))}
-              value={t.owner_group}
-              onValueChange={(value) => setTarget(index, { owner_group: value })}
+              value={toPicker(t.owner_group)}
+              onValueChange={(value) => setTarget(index, { owner_group: fromPicker(value) })}
             />
           </SettingsField>
         </SettingsFieldGrid>
@@ -312,29 +375,51 @@ export function TicketingTargetsSection({ id = TICKETING_TARGETS_ANCHOR }: { id?
     const last = (current.rules ?? []).length - 1;
     return (
       <li key={`${fieldId}`} className="space-y-3 rounded-sm border border-elevation-subtle p-3" data-testid={`ctem-ticketing-targets.rule-${index}`}>
+        <p className="font-medium">{t_i18n("Rule {position}", { position: index + 1 })}</p>
         <SettingsFieldGrid>
-          <SettingsField id={`${fieldId}-group`} label={t_i18n("Asset group")}>
+          <SettingsField id={`${fieldId}-group`} label={t_i18n("Asset group")} {...help("asset_group")}>
             <SearchableSelect
               id={`${fieldId}-group`}
               aria-labelledby={settingsFieldLabelId(`${fieldId}-group`)}
+              aria-describedby={settingsFieldHintId(`${fieldId}-group`)}
               searchable="auto"
               pinned={[{ value: NONE, label: t_i18n("Any") }]}
               options={assetGroups.map((g) => ({ value: g.id, label: g.name }))}
-              value={rule.asset_group}
-              onValueChange={(value) => setRule(index, { asset_group: value })}
+              value={toPicker(rule.asset_group)}
+              onValueChange={(value) => setRule(index, { asset_group: fromPicker(value) })}
             />
           </SettingsField>
-          <SettingsField id={`${fieldId}-type`} label={t_i18n("Asset type")}>
-            <Input id={`${fieldId}-type`} aria-labelledby={settingsFieldLabelId(`${fieldId}-type`)} placeholder="host" value={rule.asset_type} onChange={(e) => setRule(index, { asset_type: e.target.value })} />
+          <SettingsField id={`${fieldId}-type`} label={t_i18n("Asset type")} {...help("asset_type")}>
+            <SearchableSelect
+              id={`${fieldId}-type`}
+              aria-labelledby={settingsFieldLabelId(`${fieldId}-type`)}
+              aria-describedby={settingsFieldHintId(`${fieldId}-type`)}
+              searchable="auto"
+              pinned={[{ value: NONE, label: t_i18n("Any") }]}
+              options={assetTypeOptions(rule.asset_type)}
+              value={toPicker(rule.asset_type)}
+              onValueChange={(value) => setRule(index, { asset_type: fromPicker(value) })}
+            />
           </SettingsField>
-          <SettingsField id={`${fieldId}-source`} label={t_i18n("Finding source")}>
-            <Input id={`${fieldId}-source`} aria-labelledby={settingsFieldLabelId(`${fieldId}-source`)} placeholder="tenable" value={rule.finding_source} onChange={(e) => setRule(index, { finding_source: e.target.value })} />
+          <SettingsField id={`${fieldId}-source`} label={t_i18n("Finding source")} {...help("finding_source")}>
+            <SearchableSelect
+              id={`${fieldId}-source`}
+              aria-labelledby={settingsFieldLabelId(`${fieldId}-source`)}
+              aria-describedby={settingsFieldHintId(`${fieldId}-source`)}
+              searchable="auto"
+              pinned={[{ value: NONE, label: t_i18n("Any") }]}
+              options={sourceOptions(rule.finding_source)}
+              value={toPicker(rule.finding_source)}
+              onValueChange={(value) => setRule(index, { finding_source: fromPicker(value) })}
+            />
           </SettingsField>
-          <SettingsField id={`${fieldId}-target`} label={t_i18n("Target")}>
+          <SettingsField id={`${fieldId}-target`} label={t_i18n("Ticket target")} {...help("rule_target")}>
             <SearchableSelect
               id={`${fieldId}-target`}
               aria-labelledby={settingsFieldLabelId(`${fieldId}-target`)}
+              aria-describedby={settingsFieldHintId(`${fieldId}-target`)}
               sort={false}
+              placeholder={t_i18n("Choose a target")}
               options={targets.map((t) => ({ value: t.id, label: t.name || t.id }))}
               value={rule.target}
               onValueChange={(value) => setRule(index, { target: value })}
@@ -342,13 +427,13 @@ export function TicketingTargetsSection({ id = TICKETING_TARGETS_ANCHOR }: { id?
           </SettingsField>
         </SettingsFieldGrid>
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="ghost" disabled={index === 0} onClick={() => moveRule(index, -1)}>
+          <Button type="button" variant="ghost" disabled={index === 0} onClick={() => moveRule(index, -1)} aria-label={t_i18n("Move rule {position} up", { position: index + 1 })}>
             {t_i18n("Move up")}
           </Button>
-          <Button type="button" variant="ghost" disabled={index === last} onClick={() => moveRule(index, 1)}>
+          <Button type="button" variant="ghost" disabled={index === last} onClick={() => moveRule(index, 1)} aria-label={t_i18n("Move rule {position} down", { position: index + 1 })}>
             {t_i18n("Move down")}
           </Button>
-          <Button type="button" variant="ghost" onClick={() => removeRule(index)}>
+          <Button type="button" variant="ghost" onClick={() => removeRule(index)} aria-label={t_i18n("Remove rule {position}", { position: index + 1 })}>
             <Icon name="trash-2" size={16} aria-hidden /> {t_i18n("Remove rule")}
           </Button>
         </div>
@@ -364,19 +449,22 @@ export function TicketingTargetsSection({ id = TICKETING_TARGETS_ANCHOR }: { id?
         </p>
       )}
       <ul className="space-y-3">{editTargets}</ul>
-      <Button type="button" variant="secondary" onClick={addTarget} data-testid="ctem-ticketing-targets.add-target">
-        <Icon name="plus" size={16} aria-hidden /> {t_i18n("Add target")}
-      </Button>
-      <SettingsFieldGrid>
-        <SettingsField id="ctem-ticketing-default" label={t_i18n("Default target")} info={t_i18n(FIELD_INFO.default_target)}>
+      <div>
+        <Button type="button" variant="secondary" onClick={addTarget} data-testid="ctem-ticketing-targets.add-target">
+          <Icon name="plus" size={16} aria-hidden /> {t_i18n("Add target")}
+        </Button>
+      </div>
+      <SettingsFieldGrid className="pt-2">
+        <SettingsField id="ctem-ticketing-default" label={t_i18n("Default target")} {...help("default_target")}>
           <SearchableSelect
             id="ctem-ticketing-default"
             aria-labelledby={settingsFieldLabelId("ctem-ticketing-default")}
+            aria-describedby={settingsFieldHintId("ctem-ticketing-default")}
             sort={false}
             pinned={[{ value: NONE, label: t_i18n("The first target") }]}
             options={targets.map((t) => ({ value: t.id, label: t.name || t.id }))}
-            value={current.default_target ?? ""}
-            onValueChange={(value) => setDraft({ ...current, default_target: value })}
+            value={toPicker(current.default_target)}
+            onValueChange={(value) => setDraft({ ...current, default_target: fromPicker(value) })}
           />
         </SettingsField>
       </SettingsFieldGrid>
