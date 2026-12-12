@@ -53,6 +53,17 @@ async def _lookup(db: Any, reader: uuid.UUID, oid: str) -> pir.Entity:
     return ENTITIES.get(oid, pir.Entity(oid=oid, missing=True))
 
 
+_AUTH_401 = (
+    "entity x unread: GraphQL error in 'PirDeskFoldEntity': You must be logged in to do this. [AUTH_REQUIRED] "
+    '{"http_status": 401, "genre": "TECHNICAL"}'
+)
+
+
+async def _refused(db: Any, reader: uuid.UUID, oid: str) -> pir.Entity:
+    """OpenCTI rejects every reader's token (the ctem.one fold of 12 Dec 2026, #5088 reopen)."""
+    return pir.Entity(oid=oid, error=_AUTH_401)
+
+
 # -- pure ------------------------------------------------------------------------------------------
 
 
@@ -75,6 +86,53 @@ def test_entity_of_reads_type_name_and_the_threats_a_container_holds() -> None:
     assert entity.entity_type == "report" and entity.name == "Q4 report" and entity.container
     assert entity.threats == ((THREAT, "intrusion-set", "APT-Y"),) and not entity.is_threat
     assert pir.entity_of(THREAT, {"stixCoreObject": None}).missing
+
+
+def test_an_auth_refusal_is_told_from_an_object_error() -> None:
+    assert pir.auth_refused(_AUTH_401)
+    assert not pir.auth_refused("entity x unread: GraphQL error: FORBIDDEN_ACCESS")
+
+
+async def test_a_refused_reader_is_skipped_for_the_next_one() -> None:
+    refused, accepted = uuid.uuid4(), uuid.uuid4()
+    asked: list[uuid.UUID] = []
+
+    async def lookup(db: Any, reader: uuid.UUID, oid: str) -> pir.Entity:
+        asked.append(reader)
+        return await (_refused if reader == refused else _lookup)(db, reader, oid)
+
+    entity = await pir.lookup_as_anyone(None, [refused, accepted], THREAT, lookup)
+    assert entity.name == "APT-Y" and asked == [refused, accepted]
+
+
+async def test_every_reader_refused_ends_the_read_instead_of_retrying_it() -> None:
+    entity = await pir.lookup_as_anyone(None, [uuid.uuid4(), uuid.uuid4()], THREAT, _refused)
+    assert entity.unavailable and "refused every reader" in entity.error
+    item = SimpleNamespace(waits_for_user_id=uuid.uuid4(), user_id=None)
+    got = await pir.read_card_entities(None, item, pir.Card("followup", THREAT), lookup=_refused)
+    assert not got.threats and "no reader OpenCTI accepts" in got.gone
+
+
+def test_a_bare_opencti_threat_key_is_written_with_its_source() -> None:
+    from app.services import ctem_case_loop as loop
+
+    oid = "590027f4-e2b0-40ab-bd25-37675685cb16"
+    assert loop.normalized_threat_key(f"manual:threat/{oid}") == f"manual:threat/opencti:{oid}"
+    assert loop.normalized_threat_key(f"manual:threat/opencti:{oid}") == f"manual:threat/opencti:{oid}"
+    assert loop.normalized_threat_key("manual:threat/apt-y") == "manual:threat/apt-y"
+    signal = SimpleNamespace(
+        trigger_path="relevant_threat",
+        source_provider="manual",
+        subject_kind="threat",
+        subject_ref=oid,
+        subject_label="APT35",
+        source_external_id=None,
+        dedupe_key=None,
+        evidence={},
+    )
+    fix = loop.fix_of(signal)  # type: ignore[arg-type]
+    assert fix.key == f"manual:threat/opencti:{oid}" and f"manual:threat/{oid}" in fix.aliases
+    assert fix.title == "Respond to APT35"
 
 
 def test_container_and_threat_types() -> None:
@@ -294,6 +352,78 @@ async def test_the_backfill_renames_a_raw_id_case_in_place_once() -> None:
         assert again["renamed"] == again["merged"] == 0
         (same,) = await _cases(sessions)
         assert same.title == "Respond to APT-Y"
+
+
+@pytest.mark.integration
+async def test_the_backfill_ends_when_opencti_refuses_every_reader_and_the_marker_can_be_written() -> None:
+    async with _database() as sessions:
+        world = await _people(sessions)
+        key = f"opencti:pir-desk:followup:{THREAT}"
+        await _fold_case(sessions, world, THREAT, key)
+        async with sessions() as session:
+            counts = await pir.fold_pir_desk_cards(session, now=NOW, read=_followups(), lookup=_refused)
+            await session.commit()
+        assert counts["backfill_unreadable"] == 1 and counts["backfill_unread"] == 0, counts
+        assert counts["unresolved"] == 0, counts
+
+
+@pytest.mark.integration
+async def test_the_backfill_names_a_raw_id_case_from_a_name_another_source_gave() -> None:
+    async with _database() as sessions:
+        world = await _people(sessions)
+        key = f"opencti:pir-desk:followup:{THREAT}"
+        await _fold_case(sessions, world, THREAT, key)
+        async with sessions() as session:
+            session.add(
+                CtemSignal(
+                    organization_id=world["org"],
+                    trigger_path="relevant_threat",
+                    lens="world",
+                    source_provider="opencti",
+                    source_external_id=THREAT,
+                    subject_kind="threat",
+                    subject_ref=THREAT,
+                    subject_label="APT-Y",
+                    evidence={"stix_type": "intrusion-set"},
+                    dedupe_key=f"listener:{THREAT}",
+                    state="to_validate",
+                    recorded_via="listener",
+                    recorded_by="system",
+                )
+            )
+            await session.commit()
+        async with sessions() as session:
+            counts = await pir.fold_pir_desk_cards(session, now=NOW, read=_followups(), lookup=_refused)
+            await session.commit()
+        assert counts["renamed"] == 1 and counts["unresolved"] == 0, counts
+        (case,) = await _cases(sessions)
+        assert case.title == "Respond to APT-Y"
+
+
+@pytest.mark.integration
+async def test_the_fold_writes_a_bare_threat_key_with_its_source() -> None:
+    oid = "590027f4-e2b0-40ab-bd25-37675685cb16"
+    async with _database() as sessions:
+        world = await _people(sessions)
+        async with sessions() as session:
+            session.add(
+                CtemCase(
+                    organization_id=world["org"],
+                    vertical="cyber",
+                    title="Respond to APT35",
+                    remediation_kind="manual",
+                    keys=[f"manual:threat/{oid}"],
+                    pinned_issues=[],
+                    state="new",
+                    state_since=NOW,
+                )
+            )
+            await session.commit()
+        counts = await _repair(sessions)
+        assert counts["threat_keys_normalized"] == 1, counts
+        (case,) = await _cases(sessions)
+        assert case.keys == [f"manual:threat/opencti:{oid}"]
+        assert (await _repair(sessions))["threat_keys_normalized"] == 0
 
 
 @pytest.mark.integration
