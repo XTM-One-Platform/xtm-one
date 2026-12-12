@@ -208,7 +208,11 @@ async def readiness(db: AsyncSession, module: str, user_id: uuid.UUID) -> tuple[
         from app.integrations.providers.opencrq.procedure_manifest import read_manifest_or_error
         from app.services.exposure_distribution_opencrq import EVIDENCE_PROCEDURE, EVIDENCE_WITHDRAW_PROCEDURE
         from app.services.organization_context_opencrq import _opencrq_connection
-        from app.services.organization_context_opencrq_outbound import PUSH_PROCEDURE, WITHDRAW_PROCEDURE
+        from app.services.organization_context_opencrq_outbound import (
+            PUSH_PROCEDURE,
+            WITHDRAW_PROCEDURE,
+            accepts_same_as,
+        )
 
         connection = await _opencrq_connection(db, str(user_id))
         if isinstance(connection, str):
@@ -216,9 +220,14 @@ async def readiness(db: AsyncSession, module: str, user_id: uuid.UUID) -> tuple[
         manifest, error = await read_manifest_or_error(*connection)
         if error:
             return True, False, error
-        served = manifest is not None and all(
-            manifest.serves(p)
-            for p in (PUSH_PROCEDURE, WITHDRAW_PROCEDURE, EVIDENCE_PROCEDURE, EVIDENCE_WITHDRAW_PROCEDURE)
+        # #5186: an OpenCRQ whose push input lacks ``sameAs`` is refused by every run, so the card reads it unsupported.
+        served = (
+            manifest is not None
+            and all(
+                manifest.serves(p)
+                for p in (PUSH_PROCEDURE, WITHDRAW_PROCEDURE, EVIDENCE_PROCEDURE, EVIDENCE_WITHDRAW_PROCEDURE)
+            )
+            and accepts_same_as(manifest)
         )
         return True, served, ""
     from app.services.ctem_metrics_collector import _user_creds

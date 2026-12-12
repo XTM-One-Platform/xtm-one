@@ -177,8 +177,11 @@ NOT_EXECUTED_STATUSES: tuple[str, ...] = ("AGENT_INACTIVE", "TIMEOUT", "ERROR", 
 #: The inject statuses of an execution that failed (#3987): out of the coverage like every
 #: not executed pair, and also a fault someone must fix, so each one reaches an owner.
 EXECUTION_FAILURE_STATUSES: tuple[str, ...] = ("ERROR", "TIMEOUT")
-#: Work-item key prefix of the one execution-failure item per injector (#3987), followed by the
-#: injector id: a failure that recurs in a later simulation adds to the same item.
+#: Work-item key prefix of the one execution-failure item per injector and case (#3987, #5197),
+#: followed by the injector id, a colon and the case id (the simulation id when the simulation
+#: validates no case): a failure that recurs on the same case adds to the same item, a fault of the
+#: same injector on another case is its own item with its own card and case link. Items filed before
+#: #5197 carry the injector id alone; ``injector_of`` reads both shapes.
 EXECUTION_FAILURE_PREFIX = "openaev:detection-desk:execution-failure:"
 #: The option keys of an execution-failure card (#4334): the platform releases the CTEM re-run gate
 #: parked behind the item on either (``services/ctem_execution_failure_link.py``); accept narrows it.
@@ -552,8 +555,10 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             f"is recorded in {OPEN_GAPS}: {OPEN_GAPS_RULE} An inject whose execution failed is a fault to "
             "fix, never a gap and never a coverage figure: for the injects the analyst lists in execution_failures (status ERROR or "
             "TIMEOUT), even when the simulation measured no expectation, raise at most one work item per "
-            f"injector, keyed {EXECUTION_FAILURE_PREFIX} followed by the injector id (create_work_item "
-            "dedupe true, dedupe_by key), owned by you, needs_human with an ask card whose options are "
+            f"injector and case, keyed {EXECUTION_FAILURE_PREFIX} followed by the injector id, a colon and "
+            "the CTEM case id the simulation validates (the simulation id when it validates no case) "
+            "(create_work_item dedupe true, dedupe_by key), owned by you, needs_human with an ask card "
+            "whose options are "
             f"{EXECUTION_FAILURE_ROUTE} (keeps_waiting true: the repair goes to the owner of the implant "
             "or EDR integration; this card stays open and the case's re-run stays parked until the answer "
             f"is {EXECUTION_FAILURE_FIXED}), {EXECUTION_FAILURE_FIXED} (answer only once the repair is "
@@ -563,8 +568,11 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "status and the execution trace message. The fault was just seen, so it is not repaired: "
             f"recommend {EXECUTION_FAILURE_ROUTE}, never {EXECUTION_FAILURE_FIXED} (the platform rewrites "
             f"a {EXECUTION_FAILURE_FIXED} recommendation at filing). "
-            "A failure already filed (the answer says deduplicated) gets a note naming this simulation, "
-            "the inject, its status and its trace, never a second item. When the simulation validates a "
+            "A failure already filed on the same case (the answer says deduplicated) gets a note naming "
+            "this simulation, the inject, its status and its trace, never a second item. A fault of the "
+            "same injector on another case is never a note on the first case's item: it is its own item "
+            "under its own key, with its own card and its own case link, so each case's re-run waits on "
+            "its own answer. When the simulation validates a "
             "CTEM case, the item's payload also names it as case_id, so its card opens the case, and "
             "the platform links it to the case: the create answer's execution_failure_link says which "
             "link was made. When a re-run gate of the case waits, the gate waits on this item and the "

@@ -38,10 +38,14 @@ function opencti(destination: Record<string, unknown>, filters: Record<string, u
   };
 }
 
-function serve(view: Record<string, unknown>, markings: () => Promise<unknown> = async () => ({ markings: [{ id: AMBER, label: "TLP:AMBER", type: "TLP" }] })) {
+function serve(
+  view: Record<string, unknown>,
+  markings: () => Promise<unknown> = async () => ({ markings: [{ id: AMBER, label: "TLP:AMBER", type: "TLP" }] }),
+  layerProviders: Record<string, number> = {},
+) {
   api.get.mockImplementation(async (path: string) => {
     if (path.startsWith("/exposure-findings/destination-modules/opencti/markings")) return markings();
-    if (path === "/exposure-findings/destination-modules") return { modules: [view], not_supported_text: "" };
+    if (path === "/exposure-findings/destination-modules") return { modules: [view], not_supported_text: "", layer_providers: layerProviders };
     return [];
   });
 }
@@ -110,6 +114,24 @@ describe("the OpenCTI destination", () => {
     serve(opencti({ matched: 0, in_scope: 0, zero: { layer_open: 12, removed_by: { kind: 12 }, biggest: "kind" } }));
     renderWithProviders(<SignalsDestinationsTab />);
     expect(await screen.findByTestId("ctem-destination-nothing")).toHaveTextContent("Nothing found: 12 open findings, the filter Kinds of finding removed 12 of them.");
+  });
+
+  it("names the sources a Sources filter left out, with their open findings (#5173)", async () => {
+    serve(opencti({ matched: 0, in_scope: 0, zero: { layer_open: 14, removed_by: { provider: 11 }, biggest: "provider", removed_providers: { github: 7, defender: 4 } } }));
+    renderWithProviders(<SignalsDestinationsTab />);
+    expect(await screen.findByTestId("ctem-destination-nothing")).toHaveTextContent("Nothing found: 14 open findings, the filter Sources left out GitHub (7) and");
+  });
+
+  it("lists the sources of the open findings layer with their counts in the Sources choices (#5173)", async () => {
+    serve(opencti({ matched: 1, pushed: 1 }, { finding_kinds: ["vulnerability"] }), undefined, { github: 7, opencti: 1 });
+    renderWithProviders(<SignalsDestinationsTab />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Edit filters" }));
+    const dialog = await screen.findByTestId("ctem-destination-enable-dialog");
+    await user.click(within(dialog).getByRole("combobox", { name: "Every source" }));
+    // The count is the option's list detail; the chip of a chosen source names it alone (UX r1 B1 of #5176).
+    expect(await screen.findByRole("option", { name: /GitHub/ })).toHaveTextContent("GitHub7 open findings");
+    expect(screen.getByRole("option", { name: /OpenCTI/ })).toHaveTextContent("OpenCTI1 open finding");
   });
 
   it("says no source wrote a finding when the layer is empty (#5136)", async () => {

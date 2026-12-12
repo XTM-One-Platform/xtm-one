@@ -2667,10 +2667,18 @@ in `ERROR` or `TIMEOUT` is also a fault to fix. The Coverage Gap Analyst
 lists it in `execution_failures` (inject, injector id or inject contract
 id, status, execution trace message), with or without expectations, so a
 recon-only simulation reports it too. **Simulation finished** raises at
-most one `needs_human` item per injector, keyed
-`openaev:detection-desk:execution-failure:` followed by the injector id
-(`EXECUTION_FAILURE_PREFIX`, deduped on the key: a recurring failure adds a
-note to the same item), owned by the orchestrator; its payload names the
+most one `needs_human` item per injector and case, keyed
+`openaev:detection-desk:execution-failure:` followed by the injector id, a
+colon and the case id, or the simulation id when the simulation validates no
+case (`EXECUTION_FAILURE_PREFIX`, deduped on the key: a failure recurring on
+the same case adds a note to the same item), owned by the orchestrator. Keyed
+by injector alone, a second case's fault on the same injector was folded into
+the first case's item as a note, with no card and no link for the second case
+(#5197): `create_work_item` now writes the payload's case into any
+execution-failure key (`scoped_key`), and a dedupe finds an item of the former
+injector-only key only when it is about the same case
+(`_same_case_legacy_fault`); `injector_of` reads both shapes, so `accept`
+records the injector in `excluded_injectors` either way; its payload names the
 simulation and, when the simulation validates a CTEM case, the case
 (`case_id`, `ctem_case_id`), so its card opens the case. **Gate answered**
 hears that prefix and records the decision; it files no re-test. Coverage
@@ -2900,6 +2908,33 @@ as its canonical group scoped to the functions it granted
 `tests/test_ctem_seed_guardrails_1837.py`,
 `tests/test_ctem_seed_user_memory_1837.py` and
 `tests/test_ctem_seed_canonical_tool_ids_1837.py`.
+
+### Learning from operators
+
+The loop adapts to each organization from its context, its integrations and
+what its operators tell it. The CTEM guardrails keep a person's own data and
+private preferences with that person, and treat a person's decision about how
+the organization runs its loop (what to propose, recommend, skip or route) as an
+organization lesson (`CTEM_OPERATOR_LEARNING_RULE` in
+`agents/builtin_agents.py`, appended to `CTEM_SEED_GUARDRAILS`). A standing
+preference ("next time", "stop proposing", "propose X instead") is applied and
+recorded with `record_learned_lesson` `scope: organization`; a one-time answer
+("not this time") stays on the case. The Gate answered listener reads the
+answer's free text for such a decision (`CTEM_GATE_LEARNING_SENTENCE`).
+
+Organization lessons land in one company-managed skill, "CTEM operator
+decisions for <organization>" (tag `ctem-operator-decisions`), bound pinned to
+every CTEM agent (a seeded CTEM built-in, or a home member of a CTEM fleet: a
+seeded one or a fork whose `forked_from` names one, read by `is_ctem_fleet`;
+never a tag or a tool group a person can set on an agent they own), so the member that ranks or words an action reads what the
+orchestrator was told. It has its own 12,000-character budget, apart from each
+agent's learned skill, where harness workarounds live. Precedence: recorded
+decisions and the organization context win over persona defaults for judgment
+choices only (the recommended scope, the measurement order of choice, the
+route); the gates, the autonomy level, the honesty rules, OpenAEV scenario
+integrity, the re-test before close and the card quality rules stay locked. A
+copied agent of a fork keeps learning: it is offered the lesson tool and gets
+its own learned skill. Pinned by `tests/test_ctem_operator_learning_5190.py`.
 
 ### 14.1 Upgrade of an instance seeded with the eight former fleets
 

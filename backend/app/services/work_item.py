@@ -1933,6 +1933,52 @@ async def _same_open_item(
     return next((row[0] for row in rows if normalize_title(row[1]) == wanted), None)
 
 
+async def _same_case_legacy_fault(
+    db: Any,
+    user_id: str | None,
+    correlation_key: str,
+    payload: dict[str, Any] | None,
+    title: str | None,
+    workspace_id: uuid.UUID | None,
+) -> uuid.UUID | None:
+    """An open execution-failure item of the former injector-only key about the same case, for ``dedupe`` (#5197).
+
+    An item filed before the key carried the case is still the one a recurring
+    fault of that case notes; a fault of another case is never folded into it.
+    """
+    from app.services.ctem_execution_failure_link import legacy_key, same_case
+
+    former = legacy_key(correlation_key)
+    if former is None:
+        return None
+    uid = safe_uuid(user_id) if user_id else None
+    readable, _ = await _workspace_tiers(db, user_id)
+    scope = WorkItem.workspace_id == workspace_id if workspace_id is not None else WorkItem.workspace_id.is_(None)
+    rows = (
+        await db.execute(
+            select(WorkItem.id, WorkItem.title, WorkItem.payload)
+            .where(
+                WorkItem.correlation_key == former,
+                WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
+                WorkItem.action_mode.is_(None),
+                scope,
+                _visible_clause(uid, readable),
+            )
+            .order_by(WorkItem.created_at.asc())
+        )
+    ).all()
+    wanted = normalize_title(title) if title is not None else None
+    return next(
+        (
+            row[0]
+            for row in rows
+            if same_case(correlation_key, payload, former, row[2])
+            and (wanted is None or normalize_title(row[1]) == wanted)
+        ),
+        None,
+    )
+
+
 DEDUPE_BY_MODES: tuple[str, ...] = ("key_and_title", "key", "similar")
 
 #: How far back ``dedupe_by="similar"`` looks for a near-duplicate.
@@ -2381,7 +2427,11 @@ async def create_work_item(
         needs_human=needs_human,
         payload=payload,
     )
-    key = normalize_correlation_key(correlation_key)
+    from app.services.ctem_execution_failure_link import scoped_key
+
+    # An injector fault is keyed by its case too (#5197): a fault of the same injector on
+    # another case is its own item, never a note on the first case's.
+    key = scoped_key(normalize_correlation_key(correlation_key), payload)
     dedupe_mode = normalize_dedupe_by(dedupe_by)
     match_title = None if dedupe_mode == "key" else title
     similar = dedupe_mode == "similar"
@@ -2465,6 +2515,12 @@ async def create_work_item(
             existing = await _same_open_item(db, user_id, key, match_title, named_workspace)
             if existing is None and workspace_id != named_workspace:
                 existing = await _same_open_item(db, user_id, key, match_title, workspace_id)
+            if existing is None:
+                # An injector fault of this case filed before #5197 under the injector alone.
+                for scope_id in dict.fromkeys((named_workspace, workspace_id)):
+                    existing = await _same_case_legacy_fault(db, user_id, key, payload, match_title, scope_id)
+                    if existing is not None:
+                        break
             if existing is None and similar:
                 for scope_id in dict.fromkeys((named_workspace, workspace_id)):
                     existing = await _similar_open_item(db, user_id, key, title, owner_uuid, scope_id, now)
