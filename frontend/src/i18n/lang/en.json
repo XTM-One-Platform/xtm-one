@@ -24416,5 +24416,6 @@
   "Empty: the CTEM Operators decide.": "Empty: the CTEM Operators decide.",
   "Managed webhooks": "Managed webhooks",
   "Deleted assignment": "Deleted assignment",
-  "GitHub hook {id}": "GitHub hook {id}"
+  "The assignment this webhook fed was deleted: remove the webhook.": "The assignment this webhook fed was deleted: remove the webhook.",
+  "The assignment this webhook fed was deleted: an integration manager can remove the webhook.": "The assignment this webhook fed was deleted: an integration manager can remove the webhook."
 }

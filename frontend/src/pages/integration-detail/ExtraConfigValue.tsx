@@ -4,23 +4,19 @@
  * One stored `extra_config` value of an integration, as the Configuration card reads it (#5207, Sam 12 Dec 2026:
  * "avoid raw json, a list proper with icon, translation of managed_webhooks"). No key is shown raw and no value as
  * raw JSON:
- * - `managed_webhooks` (the GitHub webhooks the platform created, #2822) is a list, one row per webhook: icon, target
- *   (repository, or organization with its chip), the subscribed events as chips with their catalog labels, what it
- *   feeds (the integration, or an assignment named), the creation day, then the GitHub hook id and the payload URL
- *   with its copy button (the shared CopyableUrl).
+ * - `managed_webhooks` (the GitHub webhooks the platform created, #2822) is a list drawn with the shared, read-only
+ *   ManagedWebhookRow (UX round 1 B1 on #5214): target, scope, one meta line (events as words, what it feeds, age),
+ *   the assignment named and linked, Open on GitHub. Shown only where the Webhooks card does not list them already
+ *   (a viewer, an integration not connected: ConfigTab hides the key otherwise).
  * - any other key gets the catalog label, else its humanised name (snake_case to Sentence case), translated when the
  *   catalogs hold it; an array of scalars reads as chips, an object or an array of objects as a key-value list.
  * - an empty value (null, "", [], {}) renders nothing, the label included.
  */
-// The design system has no webhook glyph (Sam asked for the webhook icon): lucide's, the folder count kept by moving
-// EventTriggersCard to <Icon name="zap"> in the same change (no-direct-lucide-import.test.ts).
-import { Webhook } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { useAssignment } from "@/hooks/api/useAssignmentApi";
+import { ManagedWebhookAssignment } from "@/components/integrations/ManagedWebhookAssignment";
+import { ManagedWebhookRow, managedWebhookMeta } from "@/components/integrations/ManagedWebhookRow";
 import { useFormatter } from "@/i18n";
-import { formatDayIntl } from "@/lib/relative-time";
 import type { ManagedWebhook } from "@/types";
-import { CopyableUrl } from "./CopyableUrl";
 import { MANAGED_WEBHOOKS_KEY, humanizeConfigKey, isEmptyConfigValue } from "./extra-config-value";
 
 function isManagedWebhook(value: unknown): value is ManagedWebhook {
@@ -28,59 +24,20 @@ function isManagedWebhook(value: unknown): value is ManagedWebhook {
   return !!v && typeof v === "object" && v.hook_id !== undefined && typeof v.repo === "string";
 }
 
-function AssignmentName({ id }: { id: string }) {
-  const { t_i18n } = useFormatter();
-  const { data, isError } = useAssignment(id, { notFoundIsOrdinary: true });
-  if (isError) return <span className="content-compact text-default-secondary">{t_i18n("Deleted assignment")}</span>;
-  if (!data?.name) return null;
-  return <span className="content-compact text-default-primary min-w-0 break-words" data-testid="managed-webhook-assignment">{data.name}</span>;
-}
-
-function ManagedWebhookItem({ hook, eventLabels }: { hook: ManagedWebhook; eventLabels: Readonly<Record<string, string>> }) {
-  const { t_i18n, t_text, intl } = useFormatter();
-  const events = (hook.events ?? []).filter(Boolean);
-  return (
-    <li className="flex items-start gap-2.5 rounded-sm border border-elevation-subtle-soft px-3 py-2" data-testid="managed-webhook-item" data-hook={hook.hook_id}>
-      <Webhook className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden />
-      <div className="min-w-0 flex-1 space-y-1.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="content-base font-medium min-w-0 break-all" data-testid="managed-webhook-target">{hook.repo}</span>
-          {hook.org && <Badge variant="secondary">{t_i18n("Organization")}</Badge>}
-          <Badge variant="outline" data-testid="managed-webhook-feeds">
-            {hook.target === "assignment" ? t_i18n("Assignment") : t_i18n("Integration")}
-          </Badge>
-          {hook.target === "assignment" && hook.assignment_id && <AssignmentName id={hook.assignment_id} />}
-          {hook.created_at && (
-            <span className="ml-auto shrink-0 content-caption text-default-secondary">
-              {t_i18n("Created {date}", { date: formatDayIntl(intl, hook.created_at) })}
-            </span>
-          )}
-        </div>
-        {events.length > 0 && (
-          <ul className="flex flex-wrap gap-1" aria-label={t_i18n("Events")}>
-            {events.map((event) => (
-              <li key={event}>
-                <Badge variant="cyan" data-testid="managed-webhook-event">{t_text(eventLabels[event] ?? humanizeConfigKey(event))}</Badge>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="space-y-1">
-          <div className="content-caption text-default-secondary font-mono-plex">{t_i18n("GitHub hook {id}", { id: String(hook.hook_id) })}</div>
-          {hook.webhook_url && <CopyableUrl url={hook.webhook_url} />}
-        </div>
-      </div>
-    </li>
-  );
-}
-
-/** The GitHub webhooks of an integration, one row each; nothing when the list is empty. */
+/** The GitHub webhooks of an integration, one shared read-only row each; nothing when the list is empty. */
 function ManagedWebhookList({ hooks, eventLabels = {} }: { hooks: readonly ManagedWebhook[]; eventLabels?: Readonly<Record<string, string>> }) {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, t_text, intl } = useFormatter();
   if (hooks.length === 0) return null;
   return (
-    <ul className="flex flex-col gap-2" aria-label={t_i18n("Managed webhooks")} data-testid="managed-webhook-list">
-      {hooks.map((hook) => <ManagedWebhookItem key={hook.hook_id} hook={hook} eventLabels={eventLabels} />)}
+    <ul className="flex flex-col gap-1" aria-label={t_i18n("Managed webhooks")} data-testid="managed-webhook-list">
+      {hooks.map((hook) => (
+        <ManagedWebhookRow
+          key={hook.hook_id}
+          hook={hook}
+          meta={managedWebhookMeta(hook, eventLabels, { t_i18n, t_text, intl })}
+          assignment={hook.target === "assignment" && hook.assignment_id ? <ManagedWebhookAssignment id={hook.assignment_id} /> : undefined}
+        />
+      ))}
     </ul>
   );
 }
@@ -118,7 +75,7 @@ function StructuredValue({ value, depth = 0 }: { value: unknown; depth?: number 
   }
   const entries = Object.entries(value as Record<string, unknown>).filter(([, v]) => !isEmptyConfigValue(v));
   return (
-    <dl className="grid grid-cols-[minmax(0,max-content)_minmax(0,1fr)] gap-x-3 gap-y-1" data-testid="extra-config-record">
+    <dl className="grid grid-cols-[minmax(0,max-content)_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1" data-testid="extra-config-record">
       {entries.map(([k, v]) => (
         <div key={k} className="contents">
           <dt className="content-compact text-default-secondary">{t_text(humanizeConfigKey(k))}</dt>

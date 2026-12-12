@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Webhook,
   Globe,
@@ -28,10 +28,10 @@ import {
 } from "@/hooks/api/useIntegrationApi";
 import { useFormatter } from "@/i18n";
 import type { Integration, ProviderCatalogItem, IntegrationElement } from "@/types";
-import { ManagedWebhookRow } from "@/components/integrations/ManagedWebhookRow";
+import { ManagedWebhookRow, managedWebhookMeta } from "@/components/integrations/ManagedWebhookRow";
+import { ManagedWebhookAssignment } from "@/components/integrations/ManagedWebhookAssignment";
 import { CopyableUrl } from "./CopyableUrl";
 import { showsAnyWebhooksBlock, webhooksCardBlocks } from "./webhooks-card-blocks";
-import { formatTimeAgo } from "@/lib/relative-time";
 import { Spinner } from "@filigran/design-system";
 
 export function WebhooksCard({
@@ -211,8 +211,13 @@ function GitHubWebhookManager({
 }) {
   const { toast } = useToast();
   const platformName = usePlatformName();
-  const { t_i18n, intl } = useFormatter();
+  const { t_i18n, t_text, intl } = useFormatter();
   const { data: webhooksData, isLoading } = useGitHubWebhooks(integration.id);
+  // The catalog's own label of each event, so the meta line reads words, not event keys (UX round 1 A1 on #5214).
+  const eventLabels = useMemo<Record<string, string>>(
+    () => Object.fromEntries((catalogEntry?.available_events ?? []).map((e) => [e.event, e.label])),
+    [catalogEntry],
+  );
   const createWebhook = useCreateGitHubWebhook();
   const deleteWebhook = useDeleteGitHubWebhook();
 
@@ -304,7 +309,8 @@ function GitHubWebhookManager({
             <ManagedWebhookRow
               key={wh.hook_id}
               hook={wh}
-              meta={`${wh.events.join(", ")} · ${wh.target === "assignment" ? t_i18n("per-assignment") : t_i18n("integration")} · ${formatTimeAgo(intl, wh.created_at)}`}
+              meta={managedWebhookMeta(wh, eventLabels, { t_i18n, t_text, intl })}
+              assignment={wh.target === "assignment" && wh.assignment_id ? <ManagedWebhookAssignment id={wh.assignment_id} canRemove /> : undefined}
               removing={deleteWebhook.isPending}
               onRemove={() => handleDelete(wh.hook_id, wh.repo)}
               removeDescription={t_i18n("The webhook is deleted on GitHub and its events stop reaching {platform}.", { platform: platformName })}

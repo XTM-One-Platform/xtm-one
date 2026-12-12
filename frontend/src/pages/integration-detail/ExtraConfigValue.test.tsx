@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
+import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { screen } from "@testing-library/react";
-import { renderWithProviders } from "@/testing/providers";
+import { MemoryRouter } from "react-router-dom";
+import { renderWithProviders, type RenderWithProvidersOptions } from "@/testing/providers";
 import type { ManagedWebhook } from "@/types";
 import { ExtraConfigField } from "./ExtraConfigValue";
 import { humanizeConfigKey, isEmptyConfigValue } from "./extra-config-value";
@@ -10,6 +12,9 @@ vi.mock("@/hooks/api/useAssignmentApi", () => ({
   useAssignment: (id: string) =>
     id === "a-gone" ? { data: undefined, isError: true } : { data: { id, name: "Triage Dependabot alerts" }, isError: false },
 }));
+
+const renderField = (ui: ReactElement, options?: RenderWithProvidersOptions) =>
+  renderWithProviders(<MemoryRouter>{ui}</MemoryRouter>, options);
 
 const hook = (over: Partial<ManagedWebhook> = {}): ManagedWebhook => ({
   hook_id: 581234,
@@ -25,53 +30,57 @@ const hook = (over: Partial<ManagedWebhook> = {}): ManagedWebhook => ({
 const labels = { dependabot_alert: "Dependabot alert" };
 
 describe("ExtraConfigField managed_webhooks", () => {
-  it("lists a repository webhook with its events as words, its hook id and its URL, never JSON", () => {
-    const { container } = renderWithProviders(<ExtraConfigField configKey="managed_webhooks" value={[hook()]} eventLabels={labels} />);
+  it("lists a repository webhook with the shared read-only row: events as words, never JSON, no hook id line", () => {
+    const { container } = renderField(<ExtraConfigField configKey="managed_webhooks" value={[hook()]} eventLabels={labels} />);
     expect(screen.getByText("Managed webhooks")).toBeTruthy();
     expect(screen.queryByText("managed_webhooks")).toBeNull();
-    expect(screen.getByTestId("managed-webhook-target").textContent).toBe("acme/api");
-    const events = screen.getAllByTestId("managed-webhook-event").map((e) => e.textContent);
-    expect(events).toEqual(["Dependabot alert", "Code scanning alert"]);
-    expect(screen.getByTestId("managed-webhook-feeds").textContent).toBe("Integration");
-    expect(screen.getByText("GitHub hook 581234")).toBeTruthy();
-    expect(screen.getByText("https://one.example/api/v1/webhooks/github/int-1")).toBeTruthy();
-    expect(screen.queryByText("Organization")).toBeNull();
+    expect(screen.getAllByTestId("managed-webhook-row")).toHaveLength(1);
+    expect(screen.getByTestId("managed-webhook-name").textContent).toBe("acme/api");
+    const meta = screen.getByTestId("managed-webhook-meta").textContent ?? "";
+    expect(meta.startsWith("Dependabot alert, Code scanning alert · Integration · ")).toBe(true);
+    expect(screen.getByTestId("managed-webhook-open").getAttribute("href")).toBe("https://github.com/acme/api/settings/hooks/581234");
+    expect(screen.queryByTestId("managed-webhook-remove")).toBeNull();
+    expect(screen.queryByTestId("managed-webhook-item")).toBeNull();
+    expect(container.textContent).not.toContain("581234");
     expect(container.textContent).not.toContain("{");
     expect(container.textContent).not.toContain("hook_id");
   });
 
-  it("marks an organization webhook with its chip", () => {
-    renderWithProviders(<ExtraConfigField configKey="managed_webhooks" value={[hook({ repo: "acme-labs", org: true })]} />);
-    expect(screen.getByTestId("managed-webhook-target").textContent).toBe("acme-labs");
+  it("marks an organization webhook as one and links its organization settings", () => {
+    renderField(<ExtraConfigField configKey="managed_webhooks" value={[hook({ repo: "acme-labs", org: true })]} />);
+    expect(screen.getByTestId("managed-webhook-name").textContent).toBe("acme-labs");
     expect(screen.getByText("Organization")).toBeTruthy();
+    expect(screen.getByTestId("managed-webhook-open").getAttribute("href")).toBe("https://github.com/organizations/acme-labs/settings/hooks/581234");
   });
 
-  it("names the assignment a per-assignment webhook feeds, and a deleted one", () => {
-    renderWithProviders(
+  it("names and links the assignment a per-assignment webhook feeds, and says what to do for a deleted one", () => {
+    renderField(
       <ExtraConfigField
         configKey="managed_webhooks"
         value={[hook({ hook_id: 1, target: "assignment", assignment_id: "a-1" }), hook({ hook_id: 2, target: "assignment", assignment_id: "a-gone" })]}
       />,
     );
-    expect(screen.getAllByTestId("managed-webhook-feeds").map((e) => e.textContent)).toEqual(["Assignment", "Assignment"]);
-    expect(screen.getByTestId("managed-webhook-assignment").textContent).toBe("Triage Dependabot alerts");
-    expect(screen.getByText("Deleted assignment")).toBeTruthy();
+    for (const meta of screen.getAllByTestId("managed-webhook-meta")) expect(meta.textContent).toContain("Assignment");
+    const link = screen.getByTestId("managed-webhook-assignment");
+    expect(link.textContent).toBe("Triage Dependabot alerts");
+    expect(link.getAttribute("href")).toBe("/agents/assignments/a-1");
+    expect(screen.getByTestId("managed-webhook-assignment-deleted").textContent).toBe("Deleted assignment");
   });
 
   it("renders nothing, label included, for an empty list", () => {
-    const { container } = renderWithProviders(<ExtraConfigField configKey="managed_webhooks" value={[]} />);
+    const { container } = renderField(<ExtraConfigField configKey="managed_webhooks" value={[]} />);
     expect(container.textContent).toBe("");
   });
 
-  it("translates the label and the catalog event labels", () => {
-    renderWithProviders(<ExtraConfigField configKey="managed_webhooks" value={[hook()]} eventLabels={labels} />, { locale: "fr-fr" });
+  it("translates the label", () => {
+    renderField(<ExtraConfigField configKey="managed_webhooks" value={[hook()]} eventLabels={labels} />, { locale: "fr-fr" });
     expect(screen.getByText("Webhooks gérés")).toBeTruthy();
   });
 });
 
 describe("ExtraConfigField generic fallback", () => {
   it("never stringifies an array of objects, and humanises an unknown key", () => {
-    const { container } = renderWithProviders(
+    const { container } = renderField(
       <ExtraConfigField configKey="jira_sites" value={[{ site_url: "https://acme.atlassian.net", cloud_id: "c-1" }]} />,
     );
     expect(screen.getByText("Jira sites")).toBeTruthy();
