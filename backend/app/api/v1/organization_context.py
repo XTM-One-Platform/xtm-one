@@ -2753,7 +2753,8 @@ async def apply_organization_import(
         from app.services.audit import log_audit
 
         written = await imp.apply_record_import(db, plan, actor=f"import:{admin.id}") if plan.has_writes else 0
-        changed = await imp.store_endpoint_software(db, plan, user_id=admin.id) if plan.software else 0
+        # #5136: the findings are stored even when the software inventory was not read.
+        changed = await imp.store_endpoint_software(db, plan, user_id=admin.id) if plan.software or plan.findings else 0
         await log_audit(
             db,
             user=admin,
@@ -2870,20 +2871,11 @@ class OrganizationSyncResponse(BaseModel):
     last_run_at: datetime | None = None
     #: ``{added, updated, removed, version, error}`` of the last run.
     last_result: dict[str, Any] | None = None
-    #: #5131: when the run in progress started (ISO), ``""`` when its start is unknown, ``None`` when none runs.
-    running_since: str | None = None
-    #: #5131: the sync waits for the scheduler's next tick (Run now, Run all syncs, or behind another asset writer).
-    queued: bool = False
 
 
-async def _sync_response(db: AsyncSession, row: Any, *, admin: bool = True) -> OrganizationSyncResponse:
-    from app.services import organization_context_sync as osync
-
+async def _sync_response(db: AsyncSession, row: Any) -> OrganizationSyncResponse:
     owner = await db.get(User, row.owner_user_id) if row.owner_user_id else None
-    running = await osync.running_since(row.id)
     return OrganizationSyncResponse(
-        running_since=running,
-        queued=osync.is_queued(row, running=running is not None),
         id=str(row.id),
         section=row.section,
         source=row.source,
@@ -2900,8 +2892,7 @@ async def _sync_response(db: AsyncSession, row: Any, *, admin: bool = True) -> O
         timezone=row.timezone,
         enabled=row.enabled,
         paused_reason=row.paused_reason,
-        # #5131: a reader follows the syncs; the saving administrator's address stays with administrators.
-        owner_email=owner.email if owner and admin else None,
+        owner_email=owner.email if owner else None,
         run_as_user_id=str(owner.id) if owner else None,
         run_as_name=(getattr(owner, "full_name", None) or owner.email) if owner else None,
         next_run_at=row.next_run_at,
@@ -2969,34 +2960,16 @@ async def list_organization_sync_directions(
     ]
 
 
-async def require_sync_reader(
-    db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
-) -> User:
-    """Who reads the sources and syncs (#5131): administrators, and in XTM One every person with a CTEM right.
-
-    CTEM > Inventory > Configuration is read-only for them, never hidden; every write stays administrators only.
-    """
-    if user.is_admin:
-        return user
-    from app.core.config import settings
-    from app.services import ctem_access
-
-    if not settings.is_copilot_like and await ctem_access.level(db, user) is not None:
-        return user
-    raise HTTPException(status_code=403, detail="Administrator access required")
-
-
 @router.get("/syncs", response_model=list[OrganizationSyncResponse])
 async def list_organization_syncs(
     scope: Literal["profile", "inventory", ""] = "",
     db: AsyncSession = Depends(get_db),
-    reader: User = Depends(require_sync_reader),
+    admin: User = Depends(require_admin),
 ) -> list[OrganizationSyncResponse]:
     """The scheduled syncs, global first (#11913); *scope* keeps one location's sections (#1134 S2)."""
     from app.services import organization_context_sync as osync
 
-    return [await _sync_response(db, row, admin=reader.is_admin) for row in await osync.all_syncs(db, scope)]
+    return [await _sync_response(db, row) for row in await osync.all_syncs(db, scope)]
 
 
 @router.post("/syncs", response_model=OrganizationSyncResponse, status_code=201)
@@ -3190,7 +3163,7 @@ async def organization_sync_history(
     sync_id: uuid.UUID,
     limit: int = Query(default=20, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
-    _reader: User = Depends(require_sync_reader),
+    admin: User = Depends(require_admin),
 ) -> list[SyncHistoryEntry]:
     """The last runs of a sync that changed the profile or failed, and its saves, newest first (#1276)."""
     from app.services import organization_context_sources as osources
@@ -3216,7 +3189,7 @@ class OrganizationSourceResponse(BaseModel):
 async def list_organization_sources(
     scope: Literal["profile", "inventory", ""] = "",
     db: AsyncSession = Depends(get_db),
-    _reader: User = Depends(require_sync_reader),
+    admin: User = Depends(require_admin),
 ) -> list[OrganizationSourceResponse]:
     """Every source of rows of the profile, with its kind, name, rows per field and syncs (#1276)."""
     from app.services import organization_context_sources as osources
@@ -3288,34 +3261,18 @@ async def run_organization_sync(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ) -> OrganizationSyncResponse:
-    """Queue a sync to run now, outside its schedule (#11913; #5131: queued, never run in the request).
-
-    The scheduler's next tick runs it, one sync after the other, so Run all syncs never makes two runs write
-    the assets at once; a sync that meets another writer of the organization's assets waits behind it, queued.
-    The answer carries ``queued`` (or ``running_since`` when a run of it is already in progress); the page
-    follows the row until its run ends. A disabled or paused sync is refused (409).
-    """
+    """Run a sync now, outside its schedule; its next scheduled run is unchanged (#11913)."""
     from app.services import organization_context_sync as osync
-    from app.services.audit import log_audit
 
     row = await _sync_or_404(db, sync_id)
-    if not row.enabled or row.paused_reason:
-        raise HTTPException(
-            status_code=409, detail=row.paused_reason or "The sync is disabled: enable it, then run it."
-        )
-    if await osync.running_since(row.id) is None:
-        queued_at = osync.queue_now(row)
-        await log_audit(
-            db,
-            user=admin,
-            action="trigger",
-            entity_type="organization_context_sync",
-            entity_id=row.id,
-            entity_name=f"{row.section} from {row.source or 'every source'}",
-            summary=f"Organization sync of {row.section} queued to run now by {admin.email}"[:500],
-            details={"queued_at": queued_at.isoformat(), "trigger": f"run now by {admin.email}"},
-        )
+    try:
+        await osync.run_now(db, row, trigger=f"run now by {admin.email}")
         await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=409, detail="Another version was saved at the same time. Run it again."
+        ) from None
     return await _sync_response(db, row)
 
 

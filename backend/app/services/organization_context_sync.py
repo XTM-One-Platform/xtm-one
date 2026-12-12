@@ -99,8 +99,6 @@ _TRANSIENT_ERRORS = (
 #: HTTP throttle and unavailable statuses, matched as whole numbers: never digits inside an id or a count.
 _TRANSIENT_STATUSES = re.compile(r"\b(?:429|503)\b")
 RETRY_DELAYS: tuple[timedelta, ...] = (timedelta(minutes=5), timedelta(minutes=15), timedelta(minutes=30))
-#: #5131: a sync that met another writer of the organization's assets waits this long, queued, never failed.
-BUSY_RETRY = timedelta(minutes=1)
 #: Watchlist signals one recheck savepoint decides again; halved on a statement timeout (#2629).
 RECHECK_SYNC_BATCH = 100
 #: The smallest recheck batch before the recheck gives up for this run.
@@ -388,9 +386,7 @@ async def _take_lock(sync_id: uuid.UUID) -> bool:
 
     try:
         redis = await redis_client()
-        # #5131: the value is the run's start, read by the Sources page's "Running since".
-        started = datetime.now(UTC).isoformat()
-        return bool(await redis.set(f"copilot:org_context_sync:{sync_id}", started, nx=True, ex=LOCK_SECONDS))
+        return bool(await redis.set(f"copilot:org_context_sync:{sync_id}", "1", nx=True, ex=LOCK_SECONDS))
     except Exception as exc:  # no Redis: the tick lock still serialises the scheduler
         logger.warning("Organization sync lock unavailable: %s", format_exception_message(exc))
         return True
@@ -453,45 +449,6 @@ async def lock_seconds_left(sync_id: uuid.UUID) -> int | None:
     if ttl is None or int(ttl) == -2:
         return None
     return max(0, int(ttl)) if int(ttl) >= 0 else LOCK_SECONDS
-
-
-async def running_since(sync_id: uuid.UUID) -> str | None:
-    """When the run holding the lock of *sync_id* started (#5131): ``None`` when no run holds it.
-
-    ``""`` when a run holds it but its start is unknown (a lock taken by an older build). Never raises.
-    """
-    from app.core.redis import redis_client
-
-    try:
-        redis = await redis_client()
-        value = await redis.get(f"copilot:org_context_sync:{sync_id}")
-    except Exception as exc:  # no Redis: nothing says a run is in progress
-        logger.warning("Organization sync lock unreadable: %s", format_exception_message(exc))
-        return None
-    if value is None:
-        return None
-    text = value.decode() if isinstance(value, bytes) else str(value)
-    try:
-        return datetime.fromisoformat(text).isoformat()
-    except ValueError:
-        return ""
-
-
-def is_queued(sync: Any, *, running: bool, now: datetime | None = None) -> bool:
-    """Whether *sync* waits for the scheduler (#5131): enabled, unpaused, not running, and due now or waiting
-    behind another writer of the organization's assets."""
-    due = getattr(sync, "next_run_at", None)
-    if (
-        running
-        or due is None
-        or not bool(getattr(sync, "enabled", False))
-        or str(getattr(sync, "paused_reason", "") or "")
-    ):
-        return False
-    last = getattr(sync, "last_result", None)
-    if isinstance(last, dict) and last.get("queued_behind_writer"):
-        return True
-    return bool(due <= (now or datetime.now(UTC)))
 
 
 async def assets_busy(db: AsyncSession) -> bool:
@@ -931,8 +888,9 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
             )
             if links is not None:
                 result["links"] = links
-        if not plan.error and plan.software:
+        if not plan.error and (plan.software or getattr(plan, "findings", None)):
             # An endpoint source (#1251): the software follows its devices even when no device row changed.
+            # #5136: and its findings, even when its software inventory was not read.
             result["software_changed"] = await imp.store_endpoint_software(db, plan, user_id=owner.id)
         if not plan.error and sync.section == "assets" and sync.source == "github":
             # #5083: the repositories this read left out (forks, archived), read by the CTEM gate.
@@ -960,6 +918,15 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
             # Devices synced but their software could not be read: said, never a silent zero (#1251).
             result["software_unread"] = len(plan.software_unread)
             result["software_error"] = plan.software_error[:500]
+        findings_block = findings_result(plan)
+        if findings_block:
+            # #5136: what the read did with its findings (read, kept in the findings layer, signals), or why
+            # it read none (a refused vulnerability export names the permission to grant).
+            result["findings"] = findings_block
+            warning = findings_warning(findings_block)
+            if warning:
+                # The sync row says it (the Sources list shows the warning), in the words of what happened.
+                result["warning"] = warning
         links_error = result.get("links", {}).get("error") if isinstance(result.get("links"), dict) else None
         if any(is_transient(e) for e in (result["error"], result.get("software_error"), links_error)):
             # #2629: a timeout or a throttle passes by itself: the scheduler retries within the hour.
@@ -1008,6 +975,46 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
         await _release_lock(sync_id)
 
 
+def findings_result(plan: Any) -> dict[str, Any]:
+    """The ``findings`` block of an inbound run's last result (#5136, pure): ``{}`` for a source without findings.
+
+    ``read`` (the findings the source answered), ``written`` (kept in the findings layer), ``asset_errors`` and
+    ``error`` (an asset whose write failed, rolled back alone), ``signals`` (recorded on a CTEM path) and
+    ``unread`` (why the source's findings were not read: a refused export names the permission).
+    """
+    findings = getattr(plan, "findings", None) or {}
+    unread = str(getattr(plan, "findings_error", "") or "")
+    recorded = getattr(plan, "findings_recorded", None) or {}
+    if not findings and not unread:
+        return {}
+    block: dict[str, Any] = {"read": sum(len(v) for v in findings.values())}
+    if "layer_written" in recorded:
+        block["written"] = int(recorded["layer_written"])
+    if recorded.get("layer_errors"):
+        block["asset_errors"] = int(recorded["layer_errors"])
+        block["error"] = str(recorded.get("layer_error") or "")[:500]
+    if recorded.get("error"):
+        block["error"] = str(recorded["error"])[:500]
+    if "recorded" in recorded:
+        block["signals"] = int(recorded["recorded"])
+    if unread:
+        block["unread"] = unread[:500]
+    return block
+
+
+def findings_warning(block: dict[str, Any]) -> str:
+    """The sync row's warning for a ``findings`` block (#5136, pure): ``""`` when nothing went wrong.
+
+    Only ``unread`` means the source's findings were not read (a missing grant, a refused export); a layer
+    or routing ``error`` comes after a read that was kept, and is said as such, never as a read failure.
+    """
+    if block.get("unread"):
+        return "Findings not read: " + str(block["unread"])[:400]
+    if block.get("error"):
+        return "Findings partly written: " + str(block["error"])[:400]
+    return ""
+
+
 async def _run_outbound(
     db: AsyncSession, sync: OrganizationContextSync, owner: User, result: dict[str, Any], *, trigger: str
 ) -> None:
@@ -1026,6 +1033,14 @@ async def _run_outbound(
         # #4645: what the run did with its findings, the record the destination health and admin view read.
         distribution.observe(stats, time.monotonic() - started)
         result["distribution"] = distribution.distribution_block(stats, previous.get("distribution"), datetime.now(UTC))
+        if stats.supported and not stats.error and stats.in_scope == 0:
+            # #5136: a run that found nothing says why (the layer, then what each filter removed).
+            from app.services import organization_context as org_context
+
+            current = await org_context.current_version(db)
+            result["distribution"]["zero"] = await distribution.explain_zero(
+                db, getattr(current, "organization_id", None), dict(sync.filters or {})
+            )
     result["added"], result["updated"], result["removed"] = len(plan.create), len(plan.update), len(plan.delete)
     result["skipped_platform_rows"] = len(plan.skipped)
     if plan.error:
@@ -1200,15 +1215,9 @@ async def _record_failure(
     # #3509: a recheck the last committed run owed survives this failure.
     keep_source_recheck_owed(failed.section, result, failed.last_result if isinstance(failed.last_result, dict) else {})
     if isinstance(exc, records_busy_error()):
-        # #4190, #5131: another writer held the organization's asset lock. The sync is queued behind it,
-        # never failed: the last run it records stays the previous one, and it runs again at the next tick
-        # after BUSY_RETRY.
-        previous = dict(failed.last_result) if isinstance(failed.last_result, dict) else {}
-        previous["queued_behind_writer"] = True
-        failed.last_result = previous
-        failed.next_run_at = now + BUSY_RETRY
-        await db.commit()
-        return
+        # #4190: another writer held the organization's asset lock; a retry, never a failure.
+        result["busy"] = True
+        result["transient"] = True
     failed.next_run_at = schedule_after(failed, result, prior_attempts=prior, now=now)
     ended = datetime.now(UTC)
     result["ended_at"] = ended.isoformat()
