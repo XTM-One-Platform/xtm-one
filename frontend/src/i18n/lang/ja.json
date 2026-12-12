@@ -24417,5 +24417,9 @@
   "The members of this group lose the capabilities of \"{name}\" unless another of their groups carries it.": "他のグループが「{name}」を持たない限り、このグループのメンバーはその権限を失います。",
   "Role added": "ロールを追加しました",
   "Role removed": "ロールを削除しました",
-  "The roles could not be updated": "ロールを更新できませんでした"
+  "The roles could not be updated": "ロールを更新できませんでした",
+  "Managed webhooks": "管理対象のWebhook",
+  "Deleted assignment": "削除されたアサインメント",
+  "The assignment this webhook fed was deleted: remove the webhook.": "このWebhookが送信していたアサインメントは削除されました。Webhookを削除してください。",
+  "The assignment this webhook fed was deleted: an integration manager can remove the webhook.": "このWebhookが送信していたアサインメントは削除されました。連携の管理者がWebhookを削除できます。"
 }
