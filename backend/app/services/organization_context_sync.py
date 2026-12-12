@@ -923,9 +923,10 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
             # #5136: what the read did with its findings (read, kept in the findings layer, signals), or why
             # it read none (a refused vulnerability export names the permission to grant).
             result["findings"] = findings_block
-            if findings_block.get("unread") or findings_block.get("error"):
-                # The sync row says it (the Sources list shows the warning): the devices synced, their findings did not.
-                result["warning"] = "Findings not read: " + str(findings_block.get("unread") or findings_block["error"])[:400]
+            warning = findings_warning(findings_block)
+            if warning:
+                # The sync row says it (the Sources list shows the warning), in the words of what happened.
+                result["warning"] = warning
         links_error = result.get("links", {}).get("error") if isinstance(result.get("links"), dict) else None
         if any(is_transient(e) for e in (result["error"], result.get("software_error"), links_error)):
             # #2629: a timeout or a throttle passes by itself: the scheduler retries within the hour.
@@ -999,6 +1000,19 @@ def findings_result(plan: Any) -> dict[str, Any]:
     if unread:
         block["unread"] = unread[:500]
     return block
+
+
+def findings_warning(block: dict[str, Any]) -> str:
+    """The sync row's warning for a ``findings`` block (#5136, pure): ``""`` when nothing went wrong.
+
+    Only ``unread`` means the source's findings were not read (a missing grant, a refused export); a layer
+    or routing ``error`` comes after a read that was kept, and is said as such, never as a read failure.
+    """
+    if block.get("unread"):
+        return "Findings not read: " + str(block["unread"])[:400]
+    if block.get("error"):
+        return "Findings partly written: " + str(block["error"])[:400]
+    return ""
 
 
 async def _run_outbound(

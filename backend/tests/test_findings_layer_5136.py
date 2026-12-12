@@ -128,6 +128,15 @@ def test_the_sync_result_counts_the_read_the_layer_and_the_signals() -> None:
     assert syncs.findings_result(imp.ImportPlan(section="assets", source="intune", source_total=0, read=0)) == {}
 
 
+def test_a_written_read_with_a_layer_error_is_never_said_not_read() -> None:
+    """Review of #5143: only ``unread`` is a read failure; a layer or routing error follows a kept read."""
+    assert syncs.findings_warning({"read": 3, "unread": "Vulnerability.Read.All"}).startswith("Findings not read: ")
+    partly = syncs.findings_warning({"read": 3, "written": 2, "asset_errors": 1, "error": "x"})
+    assert partly == "Findings partly written: x"
+    assert syncs.findings_warning({"read": 3, "written": 3, "error": "routing"}).startswith("Findings partly written: ")
+    assert syncs.findings_warning({"read": 3, "written": 3, "signals": 3}) == ""
+
+
 # ── the layer write ───────────────────────────────────────────────────────
 
 
