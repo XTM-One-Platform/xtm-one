@@ -24391,5 +24391,14 @@
   "Suggested by {source}": "Sugerido por {source}",
   "Set owner": "Definir propietario",
   "Deleted asset": "Activo eliminado",
-  "Deleted asset group": "Grupo de activos eliminado"
+  "Deleted asset group": "Grupo de activos eliminado",
+  "Code flaw": "Fallo de código",
+  "Misconfiguration": "Configuración incorrecta",
+  "Search cases by title": "Buscar casos por título",
+  "Search findings": "Buscar hallazgos",
+  "No case matches this search": "Ningún caso coincide con esta búsqueda",
+  "No finding matches these filters": "Ningún hallazgo coincide con estos filtros",
+  "No finding on this asset.": "Ningún hallazgo en este activo.",
+  "No open case on the assets of this group.": "Ningún caso abierto en los activos de este grupo.",
+  "No finding on the assets of this group.": "Ningún hallazgo en los activos de este grupo."
 }
