@@ -2889,7 +2889,7 @@ async def apply_organization_import(
 
         written = await imp.apply_record_import(db, plan, actor=f"import:{admin.id}") if plan.has_writes else 0
         # #5136: the findings are stored even when the software inventory was not read.
-        changed = await imp.store_endpoint_software(db, plan, user_id=admin.id) if plan.software or plan.findings else 0
+        changed = await imp.store_endpoint_software(db, plan, user_id=admin.id) if plan.software else 0
         await log_audit(
             db,
             user=admin,

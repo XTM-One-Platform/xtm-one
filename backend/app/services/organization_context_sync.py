@@ -902,10 +902,6 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
             + len(plan.superseded)
         )
         result["excluded"] = len(plan.excluded)
-        if not plan.error and getattr(plan, "findings", None):
-            # #5173: the findings layer before the asset writes, so a busy asset lock (another writer) never
-            # loses the read's findings; the busy retry then only routes them.
-            await imp.keep_findings_layer(db, plan, user_id=owner.id)
         if plan.error:
             result["error"] = plan.error[:500]
             if _pausing(plan.error):
@@ -935,9 +931,9 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
             )
             if links is not None:
                 result["links"] = links
-        if not plan.error and (plan.software or getattr(plan, "findings", None)):
+        if not plan.error and plan.software:
             # An endpoint source (#1251): the software follows its devices even when no device row changed.
-            # #5136: and its findings, even when its software inventory was not read.
+            # #5219: never its findings: each findings source has its own reader and schedule.
             result["software_changed"] = await imp.store_endpoint_software(db, plan, user_id=owner.id)
         if not plan.error and sync.section == "assets" and sync.source == "github":
             # #5083: the repositories this read left out (forks, archived), read by the CTEM gate.
