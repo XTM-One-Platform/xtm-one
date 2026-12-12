@@ -21,7 +21,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 import {
   Activity, BarChart3, Blocks, Boxes, Brain, Building2, ChartLine, Clapperboard, Code2, Compass, Database, FileChartColumn,
   FileText, FlaskConical, Globe, LayoutGrid, LayoutTemplate, Library, ListTodo, Monitor, MonitorCog, Palette, Presentation,
-  Scale, ScanEye, ShieldCheck, Smartphone, Sparkles, Stethoscope, Telescope, UserCog, Workflow,
+  Radar, Scale, ScanEye, ShieldCheck, Smartphone, Sparkles, Stethoscope, Telescope, UserCog, Workflow,
   type LucideIcon,
 } from "lucide-react";
 
@@ -30,7 +30,7 @@ import {
 const BUILTIN_TOOL_ICONS: Readonly<Record<string, LucideIcon>> = {
   Activity, BarChart3, Blocks, Boxes, Brain, Building2, ChartLine, Clapperboard, Code2, Compass, Database, FileChartColumn,
   FileText, FlaskConical, Globe, LayoutGrid, LayoutTemplate, Library, ListTodo, Monitor, MonitorCog, Palette, Presentation,
-  Scale, ScanEye, ShieldCheck, Smartphone, Sparkles, Stethoscope, Telescope, UserCog, Workflow,
+  Radar, Scale, ScanEye, ShieldCheck, Smartphone, Sparkles, Stethoscope, Telescope, UserCog, Workflow,
 };
 
 export function builtinToolIcon(name: string | undefined): LucideIcon {

@@ -67,6 +67,16 @@ FRESH_SHARE = 0.25
 #: deletes), so an OpenAEV result never waits behind 300k OpenCTI creates; a share it leaves unused goes back
 #: to the backlog.
 OTHER_SHARE = 0.2
+#: #5235: the retry lane. Up to RETRY_SHARE of each batch (at least one row) goes to the oldest deliveries that
+#: already spent an attempt. The backlog reads the fewest attempts first (#4152), so on ctem.one a retried
+#: delivery waited behind every fresh 0-attempt row of a steady backlog, for days; the lane takes it oldest
+#: first while a slow delivery still never heads a whole batch.
+RETRY_SHARE = 0.1
+#: #5235: a delivery whose recording raised or timed out is held out of every claim for this long (its
+#: ``claimed_until`` set ahead by ``_retry``), so the retry lane never takes it again in the next batch of the
+#: same pass: a transient failure (a DB connect timeout) does not burn its attempts within seconds, and a slow
+#: delivery costs its 5 s at most once per backoff, not once per batch.
+RETRY_BACKOFF_SECONDS = 60.0
 #: #4280: the per-delivery recording time the claim is sized with until one is measured (seconds).
 INITIAL_RECORD_SECONDS = 0.1
 #: #4280: the running mean of the recording time, measured by the drain (exponential, weight of a new value).
@@ -654,7 +664,14 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
                 await _give_back(list(unsettled))
                 unsettled.clear()
                 break
-            if await _record_row(row, counts):
+            try:
+                recorded = await _record_row(row, counts)
+            except Exception:
+                # #5235: a write that failed around one row (a DB connect timeout on its retry) fails that row
+                # only: it keeps its attempts and gets its lease back with the rest, the batch goes on.
+                logger.warning("CTEM signal inbox: delivery %s not settled, left for its lease", row[0], exc_info=True)
+                continue
+            if recorded:
                 settled.append(row[0])
             unsettled.remove(row[0])
         lap = _lap(phases, "record", lap)
@@ -665,7 +682,14 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
         if settled or unsettled:
             await asyncio.shield(_settle_cut_batch(list(settled), list(unsettled)))
         raise
-    await _delete_many(settled)
+    try:
+        await _delete_many(settled)
+        # #5235: the rows whose settling failed (left in ``unsettled`` by the loop) get their lease back.
+        if unsettled:
+            await _give_back(list(unsettled))
+    except Exception:
+        # #5235: never fails the drain's worker group; a recorded row left behind records again past its lease.
+        logger.warning("CTEM signal inbox: batch of %d rows not settled", len(settled), exc_info=True)
     _lap(phases, "settle", lap)
     return counts
 
@@ -856,9 +880,11 @@ async def claim(db: Any, limit: int, *, now: datetime | None = None) -> list[Any
     deliveries accepted in the last :data:`FRESH_WINDOW_SECONDS`, newest first, up to
     :data:`FRESH_SHARE` of *limit* (at least one); the other-kinds lane (#4973) the oldest deliveries
     that are not OpenCTI creates, up to :data:`OTHER_SHARE` of *limit* (at least one), on the partial
-    index ``ix_ctem_signal_inbox_claim_other``; the backlog fills the rest by the fewest attempts,
-    then the oldest, so a lane's unused share is never lost. Every read is ``FOR UPDATE SKIP LOCKED``;
-    the lease is written in the same transaction, the caller commits. ``attempts`` is never moved here.
+    index ``ix_ctem_signal_inbox_claim_other``; the retry lane (#5235) the oldest deliveries that already
+    spent an attempt, up to :data:`RETRY_SHARE` of *limit* (at least one); the backlog fills the rest by
+    the fewest attempts, then the oldest, so a lane's unused share is never lost. Every read is
+    ``FOR UPDATE SKIP LOCKED``; the lease is written in the same transaction, the caller commits.
+    ``attempts`` is never moved here.
     """
     from sqlalchemy import text
 
@@ -891,6 +917,19 @@ async def claim(db: Any, limit: int, *, now: datetime | None = None) -> list[Any
             .where(*live, text(OTHER_KINDS_WHERE))
             .order_by(Row.attempts, Row.created_at)
             .limit(min(limit - len(rows), max(1, int(limit * OTHER_SHARE))))
+            .with_for_update(skip_locked=True)
+        )
+        if taken:
+            statement = statement.where(Row.id.not_in(taken))
+        rows.extend(row for row in (await db.execute(statement)).scalars().all() if row.id not in taken)
+    if len(rows) < limit:
+        # #5235: the retry lane, oldest first: a retried delivery is never starved behind the 0-attempt backlog.
+        taken = [row.id for row in rows]
+        statement = (
+            select(Row)
+            .where(*live, Row.attempts > 0)
+            .order_by(Row.created_at)
+            .limit(min(limit - len(rows), max(1, int(limit * RETRY_SHARE))))
             .with_for_update(skip_locked=True)
         )
         if taken:
@@ -1063,7 +1102,13 @@ async def _drain_pass(
 async def _drain_worker(limit: int, stop: float, totals: dict[str, int]) -> None:
     """One drain worker: batch after batch until the inbox is empty, only retries are left or *stop* passed."""
     while True:
-        counts = await drain(limit, deadline=stop)
+        try:
+            counts = await drain(limit, deadline=stop)
+        except Exception:
+            # #5235: one DB connect timeout (the claim's session) ends this worker alone, never the pass's
+            # TaskGroup: the other workers go on, the rows of a failed claim keep their lease and attempts.
+            logger.warning("CTEM signal inbox: drain worker stopped on an error", exc_info=True)
+            return
         for key, value in counts.items():
             totals[key] = totals.get(key, 0) + value
         handled = sum(
@@ -1360,7 +1405,8 @@ async def _give_back(row_ids: list[Any]) -> None:
 
 
 async def _retry(row_id: Any, error: str) -> None:
-    """#4280: a recording that raised or timed out: one attempt spent, the lease released, the error kept."""
+    """#4280: a recording that raised or timed out: one attempt spent, the error kept; #5235: the row is
+    held out of the claim for :data:`RETRY_BACKOFF_SECONDS` (``claimed_until`` ahead), never claimable at once."""
     from app.core.database import async_session
     from app.models.ctem_signal_inbox import CtemSignalInbox
 
@@ -1370,7 +1416,7 @@ async def _retry(row_id: Any, error: str) -> None:
             .where(CtemSignalInbox.id == row_id)
             .values(
                 attempts=CtemSignalInbox.attempts + 1,
-                claimed_until=None,
+                claimed_until=datetime.now(UTC) + timedelta(seconds=RETRY_BACKOFF_SECONDS),
                 last_error=(error or "")[:LAST_ERROR_MAX] or None,
             )
         )

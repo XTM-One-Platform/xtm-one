@@ -40,6 +40,7 @@ from app.core.config import settings
 from app.core.feature_flags import FeatureFlag
 from app.models.agent_skill import INTERNAL_SKILL_TAG
 from app.models.general_assistant_config import DEFAULT_GA_BUILTIN_TOOL_IDS, DEFAULT_MAX_ITERATIONS
+from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
 
 logger = logging.getLogger(__name__)
 
@@ -538,16 +539,27 @@ _DISCOVERY_PASSES_PROMPT = (
     "text, never as no data."
 )
 
-#: The ctem functions each stage analyst holds (#2936, #4880): every stage reads
-#: its previous assessment; discovery also reads the attack surface passes.
-_STAGE_CTEM_TOOLS: dict[str, tuple[str, ...]] = {
-    "discovery": ("get_ctem_stage_assessment", "list_ctem_attack_surface_passes"),
+#: The functions each stage analyst holds, per tile (#2936, #4880, #5222): every
+#: stage reads its previous assessment (``ctem`` tile); discovery also reads the
+#: attack surface passes, a function of the ``signals`` tile since #5222.
+_STAGE_ASSESSMENT_READ = "get_ctem_stage_assessment"
+_STAGE_PASSES_READ = "list_ctem_attack_surface_passes"
+_STAGE_SIGNALS_TOOLS: dict[str, tuple[str, ...]] = {
+    "discovery": (_STAGE_PASSES_READ,),
 }
 
 
-def _stage_ctem_tools(d: dict) -> list[str]:
-    """The ctem allowlist seeded on the analyst of stage *d*."""
-    return list(_STAGE_CTEM_TOOLS.get(d["key"], ("get_ctem_stage_assessment",)))
+def _stage_tool_ids(d: dict) -> list[str]:
+    """The tiles bound to the analyst of stage *d*: ``ctem``, plus ``signals`` for discovery."""
+    return ["ctem", "signals"] if d["key"] in _STAGE_SIGNALS_TOOLS else ["ctem"]
+
+
+def _stage_allowed_tools(d: dict) -> dict[str, list[str]]:
+    """The allowlist per tile seeded on the analyst of stage *d* (#5222)."""
+    allowed: dict[str, list[str]] = {"ctem": [_STAGE_ASSESSMENT_READ]}
+    if d["key"] in _STAGE_SIGNALS_TOOLS:
+        allowed["signals"] = list(_STAGE_SIGNALS_TOOLS[d["key"]])
+    return allowed
 
 
 #: Stage analysts see only a read tool; without this line they infer nothing
@@ -668,10 +680,12 @@ _STAGE_AGENTS: list[dict] = [
         "hide_runs": True,
         "tags": ["builtin", "ctem", "stage", d["key"]],
         # The previous assessment of the stage, for the trend (#2936): the
-        # ctem group scoped to its reads, the acting person's own runs; the
-        # discovery analyst also reads the attack surface passes (#4880).
-        "builtin_tool_ids": ["ctem"],
-        "builtin_allowed_tools": {"ctem": _stage_ctem_tools(d)},
+        # ctem tile scoped to its read, the acting person's own runs; the
+        # discovery analyst also reads the attack surface passes (#4880), on
+        # the signals tile since #5222. Weekly per-user runs stay light: no
+        # other function of either tile.
+        "builtin_tool_ids": _stage_tool_ids(d),
+        "builtin_allowed_tools": _stage_allowed_tools(d),
         "integration_template_bindings": ["opencti", "openaev"],
         "memory_short_term_enabled": False,
         "memory_medium_term_enabled": False,
@@ -994,7 +1008,9 @@ BUILTIN_AGENTS: list[dict] = [
             "opencti-assistant": "transfer",
             "ctem-assistant": "transfer",
         },
-        "builtin_tool_ids": ["web_fetch"],
+        # The inventory reads the persona cites (search_software), no write (#5222).
+        "builtin_tool_ids": ["web_fetch", "inventory"],
+        "builtin_allowed_tools": {"inventory": list(INVENTORY_QUERY_TOOLS)},
         "integration_template_bindings": ["opencti"],
         # A hunt package is knowledge, staged in a draft for review; a platform
         # setting (vocabulary, entity setting, workflow status, decay, retention,
@@ -1744,7 +1760,9 @@ BUILTIN_AGENTS: list[dict] = [
                 "analysis indicates Splunk SPL queries should be generated"
             ),
         },
-        "builtin_tool_ids": [],
+        # The inventory reads the persona cites (search_software), no write (#5222).
+        "builtin_tool_ids": ["inventory"],
+        "builtin_allowed_tools": {"inventory": list(INVENTORY_QUERY_TOOLS)},
         "integration_template_bindings": [],
     },
     {
@@ -2498,10 +2516,9 @@ CTEM_FLEET_AGENTS: list[dict] = [
         },
         # The blackboard (ctem:f1:state) and the approval / re-test queue
         # (ctem:f1:<id> work items, needs_human for every environment write).
-        # ctem, scoped: the stage assessments (#2936) and the attack surface
-        # passes it carried by slug before it was bound to the group.
-        "builtin_tool_ids": ["shared_state", "work_items", "generate_file", "ctem"],
-        "builtin_allowed_tools": {"ctem": ["list_ctem_attack_surface_passes", "get_ctem_stage_assessment"]},
+        # The CTEM tiles (signals, inventory and findings, cases) are bound
+        # unscoped to every CTEM fleet member below (#5222).
+        "builtin_tool_ids": ["shared_state", "work_items", "generate_file"],
         # EDR and device-management coverage and protection state (onboarding,
         # health, antivirus status: #2863) are read from the organization inventory
         # those sources sync into (#2354), never through a template binding here:
@@ -2727,6 +2744,34 @@ CTEM_SEED_GUARDRAILS = _CTEM_SEED_GUARDRAILS_BASE + CTEM_OPERATOR_LEARNING_RULE
 for _ctem_agent in BUILTIN_AGENTS:
     if "ctem" in (_ctem_agent.get("tags") or []):
         _ctem_agent.setdefault("guardrails", CTEM_SEED_GUARDRAILS)
+
+#: The three CTEM tiles (#5222), in the order the builder lists them.
+CTEM_FLEET_TILES: tuple[str, ...] = ("signals", "inventory", "ctem")
+
+
+def bind_ctem_fleet_tiles(agents: list[dict]) -> None:
+    """Bind the three CTEM tiles, unscoped, to every seeded CTEM fleet member (#5222).
+
+    A member is a definition tagged both ``ctem`` and ``fleet``. Each tile is
+    added once and any allow list keyed by it is dropped, so the member holds
+    every function of the tile; the company context checkbox stays on through
+    the seed's inherit default. New lists are written (never an in-place
+    append): definitions spread from one base share its lists.
+    """
+    for agent in agents:
+        tags = agent.get("tags") or []
+        if "ctem" not in tags or "fleet" not in tags:
+            continue
+        held = list(agent.get("builtin_tool_ids") or [])
+        agent["builtin_tool_ids"] = [*held, *(tile for tile in CTEM_FLEET_TILES if tile not in held)]
+        scoped = {k: v for k, v in (agent.get("builtin_allowed_tools") or {}).items() if k not in CTEM_FLEET_TILES}
+        if scoped:
+            agent["builtin_allowed_tools"] = scoped
+        else:
+            agent.pop("builtin_allowed_tools", None)
+
+
+bind_ctem_fleet_tiles(BUILTIN_AGENTS)
 
 # F4 slice 2 (#9112): the Event refresh and the Monthly board report. Both run
 # on the orchestrator; the weekly / manual stage assignments and the per-user

@@ -27,7 +27,7 @@ import {
 import { useFormatter } from "@/i18n";
 import { IMPORT_SOURCE_NAMES } from "@/lib/organization-profile";
 import { defaultSchedule, type SyncSchedule } from "@/lib/organization-sync-schedule";
-import { OrganizationSharedContextNotice } from "./OrganizationSharedContextNotice";
+import { InventorySharedNotice } from "./InventorySharedNotice";
 import { SyncFilterFields, type SyncFilters } from "./OrganizationSyncFilters";
 import { reasonLabel } from "./OrganizationSyncPreviewParts";
 import { SyncScheduleFields } from "./OrganizationSyncSchedule";
@@ -152,7 +152,7 @@ export function SyncEditDialog({ sync, open, saving, onClose, onSave }: EditProp
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="space-y-4">
-          <OrganizationSharedContextNotice
+          <InventorySharedNotice
             elevation={1}
             direction={sectionSync ? direction : "inbound"}
             runsAsPicked={moduleSync}

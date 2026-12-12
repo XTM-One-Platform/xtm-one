@@ -53,7 +53,7 @@ import {
 import { useToast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { hasPrefixAllowList, legacySiblingEvents, saveSwitchesToExact, unreadLegacyEventType } from "@/lib/event-matching";
-import { TRIGGER_TYPES, TRIGGER_ICONS, TRIGGER_LABELS, CRON_PRESETS, describeCron, INTEGRATION_PROVIDER_NAMES, COPY_FEEDBACK_DELAY, providerLogoSrc } from "@/lib/constants";
+import { TRIGGER_TYPES, TRIGGER_ICONS, TRIGGER_LABELS, TRIGGER_TILE_LABELS, CRON_PRESETS, describeCron, INTEGRATION_PROVIDER_NAMES, COPY_FEEDBACK_DELAY, providerLogoSrc } from "@/lib/constants";
 import type { Assignment, TriggerType, TriggerConfig, Agent, Integration, ProviderCatalogItem, ManualTriggerParameter, ManualTriggerParameterType, IntegrationElement, WorkItemPriority } from "@/types";
 import { useFormatter } from "@/i18n";
 import { ConfigCard } from "./ConfigCard";
@@ -65,6 +65,8 @@ import { CardEditActions } from "@/components/ui/card-edit-actions";
 import { useAuth } from "@/hooks/useAuth";
 import { PlatformEventFields, PlatformEventSummary } from "./PlatformEventFields";
 import { CtemSignalSummary, CtemSignalTriggerFields } from "./CtemSignalTriggerFields";
+import { CtemCaseSummary, CtemCaseTriggerFields } from "./CtemCaseTriggerFields";
+import { CTEM_CASE_TILE, ctemCaseConfig, ctemCaseDraft, isCtemCaseTrigger } from "@/lib/ctem-case-trigger";
 import {
   CTEM_SIGNAL_TILE,
   ctemSignalConfig,
@@ -142,6 +144,9 @@ export function TriggerCard({
   const isXtmOne = useIsXtmOne();
   const [ctemTile, setCtemTile] = useState(false);
   const [ctemDraft, setCtemDraft] = useState<CtemSignalDraft>(() => ctemSignalDraft("manual", undefined));
+  // The CTEM case tile (#5222): a platform_event trigger on the ctem_case.* events.
+  const [caseTile, setCaseTile] = useState(false);
+  const [caseEvents, setCaseEvents] = useState<string[]>([]);
 
   // Derived data
   const agentIntegrations = allIntegrations?.filter((i) =>
@@ -160,7 +165,7 @@ export function TriggerCard({
   // Validation: prevent saving incomplete trigger configuration
   const canSave =
     (triggerType !== "integration_event" || (!!eventProvider && !!eventType && !!eventIntegrationId))
-    && (triggerType !== "platform_event" || ctemTile || (platformDraft.events.length > 0 && platformDeadlineSavable(platformDraft.expiresAt)));
+    && (triggerType !== "platform_event" || ctemTile || caseTile || (platformDraft.events.length > 0 && platformDeadlineSavable(platformDraft.expiresAt)));
 
   const copyUrl = (url: string) => {
     navigator.clipboard.writeText(url);
@@ -218,6 +223,8 @@ export function TriggerCard({
     setPlatformDraft(platformEventDraft(assignment.trigger_type === "platform_event" ? cfg : undefined));
     setCtemTile(isCtemSignalTrigger(assignment.trigger_type, cfg));
     setCtemDraft(ctemSignalDraft(assignment.trigger_type, cfg));
+    setCaseTile(isCtemCaseTrigger(assignment.trigger_type, cfg));
+    setCaseEvents(ctemCaseDraft(assignment.trigger_type, cfg));
     setEditing(true);
   };
 
@@ -284,7 +291,7 @@ export function TriggerCard({
         triggerConfig.express_lane = assignment.trigger_config.express_lane;
       }
     }
-    if (triggerType === "platform_event") Object.assign(triggerConfig, ctemTile ? ctemSignalConfig(ctemDraft) : platformEventConfig(platformDraft));
+    if (triggerType === "platform_event") Object.assign(triggerConfig, ctemTile ? ctemSignalConfig(ctemDraft) : caseTile ? ctemCaseConfig(caseEvents) : platformEventConfig(platformDraft));
     // The queue keys are set through the API or the agent builder and
     // this editor does not show them: a save keeps them while the trigger keeps
     // its type, and the ordering key - a path into the payload - its provider.
@@ -394,7 +401,7 @@ export function TriggerCard({
                 {triggerTiles(TRIGGER_TYPES, isXtmOne).map((t) => {
                   const Icon = TRIGGER_ICONS[t] ?? Zap;
                   const disabled = t === "integration_event" && !eventDataLoading && eventCapableIntegrations.length === 0;
-                  const active = t === CTEM_SIGNAL_TILE ? ctemTile : triggerType === t && !ctemTile;
+                  const active = t === CTEM_SIGNAL_TILE ? ctemTile : t === CTEM_CASE_TILE ? caseTile : triggerType === t && !ctemTile && !caseTile;
                   return (
                     <Tip key={t} content={disabled ? t_i18n("No agent integrations support events") : undefined}>
                       <button
@@ -407,11 +414,12 @@ export function TriggerCard({
                         disabled={disabled}
                         onClick={() => {
                           setCtemTile(t === CTEM_SIGNAL_TILE);
-                          setTriggerType((t === CTEM_SIGNAL_TILE ? "platform_event" : t) as TriggerType);
+                          setCaseTile(t === CTEM_CASE_TILE);
+                          setTriggerType((t === CTEM_SIGNAL_TILE || t === CTEM_CASE_TILE ? "platform_event" : t) as TriggerType);
                         }}
                       >
                         <Icon className="h-3.5 w-3.5 shrink-0" />
-                        {t_i18n(TRIGGER_LABELS[t])}
+                        {t_i18n(TRIGGER_TILE_LABELS[t] ?? t)}
                       </button>
                     </Tip>
                   );
@@ -491,10 +499,11 @@ export function TriggerCard({
                 </div>
               )}
 
-              {triggerType === "platform_event" && !ctemTile && (
+              {triggerType === "platform_event" && !ctemTile && !caseTile && (
                 <PlatformEventFields draft={platformDraft} onChange={setPlatformDraft} isAdmin={isAdmin} />
               )}
               {triggerType === "platform_event" && ctemTile && <CtemSignalTriggerFields draft={ctemDraft} onChange={setCtemDraft} />}
+              {triggerType === "platform_event" && caseTile && <CtemCaseTriggerFields events={caseEvents} onChange={setCaseEvents} />}
 
               {triggerType === "integration_event" && (
                 <div className="space-y-4">
@@ -1071,6 +1080,8 @@ export function TriggerCard({
             {/* Platform event */}
             {storedTile === CTEM_SIGNAL_TILE ? (
               <CtemSignalSummary config={assignment.trigger_config} />
+            ) : storedTile === CTEM_CASE_TILE ? (
+              <CtemCaseSummary config={assignment.trigger_config} />
             ) : (
               assignment.trigger_type === "platform_event" && <PlatformEventSummary config={assignment.trigger_config} />
             )}

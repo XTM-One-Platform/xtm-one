@@ -226,6 +226,8 @@ export const TRIGGER_ICONS: Record<string, React.ElementType> = {
   platform_event: Radio,
   // The CTEM signal tile of the trigger picker (#1409), a platform_event trigger underneath.
   ctem_signal: Radar,
+  // The CTEM case tile of the trigger picker (#5222), a platform_event trigger on the ctem_case.* events.
+  ctem_case: Briefcase,
 };
 
 export const TRIGGER_LABELS: Record<string, string> = {
@@ -236,7 +238,18 @@ export const TRIGGER_LABELS: Record<string, string> = {
   work_item: "Work item",
   platform_event: "Platform event",
   ctem_signal: "CTEM signal",
+  ctem_case: "CTEM case",
   followup: "Follow-up",
+};
+
+/**
+ * The label of each tile of the trigger picker (the assignment form and the trigger card, #5222):
+ * a noun with a capital in every locale, never the raw trigger type.
+ */
+export const TRIGGER_TILE_LABELS: Record<string, string> = {
+  ...TRIGGER_LABELS,
+  schedule: "Schedule",
+  integration_event: "Event",
 };
 
 // ── Cron helpers ────────────────────────────────────────────────────────────
@@ -2532,6 +2545,21 @@ export const VIDEO_SHARE_PERMISSION_LABELS = {
 export const VIDEO_SHARE_PERMISSION_DESCRIPTIONS = {
   read_only: "Watch, download and duplicate",
   config: "Also edit, render and share it, here or through their own assistant",
+} as const;
+/**
+ * The two tiers of a chat artifact grant (#5194): `read_only` opens, copies and
+ * exports every version; `config` also saves new versions. Mirrors
+ * `file_access.shared_artifact_permission` and `chat_artifacts.may_edit_artifact`.
+ * @i18n-keys
+ */
+export const ARTIFACT_SHARE_PERMISSION_LABELS = {
+  read_only: "Can view",
+  config: "Can edit",
+} as const;
+/** What each tier lets an artifact's grantee do, translated where the picker renders it. @i18n-keys */
+export const ARTIFACT_SHARE_PERMISSION_DESCRIPTIONS = {
+  read_only: "Open, copy and export every version",
+  config: "Also save new versions",
 } as const;
 /**
  * The same two tiers, said for a workspace: a `config` grantee may

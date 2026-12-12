@@ -36,6 +36,7 @@ import app.models.audit_log
 import app.models.browser_profile
 import app.models.channel_bot
 import app.models.chat
+import app.models.chat_artifact_share
 import app.models.chat_image
 import app.models.conversation_channel_binding
 import app.models.conversation_share

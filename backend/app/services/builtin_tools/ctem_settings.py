@@ -35,7 +35,14 @@ from ._shared import logger
 SIGNALS_SETTINGS_TOOL = "get_ctem_signals_settings"
 CASES_SETTINGS_TOOL = "get_ctem_cases_settings"
 INVENTORY_SUMMARY_TOOL = "get_inventory_summary"
-CTEM_SETTINGS_TOOL_NAMES: tuple[str, ...] = (SIGNALS_SETTINGS_TOOL, CASES_SETTINGS_TOOL)
+SIGNALS_SETTINGS_UPDATE_TOOL = "update_ctem_signals_settings"
+CASES_SETTINGS_UPDATE_TOOL = "update_ctem_cases_settings"
+CTEM_SETTINGS_TOOL_NAMES: tuple[str, ...] = (
+    SIGNALS_SETTINGS_TOOL,
+    CASES_SETTINGS_TOOL,
+    SIGNALS_SETTINGS_UPDATE_TOOL,
+    CASES_SETTINGS_UPDATE_TOOL,
+)
 COPILOT = "The CTEM settings and the inventory exist only in XTM One mode."
 NO_ORGANIZATION = "No organization is set up yet: there is no CTEM setting and no inventory."
 
@@ -56,7 +63,52 @@ CASES_FIELDS: tuple[str, ...] = (
     "validation_sample_groups",
     "validation_reachability_controls",
     "posture_target",
+    # The Risk and Response tabs of CTEM > Cases > Configuration (#5151), read here since #5222 S3.
+    "risk_appetite",
+    "case_decision_fallback",
 )
+#: The settings each write sets (#5222 S3), as the CTEM settings pages set them: the outside lens and
+#: the evidence health pass on the signals side; the prioritization policy rules and the validation
+#: sample on the cases side. A path is one ``update_organization`` refuses, naming the write that owns it.
+SIGNALS_WRITABLE: tuple[str, ...] = ("owned_domains", "address_ranges", "attack_surface", "evidence_health")
+
+
+def cases_writable() -> tuple[str, ...]:
+    """The paths ``update_ctem_cases_settings`` sets: the policy rules (#2129) and the validation sample (#3056)."""
+    from app.services.organization_context import POLICY_SETTABLE_PATHS
+    from app.services.organization_context_proposals import VALIDATION_SAMPLE_FIELD
+
+    return (*POLICY_SETTABLE_PATHS, VALIDATION_SAMPLE_FIELD)
+
+
+def settings_owner(path: str) -> str | None:
+    """The CTEM settings write that owns *path*, or ``None`` for an organization field (#5222 S3)."""
+    path = str(path or "").strip()
+    if path in SIGNALS_WRITABLE:
+        return SIGNALS_SETTINGS_UPDATE_TOOL
+    if path in cases_writable():
+        return CASES_SETTINGS_UPDATE_TOOL
+    return None
+
+
+def owned_field_refusal(changes: Any, *, allowed: tuple[str, ...] | None = None) -> str | None:
+    """Why *changes* may not go through the calling write, or ``None``.
+
+    ``allowed`` ``None`` is ``update_organization``: a CTEM setting is refused with the
+    write that owns it. Given, it is a settings write: a path outside it is refused,
+    naming its owner (another settings write, or ``update_organization``).
+    """
+    for raw in changes or []:
+        path = str(raw.get("field") or "").strip() if isinstance(raw, dict) else ""
+        owner = settings_owner(path)
+        if allowed is None and owner is not None:
+            return f"'{path}' is a CTEM setting: set it with {owner}. Nothing was saved."
+        if allowed is not None and path not in allowed:
+            where = owner or "update_organization"
+            return f"'{path}' is not a setting of this tool: set it with {where}. Nothing was saved."
+    return None
+
+
 #: The intelligence policy rows read with the signals settings, at most.
 MAX_PIRS = 50
 #: Former ``get_organization`` categories -> the tool that answers them now (#5188).
@@ -209,6 +261,74 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
             logger.warning("Inventory summary read failed", exc_info=True)
             return "Error: the inventory summary could not be read right now. Say so; do not guess it."
 
+    async def _write(allowed: tuple[str, ...], label: str, changes: Any, based_on_version: Any) -> str:
+        """Set *allowed* settings as Settings saves them: an administrator re-read at the call (#5222 S3)."""
+        from app.core.config import settings
+        from app.core.database import async_session
+        from app.models.user import User
+        from app.services import organization_context_proposals as proposals
+        from app.services.audit import log_audit
+
+        if settings.is_copilot_like:
+            return COPILOT
+        if scope is None:
+            return "No user: nothing was changed."
+        changes = list(changes or [])
+        refused = owned_field_refusal(changes, allowed=allowed)
+        if refused is not None:
+            return f"Refused: {refused}"
+        try:
+            async with async_session() as db:
+                person = await db.get(User, scope)
+                if person is None or not getattr(person, "is_admin", False):
+                    return f"Refused: only an administrator changes the CTEM {label} settings. Nothing was changed."
+                outcome = await proposals.apply_changes(
+                    db,
+                    author_user_id=scope,
+                    changes=changes,
+                    based_on_version=based_on_version if isinstance(based_on_version, int) else None,
+                )
+                await log_audit(
+                    db,
+                    user=person,
+                    action="update",
+                    entity_type="ctem_settings",
+                    entity_id=outcome["organization_id"],
+                    entity_name=f"CTEM {label} settings",
+                    summary=f"CTEM {label} settings saved by an agent: {', '.join(outcome['fields'])}",
+                    details={"version": outcome["version"], "fields": outcome["fields"]},
+                )
+                await db.commit()
+        except proposals.ProposalError as exc:
+            return f"Not saved: {exc}"
+        except Exception:
+            logger.warning("CTEM %s settings write failed", label, exc_info=True)
+            return f"Error: the CTEM {label} settings could not be saved right now. Say so; nothing was changed."
+        return (
+            f"Saved version {outcome['version']} of the CTEM {label} settings: {', '.join(outcome['fields'])}. "
+            "Every user and agent reads them from now on."
+        )
+
+    async def _update_signals(changes: list[Any] | None = None, based_on_version: int | None = None) -> str:
+        return await _write(SIGNALS_WRITABLE, "signals", changes, based_on_version)
+
+    async def _update_cases(changes: list[Any] | None = None, based_on_version: int | None = None) -> str:
+        return await _write(cases_writable(), "cases", changes, based_on_version)
+
+    def _write_schema(paths: str) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "changes": {
+                    "type": "array",
+                    "description": f"Changes {{field, value, basis}}; field one of {paths}.",
+                    "items": {"type": "object"},
+                },
+                "based_on_version": {"type": "integer", "description": "The version you read; a newer one refuses."},
+            },
+            "required": ["changes"],
+        }
+
     empty = {"type": "object", "properties": {}}
     definitions = [
         ToolDefinition(
@@ -229,6 +349,22 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
             input_schema=empty,
         ),
         ToolDefinition(
+            name=SIGNALS_SETTINGS_UPDATE_TOOL,
+            description=(
+                "Change CTEM signals settings (administrators): owned domains, address ranges, attack surface "
+                "pass, evidence health pass. Send each field's whole new value."
+            ),
+            input_schema=_write_schema("owned_domains, address_ranges, attack_surface, evidence_health"),
+        ),
+        ToolDefinition(
+            name=CASES_SETTINGS_UPDATE_TOOL,
+            description=(
+                "Change CTEM cases settings (administrators): the prioritization policy rules "
+                "(prioritization_policy.cvss_min and the other dotted rules) and validation_sample_groups."
+            ),
+            input_schema=_write_schema("a prioritization_policy.* rule, validation_sample_groups"),
+        ),
+        ToolDefinition(
             name=INVENTORY_SUMMARY_TOOL,
             description=(
                 "The inventory in numbers: assets, groups and software, assets by category, criticality "
@@ -240,16 +376,24 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
     executor = CallableToolExecutor()
     executor.register(SIGNALS_SETTINGS_TOOL, _signals)
     executor.register(CASES_SETTINGS_TOOL, _cases)
+    executor.register(SIGNALS_SETTINGS_UPDATE_TOOL, _update_signals)
+    executor.register(CASES_SETTINGS_UPDATE_TOOL, _update_cases)
     executor.register(INVENTORY_SUMMARY_TOOL, _inventory)
     return definitions, executor
 
 
 __all__ = [
     "CASES_SETTINGS_TOOL",
+    "CASES_SETTINGS_UPDATE_TOOL",
     "CTEM_SETTINGS_TOOL_NAMES",
     "INVENTORY_SUMMARY_TOOL",
     "MOVED_CATEGORIES",
     "SIGNALS_SETTINGS_TOOL",
+    "SIGNALS_SETTINGS_UPDATE_TOOL",
+    "SIGNALS_WRITABLE",
     "build_ctem_settings_tools",
+    "cases_writable",
     "moved_category_line",
+    "owned_field_refusal",
+    "settings_owner",
 ]

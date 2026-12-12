@@ -9,6 +9,7 @@
  */
 
 import type { TriggerConfig } from "@/types";
+import { CTEM_CASE_TILE, isCtemCaseTrigger } from "@/lib/ctem-case-trigger";
 
 const CTEM_SIGNAL_EVENTS = ["ctem_signal.recorded", "ctem_signal.triaged"] as const;
 
@@ -91,14 +92,19 @@ export function ctemSignalConfig(draft: CtemSignalDraft): TriggerConfig {
 /** The tile of the trigger picker beside the trigger types: it saves a `platform_event` trigger. */
 export const CTEM_SIGNAL_TILE = "ctem_signal";
 
-/** The picker tile a stored trigger opens on: `ctem_signal` for a CTEM signal trigger, else its own type. */
+/**
+ * The picker tile a stored trigger opens on: `ctem_signal` for a CTEM signal trigger, `ctem_case`
+ * for a CTEM case trigger (#5222), else its own type.
+ */
 export function triggerTile(triggerType: string, config: TriggerConfig | undefined): string {
-  return isCtemSignalTrigger(triggerType, config) ? CTEM_SIGNAL_TILE : triggerType;
+  if (isCtemSignalTrigger(triggerType, config)) return CTEM_SIGNAL_TILE;
+  return isCtemCaseTrigger(triggerType, config) ? CTEM_CASE_TILE : triggerType;
 }
 
-/** The tiles of the trigger picker: the trigger types, the CTEM signal tile right after Platform event on XTM One. */
+/** The tiles of the trigger picker: the trigger types, then CTEM signal and CTEM case right after Platform event on XTM One. */
 export function triggerTiles(types: readonly string[], ctem: boolean): string[] {
   if (!ctem) return [...types];
   const at = types.indexOf("platform_event");
-  return at < 0 ? [...types, CTEM_SIGNAL_TILE] : [...types.slice(0, at + 1), CTEM_SIGNAL_TILE, ...types.slice(at + 1)];
+  const tiles = [CTEM_SIGNAL_TILE, CTEM_CASE_TILE];
+  return at < 0 ? [...types, ...tiles] : [...types.slice(0, at + 1), ...tiles, ...types.slice(at + 1)];
 }

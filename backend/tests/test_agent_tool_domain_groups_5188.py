@@ -26,30 +26,29 @@ def _migration():
     return module
 
 
-def test_the_inventory_group_holds_the_inventory_writes_and_the_profile_group_none() -> None:
+def test_the_inventory_tile_holds_the_inventory_writes_and_no_profile_function() -> None:
+    # #5222: the inventory tile carries the writes next to the reads; the profile group is retired.
     catalog = build_builtin_tool_catalog(include_disabled=True)
     inventory = {d["name"] for d in catalog["inventory"]}
-    profile = {d["name"] for d in catalog["organization_context"]}
-    assert inventory == set(write_mod.INVENTORY_WRITE_TOOL_NAMES)
-    assert not inventory & profile
-    assert "update_organization" in profile
+    assert set(write_mod.INVENTORY_WRITE_TOOL_NAMES) <= inventory
+    assert "update_organization" not in inventory
+    assert "organization_context" not in catalog
 
 
-def test_the_inventory_group_is_stamped_and_bound_by_an_administrator() -> None:
+def test_the_inventory_writes_are_stamped_and_the_tile_bound_by_anyone() -> None:
     defs, executor = write_mod.build_inventory_write_tools(user_id=None, caller_is_admin=False)
     assert {d.source for d in defs} == {"builtin:inventory"}
     assert executor.handler("update_organization") is None
     assert executor.handler("upsert_inventory_rows") is not None
     group = next(g for g in BUILTIN_TOOL_GROUPS if g.id == "inventory")
-    assert group.bind_admin_only and group.agent_keyed
-    assert "inventory" in write_mod.ADMIN_BOUND_BUILTIN_TOOL_IDS
-    assert write_mod.refused_admin_bound_ids(["inventory"], caller_is_admin=False) == ["inventory"]
+    assert group.agent_keyed and not group.bind_admin_only
+    assert "inventory" not in write_mod.ADMIN_BOUND_BUILTIN_TOOL_IDS
+    assert write_mod.refused_admin_bound_ids(["inventory"], caller_is_admin=False) == []
 
 
-def test_the_inventory_group_is_wired_only_for_an_administrator() -> None:
+def test_the_inventory_write_predicate_still_answers_for_an_administrator() -> None:
     assert write_mod.offers_inventory_write(["inventory"], acting_user_id="u", acting_is_admin=True)
     assert not write_mod.offers_inventory_write(["inventory"], acting_user_id="u", acting_is_admin=False)
-    assert not write_mod.offers_inventory_write(["organization_context"], acting_user_id="u", acting_is_admin=True)
 
 
 def test_the_profile_group_keeps_the_former_names_of_its_own_tools_only() -> None:

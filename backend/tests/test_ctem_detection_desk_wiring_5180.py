@@ -44,8 +44,8 @@ def _detector_schema() -> dict[str, Any]:
 
 
 def test_every_seeded_persona_naming_an_organization_context_tool_holds_it() -> None:
-    # The profile read and the inventory queries are core tools: every agent holds them
-    # unless its organization context is off or a deny list removes one (#8987, #11533).
+    # The profile read rides with the company context (#8987, #11533); the inventory queries
+    # are the Inventory and findings tile's (#5222, tests/test_seeded_persona_tile_tools_5222.py).
     org_tools = (ORGANIZATION_CONTEXT_TOOL, *INVENTORY_QUERY_TOOLS)
     naming = {
         a["slug"]: [t for t in org_tools if f"`{t}`" in _persona_text(a)]

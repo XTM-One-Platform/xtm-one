@@ -68,6 +68,12 @@
       "frame": {"type": "status", "status": "tool_progress", "tool": "act_on_page", "tool_call_id": "call_1", "event": "page_action_required", "conversation_id": "11111111-2222-4333-8444-555555555555", "action_id": "9b2f4c1e7a3d4e5f8a6b7c8d9e0f1a2b", "action": {"type": "snapshot"}, "turn_id": "3f1c9a7b2d4e4f60a1b2c3d4e5f60718"}
     },
     {
+      "name": "an artifact streams while the agent writes it",
+      "relayed": true,
+      "end": null,
+      "frame": {"type": "status", "status": "tool_progress", "tool": "generate_file", "tool_call_id": "toolu_1", "event": "artifact_progress", "filename": "rule.sigma", "language": "sigma", "chars": 12, "done": false, "offset": 0, "append": "title: test\n", "turn_id": "3f1c9a7b2d4e4f60a1b2c3d4e5f60718"}
+    },
+    {
       "name": "a tool call waits for approval",
       "relayed": true,
       "end": null,

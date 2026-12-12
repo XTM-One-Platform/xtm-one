@@ -249,6 +249,8 @@ class _NoSession:
         ("update_skill", "skill_id", "Skill"),
         ("get_agent", "agent_id", "Agent"),
         ("list_assignments", "agent_id", "Agent"),
+        # #5237: run_agent_once reads its agent_id as get_agent does.
+        ("run_agent_once", "agent_id", "Agent"),
     ],
 )
 async def test_a_prefix_that_starts_no_visible_object_is_answered_not_found(monkeypatch, tool, arg, entity):
@@ -299,6 +301,63 @@ async def test_list_assignments_refuses_a_prefix_of_two_agents(monkeypatch):
     # Read as an id prefix, never refused as a malformed UUID.
     assert FULL in result.content and OTHER in result.content
     assert "must be a valid UUID" not in result.content
+
+
+@pytest.mark.asyncio
+async def test_run_agent_once_refuses_a_prefix_of_two_agents_and_starts_nothing(monkeypatch):
+    """#5237: an ambiguous agent prefix names the candidates; no run is created."""
+    from app.api.v1 import helpers
+    from app.core import database
+    from app.models.agent import Agent
+    from app.services import sub_agent
+    from app.services.builtin_tools import agent_builder
+
+    async def _groups(db, uid):
+        return []
+
+    async def _ambiguous(db, model, value, clauses=(), *, noun, label=None):
+        assert model is Agent and noun == "agents" and clauses
+        return value, idp.ambiguous_text(value, noun, [(FULL, "One"), (OTHER, "Two")])
+
+    async def _never(*args, **kwargs):
+        raise AssertionError("no run is started on an ambiguous prefix")
+
+    monkeypatch.setattr(database, "async_session", lambda: _NoSession())
+    monkeypatch.setattr(helpers, "get_user_group_ids", _groups)
+    monkeypatch.setattr(idp, "resolve_id_prefix", _ambiguous)
+    monkeypatch.setattr(sub_agent, "create_sub_agent_task", _never)
+    _, executor = agent_builder.build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
+    result = await _call(executor, "run_agent_once", agent_id="48b4e177", prompt="Say hello.")
+    assert FULL in result.content and OTHER in result.content
+    assert "must be a valid UUID" not in result.content
+
+
+@pytest.mark.asyncio
+async def test_run_agent_once_takes_an_unambiguous_prefix_for_the_full_id(monkeypatch):
+    """#5237: the one visible agent a prefix starts is the one whose access is checked."""
+    from app.api.v1 import helpers
+    from app.core import database
+    from app.services.builtin_tools import agent_builder
+
+    seen: list[uuid.UUID] = []
+
+    async def _groups(db, uid):
+        return []
+
+    async def _one(db, model, value, clauses=(), *, noun, label=None):
+        return FULL, None
+
+    async def _load(db, uid, agent_uuid, **kwargs):
+        seen.append(agent_uuid)
+        return None, "stop here"
+
+    monkeypatch.setattr(database, "async_session", lambda: _NoSession())
+    monkeypatch.setattr(helpers, "get_user_group_ids", _groups)
+    monkeypatch.setattr(idp, "resolve_id_prefix", _one)
+    monkeypatch.setattr(agent_builder, "_load_writable_agent_for_builder", _load)
+    _, executor = agent_builder.build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
+    result = await _call(executor, "run_agent_once", agent_id="48b4e177", prompt="Say hello.")
+    assert seen == [uuid.UUID(FULL)] and "stop here" in result.content
 
 
 @pytest.mark.asyncio

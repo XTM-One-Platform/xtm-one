@@ -62,6 +62,7 @@ from app.llm.openai_thinking_blocks import (
 )
 from app.llm.speech import OpenAISpeechMixin
 from app.llm.video import OpenAIVideosMixin
+from app.tools.artifact_stream import report_tool_call_delta, tool_call_deltas_wanted
 from app.tools.base import ToolCall, ToolDefinition
 
 logger = logging.getLogger(__name__)
@@ -904,6 +905,12 @@ async def consume_openai_stream_with_tools(
                             entry["name"] = tc_delta.function.name
                         if tc_delta.function.arguments:
                             entry["arguments"].append(tc_delta.function.arguments)
+                            if tool_call_deltas_wanted():
+                                await report_tool_call_delta(
+                                    entry["id"] or f"idx-{idx}",
+                                    entry["name"],
+                                    tc_delta.function.arguments,
+                                )
 
             if text:
                 content_chunks.append(text)

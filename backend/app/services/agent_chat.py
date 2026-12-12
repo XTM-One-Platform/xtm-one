@@ -4969,19 +4969,13 @@ async def run_agent_chat(
                         conversation_id=str(conversation_id) if conversation_id else None,
                     )
                 )
-            # The organization profile write group (#11594): bound to the
-            # agent by an administrator, wired only when the verified caller
-            # of this turn is an administrator; each executor checks again.
-            from app.services.builtin_tools import (
-                build_organization_context_write_tools,
-                offers_organization_context_write,
-            )
+            # The profile writes ride with the company context checkbox (#5222): update_organization
+            # for every agent it is on for, refused per call unless the person is an administrator.
+            from app.services.builtin_tools import build_company_context_write_tools
 
-            if offers_organization_context_write(
-                agent_builtin_tool_ids, acting_user_id=user_id, acting_is_admin=_caller_admin
-            ):
+            if tools_enabled_for(agent=agent) and user_id and not is_anonymous_user:
                 composite.add_tools(
-                    *build_organization_context_write_tools(
+                    *build_company_context_write_tools(
                         user_id=user_id,
                         caller_is_admin=_caller_admin,
                         agent_name=agent.name,
@@ -4991,18 +4985,19 @@ async def run_agent_chat(
                         ),
                     )
                 )
-            # The inventory writes (#5188): their own group, the same administrator rule.
-            from app.services.builtin_tools import build_inventory_write_tools, offers_inventory_write
+            # The "Inventory and findings" tile (#5222): reads, summary, findings and writes, each
+            # checked per call (the writes for an administrator).
+            from app.services.builtin_tools import inventory_tile_tools_for
 
-            if offers_inventory_write(agent_builtin_tool_ids, acting_user_id=user_id, acting_is_admin=_caller_admin):
-                composite.add_tools(
-                    *build_inventory_write_tools(
-                        user_id=user_id,
-                        caller_is_admin=_caller_admin,
-                        agent_name=agent.name,
-                        conversation_id=str(conversation_id) if conversation_id else None,
-                    )
-                )
+            _inventory_tile = inventory_tile_tools_for(
+                agent_builtin_tool_ids,
+                user_id=None if is_anonymous_user else user_id,
+                caller_is_admin=_caller_admin,
+                agent_name=agent.name,
+                conversation_id=str(conversation_id) if conversation_id else None,
+            )
+            if _inventory_tile is not None:
+                composite.add_tools(*_inventory_tile)
             # User and group administration (#250): the same rule, bound by an
             # administrator, wired for an administrator's turn; each executor checks again.
             from app.services.builtin_tools import build_user_admin_tools, offers_user_admin
@@ -5028,11 +5023,15 @@ async def run_agent_chat(
             if _ctem_ok and offers_ctem_signal_tools(agent.slug, is_builtin=agent.is_builtin):
                 composite.add_tools(*build_ctem_signal_tools(user_id=user_id))
             # The CTEM group (#1748): the signal and case tools on any agent, the owner's rights.
-            from app.services.builtin_tools import ctem_tools_for
+            # One call per tile (#5222): ctem (cases) and signals.
+            from app.services.builtin_tools import CTEM_GROUP, SIGNALS_GROUP, ctem_tools_for
 
-            ctem_group = ctem_tools_for(agent, agent_builtin_tool_ids, user_id=user_id) if _ctem_ok else None
-            if ctem_group is not None:
-                composite.add_tools(*ctem_group)
+            for _tile in (SIGNALS_GROUP, CTEM_GROUP):
+                ctem_group = (
+                    ctem_tools_for(agent, agent_builtin_tool_ids, user_id=user_id, group=_tile) if _ctem_ok else None
+                )
+                if ctem_group is not None:
+                    composite.add_tools(*ctem_group)
             # The attack surface passes read (#1778, #2443): the CTEM case agents not bound to ctem.
             from app.services.builtin_tools import ctem_repair_tools_for
 
