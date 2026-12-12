@@ -2441,6 +2441,8 @@ async def create_work_item(
             from app.services.ctem_card_quality import refuse_low_quality
 
             refuse_low_quality(key, structured_ask)
+            # A close its gate write would refuse is refused before the card is written or sent (#5092).
+            await ctem_gate_order.refuse_close_out_of_phase(db, key, needs_human)
             # The order of the decisions is the agent's call (#1675): a warning, never a refusal.
             gate_warning = await ctem_gate_order.mobilize_before_review_warning(
                 db, key, needs_human, user_id=user_uuid, workspace_id=workspace_id
@@ -3147,6 +3149,8 @@ async def update_work_item(
 
                 refuse_low_quality(item.correlation_key, new_ask)
             if needs_human and not stored_human:
+                # A close its gate write would refuse is refused before the card is sent (#5092).
+                await ctem_gate_order.refuse_close_out_of_phase(db, item.correlation_key, True)
                 # The order of the decisions is the agent's call (#1675): a warning, never a refusal.
                 gate_warning = await ctem_gate_order.mobilize_before_review_warning(
                     db,

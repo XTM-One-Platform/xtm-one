@@ -435,7 +435,8 @@ def close_at_scoping_refusal(gate: str, state: str | None, kinds: set[str]) -> s
         return None
     return (
         f"the gate {CLOSE_WITHOUT_RETEST} closes a case at the end of the loop (past validation or remediation); "
-        f"this case is still in scoping. Close it as not relevant with the gate {SCOPING_GATE} when the scoping "
+        "this case is still in discovery or scoping (status new or analyzing). "
+        f"Close it as not relevant with the gate {SCOPING_GATE} when the scoping "
         "verdict is proven not affected (every relevance factor read); when a fact could not be read, record an "
         "evidence request on the case instead of any close gate. Nothing was changed."
     )
@@ -627,6 +628,45 @@ def evidence_pending_refusal(gate: str, state: str | None, pending: list[str]) -
     )
 
 
+#: The ending of a phase refusal answered at the decision item's write (#5092): the card never went out.
+NOTHING_SENT = "Nothing was written; no card was sent."
+
+
+async def refuse_close_out_of_phase(db: Any, correlation_key: object, needs_human: object) -> None:
+    """``ValueError`` when a close decision is parked on a case its gate write would refuse (#5092).
+
+    :func:`close_at_scoping_refusal` and :func:`evidence_pending_refusal` hold at the gate write
+    (``update_ctem_case``); run here too, at the write that parks the ``needs_human`` decision item
+    keyed for ``ctem.close_without_retest`` or ``ctem.scoping.not_relevant``, so a card that could
+    never be applied is never written nor sent. One read of the case and its history; a key that
+    is not one of those two gates, a park that is not a person's decision, or a case that does not
+    exist (warned by :func:`case_reference_warnings`) reads or refuses nothing. The gate write keeps
+    its own check as the backstop.
+    """
+    if not needs_human:
+        return
+    found = gate_of(correlation_key)
+    if found is None or found[0] not in (CLOSE_WITHOUT_RETEST, SCOPING_GATE):
+        return
+    try:
+        case_id = uuid.UUID(found[1])
+    except ValueError:
+        return
+    from sqlalchemy import select
+
+    from app.models.ctem_case import CtemCase
+    from app.services import ctem_cases_store as store
+
+    state = (await db.execute(select(CtemCase.state).where(CtemCase.id == case_id))).scalars().first()
+    if state is None:
+        return
+    events = (await store.events_of(db, [case_id])).get(case_id, [])
+    refusal = close_at_scoping_refusal(found[0], state, {str(getattr(e, "kind", "")) for e in events})
+    refusal = refusal or evidence_pending_refusal(found[0], state, open_evidence_requests(events))
+    if refusal:
+        raise ValueError(refusal.removesuffix("Nothing was changed.").rstrip() + " " + NOTHING_SENT)
+
+
 def refuse_run_pointer(correlation_key: object, ask: object) -> None:
     """``ValueError`` when a CTEM gate card sends the person to a run instead of carrying its evidence. Pure."""
     if gate_of(correlation_key) is None or not isinstance(ask, Mapping):
@@ -646,6 +686,7 @@ __all__ = [
     "EVIDENCE_HOLD_STATES",
     "MOBILIZE",
     "MOBILIZE_PREREQUISITES",
+    "NOTHING_SENT",
     "PAST_SCOPING_KINDS",
     "SCOPING_GATE",
     "SCOPING_STATES",
@@ -662,6 +703,7 @@ __all__ = [
     "open_gate_item_keys",
     "pending_decisions",
     "prerequisite_keys",
+    "refuse_close_out_of_phase",
     "refuse_question_change",
     "refuse_run_pointer",
     "waited_item_keys",
