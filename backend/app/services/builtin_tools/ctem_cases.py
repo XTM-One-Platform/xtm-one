@@ -2119,8 +2119,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     await db.commit()
                     await case_loop.publish_pending(pending)
                     return _dump(answer)
-                # #2901: create_on binds an agent's create (a recreate too, #3174), unless a person answered
-                # the case's Mobilize decision.
+                # #2901: the daily cap and the policy bind an agent's create (a recreate too, #3174), unless a
+                # person answered the case's Mobilize decision. #5149: no create_on rule, any case stage.
                 opens = bool(create) or (bool(recreate) and not str(relink_key or "").strip())
                 by_person = opens and await ctem_ticketing.mobilize_answered(db, shown[0].id)
                 # #2947: the chosen option's preconditions go into the ticket the create or recreate opens.

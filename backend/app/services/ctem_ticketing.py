@@ -207,18 +207,9 @@ def correlation_of(case: CtemCase) -> str:
     return f"{CORRELATION_PREFIX}{uuid.UUID(str(case.id)).hex[:16]}"
 
 
-def should_create(case: CtemCase, sync: Any) -> bool:
-    """Whether the sync opens a ticket by itself for *case* once it passes Mobilize."""
-    create_on = getattr(sync, "create_on", "mobilize_p1_p2")
-    if create_on == "manual":
-        return False
-    wanted = ("P1",) if create_on == "mobilize_p1" else ("P1", "P2")
-    return (case.severity or "") in wanted
-
-
 #: Why an agent's ``create`` opened nothing (#2901): the stable code and the sentence the answer carries.
-REFUSED_MANUAL = "create_on_manual"
-REFUSED_SEVERITY = "create_on_severity"
+#: #5149: no settings rule opens or keeps a ticket by itself any more; the agent proposes it through the
+#: Mobilize gate at any case stage, and a person opens it from the case page.
 REFUSED_DAILY_CAP = "daily_cap_reached"
 #: #4904: the ticketing eligibility policy leaves no member to list, or no remediation step under ``require_steps``.
 REFUSED_POLICY_NO_ASSET = "policy_no_eligible_asset"
@@ -226,31 +217,6 @@ REFUSED_POLICY_NO_STEPS = "policy_no_steps"
 #: #4904: the reason of the case note a person's create over the policy writes.
 POLICY_OVERRIDE_REASON = "ticketing policy #4904: a person opened the ticket the policy keeps"
 _KEPT = "The case keeps its Mobilize decision; nothing is lost."
-
-
-def creation_refusal(case: CtemCase, sync: Any) -> dict[str, str] | None:
-    """Whether ``create_on`` keeps the ticket of *case* for a person (#2901), ``None`` when an agent may open it.
-
-    ``manual`` keeps every ticket for a person; ``mobilize_p1`` or
-    ``mobilize_p1_p2`` keep a case whose severity the rule does not cover.
-    """
-    if should_create(case, sync):
-        return None
-    if getattr(sync, "create_on", "mobilize_p1_p2") == "manual":
-        return {
-            "code": REFUSED_MANUAL,
-            "reason": (
-                "the organization's ticketing settings keep ticket creation manual: "
-                f"kept for a person, who opens it from the case. {_KEPT}"
-            ),
-        }
-    return {
-        "code": REFUSED_SEVERITY,
-        "reason": (
-            f"the organization's ticketing settings open tickets by themselves for other severities than "
-            f"{case.severity or 'unset'}: kept for a person, who opens it from the case. {_KEPT}"
-        ),
-    }
 
 
 async def policy_refusal(
@@ -2250,11 +2216,11 @@ async def sync_case(
 
     No managed ticket: create it only on *create*, the Mobilization role's
     call that the gate ``ctem.mobilize`` holds (an open case only); otherwise
-    say whether the settings ask one for this case. ``create_on`` binds an
-    agent's *create* (#2901): ``manual``, a severity the rule does not cover,
-    or ``max_tickets_per_day`` reached opens nothing and answers ``refused``;
-    *by_person* (a person's answered Mobilize decision on the case) creates
-    whatever the rule says. A case state the ticket must follow: push it.
+    say that none exists yet. No settings rule opens or keeps a ticket (#5149): the
+    agent proposes it at any open stage through the Mobilize gate, and the eligibility
+    policy (#4904) or ``max_tickets_per_day`` reached (#2901) opens nothing and answers
+    ``refused``; *by_person* (a person's answered Mobilize decision, or the case page)
+    creates whatever the policy and the cap say. A case state the ticket must follow: push it.
     Otherwise pull the ticket's status, and a ticket that reached done queues
     the re-test. A creation that failed after the decision (a pending entry,
     #2888) is retried by any call once its back-off ran out, until it succeeds
@@ -2294,7 +2260,8 @@ async def sync_case(
             _frame_if_moved(events, case, outcome, now)
             return outcome
         if not (create and case.state in OPEN_STATES):
-            due = case.state in OPEN_STATES and should_create(case, sync)
+            # #5149: no rule opens a ticket by itself; an open case's ticket is proposed through Mobilize.
+            due = case.state in OPEN_STATES
             notes = [
                 f"the recorded ticket {ref} is not of the declared ticketing integration: kept as a reference, not synced"
                 for ref in foreign_tickets(
@@ -2302,9 +2269,9 @@ async def sync_case(
                 )
             ]
             if due:
-                notes.append("the settings ask a ticket once the case passes Mobilize")
+                notes.append("no ticket yet: propose one through the Mobilize gate, or a person opens it from the case")
             elif not notes:
-                notes.append("no ticket asked for this case")
+                notes.append("no ticket for this case")
             return SyncOutcome(notes=notes)
         refused = await _gate_create(db, case, sync, integration=integration, now=now, by_person=by_person, steps=steps)
         if refused:
@@ -2363,7 +2330,7 @@ async def relink_ticket(
     ``find(correlation)`` keeping it to one ticket; a refused creation stays a
     pending entry the scheduled pass retries (#2888). Only an open case gets a new
     ticket; a linked ticket is taken on any case. A recreate opens a ticket as
-    :func:`sync_case` does: unless *by_person*, ``create_on``, the eligibility policy (#4904) and
+    :func:`sync_case` does: unless *by_person*, the eligibility policy (#4904) and
     ``max_tickets_per_day`` (#2901) are applied before the old ticket is retired,
     so a refusal keeps it; the new ticket carries *preconditions* (#2947) and the
     approved *steps* (#4801).
@@ -2404,7 +2371,8 @@ async def relink_ticket(
         )
         return SyncOutcome(updated=True, action="relinked", notes=[f"the case is linked to {remote.key}"])
     if current is None:
-        # The Mobilize gate opens a case's first ticket (sync_case with create): a recreate only replaces one.
+        # The first ticket is opened by sync_case with create: the Mobilize gate for an agent, the case page's
+        # open for a person (#5149, ``POST /ctem/cases/{id}/ticket/open``); a recreate only replaces one.
         return SyncOutcome(
             notes=["the case has no ticket to replace: open its ticket through Mobilize"], code="no_ticket_to_replace"
         )
@@ -2446,7 +2414,7 @@ async def _gate_create(
 ) -> dict[str, str] | None:
     """The refusal an agent's create meets before any adapter call (#2901, #4904), else ``None``.
 
-    ``create_on``, then the eligibility policy, then the daily cap. A person's create is never
+    The eligibility policy, then the daily cap (#5149: no ``create_on`` rule). A person's create is never
     refused: when the policy would keep the ticket, a case note records that the person opened it.
     """
     if by_person:
@@ -2454,10 +2422,8 @@ async def _gate_create(
         if overridden:
             _note_policy_override(db, case, overridden, now)
         return None
-    return (
-        creation_refusal(case, sync)
-        or await policy_refusal(db, case, sync, steps=steps, now=now)
-        or await cap_refusal(db, case, sync, integration=integration, now=now)
+    return await policy_refusal(db, case, sync, steps=steps, now=now) or await cap_refusal(
+        db, case, sync, integration=integration, now=now
     )
 
 

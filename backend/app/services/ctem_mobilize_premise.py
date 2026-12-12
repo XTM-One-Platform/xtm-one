@@ -5,15 +5,14 @@
 A case's Mobilize decision (``ctem:f1:case-mobilize:<case id>``,
 ``ctem:f2:mobilize:<case id>``) is sometimes filed only because the
 organization's ticketing settings refused the loop's create
-(``ctem_ticketing.creation_refusal``: ``create_on`` manual, or a severity the
-rule does not cover), asking a person to open the ticket by hand. When the
+(the former ``create_on`` rule: manual, or a severity the rule did not cover), asking a person to open the ticket by hand. When the
 owner then changes ``ticketing.sync.create_on`` so the loop may open it, the
 card outlived its premise: a Re-check confirmed it and nothing re-read the
 setting.
 
 * :func:`with_ticketing_premise`: at the filing of a Mobilize decision, its
-  payload records the premise (``ticketing_premise``: the ``create_on`` value
-  and the refusal code) when the current settings refuse the case's create.
+  payload recorded the premise (``ticketing_premise``: the ``create_on`` value
+  and the refusal code) when the settings refused the case's create (none since #5149).
 * :func:`recheck`: on one open Mobilize decision whose premise is recorded in
   its payload (never inferred from its text), re-read
   ``profile.ticketing.sync``; when the settings no longer refuse the case, the
@@ -26,8 +25,10 @@ setting.
   Re-check: least recently checked first, one commit per decision, stopped at
   the pass deadline.
 
-A decision whose premise still holds (a P3 case under ``mobilize_p1_p2``) is
-left unchanged (the sweep stamps only ``checked_at`` on its premise, so the
+#5149 removed ``create_on``: no setting refuses an agent's create any more, so
+no new premise is recorded and every recorded premise is lifted at its next
+re-check (the ticket opened, the obsolete card cancelled). A decision the
+sweep cannot act on yet is left unchanged (the sweep stamps only ``checked_at`` on its premise, so the
 next sweep reads the others first). A failed creation waits for its retry
 back-off (#2888). Never fails the write or the pass it rides on.
 """
@@ -76,13 +77,8 @@ def _case_id(correlation_key: object) -> uuid.UUID | None:
 
 
 def premise_of(case: Any, sync: Any) -> dict[str, str] | None:
-    """The premise to record for *case* under *sync*: ``{create_on, refusal}`` when the create is refused. Pure."""
-    from app.services import ctem_ticketing
-
-    refused = ctem_ticketing.creation_refusal(case, sync)
-    if refused is None:
-        return None
-    return {"create_on": str(getattr(sync, "create_on", "") or ""), "refusal": refused["code"]}
+    """The premise to record for *case* under *sync*: always ``None`` since #5149 (no ``create_on`` refusal). Pure."""
+    return None
 
 
 def filed_premise(item: Any) -> dict[str, str] | None:
@@ -94,12 +90,17 @@ def filed_premise(item: Any) -> dict[str, str] | None:
     return None
 
 
+#: #5149: the rule in force since ``create_on`` was removed.
+NO_RULE = "proposed by the agent at any case stage"
+
+
 def _rule(create_on: str) -> str:
     return {
         "manual": "manual",
         "mobilize_p1": "automatic for P1 cases",
         "mobilize_p1_p2": "automatic for P1 and P2 cases",
-    }.get(create_on, create_on or "another rule")
+        "": NO_RULE,
+    }.get(create_on, create_on or NO_RULE)
 
 
 def lifted_note(premise: dict[str, str], create_on: str, ticket: str) -> str:
@@ -157,10 +158,9 @@ async def _cancel_decision_rows(db: Any, item_id: Any, reason: str) -> None:
 async def recheck(
     db: Any, item: Any, *, base_url: str = "", now: datetime | None = None, events: Any = None
 ) -> dict[str, Any]:
-    """Re-read the premise of one open Mobilize decision *item*; act when the settings no longer refuse. The caller commits.
+    """Re-read the premise of one open Mobilize decision *item* and lift it (#5149: no setting refuses any more).
 
-    Answers ``{"outcome": ...}``: ``not_mobilize``, ``no_premise``, ``still_refused``
-    (the card stays unchanged), ``backoff`` (a failed creation waits for its retry,
+    The caller commits. Answers ``{"outcome": ...}``: ``not_mobilize``, ``no_premise``, ``backoff`` (a failed creation waits for its retry,
     #2888), ``not_connected``, ``not_opened`` (the create did
     not leave a managed ticket: a cap, an error; the card stays) or ``lifted``
     (``ticket`` named, the item cancelled with its note).
@@ -184,9 +184,6 @@ async def recheck(
     row = await oc.current_version(db, case.organization_id)
     if row is None:
         return {"outcome": "not_connected"}
-    sync = oc.parse_profile(row.profile).ticketing.sync
-    if ctem_ticketing.creation_refusal(case, sync) is not None:
-        return {"outcome": "still_refused", "create_on": str(getattr(sync, "create_on", "") or "")}
     pending = ctem_ticketing.pending_creation(case)
     if pending is not None and not ctem_ticketing.retry_due(pending, now):
         return {"outcome": "backoff"}
@@ -196,7 +193,7 @@ async def recheck(
     ticket = ctem_ticketing.managed_ticket(case)
     if not ticket or not ticket.get("key"):
         return {"outcome": "not_opened", "notes": answer.get("notes") or []}
-    create_on = str(getattr(sync, "create_on", "") or "")
+    create_on = ""  # #5149: the setting is gone; the note reads the rule in force (NO_RULE).
     text = lifted_note(premise, create_on, str(ticket["key"]))
     note = stamped_note(text, now)
     item.description = f"{note}\n\n{item.description}" if item.description else note

@@ -1671,7 +1671,7 @@ async def relink_ctem_case_ticket(
         base_url=getattr(settings, "frontend_url", "") or "",
         relink_key=key,
         recreate=not key,
-        # A person's action on the case page: create_on and the daily cap bind an agent's ticket only (#2901).
+        # A person's action on the case page: the daily cap binds an agent's ticket only (#2901).
         by_person=True,
         preconditions=await ticketing.remediation_preconditions(db, case.id) if not key else (),
     )
@@ -1681,6 +1681,53 @@ async def relink_ctem_case_ticket(
     if answer.get("action") not in ticketing.RELINK_DONE:
         message = "; ".join(answer.get("notes") or []) or "nothing changed"
         raise HTTPException(status_code=422, detail={"code": str(answer.get("code") or ""), "message": message})
+    await db.commit()
+    await case_loop.publish_pending(pending)
+    refreshed = await visible_case(db, case_id, str(user.id), vertical)
+    if refreshed is None:
+        raise HTTPException(status_code=404, detail="Case not found")
+    return refreshed[1]
+
+
+@router.post("/{case_id}/ticket/open")
+async def open_ctem_case_ticket(
+    case_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """A person opens the case's ticket from the case page, at any open stage (#5149).
+
+    The Community Edition path, and the person's own action in every edition: no Mobilize decision is
+    needed and the daily cap does not bind it (#2901); the eligibility policy only notes the override
+    (#4904). One ticket per case (or per named target, #5153): a second open answers the same ticket.
+    422 with ``{code, message}`` when nothing was opened (not connected, a closed case, a creation
+    error that stays pending for the scheduled retry).
+    """
+    _require_xtm_one()
+    vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
+    shown = await visible_case(db, case_id, str(user.id), vertical, for_update=True)
+    if shown is None or demo_hidden_from(shown[0][0], user):
+        raise HTTPException(status_code=404, detail="Case not found")
+    (case, rows, _), _ = shown
+    await require_acts_on(db, user, rows, vertical)
+    pending = case_loop.PendingEvents()
+    answer = await ticketing.sync_one(
+        db,
+        case,
+        create=True,
+        events=pending,
+        base_url=getattr(settings, "frontend_url", "") or "",
+        by_person=True,
+        preconditions=await ticketing.remediation_preconditions(db, case.id),
+        steps=await ticketing.approved_steps(db, case.id),
+    )
+    if not answer.get("connected"):
+        message = str(answer.get("reason") or ticketing.NOT_CONNECTED)
+        raise HTTPException(status_code=422, detail={"code": "not_connected", "message": message})
+    if not (answer.get("ticket") or answer.get("tickets")):
+        message = "; ".join(answer.get("notes") or []) or str(answer.get("error") or "nothing was opened")
+        await db.commit()
+        raise HTTPException(status_code=422, detail={"code": "not_opened", "message": message})
     await db.commit()
     await case_loop.publish_pending(pending)
     refreshed = await visible_case(db, case_id, str(user.id), vertical)

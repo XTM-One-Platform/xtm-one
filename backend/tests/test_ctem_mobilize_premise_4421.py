@@ -1,11 +1,10 @@
-"""A Mobilize decision filed under a ticketing setting re-reads it (#4421).
+"""A Mobilize decision filed under a ticketing setting re-reads it (#4421, #5149).
 
-``services/ctem_mobilize_premise.py`` with the fakes of ``test_ctem_ticketing``:
-the premise recorded at the filing, a Re-check (and the sweep) after the owner
-moved ``create_on`` from manual to ``mobilize_p1_p2`` opens the ticket once and
-cancels the card with a note naming the change; a case the new rule still does
-not cover keeps its card; a ticket a person recorded meanwhile is adopted, never
-duplicated.
+``services/ctem_mobilize_premise.py`` with the fakes of ``test_ctem_ticketing``.
+#5149 removed ``create_on``: no premise is recorded any more, and a decision
+filed under an old premise (``create_on`` manual) is lifted at its next Re-check
+or sweep: the ticket opens once and the card is cancelled with a note naming the
+rule in force; a ticket a person recorded meanwhile is adopted, never duplicated.
 """
 
 from __future__ import annotations
@@ -22,6 +21,9 @@ from app.services import ctem_mobilize_premise as premise
 from app.services import ctem_ticketing as tk
 from app.services.organization_context import TicketingSync
 from tests.test_ctem_ticketing import NOW, FakeAdapter, _case
+
+#: The premise a decision filed before #5149 carries.
+_OLD = {"create_on": "manual", "refusal": "create_on_manual"}
 
 
 class _Db:
@@ -82,13 +84,13 @@ def world(monkeypatch):
     from app.services import organization_context as oc
 
     org = uuid.uuid4()
-    state = {"create_on": "manual"}
     adapter = FakeAdapter()
 
     def _row():
+        # A profile saved before #5149 still carries create_on: it reads, the key dropped.
         return SimpleNamespace(
             organization_id=org,
-            profile={"ticketing": {"integration": "i", "project": "ITS", "sync": {"create_on": state["create_on"]}}},
+            profile={"ticketing": {"integration": "i", "project": "ITS", "sync": {"create_on": "manual"}}},
         )
 
     async def _current(db, organization_id=None):
@@ -99,49 +101,35 @@ def world(monkeypatch):
 
     monkeypatch.setattr(oc, "current_version", _current)
     monkeypatch.setattr(tk, "adapter_for", _adapter)
-    return SimpleNamespace(org=org, state=state, adapter=adapter)
+    return SimpleNamespace(org=org, adapter=adapter)
 
 
-def test_the_premise_is_the_refusal_of_the_settings():
-    case = _case(severity="P1")
-    assert premise.premise_of(case, TicketingSync(create_on="manual")) == {
-        "create_on": "manual",
-        "refusal": tk.REFUSED_MANUAL,
-    }
-    assert premise.premise_of(case, TicketingSync(create_on="mobilize_p1_p2")) is None
-    p3 = _case(severity="P3")
-    assert premise.premise_of(p3, TicketingSync(create_on="mobilize_p1_p2"))["refusal"] == tk.REFUSED_SEVERITY
+def test_no_premise_is_recorded_since_create_on_is_gone() -> None:
+    assert premise.premise_of(_case(severity="P1"), TicketingSync()) is None
+    assert premise.premise_of(_case(severity="P3"), TicketingSync()) is None
+    # A saved profile with the removed key parses (#5149).
+    assert TicketingSync.model_validate({"create_on": "manual"}) == TicketingSync()
 
 
 @pytest.mark.asyncio
-async def test_the_filing_records_the_premise_of_a_mobilize_decision(world):
+async def test_the_filing_leaves_the_payload_as_given(world: Any) -> None:
     case = _case(organization_id=world.org, severity="P1")
     db = _Db([case])
     key = f"ctem:f1:case-mobilize:{case.id}"
-    assert (await premise.with_ticketing_premise(db, key, {}))[premise.PREMISE_KEY] == {
-        "create_on": "manual",
-        "refusal": tk.REFUSED_MANUAL,
-    }
-    # Another decision, or a setting that does not refuse, is left as given.
-    assert await premise.with_ticketing_premise(db, f"ctem:review:{case.id}", {"a": 1}) == {"a": 1}
-    world.state["create_on"] = "mobilize_p1_p2"
     assert await premise.with_ticketing_premise(db, key, {"a": 1}) == {"a": 1}
+    assert await premise.with_ticketing_premise(db, f"ctem:review:{case.id}", {"a": 1}) == {"a": 1}
 
 
 @pytest.mark.asyncio
-async def test_recheck_after_the_setting_changed_opens_one_ticket_and_cancels_the_card(world):
-    case = _case(organization_id=world.org, severity="P1", state="waiting_decision")
+async def test_recheck_of_an_old_premise_opens_one_ticket_and_cancels_the_card(world: Any) -> None:
+    case = _case(organization_id=world.org, severity="P3", state="waiting_decision")
     db = _Db([case])
-    item = _item(case, payload={premise.PREMISE_KEY: {"create_on": "manual", "refusal": tk.REFUSED_MANUAL}})
-    # Same setting: the card is still accurate and nothing is written.
-    assert (await premise.recheck(db, item, now=NOW))["outcome"] == "still_refused"
-    assert item.status == "blocked" and world.adapter.created == 0
-    world.state["create_on"] = "mobilize_p1_p2"
+    item = _item(case, payload={premise.PREMISE_KEY: dict(_OLD)})
     outcome = await premise.recheck(db, item, now=NOW)
     assert outcome == {"outcome": "lifted", "ticket": "ITS-1"}
     assert world.adapter.created == 1 and tk.managed_ticket(case)["key"] == "ITS-1"
     assert item.status == "cancelled" and item.needs_human is False and "ITS-1" in item.result
-    assert "automatic for P1 and P2 cases" in item.description and "was manual" in item.description
+    assert premise.NO_RULE in item.description and "was manual" in item.description
     notes = [e for e in db.added if isinstance(e, CtemCaseEvent) and e.kind == "note"]
     assert len(notes) == 1 and "Ticketing settings changed" in notes[0].reason
     # A replay on a cancelled card opens nothing more.
@@ -150,22 +138,11 @@ async def test_recheck_after_the_setting_changed_opens_one_ticket_and_cancels_th
 
 
 @pytest.mark.asyncio
-async def test_a_severity_the_new_rule_does_not_cover_keeps_the_card_unchanged(world):
-    case = _case(organization_id=world.org, severity="P3", state="waiting_decision")
-    item = _item(case, payload={premise.PREMISE_KEY: {"create_on": "manual", "refusal": tk.REFUSED_MANUAL}})
-    world.state["create_on"] = "mobilize_p1_p2"
-    before = item.description
-    assert (await premise.recheck(_Db([case]), item, now=NOW))["outcome"] == "still_refused"
-    assert item.status == "blocked" and item.description == before and world.adapter.created == 0
-
-
-@pytest.mark.asyncio
 async def test_a_ticket_a_person_recorded_meanwhile_is_adopted_never_duplicated(world):
     case = _case(organization_id=world.org, severity="P1", state="waiting_decision")
     world.adapter.tickets["ITS-9"] = tk.RemoteTicket(key="ITS-9", url="u", status="open", external_status="To Do")
     case.tickets = [{"integration": "i", "key": "ITS-9", "url": "u", "status": "open", "at": NOW.isoformat()}]
-    item = _item(case, payload={premise.PREMISE_KEY: {"create_on": "manual", "refusal": tk.REFUSED_MANUAL}})
-    world.state["create_on"] = "mobilize_p1_p2"
+    item = _item(case, payload={premise.PREMISE_KEY: dict(_OLD)})
     outcome = await premise.recheck(_Db([case]), item, now=NOW)
     assert outcome == {"outcome": "lifted", "ticket": "ITS-9"} and world.adapter.created == 0
     assert item.status == "cancelled"
@@ -176,10 +153,9 @@ async def test_the_sweep_acts_without_a_recheck_and_skips_cards_without_premise(
     case = _case(organization_id=world.org, severity="P1", state="waiting_decision")
     other = _case(organization_id=world.org, severity="P1", state="waiting_decision")
     db = _Db([case, other])
-    filed = _item(case, payload={premise.PREMISE_KEY: {"create_on": "manual", "refusal": tk.REFUSED_MANUAL}})
+    filed = _item(case, payload={premise.PREMISE_KEY: dict(_OLD)})
     plain = _item(other)
     db.items = [filed, plain]
-    world.state["create_on"] = "mobilize_p1_p2"
     counts = await premise.sweep(db, now=NOW)
     assert counts == {"read": 1, "lifted": 1, "still_refused": 0, "errors": 0, "deferred": 0}
     assert filed.status == "cancelled" and plain.status == "blocked" and world.adapter.created == 1
@@ -204,26 +180,26 @@ def test_the_sweep_query_selects_only_cards_with_a_premise_least_recently_checke
 
 
 @pytest.mark.asyncio
-async def test_the_sweep_stamps_a_card_it_leaves_so_the_next_sweep_moves_on(world: Any) -> None:
+async def test_the_sweep_stamps_a_card_it_leaves_so_the_next_sweep_moves_on(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     case = _case(organization_id=world.org, severity="P3", state="waiting_decision")
     db = _Db([case])
-    item = _item(case, payload={premise.PREMISE_KEY: {"create_on": "manual", "refusal": tk.REFUSED_MANUAL}})
+    item = _item(case, payload={premise.PREMISE_KEY: dict(_OLD)})
     db.items = [item]
-    world.state["create_on"] = "mobilize_p1_p2"
+    monkeypatch.setattr(tk, "pending_creation", lambda _case: {"next_retry_at": "later"})
+    monkeypatch.setattr(tk, "retry_due", lambda _ticket, _now: False)
     counts = await premise.sweep(db, now=NOW)
-    assert counts["still_refused"] == 1 and item.status == "blocked"
+    assert counts["lifted"] == 0 and item.status == "blocked"
     recorded = item.payload[premise.PREMISE_KEY]
-    assert recorded["checked_at"] == NOW.isoformat() and recorded["refusal"] == tk.REFUSED_MANUAL
+    assert recorded["checked_at"] == NOW.isoformat() and recorded["refusal"] == _OLD["refusal"]
 
 
 @pytest.mark.asyncio
 async def test_the_sweep_stops_at_the_pass_deadline(world: Any) -> None:
     cases = [_case(organization_id=world.org, severity="P1", state="waiting_decision") for _ in range(2)]
     db = _Db(cases)
-    db.items = [
-        _item(c, payload={premise.PREMISE_KEY: {"create_on": "manual", "refusal": tk.REFUSED_MANUAL}}) for c in cases
-    ]
-    world.state["create_on"] = "mobilize_p1_p2"
+    db.items = [_item(c, payload={premise.PREMISE_KEY: dict(_OLD)}) for c in cases]
     counts = await premise.sweep(db, now=NOW, deadline=0.0)
     assert counts["deferred"] == 2 and counts["read"] == 0 and world.adapter.created == 0
     assert all(getattr(i, "status", None) == "blocked" for i in db.items)
@@ -232,8 +208,7 @@ async def test_the_sweep_stops_at_the_pass_deadline(world: Any) -> None:
 @pytest.mark.asyncio
 async def test_a_failed_creation_waits_for_its_retry_back_off(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     case = _case(organization_id=world.org, severity="P1", state="waiting_decision")
-    item = _item(case, payload={premise.PREMISE_KEY: {"create_on": "manual", "refusal": tk.REFUSED_MANUAL}})
-    world.state["create_on"] = "mobilize_p1_p2"
+    item = _item(case, payload={premise.PREMISE_KEY: dict(_OLD)})
     monkeypatch.setattr(tk, "pending_creation", lambda _case: {"next_retry_at": "later"})
     monkeypatch.setattr(tk, "retry_due", lambda _ticket, _now: False)
     assert (await premise.recheck(_Db([case]), item, now=NOW))["outcome"] == "backoff"

@@ -806,8 +806,14 @@ class TicketingSync(BaseModel):
 
     model_config = _Strict
 
-    #: When a case gets its ticket: when it passes Mobilize and is P1 or P2, P1 only, or by hand.
-    create_on: Literal["mobilize_p1_p2", "mobilize_p1", "manual"] = "mobilize_p1_p2"
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_create_on(cls, data: Any) -> Any:
+        """#5149: the ``create_on`` rule is gone (no auto-open); a profile saved with it still reads."""
+        if isinstance(data, dict) and "create_on" in data:
+            data = {k: v for k, v in data.items() if k != "create_on"}
+        return data
+
     #: The Jira issue type, or the ServiceNow table (``incident``, ``change_request`` or ``problem``,
     #: ``ctem_ticketing.SERVICENOW_TABLES``; another table is refused at save).
     record_type: str = Field(default="", max_length=80)
