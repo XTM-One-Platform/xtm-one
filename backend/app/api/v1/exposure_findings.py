@@ -101,6 +101,46 @@ async def list_exposure_findings(
     return await findings.list_findings(db, primary.id, flt, limit=limit, cursor=after)
 
 
+@router.get("/by-source")
+async def list_source_findings(
+    provider: str = Query(..., min_length=1, max_length=40, description="The source's provider"),
+    integration_id: str = Query(default="", max_length=64, description="Its integration; empty: every integration"),
+    kind: list[FindingKind] = Query(default=[]),
+    state: list[FindingState] = Query(default=[]),
+    severity: list[str] = Query(default=[]),
+    seen_since: datetime | None = None,
+    q: str = Query(default="", max_length=100),
+    sort: str = Query(default="last_seen"),
+    direction: Literal["asc", "desc"] = "desc",
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=findings.SOURCE_PAGE_MAX),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_ctem_reader),
+) -> dict[str, Any]:
+    """One page of the findings one signal source produced (#5213, the source page's Findings table).
+
+    Read by every CTEM right, as the source page itself (#5130); organization-scoped; each row carries the case its
+    signal joined. Sorted and offset-paged on the server, with the total of every match.
+    """
+    if sort not in findings.SOURCE_SORT_KEYS:
+        raise HTTPException(status_code=400, detail=f"Unknown sort: {sort}")
+    flt = findings.FindingFilter(
+        providers=(provider,),
+        integration_ids=(integration_id,) if integration_id else (),
+        kinds=tuple(kind),
+        states=tuple(state),
+        severities=tuple(severity),
+        seen_since=seen_since,
+        query=q.strip(),
+    )
+    primary = await get_primary(db)
+    if primary is None:
+        return {"findings": [], "total": 0}
+    return await findings.list_source_findings(
+        db, primary.id, flt, sort=sort, direction=direction, offset=offset, limit=limit
+    )
+
+
 class IntakeSwitch(BaseModel):
     enabled: bool
 

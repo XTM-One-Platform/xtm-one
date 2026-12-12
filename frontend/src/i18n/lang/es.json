@@ -24391,5 +24391,11 @@
   "Connect OpenCRQ": "Conectar OpenCRQ",
   "Waiting for AI": "Esperando la IA",
   "Unify OpenCTI, OpenAEV and OpenCRQ into a single continuous threat exposure management loop: discovery, validation, risk quantification and mobilization.": "Unifique OpenCTI, OpenAEV y OpenCRQ en un único ciclo continuo de gestión de la exposición a amenazas: descubrimiento, validación, cuantificación del riesgo y movilización.",
-  "Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ": "Creado por Filigran: el equipo detrás de OpenCTI, OpenAEV y OpenCRQ"
+  "Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ": "Creado por Filigran: el equipo detrás de OpenCTI, OpenAEV y OpenCRQ",
+  "This source has produced no finding yet.": "Esta fuente aún no ha producido ningún hallazgo.",
+  "Search findings by title, key or asset": "Buscar hallazgos por título, clave o activo",
+  "No finding matches this search": "Ningún hallazgo coincide con esta búsqueda",
+  "Open (finding)": "Abierto",
+  "Fixed (finding)": "Corregido",
+  "CVE or indicator": "CVE o indicador"
 }
