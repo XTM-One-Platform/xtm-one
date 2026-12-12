@@ -102,6 +102,12 @@ GONE_EVIDENCE = "exposure gone since the drift"
 FIXED = "fixed"
 #: The note written once on a declared close left resolved because its exposure is not current (#4300).
 NOT_REOPENED = "declared close kept: exposure not current"
+#: The case status of an approved validation under way (#5144): the sweep never closes it.
+VALIDATING = "validating"
+#: The reason of the one-off reopen of a case closed over an approved validation (#5144).
+VALIDATION_REOPEN_REASON = (
+    "reopened: closed as host declared since while a validation a person approved had not run (#5144)"
+)
 
 
 def is_new_host_drift(signal: Any) -> bool:
@@ -384,17 +390,26 @@ def openaev_asset_id(signal: Any) -> str:
     return str(getattr(signal, "dedupe_key", "") or "")[len(OPENAEV_DRIFT) :].split(":", 1)[0]
 
 
-def _own_record(asset: Any, own: tuple[str, str] | None) -> bool:
+def _own_record(asset: Any, own: tuple[str, str] | None, before: datetime | None = None) -> bool:
     """Whether *asset* is only the source record that raised the drift (#4371): never proof it is declared.
 
     An inventory asset is its own record when every source record it merges is *own*; a profile row
     when it names *own* as its source and external id.
+
+    #5144: an inventory asset that merges *own* declares the host only through another record written
+    before the drift (*before*, the signal's first sighting): a record the same sighting wrote (another
+    source the listener fed at once) merged into the drift's own asset declares nothing. A record
+    whose first write is unknown still counts.
     """
     if not own or asset is None:
         return False
     refs = getattr(asset, "refs", None)
     if refs:
-        return set(refs) <= {own}
+        others = set(refs) - {own}
+        if own in refs and before is not None:
+            since = getattr(asset, "ref_since", None) or {}
+            others = {ref for ref in others if (at := _aware(since.get(ref))) is None or at < before}
+        return not others
     source = str(getattr(asset, "source", "") or "").casefold()
     return (source, str(getattr(asset, "external_id", "") or "")) == own
 
@@ -413,6 +428,7 @@ def declared_asset(
     *,
     unique_ip: bool = False,
     own: tuple[str, str] | None = None,
+    before: datetime | None = None,
 ) -> tuple[Any, str]:
     """The declared asset an observed *value* (and its *ip*) is, with what matched; ``(None, "")`` when none (#4233).
 
@@ -424,7 +440,8 @@ def declared_asset(
 
     #4371: with *unique_ip* an address declares the host only when exactly one asset holds it (a
     shared hosting address names none of its hundreds of records), and the record *own*
-    (``(source, external_id)``, the record that raised the drift) is never the declared asset.
+    (``(source, external_id)``, the record that raised the drift) is never the declared asset, nor an
+    asset merging it whose other records were written at *before* or later (#5144).
     """
     from app.services.ctem_attack_surface import _ip_keys, _owned_domain, declared_match, host_key
 
@@ -433,7 +450,7 @@ def declared_asset(
     asset, by = declared_match(profile, value, ip)
     if asset is not None and unique_ip and by == "ip" and _ip_holders(profile, ip or value) > 1:
         asset, by = None, ""
-    if _own_record(asset, own):
+    if _own_record(asset, own, before):
         asset, by = None, ""
     if asset is not None or inventory is None:
         return asset, by
@@ -445,7 +462,7 @@ def declared_asset(
         # An address several assets hold is ambiguous, the drift's own record counted among them.
         if unique_ip and kind == "ip" and len(found) != 1:
             return None, ""
-        found = [a for a in found if not _own_record(a, own)]
+        found = [a for a in found if not _own_record(a, own, before)]
         return (found[0], f"inventory {kind}") if found else (None, "")
 
     kind, found = inventory.match(value)
@@ -483,9 +500,11 @@ def declared_record(declared: Any, signal: Any) -> dict[str, str] | None:
     """
     asset_id = openaev_asset_id(signal)
     own = ("openaev", asset_id) if asset_id else None
+    # #5144: the drift's first sighting; a record merged with its own one later is the same sighting.
+    before = _aware(getattr(signal, "first_seen_at", None) or getattr(signal, "created_at", None)) if own else None
     asset, by = None, ""
     for value, ip, unique_ip in _observed(signal):
-        asset, by = declared_asset(declared, value, ip, unique_ip=unique_ip, own=own)
+        asset, by = declared_asset(declared, value, ip, unique_ip=unique_ip, own=own, before=before)
         if asset is not None:
             break
     if asset is None:
@@ -650,6 +669,7 @@ async def close_declared_drift_cases(
     rows, windows = await _observations(db, [s for s in signals if str(s.id) in declared_signal])
     resolved = 0
     skipped_locked = 0
+    skipped_validating = 0
     for case_id in case_ids:
         if _past(deadline):
             logger.info("CTEM drift close: the sweep reached its deadline; the cases left wait for the next sweep")
@@ -670,6 +690,11 @@ async def close_declared_drift_cases(
             skipped_locked += 1
             continue
         if case.state not in OPEN_STATES:
+            continue
+        if case.state == VALIDATING or await retire._validation_owed(db, case):
+            # #5144: a person approved a validation that has not run yet: its result decides the case,
+            # never the declaration. No close, no proposal, the approved decision stands.
+            skipped_validating += 1
             continue
         found = [declared_signal[m.external_id] for m in members]
         # #4300: the exposure is judged on the latest observation, never on the drift's first one.
@@ -747,6 +772,8 @@ async def close_declared_drift_cases(
             events.frame(case, "state", now)
     if skipped_locked:
         logger.info("CTEM drift close: %d case(s) held by another writer, left to the next sweep", skipped_locked)
+    if skipped_validating:
+        logger.info("CTEM drift close: %d case(s) wait for an approved validation, left open", skipped_validating)
     if resolved:
         await db.flush()
     return resolved

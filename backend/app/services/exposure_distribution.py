@@ -233,34 +233,137 @@ def keep_finding(finding: Mapping[str, Any], filters: Mapping[str, Any] | None) 
     return not excluded or str(finding.get("source_provider") or "").strip().lower() not in excluded
 
 
-# --------------------------------------------------------------------------- gate filter (#5062)
+# --------------------------------------------------------------------------- asset scope (#5136, #5062)
 
-#: The sync filter key of the gate filter (Sam, 11 Dec 2026): on, only the findings whose signal passed the
-#: scope gate and joined a case leave; off (the default), every finding the other filters select leaves.
-CASES_ONLY_FILTER = "finding_cases_only"
-#: The skip reason of a finding the gate filter keeps home.
+#: The sync filter key of the asset scope (Sam, 12 Dec 2026), three nested levels, each a subset of the one above:
+#: ``all`` every finding the other filters select, with or without an inventory asset; ``inventory`` (the default)
+#: the findings that sit on an inventory asset, case or not; ``cases`` those of them whose signal joined a case.
+SCOPE_FILTER = "finding_scope"
+SCOPE_ALL, SCOPE_INVENTORY, SCOPE_CASES = "all", "inventory", "cases"
+SCOPES: tuple[str, ...] = (SCOPE_ALL, SCOPE_INVENTORY, SCOPE_CASES)
+#: The #5062 box the scope replaces: a sync saved with it on reads as ``cases`` until its migration runs.
+LEGACY_CASES_ONLY_FILTER = "finding_cases_only"
+#: The skip reasons of a finding the scope keeps home.
+NOT_ON_INVENTORY = "not_on_inventory"
 NOT_A_CASE = "not_a_case"
 
 
+def finding_scope(filters: Mapping[str, Any] | None) -> str:
+    """The asset scope a sync's filters name (pure): :data:`SCOPE_INVENTORY` when none is saved."""
+    f = filters or {}
+    raw = str(f.get(SCOPE_FILTER) or "").strip().lower()
+    if raw in SCOPES:
+        return raw
+    return SCOPE_CASES if f.get(LEGACY_CASES_ONLY_FILTER) is True else SCOPE_INVENTORY
+
+
 def cases_only(filters: Mapping[str, Any] | None) -> bool:
-    return (filters or {}).get(CASES_ONLY_FILTER) is True
+    return finding_scope(filters) == SCOPE_CASES
+
+
+def on_inventory(finding: Mapping[str, Any], index: Mapping[str, str]) -> bool:
+    """Whether *finding* sits on an inventory asset: its asset key or an identity key names one (pure)."""
+    from app.services.exposure_distribution_opencrq import match_asset
+
+    _asset, reason = match_asset(finding, index)
+    return reason != "asset_unresolved"
 
 
 async def gate_filter(
-    db: Any, organization_id: Any, findings: list[dict[str, Any]], filters: Mapping[str, Any] | None
-) -> tuple[list[dict[str, Any]], int]:
-    """``(kept, excluded)``: with the gate filter on, the findings backed by a case; else *findings* whole.
+    db: Any,
+    organization_id: Any,
+    findings: list[dict[str, Any]],
+    filters: Mapping[str, Any] | None,
+    *,
+    assets: Mapping[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """``(kept, skipped)``: the findings the sync's asset scope keeps, and the others counted by reason.
 
-    An excluded finding is counted under :data:`NOT_A_CASE` by the caller, never dropped silently; it leaves
-    the run, so what this sync pushed for it is withdrawn, as for any finding out of the filters.
+    ``all`` keeps *findings* whole; ``inventory`` keeps those on an asset of *assets* (the XTM One inventory,
+    ``{asset id: rows}``), the rest counted :data:`NOT_ON_INVENTORY`; ``cases`` then keeps those whose signal
+    joined a case, the rest counted :data:`NOT_A_CASE`. An excluded finding leaves the run, so what this sync
+    pushed for it is withdrawn, as for any finding out of the filters. Without *assets* the inventory step is
+    skipped (a caller that holds no inventory).
     """
-    if not cases_only(filters) or not findings or organization_id is None:
-        return findings, 0
-    from app.services.exposure_findings import case_backed
+    scope = finding_scope(filters)
+    skipped: dict[str, int] = {}
+    if scope == SCOPE_ALL or not findings:
+        return findings, skipped
+    kept = findings
+    if assets is not None:
+        from app.services.exposure_distribution_opencrq import asset_key_index
 
-    backed = await case_backed(db, organization_id, findings)
-    kept = [f for f in findings if str(f.get("id") or "") in backed]
-    return kept, len(findings) - len(kept)
+        index = asset_key_index(assets)
+        kept = [f for f in findings if on_inventory(f, index)]
+        if len(kept) < len(findings):
+            skipped[NOT_ON_INVENTORY] = len(findings) - len(kept)
+    if scope == SCOPE_CASES and kept and organization_id is not None:
+        from app.services.exposure_findings import case_backed
+
+        backed = await case_backed(db, organization_id, kept)
+        cased = [f for f in kept if str(f.get("id") or "") in backed]
+        if len(cased) < len(kept):
+            skipped[NOT_A_CASE] = len(kept) - len(cased)
+        kept = cased
+    return kept, skipped
+
+
+#: The filters :func:`explain_zero` removes one after another, in the order the card names them.
+ZERO_STEPS: tuple[str, ...] = ("provider", "kind", "severity", "kev", "cvss", "epss")
+
+
+async def explain_zero(db: Any, organization_id: Any, filters: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Why a run found nothing in scope (#5136): the open findings of the layer, then what each filter removed.
+
+    ``{"layer_open": N, "removed_by": {step: M}, "biggest": step}``: the open findings of the organization, then
+    the count each filter of :data:`ZERO_STEPS` took away, applied in that order; ``biggest`` names the step that
+    removed the most (``""`` when the layer itself is empty). Never raises: ``{}`` when the count fails.
+    """
+    from dataclasses import replace
+
+    from sqlalchemy import func, select
+
+    from app.models.exposure_finding import ExposureFinding as F
+    from app.services.exposure_distribution_opencrq import finding_filter
+    from app.services.exposure_findings import FindingFilter, filter_clauses
+
+    if organization_id is None:
+        return {}
+    full = finding_filter(filters)
+    steps = {
+        "provider": {"providers": full.providers},
+        "kind": {"kinds": full.kinds, "cve_code_flaws_as_vulnerabilities": full.cve_code_flaws_as_vulnerabilities},
+        "severity": {"severities": full.severities},
+        "kev": {"kev": full.kev},
+        "cvss": {"min_cvss": full.min_cvss},
+        "epss": {"min_epss": full.min_epss},
+    }
+    flt = FindingFilter(states=("open",))
+    try:
+
+        async def count(f: FindingFilter) -> int:
+            stmt = select(func.count()).select_from(F).where(*filter_clauses(organization_id, f))
+            # A savepoint of its own: a failed count never leaves the run's transaction to roll back.
+            async with db.begin_nested():
+                return int((await db.execute(stmt)).scalar() or 0)
+
+        total = await count(flt)
+        out: dict[str, Any] = {"layer_open": total, "removed_by": {}}
+        left = total
+        for step in ZERO_STEPS:
+            flt = replace(flt, **steps[step])
+            now = await count(flt) if left else 0
+            if left - now:
+                out["removed_by"][step] = left - now
+            left = now
+    except Exception:  # an explanation never fails the run
+        import logging
+
+        logging.getLogger(__name__).debug("findings zero not explained", exc_info=True)
+        return {}
+    removed = out["removed_by"]
+    out["biggest"] = max(removed, key=removed.get) if removed else ""
+    return out
 
 
 def with_purged(filters: Mapping[str, Any] | None, provider: str) -> dict[str, Any]:
@@ -331,6 +434,9 @@ def destination_view(sync: Any) -> dict[str, Any]:
         "partial": bool(block.get("partial")),
         "in_scope": int(block["in_scope"]) if isinstance(block.get("in_scope"), int) else None,
         "skipped": skip_counts(block.get("skipped")),
+        # #5136: why nothing was in scope (the layer total, then what each filter removed), when it was 0.
+        "zero": dict(block["zero"]) if isinstance(block.get("zero"), Mapping) else None,
+        "scope": finding_scope(getattr(sync, "filters", None)),
         "error": str(block.get("error") or ""),
         "last_run_at": last_run.isoformat() if last_run else None,
         "last_success_at": block.get("last_success_at"),

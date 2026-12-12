@@ -701,6 +701,12 @@ async def _read_vulnerabilities(http: Any, headers: dict[str, str], result: Endp
         return
     machines = {r["external_id"]: r for r in result.rows if r["external_id"]}
     result.findings = defender_vulnerabilities_by_machine(entries, machines)
+    logger.info(
+        "Defender vulnerability export read: %d rows, %d findings on %d machines",
+        len(entries),
+        sum(len(v) for v in result.findings.values()),
+        sum(1 for v in result.findings.values() if v),
+    )
 
 
 async def _read_owners(
@@ -785,12 +791,14 @@ async def read_defender(token: str, filters: dict[str, Any], *, limit: int, clie
             result.error = None
             result.software_unread = set(wanted)
             result.software_error = inv_err
-            return result
-        by_machine = defender_software_by_machine(inventory)
-        for machine_id, software in by_machine.items():
-            if machine_id in wanted:
-                result.software[machine_id] = software
-                result.software_rows += len(software)
+        else:
+            by_machine = defender_software_by_machine(inventory)
+            for machine_id, software in by_machine.items():
+                if machine_id in wanted:
+                    result.software[machine_id] = software
+                    result.software_rows += len(software)
+        # #5136: the vulnerability export is its own read (Vulnerability.Read.All), read whatever the software
+        # inventory answered: an unreadable inventory no longer leaves the findings layer empty.
         await _read_vulnerabilities(http, headers, result)
         return result
     except Exception as exc:

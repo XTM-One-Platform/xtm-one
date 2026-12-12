@@ -51,9 +51,9 @@ FILTER_KEYS: tuple[str, ...] = (
     "finding_kev",
     "finding_min_cvss",
     "finding_min_epss",
-    # #5062 gate filter (Sam, 11 Dec 2026): on, only the findings whose signal passed the gates and joined a
-    # case leave; off (the default), every finding the other filters select leaves, whatever the gates.
-    "finding_cases_only",
+    # #5136 asset scope (Sam, 12 Dec 2026), replacing the #5062 cases-only box: ``all``, ``inventory`` (the
+    # default: the findings on the inventory's assets, case or not) or ``cases``.
+    distribution.SCOPE_FILTER,
 )
 #: OpenCTI (#4944): the marking definitions (STIX ids) set on every object of the push, chosen in the dialog.
 MARKINGS_KEY = "markings"
@@ -129,8 +129,12 @@ def clean_filters(module: str, raw: Mapping[str, Any] | None) -> dict[str, Any]:
             out[key] = values[:50]
     if raw.get("finding_kev") is True:
         out["finding_kev"] = True
-    if raw.get("finding_cases_only") is True:
-        out["finding_cases_only"] = True
+    scope = str(raw.get(distribution.SCOPE_FILTER) or "").strip().lower()
+    if scope and scope not in distribution.SCOPES:
+        raise DestinationRefusedError(422, f"{distribution.SCOPE_FILTER} takes one of {', '.join(distribution.SCOPES)}")
+    if scope or distribution.LEGACY_CASES_ONLY_FILTER in raw:
+        # Saved when chosen (the legacy box reads as cases); unsaved, the run applies the default, inventory.
+        out[distribution.SCOPE_FILTER] = scope or distribution.finding_scope(raw)
     for key, top in (("finding_min_cvss", 10.0), ("finding_min_epss", 1.0)):
         value = raw.get(key)
         if value in (None, ""):
@@ -265,7 +269,11 @@ async def module_view(db: AsyncSession, module: str, user_id: uuid.UUID) -> dict
         "markings_choosable": module == "opencti",
         "sync_id": str(sync.id) if sync is not None else None,
         "run_as_user_id": str(sync.owner_user_id) if sync is not None and sync.owner_user_id else None,
-        "filters": {k: filters[k] for k in filter_keys(module) if k in filters},
+        "filters": {
+            **{k: filters[k] for k in filter_keys(module) if k in filters},
+            # #5136: the level the run applies, named even on a sync saved before the scope existed.
+            distribution.SCOPE_FILTER: distribution.finding_scope(filters),
+        },
         "saved_markings": saved_markings(filters) if module == "opencti" else [],
         "destination": distribution.destination_view(sync)
         if sync is not None and distribution.is_destination(sync)
