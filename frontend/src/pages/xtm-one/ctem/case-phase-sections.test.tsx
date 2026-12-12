@@ -288,6 +288,46 @@ describe("Scoping section (#2798)", () => {
     expect(screen.getByTestId("ctem-case-scoping-details-summary")).toHaveTextContent("Relevant: 72 against a bar of 60.");
   });
 
+  it("never draws the visible summary a second time in Details (#5132 UX r1 B2)", () => {
+    const summary = "The vulnerable agent runs on the payment gateway only.";
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseScoping
+          state="analyzing"
+          gates={[]}
+          history={[]}
+          scoping={scoping({ summary, earlier_count: 1, earlier: [{ verdict: "unproven", at: "2026-12-01T09:00:00Z", source: "note", summary: "No read yet." }] })}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("ctem-case-scoping-summary")).toHaveTextContent(summary);
+    act(() => screen.getByTestId("ctem-case-scoping-details-toggle").click());
+    expect(screen.getByTestId("ctem-case-scoping-details")).toBeInTheDocument();
+    expect(screen.queryByTestId("ctem-case-scoping-details-summary")).toBeNull();
+  });
+
+  it("draws every scoping Details fact with the shared icon row, never a page-local <dt> (#5132 UX r1 B1)", () => {
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseScoping
+          state="analyzing"
+          gates={[]}
+          history={[]}
+          scoping={scoping({ earlier_count: 1, earlier: [{ verdict: "unproven", at: "2026-12-01T09:00:00Z", source: "note", summary: "No read yet." }] })}
+        />
+      </MemoryRouter>,
+    );
+    act(() => screen.getByTestId("ctem-case-scoping-details-toggle").click());
+    const terms = within(screen.getByTestId("ctem-case-scoping-details")).getAllByRole("term");
+    expect(terms.length).toBeGreaterThan(0);
+    for (const term of terms) expect(term).toHaveAttribute("data-icon");
+    const dir = join(process.cwd(), "src/pages/xtm-one/ctem");
+    const dtRows = (file: string) => (readFileSync(join(dir, file), "utf8").match(/<dt[\s>]/g) ?? []).length;
+    // The case record cards draw their Details rows through CaseDetailField alone.
+    expect(dtRows("CasePhaseSections.tsx")).toBe(0);
+    expect(dtRows("GateDecisionRecord.tsx")).toBe(1);
+  });
+
   it("never draws the assets, keeps context and earlier verdicts in a closed Details (#5128)", () => {
     renderWithProviders(
       <MemoryRouter>

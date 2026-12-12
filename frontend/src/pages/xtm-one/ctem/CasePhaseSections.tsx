@@ -15,7 +15,7 @@
  *
  * Each is left out of the page while it holds nothing (#2786).
  */
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { IconName } from "@filigran/design-system";
 import { BadgeFocusTrigger } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -28,13 +28,13 @@ import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { ACCEPT_RISK_GATE, CLOSE_WITHOUT_RETEST_GATE, GATE_LABEL, GATE_SHORT_LABEL, SCOPING_GATE } from "./case-gates";
 import { EVIDENCE_REQUEST_STATUS_LABEL, evidenceRequestStep } from "./case-events";
-import { CASE_SECTION_ICON, CaseCardTitleText, CaseFactChip, CaseIcon } from "./case-icons";
+import { CASE_FACT_ICON, CASE_SECTION_ICON, CaseCardTitleText, CaseFactChip, CaseIcon } from "./case-icons";
 import { CaseDetailsDisclosure } from "./CaseDetailsDisclosure";
 import { CaseFoldToggle, useCaseFold } from "./case-fold";
 import { validationProviderKey, validationProviderName } from "./validation-provider";
 import { useHideEmptySection } from "./CaseSectionReason";
 import { CaseWaitingGates, isClosureDecision, isScopingDecision, waitingGateRecords } from "./CaseWaitingGates";
-import { GateDecisionRecord, caseDateOptions, gateAnswererName, gateRecordOf } from "./GateDecisionRecord";
+import { CaseDetailField, GateDecisionRecord, caseDateOptions, gateAnswererName, gateRecordOf } from "./GateDecisionRecord";
 
 /** One evidence request of a case, its newest status (#2798). */
 export interface EvidenceRequest {
@@ -147,6 +147,15 @@ const SCOPING_FACTOR_ICON: Record<keyof typeof SCOPING_FACTOR_LABEL, IconName> =
   activity: "activity",
 };
 
+/** The icon of each fact of the scoping Details (#5132 UX r1 B1), drawn by the shared CaseDetailField row. */
+const SCOPING_DETAIL_ICON = {
+  summary: CASE_FACT_ICON.comment,
+  override: "thermometer",
+  evidence: "search",
+  context: CASE_FACT_ICON.meaning,
+  earlier: CASE_SECTION_ICON.history,
+} as const satisfies Record<string, IconName>;
+
 /** Hunts a scoping record shows before the shared fold (#5128). */
 const HUNTS_SHOWN = 3;
 
@@ -245,6 +254,13 @@ function ScopingRecord({ record }: { record: CtemCaseScopingRecord }) {
       relevanceText,
       relevance ? `relevant ${relevance.score ?? ""} against a bar of ${relevance.bar ?? ""}` : null,
     ]);
+  // The visible summary is repeated in Details only when its two lines clip it (#5132 UX r1 B2).
+  const summaryRef = useRef<HTMLParagraphElement>(null);
+  const [summaryClamped, setSummaryClamped] = useState(false);
+  useLayoutEffect(() => {
+    const node = summaryRef.current;
+    setSummaryClamped(!!node && node.scrollHeight > node.clientHeight);
+  }, [summaryShown, record.summary]);
   const huntDetails = record.hunts.filter((hunt) => hunt.query_summary || hunt.window);
   const hasDetails =
     !!record.summary || huntDetails.length > 0 || context.length > 0 || record.earlier.length > 0 || !!relevance?.override;
@@ -299,25 +315,25 @@ function ScopingRecord({ record }: { record: CtemCaseScopingRecord }) {
         </>
       )}
       {summaryShown && (
-        <p className="min-w-0 line-clamp-2 break-words" data-testid="ctem-case-scoping-summary">
+        <p ref={summaryRef} className="min-w-0 line-clamp-2 break-words" data-testid="ctem-case-scoping-summary">
           {record.summary}
         </p>
       )}
       {hasDetails && (
         <CaseDetailsDisclosure toggleTestId="ctem-case-scoping-details-toggle" panelTestId="ctem-case-scoping-details">
           <dl className="flex min-w-0 flex-col gap-1">
-            {record.summary && (
-              <ScopingFact label={t_i18n("Summary")} testId="ctem-case-scoping-details-summary">
+            {record.summary && (!summaryShown || summaryClamped) && (
+              <CaseDetailField label={t_i18n("Summary")} icon={SCOPING_DETAIL_ICON.summary} testId="ctem-case-scoping-details-summary">
                 <span className="min-w-0 whitespace-pre-line break-words">{record.summary}</span>
-              </ScopingFact>
+              </CaseDetailField>
             )}
             {relevance?.override && (
-              <ScopingFact label={t_i18n("Relevance override")} testId="ctem-case-scoping-override">
+              <CaseDetailField label={t_i18n("Relevance override")} icon={SCOPING_DETAIL_ICON.override} testId="ctem-case-scoping-override">
                 {relevance.override}
-              </ScopingFact>
+              </CaseDetailField>
             )}
             {huntDetails.length > 0 && (
-              <ScopingFact label={t_i18n("Evidence")} testId="ctem-case-scoping-details-hunts">
+              <CaseDetailField label={t_i18n("Evidence")} icon={SCOPING_DETAIL_ICON.evidence} testId="ctem-case-scoping-details-hunts">
                 <ul className="flex min-w-0 flex-col gap-0.5">
                   {huntDetails.map((hunt, index) => (
                     <li key={`${hunt.source ?? ""}-${index}`} className="min-w-0 break-words">
@@ -325,15 +341,15 @@ function ScopingRecord({ record }: { record: CtemCaseScopingRecord }) {
                     </li>
                   ))}
                 </ul>
-              </ScopingFact>
+              </CaseDetailField>
             )}
             {context.length > 0 && (
-              <ScopingFact label={t_i18n("Context read")} testId="ctem-case-scoping-context">
+              <CaseDetailField label={t_i18n("Context read")} icon={SCOPING_DETAIL_ICON.context} testId="ctem-case-scoping-context">
                 {intl.formatList(context, { type: "conjunction" })}
-              </ScopingFact>
+              </CaseDetailField>
             )}
             {record.earlier.length > 0 && (
-              <ScopingFact label={t_i18n("Earlier verdicts")} testId="ctem-case-scoping-earlier">
+              <CaseDetailField label={t_i18n("Earlier verdicts")} icon={SCOPING_DETAIL_ICON.earlier} testId="ctem-case-scoping-earlier">
                 <ul className="flex min-w-0 flex-col gap-0.5">
                   {record.earlier.map((earlier, index) => (
                     <li key={`${earlier.at}-${index}`} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
@@ -347,21 +363,11 @@ function ScopingRecord({ record }: { record: CtemCaseScopingRecord }) {
                     </li>
                   ))}
                 </ul>
-              </ScopingFact>
+              </CaseDetailField>
             )}
           </dl>
         </CaseDetailsDisclosure>
       )}
-    </div>
-  );
-}
-
-/** One fact of the scoping Details: its label, then its value, as the gate record's Details draw theirs. */
-function ScopingFact({ label, testId, children }: { label: string; testId: string; children: ReactNode }) {
-  return (
-    <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1" data-testid={testId}>
-      <dt className="text-default-secondary">{label}</dt>
-      <dd className="min-w-0 break-words">{children}</dd>
     </div>
   );
 }
