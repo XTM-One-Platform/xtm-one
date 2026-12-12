@@ -1,0 +1,274 @@
+"""Platform imports run in the background (#5216): the job lifecycle, overlap, timeout, progress and the pager guard."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import uuid
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from app.services import import_progress
+from app.services import organization_import_jobs as jobs
+
+StrSet = set[str]
+
+
+class FakeRedis:
+    """The few Redis calls the job store makes, in memory."""
+
+    def __init__(self) -> None:
+        self.values: dict[str, Any] = {}
+        self.sets: dict[str, StrSet] = {}
+        self.published: list[tuple[str, str]] = []
+
+    async def get(self, key: str) -> Any:
+        return self.values.get(key)
+
+    async def set(self, key: str, value: Any, *, ex: int | None = None, nx: bool = False) -> bool:
+        if nx and key in self.values:
+            return False
+        self.values[key] = value
+        return True
+
+    async def exists(self, key: str) -> int:
+        return int(key in self.values)
+
+    async def expire(self, key: str, seconds: int) -> bool:
+        return key in self.values
+
+    async def delete(self, key: str) -> int:
+        return int(self.values.pop(key, None) is not None)
+
+    async def sadd(self, key: str, member: str) -> int:
+        self.sets.setdefault(key, StrSet()).add(member)
+        return 1
+
+    async def srem(self, key: str, member: str) -> int:
+        self.sets.get(key, StrSet()).discard(member)
+        return 1
+
+    async def smembers(self, key: str) -> list[str]:
+        return sorted(self.sets.get(key, ()))
+
+    async def publish(self, channel: str, message: str) -> int:
+        self.published.append((channel, message))
+        return 1
+
+
+@pytest.fixture
+def store(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    redis = FakeRedis()
+    dispatched: list[dict[str, Any]] = []
+    notified: list[dict[str, Any]] = []
+
+    async def fake_redis() -> FakeRedis:
+        return redis
+
+    async def fake_dispatch(job: dict[str, Any]) -> None:
+        dispatched.append(job)
+
+    async def fake_notify(job: dict[str, Any]) -> None:
+        notified.append(dict(job))
+
+    monkeypatch.setattr(jobs, "_redis", fake_redis)
+    monkeypatch.setattr(jobs, "_dispatch", fake_dispatch)
+    monkeypatch.setattr(jobs, "notify", fake_notify)
+    monkeypatch.setattr(jobs, "HEARTBEAT_SECONDS", 0.01)
+    return {"redis": redis, "dispatched": dispatched, "notified": notified}
+
+
+ADMIN = SimpleNamespace(id=uuid.uuid4(), email="admin@example.com")
+
+
+async def _start(**extra: Any) -> tuple[dict[str, Any], bool]:
+    return await jobs.start(ADMIN, section="assets", source="defender", filters={}, **extra)
+
+
+async def test_start_answers_at_once_with_a_queued_job_and_hands_it_over(store: dict[str, Any]) -> None:
+    job, started = await _start(keep_in_sync=True)
+    assert started is True
+    assert job["state"] == jobs.QUEUED
+    assert job["keep_in_sync"] is True
+    assert job["started_by_email"] == "admin@example.com"
+    assert [d["id"] for d in store["dispatched"]] == [job["id"]]
+    listed = await jobs.list_jobs()
+    assert [j["id"] for j in listed] == [job["id"]]
+    # The filters stay on the server: the table never reads them back.
+    assert "filters" not in listed[0]
+
+
+async def test_a_second_start_of_the_same_source_answers_the_running_one(store: dict[str, Any]) -> None:
+    first, _ = await _start()
+    again, started = await _start()
+    assert started is False
+    assert again["id"] == first["id"]
+    assert len(store["dispatched"]) == 1
+    # Another section of the same platform is another job.
+    other, started_other = await jobs.start(ADMIN, section="software", source="defender", filters={})
+    assert started_other is True and other["id"] != first["id"]
+
+
+async def test_a_run_records_its_progress_then_done_with_counts(
+    store: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[dict[str, Any]] = []
+
+    async def fake_run(job: dict[str, Any]) -> dict[str, Any]:
+        import_progress.page("devices", 100)
+        import_progress.page("devices", 50)
+        await asyncio.sleep(0.05)
+        seen.append(json.loads(store["redis"].values[jobs._job_key("assets", "defender")]))
+        import_progress.page("software", 7)
+        return {"new": 3, "updated": 2, "removed": 1, "skipped": 0, "read": 150}
+
+    monkeypatch.setattr(jobs, "_run", fake_run)
+    job, _ = await _start()
+    await jobs.run_job(job["id"], "assets", "defender")
+    # While it ran, the job said running with the pages read so far.
+    assert seen[0]["state"] == jobs.RUNNING
+    assert seen[0]["progress"] == {"phase": "devices", "pages": 2, "rows": 150, "total_rows": 150}
+    done = (await jobs.list_jobs())[0]
+    assert done["state"] == jobs.DONE
+    assert done["result"]["new"] == 3 and done["result"]["removed"] == 1
+    assert "duration_seconds" in done["result"]
+    assert done["progress"] == {"phase": "software", "pages": 1, "rows": 7, "total_rows": 157}
+    assert done["ended_at"] and done["error"] is None
+    # The lock is free: a new start is a new job, and the person was told.
+    assert [n["state"] for n in store["notified"]] == [jobs.DONE]
+    again, started = await _start()
+    assert started is True and again["id"] != job["id"]
+
+
+async def test_a_refused_import_ends_failed_with_its_reason(
+    store: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fake_run(job: dict[str, Any]) -> dict[str, Any]:
+        raise jobs.ImportRefusedError(422, "microsoft defender for endpoint: HTTP 403 (Machine.Read.All missing)")
+
+    monkeypatch.setattr(jobs, "_run", fake_run)
+    job, _ = await _start()
+    await jobs.run_job(job["id"], "assets", "defender")
+    failed = (await jobs.list_jobs())[0]
+    assert failed["state"] == jobs.FAILED
+    assert failed["error"] == "microsoft defender for endpoint: HTTP 403 (Machine.Read.All missing)"
+    assert [n["state"] for n in store["notified"]] == [jobs.FAILED]
+
+
+async def test_an_unexpected_error_ends_failed_named(store: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_run(job: dict[str, Any]) -> dict[str, Any]:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(jobs, "_run", fake_run)
+    job, _ = await _start()
+    await jobs.run_job(job["id"], "assets", "defender")
+    failed = (await jobs.list_jobs())[0]
+    assert failed["state"] == jobs.FAILED
+    assert failed["error"].startswith("RuntimeError")
+
+
+async def test_a_run_past_its_limit_is_stopped_and_failed(
+    store: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def slow_run(job: dict[str, Any]) -> dict[str, Any]:
+        await asyncio.sleep(10)
+        return {}
+
+    monkeypatch.setattr(jobs, "_run", slow_run)
+    job, _ = await _start()
+    await jobs.run_job(job["id"], "assets", "defender", timeout=0.05)
+    failed = (await jobs.list_jobs())[0]
+    assert failed["state"] == jobs.FAILED
+    assert failed["error"] == jobs.TIMEOUT_ERROR
+    assert [n["state"] for n in store["notified"]] == [jobs.FAILED]
+
+
+async def test_a_job_whose_runner_died_reads_failed_and_frees_the_source(store: dict[str, Any]) -> None:
+    job, _ = await _start()
+    # The worker died: its lock lapsed while the job still said queued.
+    await store["redis"].delete(jobs._lock_key("assets", "defender"))
+    stale = (await jobs.list_jobs())[0]
+    assert stale["state"] == jobs.FAILED
+    assert stale["error"] == jobs.INTERRUPTED_ERROR
+    again, started = await _start()
+    assert started is True and again["id"] != job["id"]
+
+
+async def test_a_stale_dispatch_of_an_ended_job_does_nothing(
+    store: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+
+    async def fake_run(job: dict[str, Any]) -> dict[str, Any]:
+        calls.append(job["id"])
+        return {}
+
+    monkeypatch.setattr(jobs, "_run", fake_run)
+    job, _ = await _start()
+    await jobs.run_job(job["id"], "assets", "defender")
+    await jobs.run_job(job["id"], "assets", "defender")
+    await jobs.run_job("another-id", "assets", "defender")
+    assert calls == [job["id"]]
+
+
+def test_the_notification_names_the_platform_and_the_counts() -> None:
+    done = {"source": "defender", "state": jobs.DONE, "result": {"new": 4, "updated": 1, "removed": 0, "skipped": 2}}
+    assert jobs.notification_text(done) == (
+        "Import from Microsoft Defender for Endpoint done",
+        "4 new, 1 updated, 0 removed, 2 skipped",
+    )
+    failed = {"source": "defender", "state": jobs.FAILED, "error": jobs.TIMEOUT_ERROR}
+    assert jobs.notification_text(failed) == ("Import from Microsoft Defender for Endpoint failed", jobs.TIMEOUT_ERROR)
+
+
+def test_the_bell_routes_a_finished_import_to_the_sources_table() -> None:
+    from datetime import UTC, datetime
+
+    from app.services import notification_feed as feed
+
+    assert "organization_import" in feed.NOTIFICATION_KINDS
+    activity = SimpleNamespace(
+        id=uuid.uuid4(),
+        activity_type="notification",
+        agent_name=None,
+        title="Import from Microsoft Defender for Endpoint failed",
+        summary=jobs.TIMEOUT_ERROR,
+        extra_data={"notification_source": jobs.NOTIFICATION_SOURCE, "state": "failed"},
+        created_at=datetime.now(UTC),
+    )
+    item = feed.present_activity(activity, flows_enabled=False)
+    assert item is not None
+    assert item.kind == "organization_import"
+    assert item.route == jobs.SOURCES_ROUTE
+    assert item.critical is True
+
+
+def test_progress_outside_a_job_is_a_no_op() -> None:
+    assert import_progress.CURRENT.get() is None
+    import_progress.page("devices", 10)
+    import_progress.phase("software")
+
+
+async def test_the_microsoft_pager_stops_on_a_repeated_next_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import organization_context_microsoft as ms
+
+    calls: list[str] = []
+
+    async def fake_get_json(client: Any, url: str, headers: dict[str, str], source: str) -> tuple[dict[str, Any], str]:
+        calls.append(url)
+        # A tenant that answers the same next link forever.
+        return {"value": [{"id": len(calls)}], "@odata.nextLink": "https://api.example/page2"}, ""
+
+    monkeypatch.setattr(ms, "_get_json", fake_get_json)
+    progress = import_progress.Progress()
+    token = import_progress.CURRENT.set(progress)
+    try:
+        items, cut, err = await ms._paged(None, "https://api.example/page1", {}, "defender", 1_000, phase="devices")
+    finally:
+        import_progress.CURRENT.reset(token)
+    assert calls == ["https://api.example/page1", "https://api.example/page2"]
+    assert len(items) == 2 and cut is False
+    assert err == f"defender: {ms.PAGE_LOOP}"
+    assert progress.phase == "devices" and progress.pages == 2 and progress.rows == 2

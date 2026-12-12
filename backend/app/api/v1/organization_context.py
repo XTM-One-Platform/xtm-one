@@ -2864,68 +2864,108 @@ async def apply_organization_import(
     The source is read whole, page by page, whatever its size (#3923: no preview
     step, no run cap). A platform that cannot be read is 422 with its reason,
     nothing saved; another save since *based_on_version* (when given) is 409.
+    The import dialog starts a background job instead (``POST /import/jobs``, #5216);
+    this call stays for the short reads that wait on their answer (the OpenAEV group refresh).
     """
-    from app.services import organization_context_import as imp
+    from app.services import organization_import_jobs as jobs
 
-    plan, version = await imp.preview_import(
-        db,
-        user_id=admin.id,
-        section=body.section,
-        source=body.source,
-        filters=body.filters,
-        batch_type=body.batch_type,
-        remove_gone=body.remove_gone,
-    )
-    # The records' first-touch import (#1543) lands whatever the answer below.
-    await db.commit()
-    if plan.error:
-        raise HTTPException(status_code=422, detail=plan.error)
-    if body.based_on_version is not None and body.based_on_version != version:
-        raise HTTPException(status_code=409, detail="The profile changed while importing. Import again.")
-    response = ImportPreviewResponse(based_on_version=version, plan=plan.as_dict())
-    if plan.on_records:
-        # Assets and asset groups (#1543): row writes on the records, no profile version, no 5,000 cap.
-        from app.services.audit import log_audit
-
-        written = await imp.apply_record_import(db, plan, actor=f"import:{admin.id}") if plan.has_writes else 0
-        # #5136: the findings are stored even when the software inventory was not read.
-        changed = await imp.store_endpoint_software(db, plan, user_id=admin.id) if plan.software or plan.findings else 0
-        await log_audit(
-            db,
-            user=admin,
-            action="update",
-            entity_type="organization_context",
-            entity_id=str(plan.organization_id),
-            entity_name=plan.section,
-            summary=imp.provenance(plan, body.filters)[imp.SECTION_FIELD[plan.section]]["basis"],
-            details={"section": plan.section, "source": plan.source, "rows_written": written},
-        )
-        await db.commit()
-        response.applied = bool(written or changed)
-        return response
-    removes = plan.remove_gone and len(plan.gone) > len(plan.gone_kept)
-    if not (plan.new or plan.updated or removes) or plan.profile is None:
-        if not plan.error and plan.software:
-            # An endpoint source (#1251): only the software changed (a re-run with new versions).
-            changed = await imp.store_endpoint_software(db, plan, user_id=admin.id)
-            await db.commit()
-            response.applied = bool(changed)
-        return response
     try:
-        saved = await org_context.save_version(
-            db, plan.profile, source="draft", author_user_id=admin.id, sources=imp.provenance(plan, body.filters)
+        outcome = await jobs.apply_import(
+            db,
+            admin,
+            section=body.section,
+            source=body.source,
+            filters=body.filters,
+            batch_type=body.batch_type,
+            remove_gone=body.remove_gone,
+            based_on_version=body.based_on_version,
         )
-        if not plan.error and plan.software:
-            await imp.store_endpoint_software(db, plan, user_id=admin.id)
-        await db.commit()
-    except IntegrityError:
-        await db.rollback()
-        raise HTTPException(
-            status_code=409, detail="Another version was saved at the same time. Reload and import again."
-        ) from None
-    response.applied = True
-    response.version = saved.version
-    return response
+    except jobs.ImportRefusedError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+    return ImportPreviewResponse(
+        based_on_version=outcome.based_on_version,
+        plan=outcome.plan.as_dict(),
+        applied=outcome.applied,
+        version=outcome.version,
+    )
+
+
+class ImportJobRequest(ImportRequest):
+    #: The dialog also saves a sync of this import (said on the job, the sync itself is POST /syncs).
+    keep_in_sync: bool = False
+
+
+class ImportJobResponse(BaseModel):
+    """A platform import run in the background (#5216)."""
+
+    id: str
+    section: str
+    source: str
+    #: ``queued``, ``running``, ``done`` or ``failed``.
+    state: str
+    keep_in_sync: bool = False
+    queued_at: str | None = None
+    started_at: str | None = None
+    ended_at: str | None = None
+    #: ``{phase, pages, rows, total_rows}`` while it runs, the last one once it ended.
+    progress: dict[str, Any] | None = None
+    #: ``{new, updated, unchanged, skipped, removed, read, applied, version, duration_seconds, warning?}`` once done.
+    result: dict[str, Any] | None = None
+    #: Why it failed, in words.
+    error: str | None = None
+    started_by_email: str | None = None
+    #: False when a run of the same section and source was already in progress: this is that run.
+    started: bool = True
+
+
+@router.post("/import/jobs", response_model=ImportJobResponse, status_code=202)
+async def start_organization_import(
+    body: ImportJobRequest,
+    admin: User = Depends(require_admin),
+) -> ImportJobResponse:
+    """Start the import of one section from one platform in the background (#5216); answers at once.
+
+    The job reads and saves as :func:`apply_organization_import` does, under a hard timeout, and tells
+    the administrator when it ends. A run of the same section and source in progress is answered as is
+    (``started`` false): two never overlap.
+    """
+    from app.services import organization_import_jobs as jobs
+
+    try:
+        job, started = await jobs.start(
+            admin,
+            section=body.section,
+            source=body.source,
+            filters=body.filters,
+            batch_type=body.batch_type,
+            remove_gone=body.remove_gone,
+            keep_in_sync=body.keep_in_sync,
+        )
+    except jobs.ImportRefusedError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+    return ImportJobResponse(**job, started=started)
+
+
+async def _import_jobs_reader(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> User:
+    """Who follows the imports: the readers of the sources and syncs (``require_sync_reader``, defined below)."""
+    return await require_sync_reader(db, user)
+
+
+@router.get("/import/jobs", response_model=list[ImportJobResponse])
+async def list_organization_imports(
+    reader: User = Depends(_import_jobs_reader),
+) -> list[ImportJobResponse]:
+    """The platform imports of the last day, newest first (#5216): running ones with their progress."""
+    from app.services import organization_import_jobs as jobs
+
+    answers = [ImportJobResponse(**job) for job in await jobs.list_jobs()]
+    if not reader.is_admin:
+        # #5131: a reader follows the runs; the starting administrator's address stays with administrators.
+        answers = [answer.model_copy(update={"started_by_email": None}) for answer in answers]
+    return answers
 
 
 class OrganizationSyncRequest(BaseModel):
