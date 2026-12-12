@@ -281,7 +281,7 @@ _EXPOSURE_BRIEFING_PROMPT = (
     "manipulation (narratives, channels, events, attribution). Fraud = digital "
     "fraud (phishing, brand abuse, leaked credentials/cards, takedowns). Frame "
     "the entire briefing for THAT vertical.\n\n"
-    "Then call `get_organization` once: rank findings and next steps by "
+    "Then call `get_organization_context` once: rank findings and next steps by "
     "the sector, regions, primary assets, software and PIRs it returns, and say "
     "which fields you used. When a field is not filled, do not guess it: the "
     "briefing stays generic on that point (an administrator fills the profile in "
@@ -460,7 +460,7 @@ _STAGE_DEFS: list[dict] = [
         "name": "CTEM Prioritization Analyst",
         "icon": "Target",
         "focus": "whether attention is focused on what matters most",
-        "cyber": "which exposures to fix FIRST: weigh known-exploited (CISA KEV) and high-EPSS CVEs, indicator sightings (threats actually observed vs merely theoretical) and Priority Intelligence Requirements, and judge each against the organization's software inventory (get_organization) - a critical CVE in software they don't run is not a priority",
+        "cyber": "which exposures to fix FIRST: weigh known-exploited (CISA KEV) and high-EPSS CVEs, indicator sightings (threats actually observed vs merely theoretical) and Priority Intelligence Requirements, and judge each against the organization's software inventory (get_organization_context) - a critical CVE in software they don't run is not a priority",
         "fimi": "attribution focus - the share of channels attributed to a threat actor, narratives targeting imminent high-stakes events, and amplification",
         "fraud": "containment - live phishing infrastructure, leaked card/credential volume, and how much fraud is neutralized vs. still active",
     },
@@ -622,7 +622,7 @@ def _stage_prompt(d: dict) -> str:
         f"- fimi: {d['fimi']}.\n"
         f"- fraud: {d['fraud']}.\n\n"
         "Ground the analysis in the ORGANIZATION CONTEXT: call "
-        "get_organization (the profile saved in Settings, the only "
+        "get_organization_context (the profile saved in Settings, the only "
         "source of company context) for the software, primary assets, sector, "
         "PIRs and risk appetite, and judge what is actually relevant (e.g. "
         "whether a tracked CVE affects software they run, which assets matter "
@@ -3451,7 +3451,12 @@ CTEM_CONTROL_MEASUREMENT_RULE = (
     "whose pass does not close the case is never the recommended one; when no option on the instance can "
     "close it, the first and only decision is the structural one (connect a source that reads versions "
     "or measures the control), any interim scan offered inside that same decision as an extra that does "
-    "not close the case, never as a gate of its own before it. Nothing applies at all (no integration "
+    "not close the case, never as a gate of its own before it. A scanner connected as a signal source "
+    "(list_ctem_signal_sources on code_flaw or new_vulnerability: a GitHub Dependabot or code scanning "
+    "listener, a Defender, Tenable or other scanner sync) is a measuring source even when the software "
+    "inventory lists no scanner product; the card names the connected ones. A repository the "
+    "integration cannot read is an access gap to fix on the integration, never a missing source. "
+    "Nothing applies at all (no integration "
     "and no OpenAEV path): the decision says no measuring source connected, names it as the root cause "
     "and the integration to connect, no scan."
 )
@@ -4043,7 +4048,7 @@ CTEM_F1_ASSIGNMENTS: list[dict] = [
         "prompt": (
             "A relevant threat signal from OpenCTI is in the trigger below (signal_id, verdict). "
             "Read it with list_ctem_signals signal_id, then read the entity it names in OpenCTI. "
-            "Score its relevance against the organization profile (get_organization: "
+            "Score its relevance against the organization profile (get_organization_context: "
             "sector, regions, technology, PIRs) with this rule: " + CTEM_RELEVANCE_RULE + " Read the "
             "live PIR score in OpenCTI before relying on it, and stop with the reason when it is not relevant. "
             "When it is, name the profile entry it touches (a sector, a region, a technology, a "
@@ -4627,7 +4632,7 @@ BUILTIN_KNOWLEDGE_BASES: list[dict] = [
         # delete them (helpers.knowledge_base_content_lock, #1763).
         "user_content": True,
         # The CTEM assistant, briefing and stage analysts read the organization
-        # context of Settings (get_organization), never this knowledge
+        # context of Settings (get_organization_context), never this knowledge
         # base (#11464); the seed removes their former binding.
         "bind_to_agent_slugs": [
             "opencti-assistant",

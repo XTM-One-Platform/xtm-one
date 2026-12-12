@@ -13,23 +13,23 @@
 
 """The ``organization_context`` built-in group: change the organization profile (#11594).
 
-Every agent reads the profile with ``get_organization`` (core). This
+Every agent reads the profile with ``get_organization_context`` (core). This
 group is the write side, opt-in per agent like any other built-in group and
 off by default:
 
-- ``update_organization`` applies field changes at once, as a new
+- ``update_organization_context`` applies field changes at once, as a new
   profile version authored by the person the turn acts for, the agent and
   the basis kept per field (``organization_context_proposals.apply_changes``);
 - ``propose_organization_context_change`` stores a proposal an administrator
   reviews in Settings > Organization (the review path of #9484);
-- ``upsert_inventory_rows`` and ``remove_inventory_rows`` change rows of
+- ``upsert_organization_rows`` and ``remove_organization_rows`` change rows of
   one section keyed on source + external_id, hand rows never touched
   (``organization_context_rows``, #11888), preview first;
-- ``run_inventory_import`` runs the platform import of Settings >
+- ``run_organization_import`` runs the platform import of Settings >
   Organization (``organization_context_import``, #11780), preview first;
-- ``list_inventory_syncs``, ``create_inventory_sync`` and
-  ``run_inventory_sync`` read, schedule and run now the scheduled syncs;
-  ``update_inventory_sync`` changes one, only the fields passed
+- ``list_organization_syncs``, ``create_organization_sync`` and
+  ``run_organization_sync`` read, schedule and run now the scheduled syncs;
+  ``update_organization_sync`` changes one, only the fields passed
   of Settings > Organization > Syncs (``organization_context_sync``, #11913),
   saved by the administrator the turn acts for (#11888);
 - ``list_organization_proposals`` and ``decide_organization_proposal`` read
@@ -38,7 +38,7 @@ off by default:
 - ``list_organization_versions`` and ``restore_organization_version`` read
   the saved versions and restore fields from one, through the handlers of
   the Settings > Organization routes so every check is the same (#1676);
-  ``update_organization`` takes ``based_on_version``; the tools the
+  ``update_organization_context`` takes ``based_on_version``; the tools the
   profile's platform services declare (``organization_context_agent_tools``)
   join the group, named there, never here (invariant 18).
 
@@ -61,40 +61,14 @@ from app.tools.base import CallableToolExecutor, ToolDefinition
 from ._shared import logger
 
 ORGANIZATION_CONTEXT_WRITE_GROUP = "organization_context"
-#: The inventory writes, their own built-in group (#5188): bound and wired by the same administrator rule.
-INVENTORY_WRITE_GROUP = "inventory"
-ORGANIZATION_UPDATE_TOOL = "update_organization"
-# The inventory writes are named after their domain (#5188); the profile group still serves them.
-ORGANIZATION_UPSERT_ROWS_TOOL = "upsert_inventory_rows"
-ORGANIZATION_REMOVE_ROWS_TOOL = "remove_inventory_rows"
-ORGANIZATION_IMPORT_TOOL = "run_inventory_import"
-ORGANIZATION_LIST_SYNCS_TOOL = "list_inventory_syncs"
-ORGANIZATION_CREATE_SYNC_TOOL = "create_inventory_sync"
-ORGANIZATION_RUN_SYNC_TOOL = "run_inventory_sync"
-ORGANIZATION_UPDATE_SYNC_TOOL = "update_inventory_sync"
-#: [DEPRECATED] former name -> current name (#5188), answered for one release: a call under the
-#: former name runs the same handler (``ToolDefinition.aliases``) and an allow or deny list naming
-#: it keeps its meaning (``builtin_tool_aliases.RENAMED_BUILTIN_FUNCTIONS``).
-DEPRECATED_TOOL_NAMES: dict[str, str] = {
-    "update_organization_context": ORGANIZATION_UPDATE_TOOL,
-    "upsert_organization_rows": ORGANIZATION_UPSERT_ROWS_TOOL,
-    "remove_organization_rows": ORGANIZATION_REMOVE_ROWS_TOOL,
-    "run_organization_import": ORGANIZATION_IMPORT_TOOL,
-    "list_organization_syncs": ORGANIZATION_LIST_SYNCS_TOOL,
-    "create_organization_sync": ORGANIZATION_CREATE_SYNC_TOOL,
-    "run_organization_sync": ORGANIZATION_RUN_SYNC_TOOL,
-    "update_organization_sync": ORGANIZATION_UPDATE_SYNC_TOOL,
-}
-#: The functions of the ``inventory`` group (#5188); every other function of this module is the profile's.
-INVENTORY_WRITE_TOOL_NAMES: tuple[str, ...] = (
-    ORGANIZATION_UPSERT_ROWS_TOOL,
-    ORGANIZATION_REMOVE_ROWS_TOOL,
-    ORGANIZATION_IMPORT_TOOL,
-    ORGANIZATION_LIST_SYNCS_TOOL,
-    ORGANIZATION_CREATE_SYNC_TOOL,
-    ORGANIZATION_UPDATE_SYNC_TOOL,
-    ORGANIZATION_RUN_SYNC_TOOL,
-)
+ORGANIZATION_UPDATE_TOOL = "update_organization_context"
+ORGANIZATION_UPSERT_ROWS_TOOL = "upsert_organization_rows"
+ORGANIZATION_REMOVE_ROWS_TOOL = "remove_organization_rows"
+ORGANIZATION_IMPORT_TOOL = "run_organization_import"
+ORGANIZATION_LIST_SYNCS_TOOL = "list_organization_syncs"
+ORGANIZATION_CREATE_SYNC_TOOL = "create_organization_sync"
+ORGANIZATION_RUN_SYNC_TOOL = "run_organization_sync"
+ORGANIZATION_UPDATE_SYNC_TOOL = "update_organization_sync"
 ORGANIZATION_LIST_PROPOSALS_TOOL = "list_organization_proposals"
 ORGANIZATION_DECIDE_PROPOSAL_TOOL = "decide_organization_proposal"
 ORGANIZATION_VERSIONS_TOOL = "list_organization_versions"
@@ -119,24 +93,12 @@ SHARED_CONTEXT_CLAUSE = (
 #: Built-in groups only an administrator may bind to an agent.
 #: ``user_admin`` (``builtin_tools/user_admin.py``) is named here by its id, not
 #: imported, so this module stays the single owner of the set.
-ADMIN_BOUND_BUILTIN_TOOL_IDS: frozenset[str] = frozenset(
-    {ORGANIZATION_CONTEXT_WRITE_GROUP, INVENTORY_WRITE_GROUP, "user_admin"}
-)
-
-
-def former_names(name: str) -> tuple[str, ...]:
-    """The [DEPRECATED] names a call may still use for the tool *name* (#5188)."""
-    return tuple(former for former, current in DEPRECATED_TOOL_NAMES.items() if current == name)
+ADMIN_BOUND_BUILTIN_TOOL_IDS: frozenset[str] = frozenset({ORGANIZATION_CONTEXT_WRITE_GROUP, "user_admin"})
 
 
 def offers_organization_context_write(builtin_tool_ids, *, acting_user_id: str | None, acting_is_admin: bool) -> bool:
     """Whether a turn wires the write group: bound to the agent, for a known administrator."""
     return bool(acting_user_id) and acting_is_admin and ORGANIZATION_CONTEXT_WRITE_GROUP in (builtin_tool_ids or ())
-
-
-def offers_inventory_write(builtin_tool_ids: Any, *, acting_user_id: str | None, acting_is_admin: bool) -> bool:
-    """Whether a turn wires the inventory group (#5188): bound to the agent, for a known administrator."""
-    return bool(acting_user_id) and acting_is_admin and INVENTORY_WRITE_GROUP in (builtin_tool_ids or ())
 
 
 def refused_admin_bound_ids(requested, *, before=(), caller_is_admin: bool) -> list[str]:
@@ -150,7 +112,7 @@ def refused_admin_bound_ids(requested, *, before=(), caller_is_admin: bool) -> l
 #: Copilot mode (#1690): the profile is its identity alone, so a list section is never written.
 IDENTITY_ONLY_REFUSAL = (
     "Refused: on this platform the organization profile is its identity alone (name, sector, regions, size). "
-    "Use update_organization for those fields; nothing was changed."
+    "Use update_organization_context for those fields; nothing was changed."
 )
 
 
@@ -168,7 +130,7 @@ def records_busy_message() -> str:
 
 
 def _run_sync_failure(exc: BaseException) -> str:
-    """The answer of a run_inventory_sync call that raised (#4190): busy, transient, or the class named."""
+    """The answer of a run_organization_sync call that raised (#4190): busy, transient, or the class named."""
     from app.services import organization_context_sync as osync
     from app.services.organization_asset_records import OrganizationAssetsBusyError
 
@@ -190,14 +152,8 @@ def build_organization_context_write_tools(
     agent_name: str = "",
     conversation_id: str | None = None,
     include_proposal: bool = True,
-    group: str = ORGANIZATION_CONTEXT_WRITE_GROUP,
 ) -> tuple[list[ToolDefinition], CallableToolExecutor]:
-    """The write tools of one group, acting for *user_id* (an administrator).
-
-    *group* is ``organization_context`` (the profile) or ``inventory`` (its rows, imports
-    and syncs, #5188): the functions of the other group are left out of both the
-    definitions and the executor.
-    """
+    """The write tools of the profile, acting for *user_id* (an administrator)."""
 
     async def _update(
         organization: str = "", changes: list[Any] | None = None, based_on_version: int | None = None
@@ -628,6 +584,8 @@ def build_organization_context_write_tools(
                 if plan.error or not apply:
                     return json.dumps(answer, default=str)
                 if plan.on_records:
+                    # #5173: the findings layer first, kept even when the asset lock is busy.
+                    await imp.keep_findings_layer(db, plan, user_id=person.id)
                     # Assets and asset groups (#1543): row writes on the records, never a profile version.
                     written = await imp.apply_record_import(
                         db, plan, actor=(f"agent:{agent_name}" if agent_name else f"agent:{person.id}")[:120]
@@ -800,7 +758,7 @@ def build_organization_context_write_tools(
         try:
             wanted = uuid.UUID(str(sync_id))
         except ValueError:
-            return "Not saved: sync_id must be the id list_inventory_syncs gives."
+            return "Not saved: sync_id must be the id list_organization_syncs gives."
         passed = {
             key: value
             for key, value in {
@@ -826,7 +784,7 @@ def build_organization_context_write_tools(
                     return REFUSAL
                 sync = await db.get(OrganizationContextSync, wanted)
                 if sync is None:
-                    return "Not saved: no sync with that id. Read list_inventory_syncs."
+                    return "Not saved: no sync with that id. Read list_organization_syncs."
 
                 def _kept(name: str, stored: Any) -> Any:
                     return passed.get(name, stored)
@@ -881,7 +839,7 @@ def build_organization_context_write_tools(
             logger.warning("Organization sync update failed", exc_info=True)
             return "Error: the sync could not be saved right now. Say so; nothing was changed."
 
-    async def _run_sync(sync_id: str = "") -> str:
+    async def _run_sync(sync_id: str = "", preview: bool = False) -> str:
         import json
 
         from app.core.database import async_session
@@ -892,7 +850,7 @@ def build_organization_context_write_tools(
         try:
             wanted = uuid.UUID(str(sync_id))
         except ValueError:
-            return "Not run: sync_id must be the id list_inventory_syncs gives."
+            return "Not run: sync_id must be the id list_organization_syncs gives."
         try:
             async with async_session() as db:
                 person = await _admin(db)
@@ -900,10 +858,18 @@ def build_organization_context_write_tools(
                     return REFUSAL
                 sync = await db.get(OrganizationContextSync, wanted)
                 if sync is None:
-                    return "Not run: no sync with that id. Read list_inventory_syncs."
+                    return "Not run: no sync with that id. Read list_organization_syncs."
+                if preview is True:
+                    # Planned, never queued nor written; a disabled sync is previewed before it is re-enabled.
+                    described = _sync_dict(sync)
+                    outcome = await osync.preview_outbound(db, sync)
+                    await db.rollback()
+                    if "preview" not in outcome:
+                        return f"Not previewed: {outcome['error']}"
+                    return json.dumps({**outcome, "sync": described}, default=str)
                 if not sync.enabled or sync.paused_reason:
                     reason = sync.paused_reason or "the sync is disabled"
-                    return f"Not run: {reason}. Save it again with update_inventory_sync, then run it."
+                    return f"Not run: {reason}. Save it again with update_organization_sync, then run it."
                 # #4190: the run never happens in the tool call. It is queued for the scheduler's next
                 # tick, which records the outcome on last_run_at / last_result; the answer says why it
                 # may wait (the same sync running, another writer of the organization's assets).
@@ -1123,7 +1089,7 @@ def build_organization_context_write_tools(
             name=ORGANIZATION_UPDATE_TOOL,
             description=(
                 "Change the profile of your own or a tracked organization now, as a new version by the admin you "
-                "act for. Read get_organization first; send each field's whole new value (a list replaces "
+                "act for. Read get_organization_context first; send each field's whole new value (a list replaces "
                 "the list) with its basis, validated as Settings > Organization does. To leave the decision to an "
                 "admin, use propose_organization_context_change."
                 + SHARED_CONTEXT_CLAUSE
@@ -1236,7 +1202,7 @@ def build_organization_context_write_tools(
             description=(
                 "Keep one section in sync with a platform on a schedule (import rules: hand rows kept), or "
                 "section all for every section. Runs with your admin's token. Preview "
-                "with run_inventory_import first." + SHARED_CONTEXT_CLAUSE
+                "with run_organization_import first." + SHARED_CONTEXT_CLAUSE
             ),
             input_schema={
                 "type": "object",
@@ -1265,7 +1231,7 @@ def build_organization_context_write_tools(
         ToolDefinition(
             name=ORGANIZATION_UPDATE_SYNC_TOOL,
             description=(
-                "Change a sync: only the fields passed change, the rest stays as stored." + SHARED_CONTEXT_CLAUSE
+                "Change a sync: only the fields passed change." + SHARED_CONTEXT_CLAUSE
             ),
             input_schema={
                 "type": "object",
@@ -1290,11 +1256,14 @@ def build_organization_context_write_tools(
         ),
         ToolDefinition(
             name=ORGANIZATION_RUN_SYNC_TOOL,
-            description="Queue a sync to run now; answers at once. Poll list_inventory_syncs (last_result)."
+            description="Queue a sync now, or preview an outbound one: its plan, nothing run. Poll list_organization_syncs."
             + SHARED_CONTEXT_CLAUSE,
             input_schema={
                 "type": "object",
-                "properties": {"sync_id": {"type": "string"}},
+                "properties": {
+                    "sync_id": {"type": "string"},
+                    "preview": {"type": "boolean"},
+                },
                 "required": ["sync_id"],
             },
             source=_SOURCE,
@@ -1369,8 +1338,6 @@ def build_organization_context_write_tools(
             priority=0,
         ),
     ]
-    # The former names answer for one release (#5188): the same handler, never offered.
-    definitions = [dataclasses.replace(d, aliases=(*d.aliases, *former_names(d.name))) for d in definitions]
     # The tools a platform service of the profile declares (#1676): named and run there, wired here generically.
     from app.services.organization_context_agent_tools import declared_organization_tools
 
@@ -1390,34 +1357,4 @@ def build_organization_context_write_tools(
             if handler is not None:
                 executor.register(definition.name, handler)
                 definitions.append(dataclasses.replace(definition, source=_SOURCE))
-    return _of_group(definitions, executor, group)
-
-
-def _of_group(
-    definitions: list[ToolDefinition], executor: CallableToolExecutor, group: str
-) -> tuple[list[ToolDefinition], CallableToolExecutor]:
-    """*definitions* kept to *group*'s functions, each stamped ``builtin:<group>`` (#5188)."""
-    if group not in (ORGANIZATION_CONTEXT_WRITE_GROUP, INVENTORY_WRITE_GROUP):
-        raise ValueError(f"unknown group {group!r}")
-    inventory = group == INVENTORY_WRITE_GROUP
-    kept = [d for d in definitions if (d.name in INVENTORY_WRITE_TOOL_NAMES) == inventory]
-    for name in {d.name for d in definitions} - {d.name for d in kept}:
-        executor.unregister(name)
-        for former in former_names(name):
-            executor.unregister(former)
-    source = f"builtin:{group}"
-    return [dataclasses.replace(d, source=source) for d in kept], executor
-
-
-def build_inventory_write_tools(
-    *, user_id: str | None, caller_is_admin: bool, agent_name: str = "", conversation_id: str | None = None
-) -> tuple[list[ToolDefinition], CallableToolExecutor]:
-    """The ``inventory`` group (#5188): rows, imports and syncs of the inventory, for an administrator."""
-    return build_organization_context_write_tools(
-        user_id=user_id,
-        caller_is_admin=caller_is_admin,
-        agent_name=agent_name,
-        conversation_id=conversation_id,
-        include_proposal=False,
-        group=INVENTORY_WRITE_GROUP,
-    )
+    return definitions, executor
