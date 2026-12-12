@@ -1669,6 +1669,61 @@ def detection_gaps_of(events: list[CtemCaseEvent]) -> list[dict[str, Any]]:
     return list(gaps.values())
 
 
+#: The file extension of a drafted rule's language (#5194): the case page opens each rule as a chat
+#: artifact by this name, so the panel highlights it as the chat does. Unknown languages are text.
+_RULE_EXTENSIONS: dict[str, str] = {
+    "sigma": "sigma",
+    "kql": "kql",
+    "kusto": "kql",
+    "spl": "spl",
+    "splunk": "spl",
+    "yara": "yar",
+    "suricata": "rules",
+    "snort": "rules",
+    "eql": "eql",
+}
+
+
+def detection_rules_of(gaps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The detection rules the detection desk drafted on the case, one per gap that carries one (#5194).
+
+    Each names the rule (``filename``: the technique and the language's extension, unique on the
+    case), its language, text, gap key and root cause, when it was proposed and the answer's outcome
+    (``None`` while open). Read from :func:`detection_gaps_of`, so a reader sees exactly the rules
+    the case read gives them, with no chat round trip. Pure.
+    """
+    rules: list[dict[str, Any]] = []
+    taken: set[str] = set()
+    for gap in gaps:
+        text = gap.get("rule_draft")
+        if not text:
+            continue
+        language = str(gap.get("rule_language") or "").strip().lower()
+        extension = _RULE_EXTENSIONS.get(language, "txt")
+        technique = normalised_technique(gap.get("technique")) or "rule"
+        stem = re.sub(r"[^A-Za-z0-9.-]+", "-", technique).strip("-") or "rule"
+        name = f"{stem}.{extension}"
+        n = 2
+        while name in taken:
+            name = f"{stem}-{n}.{extension}"
+            n += 1
+        taken.add(name)
+        answer = gap.get("answer") or {}
+        rules.append(
+            {
+                "key": gap.get("key"),
+                "filename": name,
+                "language": language or None,
+                "text": text,
+                "technique": gap.get("technique"),
+                "root_cause": gap.get("root_cause"),
+                "proposed_at": gap.get("proposed_at"),
+                "outcome": answer.get("outcome"),
+            }
+        )
+    return rules
+
+
 #: A control a person accepted as unmet on one asset for one technique (#4384): a residual risk
 #: of a remediation decision (a detection-only fix leaving prevention unmet). From the key
 #: ``<asset>|<technique>|<control>``, to the end of the acceptance (ISO, empty: no end),

@@ -57,7 +57,9 @@ import {
   useConversation,
   useConversations,
   useDismissInterruptedTurn,
+  useExportArtifact,
   useExportConversation,
+  useSaveArtifactRevision,
 } from "@/hooks/api/useChatApi";
 import { useFlowChatEntries } from "@/hooks/api/useFlowApi";
 import { useGeneralAssistantConfig } from "@/hooks/api/useSettingsApi";
@@ -80,6 +82,9 @@ import { conversationAgentId } from "@/lib/general-assistant-stand-in";
 import { isLiveRunnerActivity, renderedCommandIds } from "@/lib/runner-activity";
 import { initialChatAgent, saveBlobAs, unavailableDefaultChatAgent } from "@/lib/utils";
 import { ConversationFilesPanel } from "@/pages/chat/ConversationFilesPanel";
+import { ArtifactSurface } from "@/components/chat-panel/ArtifactPanel";
+import { ArtifactOpenerProvider, useChatArtifacts } from "@/pages/chat/artifacts-context";
+import type { ArtifactVersion } from "@/pages/chat/artifacts";
 import { ContinueInChannelDialog } from "@/pages/chat/ContinueInChannelDialog";
 import { ContinueWithAgentDialog } from "@/components/chat/ContinueWithAgentDialog";
 import { RunnerActivityBlock } from "@/pages/chat/RunnerActivity";
@@ -171,7 +176,9 @@ export default function ChatPanelPage() {
   /* ---------- The conversation on screen ---------- */
   // A turn in flight this page follows no stream of (come back to, or
   // reloaded, during it): the conversation is read again until it ends.
-  const frames = useTurnFrames(conversationId);
+  // The text files the agent writes open live in the artifact panel (#5194).
+  const artifacts = useChatArtifacts(conversationId);
+  const frames = useTurnFrames(conversationId, { onToolProgress: artifacts.onProgress });
   const conversationQuery = useConversation(conversationId ?? "", {
     notFoundIsOrdinary: true,
     followTurn: !frames.working,
@@ -584,6 +591,37 @@ export default function ChatPanelPage() {
       : unavailableDefaultChatAgent(user, agents, isXtmOne, gaConfig?.linked_agent_id ?? null);
   const canContinueWithAgent = !!conversation && !isReadOnlyConv && !isChannelOnlyConv;
 
+  // A Markdown artifact as a document: the renderers generate_file uses.
+  const { mutateAsync: exportArtifactMutate } = useExportArtifact();
+  const handleExportArtifact = useCallback(
+    async (version: ArtifactVersion, format: "pdf" | "docx") => {
+      if (!version.fileId) return;
+      try {
+        const { blob, filename } = await exportArtifactMutate({ fileId: version.fileId, format });
+        saveBlobAs(blob, filename ?? `artifact.${format}`);
+      } catch (err) {
+        toast({
+          title: t_i18n("Export failed"),
+          description: err instanceof Error && err.message ? err.message : undefined,
+          variant: "error",
+        });
+      }
+    },
+    [exportArtifactMutate, t_i18n, toast],
+  );
+
+  // A person's edit of an artifact: its next version, the base of the agent's next edit.
+  const { mutateAsync: saveRevisionMutate } = useSaveArtifactRevision();
+  const artifactsDispatch = artifacts.dispatch;
+  const handleSaveArtifactVersion = useCallback(
+    async (version: ArtifactVersion, content: string) => {
+      if (!version.fileId) throw new Error(t_i18n("This version is not stored yet."));
+      const saved = await saveRevisionMutate({ fileId: version.fileId, content });
+      artifactsDispatch({ type: "loaded", fileId: saved.id, filename: saved.filename, content, open: true });
+    },
+    [artifactsDispatch, saveRevisionMutate, t_i18n],
+  );
+
   // A conversation as a document: its charts are written as tables.
   const { mutateAsync: exportMutate } = useExportConversation();
   const handleExport = useCallback(
@@ -711,6 +749,7 @@ export default function ChatPanelPage() {
   const disabledComposerControls = readOnly || frames.working;
   return (
     <ChatFrame>
+      <ArtifactOpenerProvider value={artifacts.open}>
       <ChatActionsContext.Provider value={chatActions}>
         <XtmChatPanel
           ref={panelRef}
@@ -798,6 +837,17 @@ export default function ChatPanelPage() {
           holdSendsDuringTurn
         />
       </ChatActionsContext.Provider>
+      </ArtifactOpenerProvider>
+      <ArtifactSurface
+        state={artifacts.state}
+        placement={artifacts.placement}
+        onPlacementChange={artifacts.setPlacement}
+        onOpen={(id) => artifacts.dispatch({ type: "open", id })}
+        onSelectVersion={(index) => artifacts.dispatch({ type: "select-version", index })}
+        onClose={() => artifacts.dispatch({ type: "close" })}
+        onExportRendered={handleExportArtifact}
+        onSaveVersion={isReadOnlyConv || isChannelOnlyConv ? undefined : handleSaveArtifactVersion}
+      />
 
       {filingConfirm}
       <SourcePackPicker

@@ -67,6 +67,7 @@ from app.llm.tool_markup_recovery import (
     LeakedToolMarkupStream,
     recover_leaked_tool_calls,
 )
+from app.tools.artifact_stream import report_tool_call_delta, tool_call_deltas_wanted
 from app.tools.base import ToolCall, ToolDefinition
 
 logger = logging.getLogger(__name__)
@@ -1645,9 +1646,10 @@ class AnthropicProvider(BaseLLMProvider):
                                         await on_token(shown)
                         elif dtype == "input_json_delta":
                             if current_tool is not None:
-                                current_tool["arguments"].append(
-                                    getattr(delta, "partial_json", "")
-                                )
+                                fragment = getattr(delta, "partial_json", "")
+                                current_tool["arguments"].append(fragment)
+                                if fragment and tool_call_deltas_wanted():
+                                    await report_tool_call_delta(current_tool["id"], current_tool["name"], fragment)
                         elif dtype == "thinking_delta":
                             thinking = getattr(delta, "thinking", "")
                             if thinking:

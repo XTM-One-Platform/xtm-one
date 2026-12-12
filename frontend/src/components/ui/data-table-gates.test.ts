@@ -56,6 +56,8 @@ const matching = (pattern: RegExp) => FILES.filter(({ text }) => pattern.test(te
 /** Tables that ARE the content (a document, a slide, a chart), not a list of records: allowed for good. */
 const CONTENT = [
   "components/chat/ChatMarkdown.tsx",
+  // The preview of a CSV artifact the agent wrote (#5194): the file's own rows, a document, not a list of records.
+  "components/chat-panel/ArtifactPanel.tsx",
   "components/custom-dashboard/charts/DataTable.tsx",
   // The part lengths of ONE snapshot element (original, placebo, deviation; at most four parts), not a list of records (#9378 slice 5).
   "components/evaluation/PlaceboSnapshotCard.tsx",
