@@ -1831,6 +1831,12 @@ async def evaluate(
 
         if await ctem_case_loop.join_held_signal(db, row, events=events, now=at) is not None:
             return None
+    # #5178: PIR desk hits on a threat join its open case even when no asset resolved (accounts, IPs).
+    if row.state in ("to_validate", "watchlist"):
+        from app.services import ctem_case_loop
+
+        if await ctem_case_loop.join_threat_hits(db, row, events=events, now=at) is not None:
+            return None
     after = signals.verdict_of(row.state)
     if events is not None and before is not None and after is not None and after != before:
         events.add(
