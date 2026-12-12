@@ -16,7 +16,9 @@ The owner comes, in order:
 
 1. the asset group owner. A case whose assets span several groups takes the
    owner of the group holding the most affected assets (ties: the group name);
-   the owners of the other groups are recorded as contributors;
+   the owners of the other groups are recorded as contributors. A record of a
+   kind the group's other members are not (a web application in a dynamic
+   endpoints group) never counts for that group (#5114, :func:`foreign_member`);
 2. the owner of a primary asset the case reaches (an inventory link of an
    affected record or group, or a ``primary_asset`` scope source of the
    signal), the one reached by the most affected assets first;
@@ -85,9 +87,12 @@ FROM_DEFAULT = "fallback: instance default owner"
 FROM_DECIDER = "fallback: CTEM decider"
 FROM_KEPT = "fallback: kept, no owner found"
 #: The routing version the ``owner`` event's evidence and the case's routing mark carry.
-ROUTE_VERSION = 3  # 3: a platform group owner text routes to that team (#2577)
+# 3: a platform group owner text routes to that team (#2577); 4: a group of other kinds of asset never owns one (#5114)
+ROUTE_VERSION = 4
 #: The routing mark of a case routed to an asset group or primary asset owner: never routed again by this version.
 ROUTED = f"v{ROUTE_VERSION}"
+#: The record category that says nothing of what an asset is: it never excludes a group (#5114).
+UNTYPED_CATEGORY = "generic_asset"
 #: Most open cases one sweep re-routes (#2560); the rest wait for the next sweep.
 ROUTE_BATCH = 100
 
@@ -239,6 +244,19 @@ def _scope_names(signal: Any, kinds: tuple[str, ...]) -> list[str]:
     return [str(s.get("name") or "") for s in sources or () if isinstance(s, Mapping) and s.get("from") in kinds]
 
 
+def foreign_member(category: object, other_categories: Iterable[str]) -> bool:
+    """Whether a record of *category* only lands in a group whose other members are of other kinds (pure, #5114).
+
+    *other_categories* are the typed categories of the group's members that are not affected by the case.
+    A web application in OpenAEV's dynamic "All endpoints" group (its platform "Unknown" is not empty)
+    is foreign there: the hosts' owner never owns it. An untyped record, or a group with no other typed
+    member, keeps the membership.
+    """
+    mine = str(category or "").strip().lower()
+    others = {str(c or "").strip().lower() for c in other_categories} - {"", UNTYPED_CATEGORY}
+    return bool(mine) and mine != UNTYPED_CATEGORY and bool(others) and mine not in others
+
+
 def _ranked(candidates: Iterable[Candidate]) -> list[Candidate]:
     return sorted(candidates, key=lambda c: (-c.assets, _key(c.name)))
 
@@ -374,9 +392,13 @@ async def decider_owner(db: AsyncSession) -> tuple[Any, ...]:
 
 
 async def case_asset_names(db: AsyncSession, signal: Any, case: Any = None) -> list[str]:
-    """The affected asset names of a case: the signal's, then the assets running an upgrade case's product."""
+    """The affected asset names of a case: the signal's, else the assets running an upgrade case's product.
+
+    #5114: a signal that names its assets is the case's own scope; the organization-wide list of the
+    assets running the product (every install of 7-Zip) is read only when the signal names none.
+    """
     names = asset_names(signal) if signal is not None else []
-    if case is not None:
+    if case is not None and not names:
         from app.services.ctem_case_versions import running_asset_names
 
         names += [_key(n) for n in await running_asset_names(db, case)]
@@ -508,17 +530,21 @@ async def _candidates(
     keys = [n[:200] for n in names]
     # name key -> record ids, and record id -> name key (several records may hold one asset).
     record_names: dict[uuid.UUID, str] = {}
+    record_categories: dict[uuid.UUID, str] = {}
     if keys:
-        for record_id, name_key in (
+        for row in (
             await db.execute(
-                select(record.id, record.name_key).where(
+                select(record.id, record.name_key, record.category).where(
                     record.organization_id == organization_id, record.name_key.in_(keys)
                 )
             )
         ).all():
-            record_names[record_id] = str(name_key)
+            record_names[row[0]] = str(row[1])
+            if len(row) > 2 and row[2]:
+                record_categories[row[0]] = str(row[2])
     group_assets: dict[uuid.UUID, set[str]] = {}
     group_rows: dict[uuid.UUID, tuple[str, str]] = {}
+    group_members: dict[uuid.UUID, set[uuid.UUID]] = {}
     if record_names:
         for group_id, record_id, name, owner in (
             await db.execute(
@@ -529,6 +555,34 @@ async def _candidates(
         ).all():
             group_assets.setdefault(group_id, set()).add(record_names[record_id])
             group_rows[group_id] = (str(name or ""), str(owner or ""))
+            group_members.setdefault(group_id, set()).add(record_id)
+    typed = {
+        g
+        for g, ids in group_members.items()
+        if any(record_categories.get(r, UNTYPED_CATEGORY).lower() != UNTYPED_CATEGORY for r in ids)
+    }
+    if typed:
+        # #5114: what the group's other members are, so a record of another kind never takes its owner.
+        others: dict[uuid.UUID, set[str]] = {}
+        for group_id, category in (
+            await db.execute(
+                select(member.group_id, record.category)
+                .join(record, record.id == member.record_id)
+                .where(member.group_id.in_(list(typed)), member.record_id.not_in(list(record_names)))
+                .distinct()
+            )
+        ).all():
+            others.setdefault(group_id, set()).add(str(category or ""))
+        for g in typed:
+            kept = {
+                record_names[r]
+                for r in group_members[g]
+                if not foreign_member(record_categories.get(r), others.get(g, ()))
+            }
+            if kept:
+                group_assets[g] = kept
+            else:
+                group_assets.pop(g, None)
     groups = [
         Candidate(name=group_rows[g][0], owner=group_rows[g][1], assets=len(assets))
         for g, assets in group_assets.items()
@@ -795,7 +849,8 @@ async def route_open_cases(db: AsyncSession, *, now: Any, actor: str = "system",
         for signal in signals:
             names += asset_names(signal)
             primaries += primary_asset_names(signal)
-        names += await case_asset_names(db, None, case)
+        if not names:  # #5114: the signals' own assets first, the product's installs only without them
+            names += await case_asset_names(db, None, case)
         names = list(dict.fromkeys(names))[:MAX_ASSETS]
         org = case.organization_id
         if org not in owners_by_org:

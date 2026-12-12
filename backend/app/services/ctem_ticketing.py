@@ -746,6 +746,35 @@ def detach_ticket(
     )
 
 
+#: #5114: the outcome code of a sync step that detached a ticket its owner closed without the work done.
+DETACHED_BY_OWNER = "detached_by_owner"
+
+
+def loop_after_detach_reason(ticket_ref: str) -> str:
+    """The ``loop_requested`` reason a detach writes on the open case it leaves without a ticket (#5114)."""
+    return (
+        f"ticket {ticket_ref} was closed by its owner without the work done and detached: "
+        "the case has no live ticket, take the next step"
+    )
+
+
+def ask_loop_after_detach(
+    db: AsyncSession, events: case_loop.PendingEvents | None, case: CtemCase, outcome: SyncOutcome, now: datetime
+) -> bool:
+    """Ask the loop to run again on an open case a sync step just detached the ticket of (#5114); whether asked.
+
+    Without it the case stayed in its state with no ticket, no decision and no event until a person
+    asked (``request_loop``). One ``loop_requested`` row (system actor) and ``ctem_case.rescope_requested``.
+    """
+    if outcome.code != DETACHED_BY_OWNER or case.state not in OPEN_STATES:
+        return False
+    retired = [t for t in (case.tickets or []) if isinstance(t, dict) and is_detached(t)]
+    ref = f"{retired[-1].get('integration')}:{retired[-1].get('key')}" if retired else "of the case"
+    return case_loop.request_loop(
+        db, events, case, actor="system", reason=loop_after_detach_reason(ref), history=[], now=now
+    )
+
+
 def owner_closure_reason(ticket: dict[str, Any]) -> str:
     """The detach reason of a ticket its owner closed without the work done (#4935)."""
     name = str((ticket.get("sync") or {}).get("external_status") or "").strip()
@@ -1153,6 +1182,7 @@ async def push_case_state(
         # #4935: a ticket its owner closed without the work done is never written again: detached.
         detach_ticket(db, case, ticket, now, reason=owner_closure_reason(ticket))
         outcome.updated = True
+        outcome.code = DETACHED_BY_OWNER
         outcome.notes.append("the ticket was closed without the work done: detached from the case")
         return outcome
     wanted = target_status(case)
@@ -1276,7 +1306,11 @@ async def pull_ticket_status(
         # #4935: a ticket set ``cancelled`` (by hand, or by a pull that could not detach it) is detached, never
         # overwritten by the next pull.
         detach_ticket(db, case, ticket, now, reason=owner_closure_reason(ticket))
-        return SyncOutcome(updated=True, notes=["the ticket was closed without the work done: detached from the case"])
+        return SyncOutcome(
+            updated=True,
+            code=DETACHED_BY_OWNER,
+            notes=["the ticket was closed without the work done: detached from the case"],
+        )
     correlation = (ticket.get("sync") or {}).get("correlation") or correlation_of(case)
     try:
         remote = remote or await adapter.read_status(str(ticket["key"]))
@@ -1326,6 +1360,7 @@ async def pull_ticket_status(
         # #4935: closed by its owner without the work done: no re-test, detached, never reopened.
         detach_ticket(db, case, refreshed, now, reason=owner_closure_reason(refreshed))
         outcome.updated = True
+        outcome.code = DETACHED_BY_OWNER
         outcome.notes.append("the ticket was closed by its owner without the work done: detached from the case")
         return outcome
     if (
@@ -2169,12 +2204,14 @@ async def sync_case(
     if (wanted and ticket.get("status") != wanted) or needs_reopen(case, ticket):
         outcome = await push_case_state(db, case, adapter, sync, base_url=base_url, now=now)
         outcome.action = "pushed"
+        ask_loop_after_detach(db, events, case, outcome, now)
         _frame_if_moved(events, case, outcome, now)
         return outcome
     outcome = await pull_ticket_status(db, case, adapter, sync, now=now)
     outcome.action = "pulled"
     if outcome.retest_requested:
         _raise_retest(events, case, now, db=db)
+    ask_loop_after_detach(db, events, case, outcome, now)
     _frame_if_moved(events, case, outcome, now)
     return outcome
 
@@ -2644,6 +2681,7 @@ async def apply_inbound_status(
         outcome = await pull_ticket_status(db, case, source, sync, remote=remote, now=now)
         if outcome.retest_requested:
             _raise_retest(events, case, now, db=db)
+        ask_loop_after_detach(db, events, case, outcome, now)
         _frame_if_moved(events, case, outcome, now)
         return outcome
     return None
