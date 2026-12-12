@@ -179,6 +179,14 @@ def test_the_opencrq_finding_asset_keeps_its_identity_properties_and_a_default_c
     assert push.minimal_asset_body("a-crq", [{"name": "x", "source": "opencrq"}]) is None
 
 
+def test_the_opencrq_finding_asset_names_its_connector_records() -> None:
+    """#5186: the findings push joins the OpenAEV asset OpenCRQ holds, as the inventory push does."""
+    rows = [{"name": "kibana.acme.io", "category": "web_application", "source": "openaev", "external_id": "aev-1"}]
+    body = push.minimal_asset_body("a-web", rows)
+    assert body is not None
+    assert body["sameAs"] == [{"source": "openaev", "sourceAssetId": "aev-1"}]
+
+
 def test_an_outbound_refusal_keeps_the_field_it_names() -> None:
     from app.services import organization_context_sync as sync_mod
 
