@@ -391,10 +391,10 @@ def test_a_gap_whose_remediation_item_is_cancelled_leaves_the_open_gaps_for_the_
     [gone] = value[m2.ABANDONED_GAPS]
     assert gone["key"] == _GAP_A and gone["abandoned_reason"] == "remediation item cancelled"
     assert gone["abandoned_at"] == now.isoformat()
-    assert counts == {"folded": 0, "abandoned": 1}
+    assert counts == {"folded": 0, "abandoned": 1, "unkeyed": 0}
     assert value["counters"] == {"closed": 0}
     again, counts = rec.reconcile_open_gaps(value, {_ITEM_A: "cancelled", _GAP_B: "in_progress"}, now=now)
-    assert again == value and counts == {"folded": 0, "abandoned": 0}
+    assert again == value and counts == {"folded": 0, "abandoned": 0, "unkeyed": 0}
     gate = next(a for a in _assignments() if "Gate answered" in a["name"])
     assert f"declined moves its gap from {m2.OPEN_GAPS} to {m2.ABANDONED_GAPS}" in gate["prompt"]
 

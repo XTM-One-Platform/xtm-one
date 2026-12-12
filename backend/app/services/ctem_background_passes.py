@@ -383,6 +383,17 @@ async def _coverage_watchdog(deadline: float) -> None:
         logger.info("CTEM coverage watchdog: %s", counts)
 
 
+async def _detection_desk_gaps(_deadline: float) -> None:
+    """#5107: the detection desk's open gaps reconciled between upgrades, once per window on one replica."""
+    from app.services import detection_desk_gap_reconcile
+
+    if await _paused():
+        return
+    counts = await detection_desk_gap_reconcile.run_reconcile_pass()
+    if counts.get("rows_changed"):
+        logger.info("CTEM detection desk gap reconcile: %s", counts)
+
+
 #: #4084: the share of the time left after the catch-up the parked-signal recheck may spend; the rest is the sweep's.
 RECHECK_BUDGET_SHARE = 0.5
 
@@ -724,6 +735,7 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("dropped case catch-up", _drop_catch_up),
     ("atomic test watch", _atomic_test_watch),
     ("coverage watchdog", _coverage_watchdog),
+    ("detection desk gaps", _detection_desk_gaps),
     ("cases recompute", _cases_refresh),
     ("attack surface", _attack_surface),
     ("wiz findings", _wiz_findings),

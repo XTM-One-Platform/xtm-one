@@ -115,7 +115,10 @@ RECONCILE_STEP = (
     "(dedupe_by key, the gap key in its payload as gap_keys); when no such scenario can be built, mark the "
     f"entry {RETEST_UNAVAILABLE} with the reason (update_json on its key), never leave it silently open. An "
     "entry with no key is rewritten under its gap key (the asset, technique and root cause it names, or the "
-    "key of the remediation item it names), and a second entry of the same gap is removed."
+    "key of the remediation item it names), and a second entry of the same gap is removed. The platform "
+    "also reconciles the list every 10 minutes and refuses an entry with no gap key or no item_id (#5107): "
+    f"{ABANDONED_GAPS} and the {RETEST_UNAVAILABLE} entries move to shared state "
+    f"{STATE_KEY}:gaps-archive, read them there."
 )
 #: What every item of the desk carries in its payload, so a CTEM case delete cancels it (#2389).
 CASE_LINK_RULE = (
