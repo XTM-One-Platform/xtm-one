@@ -126,6 +126,20 @@ function acceptRiskOption(option: Omit<WorkItemAskOption, "confirm" | "needs_tex
   };
 }
 
+/**
+ * Why the server refused an accept-risk answer, translated, from its rule message (ctem_cases.check_transition and
+ * ctem_gate_answer.check_acceptance, #5174, UX r1 B2); null for any other failure, which keeps the generic toast. Pure.
+ */
+export function acceptanceRefusal(message: string | null | undefined, t_i18n: Translate): string | null {
+  const text = (message ?? "").toLowerCase();
+  if (/the expiry date is at most \d+ days away/.test(text)) return t_i18n("The expiry date is past the latest day allowed. Pick an earlier day.");
+  if (text.includes("the expiry date must be in the future")) return t_i18n("The expiry date must be after today.");
+  if (text.includes("needs a review date") || text.includes("needs an expiry date")) return t_i18n("Pick the expiry date.");
+  if (text.includes("needs a reason")) return t_i18n("Type the reason.");
+  if (text.includes("needs an owner")) return t_i18n("The case needs an owner before its risk is accepted.");
+  return null;
+}
+
 /** The option of the current ask *key* names when it keeps its item waiting (#1719); null otherwise. Pure. */
 export function keepsWaitingOption(item: Pick<WorkItem, "ask">, key: string | null | undefined): WorkItemAskOption | null {
   if (!key) return null;
@@ -223,9 +237,12 @@ export function WorkItemDecisionCard({
   const answer = useAnswerWorkItem();
   // Remounts the card after a sent answer, so the typed words are cleared.
   const [round, setRound] = useState(0);
+  // Why the server refused the last answer, shown in the option's panel (#5174, UX r1 B2).
+  const [answerError, setAnswerError] = useState<string | null>(null);
 
   const send = async ({ option, text, date }: DecisionAnswer) => {
     if (!option && !text) return;
+    setAnswerError(null);
     try {
       // An accepted risk's review date goes as the end of that day in UTC, as the case page sends it (#5174).
       const acceptedUntil = date ? acceptanceEndOfDay(date) : undefined;
@@ -261,6 +278,12 @@ export function WorkItemDecisionCard({
     } catch (e) {
       // The backend detail is untranslated: log it, show a translated hint.
       console.error("work item answer failed", e);
+      // A refused acceptance says why in the panel, where the person fixes it; never only the generic toast.
+      const refusal = date ? acceptanceRefusal(e instanceof Error ? e.message : String(e), t_i18n) : null;
+      if (refusal) {
+        setAnswerError(refusal);
+        return;
+      }
       toast({
         title: t_i18n("Failed to send the answer"),
         description: t_i18n("Try again, or reload the item if it changed."),
@@ -276,6 +299,8 @@ export function WorkItemDecisionCard({
       canAnswer={canAnswer}
       pending={answer.isPending}
       onAnswer={(a) => void send(a)}
+      answerError={answerError}
+      onAnswerErrorSeen={() => setAnswerError(null)}
       readOnlyNote={readOnlyNote ?? t_i18n("Only an administrator can answer a company-managed work item.")}
       testId="work-item-decision"
     >

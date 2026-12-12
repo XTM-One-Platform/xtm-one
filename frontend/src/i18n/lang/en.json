@@ -24364,5 +24364,11 @@
   "Sync queued": "Sync queued",
   "Syncs running": "Syncs running",
   "{count, plural, one {# running} other {# running}}": "{count, plural, one {# running} other {# running}}",
-  "{count, plural, one {# sync could not be queued} other {# syncs could not be queued}}": "{count, plural, one {# sync could not be queued} other {# syncs could not be queued}}"
+  "{count, plural, one {# sync could not be queued} other {# syncs could not be queued}}": "{count, plural, one {# sync could not be queued} other {# syncs could not be queued}}",
+  "Pick a day from {first} to {last}.": "Pick a day from {first} to {last}.",
+  "The expiry date is past the latest day allowed. Pick an earlier day.": "The expiry date is past the latest day allowed. Pick an earlier day.",
+  "The expiry date must be after today.": "The expiry date must be after today.",
+  "Pick the expiry date.": "Pick the expiry date.",
+  "Type the reason.": "Type the reason.",
+  "The case needs an owner before its risk is accepted.": "The case needs an owner before its risk is accepted."
 }

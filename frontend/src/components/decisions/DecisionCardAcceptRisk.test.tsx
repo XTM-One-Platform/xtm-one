@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 
 import { DecisionCard } from "@/components/decisions/DecisionCard";
-import { askOptions } from "@/components/work-items/WorkItemDecisionCard";
+import { acceptanceRefusal, askOptions } from "@/components/work-items/WorkItemDecisionCard";
 import { acceptanceEndOfDay, acceptanceMaxDay, acceptsRisk } from "@/pages/xtm-one/ctem/case-acceptance";
 import { renderWithProviders } from "@/testing/providers";
 
@@ -49,5 +49,54 @@ describe("the accept-risk option of a remediation decision (#5174)", () => {
     expect(send).toBeEnabled();
     fireEvent.click(send);
     expect(onAnswer).toHaveBeenCalledWith({ option: "accept_risk", text: "Compensating WAF rule", date: acceptanceMaxDay() });
+  });
+
+  it("marks both fields required, as the case page's Accept risk dialog does (UX r1 B1)", () => {
+    const [, accept] = askOptions(OPTIONS, t, null, "ctem:remediation:5d0c2b7e");
+    renderWithProviders(<DecisionCard view={{ question: "Remediate?", options: [accept] }} canAnswer onAnswer={vi.fn()} testId="rq" />);
+    fireEvent.click(screen.getByTestId("rq-option"));
+    expect(screen.getAllByLabelText("Required")).toHaveLength(2);
+    expect(screen.getByText("The case returns to New on that day.")).toBeInTheDocument();
+  });
+
+  it("refuses a day past the latest one before the send (UX r1 B2)", () => {
+    const onAnswer = vi.fn();
+    const [, accept] = askOptions(OPTIONS, t, null, "ctem:remediation:5d0c2b7e");
+    const late = { ...accept, needsDate: { ...accept.needsDate!, initial: "2999-04-30" } };
+    renderWithProviders(<DecisionCard view={{ question: "Remediate?", options: [late] }} canAnswer onAnswer={onAnswer} testId="lt" />);
+    fireEvent.click(screen.getByTestId("lt-option"));
+    fireEvent.change(screen.getByTestId("lt-needs-text"), { target: { value: "Compensating WAF rule" } });
+    expect(screen.getByText(/^Pick a day from /)).toBeInTheDocument();
+    expect(screen.queryByText("The case returns to New on that day.")).not.toBeInTheDocument();
+    expect(screen.getByTestId("lt-confirm-send")).toBeDisabled();
+  });
+
+  it("shows a refused answer's reason in the panel until a value changes (UX r1 B2)", () => {
+    const seen = vi.fn();
+    const [, accept] = askOptions(OPTIONS, t, null, "ctem:remediation:5d0c2b7e");
+    renderWithProviders(
+      <DecisionCard
+        view={{ question: "Remediate?", options: [accept] }}
+        canAnswer
+        onAnswer={vi.fn()}
+        answerError="The expiry date is past the latest day allowed. Pick an earlier day."
+        onAnswerErrorSeen={seen}
+        testId="rf"
+      />,
+    );
+    fireEvent.click(screen.getByTestId("rf-option"));
+    expect(screen.getByTestId("rf-refusal")).toHaveTextContent("past the latest day allowed");
+    fireEvent.change(screen.getByTestId("rf-needs-text"), { target: { value: "Another reason" } });
+    expect(seen).toHaveBeenCalled();
+  });
+
+  it("translates the server's acceptance refusals, and only those", () => {
+    expect(acceptanceRefusal("the expiry date is at most 90 days away", t)).toBe(
+      "The expiry date is past the latest day allowed. Pick an earlier day.",
+    );
+    expect(acceptanceRefusal("the expiry date must be in the future", t)).toBe("The expiry date must be after today.");
+    expect(acceptanceRefusal("accepting the risk needs a reason", t)).toBe("Type the reason.");
+    expect(acceptanceRefusal("accepting the risk needs a review date (the day the case returns to New)", t)).toBe("Pick the expiry date.");
+    expect(acceptanceRefusal("Internal Server Error", t)).toBeNull();
   });
 });
