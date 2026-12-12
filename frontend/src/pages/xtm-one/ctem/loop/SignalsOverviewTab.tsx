@@ -138,7 +138,9 @@ export function SignalsOverviewTab() {
         {isAdmin && <AddSourceDialog open={adding} onOpenChange={setAdding} />}
         <CardContent className="space-y-3 pt-6 content-base">
           <p className="text-default-secondary">
-            {t_i18n("No signal source added. Add the integrations you want signals from, then route them to trigger paths.")}
+            {isAdmin
+              ? t_i18n("No signal source added. Add the integrations you want signals from, then route them to trigger paths.")
+              : t_i18n("No signal source added yet.")}
           </p>
           {isAdmin && (
             <Button className="gap-1.5" onClick={() => setAdding(true)} data-testid="ctem-signals-overview-add-source">
@@ -178,7 +180,8 @@ export function SignalsOverviewTab() {
 
   return (
     <div className="space-y-4" data-testid="ctem-signals-overview">
-      {!nothingNeedsAction(actions) && (
+      {/* The fixes are an administrator's (#5130 UX r1 B1): a viewer reads the same states on the tiles below. */}
+      {isAdmin && !nothingNeedsAction(actions) && (
         // The DS Alert (UX round 1 B1): one row per cause, each with its own Review link, so the trailing action slot
         // is not used (same layout as NewBuiltinToolsNotice).
         <Alert

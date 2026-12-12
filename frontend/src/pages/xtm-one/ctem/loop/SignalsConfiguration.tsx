@@ -399,7 +399,11 @@ function SourcesTab() {
         emptyLabel={t_i18n("No signal source added")}
         emptyContent={
           <div className="space-y-2 content-base text-default-secondary" data-testid="ctem-signals-sources-empty">
-            <p>{t_i18n("No signal source added. Add the integrations you want signals from, then route them to trigger paths.")}</p>
+            <p>
+              {isAdmin
+                ? t_i18n("No signal source added. Add the integrations you want signals from, then route them to trigger paths.")
+                : t_i18n("No signal source added yet.")}
+            </p>
             {isAdmin && (
               <Button className="gap-1.5" onClick={() => setAdding(true)}>
                 <Icon name="plus" size={16} aria-hidden />
