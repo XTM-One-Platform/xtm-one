@@ -603,10 +603,8 @@ async def test_put_group_stores_unlimited_explicitly(monkeypatch, api_stubs):
 
 
 @pytest.mark.asyncio
-async def test_put_group_grants_and_removes_a_ctem_right(monkeypatch: pytest.MonkeyPatch, api_stubs: None) -> None:
-    """#1748: the CTEM right and its notification switch, audited; an unknown right is a 422."""
-    from fastapi import HTTPException
-
+async def test_put_group_carries_no_ctem_field(monkeypatch: pytest.MonkeyPatch, api_stubs: None) -> None:
+    """#5157: CTEM rights are role capabilities; the group API has no CTEM field any more."""
     from app.api.v1 import groups as groups_api
 
     audit = AsyncMock()
@@ -631,18 +629,12 @@ async def test_put_group_grants_and_removes_a_ctem_right(monkeypatch: pytest.Mon
         )
         return answer
 
-    out = await put(groups_api.UpdateGroupRequest(ctem_access="decide", ctem_notify=False))
-    assert group.ctem_access == "decide" and group.ctem_notify is False
-    assert out.ctem_access == "decide" and out.ctem_notify is False
-    assert audit.await_args is not None
-    assert audit.await_args.kwargs["details"]["ctem_access"] == "decide"
-
-    out = await put(groups_api.UpdateGroupRequest(ctem_access="none"))
-    assert group.ctem_access is None and out.ctem_access is None
-
-    with pytest.raises(HTTPException) as refused:
-        await put(groups_api.UpdateGroupRequest(ctem_access="admin"))
-    assert refused.value.status_code == 422
+    for model in (groups_api.UpdateGroupRequest, groups_api.GroupListItem, groups_api.GroupDetailResponse):
+        assert "ctem_access" not in model.model_fields
+        assert "ctem_notify" not in model.model_fields
+    out = await put(groups_api.UpdateGroupRequest(auto_join=True))
+    assert out.auto_join is True and out.builtin is False
+    assert not hasattr(group, "ctem_access")
 
 
 @pytest.mark.asyncio
