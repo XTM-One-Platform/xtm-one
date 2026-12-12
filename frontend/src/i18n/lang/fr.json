@@ -24364,5 +24364,11 @@
   "Sync queued": "Synchronisation en file d'attente",
   "Syncs running": "Synchronisations en cours",
   "{count, plural, one {# running} other {# running}}": "{count, plural, one {# en cours} other {# en cours}}",
-  "{count, plural, one {# sync could not be queued} other {# syncs could not be queued}}": "{count, plural, one {# synchronisation n'a pas pu être mise en file d'attente} other {# synchronisations n'ont pas pu être mises en file d'attente}}"
+  "{count, plural, one {# sync could not be queued} other {# syncs could not be queued}}": "{count, plural, one {# synchronisation n'a pas pu être mise en file d'attente} other {# synchronisations n'ont pas pu être mises en file d'attente}}",
+  "Pick a day from {first} to {last}.": "Choisissez un jour du {first} au {last}.",
+  "The expiry date is past the latest day allowed. Pick an earlier day.": "La date d'expiration dépasse le dernier jour autorisé. Choisissez un jour plus proche.",
+  "The expiry date must be after today.": "La date d'expiration doit être postérieure à aujourd'hui.",
+  "Pick the expiry date.": "Choisissez la date d'expiration.",
+  "Type the reason.": "Saisissez la raison.",
+  "The case needs an owner before its risk is accepted.": "Le cas doit avoir un responsable avant que son risque soit accepté."
 }
