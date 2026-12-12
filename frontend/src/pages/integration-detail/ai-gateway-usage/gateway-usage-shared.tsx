@@ -1,14 +1,5 @@
-import { Icon, type IconName } from "@filigran/design-system";
-import type { ComponentProps } from "react";
 import { CompactFigure } from "@/components/ui/compact-figure";
-import type { StatCard } from "@/components/ui/stat-card";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
-
-/** A StatCard glyph rendered by the library `<Icon name>`. */
-export const glyph = (name: IconName) =>
-  (({ className }: { className?: string }) => <Icon name={name} size={16} className={className} aria-hidden />) as unknown as ComponentProps<
-    typeof StatCard
-  >["icon"];
 
 /** A part of the page the gateway refused: the server's fixed sentence, in place of the figures. */
 export function GatewayErrorNote({ message }: { message: string }) {

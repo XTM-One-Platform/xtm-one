@@ -128,6 +128,8 @@ The gateway decides whose calls it reports from the credential alone, so no othe
 - without an API token, the platform signs each request with its own identity, as the LLM provider does; the gateway operator must have registered the platform's URL as a trusted issuer and enabled **usage reads** for it, which the gateway allows only when no other issuer signs with the platform's keys (until then `Usage` says so; `Models` does not need it). `Usage` opens on **My usage**: your own calls through the gateway. An administrator, on a company-managed integration or one they own, also sees **Whole platform**: every call of the platform;
 - with an API token, the gateway counts every call made with it as one caller: `Usage` shows the token's calls only, to the people who manage the integration.
 
+The gateway URL decides where the platform's signed identity goes: each person opening `Usage` or `Models` sends a token signed for them to that URL, and an administrator's `Whole platform` view a platform-wide one. Only let people you trust edit the URL. Each token names the URL it was sent to, so it cannot be used against another gateway.
+
 `Usage` gives, over the last 7, 30 or 90 days, the requests, errors, input and output tokens, the cost as the gateway prices it, the cost per day and the usage per model. `Models` lists the models the gateway offers you, with their type, context window, the uses they are the default for, and their retirement date when the provider retires them. Everyone who sees the integration has both pages.
 
 ### LM Studio

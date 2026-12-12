@@ -267,16 +267,23 @@ async def test_a_refusal_is_a_fixed_sentence(monkeypatch, status, body, kind):
     assert "error" not in raised.value.public_message
 
 
+_SHARED_KEY = "another trusted issuer publishes the key this token is signed with; usage reads need signing keys of the issuer's own"
+
+
 @pytest.mark.parametrize(
     ("platform_wide", "upstream", "kind"),
     [
         (False, "usage reads are not enabled for this issuer", "usage_reads_off"),
         (True, "usage reads are not enabled for this issuer", "usage_reads_off"),
         (True, "reading the issuer's whole usage needs the scope", "scope_refused"),
+        (False, _SHARED_KEY, "signing_key_shared"),
+        (True, _SHARED_KEY, "signing_key_shared"),
+        # Read in the gateway's full message, not in the 200 bytes the log keeps.
+        (True, "x" * 400 + " usage reads are not enabled for this issuer", "usage_reads_off"),
     ],
 )
 async def test_the_gateway_operators_opt_in_is_named_when_missing(monkeypatch, platform_wide, upstream, kind):
-    body = {"error": {"code": "policy_denied", "message": upstream}}
+    body = {"error": {"request_id": "r" * 300, "code": "policy_denied", "message": upstream}}
 
     def _answer(request: httpx.Request) -> httpx.Response:
         return httpx.Response(403, stream=httpx.ByteStream(json.dumps(body).encode()))
@@ -322,6 +329,22 @@ async def test_the_scoped_jwt_is_refused_to_a_reader_without_the_right(monkeypat
     assert "scope" not in jwt.decode(gw.bearer(_user()), options={"verify_signature": False})
     with pytest.raises(PermissionError):
         gw.bearer(_user(), platform_wide=True)
+
+
+async def test_a_403_without_the_gateways_policy_code_stays_a_refusal(monkeypatch):
+    """The phrase alone, outside ``error.message`` of a ``policy_denied``, decides nothing."""
+    body = {"detail": "usage reads are not enabled policy_denied"}
+
+    def _answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, stream=httpx.ByteStream(json.dumps(body).encode()))
+
+    monkeypatch.setattr(client, "probe_transport", lambda: httpx.MockTransport(_answer))
+
+    with pytest.raises(client.AIGatewayUsageError) as raised:
+        await client.get_usage_summary(_BASE, "t", platform_wide=True, since=0)
+
+    assert raised.value.kind == "refused"
+    assert raised.value.upstream_code is None
 
 
 def test_the_base_url_drops_a_trailing_v1():

@@ -22,6 +22,11 @@ issuer, which the gateway allows only for an issuer whose signing keys no other 
 until then the gateway answers ``403 policy_denied``, shown as ``usage_reads_off``. An API token
 needs no such step.
 
+The gateway URL decides who receives the platform's signed identity: whoever may edit it (an
+admin, or a manager of a company-managed integration with the ``config`` tier) chooses where each
+reader's JWT, and an admin's platform-wide one, are sent. Every JWT names that URL as its ``aud``,
+so it cannot be replayed against another gateway.
+
 The gateway URL is configuration, so every request connects through the pinned transport of the
 integration base URL policy (``integrations.base_url_policy``), and only over https: a bearer is
 never sent in the clear. A body is read in bounded raw chunks, an upstream failure is raised as
@@ -52,8 +57,19 @@ TOKEN_FIELD = "api_token"  # noqa: S105 - a field name, not a secret
 #: that read (``api.v1.ai_gateway_usage._Gateway.bearer``), never into another this platform signs.
 ISSUER_USAGE_SCOPE = "gateway:usage:issuer"
 
-#: How the gateway words its ``policy_denied`` for an issuer without usage reads.
+#: How the gateway words its ``policy_denied`` for an issuer without usage reads, and for a JWT
+#: signed with a key another issuer publishes. Matched in the gateway's full ``error.message``.
 _USAGE_READS_OFF = "usage reads are not enabled"
+_SIGNING_KEY_SHARED = "publishes the key this token is signed with"
+
+
+def _policy_refusal(message: str, *, platform_wide: bool) -> str:
+    """Which of the gateway's ``policy_denied`` refusals a usage read met."""
+    if _SIGNING_KEY_SHARED in message:
+        return "signing_key_shared"
+    if _USAGE_READS_OFF in message or not platform_wide:
+        return "usage_reads_off"
+    return "scope_refused"
 
 _TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 _MAX_BODY_BYTES = 4 * 1024 * 1024
@@ -66,6 +82,10 @@ _PUBLIC_MESSAGES = {
     "usage_reads_off": (
         "The AI Gateway does not let this platform read its usage yet. A gateway operator must enable "
         "usage reads for this platform's trusted issuer."
+    ),
+    "signing_key_shared": (
+        "The AI Gateway refused this platform's usage read: another trusted issuer of the gateway "
+        "publishes the key this platform signs with. Each platform needs signing keys of its own."
     ),
     "scope_refused": "The AI Gateway refused the platform-wide usage read: upgrade the gateway.",
     "unsupported": "This AI Gateway does not report usage to its callers yet. Upgrade the gateway.",
@@ -80,14 +100,37 @@ class AIGatewayUsageError(Exception):
     """A call the gateway refused or could not answer.
 
     ``kind`` decides the HTTP status the page answers with; ``public_message`` is what the caller
-    is shown. ``detail`` is for the log only.
+    is shown. ``detail`` is for the log only. ``upstream_code`` and ``upstream_message`` are the
+    gateway's own ``error.code`` and ``error.message``, read in full from its error body.
     """
 
-    def __init__(self, kind: str, *, detail: str = "") -> None:
+    def __init__(
+        self,
+        kind: str,
+        *,
+        detail: str = "",
+        upstream_code: str | None = None,
+        upstream_message: str = "",
+    ) -> None:
         self.kind = kind
         self.public_message = _PUBLIC_MESSAGES[kind]
         self.detail = detail
+        self.upstream_code = upstream_code
+        self.upstream_message = upstream_message
         super().__init__(self.public_message)
+
+
+def _upstream_error(raw: bytes) -> tuple[str | None, str]:
+    """The gateway's ``error.code`` and ``error.message``, or ``(None, "")`` from another body."""
+    try:
+        body = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None, ""
+    error = body.get("error") if isinstance(body, dict) else None
+    if not isinstance(error, dict):
+        return None, ""
+    code, message = error.get("code"), error.get("message")
+    return (code if isinstance(code, str) else None), (message[:2000] if isinstance(message, str) else "")
 
 
 def normalize_base_url(value: Any) -> str | None:
@@ -155,7 +198,10 @@ async def _get(base_url: str, path: str, *, bearer: str, action: str, params: di
         kind = {401: "refused", 403: "refused", 404: "unsupported", 429: "rate_limited"}.get(
             status, "invalid_request" if status == 400 else "unavailable"
         )
-        raise AIGatewayUsageError(kind, detail=f"{action}: {status} {upstream}")
+        code, message = _upstream_error(raw)
+        raise AIGatewayUsageError(
+            kind, detail=f"{action}: {status} {upstream}", upstream_code=code, upstream_message=message
+        )
     try:
         return json.loads(raw)
     except (ValueError, RecursionError) as exc:
@@ -212,11 +258,16 @@ async def get_usage_summary(base_url: str, bearer: str, *, platform_wide: bool, 
     try:
         data = await _get(base_url, path, bearer=bearer, action="usage summary", params={"from": since})
     except AIGatewayUsageError as exc:
-        # A JWT the gateway verified, then refused: usage reads are off for this platform's issuer
-        # (the only refusal of the own-usage route), or the platform-wide read lacks the scope.
-        if exc.kind == "refused" and "policy_denied" in exc.detail:
-            reads_off = not platform_wide or _USAGE_READS_OFF in exc.detail
-            raise AIGatewayUsageError("usage_reads_off" if reads_off else "scope_refused", detail=exc.detail) from exc
+        # A JWT the gateway verified, then refused (`policy_denied`): its key is published by
+        # another issuer, usage reads are off for this platform's issuer, or the platform-wide read
+        # lacks the scope. The gateway's code and full message tell them apart.
+        if exc.upstream_code == "policy_denied":
+            raise AIGatewayUsageError(
+                _policy_refusal(exc.upstream_message, platform_wide=platform_wide),
+                detail=exc.detail,
+                upstream_code=exc.upstream_code,
+                upstream_message=exc.upstream_message,
+            ) from exc
         raise
     if not isinstance(data, dict):
         raise AIGatewayUsageError("invalid_response", detail="summary is not an object")

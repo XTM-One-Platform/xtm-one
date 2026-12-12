@@ -7,13 +7,14 @@ import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { PageSkeleton } from "@/components/ui/skeleton";
 import { StatCard } from "@/components/ui/stat-card";
+import { statCardGlyph as glyph } from "@/components/ui/stat-card-glyph";
 import { useGatewayUsage, useGatewayUsageOverview } from "@/hooks/api/useAiGatewayUsageApi";
 import { useAiActionDisabled } from "@/hooks/useAiDisabled";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import type { GatewayModelUsage, GatewayUsageScope, Integration } from "@/types";
 import { USAGE_SCOPE_LABELS, USAGE_WINDOWS, costSeries, errorShare, readableScopes } from "./gateway-usage";
-import { Count, GatewayErrorNote, glyph } from "./gateway-usage-shared";
+import { Count, GatewayErrorNote } from "./gateway-usage-shared";
 
 const CostOverTimeChart = lazy(() => import("@/components/ui/charts/cost-over-time-chart"));
 

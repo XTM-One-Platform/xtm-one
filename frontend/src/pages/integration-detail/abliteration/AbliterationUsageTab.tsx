@@ -1,5 +1,5 @@
-import { lazy, Suspense, useMemo, useState, type ComponentProps } from "react";
-import { Icon, type IconName } from "@filigran/design-system";
+import { lazy, Suspense, useMemo, useState } from "react";
+import { Icon } from "@filigran/design-system";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { StatCard } from "@/components/ui/stat-card";
+import { statCardGlyph } from "@/components/ui/stat-card-glyph";
 import { Tip } from "@/components/ui/tooltip";
 import { AiDisabledNotice } from "@/components/ui/ai-disabled";
 import { PageSkeleton } from "@/components/ui/skeleton";
@@ -38,11 +39,7 @@ import {
 
 const CostOverTimeChart = lazy(() => import("@/components/ui/charts/cost-over-time-chart"));
 
-/** A StatCard glyph rendered by the library <Icon name>, as HealthOverviewTab does. */
-const glyph = (name: IconName) =>
-  (({ className }: { className?: string }) => <Icon name={name} size={16} className={className} aria-hidden />) as unknown as ComponentProps<
-    typeof StatCard
-  >["icon"];
+const glyph = statCardGlyph;
 const BALANCE_GLYPH = glyph("landmark");
 const MONTH_GLYPH = glyph("calendar-days");
 const OWED_GLYPH = glyph("scale");
