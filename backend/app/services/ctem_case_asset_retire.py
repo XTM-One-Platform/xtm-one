@@ -480,6 +480,64 @@ async def _reopened_ungated(db: AsyncSession, case_id: uuid.UUID) -> bool:
     return filed is None
 
 
+#: The gate keys an approved validation is recorded under (the F1 launch key is its legacy form, #4655).
+VALIDATION_GATES: tuple[str, ...] = ("ctem.validation.non_readonly", "ctem:f1:launch")
+
+
+def _aware_at(value: Any) -> datetime | None:
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def validation_pending(events: Iterable[Any], validations: Any) -> bool:
+    """Whether a person approved a validation of the case that has not run yet (#5144). Pure.
+
+    The newest ``gate`` event of the validation gate is ``answered`` with an option that starts
+    work (``ctem_gate_answer.starts_work``), and no validation entry of the case is as new as
+    that answer: the approved check is owed, its result decides the case.
+    """
+    from app.services.ctem_gate_answer import starts_work
+
+    gates = [
+        e for e in events if getattr(e, "kind", None) == "gate" and getattr(e, "from_value", None) in VALIDATION_GATES
+    ]
+    if not gates:
+        return False
+    newest = max(gates, key=lambda e: _aware_at(getattr(e, "at", None)) or datetime.min.replace(tzinfo=UTC))
+    if getattr(newest, "to_value", None) != "answered" or not starts_work(getattr(newest, "evidence", None)):
+        return False
+    answered = _aware_at(getattr(newest, "at", None))
+    for entry in validations or []:
+        at = _aware_at(entry.get("at")) if isinstance(entry, dict) else None
+        if at is not None and (answered is None or at >= answered):
+            return False
+    return True
+
+
+async def _validation_owed(db: AsyncSession, case: CtemCase) -> bool:
+    """Whether *case* waits for a validation a person approved (#5144): see :func:`validation_pending`."""
+    events = (
+        (
+            await db.execute(
+                select(CtemCaseEvent).where(
+                    CtemCaseEvent.case_id == case.id,
+                    CtemCaseEvent.kind == "gate",
+                    CtemCaseEvent.from_value.in_(VALIDATION_GATES),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return validation_pending(events, case.validations)
+
+
 async def _gate_holds(db: AsyncSession, case: CtemCase) -> bool:
     """Whether an automatic close of *case* must go through its open gate (#3802).
 

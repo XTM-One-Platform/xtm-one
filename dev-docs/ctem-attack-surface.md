@@ -93,6 +93,16 @@ the profile) and no path 7. A port that closes, a name that resolves again or a
 host seen again clears its key, so the same change raises a signal again the
 next time it happens.
 
+A path 7 case whose host is declared since is resolved "host declared since" by the
+case sweep (`ctem_case_drift_declared.close_declared_drift_cases`), never when a
+person approved its validation and the check has not run (#5144): a case in
+`validating`, or whose `ctem.validation.non_readonly` gate was answered with an
+option that starts the check and has no validation since, is left as it is; its
+result decides. An OpenAEV drift is never declared by its own record, nor by a
+merged asset whose other records were first written at the drift's sighting or
+later (the same sighting). The upgrade repair `ctem-drift-validation-reopen`
+reopens, once, the cases closed that way before the fix.
+
 ## 2bis. Providers
 
 `READERS` maps an integration provider to its reader; `NOT_SUPPORTED` names the
