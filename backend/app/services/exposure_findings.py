@@ -21,8 +21,7 @@ read covered whole has its no-longer-listed findings marked ``fixed``.
 The read API (:func:`list_findings`) and the distributors' preview share one
 filter (:class:`FindingFilter`, :func:`filter_clauses`). Findings no path and no
 destination used for ``exposure_findings_unused_retention_days`` are deleted by
-:func:`expire_unused`, unless they are on an inventory asset (#5204, the link is
-``exposure_finding_assets``). Rules only, no model call; nothing is written to a source.
+:func:`expire_unused`. Rules only, no model call; nothing is written to a source.
 """
 
 from __future__ import annotations
@@ -496,19 +495,6 @@ async def record(
                 )
         except Exception:
             logger.warning("exposure findings of a %s read: legacy rows not replaced", provider, exc_info=True)
-    if written_assets:
-        # #5204: the inventory asset of each asset the read wrote; a failure leaves them to the hourly pass.
-        from app.services import exposure_finding_assets
-
-        await exposure_finding_assets.link_read(
-            db,
-            organization_id=organization_id,
-            provider=provider,
-            integration_id=iid,
-            rows=rows,
-            assets=written_assets,
-            now=at,
-        )
     logger.info(
         "exposure findings of a %s read: %d written, %d fixed, %d skipped, %d asset(s) in error",
         provider,
@@ -570,12 +556,7 @@ async def mark_used(
 
 
 async def expire_unused(db: AsyncSession, *, days: int | None = None, now: datetime | None = None) -> int:
-    """Delete the findings no path and no destination used for *days* (the setting by default); 0 keeps them.
-
-    #5204: only a finding on no inventory asset, and only once its link was resolved: a finding linked to an
-    asset is kept whatever its age, and one the linker has not tried yet is kept until it has (the hourly pass
-    links before it expires). A finding whose asset left the inventory is unlinked by that pass, then expires.
-    """
+    """Delete the findings no path and no destination used for *days* (the setting by default); 0 keeps them."""
     from app.core.config import settings
     from app.models.exposure_finding import ExposureFinding
 
@@ -587,8 +568,6 @@ async def expire_unused(db: AsyncSession, *, days: int | None = None, now: datet
         delete(ExposureFinding).where(
             ExposureFinding.last_seen_at < cut,
             or_(ExposureFinding.last_used_at.is_(None), ExposureFinding.last_used_at < cut),
-            ExposureFinding.asset_id.is_(None),
-            ExposureFinding.asset_linked_at.is_not(None),
         )
     )
     return int(getattr(done, "rowcount", 0) or 0)
@@ -781,6 +760,127 @@ async def list_findings(
     if with_total:
         answer["total"] = int((await db.execute(select(func.count()).select_from(F).where(*clauses))).scalar() or 0)
     return answer
+
+
+# ── one source's findings (#5213, the source page) ─────────────────────────
+
+#: The sortable columns of the source page's Findings table (its column keys).
+SOURCE_SORT_KEYS: tuple[str, ...] = (
+    "finding",
+    "kind",
+    "trigger_path",
+    "severity",
+    "asset",
+    "state",
+    "first_seen",
+    "last_seen",
+)
+#: Most rows one page of the source page's table answers.
+SOURCE_PAGE_MAX = 500
+_SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4, "informational": 4}
+
+
+def _source_order(sort: str, direction: str) -> list[Any]:
+    """The ORDER BY of one sort key of :data:`SOURCE_SORT_KEYS`, ``id`` last so a page is stable."""
+    from sqlalchemy import case as sql_case
+
+    from app.models.exposure_finding import ExposureFinding as F
+
+    severity_rank = sql_case(
+        *[(func.lower(F.severity) == name, rank) for name, rank in _SEVERITY_RANK.items()],
+        else_=9,
+    )
+    column: Any = {
+        "finding": func.lower(func.coalesce(F.title, F.finding_key)),
+        "kind": F.kind,
+        "trigger_path": func.coalesce(F.trigger_path, ""),
+        # Ascending reads most severe first: the rank, never the word.
+        "severity": severity_rank,
+        "asset": func.lower(F.asset_key),
+        "state": F.state,
+        "first_seen": F.first_seen_at,
+        "last_seen": F.last_seen_at,
+    }.get(sort, F.last_seen_at)
+    if direction == "desc":
+        return [column.desc(), F.id.desc()]
+    return [column.asc(), F.id.asc()]
+
+
+async def cases_of_findings(
+    db: AsyncSession, organization_id: uuid.UUID, findings: Iterable[Mapping[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """Finding id -> ``{id, title, state}`` of the case its signal joined (#5213), the :func:`case_backed` match.
+
+    A finding is the same observation as the signal its reader recorded: same provider, and its ``external_id``
+    is the signal's ``source_external_id``. Several signals in several cases: the most recently updated case.
+    """
+    from sqlalchemy import tuple_
+
+    from app.models.ctem_case import CtemCase as C
+    from app.models.ctem_signal import CtemSignal as S
+
+    by_pair: dict[tuple[str, str], list[str]] = {}
+    for finding in findings:
+        external_id = str(finding.get("external_id") or "").strip()
+        if not external_id or not finding.get("id"):
+            continue
+        pair = (str(finding.get("source_provider") or "").strip().lower(), external_id)
+        by_pair.setdefault(pair, []).append(str(finding["id"]))
+    pairs = list(by_pair)
+    out: dict[str, dict[str, Any]] = {}
+    for start in range(0, len(pairs), CASE_MATCH_BATCH):
+        batch = pairs[start : start + CASE_MATCH_BATCH]
+        rows = await db.execute(
+            select(func.lower(S.source_provider), S.source_external_id, C.id, C.title, C.state)
+            .join(C, C.id == S.case_id)
+            .where(
+                S.organization_id == organization_id,
+                C.organization_id == organization_id,
+                tuple_(func.lower(S.source_provider), S.source_external_id).in_(batch),
+            )
+            .order_by(C.updated_at.desc())
+        )
+        for provider, external_id, case_id, title, state in rows.all():
+            for finding_id in by_pair.get((str(provider), str(external_id)), []):
+                out.setdefault(finding_id, {"id": str(case_id), "title": title, "state": state})
+    return out
+
+
+async def list_source_findings(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    flt: FindingFilter,
+    *,
+    sort: str = "last_seen",
+    direction: str = "desc",
+    offset: int = 0,
+    limit: int = 50,
+) -> dict[str, Any]:
+    """One page of the findings *flt* keeps (the source page, #5213): sorted on the server, offset-paged, the total
+    of every match, each row with the case its signal joined (``case``, else ``None``)."""
+    from app.models.exposure_finding import ExposureFinding as F
+
+    clauses = filter_clauses(organization_id, flt)
+    limit = max(1, min(int(limit), SOURCE_PAGE_MAX))
+    rows = list(
+        (
+            await db.execute(
+                select(F)
+                .where(*clauses)
+                .order_by(*_source_order(sort, direction))
+                .offset(max(0, int(offset)))
+                .limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    page = [to_dict(r) for r in rows]
+    cases = await cases_of_findings(db, organization_id, page)
+    for finding in page:
+        finding["case"] = cases.get(finding["id"])
+    total = int((await db.execute(select(func.count()).select_from(F).where(*clauses))).scalar() or 0)
+    return {"findings": page, "total": total}
 
 
 def parse_cursor(raw: str | None) -> tuple[datetime, uuid.UUID] | None:
