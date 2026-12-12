@@ -235,8 +235,19 @@ async def move_pending_cards(db: Any, case: Any, *, now: datetime) -> int:
 
     Called after an owner change. A card already addressed to the route stays; a card moved less than
     :data:`DAMPING` ago stays where it is (no bounce between inboxes on a flapping owner). An empty
-    route moves nothing: the card keeps its recipient rather than falling to nobody.
+    route moves nothing: the card keeps its recipient rather than falling to nobody. A failed read or
+    move is logged and moves nothing: an owner change never fails on decision routing (the moves run
+    in a savepoint, so a failed read leaves the caller's transaction usable).
     """
+    try:
+        async with db.begin_nested():
+            return await _move_pending_cards(db, case, now=now)
+    except Exception:  # never fails the owner change: the cards keep their recipient
+        logger.warning("CTEM decision cards not moved", exc_info=True)
+        return 0
+
+
+async def _move_pending_cards(db: Any, case: Any, *, now: datetime) -> int:
     from sqlalchemy import select
 
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem

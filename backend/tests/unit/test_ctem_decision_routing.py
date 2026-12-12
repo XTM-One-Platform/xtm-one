@@ -143,3 +143,16 @@ def test_first_answer_closes_a_group_card() -> None:
     later = _Answer("b", now + timedelta(seconds=3))
     assert routing.first_answer_closes([later, first, _Answer("c", None)]) is first
     assert routing.first_answer_closes([]) is None
+
+
+class _BrokenSession:
+    """A session whose reads all fail, like a test double without savepoints or result helpers."""
+
+    async def execute(self, _query: object) -> object:
+        raise RuntimeError("no database")
+
+
+async def test_moving_cards_never_fails_the_owner_change() -> None:
+    case = type("Case", (), {"id": OWNER, "owner_user_id": OWNER, "owner_group_id": None, "organization_id": None})()
+    now = datetime(2026, 12, 12, 13, 0, tzinfo=UTC)
+    assert await routing.move_pending_cards(_BrokenSession(), case, now=now) == 0
