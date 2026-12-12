@@ -21353,7 +21353,6 @@
   "{count, plural, one {# synced row kept the values its source sends} other {# synced rows kept the values their source sends}}": "{count, plural, one {# ligne synchronisée a gardé les valeurs envoyées par sa source} other {# lignes synchronisées ont gardé les valeurs envoyées par leur source}}",
   "Keep as is": "Laisser tel quel",
   "{count, plural, one {Applies to # row. A synced row keeps the values its source sends.} other {Applies to # rows. A synced row keeps the values its source sends.}}": "{count, plural, one {S'applique à # ligne. Une ligne synchronisée garde les valeurs envoyées par sa source.} other {S'applique à # lignes. Une ligne synchronisée garde les valeurs envoyées par sa source.}}",
-  "Left empty, each row keeps its owner.": "Laissé vide, chaque ligne garde son propriétaire.",
   "Your reply suggestion choice was not changed": "Votre choix pour les suggestions de réponse n'a pas été modifié",
   "Reply suggestions": "Suggestions de réponse",
   "Once an agent has answered, the message box proposes what you would likely ask next. Press Tab to use it, then Enter to send.": "Une fois qu'un agent a répondu, la zone de message propose ce que vous demanderiez probablement ensuite. Appuyez sur Tab pour l'utiliser, puis sur Entrée pour l'envoyer.",
@@ -21588,7 +21587,6 @@
   "Where it runs, for example Production.": "Où il s'exécute, par exemple Production.",
   "Production, staging, development, test or other. CTEM agents read it to tell a production asset from a test one. Left empty, no environment is set.": "Production, préproduction, développement, test ou autre. Les agents CTEM s'en servent pour distinguer un actif de production d'un actif de test. Laissé vide, aucun environnement n'est défini.",
   "The team or person who fixes its exposures, for example Payments team.": "L'équipe ou la personne qui corrige ses expositions, par exemple Équipe paiements.",
-  "A team name or an email address. CTEM cases on this row name the owner as the one to act. Left empty, the cases name no owner.": "Un nom d'équipe ou une adresse e-mail. Les cas CTEM de cette ligne désignent ce propriétaire pour agir. Laissé vide, les cas ne désignent aucun propriétaire.",
   "The group of the business service this asset serves.": "Le groupe du service métier que sert cet actif.",
   "Groups gather the assets of one business service, so cases and briefings can be read per group. Left empty, the asset belongs to no group.": "Les groupes réunissent les actifs d'un même service métier, pour lire les cas et les synthèses par groupe. Laissé vide, l'actif n'appartient à aucun groupe.",
   "Announced to the loop by the catch-up pass": "Annoncé à la boucle par la passe de rattrapage",
@@ -24391,5 +24389,10 @@
   "Connect OpenCRQ": "Connecter OpenCRQ",
   "Waiting for AI": "En attente de l'IA",
   "Unify OpenCTI, OpenAEV and OpenCRQ into a single continuous threat exposure management loop: discovery, validation, risk quantification and mobilization.": "Unifiez OpenCTI, OpenAEV et OpenCRQ en une seule boucle continue de gestion de l'exposition aux menaces : découverte, validation, quantification du risque et mobilisation.",
-  "Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ": "Conçu par Filigran : l'équipe derrière OpenCTI, OpenAEV & OpenCRQ"
+  "Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ": "Conçu par Filigran : l'équipe derrière OpenCTI, OpenAEV & OpenCRQ",
+  "Remove the owner set on the rows": "Retirer le propriétaire défini sur les lignes",
+  "{count, plural, one {The owner of # row was not saved.} other {The owners of # rows were not saved.}}": "{count, plural, one {Le propriétaire de # ligne n'a pas été enregistré.} other {Les propriétaires de # lignes n'ont pas été enregistrés.}}",
+  "The owner could not be loaded. The other fields still save.": "Le propriétaire n'a pas pu être chargé. Les autres champs s'enregistrent quand même.",
+  "Kept as is, each row keeps its owner.": "Laissé tel quel, chaque ligne garde son propriétaire.",
+  "A team or a person of this platform. CTEM cases name the owner as the one to act. An asset without an owner of its own takes its group's owner, else the default case owner.": "Une équipe ou une personne de cette plateforme. Les cas CTEM désignent le propriétaire comme celui qui doit agir. Un actif sans propriétaire propre prend celui de son groupe, sinon le propriétaire par défaut des cas."
 }

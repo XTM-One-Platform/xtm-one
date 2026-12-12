@@ -21353,7 +21353,6 @@
   "{count, plural, one {# synced row kept the values its source sends} other {# synced rows kept the values their source sends}}": "{count, plural, one {# synced row kept the values its source sends} other {# synced rows kept the values their source sends}}",
   "Keep as is": "Keep as is",
   "{count, plural, one {Applies to # row. A synced row keeps the values its source sends.} other {Applies to # rows. A synced row keeps the values its source sends.}}": "{count, plural, one {Applies to # row. A synced row keeps the values its source sends.} other {Applies to # rows. A synced row keeps the values its source sends.}}",
-  "Left empty, each row keeps its owner.": "Left empty, each row keeps its owner.",
   "Your reply suggestion choice was not changed": "Your reply suggestion choice was not changed",
   "Reply suggestions": "Reply suggestions",
   "Once an agent has answered, the message box proposes what you would likely ask next. Press Tab to use it, then Enter to send.": "Once an agent has answered, the message box proposes what you would likely ask next. Press Tab to use it, then Enter to send.",
@@ -21588,7 +21587,6 @@
   "Where it runs, for example Production.": "Where it runs, for example Production.",
   "Production, staging, development, test or other. CTEM agents read it to tell a production asset from a test one. Left empty, no environment is set.": "Production, staging, development, test or other. CTEM agents read it to tell a production asset from a test one. Left empty, no environment is set.",
   "The team or person who fixes its exposures, for example Payments team.": "The team or person who fixes its exposures, for example Payments team.",
-  "A team name or an email address. CTEM cases on this row name the owner as the one to act. Left empty, the cases name no owner.": "A team name or an email address. CTEM cases on this row name the owner as the one to act. Left empty, the cases name no owner.",
   "The group of the business service this asset serves.": "The group of the business service this asset serves.",
   "Groups gather the assets of one business service, so cases and briefings can be read per group. Left empty, the asset belongs to no group.": "Groups gather the assets of one business service, so cases and briefings can be read per group. Left empty, the asset belongs to no group.",
   "Announced to the loop by the catch-up pass": "Announced to the loop by the catch-up pass",
@@ -24391,5 +24389,10 @@
   "Connect OpenCRQ": "Connect OpenCRQ",
   "Waiting for AI": "Waiting for AI",
   "Unify OpenCTI, OpenAEV and OpenCRQ into a single continuous threat exposure management loop: discovery, validation, risk quantification and mobilization.": "Unify OpenCTI, OpenAEV and OpenCRQ into a single continuous threat exposure management loop: discovery, validation, risk quantification and mobilization.",
-  "Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ": "Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ"
+  "Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ": "Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ",
+  "Remove the owner set on the rows": "Remove the owner set on the rows",
+  "{count, plural, one {The owner of # row was not saved.} other {The owners of # rows were not saved.}}": "{count, plural, one {The owner of # row was not saved.} other {The owners of # rows were not saved.}}",
+  "The owner could not be loaded. The other fields still save.": "The owner could not be loaded. The other fields still save.",
+  "Kept as is, each row keeps its owner.": "Kept as is, each row keeps its owner.",
+  "A team or a person of this platform. CTEM cases name the owner as the one to act. An asset without an owner of its own takes its group's owner, else the default case owner.": "A team or a person of this platform. CTEM cases name the owner as the one to act. An asset without an owner of its own takes its group's owner, else the default case owner."
 }

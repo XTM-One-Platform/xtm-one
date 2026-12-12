@@ -18,6 +18,8 @@ import { renderWithProviders } from "@/testing/providers";
 
 import { InventoryEntryDialog } from "./InventoryEntryDialog";
 
+// The signed-in session is read before the dialog opens in the app (#5205: the dialog asks whether to draw the owner).
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: false, user: { id: "me" } }) }));
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
