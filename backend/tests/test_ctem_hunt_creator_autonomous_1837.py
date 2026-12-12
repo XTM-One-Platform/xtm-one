@@ -25,7 +25,7 @@ def test_the_persona_has_an_autonomous_path_section():
     text = _text()
     assert "## Autonomous path" in text
     section = text.split("## Autonomous path", 1)[1].split("\n## ", 1)[0]
-    for needle in ("**Inputs**", "**Platform.**", "get_organization_context", "**Draft.**", "**Output.**", "`missing`"):
+    for needle in ("**Inputs**", "**Platform.**", "get_organization", "**Draft.**", "**Output.**", "`missing`"):
         assert needle in section, needle
 
 

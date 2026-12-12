@@ -2,7 +2,7 @@
 
 """The primary assets an agent reads carry their live links (#3880).
 
-``get_organization_context(category="primary_assets")`` served only the names a
+``get_organization(category="primary_assets")`` served only the names a
 person typed (``asset_names``); the links rules and OpenCRQ wrote in
 ``organization_primary_asset_links`` were invisible, so the CTEM Scoping stage
 reported "0 of N primary assets linked". Each row now carries its link counts,

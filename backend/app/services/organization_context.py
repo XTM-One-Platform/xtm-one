@@ -1479,7 +1479,7 @@ def brief_notice_instruction(missing: list[str]) -> str:
 
     ``""`` for a complete profile: a brief then carries no notice. Implemented
     once here and read by every profile block an agent gets (the basic
-    summary of every turn and the ``get_organization_context`` reading),
+    summary of every turn and the ``get_organization`` reading),
     only on a run that is CTEM work (:func:`ctem_work_for`, #1384).
     """
     if not missing:
@@ -1652,7 +1652,7 @@ async def asset_list_counts(db: AsyncSession, organization_id: uuid.UUID | None)
 
 
 async def agent_list_counts(db: AsyncSession, organization_id: uuid.UUID | None) -> dict[str, int] | None:
-    """The category sizes an agent reads, counted from what ``get_organization_context`` pages (#2144).
+    """The category sizes an agent reads, counted from what ``get_organization`` pages (#2144).
 
     :func:`asset_list_counts`, then ``assets_exposure`` from the merged
     inventory (one asset per identity cluster) and ``software`` from the
@@ -2088,7 +2088,7 @@ async def fleet_run_context(
     """The organization profile block appended to a fleet member's run prompt.
 
     A run of an agent whose home fleet exists starts from the profile instead
-    of discovering it (or not) through ``get_organization_context``: the
+    of discovering it (or not) through ``get_organization``: the
     filled fields quarantined, the missing ones named. An agent in no fleet
     gets ``""`` (it still has the tool). A failed read never fails the run.
     *fleet* (a ``FleetRunDefaults`` the caller resolved, e.g.
@@ -2292,14 +2292,14 @@ def exposure_line(profile: OrganizationProfile, asset_counts: dict[str, int] | N
     if not counts:
         return ""
     parts = ", ".join(f"{name} ({count})" for name, count in counts.items())
-    return f"Also filled, read by tool: {parts}; read one with get_organization_context(category=NAME)."
+    return f"Also filled, read by tool: {parts}; read one with get_organization(category=NAME)."
 
 
 #: The scope of the "Fields not filled" line of :func:`render_for_agent` (#2968): it names the contract
 #: fields, so an empty category (address ranges, enterprise knowledge) is never read as filled.
 CATEGORY_SCOPE_NOTE = (
     "This line covers the profile fields only, not the categories (assets, address ranges, enterprise "
-    'knowledge...): get_organization_context(category="*") lists their sizes, an empty one is not filled.'
+    'knowledge...): get_organization(category="*") lists their sizes, an empty one is not filled.'
 )
 
 

@@ -400,6 +400,16 @@ RENAMED_BUILTIN_FUNCTIONS: dict[str, str] = {
     "run_concierge_evaluation": "run_health_evaluation",
     "get_concierge_evaluation": "get_health_evaluation",
     "compare_concierge_runs": "compare_health_runs",
+    # The organization context tools named by domain (#5188), answered for one release.
+    "get_organization_context": "get_organization",
+    "update_organization_context": "update_organization",
+    "upsert_organization_rows": "upsert_inventory_rows",
+    "remove_organization_rows": "remove_inventory_rows",
+    "run_organization_import": "run_inventory_import",
+    "list_organization_syncs": "list_inventory_syncs",
+    "create_organization_sync": "create_inventory_sync",
+    "update_organization_sync": "update_inventory_sync",
+    "run_organization_sync": "run_inventory_sync",
 }
 
 

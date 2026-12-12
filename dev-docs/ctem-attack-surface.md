@@ -36,7 +36,7 @@ provider picker lists the connected integrations whose provider is in
 so a new reader shows up there with no frontend change. Every other profile
 save carries the four fields whole (`toForm` / `fromForm`).
 
-Agents set them like any profile field: `update_organization_context`
+Agents set them like any profile field: `update_organization`
 (administrator, a new version at once) and `propose_organization_context_change`
 (a pending proposal an administrator accepts field by field) accept the three
 paths `owned_domains`, `address_ranges` and `attack_surface` on the primary

@@ -289,7 +289,7 @@ BUILTIN_TOOL_GROUPS: tuple[BuiltinToolGroup, ...] = (
     ),
     BuiltinToolGroup(
         # The write side of the organization profile (#11594); every agent
-        # reads it with the core get_organization_context. Only an
+        # reads it with the core get_organization. Only an
         # administrator binds it, and a turn wires it for an administrator alone.
         id="organization_context",
         name="Organization Profile Editing",
@@ -297,6 +297,19 @@ BUILTIN_TOOL_GROUPS: tuple[BuiltinToolGroup, ...] = (
         detail="Lets the agent change the organization profile (primary assets, software, risk appetite and the other fields of Settings > Organization) for the administrator it acts for: each change is saved as a new version authored by that administrator, with the agent and the basis kept, so the history can roll it back. It can also propose a change for an administrator to review. Only an administrator can bind it, and the tools are offered only on a turn that acts for an administrator; every agent keeps reading the profile without it.",
         category="platform",
         icon="Building2",
+        agent_keyed=True,
+        bind_admin_only=True,
+    ),
+    BuiltinToolGroup(
+        # The inventory writes (#5188), split out of the profile group: assets, asset
+        # groups and software rows, imports and scheduled syncs. Every agent reads the
+        # inventory with the core inventory reads; the same administrator rule binds it.
+        id="inventory",
+        name="Inventory Editing",
+        tagline="Administrators only: write inventory rows, run imports and manage syncs",
+        detail="Lets the agent write the inventory for the administrator it acts for: add, update or remove assets, asset groups and software rows keyed on their source, run the import of a connected platform and read, schedule, change or run its syncs. Every write is previewed first and rows a person wrote are never touched. Only an administrator can bind it, and the tools are offered only on a turn that acts for an administrator; every agent keeps reading the inventory without it.",
+        category="platform",
+        icon="Boxes",
         agent_keyed=True,
         bind_admin_only=True,
     ),

@@ -2,7 +2,7 @@
 
 Every built-in persona, assignment prompt, skill and knowledge seed under
 ``app/agents`` is scanned: a prompt that still sends an agent to the
-``assets_exposure`` or ``software`` category of ``get_organization_context``,
+``assets_exposure`` or ``software`` category of ``get_organization``,
 or to ``list_ctem_assets``, fails the build. The inventory is answered by the
 query functions of ``builtin_tools/inventory_query.py``, and every one of them
 a seeded prompt names exists.
@@ -21,8 +21,8 @@ _AGENTS = Path(__file__).resolve().parents[1] / "app" / "agents"
 _REMOVED: dict[str, re.Pattern[str]] = {
     "the assets_exposure category (search_assets, get_asset)": re.compile(r"assets_exposure"),
     "list_ctem_assets (search_assets)": re.compile(r"list_ctem_assets"),
-    "a get_organization_context category read (search_software, find_assets_running)": re.compile(
-        r"get_organization_context`?[^\n.]{0,40}\bcategor"
+    "a get_organization category read (search_software, find_assets_running)": re.compile(
+        r"get_organization(?:_context)?`?[^\n.]{0,40}\bcategor"
     ),
 }
 

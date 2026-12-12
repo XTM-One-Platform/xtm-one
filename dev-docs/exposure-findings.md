@@ -63,6 +63,27 @@ query); `PUT /intake/{integration_id}` `{"enabled": bool}` switches it. The
 filter (`FindingFilter`, `filter_clauses`) is the one the distributors'
 preview and push use.
 
+### Agent reads (#5188)
+
+The `ctem` built-in group serves `list_exposure_findings` and
+`get_exposure_finding` (`builtin_tools/ctem_findings.py`): the same
+`FindingFilter` and keyset page as `GET /api/v1/exposure-findings` (source,
+integration, kind, state, severity, KEV, CVSS, EPSS, `since`, `asset` or
+`query` text; open findings by default; at most 200 rows a page) and the same
+gate, re-read at each call for the person the turn or run acts for: XTM One
+mode and an administrator. A finding of another organization is answered as
+not found. Nothing is written.
+
+The same group serves the CTEM settings reads of `builtin_tools/ctem_settings.py`
+(#5188): `get_ctem_signals_settings` (signal sources, attack surface, evidence
+health, owned domains, address ranges, intelligence policy) and
+`get_ctem_cases_settings` (prioritization policy, case attention, default owner,
+recompute, ticketing, validation groups, reachability controls, posture target),
+and `get_inventory_summary` (counts and syncs), with the CTEM read right. A
+`get_organization` read of the former inventory or CTEM categories still
+answers for one release, under a `[DEPRECATED]` line naming the tool
+(`MOVED_CATEGORIES`).
+
 ## Configuration page
 
 `/ctem/signals/configuration/<tab>` (frontend `SignalsConfiguration`), opened

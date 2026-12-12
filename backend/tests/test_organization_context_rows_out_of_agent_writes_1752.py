@@ -25,7 +25,7 @@ PRIMARY = SimpleNamespace(role="primary")
 
 @pytest.mark.parametrize("field", ["assets_exposure", "asset_groups"])
 def test_a_row_field_change_is_refused_with_the_row_tool_named(field: str) -> None:
-    with pytest.raises(proposals.ProposalError, match="upsert_organization_rows") as caught:
+    with pytest.raises(proposals.ProposalError, match="upsert_inventory_rows") as caught:
         proposals.validate_field_changes(PRIMARY, {}, [{"field": field, "value": [{"name": "host-1"}]}])
     assert f"'{field}' holds rows" in str(caught.value)
 
@@ -62,7 +62,7 @@ async def test_an_old_proposal_naming_a_row_field_is_never_applied_through_the_p
         organization_id=target.id,
         proposals=[{"field": "assets_exposure", "value": [{"name": "host-1"}], "basis": "chat"}],
     )
-    with pytest.raises(proposals.ProposalError, match="upsert_organization_rows"):
+    with pytest.raises(proposals.ProposalError, match="upsert_inventory_rows"):
         await proposals.decide(None, stored, admin_user_id=uuid.uuid4(), accept=["assets_exposure"])  # type: ignore[arg-type]
     assert stored.status == "pending"
 

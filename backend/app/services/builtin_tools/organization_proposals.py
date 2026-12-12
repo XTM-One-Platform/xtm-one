@@ -83,7 +83,7 @@ def build_organization_proposal_tool(
         description=(
             "Propose a change of the organization profile for an administrator to review: field changes "
             "(e.g. add a product to software) or new organizations to track. Nothing is saved until it is "
-            "accepted in Settings > Organization. Read get_organization_context first and send the whole new "
+            "accepted in Settings > Organization. Read get_organization first and send the whole new "
             "value of each field, with the basis from the conversation." + SHARED_CONTEXT_CLAUSE
         ),
         input_schema={

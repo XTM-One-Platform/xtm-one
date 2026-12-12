@@ -11,7 +11,7 @@
 # distributed under the License is distributed on an "AS IS" BASIS,
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
-"""``get_organization_context``: the organization profile, for every agent.
+"""``get_organization``: the organization profile, for every agent.
 
 A ``core`` tool (``ToolDefinition.core``) built for every agent run and
 turn, whatever the agent's built-in selection and deny list: an analyst ranks
@@ -50,7 +50,9 @@ if TYPE_CHECKING:
 
     from app.services.organization_context import OrganizationProfile
 
-ORGANIZATION_CONTEXT_TOOL = "get_organization_context"
+ORGANIZATION_CONTEXT_TOOL = "get_organization"
+#: [DEPRECATED] (#5188): the former name of the read, answered by the same handler for one release.
+DEPRECATED_CONTEXT_TOOL = "get_organization_context"
 _SOURCE = "builtin:organization_context"
 
 
@@ -119,33 +121,17 @@ def build_organization_context_tool(
                     if found_category is None:
                         return (
                             f"No category {wanted!r}. One of: {', '.join(cats.available_names())} "
-                            '(get_organization_context(category="*") lists them with their sizes).'
+                            '(get_organization(category="*") lists them with their sizes).'
                         )
                     if found_category.name == cats.ENTERPRISE_KNOWLEDGE:
                         return await _enterprise_knowledge(db, profile, str(query or ""), _int(limit))
-                    rows = (
-                        cats.tracked_rows(tracked)
-                        if not found_category.field
-                        else cats.agent_rows_of(profile, found_category)
-                    )
-                    org_id = getattr(row, "organization_id", None)
-                    if found_category.name == "assets_exposure" and isinstance(org_id, uuid.UUID):
-                        merged = await _inventory_assets(db, org_id, str(query or ""), _int(offset), _int(limit))
-                        if merged is not None:
-                            return merged
-                    if found_category.name == cats.SOFTWARE and isinstance(org_id, uuid.UUID):
-                        paged = await _software_page(db, org_id, str(query or ""), _int(offset), _int(limit))
-                        if paged is not None:
-                            return paged
-                    if found_category.name == cats.PRIMARY_ASSETS and isinstance(org_id, uuid.UUID):
-                        rows = await _primary_asset_rows(db, org_id, rows)
-                    return cats.render_page(
-                        found_category,
-                        rows,
-                        query=str(query or ""),
-                        offset=_int(offset),
-                        limit=_int(limit) or cats.DEFAULT_PAGE,
-                    )
+                    # #5188: an inventory or CTEM category is read with its domain tool; for one release
+                    # the rows are still answered, under a line naming that tool.
+                    from .ctem_settings import moved_category_line
+
+                    moved = moved_category_line(found_category.name)
+                    answer = await _category_page(db, row, profile, tracked, found_category, query, offset, limit)
+                    return f"{moved}\n{answer}" if moved else answer
                 if not ref:
                     return await _primary_block(db)
                 if ref == orgs.EVERY_ORGANIZATION:
@@ -154,7 +140,7 @@ def build_organization_context_tool(
                 if found is None:
                     return (
                         f"No active organization is named {ref!r} (or several are). "
-                        'Call get_organization_context(organization="*") for the list.'
+                        'Call get_organization(organization="*") for the list.'
                     )
                 if found.role == "primary":
                     return await _primary_block(db)
@@ -164,6 +150,32 @@ def build_organization_context_tool(
             return (
                 "Error: the organization profile could not be read right now. Say so in your output; do not guess it."
             )
+
+    async def _category_page(
+        db: Any, row: Any, profile: Any, tracked: list[Any], found_category: Any, query: Any, offset: Any, limit: Any
+    ) -> str:
+        """One page of *found_category* of the primary profile."""
+        from app.services import organization_context_categories as cats
+
+        rows = cats.tracked_rows(tracked) if not found_category.field else cats.agent_rows_of(profile, found_category)
+        org_id = getattr(row, "organization_id", None)
+        if found_category.name == "assets_exposure" and isinstance(org_id, uuid.UUID):
+            merged = await _inventory_assets(db, org_id, str(query or ""), _int(offset), _int(limit))
+            if merged is not None:
+                return merged
+        if found_category.name == cats.SOFTWARE and isinstance(org_id, uuid.UUID):
+            paged = await _software_page(db, org_id, str(query or ""), _int(offset), _int(limit))
+            if paged is not None:
+                return paged
+        if found_category.name == cats.PRIMARY_ASSETS and isinstance(org_id, uuid.UUID):
+            rows = await _primary_asset_rows(db, org_id, rows)
+        return cats.render_page(
+            found_category,
+            rows,
+            query=str(query or ""),
+            offset=_int(offset),
+            limit=_int(limit) or cats.DEFAULT_PAGE,
+        )
 
     async def _primary_block(db: AsyncSession) -> str:
         """The primary profile as an agent reads it, its asset and group counts from the records (#1543)."""
@@ -315,6 +327,7 @@ def build_organization_context_tool(
         source=_SOURCE,
         priority=0,
         core=True,
+        aliases=(DEPRECATED_CONTEXT_TOOL,),
     )
     # The inventory query functions ride with the profile read (#2443): wherever an agent reads
     # the profile it queries the assets and software, never a list preloaded into its prompt.

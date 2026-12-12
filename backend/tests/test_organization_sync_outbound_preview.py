@@ -65,7 +65,7 @@ async def test_a_disabled_outbound_sync_is_planned_with_apply_false_and_sampled(
 @pytest.mark.asyncio
 async def test_an_inbound_sync_points_to_the_import_preview():
     answer = await osync.preview_outbound(None, _sync(direction="inbound"))
-    assert "run_organization_import" in answer["error"]
+    assert "run_inventory_import" in answer["error"]
 
 
 @pytest.mark.asyncio

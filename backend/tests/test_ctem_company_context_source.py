@@ -24,7 +24,7 @@ def _company_context_kb() -> dict:
 def test_stage_prompts_read_the_organization_context_tool():
     for d in _STAGE_DEFS:
         text = _stage_prompt(d) + _stage_persona(d) + " ".join(str(v) for v in d.values())
-        assert "get_organization_context" in _stage_prompt(d), d["key"]
+        assert "get_organization" in _stage_prompt(d), d["key"]
         assert "search_knowledge" not in text, d["key"]
         assert "Company Context" not in text, d["key"]
 

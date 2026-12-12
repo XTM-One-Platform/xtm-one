@@ -85,15 +85,15 @@ PROPOSABLE_PIR_PATHS: tuple[str, ...] = ("pir_details",)
 VALIDATION_SAMPLE_FIELD = "validation_sample_groups"
 PROPOSABLE_VALIDATION_PATHS: tuple[str, ...] = (VALIDATION_SAMPLE_FIELD,)
 #: The row fields an agent never writes through the profile (#1752): the asset records own them (#1543),
-#: each with its own lock and history. Field -> the ``upsert_organization_rows`` section that writes it.
+#: each with its own lock and history. Field -> the ``upsert_inventory_rows`` section that writes it.
 ROW_FIELDS: dict[str, str] = {"assets_exposure": "assets", "asset_groups": "asset_groups"}
 
 
 def row_field_refusal(path: str) -> str:
     """Why *path* (a key of :data:`ROW_FIELDS`) is not written through the profile, naming the row tool."""
     return (
-        f"'{path}' holds rows, not a profile field: write them with upsert_organization_rows "
-        f"(section {ROW_FIELDS[path]}) or remove_organization_rows; the profile keeps its own fields only."
+        f"'{path}' holds rows, not a profile field: write them with upsert_inventory_rows "
+        f"(section {ROW_FIELDS[path]}) or remove_inventory_rows; the profile keeps its own fields only."
     )
 
 
@@ -233,7 +233,7 @@ async def check_sample_groups(db: AsyncSession, organization_id: uuid.UUID, entr
     if missing:
         raise ProposalError(
             f"'{VALIDATION_SAMPLE_FIELD}': no synced OpenAEV asset group has the id {', '.join(missing)}. "
-            "Sync the groups first with run_organization_import (section asset_groups, source openaev), "
+            "Sync the groups first with run_inventory_import (section asset_groups, source openaev), "
             "then name a group it lists."
         )
 
@@ -316,7 +316,7 @@ async def propose(
     return row
 
 
-#: The ``sources`` entry a profile version written by an agent keeps (``update_organization_context``).
+#: The ``sources`` entry a profile version written by an agent keeps (``update_organization``).
 AGENT_SOURCE_PREFIX = "agent:"
 
 
@@ -331,7 +331,7 @@ async def apply_changes(
 ) -> dict[str, Any]:
     """Apply *changes* to *organization*'s profile at once, as a new version (the caller commits).
 
-    The direct path of ``update_organization_context`` (#11594): the caller
+    The direct path of ``update_organization`` (#11594): the caller
     already checked the acting person is an administrator. Every change is
     validated as a proposal is (the contract of the organization, one field
     once, a value that changes something); a field a person filled is
@@ -355,7 +355,7 @@ async def apply_changes(
     if based_on_version is not None and latest != based_on_version:
         raise ProposalError(
             f"the profile changed since version {based_on_version} (now version {latest}). "
-            "Read get_organization_context again and apply your change on the new version."
+            "Read get_organization again and apply your change on the new version."
         )
     data = orgs.parse_for(target, current.profile if current else {}).model_dump(mode="json")
     kept = validate_field_changes(target, data, list(changes or []))
