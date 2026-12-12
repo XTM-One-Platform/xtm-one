@@ -56,7 +56,7 @@ from app.models.organization_asset_record import (
     OrganizationAssetGroupMember,
     OrganizationAssetRecord,
 )
-from app.models.organization_context import OrganizationProfileRecord
+from app.models.organization_context import OrganizationContextVersion
 from app.services import organization_asset_identity as identity
 
 logger = logging.getLogger(__name__)
@@ -152,7 +152,7 @@ def identity_settings(profile: Mapping[str, Any] | None) -> tuple[tuple[str, ...
     return tuple(settings.key_order), {k: tuple(v) for k, v in settings.precedence.items()}
 
 
-async def _current(db: AsyncSession, organization_id: uuid.UUID | None) -> OrganizationProfileRecord | None:
+async def _current(db: AsyncSession, organization_id: uuid.UUID | None) -> OrganizationContextVersion | None:
     from app.services.organization_context import current_version
 
     return await current_version(db, organization_id)
@@ -1134,8 +1134,11 @@ def _group_ids(values: Sequence[str]) -> list[uuid.UUID]:
     return out
 
 
-def _assets_in_groups(organization_id: uuid.UUID, group_ids: Sequence[uuid.UUID]) -> Any:
-    """The canonical assets one of whose records is a member of one of *group_ids* (#1556)."""
+def assets_in_groups(organization_id: uuid.UUID, group_ids: Sequence[uuid.UUID]) -> Any:
+    """The canonical assets one of whose records is a member of one of *group_ids* (#1556), as a subquery.
+
+    Also the asset set of the asset group page's findings (#5204), joined on ``exposure_findings.asset_id``.
+    """
     return (
         select(OrganizationAssetRecord.asset_id)
         .join(OrganizationAssetGroupMember, OrganizationAssetGroupMember.record_id == OrganizationAssetRecord.id)
@@ -1177,7 +1180,7 @@ def _asset_where(
             continue
         if name == "group":
             # A group filter of ids none of which parses keeps no asset, never every asset.
-            where.append(OrganizationAsset.id.in_(_assets_in_groups(organization_id, _group_ids(wanted))))
+            where.append(OrganizationAsset.id.in_(assets_in_groups(organization_id, _group_ids(wanted))))
         elif name == "source":
             where.append(
                 OrganizationAsset.id.in_(

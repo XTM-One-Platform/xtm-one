@@ -153,8 +153,6 @@ from app.api.v1.schemas.fleet import (
     FleetRunStatsResponse,
     FleetSetupStatusResponse,
     FleetSetupStep,
-    FleetSetupStepRequest,
-    FleetSetupStepsResponse,
     FleetSharedStateHygieneResponse,
     FleetSlotBind,
     FleetSlotSet,
@@ -959,6 +957,27 @@ async def _connected_integrations(
     ]
 
 
+async def _managed_capabilities(db: AsyncSession) -> dict[str, Any]:
+    """The capabilities another surface writes (#5153): Ticketing once ticketing targets are declared."""
+    from app.services import organization_context as org_context
+    from app.services.fleet_capability_slots import ticketing_managed
+
+    current = await org_context.current_version(db)
+    if current is None:
+        return {}
+    return ticketing_managed(org_context.parse_profile(current.profile or {}).ticketing)
+
+
+async def _refuse_managed(db: AsyncSession, capability: str) -> None:
+    """409 on a hand write to a capability the ticketing targets manage (#5153)."""
+    from app.services.fleet_capability_slots import SlotBindingRefusedError, check_not_managed
+
+    try:
+        check_not_managed(capability, await _managed_capabilities(db))
+    except SlotBindingRefusedError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
+
+
 def _slot_ref(i: Any) -> Any:
     from app.api.v1.schemas.fleet import FleetSlotIntegration
 
@@ -992,6 +1011,7 @@ def _slot_model(state: Any) -> Any:
         candidates=[_slot_ref(i) for i in state.candidates],
         builtin=_builtin_model(state.builtin),
         blocked=[_blocked_ref(i) for i in state.blocked],
+        managed_by=state.managed_by,
     )
 
 
@@ -1038,6 +1058,7 @@ def _type_models(members: list[FleetMemberSlots], connected: list[Any]) -> list[
                         )
                         for i in s.blocked
                     ],
+                    managed_by=s.managed_by,
                 )
                 for s in m.slots
             ],
@@ -1065,13 +1086,20 @@ def _type_models(members: list[FleetMemberSlots], connected: list[Any]) -> list[
             ],
             builtin=_builtin_model(t.builtin),
             blocked=[_blocked_ref(i) for i in t.blocked],
+            managed_by=t.managed_by,
         )
         for t in type_states(pairs)
     ]
 
 
 async def _member_slots(
-    db: AsyncSession, user: User, user_group_ids: list[str], row: FleetMember, agent: Agent, connected: list[Any]
+    db: AsyncSession,
+    user: User,
+    user_group_ids: list[str],
+    row: FleetMember,
+    agent: Agent,
+    connected: list[Any],
+    managed: dict[str, Any] | None = None,
 ) -> FleetMemberSlots:
     from app.api.v1.integration_catalog import PROVIDER_CATALOG
     from app.services.fleet_capability_slots import slot_states
@@ -1082,6 +1110,7 @@ async def _member_slots(
         connected,
         PROVIDER_CATALOG,
         company_managed_only=bool(agent.is_company_managed),
+        managed=await _managed_capabilities(db) if managed is None else managed,
     )
     return FleetMemberSlots(
         member_id=str(row.id),
@@ -1133,8 +1162,9 @@ async def get_fleet_capability_slots(
     )
     # Every visible integration, so one of the right type that cannot be bound is named with its reason (#1373).
     connected = await _connected_integrations(db, user, user_group_ids, include_unconnected=True) if agents else []
+    managed = await _managed_capabilities(db) if agents else {}
     members = [
-        await _member_slots(db, user, user_group_ids, r, agents[r.agent_id], connected)
+        await _member_slots(db, user, user_group_ids, r, agents[r.agent_id], connected, managed)
         for r in rows
         if r.agent_id in agents
     ]
@@ -1216,6 +1246,7 @@ async def bind_fleet_member_slot(
 
     user_group_ids = await get_user_group_ids(db, user.id)
     row, agent = await _slot_member_agent(db, user, user_group_ids, fleet_id, member_id)
+    await _refuse_managed(db, capability)
     connected = await _connected_integrations(db, user, user_group_ids)
     wanted = parse_uuid(body.integration_id, label="integration_id")
     integration = next((i for i in connected if i.integration_id == str(wanted)), None)
@@ -1259,6 +1290,7 @@ async def unbind_fleet_member_slot(
     user_group_ids = await get_user_group_ids(db, user.id)
     row, agent = await _slot_member_agent(db, user, user_group_ids, fleet_id, member_id)
     target = str(parse_path_id(integration_id, not_found_detail="This integration is not bound to that slot."))
+    await _refuse_managed(db, capability)
     try:
         bindings = bindings_without(row.role_label, capability, agent.integration_bindings, target, PROVIDER_CATALOG)
     except SlotBindingRefusedError as exc:
@@ -1330,6 +1362,7 @@ async def set_fleet_member_slot(
 
     user_group_ids = await get_user_group_ids(db, user.id)
     row, agent = await _slot_member_agent(db, user, user_group_ids, fleet_id, member_id)
+    await _refuse_managed(db, capability)
     connected = await _connected_integrations(db, user, user_group_ids)
     wanted = _wanted_integrations(body.integration_ids, connected)
     try:
@@ -1381,6 +1414,7 @@ async def set_fleet_capability(
 
     if capability not in CAPABILITIES:
         raise HTTPException(status_code=422, detail=f"Unknown capability '{capability}'.")
+    await _refuse_managed(db, capability)
     view = await get_fleet_capability_slots(fleet_id, user=user, db=db, _gate=None)
     state = next((t for t in view.types if t.capability == capability), None)
     if state is None:
@@ -3900,6 +3934,7 @@ async def get_ctem_loop_setup_status(
     from app.models.platform_registration import PlatformRegistration
     from app.services import ctem_cases_view as view_of
     from app.services import fleet_setup_status as status_mod
+    from app.services import organization_setup_prompt as prompt
     from app.services.fleet_autonomy import effective_gates, effective_level, gate_waits
     from app.services.fleet_views import opt_in_state
     from app.services.organization_context import cached_profile, current_version, software_count
@@ -3969,70 +4004,12 @@ async def get_ctem_loop_setup_status(
             waiting_gates=tuple(str(g.get("key") or "") for g in gates if gate_waits(level, g)),
         )
     result = status_mod.setup_status(
-        recorded=status_mod.steps_of(row.setup_prompt_progress), profile=profile_facts, modules=modules, slots=slots, fleet=fleet_facts
+        recorded=prompt.steps_of(row), profile=profile_facts, modules=modules, slots=slots, fleet=fleet_facts
     )
     response.headers["Server-Timing"] = view_of.server_timing(phases)
     return FleetSetupStatusResponse(
-        version=status_mod.SETUP_VERSION,
+        version=prompt.SETUP_VERSION,
         fleet_id=fleet_facts.fleet_id,
         steps=[FleetSetupStep.model_validate({"key": s.key, "state": s.state, "facts": s.facts}) for s in result.steps],
         resume_on=result.resume_on,
     )
-
-
-@router.put("/setup/ctem-loop/steps", response_model=FleetSetupStepsResponse)
-async def record_ctem_loop_setup_step(
-    body: FleetSetupStepRequest,
-    user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-) -> FleetSetupStepsResponse:
-    """Record one step of the guided CTEM loop setup as done or skipped (administrators, #1087).
-
-    Each step saves on its own so leaving the flow midway loses nothing. A
-    progress record only: the step's own change goes through its own endpoint
-    and its own audit. Moved here from the removed first-login setup prompt (#5187).
-    """
-    from app.api.v1.platform_settings_helpers import get_platform_settings
-    from app.services import fleet_setup_status as status_mod
-
-    if not user.is_admin:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required")
-    row = await get_platform_settings(db)
-    row.setup_prompt_progress = status_mod.record_step(row.setup_prompt_progress, step=body.step, state=body.state)
-    await db.commit()
-    return FleetSetupStepsResponse(version=status_mod.SETUP_VERSION, steps=status_mod.steps_of(row.setup_prompt_progress))
-
-
-@router.delete("/setup/ctem-loop/steps", response_model=FleetSetupStepsResponse)
-async def reset_ctem_loop_setup(
-    user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-) -> FleetSetupStepsResponse:
-    """Forget the step progress of the guided CTEM loop setup (administrators, audited).
-
-    Settings > Platform "Reset onboarding": the guided setup starts again from
-    its first step. Only the progress is cleared; the profile, integrations,
-    fleets, automations and slot bindings are not changed. XTM One mode only.
-    """
-    from app.api.v1.platform_settings_helpers import get_platform_settings
-    from app.core.config import settings as app_settings
-    from app.services import fleet_setup_status as status_mod
-
-    if not user.is_admin:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required")
-    if app_settings.is_copilot_like:
-        raise HTTPException(status_code=409, detail="The guided setup exists in XTM One mode only.")
-    row = await get_platform_settings(db)
-    if row.setup_prompt_progress is not None:
-        row.setup_prompt_progress = None
-        await log_audit(
-            db,
-            user=user,
-            action="configure",
-            entity_type="fleet",
-            entity_name="ctem_loop_setup",
-            summary=f"Reset the guided CTEM loop setup {status_mod.SETUP_VERSION}",
-            details={"version": status_mod.SETUP_VERSION},
-        )
-    await db.commit()
-    return FleetSetupStepsResponse(version=status_mod.SETUP_VERSION, steps={})

@@ -38,15 +38,17 @@ const ADMIN_ONLY = [
   "/organization-context/syncs",
   "/organization-context/sources",
   "/organization-context/pirs",
+  "/organization-context/proposals",
   "/organization-context/ticketing/sync-options",
+  "/organization-context/versions",
 ];
 /** The administrators' user list (#5130): a reader resolves one name through the person directory. */
 const USER_LIST = /^\/users(\?|$)/;
 
 const PROFILE = {
-  revision: 2,
+  version: 2,
   source: "form",
-  updated_at: "2026-11-20T10:00:00Z",
+  created_at: "2026-11-20T10:00:00Z",
   author_user_id: null,
   profile: {
     name: "Acme",
@@ -80,6 +82,9 @@ beforeEach(() => {
     if (path === "/organization-context/attack-surface/providers") return { providers: ["shodan"] };
     if (path === "/organization-context/pirs") return { pirs: [], unavailable: null };
     if (path.startsWith("/organization-context/syncs") || path.startsWith("/organization-context/sources")) return [];
+    // An object route answers an object, never the list default: the routing card reads its counts.
+    if (path === "/ctem-cases/routing") return { default_owner: "", decide_groups: [], open: 0, counts: { asset_group: 0, primary_asset: 0, default: 0, decider: 0 } };
+    if (path === "/organization-context/asset-groups") return { items: [] };
     return [];
   });
 });
@@ -152,8 +157,7 @@ describe("CTEM > Cases > Configuration (#5131, #5151)", () => {
     auth.isAdmin = false;
     page("/ctem/cases/configuration/risk");
     expect(await screen.findByTestId("settings.organization.risk")).toBeTruthy();
-    // No version line since the profile is one row (#5187).
-    expect(screen.queryByText(/^Version \d+, saved/)).toBeNull();
+    expect(screen.getByText("Version 2, saved Nov 20, 2026, 10:00 AM from the form", { exact: false })).toBeTruthy();
     expect(screen.queryByTestId("settings.organization.edit")).toBeNull();
     expect(screen.queryByTestId("settings.organization.draft-open")).toBeNull();
     expect(screen.queryByRole("button", { name: /^Edit/ })).toBeNull();
@@ -167,11 +171,11 @@ describe("CTEM > Cases > Configuration (#5131, #5151)", () => {
     expect(screen.queryByText(/Pick the currency first/)).toBeNull();
   });
 
-  it("gives an administrator the profile's Edit on Risk, the one action (#5187)", async () => {
+  it("gives an administrator the profile's Draft and Edit on Risk", async () => {
     auth.isAdmin = true;
     page("/ctem/cases/configuration/risk");
     expect(await screen.findByTestId("settings.organization.edit")).toBeTruthy();
-    expect(screen.queryByTestId("settings.organization.draft-open")).toBeNull();
+    expect(screen.getByTestId("settings.organization.draft-open")).toBeTruthy();
     auth.isAdmin = false;
   });
 });

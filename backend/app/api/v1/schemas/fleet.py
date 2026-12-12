@@ -257,6 +257,8 @@ class FleetCapabilitySlot(BaseModel):
     builtin: FleetSlotBuiltin | None = None
     #: Integrations of the capability this member cannot take, with the reason (#1373).
     blocked: list[FleetSlotBlockedIntegration] = Field(default_factory=list)
+    #: ``ticketing_targets`` when the capability follows the ticketing targets (#5153): read-only here.
+    managed_by: Literal["ticketing_targets"] | None = None
 
 
 class FleetMemberSlots(BaseModel):
@@ -300,6 +302,8 @@ class FleetCapabilityType(BaseModel):
     builtin: FleetSlotBuiltin | None = None
     #: What no member can take, with the reason (#1373): the row says it instead of "Connect one".
     blocked: list[FleetSlotBlockedIntegration] = Field(default_factory=list)
+    #: ``ticketing_targets`` when the row follows the ticketing targets (#5153): read-only, links to them.
+    managed_by: Literal["ticketing_targets"] | None = None
 
 
 class FleetCapabilitySlotsResponse(BaseModel):
@@ -500,22 +504,6 @@ class FleetSetupStatusResponse(BaseModel):
     steps: list[FleetSetupStep] = Field(default_factory=list)
     #: The step the flow opens on; null when every step is done or skipped.
     resume_on: str | None = None
-
-
-class FleetSetupStepRequest(BaseModel):
-    """One step of the CTEM loop guided setup recorded as done or skipped (#1087; moved by #5187)."""
-
-    step: Literal["organization", "modules", "ecosystem", "gates", "preview", "enable"]
-    state: Literal["done", "skipped"]
-
-
-class FleetSetupStepsResponse(BaseModel):
-    """The recorded step progress of the CTEM loop guided setup."""
-
-    #: The setup version this build carries (``ctem-loop-1``).
-    version: str
-    #: Step key -> ``done`` or ``skipped`` for the current version (the flow resumes past them).
-    steps: dict[str, str] = Field(default_factory=dict)
 
 
 class FleetRunEstimateResponse(BaseModel):
