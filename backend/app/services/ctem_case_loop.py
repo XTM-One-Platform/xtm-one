@@ -415,14 +415,19 @@ def opencti_threat_key(signal: Any, kind: str) -> str:
     evidence = getattr(signal, "evidence", None)
     stix_type = str(evidence.get("stix_type") or "").lower() if isinstance(evidence, dict) else ""
     internal = str(getattr(signal, "source_external_id", "") or "").strip()
-    from app.services.ctem_scope_gate import PIR_DESK_HUNT_PREFIX, pir_desk_hunt
+    from app.services.ctem_scope_gate import PIR_DESK_HUNT_PREFIX, pir_desk_hits, pir_desk_hunt
 
     dedupe = str(getattr(signal, "dedupe_key", "") or "").strip()
-    hunt = pir_desk_hunt(getattr(signal, "source_provider", ""), getattr(signal, "subject_kind", None), dedupe)
+    provider, subject_kind = getattr(signal, "source_provider", ""), getattr(signal, "subject_kind", None)
+    hunt = pir_desk_hunt(provider, subject_kind, dedupe)
     if hunt and not internal:
         # #4968: a PIR desk hunt signal names its threat's OpenCTI id in its dedupe key and subject.
         internal = dedupe[len(PIR_DESK_HUNT_PREFIX) :].strip()
-    if (stix_type not in OPENCTI_THREAT_TYPES and not hunt) or not internal:
+    hits = pir_desk_hits(provider, subject_kind, dedupe)
+    if hits and not internal:
+        # #5178: a hits signal's dedupe key names the rule; its subject is the threat's OpenCTI id.
+        internal = str(getattr(signal, "subject_ref", "") or "").strip()
+    if (stix_type not in OPENCTI_THREAT_TYPES and not hunt and not hits) or not internal:
         return ""
     return _bounded_key(f"{kind}:threat/opencti:{internal.lower()}")
 
@@ -1319,6 +1324,9 @@ async def open_from_signal(
     case = await _open_case_for_key(db, signal.organization_id, vertical, fix.key, fix.aliases)
     if case is None and fix.family:
         case = await _open_case_for_family(db, signal.organization_id, vertical, fix, now=now, events=events)
+    if case is None and hold_unjoined_hits(signal):
+        # #5178: PIR desk hits join their threat's open case; they never open one of their own.
+        return None
     if case is None and fix.kind == "manual":
         # #2700: an exposure an open patch or upgrade case already holds joins that case, its key added there.
         case = await _exposure_case(db, signal, vertical)
@@ -1554,6 +1562,86 @@ async def join_held_signal(
     _link(db, signal, case, vertical=vertical, events=events, now=at, created=False)
     await flag_decisions_on_join(db, signal, case, now=at)
     return case
+
+
+async def join_threat_hits(
+    db: AsyncSession,
+    signal: CtemSignal,
+    *,
+    vertical: str = "cyber",
+    events: PendingEvents | None = None,
+    now: datetime | None = None,
+) -> CtemCase | None:
+    """Join PIR desk hits on a threat to that threat's open case, asset match or not (#5178).
+
+    A ``pir-desk:hits:`` signal (``ctem_scope_gate.pir_desk_hits``) is evidence of the hunt on its
+    threat: the accounts, IPs and hosts it names stay in its evidence and the signal joins the open
+    case keyed on the threat's OpenCTI id (#4953), whatever the gate resolved. ``None`` when the
+    signal is not such hits, is already in a case, was discarded (contradicted, excluded, disabled
+    account), no open case holds its threat, or case opening is paused (#1951): hits alone never
+    open a case. The caller commits.
+    """
+    from app.services.ctem_scope_gate import pir_desk_hits
+
+    if not pir_desk_hits(
+        getattr(signal, "source_provider", ""), getattr(signal, "subject_kind", None), getattr(signal, "dedupe_key", "")
+    ):
+        return None
+    decision = signal.decision if isinstance(signal.decision, dict) else {}
+    if getattr(signal, "case_id", None) is not None or decision.get("outcome") == "discarded":
+        return None
+    from app.services import ctem_case_opening as case_opening
+
+    if not await case_opening.is_on(db, vertical):
+        return None
+    fix = fix_of(signal)
+    if not fix.key.startswith(f"{fix.kind}:threat/opencti:"):
+        return None
+    await hold_key_lock(db, signal.organization_id, vertical, fix.key)
+    case = await _open_case_for_key(db, signal.organization_id, vertical, fix.key, fix.aliases)
+    if case is None:
+        return None
+    held_key = fix.key if fix.key in (case.keys or []) else (case.keys or [fix.key])[0]
+    signal.decision = {
+        **decision,
+        "outcome": "case",
+        "state": "confirmed",
+        "reason": f"joined open case {held_key}: PIR desk hits join their threat's case, asset match not required"[
+            :COLUMN_MAX
+        ],
+        "reason_code": JOINED_OPEN_CASE_CODE,
+        "reason_params": {"case_key": held_key[:COLUMN_MAX], "held_on": str(decision.get("reason_code") or "")},
+    }
+    at = now or datetime.now(UTC)
+    _link(db, signal, case, vertical=vertical, events=events, now=at, created=False)
+    await flag_decisions_on_join(db, signal, case, now=at)
+    return case
+
+
+def hold_unjoined_hits(signal: CtemSignal) -> bool:
+    """Keep PIR desk hits no open case of their threat holds out of a new case (#5178); whether it held them.
+
+    Hits whose evidence resolved an asset are decided ``case`` by the gate; with no open case of
+    their threat they would open one of their own. Hits alone never open a case: the signal waits
+    ``to_validate`` with ``pir_desk_hits_no_case`` and joins once the threat's case is open.
+    """
+    from app.services.ctem_scope_gate import PIR_DESK_HITS_NO_CASE_CODE, pir_desk_hits
+
+    if not pir_desk_hits(
+        getattr(signal, "source_provider", ""), getattr(signal, "subject_kind", None), getattr(signal, "dedupe_key", "")
+    ):
+        return False
+    decision = signal.decision if isinstance(signal.decision, dict) else {}
+    signal.state = "to_validate"
+    signal.decision = {
+        **decision,
+        "outcome": "to_validate",
+        "state": "to_validate",
+        "reason": "PIR desk hits on this threat: no open case of the threat to join; hits alone open no case",
+        "reason_code": PIR_DESK_HITS_NO_CASE_CODE,
+        "reason_params": {},
+    }
+    return True
 
 
 async def flag_decisions_on_join(db: AsyncSession, signal: CtemSignal, case: CtemCase, *, now: datetime) -> list[Any]:
