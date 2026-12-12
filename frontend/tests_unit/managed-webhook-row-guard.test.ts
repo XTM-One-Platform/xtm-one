@@ -11,7 +11,12 @@ import { describe, expect, it } from "vitest";
  */
 
 const SRC = path.resolve(__dirname, "../src");
-const USERS = ["pages/xtm-one/ctem/loop/GitHubWebhookTargets.tsx", "pages/integration-detail/WebhooksCard.tsx"];
+const USERS = [
+  "pages/xtm-one/ctem/loop/GitHubWebhookTargets.tsx",
+  "pages/integration-detail/WebhooksCard.tsx",
+  // Integrations > Configuration card, read-only where the Webhooks card does not list them (UX round 1 B1 on #5214).
+  "pages/integration-detail/ExtraConfigValue.tsx",
+];
 
 describe("managed GitHub webhook rows", () => {
   it.each(USERS)("%s draws its rows with ManagedWebhookRow", async (file) => {

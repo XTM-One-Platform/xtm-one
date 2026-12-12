@@ -274,7 +274,9 @@ new asset to the OpenCRQ asset holding one of its connector records, else to the
 / FQDN, cloud resource id, device id, hardware UUID, normalised URL) names exactly; a name alone never links. An asset leaving XTM One or the filters withdraws XTM One's observation only.
 
 Merged ids (OpenCRQ #769): OpenCRQ's dedupe folds a copy into its survivor and moves XTM One's observation with it.
-Before it plans, a run reads `supportingAssets.resolvePushedAssets` (when served) for every stored id and re-points one
+Before it plans, a run reads `supportingAssets.resolvePushedAssets` (when served) for every stored id, in batches whose
+encoded GET query stays under `RESOLVE_QUERY_BUDGET` characters (#5223: 200 ids in one query overran the ingress request
+line, HTTP 414), and re-points one
 OpenCRQ merged away to the asset now holding the observation (`repointed` in the plan); a stored id OpenCRQ no longer
 holds with no redirect is dropped (`missing_targets`) and the asset is matched again (`linked` or `create`), never
 updated on the id gone. `run_organization_sync` with `preview` and `page` 1 and on names every row of each plan list,
