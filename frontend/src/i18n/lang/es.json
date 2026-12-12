@@ -24382,5 +24382,6 @@
   "Only teams that decide are listed. A person or team that loses the right to decide is skipped.": "Solo se listan los equipos que deciden. Una persona o un equipo que pierde el derecho a decidir se omite.",
   "Decision fallback saved. The next decision card follows it.": "Respaldo de decisión guardado. La próxima tarjeta de decisión lo sigue.",
   "Decision fallback was not saved": "El respaldo de decisión no se guardó",
-  "A team you cannot see": "Un equipo que no puede ver"
+  "A team you cannot see": "Un equipo que no puede ver",
+  "Owner can't decide": "El propietario no puede decidir"
 }
