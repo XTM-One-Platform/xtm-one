@@ -667,21 +667,13 @@ export interface CtemCaseAffectedAssets {
   not_affected_count?: number;
 }
 
-/** The end-of-scoping record of a case (#4954), the Threat Relevance Analyst's figures as given. */
-export interface CtemCaseScopingRecord {
+/** The scoping verdict the case header shows (#5128): read from the newest `Verdict scoping:` note, its figures as written. */
+export interface CtemCaseScoping {
   verdict: "proven affected" | "proven not affected" | "unproven";
-  relevance: { score: number | null; bar: number | null; relevant: boolean | null; override: string | null } | null;
-  factors: { name: string | null; score: number | null; applicable: boolean | null; basis: string | null }[];
-  assets: { name: string | null; primary: boolean | null; basis: string | null }[];
-  hunts: { source: string | null; query_summary: string | null; window: string | null; result: string | null }[];
-  context_fields: (string | { name: string | null; value: string | null })[];
-  refs: { run_id: string | null; task_id: string | null; stix_ids: string[] };
-  summary: string | null;
-  /** `note`: read from a `Verdict scoping:` note of a case scoped before the record existed. */
-  source: "record" | "note";
+  /** The relevance score and bar the note states, null when it states none. */
+  score: number | null;
+  bar: number | null;
   at: string;
-  earlier_count: number;
-  earlier: { verdict: string | null; at: string; source: string | null; summary: string | null }[];
 }
 
 export interface CtemCaseDetail extends CtemCaseSummary {
@@ -711,8 +703,8 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   threat_package?: CtemCaseThreatPackage | null;
   /** Null when no scenario is recorded; absent on an API older than #2468. */
   scenario?: CtemCaseScenario | null;
-  /** Null before scoping wrote a verdict; absent on an API older than #4954. */
-  scoping?: CtemCaseScopingRecord | null;
+  /** Null before scoping wrote a verdict; absent on an older API. */
+  scoping?: CtemCaseScoping | null;
   ticketing?: CtemTicketingTarget;
   /** Upgrade cases only: null when no asset runs the product; absent on an API older than #1252. */
   running_versions?: CtemCaseRunningVersions | null;

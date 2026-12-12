@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The why of a case, by case type (#5128, Sam 12 Dec 2026: "Header is all about the why ...
+ * always relevant depending the type of case ... avoiding empty / non relevant").
+ *
+ * The type is read from data the case already carries: the trigger paths of its signals,
+ * its remediation kind, its threat package and its CVE facts. No product-specific case is
+ * named. From the type come the one why line under the title and the fact tiles of the
+ * header; a fact with no value is never returned, so the page draws no "-" tile.
+ */
+import type { CtemCaseDetail } from "@/hooks/api/useCtemCasesApi";
+import { ctemCaseMaxCvss, isRestrictedIssue } from "@/hooks/api/useCtemCasesApi";
+
+export type CaseWhyType = "threat" | "vulnerability" | "misconfiguration" | "other";
+
+const THREAT_PATHS = new Set(["relevant_threat", "third_party_event"]);
+const VULNERABILITY_PATHS = new Set(["new_vulnerability", "code_flaw", "proven_exploitable"]);
+const MISCONFIGURATION_PATHS = new Set(["control_decay", "mitigation_regression", "surface_drift", "blind_spot", "new_exposure", "credential_leak", "stale_asset"]);
+const VULNERABILITY_KINDS = new Set(["upgrade", "patch", "version"]);
+const MISCONFIGURATION_KINDS = new Set(["config", "configuration", "control"]);
+
+type WhyCase = Pick<
+  CtemCaseDetail,
+  | "signal_types"
+  | "remediation_kind"
+  | "threat_package"
+  | "kev_count"
+  | "max_cvss"
+  | "max_cvss_version"
+  | "max_epss"
+  | "aggregates_restricted"
+  | "members_facts_unread"
+  | "issues"
+  | "asset_count"
+  | "primary_asset_count"
+  | "severity"
+  | "scoping"
+  | "product_label"
+>;
+
+/** The type of a case: threat first (an actor or campaign is the why), then the CVE facts, then a control. */
+export function caseWhyType(kase: WhyCase): CaseWhyType {
+  const paths = kase.signal_types ?? [];
+  if (paths.some((p) => THREAT_PATHS.has(p)) || kase.threat_package) return "threat";
+  if (paths.some((p) => VULNERABILITY_PATHS.has(p)) || VULNERABILITY_KINDS.has(kase.remediation_kind)) return "vulnerability";
+  if ((kase.kev_count ?? 0) > 0 || kase.max_cvss != null) return "vulnerability";
+  if (paths.some((p) => MISCONFIGURATION_PATHS.has(p)) || MISCONFIGURATION_KINDS.has(kase.remediation_kind)) return "misconfiguration";
+  return "other";
+}
+
+/** One fact of the header: a tile and a part of the why line. `value` is never empty. */
+export interface CaseWhyFact {
+  key: "relevance" | "exposure" | "kev" | "cvss" | "epss" | "assets" | "primary_assets" | "severity" | "cve" | "subject";
+  value: string | number;
+  /** The second number of a fact (the relevance bar, the CVSS version), when there is one. */
+  extra?: string | number | null;
+}
+
+function firstCves(kase: WhyCase, max = 2): { shown: string[]; more: number } {
+  const all = [
+    ...new Set(
+      (kase.issues ?? [])
+        .filter((issue) => !isRestrictedIssue(issue) && issue.open)
+        .map((issue) => (!isRestrictedIssue(issue) ? (issue.cve ?? "") : ""))
+        .filter((cve) => cve.length > 0),
+    ),
+  ];
+  return { shown: all.slice(0, max), more: Math.max(0, all.length - max) };
+}
+
+/**
+ * The facts of a case by its type, in the order the why line says them; a fact with no value
+ * (no score, 0 KEV, no asset, an unread or restricted aggregate) is left out.
+ */
+export function caseWhyFacts(kase: WhyCase): { type: CaseWhyType; facts: CaseWhyFact[] } {
+  const type = caseWhyType(kase);
+  const facts: CaseWhyFact[] = [];
+  const restricted = kase.aggregates_restricted === true;
+  const assets = !restricted && (kase.asset_count ?? 0) > 0 ? (kase.asset_count as number) : null;
+  const primary = !restricted && (kase.primary_asset_count ?? 0) > 0 ? (kase.primary_asset_count as number) : null;
+  if (type === "threat") {
+    const name = kase.threat_package && !kase.threat_package.restricted ? kase.threat_package.name : null;
+    if (name) facts.push({ key: "subject", value: name });
+    const scoping = kase.scoping;
+    if (scoping?.score != null) facts.push({ key: "relevance", value: scoping.score, extra: scoping.bar });
+    if (scoping) facts.push({ key: "exposure", value: scoping.verdict });
+    if (assets != null) facts.push({ key: "assets", value: assets });
+    if (primary != null) facts.push({ key: "primary_assets", value: primary });
+    return { type, facts };
+  }
+  if (type === "vulnerability") {
+    const cves = firstCves(kase);
+    if (cves.shown.length > 0) facts.push({ key: "cve", value: cves.shown.join(", "), extra: cves.more || null });
+    if (!restricted && (kase.kev_count ?? 0) > 0) facts.push({ key: "kev", value: kase.kev_count as number });
+    const cvss = ctemCaseMaxCvss(kase);
+    if (cvss.value != null) facts.push({ key: "cvss", value: cvss.value, extra: kase.max_cvss_version ?? null });
+    if (!restricted && kase.max_epss != null && kase.max_epss > 0) facts.push({ key: "epss", value: kase.max_epss });
+    if (assets != null) facts.push({ key: "assets", value: assets });
+    if (primary != null) facts.push({ key: "primary_assets", value: primary });
+    return { type, facts };
+  }
+  if (kase.product_label) facts.push({ key: "subject", value: kase.product_label });
+  if (kase.severity) facts.push({ key: "severity", value: kase.severity });
+  if (assets != null) facts.push({ key: "assets", value: assets });
+  if (primary != null) facts.push({ key: "primary_assets", value: primary });
+  return { type, facts };
+}
+
+/** The facts the header draws as tiles: the why line names the subject and the CVEs, never a tile. */
+export function caseWhyTiles(facts: readonly CaseWhyFact[]): CaseWhyFact[] {
+  return facts.filter((fact) => fact.key !== "subject" && fact.key !== "cve" && fact.key !== "primary_assets");
+}
