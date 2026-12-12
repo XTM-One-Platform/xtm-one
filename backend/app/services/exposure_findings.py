@@ -61,6 +61,9 @@ MAX_FINDINGS_PER_READ = 500_000
 #: Rows one upsert statement carries (#5136): one statement per row held the sync for minutes and a rollout
 #: cut it before its commit, so nothing of the read was ever kept.
 UPSERT_BATCH = 500
+#: Integration ids a complete read naming its own integration replaces on the same assets (#5062, #5173): an
+#: older build's empty id, and the provider-level webhook route's (``ctem_signal_sources.OAUTH_DEFAULT_INTEGRATION``).
+REPLACED_INTEGRATION_IDS: tuple[str, ...] = ("", "oauth_default")
 
 
 def _now() -> datetime:
@@ -478,14 +481,15 @@ async def record(
                 result.keys[row.external_id] = row.finding_key
     if iid and close_gone and result.skipped == 0 and written_assets:
         # #5062: a complete read that names its integration replaces the rows of the same assets an older
-        # build wrote without one, so a finding is never held twice nor pushed twice.
+        # build wrote without one, so a finding is never held twice nor pushed twice. #5173: and the rows the
+        # provider-level webhook route wrote under ``oauth_default`` (a GitHub sync and its deliveries).
         try:
             async with db.begin_nested():
                 await db.execute(
                     delete(ExposureFinding).where(
                         ExposureFinding.organization_id == organization_id,
                         ExposureFinding.source_provider == provider,
-                        ExposureFinding.integration_id == "",
+                        ExposureFinding.integration_id.in_(REPLACED_INTEGRATION_IDS),
                         ExposureFinding.asset_key.in_(written_assets),
                     )
                 )

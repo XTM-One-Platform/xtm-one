@@ -2103,7 +2103,13 @@ async def _read_code(db: AsyncSession, user_id: str, source: str, filters: dict[
     result.software = {k: v for k, v in read.software.items() if k in kept}
     result.software_rows = sum(len(v) for v in result.software.values())
     result.software_unread = {k for k in read.software_unread if k in kept}
-    result.findings = {k: v for k, v in read.findings.items() if k in kept}
+    names = {r.name for r in result.rows}
+    # #5173: GitHub findings are keyed by the repository's full name (the webhook's asset key).
+    result.findings = {k: v for k, v in read.findings.items() if k in kept or k in names}
+    gaps = [k for k in read.findings_unread if k in kept]
+    if gaps:
+        # #5173: a repository whose alerts the integration cannot read is an access gap, said on the run.
+        result.findings_error = f"alerts of {len(gaps)} repository(ies) not readable by the integration"
     result.repositories = {
         r.external_id: {"name": r.name, "identity_key": r.cloud_resource_id} for r in result.rows if r.external_id
     }
@@ -2124,12 +2130,13 @@ async def _findings_integration_id(db: AsyncSession, source: str, user_id: Any) 
     Without it every Defender finding was stored with an empty integration id, which the per-integration
     counts of the Sources tab drop (30 days: 0 while the findings existed).
     """
-    if source != "defender" or not user_id:
+    if source not in ("defender", "github") or not user_id:
         return None
     from app.services import organization_context_microsoft as microsoft
 
     try:
-        integ = await microsoft._integration(db, str(user_id), microsoft.DEFENDER)
+        # #5173: GitHub too, the integration its webhook deliveries name, so both write one row per finding.
+        integ = await microsoft._integration(db, str(user_id), microsoft.DEFENDER if source == "defender" else source)
     except Exception:  # an unread integration never stops the findings write
         logger.debug("Defender integration of the findings not resolved", exc_info=True)
         return None
@@ -2162,7 +2169,7 @@ async def store_endpoint_software(db: AsyncSession, plan: ImportPlan, *, user_id
         # GitLab dependency vulnerabilities (#1331, slice 3): path 3 signals on the repository.
         from app.services import ctem_code_findings
 
-        spec = ctem_code_findings.DEFENDER_TVM if plan.source == "defender" else ctem_code_findings.GITLAB
+        spec = ctem_code_findings.spec_of(plan.source)
         # #4207: a GitLab finding gone from the list while its package is still pinned is not closed.
         plan.findings_recorded = await ctem_code_findings.record_findings(
             db,

@@ -63,6 +63,8 @@ class FindingSpec:
     subject_kind: str
     fields: Callable[[Mapping[str, Any]], dict[str, Any] | None]
     source_kind: str = ""
+    #: #5173: the read feeds the findings layer only; the source's deliveries own its signals.
+    layer_only: bool = False
 
 
 def signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -133,6 +135,29 @@ def defender_signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
 DEFENDER_TVM = FindingSpec(
     "defender", "new_vulnerability", "inside", "vulnerability", defender_signal_fields, source_kind="sync"
 )
+
+
+def github_signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
+    """#5173: one open GitHub alert the asset sync read (``{kind, alert, repository}``), mapped by the webhook
+    listener's own builders, so a synced alert and a delivered one are the same finding (pure)."""
+    from app.services import ctem_signal_listeners as listeners
+
+    payload = {"action": "open", "alert": finding.get("alert") or {}, "repository": finding.get("repository") or {}}
+    if finding.get("kind") == "code_scanning":
+        return listeners._code_scanning_signal(payload)
+    row = next(r for r in listeners.LISTENERS if r.provider == "github" and r.trigger_path == TRIGGER_PATH)
+    return listeners._dependabot_signal(row, payload)
+
+
+#: The open Dependabot and code scanning alerts of a GitHub asset sync (#5173): the layer only.
+GITHUB = FindingSpec(
+    "github", TRIGGER_PATH, LENS, SUBJECT_KIND, github_signal_fields, source_kind="sync", layer_only=True
+)
+
+
+def spec_of(source: str) -> FindingSpec:
+    """The finding spec of an asset sync *source* (GitLab by default)."""
+    return {"defender": DEFENDER_TVM, "github": GITHUB}.get(source, GITLAB)
 
 
 def gone_ids(stored: set[str], current: set[str], read_projects: set[str]) -> set[str]:
@@ -258,6 +283,8 @@ async def record_findings(
             if layer.errors:
                 counts["layer_errors"] = layer.errors
                 counts["layer_error"] = layer.error
+        if spec.layer_only:
+            return counts
         if spec.source_kind:
             from app.services.ctem_signal_sources import excluded_sources, is_excluded, source_key
 
