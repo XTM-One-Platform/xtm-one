@@ -151,7 +151,6 @@ async def _run_opencti(
 ) -> tuple[OutboundPlan, dict[str, str]]:
     from app.api.v1.platform_settings_helpers import get_platform_settings
     from app.services import organization_context_opencti_outbound as cti
-    from app.services.exposure_distribution import NOT_A_CASE
     from app.services.organization_context_opencrq_outbound import _xtm_one_assets
     from app.services.organization_opencti import opencti_gql
 
@@ -169,7 +168,8 @@ async def _run_opencti(
     filters = dict(getattr(sync, "filters", None) or {})
     organization_id = await _organization_id(db)
     findings: list[dict[str, Any]] = []
-    complete, not_cases = True, 0
+    complete = True
+    scope_skips: dict[str, int] = {}
     assets: dict[str, list[dict[str, Any]]] = {}
     if organization_id is not None:
         assets = await _xtm_one_assets(db, organization_id)
@@ -177,16 +177,19 @@ async def _run_opencti(
             from app.services.exposure_distribution import gate_filter, keep_finding
 
             # #4944: OpenCTI's read stays bounded at MAX_FINDINGS (a cut read withdraws nothing); #4645 purge by
-            # source; #5062 gate filter.
+            # source; #5136 asset scope (all / on inventory assets / opened a case).
             read, partial = await cti._open_vulnerabilities(db, organization_id, filters)
             complete = not partial
-            findings, not_cases = await gate_filter(
-                db, organization_id, [f for f in read if keep_finding(f, filters)], filters
+            findings, scope_skips = await gate_filter(
+                db, organization_id, [f for f in read if keep_finding(f, filters)], filters, assets=assets
             )
     plan = plan_opencti_findings_only(findings, assets, current, ids, filters, partial=not complete)
-    if not_cases:
-        plan.findings_in_scope += not_cases
-        plan.findings_skipped = dict(sorted({**plan.findings_skipped, NOT_A_CASE: not_cases}.items()))
+    if scope_skips:
+        plan.findings_in_scope += sum(scope_skips.values())
+        merged = dict(plan.findings_skipped)
+        for reason, count in scope_skips.items():
+            merged[reason] = merged.get(reason, 0) + count
+        plan.findings_skipped = dict(sorted(merged.items()))
     for key in [k for k, v in ids.items() if v not in current]:
         ids.pop(key, None)
     cti._to_stix_ids(ids, current)

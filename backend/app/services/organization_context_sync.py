@@ -888,8 +888,9 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
             )
             if links is not None:
                 result["links"] = links
-        if not plan.error and plan.software:
+        if not plan.error and (plan.software or getattr(plan, "findings", None)):
             # An endpoint source (#1251): the software follows its devices even when no device row changed.
+            # #5136: and its findings, even when its software inventory was not read.
             result["software_changed"] = await imp.store_endpoint_software(db, plan, user_id=owner.id)
         if not plan.error and sync.section == "assets" and sync.source == "github":
             # #5083: the repositories this read left out (forks, archived), read by the CTEM gate.
@@ -917,6 +918,11 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
             # Devices synced but their software could not be read: said, never a silent zero (#1251).
             result["software_unread"] = len(plan.software_unread)
             result["software_error"] = plan.software_error[:500]
+        findings_block = findings_result(plan)
+        if findings_block:
+            # #5136: what the read did with its findings (read, kept in the findings layer, signals), or why
+            # it read none (a refused vulnerability export names the permission to grant).
+            result["findings"] = findings_block
         links_error = result.get("links", {}).get("error") if isinstance(result.get("links"), dict) else None
         if any(is_transient(e) for e in (result["error"], result.get("software_error"), links_error)):
             # #2629: a timeout or a throttle passes by itself: the scheduler retries within the hour.
@@ -965,6 +971,33 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
         await _release_lock(sync_id)
 
 
+def findings_result(plan: Any) -> dict[str, Any]:
+    """The ``findings`` block of an inbound run's last result (#5136, pure): ``{}`` for a source without findings.
+
+    ``read`` (the findings the source answered), ``written`` (kept in the findings layer), ``asset_errors`` and
+    ``error`` (an asset whose write failed, rolled back alone), ``signals`` (recorded on a CTEM path) and
+    ``unread`` (why the source's findings were not read: a refused export names the permission).
+    """
+    findings = getattr(plan, "findings", None) or {}
+    unread = str(getattr(plan, "findings_error", "") or "")
+    recorded = getattr(plan, "findings_recorded", None) or {}
+    if not findings and not unread:
+        return {}
+    block: dict[str, Any] = {"read": sum(len(v) for v in findings.values())}
+    if "layer_written" in recorded:
+        block["written"] = int(recorded["layer_written"])
+    if recorded.get("layer_errors"):
+        block["asset_errors"] = int(recorded["layer_errors"])
+        block["error"] = str(recorded.get("layer_error") or "")[:500]
+    if recorded.get("error"):
+        block["error"] = str(recorded["error"])[:500]
+    if "recorded" in recorded:
+        block["signals"] = int(recorded["recorded"])
+    if unread:
+        block["unread"] = unread[:500]
+    return block
+
+
 async def _run_outbound(
     db: AsyncSession, sync: OrganizationContextSync, owner: User, result: dict[str, Any], *, trigger: str
 ) -> None:
@@ -983,6 +1016,14 @@ async def _run_outbound(
         # #4645: what the run did with its findings, the record the destination health and admin view read.
         distribution.observe(stats, time.monotonic() - started)
         result["distribution"] = distribution.distribution_block(stats, previous.get("distribution"), datetime.now(UTC))
+        if stats.supported and not stats.error and stats.in_scope == 0:
+            # #5136: a run that found nothing says why (the layer, then what each filter removed).
+            from app.services import organization_context as org_context
+
+            current = await org_context.current_version(db)
+            result["distribution"]["zero"] = await distribution.explain_zero(
+                db, getattr(current, "organization_id", None), dict(sync.filters or {})
+            )
     result["added"], result["updated"], result["removed"] = len(plan.create), len(plan.update), len(plan.delete)
     result["skipped_platform_rows"] = len(plan.skipped)
     if plan.error:

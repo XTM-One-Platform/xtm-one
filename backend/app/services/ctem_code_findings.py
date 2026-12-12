@@ -206,7 +206,8 @@ async def record_findings(
     spec: FindingSpec = GITLAB,
     software: Mapping[str, list[dict[str, Any]]] | None = None,
     integration_id: str | None = None,
-) -> dict[str, int]:
+    layer_committed: bool = False,
+) -> dict[str, Any]:
     """Record the findings of a sync (per project or device id, each read whole) and close the gone ones.
 
     Never raises. #4642: every finding is first written to the exposure findings layer
@@ -216,10 +217,14 @@ async def record_findings(
     finding whose package that list still holds at the recorded version is not closed,
     its case records a ``source_contradiction``. The caller commits; the case events are
     raised after that commit.
+
+    #5136: *layer_committed* writes the findings layer in a transaction of its own, committed before the
+    routing (a sync's read is kept even when a rollout cuts the routing); the counts carry what the layer
+    took (``layer_written``, ``layer_errors``, ``layer_error``), so the sync's last result says it.
     """
     from app.core.config import settings
 
-    counts = {"recorded": 0, "closed": 0}
+    counts: dict[str, Any] = {"recorded": 0, "closed": 0}
     if settings.is_copilot_like or not findings:
         return counts
     from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
@@ -235,14 +240,24 @@ async def record_findings(
 
         # #4642: the findings layer first, routing or not; the caller passes only a read that completed.
         layer_rows, layer_keys = exposure_findings.rows_of_read(findings, spec.fields, trigger_path=spec.trigger_path)
-        await exposure_findings.record(
-            db,
-            organization_id=organization_id,
-            provider=spec.provider,
-            source_kind=spec.source_kind or "sync",
-            integration_id=integration_id,
-            rows=layer_rows,
+        layer_args: dict[str, Any] = {
+            "organization_id": organization_id,
+            "provider": spec.provider,
+            "source_kind": spec.source_kind or "sync",
+            "integration_id": integration_id,
+            "rows": layer_rows,
+        }
+        layer = (
+            await exposure_findings.record_committed(**layer_args)
+            if layer_committed
+            else await exposure_findings.record(db, **layer_args)
         )
+        if layer_committed:
+            # The sync's own read: what the layer took is said on its last result (#5136).
+            counts["layer_written"] = layer.written
+            if layer.errors:
+                counts["layer_errors"] = layer.errors
+                counts["layer_error"] = layer.error
         if spec.source_kind:
             from app.services.ctem_signal_sources import excluded_sources, is_excluded, source_key
 
@@ -309,6 +324,7 @@ async def record_findings(
                 db, organization_id=organization_id, provider=spec.provider, external_id=key, events=pending
             )
         _publish_after_commit(db, pending)
-    except Exception:
+    except Exception as exc:
         logger.warning("CTEM %s sync findings not recorded", spec.provider, exc_info=True)
+        counts["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
     return counts
