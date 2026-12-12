@@ -1260,7 +1260,11 @@ then the existing AI assessment and facts grid unchanged.
   or the owning team changes, or when the same owner is found for another reason than the case's newest system
   `owner` event (#5125: routing version 5, so a case re-routed on its own assets never keeps the basis it was opened
   on); never for a routing that lands on the same owner for the same reason or on a kept owner (#3892); no platform event, no agent
-  run; a case where a person ever set or cleared the owner is never touched.
+  run; a case where a person ever set or cleared the owner is never touched. The affected assets a route reads
+  are the case's own, as the case page shows them (`case_signal_asset_names`, #5145, routing version 6): each
+  signal's asset subject, its scope's asset sources and the inventory assets its gate decision matched
+  (`decision_assets`: a Defender signal names its host only there), over up to `ROUTE_SIGNALS` signals of the case;
+  the assets running the product (`running_asset_names`) only when the signals name no asset at all (#5114).
 - **Team owner (#2577)**: an asset group or primary asset owner text that names a platform group (its name,
   case-insensitive) with an active member routes the case to that team: `ctem_cases.owner_group_id` (nullable,
   `ON DELETE SET NULL`) holds the group, `owner_user_id` its lead (first active manager, else first active member
