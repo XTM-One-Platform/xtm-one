@@ -9,11 +9,9 @@ Microsoft integration:
   Entra device id) and ``detectedApps`` (software with versions);
 - ``defender``: Defender for Endpoint ``/api/machines`` (machines, OS build,
   exposure level, Entra device id) and ``/api/machines/SoftwareInventoryByMachine``
-  (software with versions, one export for the whole tenant), then
-  ``/api/machines/SoftwareVulnerabilitiesByMachine`` (Defender Vulnerability Management, #3927):
-  each device's CVEs with the installed version, recorded as CTEM ``new_vulnerability`` signals
-  after the sync is saved (``ctem_code_findings.DEFENDER_TVM``). Without ``Vulnerability.Read.All``
-  the devices and software still sync and no vulnerability is recorded or closed.
+  (software with versions, one export for the whole tenant). #5219: the asset sync reads no finding;
+  ``/api/machines/SoftwareVulnerabilitiesByMachine`` (Defender Vulnerability Management) is read by the
+  findings reader of ``ctem_scanner_findings`` on its own schedule, whatever the inventory imported.
 
 The mapping is pure (no I/O) and tested on fixtures: a device becomes an asset
 row carrying its identity keys (serial, Entra device id, hostname, MAC, IP),
@@ -571,9 +569,8 @@ class EndpointRead:
     software_unread: set[str] = field(default_factory=set)
     #: The first reason a software read failed (said in the run status, never a silent zero).
     software_error: str = ""
-    #: Defender vulnerabilities per machine read whole (#3927), recorded as CTEM signals at save.
+    #: #5219: always empty: the findings reader of ``ctem_scanner_findings`` reads the vulnerabilities, apart.
     findings: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
-    #: Why the vulnerability export was not read (a missing ``Vulnerability.Read.All``), "" when it was.
     findings_error: str = ""
     #: Machines whose logged-on users could not be read for the owner (#4911): no owner, tag ``owner:unread``.
     owner_unread: set[str] = field(default_factory=set)
@@ -708,24 +705,6 @@ async def read_intune(token: str, filters: dict[str, Any], *, limit: int, client
             await http.__aexit__(None, None, None)
 
 
-async def _read_vulnerabilities(http: Any, headers: dict[str, str], result: EndpointRead) -> None:
-    """The machines' vulnerabilities into ``result.findings`` (#3927); a failed or cut export records nothing."""
-    entries, cut, err = await _paged(http, VULNERABILITIES_URL, headers, DEFENDER, MAX_VULNERABILITY_ROWS)
-    if err or cut:
-        # Never taken for "no vulnerability": an unread export closes no case.
-        result.findings_error = err or f"{DEFENDER}: vulnerability export cut at {MAX_VULNERABILITY_ROWS} rows"
-        logger.info("Defender vulnerability export unread: %s", result.findings_error)
-        return
-    machines = {r["external_id"]: r for r in result.rows if r["external_id"]}
-    result.findings = defender_vulnerabilities_by_machine(entries, machines)
-    logger.info(
-        "Defender vulnerability export read: %d rows, %d findings on %d machines",
-        len(entries),
-        sum(len(v) for v in result.findings.values()),
-        sum(1 for v in result.findings.values() if v),
-    )
-
-
 async def _read_owners(
     http: Any, headers: dict[str, str], machines: list[dict[str, Any]], result: EndpointRead
 ) -> None:
@@ -814,9 +793,7 @@ async def read_defender(token: str, filters: dict[str, Any], *, limit: int, clie
                 if machine_id in wanted:
                     result.software[machine_id] = software
                     result.software_rows += len(software)
-        # #5136: the vulnerability export is its own read (Vulnerability.Read.All), read whatever the software
-        # inventory answered: an unreadable inventory no longer leaves the findings layer empty.
-        await _read_vulnerabilities(http, headers, result)
+        # #5219: no vulnerability read here: the findings reader (ctem_scanner_findings) owns it.
         return result
     except Exception as exc:
         logger.warning("Defender read failed: %s", format_exception_message(exc))
