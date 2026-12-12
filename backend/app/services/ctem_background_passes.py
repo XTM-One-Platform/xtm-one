@@ -395,6 +395,15 @@ async def _detection_desk_gaps(_deadline: float) -> None:
         logger.info("CTEM detection desk gap reconcile: %s", counts)
 
 
+async def _pir_desk_case_fold(_deadline: float) -> None:
+    """#5122: the PIR desk cards linked to their CTEM case between upgrades, once per window on one replica."""
+    from app.services import pir_desk_case_fold
+
+    if await _paused():
+        return
+    await pir_desk_case_fold.run_periodic_pass()
+
+
 #: #4084: the share of the time left after the catch-up the parked-signal recheck may spend; the rest is the sweep's.
 RECHECK_BUDGET_SHARE = 0.5
 
@@ -737,6 +746,7 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("atomic test watch", _atomic_test_watch),
     ("coverage watchdog", _coverage_watchdog),
     ("detection desk gaps", _detection_desk_gaps),
+    ("pir desk case fold", _pir_desk_case_fold),
     ("cases recompute", _cases_refresh),
     ("attack surface", _attack_surface),
     ("wiz findings", _wiz_findings),

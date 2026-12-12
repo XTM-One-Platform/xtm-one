@@ -62,7 +62,8 @@ def test_with_case_and_linked_case() -> None:
 
 
 def test_the_repair_has_its_own_version_marker() -> None:
-    # #5088 bumps the version so the boot repair names and re-homes the cases 5074.1 opened.
+    # #5088 bumps the version so the boot repair names and re-homes the cases 5074.1 opened; #5122 keeps it
+    # (no repair of data only post-tag builds wrote).
     assert pir.UPGRADE_REPAIR_VERSION == "5088.2"
     assert pir.UPGRADE_MARKER_KEY.endswith(":5088.2")
 

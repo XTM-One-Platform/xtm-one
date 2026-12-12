@@ -206,7 +206,8 @@ async def test_a_pre_signal_draft_card_on_a_not_relevant_threat_is_cancelled_by_
 
 
 @pytest.mark.integration
-async def test_a_draft_card_naming_its_threat_is_linked_without_any_opencti_read() -> None:
+async def test_a_draft_card_naming_its_threat_is_linked_when_opencti_is_unread() -> None:
+    """#5122: OpenCTI is asked first (the card's own threat); unread, the ids the card names are the fallback."""
     async with _database() as sessions:
         world = await _people(sessions)
         case_id = await _listener_case(sessions, world, state="resolved", resolution="fixed")
@@ -214,7 +215,7 @@ async def test_a_draft_card_naming_its_threat_is_linked_without_any_opencti_read
         read = _reader()
         counts = await _repair(sessions, read)
         assert counts["kept_closed"] == 1 and counts["unresolved"] == 0, counts
-        assert read.calls == []  # type: ignore[attr-defined]
+        assert read.calls == ["draft"]  # type: ignore[attr-defined]
         async with sessions() as session:
             card = await session.get(WorkItem, draft)
             assert card is not None and card.payload["ctem_case_id"] == str(case_id)

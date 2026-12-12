@@ -182,6 +182,7 @@ async def pass_outcomes(db: Any, organization_id: uuid.UUID) -> dict[str, Any]:
         ctem_pass_runs,
         ctem_signal_inbox,
         ctem_signal_inbox_metrics,
+        pir_desk_case_fold,
     )
 
     depth = await ctem_signal_inbox.depth()
@@ -197,6 +198,8 @@ async def pass_outcomes(db: Any, organization_id: uuid.UUID) -> dict[str, Any]:
         "signal_inbox": await ctem_signal_inbox_metrics.summary(depth),
         # #4703: every pass of the background loop, tracked or not, with its budget and cancellations.
         "cancellable": await cancellable_passes(),
+        # #5122: the PIR desk case fold's last report (boot or periodic) and whether its marker is written.
+        "pir_desk_case_fold": await pir_desk_case_fold.last_report(),
     }
 
 
