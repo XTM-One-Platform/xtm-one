@@ -261,8 +261,8 @@ def _contract_default_expectations(content_json: str | None) -> list[dict[str, A
 
 #: Expectation types a security platform of a given type fulfils. A predefined
 #: one scoped to platform types none of which is registered in the tenant can
-#: never be met: it would expire as a certain failure (#2378).
-_PLATFORM_SCOPED_EXPECTATION_TYPES = frozenset({"PREVENTION", "DETECTION"})
+#: never be met: it would expire as a certain failure (#2378, LOGGING #5163).
+_PLATFORM_SCOPED_EXPECTATION_TYPES = frozenset({"PREVENTION", "DETECTION", "LOGGING"})
 
 
 def _contract_predefined_expectations(content_json: str | None) -> list[dict[str, Any]]:
@@ -270,8 +270,10 @@ def _contract_predefined_expectations(content_json: str | None) -> list[dict[str
 
     The ``expectation_is_predefined`` items of ``availableExpectations`` (every
     item of a legacy ``predefinedExpectations`` list), in contract order, each
-    a full scored object (the contract's own values win). Malformed or absent
-    content returns ``[]``.
+    a full scored object (the contract's own values win), one per type: a
+    contract that ships both lists with the same items yields each type once,
+    the first occurrence winning (``availableExpectations`` before the legacy
+    list, #5163). Malformed or absent content returns ``[]``.
     """
     if not content_json:
         return []
@@ -281,7 +283,7 @@ def _contract_predefined_expectations(content_json: str | None) -> list[dict[str
         return []
     if not isinstance(content, dict) or not isinstance(content.get("fields"), list):
         return []
-    predefined: list[dict[str, Any]] = []
+    predefined: dict[str, dict[str, Any]] = {}
     for field in content["fields"]:
         if not isinstance(field, dict) or field.get("key") != "expectations":
             continue
@@ -290,18 +292,19 @@ def _contract_predefined_expectations(content_json: str | None) -> list[dict[str
                 if not isinstance(expectation, dict):
                     continue
                 expectation_type = expectation.get("expectation_type")
-                if not isinstance(expectation_type, str):
+                if not isinstance(expectation_type, str) or expectation_type in predefined:
                     continue
                 if legacy or expectation.get("expectation_is_predefined") is True:
                     full = _build_inject_expectations([expectation_type])[0]
                     full.update(expectation)
-                    predefined.append(full)
-    return predefined
+                    predefined[expectation_type] = full
+    return list(predefined.values())
 
 
 def _unmeetable_platform_types(expectation: dict[str, Any], registered_types: set[str]) -> list[str]:
-    """The platform types a PREVENTION / DETECTION expectation is scoped to when
-    none of them is registered, else ``[]`` (an empty scope means any platform)."""
+    """The platform types a PREVENTION / DETECTION / LOGGING expectation is scoped
+    to when none of them is registered, else ``[]`` (an empty scope means any
+    platform)."""
     if expectation.get("expectation_type") not in _PLATFORM_SCOPED_EXPECTATION_TYPES:
         return []
     scope = [
@@ -319,8 +322,8 @@ def _expectations_for_registered_platforms(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Split a contract's predefined expectations by what the tenant can measure.
 
-    Returns ``(kept, left_out)``: ``left_out`` holds every predefined PREVENTION
-    or DETECTION expectation scoped to security platform types none of which is
+    Returns ``(kept, left_out)``: ``left_out`` holds every predefined PREVENTION,
+    DETECTION or LOGGING expectation scoped to security platform types none of which is
     in ``registered_types``; ``kept`` is the rest of the predefined set, in
     contract order. ``registered_types`` None (the platforms could not be read)
     returns ``([], [])``: nothing is decided and the inject keeps OpenAEV's own
@@ -1157,7 +1160,7 @@ def register_core(
         tool answer (empty when nothing was left out).
 
         ``_contract_default_expectations`` first; when it keeps the contract's
-        predefined set, the predefined PREVENTION / DETECTION expectations scoped
+        predefined set, the predefined PREVENTION / DETECTION / LOGGING expectations scoped
         to security platform types the tenant has not registered are left out
         (#2378): the inject then carries the predefined set minus those.
         Best-effort: when the contract or the platforms cannot be read the inject
