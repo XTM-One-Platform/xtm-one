@@ -63,6 +63,16 @@ query); `PUT /intake/{integration_id}` `{"enabled": bool}` switches it. The
 filter (`FindingFilter`, `filter_clauses`) is the one the distributors'
 preview and push use.
 
+`GET /by-source` (every CTEM right, as the source page, XTM One mode) reads
+the findings of one signal source for the last section of its page
+(`SourceFindingsSection`): `provider`, `integration_id` (empty: every
+integration), the kind, state and severity filters, `q`, a sort key of
+`SOURCE_SORT_KEYS` (severity sorts by rank, the id last so a page is stable),
+`offset` and `limit` (at most `SOURCE_PAGE_MAX`). It answers the page and the
+total of every match; each row carries the case its signal joined
+(`cases_of_findings`: same provider, finding `external_id` = signal
+`source_external_id`, organization-scoped on both sides).
+
 ### Agent reads (#5188)
 
 The `ctem` built-in group serves `list_exposure_findings` and
@@ -78,15 +88,8 @@ The same group serves the CTEM settings reads of `builtin_tools/ctem_settings.py
 (#5188): `get_ctem_signals_settings` (signal sources, attack surface, evidence
 health, owned domains, address ranges, intelligence policy) and
 `get_ctem_cases_settings` (prioritization policy, case attention, default owner,
-recompute, ticketing, validation groups, reachability controls, posture target,
-risk appetite, decision fallback),
-and `get_inventory_summary` (counts and syncs), with the CTEM read right. The
-writes sit on the same tiles (#5222): `update_ctem_signals_settings` (owned
-domains, address ranges, attack surface, evidence health) on signals and
-`update_ctem_cases_settings` (the prioritization policy rules, the validation
-sample) on ctem, administrators only, validated and versioned as
-`update_organization` saves; `update_organization` refuses those paths and names
-the write that owns each. A
+recompute, ticketing, validation groups, reachability controls, posture target),
+and `get_inventory_summary` (counts and syncs), with the CTEM read right. A
 `get_organization` read of the former inventory or CTEM categories still
 answers for one release, under a `[DEPRECATED]` line naming the tool
 (`MOVED_CATEGORIES`).
