@@ -89,9 +89,12 @@ class EffectiveOwner:
     #: The asset group the owner is inherited from (``FROM_GROUP`` only).
     via_group: GroupOwner | None = None
     contributors: tuple[OwnerRef, ...] = field(default_factory=tuple)
+    #: What the asset resolves to once its own owner is removed (``FROM_ASSET`` only, #5152 UX r1 B2): the
+    #: inherited group owner, else the default case owner, else ``None``.
+    fallback: EffectiveOwner | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "owner": self.owner.as_dict() if self.owner is not None else None,
             "origin": self.origin,
             "via_group": (
@@ -99,6 +102,9 @@ class EffectiveOwner:
             ),
             "contributors": [c.as_dict() for c in self.contributors],
         }
+        if self.origin == FROM_ASSET:
+            out["fallback"] = self.fallback.as_dict() if self.fallback is not None and self.fallback.owner else None
+        return out
 
 
 def pick_owner(asset_owner: OwnerRef | None, groups: Iterable[GroupOwner], default: OwnerRef | None) -> EffectiveOwner:
@@ -114,7 +120,8 @@ def pick_owner(asset_owner: OwnerRef | None, groups: Iterable[GroupOwner], defau
         key=lambda g: (g.size, _key(g.name), str(g.group_id)),
     )
     if asset_owner is not None:
-        return EffectiveOwner(asset_owner, FROM_ASSET, None, _contributors(owned, asset_owner))
+        fallback = pick_owner(None, owned, default)
+        return EffectiveOwner(asset_owner, FROM_ASSET, None, _contributors(owned, asset_owner), fallback)
     first_owner = owned[0].owner if owned else None
     if first_owner is not None:
         return EffectiveOwner(first_owner, FROM_GROUP, owned[0], _contributors(owned[1:], first_owner))
@@ -367,12 +374,16 @@ def labelled(
 async def labelled_owners(db: AsyncSession, found: Mapping[uuid.UUID, EffectiveOwner]) -> dict[str, dict[str, Any]]:
     """Each effective owner as the API answers it (#5152): owner and contributors with their names."""
     refs = [e.owner for e in found.values()] + [c for e in found.values() for c in e.contributors]
+    refs += [e.fallback.owner for e in found.values() if e.fallback is not None]
     labels = {(ref.kind, str(ref.as_dict()["id"])): value for ref, value in (await owner_labels(db, refs)).items()}
     out: dict[str, dict[str, Any]] = {}
     for asset_id, effective in found.items():
         item = effective.as_dict()
         item["owner"] = labelled(item["owner"], labels)
         item["contributors"] = [labelled(c, labels) for c in item["contributors"]]
+        if item.get("fallback"):
+            item["fallback"]["owner"] = labelled(item["fallback"]["owner"], labels)
+            item["fallback"]["contributors"] = [labelled(c, labels) for c in item["fallback"]["contributors"]]
         out[str(asset_id)] = item
     return out
 
@@ -480,21 +491,62 @@ async def effective_owners(
 
 
 async def unresolved_owners(db: AsyncSession, organization_id: uuid.UUID, *, limit: int = 200) -> list[dict[str, Any]]:
-    """The suggested owner texts no user or group matched, for an administrator to map."""
-    rows = (
-        await db.execute(
-            select(OrganizationAssetOwner)
-            .where(OrganizationAssetOwner.organization_id == organization_id, OrganizationAssetOwner.unresolved != "")
-            .order_by(OrganizationAssetOwner.unresolved, OrganizationAssetOwner.subject_key)
-            .limit(limit)
+    """The suggested owner texts no user or group matched, for an administrator to map.
+
+    Each row names its subject (#5152): ``subject_id`` (the asset's or the group's id, what the inventory
+    opens and what the owner write takes) and ``subject_name``; both ``None`` when the subject is gone.
+    """
+    from app.models.organization_asset import OrganizationAsset
+    from app.models.organization_asset_record import OrganizationAssetGroup
+
+    rows = list(
+        (
+            await db.execute(
+                select(OrganizationAssetOwner)
+                .where(
+                    OrganizationAssetOwner.organization_id == organization_id, OrganizationAssetOwner.unresolved != ""
+                )
+                .order_by(OrganizationAssetOwner.unresolved, OrganizationAssetOwner.subject_key)
+                .limit(limit)
+            )
+        ).scalars()
+    )
+    asset_keys = [r.subject_key for r in rows if r.subject_kind == "asset"]
+    group_ids = [_uuid(r.subject_key) for r in rows if r.subject_kind == "asset_group"]
+    names: dict[tuple[str, str], tuple[str, str]] = {}
+    if asset_keys:
+        for key, asset_id, name in await db.execute(
+            select(OrganizationAsset.canonical_key, OrganizationAsset.id, OrganizationAsset.name).where(
+                OrganizationAsset.organization_id == organization_id, OrganizationAsset.canonical_key.in_(asset_keys)
+            )
+        ):
+            names[("asset", str(key))] = (str(asset_id), str(name))
+    if any(group_ids):
+        for group_id, name in await db.execute(
+            select(OrganizationAssetGroup.id, OrganizationAssetGroup.name).where(
+                OrganizationAssetGroup.organization_id == organization_id,
+                OrganizationAssetGroup.id.in_([g for g in group_ids if g is not None]),
+            )
+        ):
+            names[("asset_group", str(group_id))] = (str(group_id), str(name))
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        subject_id, subject_name = names.get((r.subject_kind, r.subject_key), (None, None))
+        out.append(
+            {
+                "subject_kind": r.subject_kind,
+                "subject_key": r.subject_key,
+                "subject_id": subject_id,
+                "subject_name": subject_name,
+                "text": r.unresolved,
+                "suggested_by": r.suggested_by,
+            }
         )
-    ).scalars()
-    return [
-        {
-            "subject_kind": r.subject_kind,
-            "subject_key": r.subject_key,
-            "text": r.unresolved,
-            "suggested_by": r.suggested_by,
-        }
-        for r in rows
-    ]
+    return out
+
+
+def _uuid(value: str) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        return None

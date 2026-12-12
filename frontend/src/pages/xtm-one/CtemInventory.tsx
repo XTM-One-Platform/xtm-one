@@ -43,6 +43,7 @@ import { deletableRows, recordRefs, type RowRef } from "./ctem/inventory-entries
 import { InventoryEntryDialog, type EntryDialogMode } from "./ctem/InventoryEntryDialog";
 import { AssetMatchingCard, InventorySourcesCard } from "./ctem/InventorySourcesCard";
 import { ValidationSampleCard } from "./ctem/ValidationSampleCard";
+import { UnresolvedOwnersCard } from "./ctem/UnresolvedOwnersCard";
 import { SoftwareTab } from "./ctem/SoftwareTab";
 import { INVENTORY_LABEL, INVENTORY_PATH, assetCategory, assetCategoryLabel, assetFieldLabel, criticalityShortLabel, sourceLabel } from "./ctem/inventory";
 import { BUSINESS_TAB_CARDS, INVENTORY_TABS, RETIRED_TABS, type InventoryTab } from "./ctem/inventory-tabs";
@@ -384,6 +385,8 @@ export default function CtemInventory() {
         />
         <InventorySourcesCard />
         <AssetMatchingCard />
+        {/* Administrators only, drawn when a source suggested owners nobody matched (#5152). */}
+        <UnresolvedOwnersCard />
         <ValidationSampleCard />
       </div>
     );

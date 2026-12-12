@@ -9,6 +9,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { SearchableSelect, type SelectOption } from "@/components/ui/searchable-select";
 import { useToast } from "@/components/ui/toast";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import { useUserDirectory } from "@/hooks/api/useAuthApi";
 import { useSetOwner, type EffectiveOwner, type OwnerChoice, type OwnerLabel } from "@/hooks/api/useAssetOwnersApi";
 import { useGroups } from "@/hooks/api/useGroupApi";
@@ -46,6 +47,17 @@ export function ownerValue(owner: Pick<OwnerLabel, "kind" | "id"> | null | undef
   return owner ? `${owner.kind}:${owner.id}` : NO_OWNER;
 }
 
+/**
+ * What removing an owner leaves, as the picker's pinned choice (UX r1 B2 on #5179): the inherited group owner, else
+ * the default case owner, by name; "No owner" only when nothing remains.
+ */
+export function fallbackLabel(fallback: EffectiveOwner | null | undefined, t: Translate): string {
+  if (!fallback?.owner) return t("No owner");
+  const owner = ownerName(fallback.owner, t);
+  if (fallback.origin === "asset_group") return t("Use the inherited owner ({owner}, from {group})", { owner, group: fallback.via_group?.name ?? "" });
+  return t("Use the default case owner ({owner})", { owner });
+}
+
 /** The write a picker value makes. */
 export function ownerChoice(value: string): OwnerChoice {
   const [kind, id] = value.split(":", 2);
@@ -61,27 +73,34 @@ export function OwnerCell({ effective, failed }: { effective: EffectiveOwner | u
   const name = ownerName(effective.owner, t_i18n);
   const origin = ownerOrigin(effective, t_i18n);
   return (
-    <span className="block min-w-0 max-w-[12rem]" title={origin ? `${name}\n${origin}` : name}>
-      <span className="block truncate">{name}</span>
-      {origin && <span className="block truncate content-caption text-default-secondary">{origin}</span>}
+    // The design system tooltip names a cut name and its origin (UX r1 B1 on #5179), never a native title.
+    <span className="block min-w-0 max-w-[12rem]">
+      <TruncatedText text={name} tip={origin || undefined} />
+      {origin && <TruncatedText text={origin} className="content-caption text-default-secondary" />}
     </span>
   );
 }
 
 /**
- * The owner picker of an administrator: teams then people, the current owner kept by name, "No owner" pinned.
- * Saves at once through PUT, then the owner reads are asked again.
+ * The owner picker of an administrator: teams then people, the current owner kept by name, and pinned the choice
+ * that removes the owner set here, named by what the subject then resolves to (`fallback`: the inherited group
+ * owner or the default case owner; "No owner" only when nothing remains). Saves at once through PUT, then the owner
+ * reads are asked again.
  */
 export function OwnerPicker({
   subject,
   id,
   current,
+  fallback = null,
   labelledBy,
   onDone,
 }: {
   subject: "asset" | "asset_group";
   id: string;
+  /** The owner set on the subject itself; `null` when none is set (inherited, default or nobody). */
   current: OwnerLabel | null;
+  /** What the subject resolves to without an owner of its own. */
+  fallback?: EffectiveOwner | null;
   labelledBy: string;
   onDone: () => void;
 }) {
@@ -113,7 +132,8 @@ export function OwnerPicker({
       { subject, id, owner: ownerChoice(next) },
       {
         onSuccess: () => {
-          toast({ title: next === NO_OWNER ? t_i18n("Owner removed") : t_i18n("Owner saved"), variant: "success" });
+          const removed = fallback?.owner ? t_i18n("Owner set on the asset removed") : t_i18n("Owner removed");
+          toast({ title: next === NO_OWNER ? removed : t_i18n("Owner saved"), variant: "success" });
           onDone();
         },
         onError: (error) => toast({ title: t_i18n("The owner was not saved"), description: error.message, variant: "error" }),
@@ -126,7 +146,7 @@ export function OwnerPicker({
         aria-labelledby={labelledBy}
         className="w-full min-w-[14rem]"
         options={[...kept, ...teamOptions, ...peopleOptions]}
-        pinned={[{ value: NO_OWNER, label: t_i18n("No owner") }]}
+        pinned={[{ value: NO_OWNER, label: fallbackLabel(fallback, t_i18n) }]}
         onSearchChange={setQuery}
         placeholder={t_i18n("Search a team or a person")}
         value={value}

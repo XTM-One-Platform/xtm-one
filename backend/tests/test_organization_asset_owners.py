@@ -3,6 +3,7 @@
 """The owner of an asset: set on the asset, inherited from its smallest owned group, else the default (#5150)."""
 
 import uuid
+from typing import Any
 
 from app.services.organization_asset_owners import (
     FROM_ASSET,
@@ -45,6 +46,28 @@ def test_the_smallest_owned_group_wins_and_the_others_contribute() -> None:
     picked = pick_owner(None, groups, DEFAULT)
     assert picked.owner == INFRA and picked.via_group is not None and picked.via_group.name == "Linux servers"
     assert picked.contributors == (IT,)
+
+
+def test_an_owner_set_on_the_asset_names_what_removing_it_leaves() -> None:
+    """#5152 UX r1 B2: the picker offers the inherited owner, else the default, never a bare 'No owner'."""
+    group = _group("Servers", 40, INFRA)
+    picked = pick_owner(ALICE, [group], DEFAULT)
+    assert picked.fallback is not None
+    assert picked.fallback.owner == INFRA and picked.fallback.origin == FROM_GROUP
+    assert picked.as_dict()["fallback"]["via_group"] == {"id": str(group.group_id), "name": "Servers"}
+    to_default = pick_owner(ALICE, [_group("Unowned", 3, None)], DEFAULT).as_dict()["fallback"]
+    assert to_default["origin"] == FROM_DEFAULT and to_default["owner"] == DEFAULT.as_dict()
+    assert pick_owner(ALICE, [], None).as_dict()["fallback"] is None
+    # Only an owner set on the asset carries the key.
+    assert "fallback" not in pick_owner(None, [group], DEFAULT).as_dict()
+
+
+def test_an_unresolved_subject_key_that_is_not_an_id_is_skipped() -> None:
+    from app.services.organization_asset_owners import _uuid
+
+    value = uuid.uuid4()
+    assert _uuid(str(value)) == value
+    assert _uuid("not-an-id") is None
 
 
 def test_a_size_tie_is_broken_by_the_group_name() -> None:
@@ -107,7 +130,7 @@ def test_an_owner_that_no_longer_resolves_reads_as_unset() -> None:
 
 def test_an_owner_is_answered_with_its_name_for_every_reader() -> None:
     """#5152: the inventory reader sees the owner's name without the directory or the groups list."""
-    labels = {
+    labels: dict[tuple[str, str], dict[str, Any]] = {
         ("user", str(ALICE.user_id)): {"name": "Alice Martin", "email": "alice@example.com"},
         ("group", str(INFRA.group_id)): {"name": "Infra", "members": 4},
     }
@@ -139,4 +162,6 @@ def test_an_administrator_sets_an_asset_owner_by_the_asset_id() -> None:
         for r in api.router.routes
         if isinstance(r, APIRoute) and r.path.endswith("/assets/{asset_id}/owner") and "PUT" in r.methods
     )
-    assert api.require_admin in [d.call for d in route.dependant.dependencies]
+    from app.api.deps import require_admin
+
+    assert require_admin in [d.call for d in route.dependant.dependencies]

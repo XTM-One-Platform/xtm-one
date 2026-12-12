@@ -24368,5 +24368,14 @@
   "Owner saved": "Owner saved",
   "The owner was not saved": "The owner was not saved",
   "Device user": "Device user",
-  "Its assets inherit it unless set on the asset": "Its assets inherit it unless set on the asset"
+  "Its assets inherit it unless set on the asset": "Its assets inherit it unless set on the asset",
+  "Use the inherited owner ({owner}, from {group})": "Use the inherited owner ({owner}, from {group})",
+  "Use the default case owner ({owner})": "Use the default case owner ({owner})",
+  "Owner set on the asset removed": "Owner set on the asset removed",
+  "Suggested owners to map": "Suggested owners to map",
+  "Owners a source suggested that match no account email and no team name. Set the owner of each asset or asset group by hand; the suggestion leaves the list.": "Owners a source suggested that match no account email and no team name. Set the owner of each asset or asset group by hand; the suggestion leaves the list.",
+  "Suggested by {source}": "Suggested by {source}",
+  "Set owner": "Set owner",
+  "Deleted asset": "Deleted asset",
+  "Deleted asset group": "Deleted asset group"
 }

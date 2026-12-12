@@ -28,6 +28,19 @@ export interface EffectiveOwner {
   origin: OwnerOrigin | null;
   via_group: { id: string; name: string } | null;
   contributors: OwnerLabel[];
+  /** Owner set on the asset only: what the asset resolves to once that owner is removed (`null`: nobody). */
+  fallback?: EffectiveOwner | null;
+}
+
+/** A suggested owner text no account or team matched, and the asset or group it was suggested for. */
+export interface UnresolvedOwner {
+  subject_kind: "asset" | "asset_group";
+  subject_key: string;
+  /** The asset's or the group's id; `null` when it no longer exists. */
+  subject_id: string | null;
+  subject_name: string | null;
+  text: string;
+  suggested_by: string;
 }
 
 /** The owner a person sets: a user or a team, or neither to clear it. */
@@ -43,6 +56,17 @@ export function useEffectiveOwners(assetIds: readonly string[]) {
     queryFn: () => api.post("/organization-context/assets/owners/effective", { asset_ids: ids.slice(0, 500) }),
     enabled: ids.length > 0,
     // An optional read beside the table: a failure leaves the page and the cell says the owner is unknown.
+    throwOnError: false,
+    retry: 1,
+  });
+}
+
+/** The suggested owners no account or team matched, for an administrator to map (at most 200). */
+export function useUnresolvedOwners(enabled: boolean) {
+  return useQuery<{ items: UnresolvedOwner[] }>({
+    queryKey: [...OWNERS_KEY, "unresolved"],
+    queryFn: () => api.get("/organization-context/assets/owners/unresolved"),
+    enabled,
     throwOnError: false,
     retry: 1,
   });

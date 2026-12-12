@@ -60,7 +60,14 @@ function AssetOwnerFact({ assetId }: { assetId: string }) {
         )}
       </div>
       {editing && (
-        <OwnerPicker subject="asset" id={assetId} current={effective?.origin === "asset" ? (effective.owner ?? null) : null} labelledBy={labelId} onDone={() => setEditing(false)} />
+        <OwnerPicker
+          subject="asset"
+          id={assetId}
+          current={effective?.origin === "asset" ? (effective.owner ?? null) : null}
+          fallback={effective?.origin === "asset" ? (effective.fallback ?? null) : (effective ?? null)}
+          labelledBy={labelId}
+          onDone={() => setEditing(false)}
+        />
       )}
     </div>
   );

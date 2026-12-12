@@ -2,7 +2,8 @@
 
 import { describe, expect, it } from "vitest";
 import type { EffectiveOwner } from "@/hooks/api/useAssetOwnersApi";
-import { NO_OWNER, ownerChoice, ownerDetail, ownerName, ownerOrigin, ownerValue } from "./AssetOwner";
+import { NO_OWNER, fallbackLabel, ownerChoice, ownerDetail, ownerName, ownerOrigin, ownerValue } from "./AssetOwner";
+import { unresolvedSubjectPath } from "./UnresolvedOwnersCard";
 
 // The catalog lookup stands in for t_i18n: the key with its values filled.
 const t = ((key: string, values?: Record<string, unknown>) =>
@@ -32,6 +33,20 @@ describe("asset owner (#5152)", () => {
     expect(ownerOrigin({ ...base, origin: "asset_group", via_group: { id: "x", name: "Endpoints" } }, t)).toBe("Inherited from Endpoints");
     expect(ownerOrigin({ ...base, origin: "default" }, t)).toBe("Default case owner");
     expect(ownerOrigin({ ...base, owner: null, origin: null }, t)).toBe("");
+  });
+
+  it("names what removing the asset's owner leaves, never a bare No owner while one remains (UX r1 B2)", () => {
+    const inherited: EffectiveOwner = { owner: team, origin: "asset_group", via_group: { id: "x", name: "Endpoints" }, contributors: [] };
+    expect(fallbackLabel(inherited, t)).toBe("Use the inherited owner (Payments team, from Endpoints)");
+    expect(fallbackLabel({ ...inherited, owner: person, origin: "default", via_group: null }, t)).toBe("Use the default case owner (Ada Lovelace)");
+    expect(fallbackLabel(null, t)).toBe("No owner");
+    expect(fallbackLabel({ owner: null, origin: null, via_group: null, contributors: [] }, t)).toBe("No owner");
+  });
+
+  it("links an unresolved suggestion to its asset or group, and a gone one nowhere", () => {
+    expect(unresolvedSubjectPath({ subject_kind: "asset", subject_id: "a1" })).toBe("/ctem/inventory/assets/a1");
+    expect(unresolvedSubjectPath({ subject_kind: "asset_group", subject_id: "g1" })).toBe("/ctem/inventory/asset-groups/g1");
+    expect(unresolvedSubjectPath({ subject_kind: "asset", subject_id: null })).toBeNull();
   });
 
   it("round-trips a picker value to the write it makes", () => {

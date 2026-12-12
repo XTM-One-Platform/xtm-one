@@ -153,8 +153,12 @@ inventory reader) answers each asset's effective owner with its origin (`asset`,
 one with `PUT /organization-context/assets/{id}/owner` (the asset by its id) or
 `PUT /organization-context/owners/{asset|asset_group}/{key}`, body `{user_id}` or `{group_id}` (empty clears). CTEM >
 Inventory shows the effective owner and its origin in the Owner column and on the asset and asset group pages for
-every reader; the administrator's Change opens a picker of teams then people, never free text. The device user a
-source reports stays its own field (Device user) on the asset page.
+every reader; the administrator's Change opens a picker of teams then people, never free text. An owner set on the
+asset also answers `fallback`, what the asset resolves to once it is removed (the inherited group owner, else the
+default): the picker names that choice ("Use the inherited owner"), "No owner" only when nothing remains.
+`GET /organization-context/assets/owners/unresolved` (administrators) lists the suggested texts no account or team
+matched, each with the asset or group it names (`subject_id`, `subject_name`); the inventory sources page lists them
+with a Set owner picker per row. The device user a source reports stays its own field (Device user) on the asset page.
 
 ## 5. Groups
 
