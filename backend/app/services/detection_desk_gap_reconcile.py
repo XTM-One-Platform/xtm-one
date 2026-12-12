@@ -20,9 +20,8 @@ Now:
 - :func:`reconcile_open_gaps` moves out of ``open_gaps`` every gap whose remediation item is
   cancelled (by a person, a decline or the case-delete cascade, #2389), into ``abandoned_gaps``
   with the reason and the date;
-- :func:`run_upgrade_repair` runs both once per :data:`UPGRADE_VERSION` over every desk state row,
-  at the start of the worker (``ctem_upgrade_repairs``), one replica at a time under an advisory
-  lock. Idempotent: a second run finds nothing to change.
+- :func:`run_reconcile_pass` (below) runs both over every desk state row. Idempotent: a second
+  run finds nothing to change.
 
 The re-test whose source scenario or simulation is gone (404 in OpenAEV) needs OpenAEV and is the
 desk's own reconciliation step (the "Weekly validation plan" prompt); it is never decided here.
@@ -46,7 +45,7 @@ Now:
   ``abandoned_gaps`` leave the desk state for :data:`GAPS_ARCHIVE_KEY`, bounded under the soft
   limit, so the state keeps only the live open gaps.
 
-#5107 reopen (ctem.one, build 936f054): the boot repair kept 21 of 23 entries whose items were cancelled
+#5107 reopen: the reconcile kept 21 of 23 entries whose items were cancelled
 or done, because the items were matched to the state row by workspace or person only and the desk's
 items are filed in another scope. Now:
 
@@ -60,7 +59,7 @@ items are filed in another scope. Now:
 - every kept entry carries its item under ``item_id`` alone (the old ``item`` field holding the same
   uuid is dropped);
 - the background pass logs its counts at least once per :data:`QUIET_LOG_SECONDS` even when nothing
-  changes, and :data:`UPGRADE_VERSION` is bumped so the next worker start runs the repair again.
+  changes.
 
 #5119: a done gap left ``open_gaps`` on the next pass, before its re-test ran, while the desk records
 the re-test (``retest_id``) on the ``open_gaps`` entry and closes the gap only on a passing re-run.
@@ -69,6 +68,8 @@ One rule now: a gap whose remediation item is done stays in ``open_gaps``, stamp
 marks it ``retest_unavailable``; only a done gap with no re-test result after
 :data:`RETEST_WINDOW_DAYS` leaves for :data:`REMEDIATED_GAPS` in the archive, so the list stays
 bounded.
+
+#5124: the one-off boot repair is gone; the background pass is the single runner.
 """
 
 from __future__ import annotations
@@ -80,7 +81,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import or_, select, text
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.openaev_detection_desk import (
@@ -113,10 +114,6 @@ REMEDIATED_AT = "remediated_at"
 RETEST_WINDOW_DAYS = 30
 #: #5119: the field the desk records a gap's re-test item under, on its ``open_gaps`` entry.
 RETEST_ID = "retest_id"
-#: The repair rules the boot run last ran for; a new rule bumps it so the next boot runs again.
-UPGRADE_VERSION = "5107.2"
-UPGRADE_MARKER_KEY = f"ctem:detection-desk-gap-reconcile:{UPGRADE_VERSION}"
-_UPGRADE_LOCK_KEY = "ctem-detection-desk-gap-reconcile"
 
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
 #: The field names the old shapes used, in the order they are read.
@@ -674,56 +671,8 @@ async def reconcile_state_rows(db: AsyncSession, *, dry_run: bool = True) -> dic
     return out
 
 
-async def _upgrade_done() -> bool | None:
-    try:
-        from app.core.redis import redis_client
-
-        client: Any = await redis_client()
-        return bool(await client.exists(UPGRADE_MARKER_KEY))
-    except Exception as exc:
-        logger.warning("Detection desk gap reconcile: marker not read (%s)", format_exception_message(exc))
-        return None
-
-
-async def _mark_upgrade_done() -> None:
-    try:
-        from app.core.redis import redis_client
-
-        client: Any = await redis_client()
-        await client.set(UPGRADE_MARKER_KEY, datetime.now(UTC).isoformat())
-    except Exception as exc:
-        logger.warning("Detection desk gap reconcile: marker not written (%s)", format_exception_message(exc))
-
-
-async def run_upgrade_repair() -> dict[str, Any]:
-    """#4897: key, fold and reconcile the desk's open gaps once per version, at upgrade. Never raises."""
-    from app.core.database import async_session
-
-    out: dict[str, Any] = {}
-    try:
-        if await _upgrade_done():
-            return out
-        async with async_session() as lock_db:
-            taken = await lock_db.scalar(
-                text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY}
-            )
-            if not taken:
-                return out
-            try:
-                async with async_session() as db:
-                    out = await reconcile_state_rows(db, dry_run=False)
-                    await db.commit()
-                await _mark_upgrade_done()
-            finally:
-                await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY})
-        logger.info("CTEM #5107 detection desk gap reconcile at upgrade: %s", out)
-    except Exception as exc:
-        logger.error("Detection desk gap reconcile at upgrade not run: %s", format_exception_message(exc))
-    return out
-
-
 async def _pass_due() -> bool:
-    """Take the reconcile pass slot for this window; False without Redis (the boot repair still runs)."""
+    """Take the reconcile pass slot for this window; False without Redis."""
     try:
         from app.core.redis import redis_client
 

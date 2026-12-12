@@ -17,8 +17,6 @@ used to file the validation decision anyway: a launch card on a test nobody can 
   withdrawn and the loop asked to run again, so the card is filed again with the scenario link.
   The ask is a ``ctem_case.rescope_requested`` event raised after the case's commit (#5055): the
   history row alone starts no loop run.
-- :func:`run_upgrade_repair`: once per repair version, the cases a pass withdrew a card from before
-  #5055, whose history still ends with that ask, are asked again (#5055).
 """
 
 from __future__ import annotations
@@ -30,9 +28,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select, text
-
-from app.core.utils import format_exception_message
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -70,16 +66,6 @@ WITHDRAWN_RESULT = (
 )
 #: Most cases one pass reads.
 MAX_CASES_PER_PASS = 200
-#: The reason of the ask the upgrade repair writes on a case stranded before #5055.
-REASKED_REASON = (
-    "asked again at upgrade (#5055): a validation card was withdrawn before the OpenAEV scenario existed and "
-    "the loop never ran"
-)
-#: The repair the upgrade pass last ran; a new rule bumps it so the next start runs it again.
-UPGRADE_REPAIR_VERSION = "5055"
-#: The Redis key that records the upgrade repair ran for :data:`UPGRADE_REPAIR_VERSION`.
-UPGRADE_MARKER_KEY = f"ctem:coverage-watchdog-reask:{UPGRADE_REPAIR_VERSION}"
-_UPGRADE_LOCK_KEY = "ctem-coverage-watchdog-reask"
 _MAX_CONTEXT_CHARS = 800
 
 
@@ -307,112 +293,11 @@ async def check(deadline: float, *, now: datetime | None = None) -> dict[str, in
     return counts
 
 
-def stranded_by_withdrawal(events: list[Any]) -> bool:
-    """Whether the newest ``loop_requested`` row of *events* is a withdrawal's ask with nothing written after it (pure).
-
-    Before #5055 that ask raised no event, so no loop run followed: the case kept no card and no scenario.
-    A row written later (a loop step, a decision, a new ask such as this repair's) means it moved on.
-    """
-    from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
-
-    asked_at: datetime | None = None
-    newest: datetime | None = None
-    for event in events:
-        at = rules.as_utc(getattr(event, "at", None))
-        if at is None:
-            continue
-        if newest is None or at > newest:
-            newest = at
-        if getattr(event, "kind", None) == loop.LOOP_REQUESTED and str(getattr(event, "reason", "") or "") == (
-            WITHDRAWN_RESULT
-        ):
-            asked_at = at if asked_at is None or at > asked_at else asked_at
-    return asked_at is not None and newest is not None and newest <= asked_at
-
-
-async def reask_stranded(db: Any, *, now: datetime | None = None) -> tuple[int, Any]:
-    """Ask the loop again on every open case stranded by a withdrawal before #5055; (how many, events to raise).
-
-    Idempotent: the new ask is written after the withdrawal's, so a second pass finds nothing. The caller
-    commits, then raises the returned ``PendingEvents`` with ``publish_pending``.
-    """
-    from app.models.ctem_case import OPEN_STATES, CtemCase
-    from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases_store as store
-
-    at = now or datetime.now(UTC)
-    pending = loop.PendingEvents()
-    cases = list((await db.execute(select(CtemCase).where(CtemCase.state.in_(OPEN_STATES)))).scalars().all())
-    if not cases:
-        return 0, pending
-    history = await store.events_of(db, [case.id for case in cases])
-    asked = 0
-    for case in cases:
-        events = history.get(case.id, [])
-        if not stranded_by_withdrawal(events) or missing_scenario(events) is None:
-            continue
-        if loop.request_loop(db, pending, case, actor="system", reason=REASKED_REASON, history=events, now=at):
-            asked += 1
-    return asked, pending
-
-
-async def _upgrade_done() -> bool | None:
-    try:
-        from app.core.redis import redis_client
-
-        client: Any = await redis_client()
-        return bool(await client.exists(UPGRADE_MARKER_KEY))
-    except Exception as exc:
-        logger.warning("CTEM coverage watchdog re-ask: marker not read (%s)", format_exception_message(exc))
-        return None
-
-
-async def _mark_upgrade_done() -> None:
-    try:
-        from app.core.redis import redis_client
-
-        client: Any = await redis_client()
-        await client.set(UPGRADE_MARKER_KEY, datetime.now(UTC).isoformat())
-    except Exception as exc:
-        logger.warning("CTEM coverage watchdog re-ask: marker not written (%s)", format_exception_message(exc))
-
-
-async def run_upgrade_repair() -> int:
-    """#5055: run :func:`reask_stranded` once per repair version, one replica at a time; how many asked. Never raises."""
-    from app.core.database import async_session
-    from app.services import ctem_case_loop as loop
-
-    asked = 0
-    try:
-        if await _upgrade_done():
-            return 0
-        async with async_session() as lock_db:
-            taken = await lock_db.scalar(
-                text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY}
-            )
-            if not taken:
-                return 0
-            try:
-                async with async_session() as db:
-                    asked, pending = await reask_stranded(db)
-                    await db.commit()
-                await loop.publish_pending(pending)
-                await _mark_upgrade_done()
-            finally:
-                await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY})
-        logger.info("CTEM #5055 coverage watchdog re-ask at upgrade: %s case(s)", asked)
-    except Exception as exc:
-        logger.error("CTEM coverage watchdog re-ask at upgrade not run: %s", format_exception_message(exc))
-    return asked
-
-
 __all__ = [
     "MISSING_LEAD",
     "MISSING_OPTIONS",
     "MISSING_QUESTION",
     "NOTE_MARK",
-    "REASKED_REASON",
     "WITHDRAWN_RESULT",
     "check",
     "check_case",
@@ -420,10 +305,7 @@ __all__ = [
     "is_missing_ask",
     "missing_scenario",
     "note_text",
-    "reask_stranded",
-    "run_upgrade_repair",
     "scenario_missing_ask",
-    "stranded_by_withdrawal",
     "watchdog_due",
     "withdraw_stale_gates",
 ]

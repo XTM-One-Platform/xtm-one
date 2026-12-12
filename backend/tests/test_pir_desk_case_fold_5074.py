@@ -180,14 +180,9 @@ async def _card(sessions: Any, world: dict[str, Any], key: str, description: str
         return card.id
 
 
-async def _named_threat(db: Any, reader: uuid.UUID, oid: str) -> pir.Entity:
-    """The #5088 backfill's read: every fold case's subject is the threat APT-Y (no OpenCTI in a test)."""
-    return pir.Entity(oid=oid, entity_type="intrusion-set", name="APT-Y")
-
-
 async def _repair(sessions: Any, read: pir.EntityReader) -> dict[str, Any]:
     async with sessions() as session:
-        counts = await pir.fold_pir_desk_cards(session, now=NOW, read=read, lookup=_named_threat)
+        counts = await pir.fold_pir_desk_cards(session, now=NOW, read=read)
         await session.commit()
         return counts
 
