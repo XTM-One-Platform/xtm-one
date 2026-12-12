@@ -1128,6 +1128,10 @@ class _EngineRowSession(_RowSession):
             return _EngineResult(scalar=self._queue.pop(0))
         return _EngineResult(rows=[(uuid.UUID(INTEGRATION_ID), "Filigran Copilot - Prod")])
 
+    async def get(self, _model, _ident, *_args, **_kwargs):
+        # The acting user the company context tools read (#5222): a non-administrator.
+        return None
+
     async def rollback(self):
         return None
 
