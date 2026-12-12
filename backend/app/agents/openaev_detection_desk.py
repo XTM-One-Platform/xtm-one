@@ -99,7 +99,8 @@ RETEST_UNAVAILABLE = "retest_unavailable"
 #: The one shape and write rule of the open gaps list (#4897): every prompt that writes it says so.
 OPEN_GAPS_RULE = (
     f"The {OPEN_GAPS} list of shared state {STATE_KEY} holds one entry per gap: each entry carries key, the "
-    f"gap key ({GAP_KEY_SHAPE}; a configuration gap: its configuration item key), item_id (its remediation "
+    f"gap key ({GAP_KEY_SHAPE}; a gap proposed on a CTEM case: the decision_key record_ctem_case_detection_gap "
+    "answered, the case id before the asset; a configuration gap: its configuration item key), item_id (its remediation "
     "item), root_cause and, once due, retest_id; never another shape. Write it with set_shared_state "
     f'append_json {{"{OPEN_GAPS}": [...]}} and unique_by_json {{"{OPEN_GAPS}": "key"}}, change one entry with '
     f'update_json matched on its key, remove one with remove_json {{"{OPEN_GAPS}": [{{"key": ...}}]}}; never '

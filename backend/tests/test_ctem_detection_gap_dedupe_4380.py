@@ -94,13 +94,16 @@ async def test_two_simulations_of_one_gap_file_one_item_and_one_case_gap(
     )
     third = await _propose(env, "exercise-3", "inj-c", technique="T1059.001", root_cause="no_log")
 
-    key = f"{desk.REMEDIATION_PREFIX}host-1:T1059.001:no_rule"
+    key = f"{desk.REMEDIATION_PREFIX}{env.case.id}:host-1:T1059.001:no_rule"
     assert first["decision_key"] == second["decision_key"] == key
     assert first["decision_item_id"] == second["decision_item_id"] == "item-1"
     assert second["deduplicated"] is True and second["evidence_noted"] is True
     # Another root cause on the same pair is another fix: a second item.
     assert third["decision_item_id"] == "item-2" and "deduplicated" not in third
-    assert [c["correlation_key"] for c in items.created] == [key, f"{desk.REMEDIATION_PREFIX}host-1:T1059.001:no_log"]
+    assert [c["correlation_key"] for c in items.created] == [
+        key,
+        f"{desk.REMEDIATION_PREFIX}{env.case.id}:host-1:T1059.001:no_log",
+    ]
     assert items.created[0]["payload"]["asset_id"] == "host-1"
 
     # The duplicate is a note on the open item naming the simulation, the inject and the evidence;
@@ -197,6 +200,7 @@ def test_open_duplicates_merge_into_the_oldest_by_identity() -> None:
     ]
     plans = {p["keep"]["id"]: p for p in merge.plan_item_merges(items)}
     assert set(plans) == {"item-1", "item-4"}
+    # No case named: the caseless key.
     assert [d["id"] for d in plans["item-1"]["drop"]] == ["item-2", "item-3"]
     assert plans["item-1"]["key"] == f"{merge.GAP_PREFIX}host-1:T1059.001:no_rule"
     # A lone item still under the old key only takes the new key; an unreadable one is left alone.
