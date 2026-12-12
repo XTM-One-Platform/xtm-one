@@ -133,3 +133,54 @@ def test_the_migration_moves_the_flag_filters_and_finding_keys_only() -> None:
     assert kept == {"system:web": "identity--1", "uses:web|x": "relationship--3"}
     assert moved == {"finding:web|CVE-2024-1": "relationship--2"}
     assert mig.split("opencrq", {"criticality": ["high"]}, {"a1": "s1"}) is None
+
+
+def test_the_migration_carries_the_provider_filter_the_old_flag_read_verbatim() -> None:
+    # #5082 retest: the OpenCTI findings push read finding_providers [defender, github] before the split too
+    # (the same finding_filter); the migration neither widens nor narrows it.
+    mig = _migration()
+    filters = {"push_findings": True, "finding_kinds": ["vulnerability"], "finding_providers": ["defender", "github"]}
+    _inventory, findings, _kept, _moved = mig.split("opencti", filters, {})
+    assert findings["finding_providers"] == ["defender", "github"]
+    assert findings["finding_kinds"] == ["vulnerability"]
+
+
+def test_the_opencrq_finding_asset_carries_the_category_opencrq_requires() -> None:
+    # #5082 retest: upsertPushedAssets requires categoryId (an enum); the minimal body dropped it and OpenCRQ
+    # answered invalid_value on a source_code repository.
+    rows = [
+        {
+            "name": "OpenCTI-Platform/opencti",
+            "source": "github",
+            "category": "source_code",
+            "subcategory": "code_repository",
+            "owner": "Platform team",
+            "criticality": "high",
+            "tags": ["oss"],
+            "url": "https://github.com/OpenCTI-Platform/opencti",
+        }
+    ]
+    body = push.minimal_asset_body("a-repo", rows)
+    assert body == {
+        "sourceAssetId": "a-repo",
+        "name": "OpenCTI-Platform/opencti",
+        "categoryId": "source_code",
+        "subcategoryId": "code_repository",
+    }
+
+
+def test_the_opencrq_finding_asset_keeps_its_identity_properties_and_a_default_category() -> None:
+    rows = [{"name": "web-01", "source": "intune", "hostname": "web-01", "ip": ["10.0.0.1"]}]
+    body = push.minimal_asset_body("a-web", rows)
+    assert body is not None
+    assert body["categoryId"] == "generic_asset"
+    assert "subcategoryId" not in body
+    assert body["properties"] == {"hostname": "web-01", "ipAddresses": ["10.0.0.1"]}
+    assert push.minimal_asset_body("a-crq", [{"name": "x", "source": "opencrq"}]) is None
+
+
+def test_an_outbound_refusal_keeps_the_field_it_names() -> None:
+    from app.services import organization_context_sync as sync_mod
+
+    assert push.ERROR_CAP >= 2000
+    assert sync_mod.OUTBOUND_ERROR_CAP >= push.ERROR_CAP

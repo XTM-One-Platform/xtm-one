@@ -33,6 +33,14 @@ logger = logging.getLogger(__name__)
 
 #: The ``outbound_ids`` key prefix of an asset the OpenCRQ findings push upserted (its identity only).
 OPENCRQ_ASSET_PREFIX = "asset:"
+#: The fields of a :func:`~app.services.organization_context_opencrq_outbound.push_body` the findings push keeps:
+#: the key, the name, the classification OpenCRQ requires (``categoryId`` is mandatory in ``upsertPushedAssets``)
+#: and the identity properties its matcher resolves on. Owner, criticality, exposure, tags and groups stay the
+#: inventory push's (#5082).
+MINIMAL_ASSET_FIELDS: tuple[str, ...] = ("sourceAssetId", "name", "categoryId", "subcategoryId", "properties")
+#: How much of an OpenCRQ refusal the run keeps: a validation answer lists the accepted values before the
+#: field it names, so a 500-character cut hid the field (#5082 retest).
+ERROR_CAP = 4000
 
 
 def minimal_asset_body(asset_id: str, rows: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
@@ -46,8 +54,7 @@ def minimal_asset_body(asset_id: str, rows: Sequence[Mapping[str, Any]]) -> dict
     body = push_body(asset_id, rows)
     if body is None:
         return None
-    kept = ("sourceAssetId", "name", "category", "identity", "identifiers", "hostname", "fqdn", "ip", "mac")
-    return {k: v for k, v in body.items() if k in kept and v not in (None, "", [], {})}
+    return {k: v for k, v in body.items() if k in MINIMAL_ASSET_FIELDS and v not in (None, "", [], {})}
 
 
 async def _organization_id(db: AsyncSession) -> uuid.UUID | None:
@@ -259,7 +266,7 @@ async def _run_opencrq(
         weakness=serves_weakness,
     )
     if errors:
-        ev_plan.error = "; ".join(errors)[:500]
+        ev_plan.error = "; ".join(errors)[:ERROR_CAP]
     plan.evidence = ev_plan.summary()
     plan.error = ev_plan.error
     out = {**{f"{OPENCRQ_ASSET_PREFIX}{a}": s for a, s in asset_ids.items() if s}, **evidence_ids}
