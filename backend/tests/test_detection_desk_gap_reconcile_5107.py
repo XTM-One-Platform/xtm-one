@@ -343,6 +343,30 @@ def test_a_done_gap_stays_open_with_its_retest_until_the_window_ends() -> None:
     assert [e["key"] for e in moved[rec.REMEDIATED_GAPS]] == [_GAP_A]
 
 
+def test_a_gap_refiled_under_a_live_item_loses_its_done_stamp_and_retest() -> None:
+    scope = [
+        _item(_ITEM_A, _GAP_A, "done", workspace_id=_WS_STATE),
+        _item(_ITEM_B, _GAP_A, "open", workspace_id=_WS_STATE),
+    ]
+    status, item_keys, key_items = rec.item_maps(scope, [])
+    stamped = {"key": _GAP_A, "item_id": _ITEM_A, rec.REMEDIATED_AT: _NOW.isoformat(), rec.RETEST_ID: _ITEM_C}
+    late = _NOW + timedelta(days=rec.RETEST_WINDOW_DAYS)
+    value, counts = rec.reconcile_open_gaps(
+        {desk.OPEN_GAPS: [stamped]}, status, now=late, item_keys=item_keys, key_items=key_items
+    )
+    assert value[desk.OPEN_GAPS] == [{"key": _GAP_A, "item_id": _ITEM_B}] and counts["remediated"] == 0
+    # Once the new item is done, its window starts then, not at the old stamp.
+    status[_ITEM_B] = "done"
+    again, counts = rec.reconcile_open_gaps(value, status, now=late, item_keys=item_keys, key_items=key_items)
+    assert again[desk.OPEN_GAPS][0][rec.REMEDIATED_AT] == late.isoformat() and counts["remediated"] == 0
+
+
+def test_a_reopened_item_drops_the_done_stamp() -> None:
+    entry = {"key": _GAP_A, "item_id": _ITEM_A, rec.REMEDIATED_AT: _NOW.isoformat()}
+    value, _ = rec.reconcile_open_gaps({desk.OPEN_GAPS: [entry]}, {_ITEM_A: "in_progress"}, now=_NOW)
+    assert value[desk.OPEN_GAPS] == [{"key": _GAP_A, "item_id": _ITEM_A}]
+
+
 def test_an_unreadable_remediated_stamp_is_written_again() -> None:
     state = {desk.OPEN_GAPS: [{"key": _GAP_A, "item_id": _ITEM_A, rec.REMEDIATED_AT: "yesterday"}]}
     value, _ = rec.reconcile_open_gaps(state, {_ITEM_A: "done"}, now=_NOW)

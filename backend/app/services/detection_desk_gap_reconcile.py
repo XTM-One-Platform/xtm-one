@@ -111,6 +111,8 @@ REMEDIATED_GAPS = "remediated_gaps"
 REMEDIATED_AT = "remediated_at"
 #: #5119: how long a done gap awaits its re-test result in ``open_gaps`` before it leaves for the archive.
 RETEST_WINDOW_DAYS = 30
+#: #5119: the field the desk records a gap's re-test item under, on its ``open_gaps`` entry.
+RETEST_ID = "retest_id"
 #: The repair rules the boot run last ran for; a new rule bumps it so the next boot runs again.
 UPGRADE_VERSION = "5107.2"
 UPGRADE_MARKER_KEY = f"ctem:detection-desk-gap-reconcile:{UPGRADE_VERSION}"
@@ -341,7 +343,12 @@ def reconcile_open_gaps(
             newer_status = item_status.get(newer, "") if newer and newer != item else ""
             if newer_status and newer_status not in ended:
                 item, status = newer, newer_status
+                # #5119: a new remediation, so the old remediation's re-test no longer applies.
+                entry = {k: v for k, v in entry.items() if k != RETEST_ID}
         entry = with_item_id(entry, item)
+        if status not in ended and REMEDIATED_AT in entry:
+            # #5119: a live item again (re-filed or reopened): its re-test window starts at its next done.
+            entry = {k: v for k, v in entry.items() if k != REMEDIATED_AT}
         if status in DONE_ITEM_STATUSES:
             since = _parsed_time(entry.get(REMEDIATED_AT))
             if since is None:
