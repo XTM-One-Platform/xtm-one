@@ -588,7 +588,7 @@ def build_organization_context_write_tools(
                     written = await imp.apply_record_import(
                         db, plan, actor=(f"agent:{agent_name}" if agent_name else f"agent:{person.id}")[:120]
                     )
-                    if plan.software:
+                    if plan.software or plan.findings:  # #5136: findings without a software inventory too
                         written += await imp.store_endpoint_software(db, plan, user_id=person.id)
                     await db.commit()
                     answer.update(applied=bool(written))
