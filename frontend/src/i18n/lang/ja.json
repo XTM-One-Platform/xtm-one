@@ -24350,6 +24350,7 @@
   "Not affected (exposure)": "影響なし",
   "Not proven (exposure)": "未確認",
   "Exposure (case fact)": "露出",
+  "Exposure (finding kind)": "露出",
   "Assets (case fact)": "アセット",
   "Primary assets (case fact)": "主要アセット",
   "Pick a day from {first} to {last}.": "{first}から{last}までの日を選択してください。",
@@ -24431,5 +24432,14 @@
   "{count, plural, one {The owner of # row was not saved.} other {The owners of # rows were not saved.}}": "{count, plural, other {# 行の所有者を保存できませんでした。}}",
   "The owner could not be loaded. The other fields still save.": "所有者を読み込めませんでした。その他の項目は保存できます。",
   "A team or a person of this platform. CTEM cases name the owner as the one to act. An asset without an owner of its own takes its group's owner, else the default case owner.": "このプラットフォームのチームまたは人。CTEM ケースは所有者を対応者として示します。所有者が設定されていないアセットはグループの所有者を引き継ぎ、なければケースの既定の所有者になります。",
-  "Not loaded": "未読み込み"
+  "Not loaded": "未読み込み",
+  "Code flaw": "コードの欠陥",
+  "Misconfiguration": "設定ミス",
+  "Search cases by title": "タイトルでケースを検索",
+  "Search findings": "検出事項を検索",
+  "No case matches this search": "この検索に一致するケースはありません",
+  "No finding matches these filters": "これらのフィルターに一致する検出事項はありません",
+  "No finding on this asset.": "このアセットに検出事項はありません。",
+  "No open case on the assets of this group.": "このグループのアセットにオープンなケースはありません。",
+  "No finding on the assets of this group.": "このグループのアセットに検出事項はありません。"
 }
