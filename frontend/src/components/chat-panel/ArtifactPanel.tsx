@@ -289,7 +289,8 @@ function ArtifactHeader({
           label: t_i18n("Download as .{extension}", { extension: format }),
           glyph: "download",
           onSelect: () => onExportRendered(version, format),
-          disabled: !version.complete,
+          // The platform renders the stored copy: a version still streaming has none yet.
+          disabled: !version.complete || !version.fileId || version.tooLarge,
         });
       }
     }

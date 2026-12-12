@@ -612,6 +612,14 @@ export function useExportConversation() {
   });
 }
 
+/** A Markdown or HTML artifact rendered as a PDF or DOCX document by the platform's renderers. */
+export function useExportArtifact() {
+  return useMutation({
+    mutationFn: ({ fileId, format }: { fileId: string; format: "pdf" | "docx" }) =>
+      api.download(`/chat/files/${encodeURIComponent(fileId)}/export?format=${format}`),
+  });
+}
+
 /**
  * The sharing state of a conversation: who has access, and the link tier.
  *

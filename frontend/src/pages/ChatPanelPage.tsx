@@ -57,6 +57,7 @@ import {
   useConversation,
   useConversations,
   useDismissInterruptedTurn,
+  useExportArtifact,
   useExportConversation,
 } from "@/hooks/api/useChatApi";
 import { useFlowChatEntries } from "@/hooks/api/useFlowApi";
@@ -82,6 +83,7 @@ import { initialChatAgent, saveBlobAs, unavailableDefaultChatAgent } from "@/lib
 import { ConversationFilesPanel } from "@/pages/chat/ConversationFilesPanel";
 import { ArtifactSurface } from "@/components/chat-panel/ArtifactPanel";
 import { ArtifactOpenerProvider, useChatArtifacts } from "@/pages/chat/artifacts-context";
+import type { ArtifactVersion } from "@/pages/chat/artifacts";
 import { ContinueInChannelDialog } from "@/pages/chat/ContinueInChannelDialog";
 import { ContinueWithAgentDialog } from "@/components/chat/ContinueWithAgentDialog";
 import { RunnerActivityBlock } from "@/pages/chat/RunnerActivity";
@@ -588,6 +590,25 @@ export default function ChatPanelPage() {
       : unavailableDefaultChatAgent(user, agents, isXtmOne, gaConfig?.linked_agent_id ?? null);
   const canContinueWithAgent = !!conversation && !isReadOnlyConv && !isChannelOnlyConv;
 
+  // A Markdown artifact as a document: the renderers generate_file uses.
+  const { mutateAsync: exportArtifactMutate } = useExportArtifact();
+  const handleExportArtifact = useCallback(
+    async (version: ArtifactVersion, format: "pdf" | "docx") => {
+      if (!version.fileId) return;
+      try {
+        const { blob, filename } = await exportArtifactMutate({ fileId: version.fileId, format });
+        saveBlobAs(blob, filename ?? `artifact.${format}`);
+      } catch (err) {
+        toast({
+          title: t_i18n("Export failed"),
+          description: err instanceof Error && err.message ? err.message : undefined,
+          variant: "error",
+        });
+      }
+    },
+    [exportArtifactMutate, t_i18n, toast],
+  );
+
   // A conversation as a document: its charts are written as tables.
   const { mutateAsync: exportMutate } = useExportConversation();
   const handleExport = useCallback(
@@ -811,6 +832,7 @@ export default function ChatPanelPage() {
         onOpen={(id) => artifacts.dispatch({ type: "open", id })}
         onSelectVersion={(index) => artifacts.dispatch({ type: "select-version", index })}
         onClose={() => artifacts.dispatch({ type: "close" })}
+        onExportRendered={handleExportArtifact}
       />
 
       {filingConfirm}
