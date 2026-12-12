@@ -36,15 +36,18 @@ import {
   useApplyOrganizationSourceRows,
   useDeleteOrganizationSync,
   useOrganizationRowsPreview,
+  useOrganizationImportJobs,
   useOrganizationSources,
   useOrganizationSyncHistory,
   useOrganizationSyncs,
+  useRetryOrganizationImport,
   useRunOrganizationSync,
   useRunOrganizationSyncs,
   useUpdateOrganizationSync,
   type OrganizationSource,
   type ImportSectionKey,
   type ImportSourceKey,
+  type OrganizationImportJob,
   type OrganizationSync,
   type OrganizationSyncScope,
   type RowsPlan,
@@ -60,6 +63,7 @@ import { useScheduleLabel } from "@/lib/organization-sync-schedule";
 import { formatCount } from "@/lib/number-format";
 import { formatTimeAgo } from "@/lib/relative-time";
 import { isRunAsModule } from "@/components/module-run-as/ModuleRunAsField";
+import { OrganizationImportJobLine } from "./OrganizationImportJobLine";
 import { OrganizationSharedContextNotice } from "./OrganizationSharedContextNotice";
 import { bodyOf, DIRECTION_LABELS, directionOf, stateOf, SYNC_SECTION_LABELS, SyncEditDialog, type SyncState } from "./OrganizationSyncEditDialog";
 import { displayTimeZone } from "@/lib/display-time-zone";
@@ -235,8 +239,27 @@ export function OrganizationSourcesSyncs({
   const [editing, setEditing] = useState<OrganizationSync | null>(null);
   const [deleting, setDeleting] = useState<Row | null>(null);
   const [history, setHistory] = useState<OrganizationSync | null>(null);
+  // #5216: the platform imports run in the background; each shows on the row of its source.
+  const importJobsQuery = useOrganizationImportJobs();
+  const importJobs = Array.isArray(importJobsQuery.data) ? importJobsQuery.data : [];
+  const retryImport = useRetryOrganizationImport();
 
   const sourceOf = (key: string) => sources.find((source) => source.key === key);
+  /** The newest import of a row's platform: of its section for a sync row, of any section for a source row. */
+  const importOf = (row: Row): OrganizationImportJob | undefined => {
+    if (row.sync?.section === "all") return undefined;
+    const key = row.sync?.source ?? (row.source?.kind === "platform" ? row.source.key : "");
+    if (!key) return undefined;
+    return importJobs.find((job) => job.source === key && (!row.sync || job.section === row.sync.section));
+  };
+  const retry = (job: OrganizationImportJob) =>
+    retryImport.mutate(
+      { section: job.section, source: job.source },
+      {
+        onSuccess: () => toast({ title: t_i18n("Import started"), variant: "info", tag: `org-import-${job.section}-${job.source}` }),
+        onError: reportFailure(t_i18n("The import was not started.")),
+      },
+    );
   const rows: Row[] = [
     ...syncs.map((sync): Row => ({ id: `sync:${sync.id}`, sync, source: sync.source ? sourceOf(sync.source) : undefined })),
     ...sources.filter((source) => !syncs.some((sync) => sync.source === source.key && sync.section !== "all")).map((source): Row => ({ id: `source:${source.key}`, sync: null, source })),
@@ -404,6 +427,11 @@ export function OrganizationSourcesSyncs({
                 // One line, ellipsized with the whole text in the tooltip: a wrapped subline made agent rows taller in es and ja.
                 <TruncatedText text={t_i18n("Written by agent {name}", { name: row.source.written_by_agent })} className="max-w-[11rem] content-compact text-default-secondary" />
               )}
+              {(() => {
+                // #5216: the background import of this platform, live; the line follows the run without a reload.
+                const job = importOf(row);
+                return job ? <OrganizationImportJobLine job={job} onRetry={isAdmin && !disabled ? () => retry(job) : undefined} retrying={retryImport.isPending} /> : null;
+              })()}
             </span>
           </span>
         );

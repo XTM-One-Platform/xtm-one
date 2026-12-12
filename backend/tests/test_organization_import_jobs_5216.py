@@ -213,6 +213,27 @@ async def test_a_stale_dispatch_of_an_ended_job_does_nothing(
     assert calls == [job["id"]]
 
 
+async def test_retry_starts_the_last_import_again_with_its_choices(
+    store: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fake_run(job: dict[str, Any]) -> dict[str, Any]:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(jobs, "_run", fake_run)
+    first, _ = await jobs.start(
+        ADMIN, section="assets", source="defender", filters={"os": ["Windows"]}, remove_gone=True, keep_in_sync=True
+    )
+    await jobs.run_job(first["id"], "assets", "defender")
+    again, started = await jobs.retry(ADMIN, section="assets", source="defender")
+    assert started is True and again["id"] != first["id"]
+    assert again["state"] == jobs.QUEUED and again["keep_in_sync"] is True
+    stored = json.loads(store["redis"].values[jobs._job_key("assets", "defender")])
+    assert stored["filters"] == {"os": ["Windows"]} and stored["remove_gone"] is True
+    with pytest.raises(jobs.ImportRefusedError) as refused:
+        await jobs.retry(ADMIN, section="software", source="intune")
+    assert refused.value.status == 404
+
+
 def test_the_notification_names_the_platform_and_the_counts() -> None:
     done = {"source": "defender", "state": jobs.DONE, "result": {"new": 4, "updated": 1, "removed": 0, "skipped": 2}}
     assert jobs.notification_text(done) == (

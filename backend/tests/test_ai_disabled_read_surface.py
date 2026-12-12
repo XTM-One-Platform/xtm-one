@@ -465,6 +465,7 @@ _EXEMPT_PLATFORM_ADMINISTRATION = {
     "apply_organization_import",
     # The same import started in the background (#5216): the job runs the same read and save, no model involved.
     "start_organization_import",
+    "retry_organization_import",
     # The scheduled syncs of that import (#11913): an administrator saving,
     # changing, deleting or running a stored schedule; no model involved.
     "create_organization_sync",

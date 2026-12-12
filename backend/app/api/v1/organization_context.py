@@ -2946,6 +2946,22 @@ async def start_organization_import(
     return ImportJobResponse(**job, started=started)
 
 
+@router.post("/import/jobs/{section}/{source}/retry", response_model=ImportJobResponse, status_code=202)
+async def retry_organization_import(
+    section: str,
+    source: str,
+    admin: User = Depends(require_admin),
+) -> ImportJobResponse:
+    """Run the last import of *section* from *source* again, with its filters and choices (#5216 Retry)."""
+    from app.services import organization_import_jobs as jobs
+
+    try:
+        job, started = await jobs.retry(admin, section=section, source=source)
+    except jobs.ImportRefusedError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+    return ImportJobResponse(**job, started=started)
+
+
 async def _import_jobs_reader(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),

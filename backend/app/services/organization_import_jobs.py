@@ -42,6 +42,8 @@ IMPORT_TIMEOUT_SECONDS = 30 * 60
 HEARTBEAT_SECONDS = 3.0
 #: The run lock's life without a renewal: a job whose runner died reads as failed after it.
 LOCK_SECONDS = 90
+#: The lock's life while the job waits for a worker slot (a busy queue is not a dead runner).
+QUEUE_LOCK_SECONDS = 15 * 60
 #: How long a finished job stays listed.
 KEEP_SECONDS = 24 * 3600
 #: The notification source of a finished import (``notification_feed``).
@@ -275,12 +277,12 @@ async def start(
     try:
         redis = await _redis()
         job_id = str(uuid.uuid4())
-        if not await redis.set(_lock_key(section, source), job_id, nx=True, ex=LOCK_SECONDS):
+        if not await redis.set(_lock_key(section, source), job_id, nx=True, ex=QUEUE_LOCK_SECONDS):
             running = await _read(redis, section, source)
             if running is not None and running.get("state") in ACTIVE_STATES:
                 return public(running), False
             # A lock with no live job behind it (a start cut between its two writes): taken over.
-            await redis.set(_lock_key(section, source), job_id, ex=LOCK_SECONDS)
+            await redis.set(_lock_key(section, source), job_id, ex=QUEUE_LOCK_SECONDS)
         job = {
             "id": job_id,
             "section": section,
@@ -308,6 +310,29 @@ async def start(
         raise ImportRefusedError(503, "The import could not be started. Try again in a moment.") from None
     await _dispatch(job)
     return public(job), True
+
+
+async def retry(admin: Any, *, section: str, source: str) -> tuple[dict[str, Any], bool]:
+    """Start again the last import of *section* from *source*, with its filters and choices (#5216 Retry).
+
+    :class:`ImportRefusedError` 404 when no import of it is recorded (the last day's only).
+    """
+    try:
+        last = await _read(await _redis(), section, source)
+    except Exception as exc:
+        logger.warning("Organization import not read for a retry: %s", format_exception_message(exc))
+        last = None
+    if last is None:
+        raise ImportRefusedError(404, "No recent import of this source to run again. Start it from Import.")
+    return await start(
+        admin,
+        section=section,
+        source=source,
+        filters=last.get("filters") or {},
+        batch_type=last.get("batch_type") or "",
+        remove_gone=bool(last.get("remove_gone")),
+        keep_in_sync=bool(last.get("keep_in_sync")),
+    )
 
 
 async def _dispatch(job: dict[str, Any]) -> None:
