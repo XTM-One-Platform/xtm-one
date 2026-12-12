@@ -210,7 +210,7 @@ export function SignalPathSettings({
     if (!profile || !isAdmin) return;
     save.mutate(
       // #1752: the changed fields alone travel, never the asset rows.
-      { fields: next, based_on_version: data?.version ?? null },
+      { fields: next, revision: data?.revision ?? null },
       {
         onSuccess: () => {
           // The paths read the saved profile: status, sources and the connected count follow at once.

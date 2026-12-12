@@ -63,7 +63,7 @@ export function OrganizationFxRatesCard({ id: anchorId }: { id: string }) {
     if (!next) return;
     // #1738: fx_rates alone travels, never the asset rows a sync keeps.
     save.mutate(
-      { fields: { fx_rates: next }, based_on_version: data?.version ?? null },
+      { fields: { fx_rates: next }, revision: data?.revision ?? null },
       {
         onSuccess: () => {
           setRows(null);

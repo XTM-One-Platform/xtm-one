@@ -126,7 +126,7 @@ export function CaseRoutingCard({ id }: { id?: string }) {
   const onSave = () => {
     if (!context || draft === null) return;
     save.mutate(
-      { fields: { case_default_owner: draft.trim() }, based_on_version: context.version ?? null },
+      { fields: { case_default_owner: draft.trim() }, revision: context.revision ?? null },
       {
         onSuccess: () => {
           setDraft(null);

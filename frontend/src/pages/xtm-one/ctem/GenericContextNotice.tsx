@@ -38,7 +38,7 @@ export function GenericContextNotice({ title, adminText, readerText, testId }: G
   const { dismissed, dismiss } = useNoticeDismissals();
   const key = `${GENERIC_NOTICE_PREFIX}${testId}`;
   if (dismissed?.includes(key)) return null;
-  const hasProfile = context.data?.version != null;
+  const hasProfile = context.data?.revision != null;
   return (
     <DashboardNotice
       variant="info"

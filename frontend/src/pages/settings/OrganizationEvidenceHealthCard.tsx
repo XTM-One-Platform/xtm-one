@@ -170,7 +170,7 @@ export function OrganizationEvidenceHealthCard({ id: anchorId, fold }: Organizat
     if ("invalid" in parsed) return;
     // #1752: the card's own field alone travels, never the asset rows.
     save.mutate(
-      { fields: { evidence_health: parsed.profile.evidence_health }, based_on_version: data?.version ?? null },
+      { fields: { evidence_health: parsed.profile.evidence_health }, revision: data?.revision ?? null },
       {
         onSuccess: () => {
           setDraft(null);

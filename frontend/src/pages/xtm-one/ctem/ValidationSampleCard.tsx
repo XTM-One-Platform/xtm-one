@@ -44,7 +44,7 @@ export function ValidationSampleCard() {
   const onSave = () => {
     if (!context || !next) return;
     save.mutate(
-      { fields: { validation_sample_groups: next }, based_on_version: context.version ?? null },
+      { fields: { validation_sample_groups: next }, revision: context.revision ?? null },
       {
         onSuccess: () => {
           setDraft(null);

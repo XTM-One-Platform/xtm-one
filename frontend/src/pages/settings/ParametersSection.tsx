@@ -43,7 +43,7 @@ import { useToast } from "@/components/ui/toast";
 import { FileUpload } from "@/components/ui/file-upload";
 import { SettingsNotSet, SettingsReadField, SettingsReadGrid } from "@/components/ui/settings-read-view";
 import { usePlatformSettings, useUpdatePlatformSettings } from "@/hooks/api/useAiAdoptionApi";
-import { useResetOrganizationSetupPrompt } from "@/hooks/api/useOrganizationContextApi";
+import { useResetCtemLoopSetup } from "@/hooks/api/useOrganizationContextApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useScrollToHash } from "@/hooks/useScrollToHash";
 import { useTemplateContainers } from "@/hooks/api/useTemplateContainerApi";
@@ -410,7 +410,7 @@ function ResetOnboardingCard() {
   const { t_i18n } = useFormatter();
   const { user } = useAuth();
   const toast = useToast();
-  const reset = useResetOrganizationSetupPrompt();
+  const reset = useResetCtemLoopSetup();
   const [ConfirmEl, confirm] = useConfirm();
 
   if (user?.role !== "admin") return null;

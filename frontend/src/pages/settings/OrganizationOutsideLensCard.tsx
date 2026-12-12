@@ -173,7 +173,7 @@ export function OrganizationOutsideLensCard({ id: anchorId, fold }: Organization
     // #1738: these three fields alone travel, never the asset rows a sync keeps.
     const { owned_domains, address_ranges, attack_surface } = parsed.profile;
     save.mutate(
-      { fields: { owned_domains, address_ranges, attack_surface }, based_on_version: data?.version ?? null },
+      { fields: { owned_domains, address_ranges, attack_surface }, revision: data?.revision ?? null },
       {
         onSuccess: () => {
           setDraft(null);
