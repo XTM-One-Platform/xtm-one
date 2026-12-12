@@ -2103,7 +2103,13 @@ async def _read_code(db: AsyncSession, user_id: str, source: str, filters: dict[
     result.software = {k: v for k, v in read.software.items() if k in kept}
     result.software_rows = sum(len(v) for v in result.software.values())
     result.software_unread = {k for k in read.software_unread if k in kept}
-    result.findings = {k: v for k, v in read.findings.items() if k in kept}
+    names = {r.name for r in result.rows}
+    # #5173: GitHub findings are keyed by the repository's full name (the webhook's asset key).
+    result.findings = {k: v for k, v in read.findings.items() if k in kept or k in names}
+    gaps = [k for k in read.findings_unread if k in kept]
+    if gaps:
+        # #5173: a repository whose alerts the integration cannot read is an access gap, said on the run.
+        result.findings_error = f"alerts of {len(gaps)} repository(ies) not readable by the integration"
     result.repositories = {
         r.external_id: {"name": r.name, "identity_key": r.cloud_resource_id} for r in result.rows if r.external_id
     }
@@ -2124,16 +2130,44 @@ async def _findings_integration_id(db: AsyncSession, source: str, user_id: Any) 
     Without it every Defender finding was stored with an empty integration id, which the per-integration
     counts of the Sources tab drop (30 days: 0 while the findings existed).
     """
-    if source != "defender" or not user_id:
+    if source not in ("defender", "github") or not user_id:
         return None
     from app.services import organization_context_microsoft as microsoft
 
     try:
-        integ = await microsoft._integration(db, str(user_id), microsoft.DEFENDER)
+        # #5173: GitHub too, the integration its webhook deliveries name, so both write one row per finding.
+        integ = await microsoft._integration(db, str(user_id), microsoft.DEFENDER if source == "defender" else source)
     except Exception:  # an unread integration never stops the findings write
         logger.debug("Defender integration of the findings not resolved", exc_info=True)
         return None
     return str(integ.id) if integ is not None else None
+
+
+async def keep_findings_layer(db: AsyncSession, plan: ImportPlan, *, user_id: Any = None) -> None:
+    """Write the findings layer of *plan*'s read before any asset write takes the organization's lock (#5173).
+
+    The layer has no asset lock of its own: written first, in its own committed transaction, a read whose
+    asset write then meets :class:`OrganizationAssetsBusyError` keeps its findings (a Defender sync lost
+    them at each busy retry). :func:`store_endpoint_software` then routes them without writing them again.
+    """
+    from app.services.organization_asset_store import ENDPOINT_SOFTWARE_FORMATS
+    from app.services.organizations import get_primary
+
+    if not plan.findings or plan.error or plan.source not in ENDPOINT_SOFTWARE_FORMATS:
+        return
+    if plan.findings_recorded.get("layer_kept"):
+        return
+    primary = await get_primary(db)
+    if primary is None:
+        return
+    from app.services import ctem_code_findings
+
+    plan.findings_recorded = await ctem_code_findings.record_layer(
+        plan.findings,
+        organization_id=primary.id,
+        spec=ctem_code_findings.spec_of(plan.source),
+        integration_id=await _findings_integration_id(db, plan.source, user_id),
+    )
 
 
 async def store_endpoint_software(db: AsyncSession, plan: ImportPlan, *, user_id: Any = None) -> int:
@@ -2162,9 +2196,10 @@ async def store_endpoint_software(db: AsyncSession, plan: ImportPlan, *, user_id
         # GitLab dependency vulnerabilities (#1331, slice 3): path 3 signals on the repository.
         from app.services import ctem_code_findings
 
-        spec = ctem_code_findings.DEFENDER_TVM if plan.source == "defender" else ctem_code_findings.GITLAB
+        spec = ctem_code_findings.spec_of(plan.source)
+        kept = dict(plan.findings_recorded) if plan.findings_recorded.get("layer_kept") else {}
         # #4207: a GitLab finding gone from the list while its package is still pinned is not closed.
-        plan.findings_recorded = await ctem_code_findings.record_findings(
+        routed = await ctem_code_findings.record_findings(
             db,
             plan.findings,
             organization_id=primary.id,
@@ -2173,7 +2208,10 @@ async def store_endpoint_software(db: AsyncSession, plan: ImportPlan, *, user_id
             integration_id=await _findings_integration_id(db, plan.source, user_id),
             # #5136: the findings layer is kept once read, committed apart from the routing that follows.
             layer_committed=True,
+            # #5173: already written by keep_findings_layer, before the asset lock.
+            layer_kept=bool(kept),
         )
+        plan.findings_recorded = {**kept, **routed}
     if plan.repositories and user_id:
         # Dependencies matched to OpenCTI vulnerabilities, PURL first (#1331, slice 4).
         from app.services import ctem_dependency_matches

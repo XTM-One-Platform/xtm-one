@@ -61,6 +61,9 @@ MAX_FINDINGS_PER_READ = 500_000
 #: Rows one upsert statement carries (#5136): one statement per row held the sync for minutes and a rollout
 #: cut it before its commit, so nothing of the read was ever kept.
 UPSERT_BATCH = 500
+#: Integration ids a complete read naming its own integration replaces on the same assets (#5062, #5173): an
+#: older build's empty id, and the provider-level webhook route's (``ctem_signal_sources.OAUTH_DEFAULT_INTEGRATION``).
+REPLACED_INTEGRATION_IDS: tuple[str, ...] = ("", "oauth_default")
 
 
 def _now() -> datetime:
@@ -109,6 +112,44 @@ def finding_key(evidence: Mapping[str, Any], *, ref: str = "") -> str:
     if rule:
         return f"code:{rule}@{where}" if where else f"code:{rule}"
     return _text(ref, _MAX["key"]) or ""
+
+
+_GHSA = re.compile(r"\bGHSA(?:-[23456789cfghjmpqrvwx]{4}){3}\b", re.IGNORECASE)
+
+
+def ghsa_id(value: Any) -> str:
+    """#5173: the first GitHub advisory id in *value* as GitHub writes it (``GHSA-xxxx-xxxx-xxxx``), else ``""`` (pure)."""
+    found = _GHSA.search(str(value or ""))
+    return "GHSA" + found.group(0)[4:].lower() if found else ""
+
+
+def provider_key(name: str | None) -> str:
+    """#5173: the one provider key a finding is stored, filtered and matched under (pure).
+
+    The CTEM signal source key :func:`ctem_signal_sources.signal_provider_key` reads in the name
+    (``microsoft_defender_tvm`` and ``Defender`` give ``defender``, ``GitHub`` gives ``github``), else the
+    name folded to lower case, so a reader, a destination's Sources choice and a Loop check never
+    disagree on the spelling of one provider.
+    """
+    from app.services.ctem_signal_sources import signal_provider_key
+
+    folded = str(name or "").strip().lower()
+    return (signal_provider_key(folded) or folded)[:40]
+
+
+def provider_keys(names: Iterable[str | None]) -> tuple[str, ...]:
+    """#5173: the stored keys a filter on *names* matches: each normalised key and its folded spelling (pure).
+
+    The folded spelling keeps a row an older build wrote under a vendor form (``microsoft_defender``) in reach
+    until its next read rewrites it under the key.
+    """
+    out: dict[str, None] = {}
+    for name in names:
+        folded = str(name or "").strip().lower()[:40]
+        if folded:
+            out[provider_key(folded)] = None
+            out[folded] = None
+    return tuple(out)
 
 
 def asset_quality(identity_keys: Iterable[str]) -> str:
@@ -376,11 +417,13 @@ async def record(
     from app.models.exposure_finding import ExposureFinding
 
     at = now or _now()
+    # #5173: one provider key at write, the key every filter, destination and Loop check reads.
+    provider = provider_key(provider) or "xtm_one"
     iid = str(integration_id or "").lower()[:64]
     keep = {"first_seen_at", "created_at", "organization_id", "source_provider", "integration_id"}
     common = {
         "organization_id": organization_id,
-        "source_provider": provider[:40],
+        "source_provider": provider,
         "source_kind": source_kind[:20],
         "integration_id": iid,
         "state": "open",
@@ -417,7 +460,7 @@ async def record(
                         update(ExposureFinding)
                         .where(
                             ExposureFinding.organization_id == organization_id,
-                            ExposureFinding.source_provider == provider[:40],
+                            ExposureFinding.source_provider == provider,
                             ExposureFinding.integration_id == iid,
                             ExposureFinding.asset_key == asset,
                             ExposureFinding.state == "open",
@@ -438,14 +481,15 @@ async def record(
                 result.keys[row.external_id] = row.finding_key
     if iid and close_gone and result.skipped == 0 and written_assets:
         # #5062: a complete read that names its integration replaces the rows of the same assets an older
-        # build wrote without one, so a finding is never held twice nor pushed twice.
+        # build wrote without one, so a finding is never held twice nor pushed twice. #5173: and the rows the
+        # provider-level webhook route wrote under ``oauth_default`` (a GitHub sync and its deliveries).
         try:
             async with db.begin_nested():
                 await db.execute(
                     delete(ExposureFinding).where(
                         ExposureFinding.organization_id == organization_id,
-                        ExposureFinding.source_provider == provider[:40],
-                        ExposureFinding.integration_id == "",
+                        ExposureFinding.source_provider == provider,
+                        ExposureFinding.integration_id.in_(REPLACED_INTEGRATION_IDS),
                         ExposureFinding.asset_key.in_(written_assets),
                     )
                 )
@@ -500,7 +544,7 @@ async def mark_used(
             update(ExposureFinding)
             .where(
                 ExposureFinding.organization_id == organization_id,
-                ExposureFinding.source_provider == provider[:40],
+                ExposureFinding.source_provider.in_(provider_keys([provider])),
                 ExposureFinding.finding_key.in_(keys),
             )
             .values(last_used_at=now or _now())
@@ -603,7 +647,9 @@ def filter_clauses(organization_id: uuid.UUID, flt: FindingFilter) -> list[Any]:
     if flt.providers:
         # #5007: provider keys are written lower-case by every intake; the filter is folded the same way, and the
         # column is compared as stored so its index still serves.
-        clauses.append(F.source_provider.in_([p.strip().lower() for p in flt.providers]))
+        # #5173: a Sources choice and a stored row meet on one key (provider_key), the folded form kept for rows
+        # an older build wrote under a vendor spelling.
+        clauses.append(F.source_provider.in_(provider_keys(flt.providers)))
     if flt.integration_ids:
         clauses.append(F.integration_id.in_([i.lower() for i in flt.integration_ids]))
     if flt.kinds:
@@ -635,6 +681,27 @@ def filter_clauses(organization_id: uuid.UUID, flt: FindingFilter) -> list[Any]:
             )
         )
     return clauses
+
+
+async def open_by_provider(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, int]:
+    """#5173: the open findings of the organization per provider key (:func:`provider_key`), largest first.
+
+    What the destination Sources choices and :func:`exposure_distribution.explain_zero` name: a row an older build
+    wrote under a vendor spelling counts under its key, so one provider is never listed twice.
+    """
+    from app.models.exposure_finding import ExposureFinding as F
+
+    rows = await db.execute(
+        select(F.source_provider, func.count())
+        .where(F.organization_id == organization_id, F.state == "open")
+        .group_by(F.source_provider)
+    )
+    out: dict[str, int] = {}
+    for provider, n in rows.all():
+        key = provider_key(provider)
+        if key:
+            out[key] = out.get(key, 0) + int(n or 0)
+    return dict(sorted(out.items(), key=lambda kv: (-kv[1], kv[0])))
 
 
 def to_dict(row: Any) -> dict[str, Any]:

@@ -131,11 +131,20 @@ function zeroText(
   zero: DestinationZero | null | undefined,
   t_i18n: (key: string, values?: Record<string, string | number>) => string,
   count: (value: number) => string,
+  list: (items: string[]) => string,
 ): string {
   if (!zero || typeof zero.layer_open !== "number") return t_i18n("Nothing found: no open finding matches the filters on the pushed assets.");
   if (zero.layer_open === 0) return t_i18n("Nothing found: no source has written an open finding yet. Check the source syncs in Inventory sources.");
   const step = zero.biggest && zero.biggest in ZERO_STEP_LABEL ? (zero.biggest as keyof typeof ZERO_STEP_LABEL) : null;
   if (!step) return t_i18n("Nothing found: no open finding matches the filters on the pushed assets.");
+  // #5173: the Sources filter names the providers it left out with their open findings, so the one to add is in reach.
+  const left = Object.entries(zero.removed_providers ?? {}).filter(([, value]) => value > 0);
+  if (step === "provider" && left.length > 0) {
+    return t_i18n("Nothing found: {count, plural, one {# open finding} other {# open findings}}, the filter Sources left out {sources}.", {
+      count: zero.layer_open,
+      sources: list(left.map(([p, value]) => t_i18n("{source} ({count})", { source: providerDisplayName(p), count: count(value) }))),
+    });
+  }
   return t_i18n("Nothing found: {count, plural, one {# open finding} other {# open findings}}, the filter {filter} removed {removed} of them.", {
     count: zero.layer_open,
     filter: t_i18n(ZERO_STEP_LABEL[step]),
@@ -211,7 +220,16 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
   // the added sources, plus a saved one no longer added so it can be removed.
   const [providers, setProviders] = useState<string[]>((view.filters.finding_providers ?? []).map((p) => p.toLowerCase()));
   const addedSources = useEveryCtemAddedSource();
-  const providerChoices = [...new Set([...(addedSources.data ?? []).map((s) => s.provider.toLowerCase()), ...providers])];
+  // #5173: the providers the open findings layer holds, then the added sources and the saved ones, so a source whose
+  // findings already reach the layer is never missing from the choices (listed alphabetically, like every picker). The
+  // open count is the option's list detail only: the chip and the saved value name the source alone (UX r1 B1 of #5176).
+  const layer = useDestinationModules().data?.layer_providers ?? {};
+  const providerChoices = [...new Set([...Object.keys(layer), ...(addedSources.data ?? []).map((s) => s.provider.toLowerCase()), ...providers])];
+  const providerOption = (p: string) => ({
+    value: p,
+    label: providerDisplayName(p),
+    detail: typeof layer[p] === "number" ? t_i18n("{count, plural, one {# open finding} other {# open findings}}", { count: layer[p] }) : undefined,
+  });
   const [kinds, setKinds] = useState<string[]>(view.filters.finding_kinds ?? view.kinds);
   const [severities, setSeverities] = useState<string[]>(view.filters.finding_severities ?? []);
   const [kev, setKev] = useState(view.filters.finding_kev === true);
@@ -284,7 +302,7 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
               <SettingsField id="ctem-destination-sources" label={t_i18n("Sources")} helper={t_i18n("None chosen: every source.")}>
                 <MultiSelect
                   id="ctem-destination-sources"
-                  options={providerChoices.map((p) => ({ value: p, label: providerDisplayName(p) }))}
+                  options={providerChoices.map(providerOption)}
                   selected={providers}
                   onChange={(next) => {
                     setProviders(next);
@@ -642,7 +660,7 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
                   ? t_i18n("Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.", { count: run.matched, module: name })
                   : skippedTotal > 0
                     ? t_i18n("Nothing pushed: every finding in scope was skipped, see the reasons above.")
-                    : zeroText(run.zero, t_i18n, n.count)}
+                    : zeroText(run.zero, t_i18n, n.count, (items) => formatList(items, locale))}
               </p>
             )}
             {run.partial && (

@@ -25,6 +25,7 @@ import {
   type AssetFilterKey,
   type CanonicalAssetSummary,
 } from "@/hooks/api/useOrganizationAssetsApi";
+import { useEffectiveOwners } from "@/hooks/api/useAssetOwnersApi";
 import { useTabParam } from "@/hooks/useTabParam";
 import { useAuth } from "@/hooks/useAuth";
 import { OrganizationSection } from "@/pages/settings/OrganizationSection";
@@ -34,6 +35,7 @@ import { formatCount } from "@/lib/number-format";
 import { ListPageHeader } from "@/components/ui/list-page-header";
 import { PageConfigurationButton } from "@/components/ui/page-configuration-button";
 import { CategoryMark, OsMark, SourceLogo } from "./ctem/inventory-icons";
+import { OwnerCell, ownerName } from "./ctem/AssetOwner";
 import { AssetFacetSidebar, AssetFacetsButton, FACETS_BESIDE_QUERY, SIDEBAR_FACETS } from "./ctem/AssetFacetSidebar";
 import { useMediaQuery } from "@/hooks/useCompactToolbar";
 import { AssetGroupsTab, BULK_ACTION, type AddRequest } from "./ctem/InventoryProfileTabs";
@@ -41,6 +43,7 @@ import { deletableRows, recordRefs, type RowRef } from "./ctem/inventory-entries
 import { InventoryEntryDialog, type EntryDialogMode } from "./ctem/InventoryEntryDialog";
 import { AssetMatchingCard, InventorySourcesCard } from "./ctem/InventorySourcesCard";
 import { ValidationSampleCard } from "./ctem/ValidationSampleCard";
+import { UnresolvedOwnersCard } from "./ctem/UnresolvedOwnersCard";
 import { SoftwareTab } from "./ctem/SoftwareTab";
 import { INVENTORY_LABEL, INVENTORY_PATH, assetCategory, assetCategoryLabel, assetFieldLabel, criticalityShortLabel, sourceLabel } from "./ctem/inventory";
 import { BUSINESS_TAB_CARDS, INVENTORY_TABS, RETIRED_TABS, type InventoryTab } from "./ctem/inventory-tabs";
@@ -111,6 +114,8 @@ function AssetsTab({ add }: { add: AddRequest }) {
   const syncedReason = t_i18n("Synced from its source: exclude it from the sync to remove it.");
 
   const rows = data?.items ?? [];
+  // The owner of each asset of the page (#5152): one read per page, every reader, with its origin.
+  const owners = useEffectiveOwners(rows.map((a) => a.id));
   const mergeRecords = rows
     .filter((a) => selected.includes(a.id))
     .flatMap((a) => a.records ?? [])
@@ -169,8 +174,8 @@ function AssetsTab({ add }: { add: AddRequest }) {
     {
       key: "owner",
       header: "Owner",
-      cell: (a) => <TruncatedText text={a.owner ?? ""} className="max-w-[12rem]" />,
-      csv: (a) => a.owner,
+      cell: (a) => <OwnerCell effective={owners.data?.items[a.id]} failed={owners.isError} />,
+      csv: (a) => ownerName(owners.data?.items[a.id]?.owner, t_i18n),
       hideable: true,
       hideBelow: "6xl",
     },
@@ -380,6 +385,8 @@ export default function CtemInventory() {
         />
         <InventorySourcesCard />
         <AssetMatchingCard />
+        {/* Administrators only, drawn when a source suggested owners nobody matched (#5152). */}
+        <UnresolvedOwnersCard />
         <ValidationSampleCard />
       </div>
     );

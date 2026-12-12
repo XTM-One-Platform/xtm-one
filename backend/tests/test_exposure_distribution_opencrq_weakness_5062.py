@@ -34,6 +34,12 @@ def finding(fid: str, key: str, **extra: Any) -> dict[str, Any]:
     }
 
 
+_PUSH_INPUT: dict[str, Any] = {
+    "type": "object",
+    "properties": {"assets": {"type": "array", "items": {"type": "object", "properties": {"sameAs": {}}}}},
+}
+
+
 def _manifest(with_weakness: bool) -> Any:
     props: dict[str, Any] = {"source": {"type": "string"}, "cveId": {"type": "string"}}
     if with_weakness:
@@ -48,7 +54,8 @@ def _manifest(with_weakness: bool) -> Any:
             "procedures": [
                 {"path": ev.EVIDENCE_PROCEDURE, "type": "mutation", "input": evidence_input},
                 {"path": ev.EVIDENCE_WITHDRAW_PROCEDURE, "type": "mutation", "input": None},
-                {"path": out.PUSH_PROCEDURE, "type": "mutation", "input": None},
+                # #5186: the asset push is served only with sameAs in its input.
+                {"path": out.PUSH_PROCEDURE, "type": "mutation", "input": _PUSH_INPUT},
                 {"path": out.WITHDRAW_PROCEDURE, "type": "mutation", "input": None},
             ],
         }

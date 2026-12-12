@@ -35,9 +35,10 @@ logger = logging.getLogger(__name__)
 OPENCRQ_ASSET_PREFIX = "asset:"
 #: The fields of a :func:`~app.services.organization_context_opencrq_outbound.push_body` the findings push keeps:
 #: the key, the name, the classification OpenCRQ requires (``categoryId`` is mandatory in ``upsertPushedAssets``)
-#: and the identity properties its matcher resolves on. Owner, criticality, exposure, tags and groups stay the
-#: inventory push's (#5082).
-MINIMAL_ASSET_FIELDS: tuple[str, ...] = ("sourceAssetId", "name", "categoryId", "subcategoryId", "properties")
+#: the identity properties its matcher resolves on, and the connector records it joins first (``sameAs``, #5186:
+#: without them the findings push creates the asset the inventory push would have joined). Owner, criticality,
+#: exposure, tags and groups stay the inventory push's (#5082).
+MINIMAL_ASSET_FIELDS: tuple[str, ...] = ("sourceAssetId", "name", "categoryId", "subcategoryId", "properties", "sameAs")
 #: How much of an OpenCRQ refusal the run keeps: a validation answer lists the accepted values before the
 #: field it names, so a 500-character cut hid the field (#5082 retest).
 ERROR_CAP = 4000
