@@ -3183,8 +3183,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "type": "object",
                         "description": (
                             "Scenario: scenario_id, name, url, techniques_total/_playable, playable_tests, "
-                            "incompatible_/missing_techniques (ids, or {id, reason}), incompatible_reason, "
-                            "completion_ran"
+                            "incompatible_/missing_/disabled_techniques (ids, or {id, reason}; safety-disabled "
+                            "is never missing), incompatible_reason, unsafe_steps, completion_ran"
                         ),
                     },
                     "applied_change": {
