@@ -74,7 +74,8 @@ export function OwnerCell({ effective, failed }: { effective: EffectiveOwner | u
   const origin = ownerOrigin(effective, t_i18n);
   return (
     // The design system tooltip names a cut name and its origin (UX r1 B1 on #5179), never a native title.
-    <span className="block min-w-0 max-w-[12rem]">
+    // 9rem keeps the inventory table inside its 1212 px box at 1728 in es, the widest catalog (12rem: 1259 px).
+    <span className="block min-w-0 max-w-[9rem]">
       <TruncatedText text={name} tip={origin || undefined} />
       {origin && <TruncatedText text={origin} className="content-caption text-default-secondary" />}
     </span>
