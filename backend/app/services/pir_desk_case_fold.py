@@ -361,9 +361,9 @@ async def organization_reader(db: Any) -> uuid.UUID | None:
     owner: uuid.UUID | None = (
         await db.execute(
             select(Integration.user_id)
-            # access_restricted: bypass - picks the owner of the organization's OpenCTI, whose own access then reads; no caller is served.
             .where(
                 Integration.provider == "opencti",
+                # access_restricted: bypass - picks the owner of the organization's OpenCTI, whose own access then reads; no caller is served.
                 Integration.is_company_managed.is_(True),
                 Integration.user_id.is_not(None),
             )
