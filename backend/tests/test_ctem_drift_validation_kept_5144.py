@@ -394,3 +394,28 @@ async def test_the_repair_reopens_a_case_closed_over_an_approved_validation_once
         async with sessions() as session:
             # Idempotent: a reopened case is no longer resolved.
             assert await reopen.reopen_validation_declared_closes(session, now=NOW) == 0
+
+
+@pytest.mark.integration
+async def test_the_repair_reads_every_candidate_batch(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A batch of one candidate: the keyset paging must still reach every declared close.
+    monkeypatch.setattr(reopen, "CANDIDATE_BATCH", 1)
+    async with _database() as sessions:
+        async with sessions() as session:
+            org = Organization(id=uuid.uuid4(), name="Org", role="primary")
+            session.add(org)
+            await session.flush()
+            for _ in range(3):
+                await _closed_over_validation(session, from_state="analyzing", answered=False, org_id=org.id)
+            owed = [
+                await _closed_over_validation(session, from_state="validating", answered=True, org_id=org.id)
+                for _ in range(2)
+            ]
+            await session.commit()
+        async with sessions() as session:
+            assert await reopen.reopen_validation_declared_closes(session, now=NOW) == 2
+            await session.commit()
+        async with sessions() as session:
+            for case_id in owed:
+                row = await session.get(CtemCase, case_id)
+                assert row is not None and row.state == "validating"

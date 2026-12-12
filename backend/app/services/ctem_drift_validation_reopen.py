@@ -14,7 +14,9 @@ approved validation not run by then (``ctem_case_asset_retire.validation_pending
 before the close), and reopens them to ``validating`` with the members that close closed. The sweep
 now leaves a ``validating`` case alone, and the stall rule raises a ``validating`` case with no open
 re-test item (#4802), so the owning loop runs the approved check. Idempotent: a reopened case is no
-longer resolved. Bounded: at most :data:`REPAIR_LIMIT` cases per run.
+longer resolved. Bounded: at most :data:`REPAIR_LIMIT` cases per call; the candidates are read in
+keyset batches of :data:`CANDIDATE_BATCH` until they run out, so quiet declared closes never crowd an
+older close over an approved validation out of the pass.
 
 :func:`run_upgrade_repair` runs it once per :data:`UPGRADE_REPAIR_VERSION`, on one replica at a
 time (an advisory lock), with a Redis marker (``ctem_upgrade_repairs``).
@@ -23,6 +25,7 @@ time (an advisory lock), with a Redis marker (``ctem_upgrade_repairs``).
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any
 
@@ -38,8 +41,12 @@ UPGRADE_REPAIR_VERSION = "5144"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:drift-validation-reopen:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-drift-validation-reopen"
-#: Most cases one run reopens.
+#: Most cases one call reopens.
 REPAIR_LIMIT = 500
+#: Candidate cases read per keyset batch.
+CANDIDATE_BATCH = 2000
+#: Most calls one boot pass makes (each commits), a guard against a loop that never ends.
+_MAX_ROUNDS = 200
 
 
 async def reopen_validation_declared_closes(
@@ -53,28 +60,8 @@ async def reopen_validation_declared_closes(
     from app.services import ctem_cases as rules
 
     now = now or datetime.now(UTC)
-    ids = [
-        row[0]
-        for row in (
-            await db.execute(
-                select(CtemCaseEvent.case_id)
-                .join(CtemCase, CtemCase.id == CtemCaseEvent.case_id)
-                .where(
-                    CtemCaseEvent.kind == "state",
-                    CtemCaseEvent.to_value == "resolved",
-                    CtemCaseEvent.evidence == drift.DECLARED_SINCE,
-                    CtemCaseEvent.actor == rules.SYSTEM_ACTOR,
-                    CtemCase.state == "resolved",
-                    CtemCase.demo.is_(False),
-                )
-                .distinct()
-                .order_by(CtemCaseEvent.case_id)
-                .limit(REPAIR_LIMIT * 4)
-            )
-        ).all()
-    ]
     reopened = 0
-    for case_id in ids:
+    async for case_id in _candidates(db):
         if reopened >= REPAIR_LIMIT:
             break
         history = list(
@@ -163,6 +150,39 @@ async def reopen_validation_declared_closes(
     return reopened
 
 
+async def _candidates(db: AsyncSession) -> AsyncIterator[Any]:
+    """Every resolved, non-demo case with a system ``host declared since`` resolve, by id, in keyset batches."""
+    from app.models.ctem_case import CtemCase, CtemCaseEvent
+    from app.services import ctem_case_drift_declared as drift
+    from app.services import ctem_cases as rules
+
+    after: Any = None
+    while True:
+        query = (
+            select(CtemCaseEvent.case_id)
+            .join(CtemCase, CtemCase.id == CtemCaseEvent.case_id)
+            .where(
+                CtemCaseEvent.kind == "state",
+                CtemCaseEvent.to_value == "resolved",
+                CtemCaseEvent.evidence == drift.DECLARED_SINCE,
+                CtemCaseEvent.actor == rules.SYSTEM_ACTOR,
+                CtemCase.state == "resolved",
+                CtemCase.demo.is_(False),
+            )
+        )
+        if after is not None:
+            query = query.where(CtemCaseEvent.case_id > after)
+        batch = [
+            row[0]
+            for row in (await db.execute(query.distinct().order_by(CtemCaseEvent.case_id).limit(CANDIDATE_BATCH))).all()
+        ]
+        for case_id in batch:
+            yield case_id
+        if len(batch) < CANDIDATE_BATCH:
+            return
+        after = batch[-1]
+
+
 async def _upgrade_done() -> bool | None:
     try:
         from app.core.redis import redis_client
@@ -200,12 +220,16 @@ async def run_upgrade_repair() -> dict[str, int]:
             if not taken:
                 return totals
             try:
-                events = loop.PendingEvents()
-                async with async_session() as db:
-                    totals["cases_reopened"] = await reopen_validation_declared_closes(db, events=events)
-                    await db.commit()
-                await loop.publish_pending(events)
-                await _mark_upgrade_done()
+                for _ in range(_MAX_ROUNDS):
+                    events = loop.PendingEvents()
+                    async with async_session() as db:
+                        count = await reopen_validation_declared_closes(db, events=events)
+                        await db.commit()
+                    await loop.publish_pending(events)
+                    totals["cases_reopened"] += count
+                    if count < REPAIR_LIMIT:
+                        await _mark_upgrade_done()
+                        break
             finally:
                 await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY})
         logger.info("CTEM #5144 drift validation reopen at upgrade: %s", totals)
