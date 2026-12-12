@@ -27,6 +27,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
@@ -300,6 +301,80 @@ async def _with_inventory(db: Any, organization_id: Any, assets: list[AssetFacts
 def repository_of(routed: Routed) -> str:
     """The repository a ``finding``-mode GitHub target files in for *routed*: the first asset's that names one."""
     return next((a.repository for a in routed.assets if a.repository), "")
+
+
+# --- Fleet Ticketing capability (#5153) -----------------------------------------
+
+
+@dataclass
+class Rebound:
+    """What :func:`rebind_ticketing_capability` wrote: the agents changed and the targets an agent could not take."""
+
+    agents: list[str] = field(default_factory=list)
+    skipped: list[tuple[str, str]] = field(default_factory=list)
+
+
+async def rebind_ticketing_capability(db: Any, ticketing: TicketingTarget | None) -> Rebound:
+    """Bind the Ticketing slot of every fleet member that has one to the integrations of the targets.
+
+    Runs on a save of the organization profile that changes the ticketing (the
+    caller commits). With no named target and no rule nothing is written: the slot
+    stays hand-bound as before #5153. An integration that no longer exists is left
+    out; a non-company-managed one is skipped on a company-managed agent (named in
+    ``skipped``). The audit trail is the profile version itself.
+    """
+    from sqlalchemy import select
+
+    from app.api.v1.integration_catalog import PROVIDER_CATALOG
+    from app.models.agent import Agent
+    from app.models.fleet import FLEET_ROLE_MEMBER, FleetMember
+    from app.models.integration import Integration
+    from app.services.fleet_capability_slots import (
+        IntegrationRef,
+        bound_ids,
+        slots_for_role,
+        ticketing_bindings,
+        ticketing_managed,
+    )
+
+    out = Rebound()
+    managed = ticketing_managed(ticketing).get("ticketing")
+    if managed is None:
+        return out
+    wanted: list[Any] = []
+    for raw in managed.integration_ids:
+        try:
+            wanted.append(uuid.UUID(raw))
+        except ValueError:
+            continue
+    rows = (await db.execute(select(Integration).where(Integration.id.in_(wanted)))).scalars().all() if wanted else []
+    by_id = {str(r.id): r for r in rows}
+    refs = [
+        IntegrationRef(
+            integration_id=iid,
+            provider=by_id[iid].provider,
+            name=by_id[iid].name,
+            company_managed=bool(by_id[iid].is_company_managed),
+        )
+        for iid in managed.integration_ids
+        if iid in by_id
+    ]
+    query = select(FleetMember).where(FleetMember.role == FLEET_ROLE_MEMBER, FleetMember.agent_id.is_not(None))
+    members = (await db.execute(query)).scalars().all()
+    agent_ids = {m.agent_id for m in members if "ticketing" in slots_for_role(m.role_label)}
+    if not agent_ids:
+        return out
+    agents = (await db.execute(select(Agent).where(Agent.id.in_(agent_ids)))).scalars().all()
+    for agent in sorted(agents, key=lambda a: str(a.id)):
+        bindings, skipped = ticketing_bindings(
+            agent.integration_bindings, refs, PROVIDER_CATALOG, company_managed_only=bool(agent.is_company_managed)
+        )
+        out.skipped.extend((agent.name, s.name or s.integration_id) for s in skipped)
+        current = {p: sorted(ids) for p, ids in bound_ids(agent.integration_bindings).items() if ids}
+        if bindings != current:
+            agent.integration_bindings = bindings
+            out.agents.append(str(agent.id))
+    return out
 
 
 # --- GitHub issues adapter ------------------------------------------------------
