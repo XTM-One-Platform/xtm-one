@@ -56,6 +56,8 @@ from app.agents.gate_answered import gate_answered_assignment
 ORCHESTRATOR = "openaev-detection-desk-orchestrator"
 GAP_ANALYST = "openaev-coverage-gap-analyst"
 COVERAGE_REPORTER = "openaev-coverage-reporter"
+#: The loop's KQL-capable converter, reached from the desk (#5180).
+RULE_CONVERTER = "opencti-detection-rule-converter"
 FLEET_SLUG = "openaev-detection-desk"
 FLEET_NAME = "Detection validation desk"
 
@@ -139,6 +141,7 @@ SHARED_AGENTS: tuple[str, ...] = (
     "remediation-splunk-rule-generator",
     "remediation-crowdstrike-rule-generator",
     "aev-detection-rules-generator",
+    RULE_CONVERTER,
 )
 
 #: The verdicts of one expectation, from the strongest control to none.
@@ -400,6 +403,8 @@ _CONSULTS = (
     "remediation-splunk-rule-generator",
     "remediation-crowdstrike-rule-generator",
     "aev-detection-rules-generator",
+    # KQL for Microsoft Defender and Sentinel, Elastic and the other converted languages (#5180).
+    RULE_CONVERTER,
 )
 
 DETECTION_DESK_AGENTS: list[dict[str, Any]] = [
@@ -658,5 +663,9 @@ DETECTION_DESK_FLEET: dict[str, Any] = {
             "collaboration_instruction": "CrowdStrike rule for a gap",
         },
         {"agent": "aev-detection-rules-generator", "collaboration_instruction": "Sigma rules for a gap"},
+        {
+            "agent": RULE_CONVERTER,
+            "collaboration_instruction": "KQL (Defender, Sentinel) or Elastic rule for a gap",
+        },
     ],
 }
