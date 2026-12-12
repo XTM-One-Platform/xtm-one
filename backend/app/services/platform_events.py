@@ -425,6 +425,9 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "Any failed or cancelled run carries resumes, resumed and completed_calls from its resume history "
             "(completed_calls: the calls its earlier attempts completed, or a cancelled run's calls), and "
             "actions and acted: every tool call it made, as on run.completed. "
+            "A run the engine dead-lettered after it worked (its deadline blown mid-run, its worker lost "
+            "with no attempt left) keeps its log and actions and carries partial true, completed_calls "
+            "and stop_reason (deadline when its deadline stopped it). "
             "An event-triggered run that expired in the queue before any worker started it is replayed once; "
             "when it is not (the assignment's replay_expired_runs is false, or it was already a replay) it "
             "says expired_before_start true: its event is lost."
@@ -1125,6 +1128,7 @@ def run_data(
     prior_work: tuple[int, int] | None = None,
     expired_before_start: bool = False,
     actions: int | None = None,
+    dead_letter_work: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The payload of a ``run.*`` event.
 
@@ -1157,6 +1161,11 @@ def run_data(
     had started (#3568): the tool calls it completed. The event carries them as
     ``completed_calls``, with ``partial`` true when at least one completed (its
     work so far is kept on the task).
+
+    *dead_letter_work*: a run the orchestration engine dead-lettered after its attempt
+    worked (#5133): ``{"completed_calls": N, "stop_reason": "deadline" | None}``. The event
+    says ``partial`` true, those ``completed_calls`` (its own attempt's, kept on its record)
+    and its ``stop_reason``, so a run its deadline stopped mid-work never reads idle.
     """
     lost = dict(lost_to_restarts) if isinstance(lost_to_restarts, Mapping) else None
     worked = dict(cancelled_after_work) if isinstance(cancelled_after_work, Mapping) else None
@@ -1172,6 +1181,11 @@ def run_data(
     prior_resumes, prior_calls = prior_work if prior_work is not None else (0, 0)
     prior_resumes, prior_calls = max(0, int(prior_resumes or 0)), max(0, int(prior_calls or 0))
     completed_calls = max(completed_calls, prior_calls)
+    dead = dict(dead_letter_work) if isinstance(dead_letter_work, Mapping) and reason == "failed" else None
+    dead_calls = max(0, int(dead.get("completed_calls") or 0)) if dead is not None else 0
+    completed_calls = max(completed_calls, dead_calls)
+    if dead is not None and not stop_reason and isinstance(dead.get("stop_reason"), str):
+        stop_reason = dead["stop_reason"]
     total_actions = max(max(0, int(actions or 0)), completed_calls)
     resumes = max(int(lost.get("resumes") or 0) if lost is not None else 0, prior_resumes)
     participants = {_str(a) for a in (agent_id, parent_agent_id, *participant_agent_ids)}
@@ -1195,6 +1209,7 @@ def run_data(
         or lost is not None
         or worked is not None
         or cancelled_calls > 0
+        or dead_calls > 0
         or (reason == "failed" and prior_calls > 0),
         "lost_to_restarts": lost is not None,
         # An event run that expired before any worker started it, not replayed (#4347).

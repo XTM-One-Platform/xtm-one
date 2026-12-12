@@ -225,14 +225,20 @@ export function SelectionBox({
           wrap
           wrapClassName="inline-flex rounded-[3px]"
         >
+          {/* A disabled box keeps its state (a read-only view, #5130 UX r1 B2): ticked stays ticked, it only cannot change. */}
           <button
             type="button"
             role="checkbox"
-            aria-checked={false}
+            aria-checked={checked}
             disabled
             aria-label={label}
-            className={cn("h-4 w-4 rounded-[3px] border bg-elevation-disabled cursor-not-allowed shrink-0", DISABLED_BOX_BORDER)}
-          />
+            className={cn(
+              "h-4 w-4 rounded-[3px] border bg-elevation-disabled cursor-not-allowed flex items-center justify-center shrink-0",
+              DISABLED_BOX_BORDER,
+            )}
+          >
+            {checked !== false && <Check className="h-3 w-3 text-default-secondary" aria-hidden />}
+          </button>
         </Tip>
       </span>
     );

@@ -14,6 +14,9 @@ vi.mock("@/hooks/api/useAuthApi", async (importOriginal) => ({
   useUserDirectory: () => ({ data: [] }),
 }));
 
+const rights = vi.hoisted(() => ({ decide: true, configure: false }));
+vi.mock("@/hooks/useCtemRights", () => ({ useCtemRights: () => rights }));
+
 vi.mock("@/hooks/api/useCtemCasesApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useCtemCasesApi")>()),
   useBulkUpdateCtemCases: () => ({ isPending: false, mutate: () => undefined, mutateAsync: () => Promise.resolve({ updated: [], failed: [] }) }),
@@ -48,6 +51,21 @@ function kase(over: Partial<CtemCaseSummary>): CtemCaseSummary {
     ...over,
   } as CtemCaseSummary;
 }
+
+describe("CaseAttentionNow for a CTEM viewer (#5130)", () => {
+  it("says why the case needs attention but offers no action to a person without the CTEM decide right", () => {
+    rights.decide = false;
+    try {
+      render(kase({}));
+      expect(screen.getByTestId("ctem-case-attention-why").textContent).toContain("No owner");
+      expect(screen.queryByTestId("ctem-case-attention-next")).toBeNull();
+      expect(screen.queryByTestId("ctem-cases-single-assign")).toBeNull();
+      expect(screen.queryByText("Assign owner")).toBeNull();
+    } finally {
+      rights.decide = true;
+    }
+  });
+});
 
 describe("CaseAttentionNow (#1176)", () => {
   it("says why an open case needs attention, with the list's words, and offers its next action", () => {

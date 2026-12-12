@@ -20,7 +20,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: true }) }));
 vi.mock("@/hooks/api/useIntegrationApi", () => ({ useIntegrations: () => ({ data: [] }) }));
-vi.mock("@/hooks/api/useAuthApi", () => ({ useUsers: () => ({ data: [] }) }));
+vi.mock("@/hooks/api/useAuthApi", () => ({ useUsers: () => ({ data: [] }), useUserDirectoryByIds: () => ({ data: [] }) }));
 vi.mock("@/hooks/api/useOrganizationContextApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useOrganizationContextApi")>()),
   useOrganizationContext: () => ({ data: { version: 1, profile: { name: "Acme" } } }),

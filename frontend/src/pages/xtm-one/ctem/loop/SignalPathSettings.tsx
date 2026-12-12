@@ -191,12 +191,12 @@ export function SignalPathSettings({
   const qc = useQueryClient();
   const profile = data?.profile;
   const labels = Object.fromEntries(paths.map((p) => [p.id, t_i18n(p.label)]));
-  // The platform sources are an administrator's read (#2434): a reader reads the path states alone.
-  const { data: platform } = useCtemPlatformSources(isAdmin);
+  // Every CTEM right reads the platform and webhook sources (#5130): a viewer sees them read only, never a secret.
+  const { data: platform } = useCtemPlatformSources();
   const platformSources = platform?.sources ?? [];
   const [enabling, setEnabling] = useState<CtemPlatformSource | null>(null);
-  // The webhook sources (#2506): an administrator's read, for the configure dialog and the switch.
-  const { data: hooks } = useCtemWebhookSources(isAdmin);
+  // The webhook sources (#2506): the configure dialog and the switch stay an administrator's.
+  const { data: hooks } = useCtemWebhookSources();
   const webhookById = new Map((hooks?.sources ?? []).map((w) => [w.id, w]));
   const updateHook = useUpdateCtemWebhookSource();
   const [hookDialog, setHookDialog] = useState<{ source: CtemWebhookSource | null } | null>(null);

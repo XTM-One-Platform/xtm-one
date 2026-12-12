@@ -47,7 +47,7 @@ The owner is set at the opening by this code, never by the loop agent. The case
 sweep re-routes the open cases whose owner the system set before this routing
 (:func:`route_open_cases`): batched and capped, no platform event and no
 notification, so no agent run per case. An ``owner`` event is written only when
-the owner or the owning team changes; ``ctem_cases.owner_routed`` (the routing
+the owner, the owning team or the routing reason (its basis) changes; ``ctem_cases.owner_routed`` (the routing
 mark, :func:`routed_mark`) keeps a routed case out of the next pass, and a case
 routed to a fallback is routed again only when its organization's owner texts
 changed (:func:`owner_fingerprint`), never on a sync that rewrote the same
@@ -87,14 +87,18 @@ FROM_DEFAULT = "fallback: instance default owner"
 FROM_DECIDER = "fallback: CTEM decider"
 FROM_KEPT = "fallback: kept, no owner found"
 #: The routing version the ``owner`` event's evidence and the case's routing mark carry.
-# 3: a platform group owner text routes to that team (#2577); 4: a group of other kinds of asset never owns one (#5114)
-ROUTE_VERSION = 4
+# 3: a platform group owner text routes to that team (#2577); 4: a group of other kinds of asset never owns one (#5114);
+# 5: a re-route to the same owner whose basis changed records it, so the case explains its own assets (#5125);
+# 6: the assets the gate decision matched are the case's own, never the product's installs (#5145)
+ROUTE_VERSION = 6
 #: The routing mark of a case routed to an asset group or primary asset owner: never routed again by this version.
 ROUTED = f"v{ROUTE_VERSION}"
 #: The record category that says nothing of what an asset is: it never excludes a group (#5114).
 UNTYPED_CATEGORY = "generic_asset"
 #: Most open cases one sweep re-routes (#2560); the rest wait for the next sweep.
 ROUTE_BATCH = 100
+#: Most signals of one case a re-route reads its assets from (#5145; 20 left most of a large case out).
+ROUTE_SIGNALS = 200
 
 
 def _key(value: object) -> str:
@@ -230,6 +234,22 @@ def asset_names(signal: Any) -> list[str]:
     names.extend(_scope_names(signal, ASSET_SOURCES))
     keys = [_key(n) for n in names]
     return list(dict.fromkeys(k for k in keys if k))[:MAX_ASSETS]
+
+
+def case_signal_asset_names(signal: Any) -> list[str]:
+    """The affected asset names a signal gives its case, as the case page reads them (pure, #5145).
+
+    :func:`asset_names`, then the inventory assets the gate decision matched
+    (:func:`~app.services.ctem_primary_assets.decision_assets`: ``reconcile.assets`` and the proven chain
+    hops), lower-cased. A Defender signal names its host there only: without them a case of one
+    desktop was routed on every install of its product.
+    """
+    from app.services.ctem_primary_assets import decision_assets
+
+    decision = getattr(signal, "decision", None)
+    matched = decision_assets(decision if isinstance(decision, dict) else {})
+    names = [*asset_names(signal), *(_key(n) for n in matched)]
+    return list(dict.fromkeys(n for n in names if n))[:MAX_ASSETS]
 
 
 def primary_asset_names(signal: Any) -> list[str]:
@@ -396,8 +416,9 @@ async def case_asset_names(db: AsyncSession, signal: Any, case: Any = None) -> l
 
     #5114: a signal that names its assets is the case's own scope; the organization-wide list of the
     assets running the product (every install of 7-Zip) is read only when the signal names none.
+    #5145: the assets its gate decision matched count as named (:func:`case_signal_asset_names`).
     """
-    names = asset_names(signal) if signal is not None else []
+    names = case_signal_asset_names(signal) if signal is not None else []
     if case is not None and not names:
         from app.services.ctem_case_versions import running_asset_names
 
@@ -784,13 +805,16 @@ async def owner_fingerprint(db: AsyncSession, organization_id: uuid.UUID | None)
 
 
 async def route_open_cases(db: AsyncSession, *, now: Any, actor: str = "system", limit: int = ROUTE_BATCH) -> int:
-    """Route each open case the system owns (or nobody owns) whose routing mark is stale; how many owners changed.
+    """Route each open case the system owns (or nobody owns) whose routing mark is stale; how many events written.
 
     The caller commits. A case where a person ever set or cleared the owner (an
     ``owner`` event by another actor than *actor*) is left as it is. Every case
     routed gets its routing mark (:func:`routed_mark`), which keeps it out of
     the next pass; an ``owner`` event is written only when the owner or the
-    owning team changes, never for a routing that lands on the same owner. A
+    owning team changes, or when the same owner is found on another basis than
+    the case's newest system ``owner`` event names (#5125: a case re-routed on
+    its own assets never keeps the basis of the assets it was opened on), never
+    for a routing that lands on the same owner for the same reason. A
     case routed to a fallback is routed again once its organization's owner
     texts changed (:func:`owner_fingerprint`), so the owners filled later reach
     the open cases, and a sync that rewrote the same owners routes nothing. No
@@ -842,12 +866,15 @@ async def route_open_cases(db: AsyncSession, *, now: Any, actor: str = "system",
     count = 0
     for case in cases:
         signals = (
-            (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id).limit(20))).scalars().all()
+            (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id).limit(ROUTE_SIGNALS)))
+            .scalars()
+            .all()
         )
         names: list[str] = []
         primaries: list[str] = []
         for signal in signals:
-            names += asset_names(signal)
+            # #5145: the assets the case page shows, the gate decision's matched hosts included.
+            names += case_signal_asset_names(signal)
             primaries += primary_asset_names(signal)
         if not names:  # #5114: the signals' own assets first, the product's installs only without them
             names += await case_asset_names(db, None, case)
@@ -875,13 +902,37 @@ async def route_open_cases(db: AsyncSession, *, now: Any, actor: str = "system",
         mark = marks.get(org)
         case.owner_routed = routed_mark(route, mark.split(":", 1)[1]) if mark else routed_mark(route, "unread")
         team = getattr(case, "owner_group_id", None) if route.reason == FROM_KEPT else route.team_id
-        if route.owner == case.owner_user_id and team == getattr(case, "owner_group_id", None):
-            continue  # the same owner and team: nothing changed, nothing recorded.
+        same = route.owner == case.owner_user_id and team == getattr(case, "owner_group_id", None)
+        if same and (route.reason == FROM_KEPT or not await _basis_changed(db, case.id, route.reason, actor)):
+            continue  # the same owner, team and reason: nothing changed, nothing recorded.
         db.add(owner_event(case.id, route, now=now, actor=actor, previous=case.owner_user_id))
         case.owner_user_id = route.owner
         case.owner_group_id = team
         count += 1
     return count
+
+
+async def _basis_changed(db: AsyncSession, case_id: Any, reason: str | None, actor: str) -> bool:
+    """Whether the newest ``owner`` event *actor* wrote on the case names another reason than *reason* (#5125).
+
+    ``False`` when the case has no such event: a case the system never explained gets no event here.
+    """
+    from app.models.ctem_case import CtemCaseEvent
+
+    event = CtemCaseEvent
+    rows = (
+        (
+            await db.execute(
+                select(event.reason)
+                .where(event.case_id == case_id, event.kind == "owner", event.actor == actor)
+                .order_by(event.at.desc())
+                .limit(1)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return bool(rows) and rows[0] is not None and rows[0] != reason
 
 
 async def _fallback_marks(db: AsyncSession, open_cases: Sequence[Any]) -> dict[Any, str]:

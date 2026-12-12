@@ -3,7 +3,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Icon, Tabs, TabsList, TabsTrigger, type IconName } from "@filigran/design-system";
-import { cn, escapeRegExp } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { tabBasePath } from "@/lib/tab-base-path";
 import { useFormatter } from "@/i18n";
 import { useCommandSections } from "@/lib/commands/CommandsProvider";
 import { OverflowMenu } from "@/components/ui/overflow-menu";
@@ -121,16 +122,9 @@ export function DetailTabs<T extends string>({ tabs, active, onChange, searchFor
   const params = useParams<{ tab?: string }>();
   const defaultKey = tabs[0]?.key;
 
-  // Base path = current path without the tab segment (and any sub-segments).
-  // Uses a regex anchored at the end so nested sections like `/config/tooling`
-  // are fully stripped, leaving `/agents/123` (not `/agents/123/config`).
-  // `rawTab` is a user-controlled URL segment, so it MUST be regex-escaped —
-  // an unescaped metacharacter (e.g. `/flows/foo(`) would make `new RegExp`
-  // throw and crash the page.
+  // Base path = current path without its last tab segment (and any sub-segments).
   const rawTab = params.tab;
-  const basePath = rawTab
-    ? location.pathname.replace(new RegExp(`/${escapeRegExp(rawTab)}(/.*)?$`), "")
-    : location.pathname;
+  const basePath = tabBasePath(location.pathname, rawTab);
 
   const hrefFor = (key: T) => {
     const own = tabs.find((tab) => tab.key === key)?.to;

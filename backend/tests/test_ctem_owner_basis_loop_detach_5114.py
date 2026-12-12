@@ -49,7 +49,9 @@ def test_a_record_of_another_kind_than_the_group_is_foreign(category: str, other
 
 
 def test_the_routing_version_moved_so_open_cases_are_routed_again() -> None:
-    assert owner_of.ROUTE_VERSION == 4 and owner_of.ROUTED == "v4"
+    # 4 by #5114, 5 by #5125: each bump routes the open cases once more.
+    version = owner_of.ROUTE_VERSION
+    assert version > 3 and f"v{version}" == owner_of.ROUTED
 
 
 @pytest.mark.asyncio

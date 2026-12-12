@@ -2,7 +2,7 @@
 
 """Exposure findings API (#4642): read the findings each source read, switch an integration's intake.
 
-XTM One mode only, administrators only, no model call. ``GET /`` pages the
+XTM One mode only, administrators only (the destinations reads: every CTEM right, #5130), no model call. ``GET /`` pages the
 findings newest sighting first with the filter the distributors' preview uses
 (``services/exposure_findings.FindingFilter``); ``GET /intake`` lists each
 integration's intake switch; ``PUT /intake/{integration_id}`` switches it. The
@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import require_admin
+from app.api.deps import get_current_user, require_admin
 from app.core.config import settings
 from app.core.database import get_db
 from app.models.exposure_finding import FINDING_KINDS, FINDING_STATES
@@ -38,6 +38,23 @@ FindingState = Literal[FINDING_STATES]  # type: ignore[valid-type]
 def _require_xtm_one() -> None:
     if settings.is_copilot_like:
         raise HTTPException(status_code=404, detail="Exposure findings are only available in XTM One mode")
+
+
+async def require_ctem_reader(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> User:
+    """A read of the signals configuration (#5130): an administrator or a CTEM view or decide right, else 403.
+
+    The Destinations tab is shown read only to a CTEM viewer; every write of this API stays ``require_admin``.
+    """
+    from app.services import ctem_access
+
+    _require_xtm_one()
+    reason = await ctem_access.refusal(db, user, write=False)
+    if reason is not None:
+        raise HTTPException(status_code=403, detail=reason)
+    return user
 
 
 @router.get("")
@@ -162,7 +179,7 @@ async def set_exposure_intake(
 @router.get("/destinations")
 async def list_exposure_destinations(
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_admin),
+    user: User = Depends(require_ctem_reader),
 ) -> dict[str, Any]:
     """Each outbound sync that pushes findings: its state (ok, error, never run, or not supported by its module),
     the counts of its last run, its last good push and the sources purged from it."""
@@ -216,7 +233,7 @@ async def _run_as(db: AsyncSession, user: User, module: str, raw: Any) -> uuid.U
 @router.get("/destination-modules")
 async def list_destination_modules(
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_admin),
+    user: User = Depends(require_ctem_reader),
 ) -> dict[str, Any]:
     """One card per module (OpenCRQ, OpenCTI, OpenAEV): not connected, unreachable, not supported, off, on or paused."""
     _require_xtm_one()
