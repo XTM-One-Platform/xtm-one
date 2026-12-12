@@ -1491,7 +1491,8 @@ async def defer_document(doc_id: str) -> bool:
                 .execution_options(synchronize_session=False)
             )
             await db.commit()
-            return bool(result.rowcount)
+            # An UPDATE answers a CursorResult; the base Result type has no rowcount.
+            return bool(getattr(result, "rowcount", 0))
     except Exception:
         logger.warning("Could not defer document %s", doc_id, exc_info=True)
         return False

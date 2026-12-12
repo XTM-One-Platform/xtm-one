@@ -119,7 +119,7 @@ export function PlatformSplash({
         <div className="flex items-center justify-center gap-2 text-default-secondary">
           <Shield className="h-3.5 w-3.5" />
           <span className="text-[11px] uppercase tracking-wider font-medium">
-            {t_i18n("Built by Filigran: the team behind OpenCTI & OpenAEV")}
+            {t_i18n("Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ")}
           </span>
         </div>
         {footer}

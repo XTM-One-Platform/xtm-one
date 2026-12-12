@@ -32,7 +32,7 @@ const VALUE_PROPS = [
   {
     icon: Workflow,
     title: "End-to-End CTEM Pipeline",
-    desc: "Unify OpenCTI and OpenAEV into a single continuous threat exposure management loop: discovery to validation to mobilization.",
+    desc: "Unify OpenCTI, OpenAEV and OpenCRQ into a single continuous threat exposure management loop: discovery, validation, risk quantification and mobilization.",
   },
   {
     icon: BrainCircuit,
@@ -40,6 +40,15 @@ const VALUE_PROPS = [
     desc: "Anthropic, OpenAI, Gemini, Mistral, Bedrock, OpenRouter and more: wired into MCP servers, knowledge bases and custom tools.",
   },
 ];
+
+/**
+ * "OpenCTI", "OpenCTI & OpenAEV", "OpenCTI, OpenAEV & OpenCRQ": the connected
+ * modules as the headline names them, whatever their number (#5185).
+ */
+function joinModuleNames(names: readonly string[]): string {
+  if (names.length <= 1) return names.join("");
+  return `${names.slice(0, -1).join(", ")} & ${names[names.length - 1]}`;
+}
 
 const PLATFORM_INFO: Record<string, { name: string; logo: string }> = {
   opencti: { name: "OpenCTI", logo: withBasePath("/logos/opencti.svg") },
@@ -109,7 +118,7 @@ export function CtemTrialSplash() {
         connectedNames.length > 0
           ? intl.formatMessage(
               { id: "Unlock the AI brain for your {names} deployment" },
-              { names: <span className="text-gradient-accent">{connectedNames.join(" & ")}</span> },
+              { names: <span className="text-gradient-accent">{joinModuleNames(connectedNames)}</span> },
             )
           : intl.formatMessage(
               { id: "Activate {product} to power your CTEM with Agentic AI" },
@@ -129,7 +138,7 @@ export function CtemTrialSplash() {
             disabled={updateProfile.isPending}
           >
             <ArrowRight className="h-4 w-4" />
-            {t_i18n("Explore the command center")}
+            {t_i18n("Go to the command center")}
           </Button>
           <Button
             size="lg"

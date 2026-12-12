@@ -151,6 +151,12 @@ export function KBHealthWarnings() {
   // Edition configuring a provider changes nothing, so the notice would be a
   // dead end under the upsell notice, which is the one call to action there.
   const indexingStalled = licensed && hasProcessing && !embeddingConfigured;
+  // Re-indexing runs only while AI is usable (switched on and licensed): on
+  // Community Edition, or a deployment whose trial expired with its AI
+  // configuration left in place, no embedding job runs and the backend parks
+  // the documents as deferred, so the notice would claim work that is not
+  // happening (#5185).
+  const showReindexing = licensed && !aiOff && hasProcessing && embeddingConfigured;
   const hasReasoningModels = (availableModels ?? []).length > 0;
   const showMissingReasoningWarning =
     licensed && Array.isArray(availableModels) && !hasReasoningModels;
@@ -264,7 +270,7 @@ export function KBHealthWarnings() {
         </DashboardNotice>
       )}
 
-      {hasProcessing && embeddingConfigured && (
+      {showReindexing && (
         <DashboardNotice
           variant="progress"
           spin

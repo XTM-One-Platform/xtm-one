@@ -1,8 +1,8 @@
 // The CTEM Cases row of the command center (#11545 S5a, dev-docs/ctem-cases.md
 // 7.4): the four state counts from the list's own counts, each opening the
 // Cases list on that state, overdue and expiring links on the same definition
-// as the list's Due filter, a sentence when there is no case, the setup row
-// when nothing can build cases, a retry when the read failed.
+// as the list's Due filter, every row at zero when there is no case (#5185),
+// a retry when the read failed.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen } from "@testing-library/react";
@@ -25,10 +25,10 @@ vi.mock("@/lib/api", async (importOriginal) => ({
 const get = vi.mocked(api.get);
 const DAY = 24 * 3600 * 1000;
 
-function draw(configured = true, onConnectOpenAev = () => {}) {
+function draw() {
   return renderWithProviders(
     <MemoryRouter>
-      <CasesCountsCard configured={configured} onConnectOpenAev={onConnectOpenAev} />
+      <CasesCountsCard />
     </MemoryRouter>,
   );
 }
@@ -130,22 +130,14 @@ describe("CasesCountsCard", () => {
     expect(expiring.getAttribute("href")).toBe("/ctem/cases?state=all&c_f_due=expiring");
   });
 
-  it("says so when there is no case", async () => {
+  it("draws the normal breakdown with every count at zero when there is no case, no setup row (#5185)", async () => {
     get.mockResolvedValue({ vertical: "cyber", counts: {}, cases: [], details_unavailable: [] });
     draw();
-    expect(await screen.findByText("No case yet: cases appear when open issues on your software share a fix.")).toBeTruthy();
-  });
-
-  it("offers the setup row when nothing can build cases, and closes it", async () => {
-    get.mockResolvedValue({ vertical: "cyber", counts: {}, cases: [], details_unavailable: [] });
-    const connect = vi.fn();
-    draw(false, connect);
-    expect(await screen.findByText("Build cases from your software")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Add software" }).getAttribute("href")).toBe("/ctem/inventory/software?card=software");
-    fireEvent.click(screen.getByRole("button", { name: "Connect OpenAEV" }));
-    expect(connect).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(await screen.findByRole("link", { name: "New: 0 cases" })).toBeTruthy();
+    expect(screen.getAllByTestId(/^ctem-cases-count-/)).toHaveLength(8);
+    expect(screen.queryAllByTestId(/^ctem-cases-segment-/)).toHaveLength(0);
     expect(screen.queryByText("Build cases from your software")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Connect OpenAEV" })).toBeNull();
   });
 
   it("offers a retry when the read failed", async () => {
@@ -165,7 +157,7 @@ describe("CasesCountsCard", () => {
       <MemoryRouter>
         <ErrorBoundary fallback={<p>Failed to load this section</p>}>
           <p>Act now row</p>
-          <CasesCountsCard configured onConnectOpenAev={() => {}} />
+          <CasesCountsCard />
         </ErrorBoundary>
       </MemoryRouter>,
       client,
@@ -205,10 +197,10 @@ describe("the case list read (#11999)", () => {
     expect(ctemCasesPollInterval("error", outage)).toBe(30_000);
   });
 
-  it("an empty list shows the empty state, never the failed read", async () => {
+  it("an empty list shows the zero counts, never the failed read", async () => {
     get.mockResolvedValue({ vertical: "cyber", counts: { needs_attention: 0, in_progress: 0, resolved: 0, accepted_risk: 0 }, cases: [], details_unavailable: [] });
     draw();
-    expect(await screen.findByText("No case yet: cases appear when open issues on your software share a fix.")).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "Resolved: 0 cases" })).toBeTruthy();
     expect(screen.queryByText("Cases could not be read.", { exact: false })).toBeNull();
   });
 });

@@ -28,7 +28,9 @@ import {
   buildExposureFunnel,
   caseBranch,
   dropLabelLeft,
+  EXPOSURE_FLOW_BAND,
   EXPOSURE_FLOW_HEIGHT,
+  EXPOSURE_FLOW_TOP,
   EXPOSURE_FUNNEL_BREAKDOWNS,
   exposureFlowLayout,
   exposureHairlinePath,
@@ -128,6 +130,10 @@ export function ExposureFunnelCard() {
 
   const model = buildExposureFunnel(counts.data?.rows ?? [], breakdown);
   const first = model.stages[0]?.total ?? 0;
+  const readFailed = counts.isError && !counts.data;
+  // No signal yet (Sam, 12 Dec 2026, #5185): the funnel is drawn as it is, every
+  // stage at zero, and the hint to connect a source is a note in the header.
+  const empty = first === 0 && !counts.isLoading && !readFailed;
   const branch = caseBranch(overview?.counts);
   const layout = exposureFlowLayout(model, flow.width || FLOW_FALLBACK_WIDTH);
   const lineLabel = (key: string): string => {
@@ -171,30 +177,33 @@ export function ExposureFunnelCard() {
             <h3 className="content-base font-semibold">{t_i18n("Exposure funnel")}</h3>
             <InfoTip content={definitions} label={t_i18n("How the exposure funnel is counted")} />
           </div>
-          <SegmentedFilter
-            size="sm"
-            selection="radio"
-            ariaLabel={t_i18n("Break the funnel down")}
-            testId="ctem-exposure-funnel-breakdown"
-            options={EXPOSURE_FUNNEL_BREAKDOWNS.map((key) => ({ key, label: BREAKDOWN_LABEL[key] }))}
-            value={breakdown}
-            onChange={setBreakdown}
-          />
+          <div className="flex flex-wrap items-center justify-end gap-3">
+            {empty && (
+              <p className="content-caption text-default-secondary" data-testid="ctem-exposure-funnel-empty">
+                {t_i18n("No signal yet")}{" "}
+                <Link to="/ctem/signals/configuration/sources" className={cn(LINK, "text-accent")}>
+                  {t_i18n("Connect a signal source")}
+                </Link>
+              </p>
+            )}
+            <SegmentedFilter
+              size="sm"
+              selection="radio"
+              ariaLabel={t_i18n("Break the funnel down")}
+              testId="ctem-exposure-funnel-breakdown"
+              options={EXPOSURE_FUNNEL_BREAKDOWNS.map((key) => ({ key, label: BREAKDOWN_LABEL[key] }))}
+              value={breakdown}
+              onChange={setBreakdown}
+            />
+          </div>
         </div>
 
-        {counts.isError && !counts.data ? (
+        {readFailed ? (
           <p className="content-compact text-default-secondary">
             {t_i18n("Signals could not be read.")}{" "}
             <button type="button" className={cn(LINK, "text-accent")} onClick={() => void counts.refetch()}>
               {t_i18n("Retry")}
             </button>
-          </p>
-        ) : first === 0 && !counts.isLoading ? (
-          <p className="content-compact text-default-secondary" data-testid="ctem-exposure-funnel-empty">
-            {t_i18n("No signal yet: connect a signal source and the funnel fills as signals come in.")}{" "}
-            <Link to="/ctem/signals/configuration/sources" className={cn(LINK, "text-accent")}>
-              {t_i18n("Signal sources")}
-            </Link>
           </p>
         ) : (
           <div className="flex min-h-0 flex-1 gap-3" aria-busy={counts.isLoading}>
@@ -207,6 +216,21 @@ export function ExposureFunnelCard() {
                 preserveAspectRatio="none"
                 aria-hidden="true"
               >
+                {empty && (
+                  // The empty band: the funnel's outline, filled as signals come in.
+                  <rect
+                    x={0.75}
+                    y={EXPOSURE_FLOW_TOP}
+                    width={Math.max(layout.width - 1.5, 0)}
+                    height={EXPOSURE_FLOW_BAND}
+                    rx={4}
+                    className="fill-none stroke-current text-default-secondary"
+                    strokeOpacity={0.35}
+                    strokeWidth={1.5}
+                    strokeDasharray="4 4"
+                    data-testid="ctem-exposure-funnel-empty-band"
+                  />
+                )}
                 {model.lines.map((line, i) => {
                   const d = exposureLinePath(layout, model, i);
                   return d ? (
