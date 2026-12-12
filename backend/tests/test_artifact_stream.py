@@ -1,0 +1,204 @@
+# Copyright (c) 2025-2026 Filigran SAS
+#
+# This file is part of the XTM One Enterprise Edition ("EE") and is
+# licensed under the XTM One Enterprise Edition License (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://github.com/XTM-One-Platform/xtm-one/blob/main/LICENSE
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+"""Live artifact preview from streamed tool-call fragments (#5194)."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from app.tools.artifact_stream import (
+    ARTIFACT_MAX_CHARS,
+    ARTIFACT_PROGRESS_EVENT,
+    ArtifactStreamTracker,
+    artifact_language,
+    bind_tool_call_delta_sink,
+    report_tool_call_delta,
+    reset_tool_call_delta_sink,
+    tool_call_deltas_wanted,
+)
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _fragments(text: str, size: int = 7) -> list[str]:
+    return [text[i : i + size] for i in range(0, len(text), size)]
+
+
+def _rebuild(events: list[dict]) -> str:
+    out = ""
+    for ev in events:
+        assert ev["offset"] == len(out)
+        out += ev["append"]
+    return out
+
+
+@pytest.mark.parametrize(
+    ("filename", "language"),
+    [
+        ("notes.md", "markdown"),
+        ("rule.sigma", "sigma"),
+        ("hunt.KQL", "kql"),
+        ("page.html", "html"),
+        ("data.csv", "csv"),
+        ("detect.yar", "yara"),
+        ("report.pdf", None),
+        ("shot.png", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_artifact_language(filename, language):
+    assert artifact_language(filename) == language
+
+
+async def test_streams_content_of_a_text_file_incrementally():
+    events: list[dict] = []
+    clock = _Clock()
+
+    async def sink(payload):
+        events.append(payload)
+
+    tracker = ArtifactStreamTracker(sink, clock=clock)
+    content = 'title: Suspicious "cmd"\ndetection:\n  sel:\n    Image|endswith: \\cmd.exe\n'
+    args = json.dumps({"filename": "rule.sigma", "content": content, "file_tag": "download_file"})
+    for frag in _fragments(args):
+        clock.now += 0.3
+        await tracker.on_delta("call_1", "generate_file", frag)
+    await tracker.finish()
+
+    assert events, "no progress was sent"
+    assert all(ev["event"] == ARTIFACT_PROGRESS_EVENT for ev in events)
+    assert all(ev["filename"] == "rule.sigma" and ev["language"] == "sigma" for ev in events)
+    assert _rebuild(events) == content
+    assert events[-1]["done"] is True
+    assert sum(1 for ev in events if ev["done"]) == 1
+
+
+async def test_throttles_progress_between_redraws():
+    events: list[dict] = []
+    clock = _Clock()
+
+    async def sink(payload):
+        events.append(payload)
+
+    tracker = ArtifactStreamTracker(sink, clock=clock)
+    args = json.dumps({"filename": "a.md", "content": "x" * 2000})
+    frags = _fragments(args)
+    for frag in frags:  # the clock never moves: one event, then the final one
+        await tracker.on_delta("c", "generate_file", frag)
+    await tracker.finish()
+    assert len(events) <= 3
+    assert _rebuild(events) == "x" * 2000
+
+
+async def test_ignores_other_tools_binaries_and_unknown_formats():
+    events: list[dict] = []
+
+    async def sink(payload):
+        events.append(payload)
+
+    tracker = ArtifactStreamTracker(sink)
+    await tracker.on_delta("a", "store_memory", json.dumps({"filename": "x.md", "content": "y"}))
+    await tracker.on_delta("b", "generate_file", json.dumps({"filename": "x.pdf", "content": "y"}))
+    await tracker.on_delta(
+        "c", "generate_file", json.dumps({"filename": "x.md", "content": "eQ==", "encoding": "base64"})
+    )
+    await tracker.finish()
+    assert events == []
+
+
+async def test_decodes_escapes_and_unicode_split_across_fragments():
+    events: list[dict] = []
+
+    async def sink(payload):
+        events.append(payload)
+
+    tracker = ArtifactStreamTracker(sink)
+    content = 'line "one"\n\tcafé \u2713 \\path'
+    args = json.dumps({"content": content, "filename": "n.txt"})
+    for frag in _fragments(args, 1):
+        await tracker.on_delta("c", "generate_file", frag)
+    await tracker.finish()
+    assert _rebuild([ev for ev in events if "append" in ev]) == content
+
+
+async def test_skips_nested_values_before_the_fields():
+    events: list[dict] = []
+
+    async def sink(payload):
+        events.append(payload)
+
+    tracker = ArtifactStreamTracker(sink)
+    args = json.dumps({"file_context": {"a": [1, {"b": "}"}]}, "filename": "x.json", "content": '{"k": 1}'})
+    for frag in _fragments(args, 3):
+        await tracker.on_delta("c", "generate_file", frag)
+    await tracker.finish()
+    assert _rebuild(events) == '{"k": 1}'
+
+
+async def test_too_large_artifact_is_announced_without_its_text():
+    events: list[dict] = []
+    clock = _Clock()
+
+    async def sink(payload):
+        events.append(payload)
+
+    tracker = ArtifactStreamTracker(sink, clock=clock)
+    args = json.dumps({"filename": "big.log", "content": "a" * (ARTIFACT_MAX_CHARS + 10)})
+    for frag in _fragments(args, 50_000):
+        clock.now += 1
+        await tracker.on_delta("c", "generate_file", frag)
+    await tracker.finish()
+    assert events[-1]["too_large"] is True
+    assert "append" not in events[-1]
+
+
+async def test_openai_deltas_name_the_tool_once():
+    """OpenAI sends the name on the first delta only: later deltas carry ''."""
+    events: list[dict] = []
+
+    async def sink(payload):
+        events.append(payload)
+
+    tracker = ArtifactStreamTracker(sink)
+    frags = _fragments(json.dumps({"filename": "q.kql", "content": "SigninLogs | take 10"}))
+    await tracker.on_delta("idx-0", "generate_file", frags[0])
+    for frag in frags[1:]:
+        await tracker.on_delta("idx-0", "", frag)
+    await tracker.finish()
+    assert _rebuild(events) == "SigninLogs | take 10"
+
+
+async def test_report_without_sink_is_a_no_op_and_sink_errors_never_raise():
+    assert not tool_call_deltas_wanted()
+    await report_tool_call_delta("c", "generate_file", "{")
+
+    async def broken(_c, _n, _f):
+        raise RuntimeError("boom")
+
+    token = bind_tool_call_delta_sink(broken)
+    try:
+        assert tool_call_deltas_wanted()
+        await report_tool_call_delta("c", "generate_file", "{")
+    finally:
+        reset_tool_call_delta_sink(token)
+    assert not tool_call_deltas_wanted()

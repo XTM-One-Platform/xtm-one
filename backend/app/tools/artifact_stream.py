@@ -1,0 +1,332 @@
+# Copyright (c) 2025-2026 Filigran SAS
+#
+# This file is part of the XTM One Enterprise Edition ("EE") and is
+# licensed under the XTM One Enterprise Edition License (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://github.com/XTM-One-Platform/xtm-one/blob/main/LICENSE
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+"""Chat artifacts: a text file an agent writes, shown live in the chat's panel.
+
+The file tools are the declaration (#5194): ``generate_file`` of a text format
+creates an artifact, ``edit_file_content`` on it adds a version, and the file
+store with its revisions is the artifact store. Nothing new is asked of the
+model and nothing is added to its prompt.
+
+What this module adds is the live part. A provider streams a tool call's
+arguments as JSON fragments (Anthropic ``input_json_delta``, the OpenAI
+``tool_calls`` deltas); :class:`ArtifactStreamTracker` reads the ``filename``
+and ``content`` string fields of a ``generate_file`` call out of those
+fragments as they arrive and hands throttled ``artifact_progress`` events to
+the chat stream, so the panel opens and fills while the model writes.
+
+Each event carries the text added since the previous one (``offset`` +
+``append``), never the whole text again: a 400 KB artifact costs its own size
+on the stream, not its size times the number of redraws.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import time
+from collections.abc import Awaitable, Callable
+from contextvars import ContextVar, Token
+from dataclasses import dataclass, field
+from pathlib import PurePosixPath
+from typing import Any
+
+#: The tool whose streamed input is an artifact being written.
+ARTIFACT_TOOL = "generate_file"
+
+#: The tool_progress event the chat panel follows.
+ARTIFACT_PROGRESS_EVENT = "artifact_progress"
+
+#: The text formats shown as an artifact, by extension, with the language the
+#: panel renders them in. Images, PDF, DOCX, decks, videos and reports keep
+#: their own preview.
+ARTIFACT_LANGUAGES: dict[str, str] = {
+    "md": "markdown",
+    "markdown": "markdown",
+    "html": "html",
+    "htm": "html",
+    "txt": "text",
+    "log": "log",
+    "csv": "csv",
+    "tsv": "csv",
+    "json": "json",
+    "jsonl": "json",
+    "yaml": "yaml",
+    "yml": "yaml",
+    "xml": "xml",
+    "py": "python",
+    "js": "javascript",
+    "ts": "typescript",
+    "sh": "shell",
+    "sql": "sql",
+    "sigma": "sigma",
+    "kql": "kql",
+    "spl": "spl",
+    "yar": "yara",
+    "yara": "yara",
+    "rules": "suricata",
+    "suricata": "suricata",
+    "snort": "suricata",
+    "eql": "eql",
+}
+
+#: The largest artifact the panel shows live (characters); past it the panel
+#: says the artifact is too large to follow and the file card stays.
+ARTIFACT_MAX_CHARS = 400_000
+
+#: The least time between two progress events of one call: the panel redraws
+#: at most this often, the stream is never flooded by 7-byte deltas.
+PROGRESS_INTERVAL_S = 0.25
+
+ProgressSink = Callable[[dict[str, Any]], Awaitable[None]]
+
+#: What a provider reports each streamed tool-call argument fragment to:
+#: ``(call_id, tool_name, fragment)``.
+ToolCallDeltaSink = Callable[[str, str, str], Awaitable[None]]
+
+logger = logging.getLogger(__name__)
+
+#: Bound by the agent loop around one streamed model call. A ContextVar, not a
+#: provider kwarg: the failover wrapper hands its kwargs to every provider and
+#: SDK, and a provider that does not stream tool input simply never reads it.
+_tool_call_delta_sink: ContextVar[ToolCallDeltaSink | None] = ContextVar("tool_call_delta_sink", default=None)
+
+
+def bind_tool_call_delta_sink(sink: ToolCallDeltaSink | None) -> Token:
+    """Bind *sink* for the model call that follows; reset with the token."""
+    return _tool_call_delta_sink.set(sink)
+
+
+def reset_tool_call_delta_sink(token: Token) -> None:
+    _tool_call_delta_sink.reset(token)
+
+
+def tool_call_deltas_wanted() -> bool:
+    """Whether a sink is bound: a provider skips the bookkeeping otherwise."""
+    return _tool_call_delta_sink.get() is not None
+
+
+async def report_tool_call_delta(call_id: str, name: str, fragment: str) -> None:
+    """Hand one argument fragment to the bound sink; never raises.
+
+    A live preview is never worth failing the model call it follows.
+    """
+    sink = _tool_call_delta_sink.get()
+    if sink is None or not fragment:
+        return
+    try:
+        await sink(call_id, name, fragment)
+    except Exception:  # a preview never fails the call
+        logger.warning("artifact preview: a tool-call fragment was not delivered", exc_info=True)
+
+
+def artifact_language(filename: str | None) -> str | None:
+    """The panel language of *filename*, ``None`` when it is no artifact."""
+    if not filename:
+        return None
+    suffix = PurePosixPath(filename.strip()).suffix.lower().lstrip(".")
+    return ARTIFACT_LANGUAGES.get(suffix)
+
+
+class _JsonStringFields:
+    """Reads top-level string fields of a JSON object fed in fragments.
+
+    A small state machine, not a parser of the whole document: it follows the
+    object's top level only, decodes the escapes of the string values it is
+    asked for, and keeps a value's text so far while the value is still open,
+    so a caller sees ``content`` grow before its closing quote arrives. Any
+    other value (a number, a nested object) is skipped by depth.
+    """
+
+    def __init__(self, wanted: frozenset[str]) -> None:
+        self._wanted = wanted
+        self.values: dict[str, str] = {}
+        self._state = "start"  # start, key_or_end, key, colon, value, string, skip, comma
+        self._depth = 0
+        self._key: list[str] = []
+        self._current_key = ""
+        self._buf: list[str] = []
+        self._escape = ""
+        self._skip_in_string = False
+        self._skip_escape = False
+
+    def feed(self, chunk: str) -> None:
+        for ch in chunk:
+            self._step(ch)
+
+    def _step(self, ch: str) -> None:
+        state = self._state
+        if state == "start":
+            if ch == "{":
+                self._state = "key_or_end"
+        elif state == "key_or_end":
+            if ch == '"':
+                self._key = []
+                self._state = "key"
+        elif state == "key":
+            if ch == '"':
+                self._current_key = "".join(self._key)
+                self._state = "colon"
+            else:
+                self._key.append(ch)
+        elif state == "colon":
+            if ch == ":":
+                self._state = "value"
+        elif state == "value":
+            if ch.isspace():
+                return
+            if ch == '"':
+                self._buf = []
+                self._escape = ""
+                self._state = "string"
+            else:
+                self._depth = 0
+                self._skip_in_string = False
+                self._state = "skip"
+                self._skip(ch)
+        elif state == "string":
+            self._string(ch)
+        elif state == "skip":
+            self._skip(ch)
+        elif state == "comma" and ch == ",":
+            self._state = "key_or_end"
+
+    def _string(self, ch: str) -> None:
+        if self._escape:
+            self._escape += ch
+            if self._escape.startswith("\\u"):
+                if len(self._escape) < 6:
+                    return
+                with contextlib.suppress(ValueError):
+                    self._buf.append(chr(int(self._escape[2:], 16)))
+            else:
+                self._buf.append({"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f"}.get(ch, ch))
+            self._escape = ""
+        elif ch == "\\":
+            self._escape = "\\"
+        elif ch == '"':
+            self._publish()
+            self._state = "comma"
+            return
+        else:
+            self._buf.append(ch)
+        if self._current_key in self._wanted:
+            self._publish()
+
+    def _publish(self) -> None:
+        if self._current_key in self._wanted:
+            self.values[self._current_key] = "".join(self._buf)
+
+    def _skip(self, ch: str) -> None:
+        if self._skip_in_string:
+            if self._skip_escape:
+                self._skip_escape = False
+            elif ch == "\\":
+                self._skip_escape = True
+            elif ch == '"':
+                self._skip_in_string = False
+            return
+        if ch == '"':
+            self._skip_in_string = True
+        elif ch in "{[":
+            self._depth += 1
+        elif ch in "}]":
+            if self._depth == 0:
+                self._state = "start"  # the object closed
+                return
+            self._depth -= 1
+        elif ch == "," and self._depth == 0:
+            self._state = "key_or_end"
+
+
+@dataclass
+class _CallState:
+    name: str
+    fields: _JsonStringFields = field(
+        default_factory=lambda: _JsonStringFields(frozenset({"filename", "content", "encoding"}))
+    )
+    last_sent: float = 0.0
+    sent_chars: int = 0
+    announced: bool = False
+    finished: bool = False
+    too_large: bool = False
+
+
+class ArtifactStreamTracker:
+    """Turns a turn's streamed tool-call fragments into artifact progress events.
+
+    One tracker per model call. ``on_delta(call_id, name, fragment)`` is what a
+    provider calls with each argument fragment; ``finish()`` sends the last
+    state of every call still being followed. Events go to *sink* as
+    ``{"event": "artifact_progress", ...}`` payloads of a ``tool_progress``
+    frame.
+    """
+
+    def __init__(self, sink: ProgressSink, *, clock: Callable[[], float] = time.monotonic) -> None:
+        self._sink = sink
+        self._clock = clock
+        self._calls: dict[str, _CallState] = {}
+
+    async def on_delta(self, call_id: str, name: str, fragment: str) -> None:
+        if name and name != ARTIFACT_TOOL:
+            return
+        state = self._calls.get(call_id)
+        if state is None:
+            if name != ARTIFACT_TOOL:
+                return
+            state = self._calls[call_id] = _CallState(name=name)
+        state.fields.feed(fragment)
+        await self._maybe_send(call_id, state, final=False)
+
+    async def finish(self) -> None:
+        for call_id, state in list(self._calls.items()):
+            await self._maybe_send(call_id, state, final=True)
+
+    async def _maybe_send(self, call_id: str, state: _CallState, *, final: bool) -> None:
+        values = state.fields.values
+        filename = values.get("filename")
+        language = artifact_language(filename)
+        if language is None or values.get("encoding") == "base64":
+            return
+        if state.finished:
+            return
+        content = values.get("content") or ""
+        now = self._clock()
+        size = len(content)
+        if not final and state.announced and now - state.last_sent < PROGRESS_INTERVAL_S:
+            return
+        if not final and state.announced and size == state.sent_chars:
+            return
+        too_large = size > ARTIFACT_MAX_CHARS
+        if too_large and state.too_large and not final:
+            return
+        payload: dict[str, Any] = {
+            "event": ARTIFACT_PROGRESS_EVENT,
+            "tool": ARTIFACT_TOOL,
+            "tool_call_id": call_id,
+            "filename": filename,
+            "language": language,
+            "chars": size,
+            "done": final,
+        }
+        if too_large:
+            payload["too_large"] = True
+        else:
+            payload["offset"] = state.sent_chars
+            payload["append"] = content[state.sent_chars :]
+            state.sent_chars = size
+        state.announced = True
+        state.finished = final
+        state.too_large = too_large
+        state.last_sent = now
+        await self._sink(payload)
