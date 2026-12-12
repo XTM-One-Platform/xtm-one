@@ -95,7 +95,8 @@ def test_a_pir_desk_hunt_on_an_unresolvable_threat_opens_a_case_reach_unproven()
 
 
 def test_any_other_unresolved_threat_still_waits_for_validation() -> None:
-    for dedupe in ("", "pir-desk:hunt:", f"pir-desk:hits:{RULE}", f"listener:{THREAT}"):
+    # #5178: a pir-desk:hits: signal waits on pir_desk_hits_no_case instead (test_pir_desk_hits_join_threat_case_5178).
+    for dedupe in ("", "pir-desk:hunt:", "pir-desk:hits:", f"listener:{THREAT}"):
         decision = gate.decide(_empty_profile(), _hunt_facts(dedupe), today=NOW.date())
         assert decision.outcome == "to_validate" and decision.record["reason_code"] == "subject_unresolved", dedupe
     assert not gate.pir_desk_hunt("github", "threat", f"pir-desk:hunt:{THREAT}")

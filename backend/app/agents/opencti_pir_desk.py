@@ -358,7 +358,10 @@ _HITS = (
     "in this run), record them first as evidence on the threat's CTEM case: one record_ctem_signal "
     "per rule, as for the package above but lens inside and dedupe_key pir-desk:hits: followed by "
     "the rule's OpenCTI id, evidence naming the rule, the hit count, the time window and the hosts, "
-    "IPs or URLs hit (they are matched to assets). Their triage is the fleet gate "
+    "accounts, IPs or URLs hit. The signal joins the threat's open case whether or not those match an "
+    "asset (accounts and IPs never do); with no open case of the threat it opens none and waits "
+    "pir_desk_hits_no_case: the answer's case_id says which. Count a case in cases_updated only when "
+    "that case_id names it. Their triage is the fleet gate "
     f"{PIR_HUNT_HITS_TRIAGE_GATE}, read in the Fleet autonomy level block of this run. When it runs "
     "without approval, triage the hits yourself and record the outcome on the case. When it waits, "
     "create exactly one work item per rule keyed "
@@ -419,7 +422,7 @@ _CASE_JOIN = (
     "case reopens on a new fact) and say on the package which fact; else build nothing for that "
     "threat and name the case in missing_context. Every work item you file about the entity (lock, "
     f"follow-up, hits) names that case id as {CASE_LINK_FIELD} in its payload; count the case in "
-    "cases_updated."
+    "cases_updated only when a record_ctem_signal answer of this run names its case_id."
 )
 
 #: #3883: a draft is checked for marking downgrades, and corrected, before anyone is asked to

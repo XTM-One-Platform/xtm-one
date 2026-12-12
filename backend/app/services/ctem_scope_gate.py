@@ -109,6 +109,11 @@ THREAT_STIX_TYPES: frozenset[str] = frozenset(
 PIR_DESK_HUNT_PREFIX = "pir-desk:hunt:"
 #: #4968: the ``reason_code`` of a PIR desk hunt signal opened on the threat alone, its reach unproven.
 PIR_DESK_HUNT_CODE = "pir_desk_hunt"
+#: #5178: the dedupe key prefix of the hits a PIR desk hunt or baseline query returned on a threat
+#: (``opencti_pir_desk._HITS``), followed by the rule's OpenCTI id; the subject is the threat's id.
+PIR_DESK_HITS_PREFIX = "pir-desk:hits:"
+#: #5178: the ``reason_code`` of PIR desk hits no open case of their threat holds yet: hits alone open none.
+PIR_DESK_HITS_NO_CASE_CODE = "pir_desk_hits_no_case"
 
 
 def pir_desk_hunt(source_provider: object, subject_kind: object, dedupe_key: object) -> bool:
@@ -124,6 +129,22 @@ def pir_desk_hunt(source_provider: object, subject_kind: object, dedupe_key: obj
         and subject_kind == "threat"
         and key.startswith(PIR_DESK_HUNT_PREFIX)
         and len(key) > len(PIR_DESK_HUNT_PREFIX)
+    )
+
+
+def pir_desk_hits(source_provider: object, subject_kind: object, dedupe_key: object) -> bool:
+    """#5178: whether a signal carries the hits of a PIR desk hunt rule on an OpenCTI threat (pure).
+
+    The desk records them with ``dedupe_key`` ``pir-desk:hits:<rule id>`` on the threat it hunts.
+    Their evidence often names accounts and IPs only, which never resolve to an asset: they join
+    the threat's open case as evidence (``ctem_case_loop.join_threat_hits``), never open one.
+    """
+    key = str(dedupe_key or "").strip()
+    return (
+        str(source_provider or "").strip().lower() == "opencti"
+        and subject_kind == "threat"
+        and key.startswith(PIR_DESK_HITS_PREFIX)
+        and len(key) > len(PIR_DESK_HITS_PREFIX)
     )
 
 
@@ -1830,6 +1851,16 @@ def decide(
                 "PIR desk hunt package on this threat: the case opens on its OpenCTI id, reach unproven",
                 NO_EXPOSURE_SEVERITY,
                 code=PIR_DESK_HUNT_CODE,
+            )
+        if pir_desk_hits(facts.source_provider, facts.subject_kind, facts.dedupe_key):
+            # #5178: hits naming no asset (accounts, IPs) join the threat's open case after this decision
+            # (the store reads it); with no open case they wait here, since hits alone never open one.
+            record["reconcile"]["reach"] = "unproven"
+            return done(
+                "to_validate",
+                "PIR desk hits on this threat: no asset resolved and no open case of the threat to join; "
+                "hits alone open no case",
+                code=PIR_DESK_HITS_NO_CASE_CODE,
             )
         if facts.subject_kind == "third_party":
             # CTEM-29: a third party no primary asset depends on is watched, never a case.

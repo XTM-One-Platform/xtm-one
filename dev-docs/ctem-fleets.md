@@ -2579,6 +2579,15 @@ opencti, subject threat) that resolves to no asset is decided `case` with reason
 without a `stix_type`; any other unresolved threat stays `to_validate`. The repair
 decides again a hunt signal parked before that rule and opens or joins its case
 (`open_parked_hunt_case`, through `open_from_signal`).
+Hits (#5178): a signal with `dedupe_key` `pir-desk:hits:<rule id>` (source opencti, subject
+the threat's OpenCTI id) keys on that id like the hunt package and joins the threat's open
+case whatever the gate resolved (`ctem_case_loop.join_threat_hits`, run by the store after the
+decision): its accounts, IPs and hosts stay the signal's evidence and its decision reads
+`joined_open_case`. Hits never open a case: with no open case of the threat the signal waits
+`to_validate` with reason code `pir_desk_hits_no_case` (`hold_unjoined_hits` keeps one that
+resolved an asset out of a new case), and joins when it is decided again with the case open.
+A discarded hits signal joins nothing. The desk counts a case under `cases_updated` only when
+the `record_ctem_signal` answer names its `case_id`.
 Cards no desk signal names (filed before the desk recorded signals, or a threat case another
 source opened; version `5074.1`): the card is resolved through the OpenCTI entities it is
 about (`resolve_by_entities`): the OpenCTI ids its payload, ask and text name, else the
