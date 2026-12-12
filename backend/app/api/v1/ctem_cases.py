@@ -274,6 +274,7 @@ async def list_ctem_cases(
     open_only: bool = Query(default=False),
     sort: Literal["title", "state", "priority", "due"] | None = Query(default=None),
     order: Literal["asc", "desc"] = Query(default="asc"),
+    q: str = Query(default="", max_length=100),
     *,
     response: Response,
     db: AsyncSession = Depends(get_db),
@@ -291,8 +292,8 @@ async def list_ctem_cases(
 
     #5204: ``asset_group`` keeps the cases on any asset of that inventory group, each case once (the
     asset group page); ``open_only`` keeps every case not resolved; ``sort`` (``title``, ``state``,
-    ``priority``, ``due``) and ``order`` order the whole filtered set before the page; ``total``
-    answers the rows of that set, so a table pages on the server.
+    ``priority``, ``due``) and ``order`` order the whole filtered set before the page; ``q`` keeps the
+    cases whose title holds it; ``total`` answers the rows of that set, so a table pages on the server.
     """
     _require_xtm_one()
     include_demo = include_demo and bool(getattr(user, "is_admin", False))
@@ -339,7 +340,8 @@ async def list_ctem_cases(
         continuation=offset > 0,
     )
     view, counts = read.view, read.counts
-    ordered = sort_rows(read.rows, sort, order) if sort else read.rows
+    matched = search_rows(read.rows, q)
+    ordered = sort_rows(matched, sort, order) if sort else matched
     # Each page owns its rows: the phases below write on them, the shared read stays as built.
     rows = copy.deepcopy(ordered[max(0, offset) : max(0, offset) + max(1, limit)])
     # The CTEM phase of each case on the page and what it waits on (#1503): the list groups by
@@ -394,7 +396,7 @@ async def list_ctem_cases(
         # The label of each trigger path a row's signal_types names (#2556): the Signal type filter.
         "signal_types": SIGNAL_TYPE_LABELS,
         # #5204: the rows of the whole filtered read, so a table pages on the server.
-        "total": len(read.rows),
+        "total": len(matched),
     }
     response.headers["Server-Timing"] = view_of.server_timing(phases)
     # The same phases in the logs (#4152): the list p90 is read from them, never from a browser.
@@ -423,6 +425,14 @@ class _ListFilters:
 
 #: #5204: the priority rank the ``priority`` sort reads, most urgent first.
 _PRIORITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+
+
+def search_rows(rows: list[dict[str, Any]], q: str) -> list[dict[str, Any]]:
+    """The rows whose title holds *q*, case and spaces folded (#5204); an empty *q* keeps every row."""
+    wanted = " ".join(q.split()).casefold()
+    if not wanted:
+        return rows
+    return [r for r in rows if wanted in " ".join(str(r.get("title") or "").split()).casefold()]
 
 
 def sort_rows(rows: list[dict[str, Any]], sort: str, order: str) -> list[dict[str, Any]]:

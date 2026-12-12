@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The open cases and the exposure findings of one inventory asset or of one asset group (#5204): two sections of
+ * the asset page and the asset group page, each a server-paged table (page, sort, search and count read from the
+ * API; the CSV export reads the whole filtered set). An empty section is one line, never an empty table.
+ */
+import { useState } from "react";
+import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
+import { DateTimeCell } from "@/components/ui/date-time-cell";
+import { TruncatedText } from "@/components/ui/truncated-text";
+import { type CtemCaseSummary, type CtemCasesScope, readEveryScopedCase, useCtemCasesForAsset } from "@/hooks/api/useCtemCasesApi";
+import { type AssetFinding, readEveryAssetFinding, useAssetFindings } from "@/hooks/api/useOrganizationAssetsApi";
+import { useFormatter } from "@/i18n";
+import type { DataTableState } from "@/lib/data-table-state";
+import { AssetSection } from "./AssetOverview";
+import { CasePriorityChip, CaseStateChip } from "./cases-shared";
+import { severityLabelKey } from "./ctem-viz";
+import { INVENTORY_PATH, sourceLabel } from "./inventory";
+import { SourceLogo } from "./inventory-icons";
+
+/** Both tables open at 25 rows, the platform's page size; the picker changes it. */
+const PAGE_SIZE = 25;
+
+/** The finding kinds as the page names them. @i18n-keys */
+const KIND_LABELS = {
+  vulnerability: "Vulnerability",
+  misconfiguration: "Misconfiguration",
+  code_flaw: "Code flaw",
+  secret: "Secret",
+  exposure: "Exposure",
+} as const satisfies Record<string, string>;
+
+/** The finding states as the filter and the chip name them. @i18n-keys */
+const STATE_LABELS = { open: "Open (status)", fixed: "Fixed" } as const satisfies Record<string, string>;
+
+const labelOf = (table: Record<string, string>, value: string) => table[value] ?? value;
+
+interface TablePage {
+  index: number;
+  size: number;
+  search: string;
+  sort?: string;
+  order?: "asc" | "desc";
+  states: string[];
+}
+
+const FIRST_PAGE: TablePage = { index: 0, size: PAGE_SIZE, search: "", states: [] };
+
+function pageOf(state: DataTableState): TablePage {
+  return {
+    index: state.page,
+    size: state.pageSize,
+    search: state.search,
+    sort: state.sort?.key,
+    order: state.sort?.direction,
+    states: [...(state.filters.state ?? [])],
+  };
+}
+
+/** The open cases on one asset (by name) or on any asset of one group (by id), each case once. */
+export function ScopedOpenCasesSection({ scope, emptyLabel }: { scope: CtemCasesScope; emptyLabel: string }) {
+  const { t_i18n, intl } = useFormatter();
+  const [page, setPage] = useState<TablePage>(FIRST_PAGE);
+  const cases = useCtemCasesForAsset(scope, {
+    offset: page.index * page.size,
+    limit: page.size,
+    q: page.search,
+    sort: page.sort,
+    order: page.order,
+  });
+  const total = cases.data?.total ?? cases.data?.cases.length ?? 0;
+  const narrowed = page.search.trim() !== "";
+  const date = (value: string | null) => (value ? intl.formatDate(value, { dateStyle: "medium" }) : "");
+  const columns: DataTableColumn<CtemCaseSummary>[] = [
+    {
+      key: "title",
+      header: "Case",
+      cell: (c) => <TruncatedText text={c.title} className="max-w-[24rem] font-medium" />,
+      csv: (c) => c.title,
+      sortValue: (c) => c.title.toLowerCase(),
+    },
+    { key: "state", header: "State", cell: (c) => <CaseStateChip state={c.state} />, csv: (c) => c.state, sortValue: (c) => c.state },
+    { key: "priority", header: "Priority", cell: (c) => <CasePriorityChip priority={c.priority} />, csv: (c) => c.priority, sortValue: (c) => c.priority },
+    { key: "due", header: "Due", cell: (c) => date(c.due_at), csv: (c) => c.due_at, sortValue: (c) => c.due_at, hideable: true },
+  ];
+  return (
+    <AssetSection
+      id="asset-cases"
+      title={t_i18n("Open cases")}
+      count={total}
+      empty={!cases.isLoading && !cases.isError && !narrowed && total === 0}
+      emptyLabel={emptyLabel}
+    >
+      <DataTable<CtemCaseSummary>
+        rows={cases.data?.cases ?? []}
+        columns={columns}
+        rowKey={(c) => c.id}
+        rowHref={(c) => `/ctem/cases/${c.id}`}
+        server={{ total }}
+        onStateChange={(state) => setPage(pageOf(state))}
+        defaultPageSize={PAGE_SIZE}
+        searchPlaceholder={t_i18n("Search cases by title")}
+        noFilters="The open cases of one asset or one asset group: searched, sorted and paged on the server."
+        exportName="ctem-asset-cases"
+        exportRows={() => readEveryScopedCase(scope, { q: page.search, sort: page.sort, order: page.order })}
+        isLoading={cases.isLoading && !cases.data}
+        isError={cases.isError}
+        onRetry={() => void cases.refetch()}
+        emptyLabel={emptyLabel}
+        noResultsLabel={t_i18n("No case matches this search")}
+        rowTestId="ctem-asset-case-row"
+      />
+    </AssetSection>
+  );
+}
+
+/** The exposure findings of one inventory asset or of every asset of one group: open first, newest sighting first. */
+export function ScopedFindingsSection({
+  scope,
+  id,
+  emptyLabel,
+}: {
+  scope: "assets" | "asset-groups";
+  id: string | undefined;
+  emptyLabel: string;
+}) {
+  const { t_i18n } = useFormatter();
+  const [page, setPage] = useState<TablePage>(FIRST_PAGE);
+  const query = { q: page.search, sort: page.sort, order: page.order, state: page.states };
+  const findings = useAssetFindings(scope, id, { ...query, offset: page.index * page.size, limit: page.size });
+  const counts = findings.data?.counts;
+  const all = (counts?.open ?? 0) + (counts?.fixed ?? 0);
+  const narrowed = page.search.trim() !== "" || page.states.length > 0;
+  const columns: DataTableColumn<AssetFinding>[] = [
+    {
+      key: "finding",
+      header: "Finding",
+      cell: (f) => (
+        <div className="min-w-0">
+          <TruncatedText text={f.finding_key} className="max-w-[20rem] font-medium" />
+          {f.title && f.title !== f.finding_key && <TruncatedText text={f.title} className="max-w-[20rem] content-caption text-default-secondary" />}
+        </div>
+      ),
+      csv: (f) => f.finding_key,
+      sortValue: (f) => f.finding_key,
+    },
+    ...(scope === "asset-groups"
+      ? [
+          {
+            key: "asset",
+            header: "Asset",
+            cell: (f: AssetFinding) => <TruncatedText text={f.asset_name} className="max-w-[16rem]" />,
+            csv: (f: AssetFinding) => f.asset_name,
+          } satisfies DataTableColumn<AssetFinding>,
+        ]
+      : []),
+    { key: "kind", header: "Kind", cell: (f) => t_i18n(labelOf(KIND_LABELS, f.kind)), csv: (f) => f.kind, sortValue: (f) => f.kind },
+    {
+      key: "severity",
+      header: "Severity",
+      cell: (f) => t_i18n(severityLabelKey(f.severity)),
+      csv: (f) => f.severity ?? "",
+      sortValue: (f) => f.severity ?? "",
+    },
+    {
+      key: "state",
+      header: "State",
+      cell: (f) => t_i18n(labelOf(STATE_LABELS, f.state)),
+      csv: (f) => f.state,
+      sortValue: (f) => f.state,
+    },
+    {
+      key: "source",
+      header: "Source",
+      cell: (f) => (
+        <span className="inline-flex items-center gap-1.5">
+          <SourceLogo source={f.source_provider} />
+          {sourceLabel(t_i18n, f.source_provider)}
+        </span>
+      ),
+      csv: (f) => f.source_provider,
+      sortValue: (f) => f.source_provider,
+      hideable: true,
+    },
+    { key: "first_seen", header: "First seen", cell: (f) => <DateTimeCell value={f.first_seen_at} />, csv: (f) => f.first_seen_at, sortValue: (f) => f.first_seen_at, hideable: true },
+    { key: "last_seen", header: "Last seen", cell: (f) => <DateTimeCell value={f.last_seen_at} />, csv: (f) => f.last_seen_at, sortValue: (f) => f.last_seen_at },
+  ];
+  return (
+    <AssetSection
+      id="asset-findings"
+      title={t_i18n("Findings")}
+      count={all}
+      empty={!findings.isLoading && !findings.isError && !narrowed && all === 0}
+      emptyLabel={emptyLabel}
+    >
+      <DataTable<AssetFinding>
+        rows={findings.data?.items ?? []}
+        columns={columns}
+        rowKey={(f) => f.id}
+        rowHref={scope === "asset-groups" ? (f) => (f.asset_id ? `${INVENTORY_PATH}/assets/${f.asset_id}` : undefined) : undefined}
+        server={{ total: findings.data?.total ?? 0 }}
+        onStateChange={(state) => setPage(pageOf(state))}
+        defaultPageSize={PAGE_SIZE}
+        searchPlaceholder={t_i18n("Search findings")}
+        filters={[
+          {
+            key: "state",
+            label: "State",
+            options: [
+              { value: "open", label: t_i18n(STATE_LABELS.open) },
+              { value: "fixed", label: t_i18n(STATE_LABELS.fixed) },
+            ],
+            // Ordinal scale: open, then fixed (the lifecycle order).
+            ordered: true,
+          },
+        ]}
+        facetCounts={counts ? { state: { open: counts.open, fixed: counts.fixed } } : undefined}
+        exportName={scope === "asset-groups" ? "ctem-asset-group-findings" : "ctem-asset-findings"}
+        exportRows={() => (id ? readEveryAssetFinding(scope, id, query) : Promise.resolve([]))}
+        isLoading={findings.isLoading && !findings.data}
+        isError={findings.isError}
+        onRetry={() => void findings.refetch()}
+        emptyLabel={emptyLabel}
+        noResultsLabel={t_i18n("No finding matches these filters")}
+        rowTestId="ctem-asset-finding-row"
+      />
+    </AssetSection>
+  );
+}

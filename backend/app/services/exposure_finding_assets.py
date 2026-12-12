@@ -89,7 +89,8 @@ class AssetIndex:
                 continue
             _kind, found = self.index.match(text_value)
             if len(found) == 1:
-                return found[0].id
+                asset_id: uuid.UUID = found[0].id
+                return asset_id
         return None
 
 

@@ -58,6 +58,19 @@ def test_an_issue_the_viewer_cannot_see_never_lists_the_case() -> None:
     assert rows == []
 
 
+def test_an_asset_group_lists_each_case_on_any_of_its_assets_once_and_open_only_drops_resolved() -> None:
+    """#5204: the asset group page's open cases, one row per case even when it names two of the group's assets."""
+    both, db, done = _case("nginx"), _case("postgres"), _case("old")
+    done.state = "resolved"
+    cases = [(both, _rows(both, WEB, DB)), (db, _rows(db, DB)), (done, _rows(done, WEB))]
+    view = _view(WEB, DB)
+    rows, counts = view_of.list_for_viewer(cases, view, asset_names=["WEB-01", "db-01"], open_only=True)
+    assert sorted(r["id"] for r in rows) == sorted([str(both.id), str(db.id)])
+    assert counts == {"new": 2, "resolved": 1}
+    nobody, _ = view_of.list_for_viewer(cases, view, asset_names=[])
+    assert nobody == []
+
+
 def test_no_asset_filters_nothing() -> None:
     web, db = _case("nginx"), _case("postgres")
     rows, _ = view_of.list_for_viewer([(web, _rows(web, WEB)), (db, _rows(db, DB))], _view(WEB, DB), asset="")

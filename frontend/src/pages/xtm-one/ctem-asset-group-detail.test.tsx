@@ -10,7 +10,8 @@ import type { AssetGroupRecord, CanonicalAssetSummary } from "@/hooks/api/useOrg
 import CtemAssetGroupDetail from "./CtemAssetGroupDetail";
 
 const calls = vi.hoisted(() => [] as { q?: string; offset: number; limit: number; filters?: Record<string, readonly string[]> }[]);
-const state = vi.hoisted(() => ({ unresolved: 0, missing: false }));
+const state = vi.hoisted(() => ({ unresolved: 0, missing: false, findings: 0, cases: 0 }));
+const scoped = vi.hoisted(() => ({ findings: [] as unknown[], cases: [] as unknown[] }));
 
 const GROUP = {
   id: "g-1",
@@ -46,6 +47,38 @@ vi.mock("@/hooks/api/useOrganizationAssetsApi", async (importOriginal) => ({
       data: { items: [asset("a-1", "srv-1"), asset("a-2", "srv-2")], total: 2, offset: query.offset, limit: query.limit },
     };
   },
+  useAssetFindings: (...args: unknown[]) => {
+    scoped.findings.push(args);
+    const items = Array.from({ length: state.findings }, (_, i) => ({
+      id: `f-${i}`,
+      source_provider: "tenable",
+      finding_key: `CVE-2026-000${i}`,
+      kind: "vulnerability",
+      severity: "high",
+      state: "open",
+      title: null,
+      source_link: null,
+      first_seen_at: "2026-12-01T00:00:00Z",
+      last_seen_at: "2026-12-10T00:00:00Z",
+      asset_id: "a-1",
+      asset_name: "srv-1",
+    }));
+    return {
+      isLoading: false,
+      isError: false,
+      refetch: () => undefined,
+      data: { items, total: items.length, offset: 0, limit: 25, counts: { open: items.length, fixed: 0 } },
+    };
+  },
+}));
+
+vi.mock("@/hooks/api/useCtemCasesApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/api/useCtemCasesApi")>()),
+  useCtemCasesForAsset: (...args: unknown[]) => {
+    scoped.cases.push(args);
+    const cases = Array.from({ length: state.cases }, (_, i) => ({ id: `c-${i}`, title: `Case ${i}`, state: "new", priority: "high", due_at: null }));
+    return { isLoading: false, isError: false, refetch: () => undefined, data: { cases, total: cases.length } };
+  },
 }));
 
 vi.mock("@/hooks/useAuth", async (importOriginal) => ({
@@ -67,6 +100,34 @@ function renderPage() {
 }
 
 describe("CtemAssetGroupDetail", () => {
+  it("shows the group's open cases and findings before its assets, read by group id and paged (#5204)", () => {
+    state.unresolved = 0;
+    state.missing = false;
+    state.findings = 2;
+    state.cases = 1;
+    scoped.findings.length = 0;
+    scoped.cases.length = 0;
+    renderPage();
+    expect(scoped.cases[scoped.cases.length - 1]).toEqual([{ assetGroup: "g-1" }, expect.objectContaining({ offset: 0, limit: 25 })]);
+    expect(scoped.findings[scoped.findings.length - 1]).toEqual(["asset-groups", "g-1", expect.objectContaining({ offset: 0, limit: 25 })]);
+    expect(screen.getAllByTestId("ctem-asset-case-row")).toHaveLength(1);
+    expect(screen.getAllByTestId("ctem-asset-finding-row")).toHaveLength(2);
+    const order = ["asset-cases", "asset-findings", "asset-group-members"].map((id) => document.getElementById(id));
+    expect(order.every(Boolean)).toBe(true);
+    expect(order[0]!.compareDocumentPosition(order[1]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(order[1]!.compareDocumentPosition(order[2]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("draws one line, never an empty table, when the group has no open case and no finding (#5204)", () => {
+    state.findings = 0;
+    state.cases = 0;
+    renderPage();
+    expect(screen.queryByTestId("ctem-asset-case-row")).toBeNull();
+    expect(screen.queryByTestId("ctem-asset-finding-row")).toBeNull();
+    expect(screen.getByText("No open case on the assets of this group.")).toBeTruthy();
+    expect(screen.getByText("No finding on the assets of this group.")).toBeTruthy();
+  });
+
   it("reads its members from the server filtered on the group, 25 at a time, each row opening its asset", () => {
     state.unresolved = 0;
     state.missing = false;

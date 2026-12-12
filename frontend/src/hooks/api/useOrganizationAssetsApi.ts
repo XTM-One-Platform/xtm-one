@@ -420,6 +420,85 @@ export interface AssetGroupRecord {
 
 const GROUPS_KEY = [...KEY, "groups"] as const;
 
+/** One exposure finding on an inventory asset (`GET /assets/{id}/findings`, `GET /asset-groups/{id}/findings`, #5204). */
+export interface AssetFinding {
+  id: string;
+  source_provider: string;
+  finding_key: string;
+  kind: string;
+  severity: string | null;
+  state: "open" | "fixed";
+  title: string | null;
+  source_link: string | null;
+  first_seen_at: string | null;
+  last_seen_at: string | null;
+  asset_id: string | null;
+  asset_name: string;
+}
+
+export interface AssetFindingPage {
+  items: AssetFinding[];
+  total: number;
+  offset: number;
+  limit: number;
+  /** Every finding of the asset or group by state, the state filter aside. */
+  counts: { open: number; fixed: number };
+}
+
+/** The page, sort, search and state filter of a findings table, as the API reads them. */
+export interface AssetFindingQuery {
+  offset: number;
+  limit: number;
+  q?: string;
+  sort?: string;
+  order?: "asc" | "desc";
+  state?: readonly string[];
+}
+
+/** The rows a findings export reads per request (the API's largest page). */
+const FINDINGS_EXPORT_PAGE = 500;
+
+function findingsPath(scope: "assets" | "asset-groups", id: string, query: AssetFindingQuery): string {
+  const qs = pageQuery({
+    offset: query.offset,
+    limit: query.limit,
+    q: query.q?.trim(),
+    sort: query.sort,
+    order: query.sort ? query.order : undefined,
+    state: query.state,
+  });
+  return `/organization-context/${scope}/${id}/findings?${qs}`;
+}
+
+/**
+ * One page of the findings on an inventory asset or on every asset of an asset group (#5204), paged, sorted,
+ * searched and filtered by state on the server; `counts` gives the open and fixed totals whatever the filter.
+ */
+export function useAssetFindings(scope: "assets" | "asset-groups", id: string | undefined, query: AssetFindingQuery) {
+  const path = id ? findingsPath(scope, id, query) : "";
+  return useQuery<AssetFindingPage>({
+    queryKey: [...KEY, "findings", path],
+    queryFn: () => api.get(path),
+    enabled: Boolean(id),
+    placeholderData: keepPreviousData,
+    throwOnError: false,
+  });
+}
+
+/** Every finding the table's filter, search and sort keep, read page by page: the CSV export (#5204). */
+export async function readEveryAssetFinding(
+  scope: "assets" | "asset-groups",
+  id: string,
+  query: Omit<AssetFindingQuery, "offset" | "limit">,
+): Promise<AssetFinding[]> {
+  const rows: AssetFinding[] = [];
+  for (let offset = 0; ; offset += FINDINGS_EXPORT_PAGE) {
+    const page = await api.get<AssetFindingPage>(findingsPath(scope, id, { ...query, offset, limit: FINDINGS_EXPORT_PAGE }));
+    rows.push(...page.items);
+    if (page.items.length < FINDINGS_EXPORT_PAGE || rows.length >= page.total) return rows;
+  }
+}
+
 /** One asset group with its asset count (`GET /asset-groups/{id}`, #1556). */
 export function useAssetGroup(id: string | undefined) {
   return useQuery<AssetGroupRecord>({

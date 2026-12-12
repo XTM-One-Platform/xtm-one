@@ -24391,5 +24391,14 @@
   "Suggested by {source}": "Suggested by {source}",
   "Set owner": "Set owner",
   "Deleted asset": "Deleted asset",
-  "Deleted asset group": "Deleted asset group"
+  "Deleted asset group": "Deleted asset group",
+  "Code flaw": "Code flaw",
+  "Misconfiguration": "Misconfiguration",
+  "Search cases by title": "Search cases by title",
+  "Search findings": "Search findings",
+  "No case matches this search": "No case matches this search",
+  "No finding matches these filters": "No finding matches these filters",
+  "No finding on this asset.": "No finding on this asset.",
+  "No open case on the assets of this group.": "No open case on the assets of this group.",
+  "No finding on the assets of this group.": "No finding on the assets of this group."
 }
