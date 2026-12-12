@@ -31,6 +31,7 @@ import { Tip } from "@/components/ui/tooltip";
 import { useUpdateProfile } from "@/hooks/api/useAuthApi";
 import { useCtemLoopSetupStatus } from "@/hooks/api/useFleetApi";
 import { useAuth } from "@/hooks/useAuth";
+import { useEnterpriseLocked } from "@/hooks/useEnterpriseUpsell";
 import { useIsXtmOne } from "@/hooks/usePlatformConfig";
 import { useFormatter } from "@/i18n";
 
@@ -56,11 +57,13 @@ export function useDashboardSetupEntry(fleetAutomationsOn: readonly (number | nu
   const { user, isAdmin } = useAuth();
   const isXtmOne = useIsXtmOne();
   const updateProfile = useUpdateProfile();
+  const communityEdition = useEnterpriseLocked();
   const canSetUp = showsCtemLoopSetupEntry(Boolean(isAdmin), Boolean(isXtmOne), Boolean(user?.impersonating));
   const dismissed = user?.organization_context_notice_dismissed ?? null;
-  const status = useCtemLoopSetupStatus(canSetUp && !dismissed?.includes(SETUP_ENTRY_DISMISS_KEY));
+  const status = useCtemLoopSetupStatus(canSetUp && !communityEdition && !dismissed?.includes(SETUP_ENTRY_DISMISS_KEY));
   const shown = dashboardSetupEntryShown({
     canSetUp,
+    communityEdition,
     status: status.data,
     statusLoading: status.isLoading,
     fleetAutomationsOn,

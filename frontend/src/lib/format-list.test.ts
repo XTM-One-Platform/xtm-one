@@ -7,6 +7,9 @@ describe("formatList", () => {
     expect(formatList(["Alpha", "Beta", "Gamma"], "en")).toBe("Alpha, Beta, and Gamma");
     expect(formatList(["Alpha", "Beta"], "fr")).toBe("Alpha et Beta");
     expect(formatList(["Alpha", "Beta"], "es")).toBe("Alpha y Beta");
+    // The CE splash headline names the modules this way (#5185, UX round 1 B1).
+    expect(formatList(["OpenCTI", "OpenAEV", "OpenCRQ"], "ja")).toBe("OpenCTI、OpenAEV、OpenCRQ");
+    expect(formatList(["OpenCTI", "OpenAEV", "OpenCRQ"], "es")).toBe("OpenCTI, OpenAEV y OpenCRQ");
   });
 
   it("returns a single name alone and nothing for none", () => {

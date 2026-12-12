@@ -206,7 +206,7 @@ const DEMO_POSTURE: CtemPosture = {
   products: {
     opencti: { present: true, healthy: true, version: "sample", url: null },
     openaev: { present: true, healthy: true, version: "sample", url: null },
-    opencrq: { present: false, coming_soon: true },
+    opencrq: { present: false, coming_soon: false },
   },
   trend: [61, 63, 62, 65, 67, 66, 69, 71, 70, 73, 75, 78].map((score, i) => ({
     date: `d${i}`,
@@ -314,7 +314,7 @@ const DEMO_POSTURE_FIMI: CtemPosture = {
   products: {
     opencti: { present: true, healthy: true, version: "sample", url: null },
     openaev: { present: false, coming_soon: false },
-    opencrq: { present: false, coming_soon: true },
+    opencrq: { present: false, coming_soon: false },
   },
   trend: [54, 56, 55, 58, 57, 60, 59, 61].map((score, i) => ({ date: `d${i}`, score })),
   blind_spots: [],
@@ -398,7 +398,7 @@ const DEMO_POSTURE_FRAUD: CtemPosture = {
   products: {
     opencti: { present: true, healthy: true, version: "sample", url: null },
     openaev: { present: true, healthy: true, version: "sample", url: null },
-    opencrq: { present: false, coming_soon: true },
+    opencrq: { present: false, coming_soon: false },
   },
   trend: [58, 60, 59, 62, 64, 63, 65, 66].map((score, i) => ({ date: `d${i}`, score })),
   blind_spots: [],
