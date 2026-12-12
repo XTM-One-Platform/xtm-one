@@ -1669,61 +1669,6 @@ def detection_gaps_of(events: list[CtemCaseEvent]) -> list[dict[str, Any]]:
     return list(gaps.values())
 
 
-#: The file extension of a drafted rule's language (#5194): the case page opens each rule as a chat
-#: artifact by this name, so the panel highlights it as the chat does. Unknown languages are text.
-_RULE_EXTENSIONS: dict[str, str] = {
-    "sigma": "sigma",
-    "kql": "kql",
-    "kusto": "kql",
-    "spl": "spl",
-    "splunk": "spl",
-    "yara": "yar",
-    "suricata": "rules",
-    "snort": "rules",
-    "eql": "eql",
-}
-
-
-def detection_rules_of(gaps: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The detection rules the detection desk drafted on the case, one per gap that carries one (#5194).
-
-    Each names the rule (``filename``: the technique and the language's extension, unique on the
-    case), its language, text, gap key and root cause, when it was proposed and the answer's outcome
-    (``None`` while open). Read from :func:`detection_gaps_of`, so a reader sees exactly the rules
-    the case read gives them, with no chat round trip. Pure.
-    """
-    rules: list[dict[str, Any]] = []
-    taken: set[str] = set()
-    for gap in gaps:
-        text = gap.get("rule_draft")
-        if not text:
-            continue
-        language = str(gap.get("rule_language") or "").strip().lower()
-        extension = _RULE_EXTENSIONS.get(language, "txt")
-        technique = normalised_technique(gap.get("technique")) or "rule"
-        stem = re.sub(r"[^A-Za-z0-9.-]+", "-", technique).strip("-") or "rule"
-        name = f"{stem}.{extension}"
-        n = 2
-        while name in taken:
-            name = f"{stem}-{n}.{extension}"
-            n += 1
-        taken.add(name)
-        answer = gap.get("answer") or {}
-        rules.append(
-            {
-                "key": gap.get("key"),
-                "filename": name,
-                "language": language or None,
-                "text": text,
-                "technique": gap.get("technique"),
-                "root_cause": gap.get("root_cause"),
-                "proposed_at": gap.get("proposed_at"),
-                "outcome": answer.get("outcome"),
-            }
-        )
-    return rules
-
-
 #: A control a person accepted as unmet on one asset for one technique (#4384): a residual risk
 #: of a remediation decision (a detection-only fix leaving prevention unmet). From the key
 #: ``<asset>|<technique>|<control>``, to the end of the acceptance (ISO, empty: no end),
@@ -2249,6 +2194,8 @@ def list_for_viewer(
     limit: int = 50,
     offset: int = 0,
     owner_group_ids: Iterable[str] = (),
+    asset_names: Iterable[str] | None = None,
+    open_only: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """One page of the cases this viewer sees and their counts by state.
 
@@ -2262,10 +2209,16 @@ def list_for_viewer(
     it narrows the page, not the counts by state. *owner_user_id* also keeps the
     cases a team owns when *owner_group_ids* (that person's groups) holds the team (#2577).
     A demo case (#3475) is on the page when the caller listed it, never in the counts.
+    *asset_names* (#5204) keeps the cases one of whose visible issues names one of those assets: the cases of
+    an asset group, each case once, the counts included. *open_only* keeps every case not resolved; like
+    *state* it narrows the page, not the counts.
     """
     teams = {str(g) for g in owner_group_ids}
     if asset and asset.strip():
         cases = [(c, members) for c, members in cases if names_asset(members, view, asset)]
+    if asset_names is not None:
+        wanted = {" ".join(str(n).split()).casefold() for n in asset_names if str(n).strip()}
+        cases = [(c, members) for c, members in cases if names_any_asset(members, view, wanted)]
     if primary_asset and primary_asset.strip():
         cases = [(c, members) for c, members in cases if reaches_primary_asset(members, view, primary_asset)]
     rows = [s for s in (summary(c, members, view) for c, members in cases) if s is not None]
@@ -2277,6 +2230,9 @@ def list_for_viewer(
         counts[row["state"]] = counts.get(row["state"], 0) + 1
     if state:
         rows = [r for r in rows if r["state"] == state]
+    if open_only:
+        # The asset page's "Open cases" set: every case not resolved (a mitigated or accepted one stays watched).
+        rows = [r for r in rows if r["state"] != "resolved"]
     if owner_user_id:
         rows = [r for r in rows if r["owner_user_id"] == owner_user_id or r.get("owner_group_id") in teams]
     if priority:
@@ -2358,6 +2314,17 @@ def names_asset(rows: list[CtemCaseIssue], view: ViewerView, asset: str) -> bool
     for row in visible_members(rows, view):
         issue = view.issues.get(_member_id(row))
         if issue is not None and any(" ".join(a.split()).casefold() == wanted for a in issue.assets):
+            return True
+    return False
+
+
+def names_any_asset(rows: list[CtemCaseIssue], view: ViewerView, wanted: set[str]) -> bool:
+    """Whether an issue of the case this viewer sees names one of *wanted* (folded names, #5204)."""
+    if not wanted:
+        return False
+    for row in visible_members(rows, view):
+        issue = view.issues.get(_member_id(row))
+        if issue is not None and any(" ".join(a.split()).casefold() in wanted for a in issue.assets):
             return True
     return False
 
