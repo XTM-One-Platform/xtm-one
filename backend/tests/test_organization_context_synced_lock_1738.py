@@ -53,6 +53,7 @@ def _store(
         source="form",
         sources=None,
         created_at=None,
+        updated_at=None,
         author_user_id=None,
     )
 
@@ -73,6 +74,7 @@ def _store(
             source=kwargs.get("source"),
             sources=kwargs.get("sources"),
             created_at=None,
+            updated_at=None,
             author_user_id=None,
         )
         saved.append(new)

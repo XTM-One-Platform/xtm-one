@@ -56,11 +56,6 @@ profile saved with an id outside the fixture renders the "PIR no longer in OpenC
 PIR ids hold :data:`LAB_OPENCTI_PIRS_ERROR` answers ``unreadable``, and an administrator with no OpenCTI token
 answers ``not_connected``, as the route does.
 
-With ``LAB_ORG_AI_DRAFT=1`` (set by ``lab.py`` unless the declaration's env says ``0``) a Draft with AI request
-(``POST /api/v1/organization-context/ai-draft``) whose description starts ``lab:quota`` is answered the route's
-429 with the platform's quota message, so the dialog's inline quota alert renders on a real answer. Every other
-description goes to the application, whose model call the stub model answers with a proposal set.
-
 With ``LAB_OPENCRQ_SYNC=1`` (set by ``lab.py`` unless the declaration's env says ``0``) Check against OpenCRQ
 (``POST /api/v1/organization-context/opencrq-sync``) answers a deterministic plan, one row of each kind, from
 :data:`LAB_OPENCRQ_PRIMARY_ASSETS` and :data:`LAB_OPENCRQ_ASSETS` through the real ``plan_sync``; Apply answers ``applied``
@@ -1379,41 +1374,6 @@ def stub_opencrq_sync(environ: dict) -> bool:
 stub_opencrq_sync(dict(os.environ))
 
 
-#: The Draft with AI route, and the description prefix ``lab_asgi`` refuses with the quota's 429.
-LAB_ORG_AI_DRAFT_PATH = "/api/v1/organization-context/ai-draft"
-LAB_ORG_AI_DRAFT_QUOTA = "lab:quota"
-#: ``app.services.agent_chat.QUOTA_EXCEEDED_MESSAGE``, copied: importing it here would load the chat service.
-LAB_QUOTA_MESSAGE = (
-    "You have reached your agentic execution quota for the current period. "
-    "Please contact your administrator or wait for the quota to reset."
-)
-
-
-def asks_lab_quota(body: bytes) -> bool:
-    """Whether the multipart *body* of a Draft with AI request carries a description starting ``lab:quota``."""
-    marker = b'name="description"'
-    at = body.find(marker)
-    if at < 0:
-        return False
-    start = body.find(b"\r\n\r\n", at)
-    return start >= 0 and body[start + 4 :].lstrip().startswith(LAB_ORG_AI_DRAFT_QUOTA.encode())
-
-
-async def _read_body(receive) -> tuple[bytes, list[dict]]:
-    """The whole request body and the messages it came in, to replay them to the application."""
-    messages: list[dict] = []
-    body = b""
-    while True:
-        message = await receive()
-        messages.append(message)
-        if message.get("type") != "http.request":
-            break
-        body += message.get("body", b"")
-        if not message.get("more_body"):
-            break
-    return body, messages
-
-
 #: The Nova engine status route ``lab_asgi`` answers as available under ``LAB_NOVA_ENGINE=1``.
 LAB_NOVA_ENGINE_STATUS_PATH = "/api/v1/nova-rules/engine-status"
 
@@ -1662,24 +1622,6 @@ async def application(scope, receive, send):
         await answer_stale_build(scope, receive, send, stale_build)
         return
     answer, status = lab_answer(scope, os.environ.get("LAB_GITHUB_INTEGRATION_ID", "")), 200
-    if (
-        answer is None
-        and os.environ.get("LAB_ORG_AI_DRAFT") == "1"
-        and scope.get("type") == "http"
-        and scope.get("method") == "POST"
-        and scope.get("path") == LAB_ORG_AI_DRAFT_PATH
-    ):
-        body, messages = await _read_body(receive)
-        if asks_lab_quota(body):
-            answer, status = {"detail": LAB_QUOTA_MESSAGE}, 429
-        else:
-            pending = list(messages)
-
-            async def replay():
-                return pending.pop(0) if pending else await receive()
-
-            await backend(scope, replay, send)
-            return
     if answer is None:
         await backend(scope, receive, send)
         return
