@@ -230,6 +230,7 @@ def test_the_primary_asset_index_build_is_pure_and_runs_in_the_cpu_lane() -> Non
     source = inspect.getsource(primary_assets.load_index)
     assert "run_in_cpu_lane(partial(_reachers_of_records" in source
     assert "run_in_cpu_lane(partial(_add_installed" in source
+    assert source.count('lane="bulk"') == 2
     record_id, asset_id = uuid.uuid4(), uuid.uuid4()
     link = primary_assets.Link("billing", "manual", (), "")
     by_asset, asset_ids = primary_assets._reachers_of_records(
@@ -243,13 +244,45 @@ def test_the_primary_asset_index_build_is_pure_and_runs_in_the_cpu_lane() -> Non
 def test_the_identifier_scan_of_an_asset_lookup_runs_in_the_cpu_lane() -> None:
     import inspect
 
-    assert "run_in_cpu_lane(partial(_held_identifiers" in inspect.getsource(store.match_assets_by_identifier)
+    lookup = inspect.getsource(store.match_assets_by_identifier)
+    assert "run_in_cpu_lane(partial(_held_identifiers" in lookup
+    assert 'lane="bulk"' in lookup
     asset_id = uuid.uuid4()
     held, by_reference = store._held_identifiers(
         [(asset_id, "crowdstrike", "aid-1", {"ip": ["10.0.0.5"], "hostname": "web-02"})], {("crowdstrike", "aid-1")}
     )
     assert by_reference == {("crowdstrike", "aid-1"): {asset_id}}
     assert any(asset_id in ids for ids in held.values())
+
+
+async def test_bulk_builds_never_hold_a_place_of_the_gate_lane() -> None:
+    """Review of #5240: seconds-long builds queue on their own lane; a gate step never waits behind them."""
+    import threading
+
+    from app.services import ctem_scope_gate_store as gate_store
+
+    release = threading.Event()
+    running: list[str] = []
+
+    def build() -> str:
+        running.append("bulk")
+        release.wait(5)
+        return "built"
+
+    builds = [asyncio.ensure_future(gate_store.run_in_cpu_lane(build, lane="bulk")) for _ in range(3)]
+    for _ in range(50):
+        if running:
+            break
+        await asyncio.sleep(0.01)
+    started = time.monotonic()
+    decisions = await asyncio.gather(*(gate_store.run_in_cpu_lane(lambda: "decided") for _ in range(4)))
+    waited = time.monotonic() - started
+    assert decisions == ["decided"] * 4
+    assert waited < 1.0
+    assert running == ["bulk"]
+    assert gate_store.BULK_LANE_SIZE == 1
+    release.set()
+    assert await asyncio.gather(*builds) == ["built"] * 3
 
 
 # -- 3. and 7. Load: 1,500 signals within a stated budget, the loop never blocked ---------------------------

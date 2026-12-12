@@ -1846,7 +1846,9 @@ async def match_assets_by_identifier(
 
     # #5235: every source's identifiers normalised (an ipaddress parse per value) in the CPU lane, never on
     # the event loop: on ctem.one this scan held the worker loop about 3 s per case view read.
-    held, by_reference = await run_in_cpu_lane(partial(_held_identifiers, list(sources), set(references.values())))
+    held, by_reference = await run_in_cpu_lane(
+        partial(_held_identifiers, list(sources), set(references.values())), lane="bulk"
+    )
     by_name: dict[str, set[uuid.UUID]] = {}
     names = {_key(v) for v in asked}
     for asset_id, name_key in (

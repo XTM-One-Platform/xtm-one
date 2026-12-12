@@ -1727,7 +1727,7 @@ async def load_index(
     # #5235: the index is built in the CPU lane, never on the event loop: on ctem.one this build (thousands of
     # records, up to MAX_SOFTWARE_ROWS installed rows) held the worker loop 2.5 to 3 s and the signal
     # inbox's recordings, waiting on that loop, ran past their 5 s budget and were left for a retry.
-    by_asset, asset_ids = await run_in_cpu_lane(partial(_reachers_of_records, list(records), record_links))
+    by_asset, asset_ids = await run_in_cpu_lane(partial(_reachers_of_records, list(records), record_links), lane="bulk")
     if asset_ids:
         soft = OrganizationAssetSoftware
         scope = [soft.organization_id == organization_id, soft.asset_id.in_(asset_ids)]
@@ -1746,7 +1746,7 @@ async def load_index(
         ).all()
         if len(installed) > MAX_SOFTWARE_ROWS:
             index.truncated, installed = True, installed[:MAX_SOFTWARE_ROWS]
-        await run_in_cpu_lane(partial(_add_installed, by_asset, list(installed)))
+        await run_in_cpu_lane(partial(_add_installed, by_asset, list(installed)), lane="bulk")
     index.reachers = [r for r in by_asset.values() if r.links]
     return index
 
