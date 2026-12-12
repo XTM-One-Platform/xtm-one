@@ -80,6 +80,8 @@ import { conversationAgentId } from "@/lib/general-assistant-stand-in";
 import { isLiveRunnerActivity, renderedCommandIds } from "@/lib/runner-activity";
 import { initialChatAgent, saveBlobAs, unavailableDefaultChatAgent } from "@/lib/utils";
 import { ConversationFilesPanel } from "@/pages/chat/ConversationFilesPanel";
+import { ArtifactSurface } from "@/components/chat-panel/ArtifactPanel";
+import { ArtifactOpenerProvider, useChatArtifacts } from "@/pages/chat/artifacts-context";
 import { ContinueInChannelDialog } from "@/pages/chat/ContinueInChannelDialog";
 import { ContinueWithAgentDialog } from "@/components/chat/ContinueWithAgentDialog";
 import { RunnerActivityBlock } from "@/pages/chat/RunnerActivity";
@@ -171,7 +173,9 @@ export default function ChatPanelPage() {
   /* ---------- The conversation on screen ---------- */
   // A turn in flight this page follows no stream of (come back to, or
   // reloaded, during it): the conversation is read again until it ends.
-  const frames = useTurnFrames(conversationId);
+  // The text files the agent writes open live in the artifact panel (#5194).
+  const artifacts = useChatArtifacts(conversationId);
+  const frames = useTurnFrames(conversationId, { onToolProgress: artifacts.onProgress });
   const conversationQuery = useConversation(conversationId ?? "", {
     notFoundIsOrdinary: true,
     followTurn: !frames.working,
@@ -711,6 +715,7 @@ export default function ChatPanelPage() {
   const disabledComposerControls = readOnly || frames.working;
   return (
     <ChatFrame>
+      <ArtifactOpenerProvider value={artifacts.open}>
       <ChatActionsContext.Provider value={chatActions}>
         <XtmChatPanel
           ref={panelRef}
@@ -798,6 +803,15 @@ export default function ChatPanelPage() {
           holdSendsDuringTurn
         />
       </ChatActionsContext.Provider>
+      </ArtifactOpenerProvider>
+      <ArtifactSurface
+        state={artifacts.state}
+        placement={artifacts.placement}
+        onPlacementChange={artifacts.setPlacement}
+        onOpen={(id) => artifacts.dispatch({ type: "open", id })}
+        onSelectVersion={(index) => artifacts.dispatch({ type: "select-version", index })}
+        onClose={() => artifacts.dispatch({ type: "close" })}
+      />
 
       {filingConfirm}
       <SourcePackPicker

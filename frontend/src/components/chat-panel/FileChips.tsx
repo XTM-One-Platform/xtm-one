@@ -34,6 +34,8 @@ import { inlineChipClass } from "./inline-chip";
 import { fileCardFacts, newerRevisionId, type FileCardFacts } from "@/pages/chat/file-revisions";
 import { useFileRevision } from "@/pages/chat/file-revisions-context";
 import { useDeletedFileNotice } from "@/pages/chat/deleted-file-notice";
+import { artifactLanguage } from "@/pages/chat/artifacts";
+import { useArtifactOpener } from "@/pages/chat/artifacts-context";
 import {
   authenticatedDownload,
   formatFileSize,
@@ -249,6 +251,23 @@ function LiveFileChip({
       : formatFileSize(att.size);
   const timeLabel = facts.createdAt ? formatTime(facts.createdAt) : null;
   const hasDetails = !!(facts.fileId || facts.shaPrefix);
+  // A text file is an artifact where the page shows them (#5194): the card
+  // opens it in the panel; elsewhere it stays a download.
+  const openArtifact = useArtifactOpener();
+  const isArtifact = !!openArtifact && !!att.download_url && !!att.file_id && artifactLanguage(att.filename) !== null;
+  const { toast } = useToast();
+  const onOpenArtifact = useCallback(async () => {
+    if (!openArtifact) return;
+    try {
+      await openArtifact(att);
+    } catch (err) {
+      toast({
+        title: t_i18n("The artifact could not be opened"),
+        description: downloadErrorDescription(err, att.filename, t_i18n),
+        variant: "error",
+      });
+    }
+  }, [openArtifact, att, toast, t_i18n]);
 
   // Informational card: only the download button (and the newer-version link) is interactive.
   return (
@@ -298,6 +317,19 @@ function LiveFileChip({
         </Tip>
         <NewerVersionLink fileId={att.file_id} />
       </div>
+      {isArtifact && (
+        <IconButton
+          type="button"
+          variant="default"
+          priority="secondary"
+          size="md"
+          data-testid="file-chip-open-artifact"
+          onClick={onOpenArtifact}
+          aria-label={t_i18n("Open {filename}", { filename: att.filename })}
+          className="shrink-0"
+          icon={<DsIcon name="panel-right" size={16} aria-hidden />}
+        />
+      )}
       {att.download_url && (
         // The design system's icon button: a fixed square with the DS radius.
         // The hand-made `rounded-full p-2` button it replaces took the line
