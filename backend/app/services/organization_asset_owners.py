@@ -334,9 +334,17 @@ async def default_owner_ref(db: AsyncSession, organization_id: uuid.UUID | None)
 
 
 async def effective_owners(
-    db: AsyncSession, organization_id: uuid.UUID, asset_ids: Sequence[uuid.UUID]
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    asset_ids: Sequence[uuid.UUID],
+    *,
+    exclude: Mapping[uuid.UUID, Iterable[uuid.UUID]] | None = None,
 ) -> dict[uuid.UUID, EffectiveOwner]:
-    """The effective owner of each canonical asset of *asset_ids* (asset > smallest owned group > default)."""
+    """The effective owner of each canonical asset of *asset_ids* (asset > smallest owned group > default).
+
+    *exclude* names, per asset, the groups it never inherits an owner from (the case routing's
+    #5114 rule: a web application in a dynamic endpoints group is not the hosts' owner's).
+    """
     from app.models.organization_asset import OrganizationAsset
     from app.models.organization_asset_record import (
         OrganizationAssetGroup,
@@ -389,10 +397,12 @@ async def effective_owners(
     sizes = await group_member_counts(db, organization_id) if group_names else {}
     default = await default_owner_ref(db, organization_id)
     out: dict[uuid.UUID, EffectiveOwner] = {}
+    skipped = {a: set(gs) for a, gs in (exclude or {}).items()}
     for asset_id in ids:
         groups = [
             GroupOwner(g, group_names[g], sizes.get(g, 0), owners.get(("asset_group", str(g))))
             for g in groups_of.get(asset_id, ())
+            if g not in skipped.get(asset_id, ())
         ]
         key = keys.get(asset_id)
         own = owners.get(("asset", key)) if key else None
