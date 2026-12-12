@@ -29,11 +29,10 @@ _NO_DB = cast(AsyncSession, None)
 
 
 def _row(profile: dict[str, Any] | None, version: int = 2) -> SimpleNamespace:
-    # #5187: the profile is one row with a revision, saved in place (updated_at).
     return SimpleNamespace(
         organization_id=None,  # no asset records read: the session is a stub
-        revision=version,
-        updated_at=datetime(2026, 11, 13, 6, 0, tzinfo=UTC),
+        version=version,
+        created_at=datetime(2026, 11, 13, 6, 0, tzinfo=UTC),
         source="form",
         profile=profile,
     )
@@ -134,7 +133,7 @@ def test_the_index_is_generated_from_the_model() -> None:
     list_fields = {
         field
         for field, info in oc.OrganizationProfile.model_fields.items()
-        if get_origin(info.annotation) is list and field not in ("regions", "fx_rates")
+        if get_origin(info.annotation) is list and field not in ("regions", "onboarding_skipped", "fx_rates")
     }
     # The object fields read as a category (#11543, #1691): their rules or settings are their rows.
     assert {c.field for c in cats.CATEGORIES if c.field} == list_fields | {"prioritization_policy", "attack_surface"}
@@ -247,8 +246,12 @@ async def test_a_stored_category_selection_is_ignored_no_row_reaches_the_prompt(
 
     sizes = {"assets": 10_000, "software": 2_000, "asset_groups": 12, "primary_assets": 7}
     await _with(monkeypatch, platform=True, profile=BIG_STACK, categories=["software"], sizes=sizes)
+    # The inventory line comes with the "Inventory and findings" tile (#5222).
     agent = SimpleNamespace(
-        id=uuid.uuid4(), organization_context_mode="inherit", organization_context_categories=["software"]
+        id=uuid.uuid4(),
+        organization_context_mode="inherit",
+        organization_context_categories=["software"],
+        builtin_tool_ids=["inventory"],
     )
     assignment = SimpleNamespace(organization_context_mode="inherit", organization_context_categories=["software"])
     for text in (
@@ -261,6 +264,11 @@ async def test_a_stored_category_selection_is_ignored_no_row_reaches_the_prompt(
         for name in INVENTORY_QUERY_TOOLS:
             assert name in text
         assert len(text) <= inj.SUMMARY_MAX_CHARS + 1 + inj.INVENTORY_LINE_MAX_CHARS
+    # Company context alone (#5222): the profile, no inventory line and no inventory function.
+    bare = SimpleNamespace(id=uuid.uuid4(), organization_context_mode="inherit", builtin_tool_ids=["web"])
+    text = await inj.organization_summary_for(_NO_DB, agent=bare)
+    assert text and "Inventory:" not in text
+    assert not any(name in text for name in INVENTORY_QUERY_TOOLS)
 
 
 def test_the_inventory_line_is_bounded_and_empty_without_sizes() -> None:

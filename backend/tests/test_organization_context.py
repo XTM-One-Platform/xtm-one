@@ -47,11 +47,11 @@ FULL = {
 def _row(profile: dict, version: int = 3, source: str = "form"):
     return SimpleNamespace(
         organization_id=None,  # no asset records read: the session is a stub
-        revision=version,
+        version=version,
         profile=profile,
         source=source,
         author_user_id=uuid.uuid4(),
-        updated_at=datetime(2026, 11, 5, 18, 0, tzinfo=UTC),
+        created_at=datetime(2026, 11, 5, 18, 0, tzinfo=UTC),
     )
 
 
@@ -112,7 +112,7 @@ def test_an_agent_reads_no_profile_as_every_field_missing_and_no_guess():
 def test_an_agent_reads_the_filled_fields_quarantined_and_the_missing_ones_named():
     partial = {k: v for k, v in FULL.items() if k not in ("size", "loaded_hourly_rate")}
     text = oc.render_for_agent(_row(partial))
-    assert "saved 2026-11-05 18:00 UTC" in text
+    assert "version 3" in text
     assert "Fields not filled: organization size, loaded hourly rate." in text
     assert "Cite the fields you used" in text
     assert "UNTRUSTED" in text
@@ -136,16 +136,15 @@ def test_the_tool_is_core_read_only_and_survives_a_deny_list():
     from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
 
     definitions, executor = build_organization_context_tool()
-    # The inventory query functions ride with the profile read (#2443), each core like it.
-    assert [d.name for d in definitions] == [ORGANIZATION_CONTEXT_TOOL, *INVENTORY_QUERY_TOOLS]
+    # The company context offers the profile alone (#5222): the inventory reads are the inventory tile's.
+    assert [d.name for d in definitions] == [ORGANIZATION_CONTEXT_TOOL]
     assert all(d.core for d in definitions)
     # Optional arguments only: a tracked organization (#9157), a category by page (#11533); none reads the primary.
     assert set(definitions[0].input_schema["properties"]) == {"organization", "category", "query", "offset", "limit"}
     assert definitions[0].input_schema["required"] == []
-    assert set(executor.tool_names) == {ORGANIZATION_CONTEXT_TOOL, *INVENTORY_QUERY_TOOLS}
+    assert not set(executor.tool_names) & set(INVENTORY_QUERY_TOOLS)
     assert [d.name for d in apply_tool_deny_list(definitions, [ORGANIZATION_CONTEXT_TOOL])] == [
-        ORGANIZATION_CONTEXT_TOOL,
-        *INVENTORY_QUERY_TOOLS,
+        ORGANIZATION_CONTEXT_TOOL
     ]
 
 
@@ -168,7 +167,7 @@ async def test_the_tool_reads_the_current_version(monkeypatch):
     result = await executor.execute_tool(
         ToolCall(id="1", name=ORGANIZATION_CONTEXT_TOOL, arguments={})
     )
-    assert "saved 2026-11-05 18:00 UTC" in str(result.content)
+    assert "version 7" in str(result.content)
 
 
 async def test_a_fleet_member_run_starts_from_the_profile(monkeypatch):
@@ -188,7 +187,7 @@ async def test_a_fleet_member_run_starts_from_the_profile(monkeypatch):
     monkeypatch.setattr(oc, "ctem_fleet", _ctem)
     text = await oc.fleet_run_context(None, uuid.uuid4())  # type: ignore[arg-type]
     assert text.startswith(f"\n\n{oc.FLEET_RUN_CONTEXT_HEADER}\n")
-    assert "saved 2026-11-05 18:00 UTC" in text
+    assert "version 4" in text
     assert "Fields not filled: loaded hourly rate." in text
     assert "UNTRUSTED" in text
 

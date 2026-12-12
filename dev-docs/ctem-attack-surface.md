@@ -36,11 +36,13 @@ provider picker lists the connected integrations whose provider is in
 so a new reader shows up there with no frontend change. Every other profile
 save carries the four fields whole (`toForm` / `fromForm`).
 
-Agents set them like any profile field: `update_organization`
-(administrator, saved in place at once, #5187) accepts the three
+Agents set them with `update_ctem_signals_settings` of the signals tile
+(administrator, a new version at once; `update_organization` refuses them and
+names that write, #5222) and `propose_organization_context_change`
+(a pending proposal an administrator accepts field by field) accept the three
 paths `owned_domains`, `address_ranges` and `attack_surface` on the primary
 profile (`PROPOSABLE_EXPOSURE_PATHS` in
-`services/organization_profile_changes.py`); the profile model validates them
+`services/organization_context_proposals.py`); the profile model validates them
 (an invalid CIDR is refused with its reason). A tracked organization has none.
 
 ## 2. The pass

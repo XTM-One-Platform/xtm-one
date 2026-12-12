@@ -257,11 +257,11 @@ def render_summary(
         labels = dict(CONTRACT_FIELDS)
         missing = [labels[path] for path in run_missing]
         tail = "Not filled: " + (", ".join(missing) if missing else "none") + ". Never guess a missing field."
-        head = f"{SUMMARY_HEADER}\nThe organization you work for."
+        head = f"{SUMMARY_HEADER}\nThe organization you work for (profile version {row.version})."
         body = wrap_untrusted(json.dumps(facts, ensure_ascii=False), "organization profile", stable=True)
         return "\n".join([head, body, tail])[:SUMMARY_MAX_CHARS]
     head = (
-        f"{SUMMARY_HEADER}\nThe organization you work for. "
+        f"{SUMMARY_HEADER}\nThe organization you work for (profile version {row.version}). "
         "The rest is in the categories below: read only the one your work needs with "
         'get_organization(category="software", query="cisco") (it pages); category="*" lists them.'
     )
@@ -386,6 +386,17 @@ async def assignment_run_organization_context(
     return "", await organization_summary_for(db, agent=agent, assignment=assignment)
 
 
+def holds_inventory_tile(agent: object) -> bool:
+    """Whether *agent* is bound to the "Inventory and findings" tile (a retired id renamed to it included)."""
+    from app.services.builtin_tool_aliases import current_group_id
+    from app.services.builtin_tools.inventory_tile import INVENTORY_GROUP
+
+    groups = getattr(agent, "builtin_tool_ids", None) if agent is not None else None
+    if not isinstance(groups, (list, tuple, set, frozenset)):
+        return False
+    return INVENTORY_GROUP in {current_group_id(str(g)) for g in groups}
+
+
 async def organization_summary_for(
     db: AsyncSession,
     *,
@@ -414,6 +425,9 @@ async def organization_summary_for(
             ctem_work=await ctem_work_for(db, agent),
             asset_counts=await agent_list_counts(db, row.organization_id),
         )
+        # The inventory line names the tile's functions: only an agent bound to it gets it (#5222).
+        if not holds_inventory_tile(agent):
+            return basic
         inventory = render_inventory_line(await _inventory_sizes(db, row))
         return basic + (f"\n{inventory}" if inventory else "")
     except Exception as exc:  # context, never a reason to fail a turn
