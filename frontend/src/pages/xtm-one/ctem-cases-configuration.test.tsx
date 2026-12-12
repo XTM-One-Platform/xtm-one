@@ -1,0 +1,174 @@
+// CTEM > Cases > Configuration (#5131): the Exposure policy tab, moved from CTEM > Inventory (#1511, UX round 1 on
+// #1540), and the Risk and response tab, moved from Settings. A reader sees the cards at rest and the page never meets
+// an administrators-only route (B1); an administrator edits the policy thresholds from the policy card's own Edit (B2).
+// The former Inventory path lands on the Exposure policy tab, the former Settings path on Risk and response.
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+
+import { api } from "@/lib/api";
+import { renderWithProviders } from "@/testing/providers";
+import CtemInventory from "./CtemInventory";
+import CtemCasesConfiguration, { RetiredRiskRedirect } from "./CtemCasesConfiguration";
+
+const auth = vi.hoisted(() => ({ isAdmin: false, isLoading: false }));
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => auth }));
+// CTEM pages run in XTM One mode only: Risk and response is drawn there.
+vi.mock("@/hooks/usePlatformConfig", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/usePlatformConfig")>()),
+  useIsXtmOne: () => true,
+}));
+
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn(), postForm: vi.fn() },
+}));
+
+vi.mock("@/lib/commands/CommandsProvider", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/commands/CommandsProvider")>()),
+  useCommandSections: () => {},
+}));
+
+const get = vi.mocked(api.get);
+
+/** The routes the API answers 403 to a reader (require_admin). */
+const ADMIN_ONLY = [
+  "/organization-context/syncs",
+  "/organization-context/sources",
+  "/organization-context/pirs",
+  "/organization-context/proposals",
+  "/organization-context/ticketing/sync-options",
+  "/organization-context/versions",
+];
+
+const PROFILE = {
+  version: 2,
+  source: "form",
+  created_at: "2026-11-20T10:00:00Z",
+  author_user_id: null,
+  profile: {
+    name: "Acme",
+    sector: "Finance",
+    sub_sector: "",
+    regions: ["FR"],
+    size: "",
+    primary_assets: [],
+    software: [],
+    pir_ids: [],
+    risk_appetite: { annual_loss_threshold: null, approval_threshold: null },
+    loaded_hourly_rate: null,
+    currency: "EUR",
+    ticketing: { integration: "", project: "" },
+  },
+  missing_fields: [],
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  get.mockImplementation(async (path: string) => {
+    if (!auth.isAdmin && ADMIN_ONLY.some((route) => path.startsWith(route))) {
+      throw Object.assign(new Error("Admin privileges required"), { status: 403 });
+    }
+    if (path === "/organization-context") return PROFILE;
+    if (path === "/organization-context/attack-surface/providers") return { providers: ["shodan"] };
+    if (path === "/organization-context/pirs") return { pirs: [], unavailable: null };
+    if (path.startsWith("/organization-context/syncs") || path.startsWith("/organization-context/sources")) return [];
+    return [];
+  });
+});
+
+function LocationProbe() {
+  const location = useLocation();
+  return <span data-testid="location-probe">{location.pathname + location.search}</span>;
+}
+
+function page(path = "/ctem/cases/configuration") {
+  // As the app: a query error with no data on screen throws to the page's error boundary (main.tsx).
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity, throwOnError: true }, mutations: { retry: false } } });
+  return renderWithProviders(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/ctem/inventory/:tab?" element={<CtemInventory />} />
+        <Route path="/ctem/cases/configuration/:tab?" element={<CtemCasesConfiguration />} />
+        <Route path="/settings/organization/profile/risk" element={<RetiredRiskRedirect />} />
+      </Routes>
+      <LocationProbe />
+    </MemoryRouter>,
+    client,
+  );
+}
+
+describe("CTEM > Cases > Configuration (#5131)", () => {
+  it("draws two tabs, Exposure policy then Risk and response, with Back to Cases", async () => {
+    auth.isAdmin = false;
+    page();
+    const tabs = await screen.findAllByRole("tab");
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["Exposure policy", "Risk and response"]);
+    expect(screen.getByRole("tab", { name: "Exposure policy" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("button", { name: /Back to Cases/ })).toBeTruthy();
+  });
+
+  it("lands the former Inventory Exposure policy path on the Exposure policy tab, its card kept", async () => {
+    page("/ctem/inventory/exposure?card=outside_lens");
+    await waitFor(() => expect(screen.getByTestId("location-probe").textContent).toBe("/ctem/cases/configuration?card=outside_lens"));
+    // The Inventory draws no Exposure policy tab any more.
+    cleanup();
+    page("/ctem/inventory");
+    await screen.findAllByRole("tab");
+    expect(screen.queryByRole("tab", { name: "Exposure policy" })).toBeNull();
+  });
+
+  it("lands the former Settings Risk and response path on the Risk and response tab, its card kept", async () => {
+    page("/settings/organization/profile/risk?card=ticketing");
+    await waitFor(() => expect(screen.getByTestId("location-probe").textContent).toBe("/ctem/cases/configuration/risk?card=ticketing"));
+  });
+
+  it("shows a reader the Risk and response values read-only, never an administrators-only read", async () => {
+    auth.isAdmin = false;
+    page("/ctem/cases/configuration/risk");
+    expect(await screen.findByTestId("settings.organization.risk")).toBeTruthy();
+    expect(screen.getByText("Version 2, saved Nov 20, 2026, 10:00 AM from the form", { exact: false })).toBeTruthy();
+    expect(screen.queryByTestId("settings.organization.edit")).toBeNull();
+    expect(screen.queryByTestId("settings.organization.draft-open")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Edit/ })).toBeNull();
+    expect(screen.queryByText("Admin privileges required")).toBeNull();
+    const called = get.mock.calls.map(([path]) => String(path));
+    expect(called.filter((path) => ADMIN_ONLY.some((route) => path.startsWith(route)))).toEqual([]);
+  });
+
+  it("gives an administrator the profile's Draft and Edit on Risk and response", async () => {
+    auth.isAdmin = true;
+    page("/ctem/cases/configuration/risk");
+    expect(await screen.findByTestId("settings.organization.edit")).toBeTruthy();
+    expect(screen.getByTestId("settings.organization.draft-open")).toBeTruthy();
+    auth.isAdmin = false;
+  });
+});
+
+describe("CTEM > Cases > Configuration, Exposure policy tab", () => {
+  it("shows a reader the three cards at rest and never reads an administrators-only route (UX r1 B1 on #1540)", async () => {
+    auth.isAdmin = false;
+    page();
+    expect(await screen.findByText("Owned domains and outside lens")).toBeTruthy();
+    expect(screen.getByText("Prioritization policy")).toBeTruthy();
+    expect(screen.getByText("Evidence health")).toBeTruthy();
+    expect(screen.queryByText("Admin privileges required")).toBeNull();
+    const called = get.mock.calls.map(([path]) => String(path));
+    expect(called.filter((path) => ADMIN_ONLY.some((route) => path.startsWith(route)))).toEqual([]);
+    // No Edit for a reader, and no sentence pointing at one.
+    expect(screen.queryByTestId("settings.organization.edit-prioritization_policy")).toBeNull();
+    expect(screen.queryByText(/Edit to start from the recommended policy/)).toBeNull();
+  });
+
+  it("opens the policy thresholds from the policy card's own Edit for an administrator (UX r1 B2 on #1540)", async () => {
+    auth.isAdmin = true;
+    page();
+    const card = await screen.findByTestId("settings.organization.prioritization-policy");
+    fireEvent.click(await within(card).findByTestId("settings.organization.edit-prioritization_policy"));
+    expect(within(card).getByLabelText(/CVSS minimum/)).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Use the recommended policy" })).toBeTruthy();
+    auth.isAdmin = false;
+  });
+});

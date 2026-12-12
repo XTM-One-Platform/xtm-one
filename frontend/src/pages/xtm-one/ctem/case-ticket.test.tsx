@@ -110,7 +110,7 @@ describe("CaseTicketChip", () => {
   });
 
   it("says no ticketing is connected, with the settings link, only when asked", () => {
-    const ticketing = { connected: false, reason: "No ticketing connected", settings: "/settings/organization?card=ticketing" };
+    const ticketing = { connected: false, reason: "No ticketing connected", settings: "/ctem/cases/configuration/risk?card=ticketing" };
     const { unmount } = renderWithProviders(
       <MemoryRouter>
         <CaseTicketChip tickets={[]} ticketing={ticketing} showNotConnected />

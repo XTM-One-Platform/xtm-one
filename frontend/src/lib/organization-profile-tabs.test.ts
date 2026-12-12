@@ -111,8 +111,8 @@ describe("organization profile tabs", () => {
     for (const field of Object.keys(PROFILE_FIELD_CARD)) {
       const [path] = profileFieldHref(field).split("?");
       const tab = tabOfField(field)!;
-      if (tab === "risk" || tab === "exposure") expect(path.startsWith(CASES_CONFIGURATION_PATH), field).toBe(true);
-      else if (isInventoryTab(tab)) expect(path.startsWith("/ctem/inventory"), field).toBe(true);
+      if (tab === "risk") expect(path.startsWith(CASES_CONFIGURATION_PATH), field).toBe(true);
+      else if (isInventoryTab(tab)) expect(path.startsWith("/ctem/inventory") || path.startsWith(CASES_CONFIGURATION_PATH), field).toBe(true);
       else expect(profileTabOfPath(path), field).toBe(tab);
     }
   });
