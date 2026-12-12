@@ -24411,5 +24411,10 @@
   "Resize the artifact panel": "Redimensionner le panneau de l'artefact",
   "The artifact could not be opened": "L'artefact n'a pas pu être ouvert",
   "Open {filename}": "Ouvrir {filename}",
-  "Drafted detection rules": "Règles de détection rédigées"
+  "Drafted detection rules": "Règles de détection rédigées",
+  "Edit {filename}": "Modifier {filename}",
+  "Discard your changes?": "Abandonner vos modifications ?",
+  "Your edit of {filename} is not saved.": "Votre modification de {filename} n'est pas enregistrée.",
+  "Saved as a new version": "Enregistré comme nouvelle version",
+  "This version is not stored yet.": "Cette version n'est pas encore enregistrée."
 }
