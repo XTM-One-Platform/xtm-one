@@ -208,7 +208,7 @@ async def _run_opencrq(
     if isinstance(connection, str):
         return OutboundPlan(error=f"OpenCRQ: {connection}"), ids
     base_url, headers = connection
-    serves_assets, serves_evidence = await ocrq_out._served(base_url, headers)
+    serves_assets, serves_evidence, serves_weakness = await ocrq_out.served_features(base_url, headers)
     plan = OutboundPlan(platform="opencrq")
     if not serves_evidence or not serves_assets:
         plan.evidence = crq.EvidencePlan(error=crq.NEEDS_OPENCRQ_EVIDENCE).summary()
@@ -256,6 +256,7 @@ async def _run_opencrq(
         trpc=call,
         serves=True,
         apply=apply and not errors,
+        weakness=serves_weakness,
     )
     if errors:
         ev_plan.error = "; ".join(errors)[:500]

@@ -286,14 +286,29 @@ def push_answers(result: Any) -> dict[str, tuple[str, str]]:
 
 async def _served(base_url: str, headers: Any) -> tuple[bool, bool]:
     """``(asset push served, evidence push served)`` of the connected OpenCRQ, one manifest read (fail closed)."""
+    assets, evidence, _weakness = await served_features(base_url, headers)
+    return assets, evidence
+
+
+async def served_features(base_url: str, headers: Any) -> tuple[bool, bool, bool]:
+    """``(asset push, evidence push, weakness evidence)`` the connected OpenCRQ serves, one manifest read.
+
+    Fail closed. The third is whether its evidence input takes a ``weakness`` (OpenCRQ-Platform/opencrq#762):
+    an older OpenCRQ refuses a finding without ``cveId``, and one refused item fails the whole batch.
+    """
     from app.integrations.providers.opencrq.procedure_manifest import read_manifest
-    from app.services.exposure_distribution_opencrq import EVIDENCE_PROCEDURE, EVIDENCE_WITHDRAW_PROCEDURE
+    from app.services.exposure_distribution_opencrq import (
+        EVIDENCE_PROCEDURE,
+        EVIDENCE_WITHDRAW_PROCEDURE,
+        accepts_weakness,
+    )
 
     manifest = await read_manifest(base_url, headers)
     if manifest is None:
-        return False, False
+        return False, False, False
     assets = manifest.serves(PUSH_PROCEDURE) and manifest.serves(WITHDRAW_PROCEDURE)
-    return assets, assets and manifest.serves(EVIDENCE_PROCEDURE) and manifest.serves(EVIDENCE_WITHDRAW_PROCEDURE)
+    evidence = assets and manifest.serves(EVIDENCE_PROCEDURE) and manifest.serves(EVIDENCE_WITHDRAW_PROCEDURE)
+    return assets, evidence, evidence and accepts_weakness(manifest)
 
 
 async def _read_supporting_assets(base_url: str, headers: Any, tenant: str) -> tuple[list[dict[str, Any]], str | None]:

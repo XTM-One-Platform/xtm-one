@@ -14,7 +14,8 @@ Rules (#4639):
   device finding before the match; an unresolved or ambiguous asset is now a counted skip);
 - one evidence per asset and CVE: OpenCRQ's ``upsertPushedEvidence`` (OpenCRQ-Platform/opencrq#713) merges
   XTM One as one more source beside its own connectors, idempotent on ``(source, externalId)``; a finding
-  with no CVE is skipped (OpenCRQ's evidence is keyed on a CVE);
+  with no CVE goes as a ``weakness`` (a code flaw, a misconfiguration) when the connected OpenCRQ's input
+  names it (OpenCRQ-Platform/opencrq#762, read from its manifest), else it is a counted ``no_cve`` skip;
 - closure: a finding this sync pushed that is fixed, purged or left the filters is withdrawn
   (``withdrawPushedEvidence``, XTM One's report only), never after a cut read or a failed push;
 - batches of :data:`PUSH_BATCH`; the first error stops the run (back-pressure, a 429 included) and
@@ -57,6 +58,45 @@ DEFAULT_KINDS: tuple[str, ...] = ("vulnerability", "code_flaw", "misconfiguratio
 _ASSET_KEY_FIELDS: tuple[str, ...] = ("cloud_resource_id", "hostname", "fqdn", "serial", "device_id", "external_id")
 _CVE = re.compile(r"^CVE-\d{4}-\d{4,}$", re.IGNORECASE)
 _SOURCE_CHARS = re.compile(r"[^a-z0-9_.-]+")
+#: OpenCRQ's cap on a pushed weakness (OpenCRQ-Platform/opencrq#762).
+WEAKNESS_MAX = 512
+#: The finding key prefixes of a non-CVE finding (:func:`exposure_findings.finding_key`).
+_KEY_PREFIXES: tuple[str, ...] = ("check:", "code:")
+_MAX_SCHEMA_WALK = 12
+
+
+def accepts_weakness(manifest: Any) -> bool:
+    """Whether the OpenCRQ *manifest* takes a ``weakness`` in ``upsertPushedEvidence`` (opencrq#762)."""
+    procedures = getattr(manifest, "procedures", None) or {}
+    entry = procedures.get(EVIDENCE_PROCEDURE) if isinstance(procedures, Mapping) else None
+    return isinstance(entry, Mapping) and _names_property(entry.get("input"), "weakness", 0)
+
+
+def _names_property(schema: Any, name: str, depth: int) -> bool:
+    if depth > _MAX_SCHEMA_WALK:
+        return False
+    if isinstance(schema, Mapping):
+        props = schema.get("properties")
+        if isinstance(props, Mapping) and name in props:
+            return True
+        return any(_names_property(v, name, depth + 1) for v in schema.values())
+    if isinstance(schema, list):
+        return any(_names_property(v, name, depth + 1) for v in schema)
+    return False
+
+
+def weakness_of(finding: Mapping[str, Any]) -> str:
+    """The ``weakness`` text of a non-CVE finding: ``<source>: <check or rule>``, else its title (pure)."""
+    key = str(finding.get("finding_key") or "").strip()
+    for prefix in _KEY_PREFIXES:
+        if key.startswith(prefix):
+            key = key[len(prefix) :]
+            break
+    what = key or str(finding.get("title") or "").strip()
+    if not what:
+        return ""
+    provider = str(finding.get("source_provider") or "").strip().lower()
+    return (f"{provider}: {what}" if provider else what)[:WEAKNESS_MAX]
 
 
 def is_evidence_key(key: str) -> bool:
@@ -186,24 +226,42 @@ class EvidencePlan:
             "complete": self.complete,
             "in_scope": self.in_scope,
             "sample": [
-                {"cve": b["cveId"], "source": b["source"], "asset_id": a, "status": b["status"]}
+                {
+                    "cve": b.get("cveId"),
+                    "weakness": b.get("weakness"),
+                    "source": b["source"],
+                    "asset_id": a,
+                    "status": b["status"],
+                }
                 for _, a, b in self.push[:20]
             ],
             "error": self.error,
         }
 
 
-def evidence_body(finding: Mapping[str, Any], asset_ref: Mapping[str, str]) -> dict[str, Any] | None:
-    """The ``upsertPushedEvidence`` item of one finding (a :func:`exposure_findings.to_dict` row), or ``None``."""
+def evidence_body(
+    finding: Mapping[str, Any], asset_ref: Mapping[str, str], *, weakness: bool = False
+) -> dict[str, Any] | None:
+    """The ``upsertPushedEvidence`` item of one finding (a :func:`exposure_findings.to_dict` row), or ``None``.
+
+    A CVE finding names its ``cveId``; with *weakness* (the OpenCRQ takes one, opencrq#762) a finding with
+    no CVE names its ``weakness`` instead (exactly one of the two).
+    """
     cve = str(finding.get("finding_key") or "").strip().upper()
     finding_id = str(finding.get("id") or "").strip()
-    if not _CVE.match(cve) or not finding_id:
+    if not finding_id:
+        return None
+    if _CVE.match(cve):
+        named: dict[str, str] = {"cveId": cve}
+    elif weakness and (text := weakness_of(finding)):
+        named = {"weakness": text}
+    else:
         return None
     body: dict[str, Any] = {
         "source": source_name(str(finding.get("source_provider") or "")),
         "externalId": finding_id[:256],
         "asset": dict(asset_ref),
-        "cveId": cve,
+        **named,
         "status": "fixed" if finding.get("state") == "fixed" else "open",
         "observedAt": finding.get("last_seen_at") or finding.get("first_seen_at"),
         "severity": (str(finding.get("severity") or "")[:32] or None),
@@ -221,12 +279,13 @@ def plan_evidence(
     previous: Mapping[str, str],
     *,
     complete: bool = True,
+    weakness: bool = False,
 ) -> EvidencePlan:
     """The findings to push and to withdraw (pure).
 
     *pushed_assets* is ``{XTM One asset id: OpenCRQ supporting asset id or ""}`` of the assets this run
     pushes; *previous* the evidence keys this sync pushed before. A finding whose asset is not pushed, is
-    named by no single asset, or carries no CVE is skipped and counted.
+    named by no single asset, or carries no CVE while the OpenCRQ takes no *weakness* is skipped and counted.
     """
     plan = EvidencePlan(complete=complete)
     wanted: set[str] = set()
@@ -240,7 +299,7 @@ def plan_evidence(
             continue
         supporting = pushed_assets.get(asset_id) or ""
         ref = {"supportingAssetId": supporting} if _is_uuid(supporting) else {"sourceAssetId": asset_id}
-        body = evidence_body(finding, ref)
+        body = evidence_body(finding, ref, weakness=weakness)
         if body is None:
             plan.skip("no_cve")
             continue
@@ -299,8 +358,11 @@ async def run_evidence(
     trpc: Any,
     serves: bool,
     apply: bool,
+    weakness: bool = False,
 ) -> tuple[EvidencePlan, dict[str, str]]:
     """Plan and, with *apply*, push and withdraw; ``(plan, evidence ids after the run)``.
+
+    *weakness*: the OpenCRQ takes a finding with no CVE as a weakness (:func:`accepts_weakness`).
 
     *trpc* is ``async (procedure, label, input) -> (result, err)`` bound to the sync owner's OpenCRQ
     connection and tenant, so the push runs as that user.
@@ -315,7 +377,7 @@ async def run_evidence(
     findings, complete = await read_findings(db, organization_id, filters)
     # #5062 gate filter: with the box on, only the case-backed findings leave; the rest is a counted skip.
     kept, not_cases = await gate_filter(db, organization_id, findings, filters)
-    plan = plan_evidence(kept, asset_key_index(assets), pushed_assets, previous, complete=complete)
+    plan = plan_evidence(kept, asset_key_index(assets), pushed_assets, previous, complete=complete, weakness=weakness)
     plan.in_scope = len(findings)
     if not_cases:
         plan.skipped[NOT_A_CASE] = not_cases
