@@ -130,9 +130,34 @@ def test_5091_a_kept_launch_that_runs_unsafe_steps_names_them_and_asks_a_confirm
     launch = next(o for o in out["options"] if o["label"] == "Launch on the target groups")
     assert launch.get("confirm") is True
     assert "Copy browser credentials" in launch["effect"] and "unsafe as built" in launch["effect"]
+    # Whether an option leaves the steps out is never inferred from its wording: it is confirmed too.
     safe = next(o for o in out["options"] if o["label"] == "Validate the safe steps only")
-    assert "confirm" not in safe
+    assert safe.get("confirm") is True and "Copy browser credentials" in safe["effect"]
     assert _recommended(out)["label"] == "Validate the safe steps only"
+
+
+@pytest.mark.parametrize(
+    ("label", "effect"),
+    [
+        ("Launch on the sample hosts", "Runs all 10 steps, unsafe ones included, without decoys."),
+        ("Run on the safe sandbox group", "Runs the scenario on 2 hosts."),
+        ("Start now and skip the review", "Plays every step as built."),
+    ],
+)
+def test_5091_incidental_wording_never_skips_the_unsafe_confirmation(label: str, effect: str) -> None:
+    found = _found({**_PARTIAL, "unsafe_steps": [{"step": "Copy browser credentials", "reason": "real passwords"}]})
+    ask = {
+        "question": "Run?",
+        "options": [
+            {"key": "g", "label": label, "effect": effect},
+            {"key": "c", "label": "Do not run and clean up", "effect": "Delete the scenario."},
+        ],
+        "recommendation": "g",
+    }
+    out = scenario_mod.complete_ask(ask, found, None, "APT-X")
+    launch = next(o for o in out["options"] if o["label"] == label)
+    assert launch.get("confirm") is True
+    assert "Copy browser credentials" in launch["effect"]
 
 
 def test_5091_without_agent_launch_or_unsafe_marker_the_stock_launch_stays() -> None:

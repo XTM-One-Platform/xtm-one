@@ -1132,13 +1132,6 @@ def _runs(option: Mapping[str, Any]) -> bool:
     return bool(_RUNS.search(f"{_words(option.get('label'))} {_words(option.get('effect'))}"))
 
 
-#: An option that says it leaves the unsafe steps out or replaces them (#5091): it does not run them.
-_SAFE_RUN = re.compile(
-    r"\b(?:safe|decoys?|local only|swap|swaps|swapped|replace|replaces|replaced|without|skip|skips|excludes?)\b",
-    re.I,
-)
-
-
 def _stock_launch_wanted(given: list[Mapping[str, Any]], ask: Mapping[str, Any], found: Mapping[str, Any]) -> bool:
     """Whether a partial card adds the stock launch of the playable part (pure, #4817, #5091).
 
@@ -1159,19 +1152,19 @@ def _stock_launch_wanted(given: list[Mapping[str, Any]], ask: Mapping[str, Any],
 
 
 def _guard_unsafe(option: dict[str, Any], source: Mapping[str, Any], found: Mapping[str, Any]) -> dict[str, Any]:
-    """*option* naming the unsafe steps and asking a confirmation when it may run them (pure, #5091).
+    """*option* naming the unsafe steps and asking a confirmation when it runs the scenario (pure, #5091).
 
-    A kept option that runs the scenario and does not say it leaves the unsafe steps out (decoys, the safe
-    steps only, local-only versions) runs them as built: its effect names them first and the card asks the
-    person to confirm it.
+    Every kept option that runs the scenario (:func:`_runs`) names the steps judged unsafe as built first and
+    asks the person to confirm it, whatever its wording: whether an option leaves those steps out is never
+    inferred from its free text ("without decoys", "the safe sandbox group" do not leave them out), so the
+    person reads the steps and confirms the option replaces or skips them before it runs.
     """
     from app.services.decision_ask import MAX_EFFECT_CHARS, fit
 
     steps = unsafe_steps(found)
-    text = f"{_words(source.get('label'))} {_words(source.get('effect'))}"
-    if not steps or not _runs(source) or _SAFE_RUN.search(text):
+    if not steps or not _runs(source):
         return option
-    warning = f"Runs {_unsafe_phrase(steps)}."
+    warning = f"Confirm: {_unsafe_phrase(steps)}, run unless this option replaces them."
     effect = str(option.get("effect") or "").strip()
     if warning not in effect:
         effect = fit(f"{warning} {effect}".strip(), MAX_EFFECT_CHARS)
