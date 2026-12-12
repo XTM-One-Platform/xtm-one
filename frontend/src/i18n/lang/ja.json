@@ -24368,5 +24368,14 @@
   "Owner saved": "所有者を保存しました",
   "The owner was not saved": "所有者を保存できませんでした",
   "Device user": "デバイスのユーザー",
-  "Its assets inherit it unless set on the asset": "アセットで設定されていない限り、所属アセットに継承されます"
+  "Its assets inherit it unless set on the asset": "アセットで設定されていない限り、所属アセットに継承されます",
+  "Use the inherited owner ({owner}, from {group})": "継承された所有者を使用 ({owner}、{group} から)",
+  "Use the default case owner ({owner})": "ケースの既定の所有者を使用 ({owner})",
+  "Owner set on the asset removed": "資産に設定した所有者を削除しました",
+  "Suggested owners to map": "対応付けが必要な所有者の候補",
+  "Owners a source suggested that match no account email and no team name. Set the owner of each asset or asset group by hand; the suggestion leaves the list.": "ソースが提案した所有者のうち、どのアカウントのメールアドレスにもチーム名にも一致しないものです。各資産または資産グループの所有者を手動で設定すると、その候補は一覧から消えます。",
+  "Suggested by {source}": "{source} の提案",
+  "Set owner": "所有者を設定",
+  "Deleted asset": "削除された資産",
+  "Deleted asset group": "削除された資産グループ"
 }
