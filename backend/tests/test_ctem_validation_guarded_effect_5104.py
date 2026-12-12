@@ -112,10 +112,23 @@ def test_5104_a_patch_launch_keeps_both_its_case_closing_rule_and_its_coverage_s
 def test_5104_the_warning_names_fewer_steps_before_the_closing_sentence_is_dropped() -> None:
     steps = [{"step": f"Step {n} " + "x" * 50, "reason": "r"} for n in range(3)]
     tail = scenario_mod.PATCH_AGENT_NOT_CLOSING.strip()
-    effect = "A" * 160 + ". " + tail
-    out = scenario_mod._guarded_effect(steps, effect)
+    sentence = "A" * 160 + "."
+    out = scenario_mod._guarded_effect(steps, f"{sentence} {tail}")
     assert len(out) <= MAX_EFFECT_CHARS and out.endswith(tail)
     assert out.startswith("Confirm: 3 steps judged unsafe as built")
+    # The sentence fits under no warning naming three or two steps: one step is named, the sentence kept whole,
+    # never a cut prefix under the longer warning.
+    assert "(Step 0 " in out and "and 2 more)" in out and "Step 1 " not in out
+    assert sentence in out and CUT_MARK not in out
+
+
+def test_5104_a_cut_prefix_comes_only_when_no_warning_leaves_room_for_a_whole_sentence() -> None:
+    steps = [{"step": f"Step {n} " + "x" * 50, "reason": "r"} for n in range(3)]
+    tail = scenario_mod.PATCH_AGENT_NOT_CLOSING.strip()
+    out = scenario_mod._guarded_effect(steps, "A" * 400 + ". " + tail)
+    assert len(out) <= MAX_EFFECT_CHARS and out.endswith(tail)
+    assert out.startswith("Confirm: 3 steps judged unsafe as built (Step 0 ")
+    assert "Step 2 " in out and CUT_MARK in out
 
 
 def test_5104_an_effect_that_fits_is_the_warning_then_the_effect_as_before() -> None:

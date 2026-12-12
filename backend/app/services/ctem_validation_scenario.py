@@ -1229,17 +1229,21 @@ def _guarded_effect(steps: list[dict[str, str]], effect: str) -> str:
         if body.endswith(CUT_MARK):
             ends = [i for i, char in enumerate(body) if char in ".!?"]
             body = body[: ends[-1] + 1] if ends else ""
-        for warning in warnings:
-            room = MAX_EFFECT_CHARS - len(warning) - len(tail) - (2 if tail else 1)
-            if room < 0:
-                continue
+        rooms = [
+            (warning, room)
+            for warning in warnings
+            if (room := MAX_EFFECT_CHARS - len(warning) - len(tail) - (2 if tail else 1)) >= 0
+        ]
+        # Whole sentences under any warning first: a warning naming fewer steps wins over a cut prefix.
+        for warning, room in rooms:
             kept = fit_sentences(body, room, _keeps_guarded)
-            if not kept and body and room >= _MIN_GUARDED_BODY:
-                kept = fit(body, room)
             text = " ".join(part for part in (warning, kept, tail) if part)
             if kept or not body:
                 return text
             fallback = fallback or text
+        for warning, room in rooms:
+            if room >= _MIN_GUARDED_BODY:
+                return " ".join(part for part in (warning, fit(body, room), tail) if part)
     return fallback or fit(whole, MAX_EFFECT_CHARS)
 
 
