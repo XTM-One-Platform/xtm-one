@@ -5809,6 +5809,18 @@ async def _answerer_is_admin(db: Any, uid: uuid.UUID) -> bool:
     return bool(role == "admin")
 
 
+def accepts_risk_option(correlation_key: object, option: dict[str, Any]) -> bool:
+    """Whether *option* accepts the risk of a CTEM remediation decision keyed *correlation_key* (#5174). Pure."""
+    from app.services import ctem_gate_answer
+
+    found = ctem_gate_answer.gate_key(correlation_key)
+    return (
+        found is not None
+        and found[0] == ctem_gate_answer.REMEDIATION_GATE
+        and ctem_gate_answer.accepts_risk(option.get("key"), option.get("label"))
+    )
+
+
 async def answer_work_item(
     work_item_id: str,
     *,
@@ -5819,6 +5831,8 @@ async def answer_work_item(
     acting_as: str | None = None,
     writer: CompanyManagedWriter,
     in_conversation: dict[str, str] | None = None,
+    accepted_until: datetime | None = None,
+    from_card: bool = False,
 ) -> dict | None:
     """A person answers the decision an item waits for (#9437, slice 3).
 
@@ -5843,6 +5857,11 @@ async def answer_work_item(
     ``conversation_id``, ``conversation_link`` and ``agent`` are stored on
     ``payload.answer`` with ``via: chat``, and the note reads "ANSWERED in chat
     by <answered_by>: ... (conversation <link>)".
+
+    *from_card*: the answer comes from the decision card (the API). An accept-risk option of a
+    CTEM remediation decision answered there takes *text* as the reason and *accepted_until* as
+    the review date, and moves the case to ``accepted_risk`` (#5174,
+    ``ctem_gate_answer.apply_answer``); either missing refuses the answer, nothing written.
 
     Raises :class:`WorkItemNotWaitingError` when the item does not wait for
     a person (not ``needs_human``, or finished) and ``ValueError`` for an
@@ -5897,6 +5916,12 @@ async def answer_work_item(
                 # The option's answer is the typed value (#4794): never recorded without it.
                 raise ValueError(NEEDS_TEXT_MESSAGE)
             key, label = chosen["key"], chosen.get("label") or chosen["key"]
+            if from_card and accepts_risk_option(item.correlation_key, chosen):
+                from app.services.ctem_gate_answer import check_acceptance
+
+                # Accepting the risk on the card records it (#5174): a reason and a review date, from a person.
+                check_acceptance(by=uid, reason=words, accepted_until=accepted_until)
+        accepting = from_card and chosen is not None and accepts_risk_option(item.correlation_key, chosen)
         answer: dict[str, Any] = {"answered_at": now.isoformat()}
         if ask.get("question") or item.blocked_reason:
             answer["question"] = ask.get("question") or item.blocked_reason
@@ -5905,6 +5930,8 @@ async def answer_work_item(
             answer["label"] = label
         if words:
             answer["text"] = words
+        if accepting and accepted_until is not None:
+            answer["accepted_until"] = accepted_until.isoformat()
         if answered_by:
             answer["answered_by"] = answered_by
         if acting_as:
@@ -6154,8 +6181,19 @@ async def answer_work_item(
                         now=now,
                     )
             elif not group_answer:
-                # The label too: an option labelled "Accept the risk: ..." starts nothing (#5170).
-                await ctem_gate_answer.apply_answer(db, item, option=key, label=label, by=gate_by, now=now)
+                # The label too: an option labelled "Accept the risk: ..." starts nothing (#5170), unless
+                # the card carried its reason and review date: the case is then accepted (#5174).
+                await ctem_gate_answer.apply_answer(
+                    db,
+                    item,
+                    option=key,
+                    label=label,
+                    by=gate_by,
+                    now=now,
+                    reason=words if accepting else None,
+                    accepted_until=accepted_until if accepting else None,
+                    from_card=accepting,
+                )
             unapplied = False
             if item.status == "open":
                 from app.services.work_item_answer_consumers import UNAPPLIED_KEY, has_answer_consumer
