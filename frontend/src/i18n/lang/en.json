@@ -24391,5 +24391,14 @@
   "Connect OpenCRQ": "Connect OpenCRQ",
   "Waiting for AI": "Waiting for AI",
   "Unify OpenCTI, OpenAEV and OpenCRQ into a single continuous threat exposure management loop: discovery, validation, risk quantification and mobilization.": "Unify OpenCTI, OpenAEV and OpenCRQ into a single continuous threat exposure management loop: discovery, validation, risk quantification and mobilization.",
-  "Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ": "Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ"
+  "Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ": "Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ",
+  "Code flaw": "Code flaw",
+  "Misconfiguration": "Misconfiguration",
+  "Search cases by title": "Search cases by title",
+  "Search findings": "Search findings",
+  "No case matches this search": "No case matches this search",
+  "No finding matches these filters": "No finding matches these filters",
+  "No finding on this asset.": "No finding on this asset.",
+  "No open case on the assets of this group.": "No open case on the assets of this group.",
+  "No finding on the assets of this group.": "No finding on the assets of this group."
 }

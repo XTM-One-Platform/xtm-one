@@ -24391,5 +24391,14 @@
   "Connect OpenCRQ": "Connecter OpenCRQ",
   "Waiting for AI": "En attente de l'IA",
   "Unify OpenCTI, OpenAEV and OpenCRQ into a single continuous threat exposure management loop: discovery, validation, risk quantification and mobilization.": "Unifiez OpenCTI, OpenAEV et OpenCRQ en une seule boucle continue de gestion de l'exposition aux menaces : découverte, validation, quantification du risque et mobilisation.",
-  "Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ": "Conçu par Filigran : l'équipe derrière OpenCTI, OpenAEV & OpenCRQ"
+  "Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ": "Conçu par Filigran : l'équipe derrière OpenCTI, OpenAEV & OpenCRQ",
+  "Code flaw": "Faille de code",
+  "Misconfiguration": "Mauvaise configuration",
+  "Search cases by title": "Rechercher des cas par titre",
+  "Search findings": "Rechercher des constats",
+  "No case matches this search": "Aucun cas ne correspond à cette recherche",
+  "No finding matches these filters": "Aucun constat ne correspond à ces filtres",
+  "No finding on this asset.": "Aucun constat sur cet actif.",
+  "No open case on the assets of this group.": "Aucun cas ouvert sur les actifs de ce groupe.",
+  "No finding on the assets of this group.": "Aucun constat sur les actifs de ce groupe."
 }
