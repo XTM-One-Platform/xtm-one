@@ -37,7 +37,7 @@ import {
   type CtemAddedSource,
   type CtemSourceRef,
 } from "@/hooks/api/useCtemSignalsApi";
-import { useAuth } from "@/hooks/useAuth";
+import { useCtemRights } from "@/hooks/useCtemRights";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { readTableState, storedPageSize, type DataTableDefaults } from "@/lib/data-table-state";
 import { useFormatter } from "@/i18n";
@@ -139,7 +139,8 @@ const SOURCES_SORT = { key: "name", direction: "asc" } as const;
  */
 function SourcesTab() {
   const { t_i18n } = useFormatter();
-  const { isAdmin } = useAuth();
+  // Every CTEM right reads the sources (#5130); only an administrator adds, pauses, resumes or removes one.
+  const { configure: isAdmin } = useCtemRights();
   const { toast } = useToast();
   const [searchParams] = useSearchParams();
   // The view is a display choice of this tab, not a route (path routes gate #10203): kept in the component.
@@ -163,18 +164,10 @@ function SourcesTab() {
       offset: table.page * table.pageSize,
       limit: table.pageSize,
     },
-    isAdmin,
   );
-  const catalog = useCtemSourceCatalog(isAdmin);
+  const catalog = useCtemSourceCatalog();
   const { data: pathData } = useCtemSignalPaths();
   const pathLabel = new Map((pathData?.paths ?? []).map((p) => [p.id, t_i18n(p.label)]));
-  if (!isAdmin) {
-    return (
-      <p className="content-base text-default-secondary" data-testid="ctem-signals-sources-admin-only">
-        {t_i18n("Only an administrator sees and changes the signal sources.")}
-      </p>
-    );
-  }
   const rows = sources.data?.sources ?? [];
   const pathNames = (r: CtemAddedSource) => r.paths.map((p) => pathLabel.get(p) ?? p).join(", ");
   const kindsText = (r: CtemAddedSource) => (r.kinds ?? []).map((k) => t_i18n(findingKindLabel(k))).join(", ");
@@ -309,7 +302,7 @@ function SourcesTab() {
   return (
     <div className="space-y-3" data-testid="ctem-signals-sources">
       {ConfirmEl}
-      <AddSourceDialog open={adding} onOpenChange={setAdding} />
+      {isAdmin && <AddSourceDialog open={adding} onOpenChange={setAdding} />}
       <SegmentedFilter
         options={(Object.keys(SOURCES_VIEW_LABEL) as SourcesView[]).map((key) => ({ key, label: t_i18n(SOURCES_VIEW_LABEL[key]) }))}
         value={view}
@@ -319,7 +312,7 @@ function SourcesTab() {
         testId="ctem-signals-sources-view"
       />
       {view === "matrix" ? (
-        <SignalsRoutingMatrix />
+        <SignalsRoutingMatrix readOnly={!isAdmin} />
       ) : (
       <DataTable
         rows={rows}
@@ -352,39 +345,49 @@ function SourcesTab() {
           },
         ]}
         toolbar={
-          <Button className="gap-1.5" onClick={() => setAdding(true)} data-testid="ctem-signals-add-source">
-            <Icon name="plus" size={16} aria-hidden />
-            {t_i18n("Add source")}
-          </Button>
+          isAdmin ? (
+            <Button className="gap-1.5" onClick={() => setAdding(true)} data-testid="ctem-signals-add-source">
+              <Icon name="plus" size={16} aria-hidden />
+              {t_i18n("Add source")}
+            </Button>
+          ) : undefined
         }
-        selection={{
-          selected,
-          onChange: setSelected,
-          actions: (
-            <span className="flex gap-2">
-              <Button variant="secondary" size="sm" onClick={() => run("pause", selectedRefs)}>
-                {t_i18n("Pause")}
-              </Button>
-              <Button variant="secondary" size="sm" onClick={() => run("resume", selectedRefs)}>
-                {t_i18n("Resume")}
-              </Button>
-              <Button variant="secondary" size="sm" onClick={() => void remove(selectedRefs, routedOf(selectedRows))}>
-                {t_i18n("Remove")}
-              </Button>
-            </span>
-          ),
-        }}
-        rowActions={(r) => (
-          <OverflowMenu
-            label={t_i18n("Actions for {name}", { name: r.name })}
-            items={[
-              r.paused
-                ? { id: "resume", label: t_i18n("Resume"), glyph: "circle-play", onSelect: () => run("resume", [r]) }
-                : { id: "pause", label: t_i18n("Pause"), glyph: "circle-stop", onSelect: () => run("pause", [r]) },
-              { id: "remove", label: t_i18n("Remove"), glyph: "trash-2", destructive: true, separatorBefore: true, onSelect: () => void remove([r], r.paths.length) },
-            ]}
-          />
-        )}
+        selection={
+          isAdmin
+            ? {
+                selected,
+                onChange: setSelected,
+                actions: (
+                  <span className="flex gap-2">
+                    <Button variant="secondary" size="sm" onClick={() => run("pause", selectedRefs)}>
+                      {t_i18n("Pause")}
+                    </Button>
+                    <Button variant="secondary" size="sm" onClick={() => run("resume", selectedRefs)}>
+                      {t_i18n("Resume")}
+                    </Button>
+                    <Button variant="secondary" size="sm" onClick={() => void remove(selectedRefs, routedOf(selectedRows))}>
+                      {t_i18n("Remove")}
+                    </Button>
+                  </span>
+                ),
+              }
+            : undefined
+        }
+        rowActions={
+          isAdmin
+            ? (r) => (
+                <OverflowMenu
+                  label={t_i18n("Actions for {name}", { name: r.name })}
+                  items={[
+                    r.paused
+                      ? { id: "resume", label: t_i18n("Resume"), glyph: "circle-play", onSelect: () => run("resume", [r]) }
+                      : { id: "pause", label: t_i18n("Pause"), glyph: "circle-stop", onSelect: () => run("pause", [r]) },
+                    { id: "remove", label: t_i18n("Remove"), glyph: "trash-2", destructive: true, separatorBefore: true, onSelect: () => void remove([r], r.paths.length) },
+                  ]}
+                />
+              )
+            : undefined
+        }
         defaultSort={SOURCES_SORT}
         defaultPageSize={SOURCES_PAGE_SIZE}
         storageKey={SOURCES_STORAGE_KEY}
@@ -397,10 +400,12 @@ function SourcesTab() {
         emptyContent={
           <div className="space-y-2 content-base text-default-secondary" data-testid="ctem-signals-sources-empty">
             <p>{t_i18n("No signal source added. Add the integrations you want signals from, then route them to trigger paths.")}</p>
-            <Button className="gap-1.5" onClick={() => setAdding(true)}>
-              <Icon name="plus" size={16} aria-hidden />
-              {t_i18n("Add source")}
-            </Button>
+            {isAdmin && (
+              <Button className="gap-1.5" onClick={() => setAdding(true)}>
+                <Icon name="plus" size={16} aria-hidden />
+                {t_i18n("Add source")}
+              </Button>
+            )}
           </div>
         }
         rowTestId="ctem-signals-source-row"

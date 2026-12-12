@@ -30,6 +30,7 @@ import { useToast } from "@/components/ui/toast";
 import { Input } from "@/components/ui/input";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useMe, useUserDirectoryByIds } from "@/hooks/api/useAuthApi";
+import { useCtemRights } from "@/hooks/useCtemRights";
 import {
   CTEM_CASE_LIST_KEY,
   cachedCaseSummary,
@@ -117,7 +118,7 @@ import { owningTeam } from "./ctem/case-owner-why";
 import { CASE_STATE_LABEL, CaseOwner, CaseOwnerTeam, CaseStateChip, CaseToValidateChip } from "./ctem/cases-shared";
 import { EntityHeaderMoreActions, EntityPageHeader } from "@/components/ui/entity-page-header";
 import type { OverflowMenuItem } from "@/components/ui/overflow-menu";
-import { caseActionDef, caseHeaderActions, type CaseActionId } from "./ctem/case-actions";
+import { caseActionDef, caseHeaderActions, primaryCaseAction, type CaseActionId } from "./ctem/case-actions";
 import { useCaseActionDialogs } from "./ctem/CasesBulkActions";
 import { useCaseDelete } from "./ctem/CasesDeleteAction";
 
@@ -278,6 +279,7 @@ export default function CtemCaseDetail() {
   const { t_i18n, intl } = useFormatter();
   const { toast } = useToast();
   const { data: me } = useMe();
+  const ctemRights = useCtemRights();
   const { data: kase, isLoading, error, isError, refetch } = useCtemCase(id);
   const agenticLicensed = useAgenticAIEnabled();
   const { data: caseRuns } = useCtemCaseRuns(id, agenticLicensed);
@@ -821,8 +823,9 @@ export default function CtemCaseDetail() {
   // (secondary first), every other case action in the More actions menu, disabled with its reason
   // when the state refuses it. Before remediation a person starts it (with an owner, #1503); in
   // remediation or validation they resolve it.
-  const header = caseHeaderActions(kase.state, true, caseDelete.allowed);
-  const primaryKind = header.buttons[header.buttons.length - 1] as "start" | "resolve" | "reopen";
+  // A CTEM viewer reads the case and chats about it, never acts on it (#5130): no Accept risk, no primary, no menu.
+  const header = caseHeaderActions(kase.state, ctemRights.decide, caseDelete.allowed);
+  const primaryKind = (header.buttons[header.buttons.length - 1] ?? primaryCaseAction(kase.state)) as "start" | "resolve" | "reopen";
   const primary = { label: t_i18n(caseActionDef(primaryKind).label), kind: primaryKind };
   const runAction = (action: CaseActionId) => {
     if (action === "merge") setMergeAsked(true);
@@ -915,11 +918,13 @@ export default function CtemCaseDetail() {
                 {t_i18n("Accept risk")}
               </Button>
             )}
-            <Button onClick={() => open(primary.kind)}>
-              {primary.label}
-            </Button>
+            {header.buttons.length > 0 && (
+              <Button onClick={() => open(primary.kind)} data-testid="ctem-case-primary-action">
+                {primary.label}
+              </Button>
+            )}
             {/* Every other case action, the same set as the Cases bulk bar (#1751), at every width. */}
-            <EntityHeaderMoreActions items={[]} menuOnly={moreActions} />
+            {moreActions.length > 0 && <EntityHeaderMoreActions items={[]} menuOnly={moreActions} />}
           </>
         }
       />

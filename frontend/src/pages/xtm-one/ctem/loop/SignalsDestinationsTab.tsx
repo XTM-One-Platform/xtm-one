@@ -43,7 +43,7 @@ import {
   type DestinationModuleView,
   type DestinationPreview,
 } from "@/hooks/api/useCtemSignalsApi";
-import { useAuth } from "@/hooks/useAuth";
+import { useCtemRights } from "@/hooks/useCtemRights";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { CTEM_PRODUCT_INFO, INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
@@ -624,8 +624,9 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
 
 export function SignalsDestinationsTab() {
   const { t_i18n } = useFormatter();
-  const { isAdmin: admin } = useAuth();
-  const { data, isError, refetch } = useDestinationModules(admin);
+  // Every CTEM right reads the destinations (#5130); `admin` keeps the switches and settings an administrator's.
+  const { configure: admin } = useCtemRights();
+  const { data, isError, refetch } = useDestinationModules();
   const byModule = new Map((data?.modules ?? []).map((m) => [m.module, m]));
   return (
     // The @container makes @3xl:grid-cols-3 apply: three cards side by side at 1080 and 1728 (UX r1 B4 on #4670).

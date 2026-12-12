@@ -16,6 +16,7 @@ import { Icon } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { useAuth } from "@/hooks/useAuth";
+import { useCtemRights } from "@/hooks/useCtemRights";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import type { CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
@@ -86,6 +87,8 @@ export function useAttentionWhy(now: number): (attention: CaseAttention) => stri
 export function CasesAttentionBand({ cases, now, weights }: { cases: CtemCaseSummary[]; now: number; weights: CaseAttentionWeights }) {
   const { t_i18n } = useFormatter();
   const { isAdmin } = useAuth();
+  // A CTEM viewer gets the link to the case, never the action (#5130).
+  const { decide } = useCtemRights();
   const [editing, setEditing] = useState(false);
   const whyOf = useAttentionWhy(now);
   const top = rankByAttention(cases, now, weights).slice(0, ATTENTION_BAND_SIZE);
@@ -125,7 +128,7 @@ export function CasesAttentionBand({ cases, now, weights }: { cases: CtemCaseSum
                   </div>
                 </div>
                 <div className="shrink-0" data-testid="ctem-cases-attention-next">
-                  {NEXT_ACTION_DIALOG[attention.next] ? (
+                  {decide && NEXT_ACTION_DIALOG[attention.next] ? (
                     <CasesBulkActions cases={[kase]} only={NEXT_ACTION_DIALOG[attention.next]} onDone={() => undefined} />
                   ) : (
                     <Link to={`/ctem/cases/${kase.id}`} className="whitespace-nowrap content-compact text-accent hover:underline">

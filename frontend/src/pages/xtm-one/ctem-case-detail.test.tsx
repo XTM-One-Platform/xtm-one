@@ -39,6 +39,11 @@ vi.mock("./ctem/CaseWorkCard", async (importOriginal) => {
   };
 });
 
+// The case actions follow the CTEM decide right (#5130); the chat stays for everyone who reads the case.
+const rights = vi.hoisted(() => ({ decide: true, configure: false }));
+vi.mock("@/hooks/useCtemRights", () => ({ useCtemRights: () => rights }));
+vi.mock("./ctem/CaseChatButton", () => ({ CaseChatButton: () => <button type="button" data-testid="ctem-case-chat">Chat</button> }));
+
 vi.mock("@/hooks/api/useAuthApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useAuthApi")>()),
   useMe: () => ({ data: { id: "u1", ctem_vertical: "cyber" } }),
@@ -137,6 +142,32 @@ function page(client?: QueryClient) {
     ...(client ? [client] : []),
   );
 }
+
+describe("CtemCaseDetail header actions by CTEM right (#5130)", () => {
+  it("shows a CTEM decide member Accept risk, the next step and the More actions menu, with the chat", async () => {
+    rights.decide = true;
+    page();
+    expect(await screen.findByRole("button", { name: "Accept risk" })).toBeInTheDocument();
+    expect(screen.getByTestId("ctem-case-primary-action")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "More actions" })).toBeInTheDocument();
+    expect(screen.getByTestId("ctem-case-chat")).toBeInTheDocument();
+  });
+
+  it("shows a CTEM viewer the chat alone: no Accept risk, no Start, no More actions, no next action", async () => {
+    rights.decide = false;
+    try {
+      page();
+      expect(await screen.findByTestId("ctem-case-chat")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Accept risk" })).toBeNull();
+      expect(screen.queryByTestId("ctem-case-primary-action")).toBeNull();
+      expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
+      expect(screen.queryByTestId("ctem-cases-single-assign")).toBeNull();
+      expect(screen.queryByTestId("ctem-cases-single-due")).toBeNull();
+    } finally {
+      rights.decide = true;
+    }
+  });
+});
 
 describe("CtemCaseDetail first paint (#1986)", () => {
   it("draws the header from the cached list row while the case is read", () => {

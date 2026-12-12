@@ -23,7 +23,7 @@ import {
   useExposureDestinations,
   type CtemAddedSource,
 } from "@/hooks/api/useCtemSignalsApi";
-import { useAuth } from "@/hooks/useAuth";
+import { useCtemRights } from "@/hooks/useCtemRights";
 import { useNow } from "@/hooks/useTick";
 import { useFormatter } from "@/i18n";
 import { EVALUATION_CHART_COLORS } from "@/lib/constants";
@@ -112,28 +112,22 @@ function sourceTarget(provider: string, added: readonly CtemAddedSource[], recor
 
 export function SignalsOverviewTab() {
   const { t_i18n, intl } = useFormatter();
-  const { isAdmin } = useAuth();
+  // Every CTEM right reads the overview (#5130); only an administrator adds a source.
+  const { configure: isAdmin } = useCtemRights();
   const [adding, setAdding] = useState(false);
   const now = useNow();
   // From the start of a UTC day, so the query key holds for the day; two windows, for the delta.
   const since = new Date(utcDayStart(now, 2 * WINDOW_DAYS - 1)).toISOString();
   const windowStart = new Date(utcDayStart(now, WINDOW_DAYS - 1)).toISOString();
   const paths = useCtemSignalPaths();
-  const sources = useEveryCtemAddedSource(isAdmin);
-  const destinations = useExposureDestinations(isAdmin);
+  const sources = useEveryCtemAddedSource();
+  const destinations = useExposureDestinations();
   const byDay = useCtemSignalCounts(["recorded_day", "lens"], since);
   const bySource = useCtemSignalCounts(["source"], windowStart);
   const n = (v: number) => formatCount(intl.locale, v);
 
   const day = useMemo(() => signalsByDay(byDay.data?.rows ?? [], now, WINDOW_DAYS), [byDay.data, now]);
 
-  if (!isAdmin) {
-    return (
-      <p className="content-base text-default-secondary" data-testid="ctem-signals-overview-admin-only">
-        {t_i18n("Only an administrator sees and changes the signal sources.")}
-      </p>
-    );
-  }
   if (paths.isLoading || sources.isLoading) {
     return <Skeleton className="h-48 w-full" data-testid="ctem-signals-overview-loading" />;
   }
@@ -141,15 +135,17 @@ export function SignalsOverviewTab() {
   if (added.length === 0) {
     return (
       <Card data-testid="ctem-signals-overview-first-run">
-        <AddSourceDialog open={adding} onOpenChange={setAdding} />
+        {isAdmin && <AddSourceDialog open={adding} onOpenChange={setAdding} />}
         <CardContent className="space-y-3 pt-6 content-base">
           <p className="text-default-secondary">
             {t_i18n("No signal source added. Add the integrations you want signals from, then route them to trigger paths.")}
           </p>
-          <Button className="gap-1.5" onClick={() => setAdding(true)} data-testid="ctem-signals-overview-add-source">
-            <Icon name="plus" size={16} aria-hidden />
-            {t_i18n("Add your first source")}
-          </Button>
+          {isAdmin && (
+            <Button className="gap-1.5" onClick={() => setAdding(true)} data-testid="ctem-signals-overview-add-source">
+              <Icon name="plus" size={16} aria-hidden />
+              {t_i18n("Add your first source")}
+            </Button>
+          )}
         </CardContent>
       </Card>
     );

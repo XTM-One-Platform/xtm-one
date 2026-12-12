@@ -55,6 +55,7 @@ import { CaseEvidenceReadCell, caseEvidenceRead } from "./ctem/case-evidence-rea
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useMe, useUserDirectoryByIds } from "@/hooks/api/useAuthApi";
 import { useAuth } from "@/hooks/useAuth";
+import { useCtemRights } from "@/hooks/useCtemRights";
 import { CTEM_CASE_STATES, useCtemCaseOpening, useCtemCases, type CtemCaseOpenedBy, type CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
 import { CasesBulkActions } from "./ctem/CasesBulkActions";
 import { CasesDeleteAction } from "./ctem/CasesDeleteAction";
@@ -92,6 +93,7 @@ export default function CtemCases() {
   const { t_i18n, intl } = useFormatter();
   const { data: me } = useMe();
   const { isAdmin } = useAuth();
+  const ctemRights = useCtemRights();
   const [searchParams, setSearchParams] = useSearchParams();
   // The demo copies (#3475) by the hidden route alone (#3549): `?c_demo=1`, administrators only,
   // no control on screen says they exist.
@@ -453,20 +455,25 @@ export default function CtemCases() {
         columns={columns}
         rowKey={(c) => c.id}
         rowHref={(c) => `/ctem/cases/${c.id}`}
-        selection={{
-          selected,
-          onChange: setSelected,
-          actions: (
-            <>
-              <CasesBulkActions
-                cases={cases.filter((c) => selected.includes(c.id))}
-                onDone={() => setSelected([])}
-              />
-              {/* Administrators only (#1723): the component draws nothing for anyone else. */}
-              <CasesDeleteAction caseIds={selected} onDone={() => setSelected([])} />
-            </>
-          ),
-        }}
+        // A CTEM viewer has no bulk action, so no row selection either (#5130).
+        selection={
+          ctemRights.decide
+            ? {
+                selected,
+                onChange: setSelected,
+                actions: (
+                  <>
+                    <CasesBulkActions
+                      cases={cases.filter((c) => selected.includes(c.id))}
+                      onDone={() => setSelected([])}
+                    />
+                    {/* Administrators only (#1723): the component draws nothing for anyone else. */}
+                    <CasesDeleteAction caseIds={selected} onDone={() => setSelected([])} />
+                  </>
+                ),
+              }
+            : undefined
+        }
         // The row's Delete is an administrator's (#1723): no actions column for anyone else.
         rowActions={isAdmin ? (c) => <CasesDeleteAction row caseIds={[c.id]} onDone={() => setSelected((s) => s.filter((id) => id !== c.id))} /> : undefined}
         rowActionsWidth={48}
