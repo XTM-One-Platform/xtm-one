@@ -837,7 +837,7 @@ def build_organization_context_write_tools(
             logger.warning("Organization sync update failed", exc_info=True)
             return "Error: the sync could not be saved right now. Say so; nothing was changed."
 
-    async def _run_sync(sync_id: str = "") -> str:
+    async def _run_sync(sync_id: str = "", preview: bool = False) -> str:
         import json
 
         from app.core.database import async_session
@@ -857,6 +857,14 @@ def build_organization_context_write_tools(
                 sync = await db.get(OrganizationContextSync, wanted)
                 if sync is None:
                     return "Not run: no sync with that id. Read list_organization_syncs."
+                if preview is True:
+                    # Planned, never queued nor written; a disabled sync is previewed before it is re-enabled.
+                    described = _sync_dict(sync)
+                    outcome = await osync.preview_outbound(db, sync)
+                    await db.rollback()
+                    if "preview" not in outcome:
+                        return f"Not previewed: {outcome['error']}"
+                    return json.dumps({**outcome, "sync": described}, default=str)
                 if not sync.enabled or sync.paused_reason:
                     reason = sync.paused_reason or "the sync is disabled"
                     return f"Not run: {reason}. Save it again with update_organization_sync, then run it."
@@ -1221,7 +1229,7 @@ def build_organization_context_write_tools(
         ToolDefinition(
             name=ORGANIZATION_UPDATE_SYNC_TOOL,
             description=(
-                "Change a sync: only the fields passed change, the rest stays as stored." + SHARED_CONTEXT_CLAUSE
+                "Change a sync: only the fields passed change." + SHARED_CONTEXT_CLAUSE
             ),
             input_schema={
                 "type": "object",
@@ -1246,11 +1254,14 @@ def build_organization_context_write_tools(
         ),
         ToolDefinition(
             name=ORGANIZATION_RUN_SYNC_TOOL,
-            description="Queue a sync to run now; answers at once. Poll list_organization_syncs (last_result)."
+            description="Queue a sync now, or preview an outbound one: its plan, nothing run. Poll list_organization_syncs."
             + SHARED_CONTEXT_CLAUSE,
             input_schema={
                 "type": "object",
-                "properties": {"sync_id": {"type": "string"}},
+                "properties": {
+                    "sync_id": {"type": "string"},
+                    "preview": {"type": "boolean"},
+                },
                 "required": ["sync_id"],
             },
             source=_SOURCE,
