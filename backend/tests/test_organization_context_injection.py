@@ -29,10 +29,11 @@ _NO_DB = cast(AsyncSession, None)
 
 
 def _row(profile: dict[str, Any] | None, version: int = 2) -> SimpleNamespace:
+    # #5187: the profile is one row with a revision, saved in place (updated_at).
     return SimpleNamespace(
         organization_id=None,  # no asset records read: the session is a stub
-        version=version,
-        created_at=datetime(2026, 11, 13, 6, 0, tzinfo=UTC),
+        revision=version,
+        updated_at=datetime(2026, 11, 13, 6, 0, tzinfo=UTC),
         source="form",
         profile=profile,
     )

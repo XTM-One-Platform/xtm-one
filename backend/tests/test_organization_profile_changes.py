@@ -1,4 +1,4 @@
-"""The field changes an agent writes to the organization profile (update_organization_context, #5187).
+"""The field changes an agent writes to the organization profile (update_organization, #5187).
 
 The proposals flow of #9484 was removed with #5187; the validation it used
 stays in ``services/organization_profile_changes.py``: every value is

@@ -18,7 +18,7 @@ Offered to every built-in agent in XTM One mode. The rules and the storage are
 change a skill version naming the run, refused when an administrator froze
 the skill. A change of the organization profile never goes here: an
 administrator makes it in Settings > Organization, or through
-``update_organization_context``.
+``update_organization``.
 """
 
 from __future__ import annotations

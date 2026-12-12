@@ -13,7 +13,7 @@
 
 """Field changes an agent applies to an organization profile (#11594; #5187).
 
-``update_organization_context`` calls :func:`apply_changes` for an
+``update_organization`` calls :func:`apply_changes` for an
 administrator: every value is validated against the contract of the
 organization it changes, the profile is saved in place, and the audit log
 records who changed which fields. The proposal flow that once stored these
@@ -71,15 +71,15 @@ PROPOSABLE_PIR_PATHS: tuple[str, ...] = ("pir_details",)
 VALIDATION_SAMPLE_FIELD = "validation_sample_groups"
 PROPOSABLE_VALIDATION_PATHS: tuple[str, ...] = (VALIDATION_SAMPLE_FIELD,)
 #: The row fields an agent never writes through the profile (#1752): the asset records own them (#1543),
-#: each with its own lock and history. Field -> the ``upsert_organization_rows`` section that writes it.
+#: each with its own lock and history. Field -> the ``upsert_inventory_rows`` section that writes it.
 ROW_FIELDS: dict[str, str] = {"assets_exposure": "assets", "asset_groups": "asset_groups"}
 
 
 def row_field_refusal(path: str) -> str:
     """Why *path* (a key of :data:`ROW_FIELDS`) is not written through the profile, naming the row tool."""
     return (
-        f"'{path}' holds rows, not a profile field: write them with upsert_organization_rows "
-        f"(section {ROW_FIELDS[path]}) or remove_organization_rows; the profile keeps its own fields only."
+        f"'{path}' holds rows, not a profile field: write them with upsert_inventory_rows "
+        f"(section {ROW_FIELDS[path]}) or remove_inventory_rows; the profile keeps its own fields only."
     )
 
 
@@ -221,12 +221,12 @@ async def check_sample_groups(db: AsyncSession, organization_id: uuid.UUID, entr
     if missing:
         raise ProfileChangeError(
             f"'{VALIDATION_SAMPLE_FIELD}': no synced OpenAEV asset group has the id {', '.join(missing)}. "
-            "Sync the groups first with run_organization_import (section asset_groups, source openaev), "
+            "Sync the groups first with run_inventory_import (section asset_groups, source openaev), "
             "then name a group it lists."
         )
 
 
-#: The ``sources`` entry a profile version written by an agent keeps (``update_organization_context``).
+#: The ``sources`` entry a profile version written by an agent keeps (``update_organization``).
 AGENT_SOURCE_PREFIX = "agent:"
 
 
@@ -241,7 +241,7 @@ async def apply_changes(
 ) -> dict[str, Any]:
     """Apply *changes* to *organization*'s profile at once, in place (the caller commits).
 
-    The direct path of ``update_organization_context`` (#11594): the caller
+    The direct path of ``update_organization`` (#11594): the caller
     already checked the acting person is an administrator. Every change is
     validated against the contract of the organization, one field once, a
     value that changes something; a field a person filled is replaced, the
@@ -263,7 +263,7 @@ async def apply_changes(
     try:
         org_context.check_revision(revision, current)
     except org_context.StaleRevisionError as exc:
-        raise ProfileChangeError(f"{exc} Read get_organization_context again.") from None
+        raise ProfileChangeError(f"{exc} Read get_organization again.") from None
     data = orgs.parse_for(target, current.profile if current else {}).model_dump(mode="json")
     kept = validate_field_changes(target, data, list(changes or []))
     await check_sample_groups(db, target.id, kept)
@@ -294,7 +294,7 @@ async def apply_changes(
             audit_summary=f"Organization profile changed by agent {agent_name or 'unknown'}: {', '.join(fields)}",
         )
     except org_context.StaleRevisionError as exc:
-        raise ProfileChangeError(f"{exc} Read get_organization_context again.") from None
+        raise ProfileChangeError(f"{exc} Read get_organization again.") from None
     return {
         "organization_id": str(target.id),
         "organization": target.name,

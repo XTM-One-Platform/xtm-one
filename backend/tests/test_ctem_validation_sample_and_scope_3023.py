@@ -85,8 +85,8 @@ def test_a_profile_filling_every_category_keeps_its_not_filled_line(monkeypatch:
     monkeypatch.setattr(inj, "category_counts", lambda *_a, **_k: dict.fromkeys(cats.CATEGORY_NAMES, 1))
     row = SimpleNamespace(
         organization_id=None,
-        version=1,
-        created_at=datetime(2026, 11, 29, tzinfo=UTC),
+        revision=1,
+        updated_at=datetime(2026, 11, 29, tzinfo=UTC),
         source="form",
         profile={"name": "Acme"},
     )
