@@ -4,7 +4,9 @@ A CTEM case enters the loop two ways: ``ctem_case_loop.open_from_signal``
 (a signal the scope gate kept, recorded by a person, an agent, a listener or a
 source reader) and ``ctem_cases_store.create_manual_case`` (a person or
 ``create_ctem_case`` splits issues out). ``ctem_case_demo.clone_case`` builds a
-demo copy outside the loop (#3475). A source recompute records signals; it
+demo copy outside the loop (#3475). ``pir_desk_case_fold.open_subject_case``
+opens the one case of a PIR desk draft or rule that names no threat, so no
+signal exists to record (#5122). A source recompute records signals; it
 never writes a case itself. This tripwire reads the backend source.
 """
 
@@ -22,6 +24,9 @@ ALLOWED = {
     # A demo copy (#3475): an administrator clones a case to stage a walkthrough;
     # the copy carries demo=True and stays outside the loop.
     ("services/ctem_case_demo.py", "clone_case"),
+    # A PIR desk card with no threat (#5122): a draft that stages none or a rule that indicates none has no
+    # subject the scope gate decides, so the fold opens one manual case keyed on the card's own subject.
+    ("services/pir_desk_case_fold.py", "open_subject_case"),
 }
 
 
