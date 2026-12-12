@@ -24368,5 +24368,19 @@
   "The expiry date must be after today.": "La date d'expiration doit être postérieure à aujourd'hui.",
   "Pick the expiry date.": "Choisissez la date d'expiration.",
   "Type the reason.": "Saisissez la raison.",
-  "The case needs an owner before its risk is accepted.": "Le cas doit avoir un responsable avant que son risque soit accepté."
+  "The case needs an owner before its risk is accepted.": "Le cas doit avoir un responsable avant que son risque soit accepté.",
+  "Ticket behaviour": "Comportement des tickets",
+  "Decision routing": "Routage des décisions",
+  "Decision fallback": "Repli de décision",
+  "The case owner. A group owner: every member gets the card, the first answer decides.": "Le propriétaire du cas. Un groupe propriétaire : chaque membre reçoit la carte, la première réponse décide.",
+  "An owner who cannot decide: the members of the owning group who decide.": "Un propriétaire qui ne peut pas décider : les membres du groupe propriétaire qui décident.",
+  "Else the decision fallback below.": "Sinon, le repli de décision ci-dessous.",
+  "Else the CTEM Operators.": "Sinon, les CTEM Operators.",
+  "Every decision card of a case goes to its owner. A case owner an administrator set stays when the routing runs again.": "Chaque carte de décision d'un cas va à son propriétaire. Un propriétaire de cas fixé par un administrateur reste en place quand le routage est relancé.",
+  "None: the CTEM Operators decide": "Aucun : les CTEM Operators décident",
+  "Search a team that decides or a person": "Rechercher une équipe qui décide ou une personne",
+  "Only teams that decide are listed. A person or team that loses the right to decide is skipped.": "Seules les équipes qui décident sont listées. Une personne ou une équipe qui perd le droit de décider est ignorée.",
+  "Decision fallback saved. The next decision card follows it.": "Repli de décision enregistré. La prochaine carte de décision le suit.",
+  "Decision fallback was not saved": "Le repli de décision n'a pas été enregistré",
+  "A team you cannot see": "Une équipe que vous ne pouvez pas voir"
 }
