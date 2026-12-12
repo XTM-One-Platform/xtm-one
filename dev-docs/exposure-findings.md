@@ -63,6 +63,17 @@ query); `PUT /intake/{integration_id}` `{"enabled": bool}` switches it. The
 filter (`FindingFilter`, `filter_clauses`) is the one the distributors'
 preview and push use.
 
+### Agent reads (#5188)
+
+The `ctem` built-in group serves `list_exposure_findings` and
+`get_exposure_finding` (`builtin_tools/ctem_findings.py`): the same
+`FindingFilter` and keyset page as `GET /api/v1/exposure-findings` (source,
+integration, kind, state, severity, KEV, CVSS, EPSS, `since`, `asset` or
+`query` text; open findings by default; at most 200 rows a page) and the same
+gate, re-read at each call for the person the turn or run acts for: XTM One
+mode and an administrator. A finding of another organization is answered as
+not found. Nothing is written.
+
 ## Configuration page
 
 `/ctem/signals/configuration/<tab>` (frontend `SignalsConfiguration`), opened

@@ -30,7 +30,8 @@ the enriched ``get_ctem_case`` read (who opened it, why each empty section is
 empty), the administrator read ``list_ctem_attack_surface_passes`` and the
 administrator functions of ``ctem_admin.py`` (purge, passes now, evaluate,
 counts; #2830), and ``get_ctem_stage_assessment``, the acting person's stage
-assessments with their history (#2936). The
+assessments with their history (#2936), and the exposure findings reads of
+``ctem_findings.py`` (``list_exposure_findings``, ``get_exposure_finding``, #5188). The
 inventory is read with the organization inventory functions (``search_assets``),
 not here.
 """
@@ -54,6 +55,7 @@ _SOURCE = f"builtin:{CTEM_GROUP}"
 def _names() -> tuple[str, ...]:
     from .ctem_admin import CTEM_ADMIN_TOOL_NAMES
     from .ctem_cases import CTEM_CASE_TOOL_NAMES
+    from .ctem_findings import CTEM_FINDING_TOOL_NAMES
     from .ctem_repair import PASSES_TOOL
     from .ctem_signals import CTEM_SIGNAL_TOOL_NAMES
     from .ctem_stage_assessment import STAGE_ASSESSMENT_TOOL
@@ -65,6 +67,7 @@ def _names() -> tuple[str, ...]:
         PASSES_TOOL,
         *CTEM_ADMIN_TOOL_NAMES,
         STAGE_ASSESSMENT_TOOL,
+        *CTEM_FINDING_TOOL_NAMES,
     )
 
 
@@ -282,6 +285,12 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
 
     stage_defs, stage_exec = build_ctem_stage_assessment_tools(user_id=user_id)
     executor.register(STAGE_ASSESSMENT_TOOL, stage_exec.handler(STAGE_ASSESSMENT_TOOL))  # type: ignore[arg-type]
+    # The exposure findings reads (#5188), with the gate of GET /exposure-findings.
+    from .ctem_findings import build_ctem_finding_tools
+
+    finding_defs, finding_exec = build_ctem_finding_tools(user_id=user_id)
+    for name in (d.name for d in finding_defs):
+        executor.register(name, finding_exec.handler(name))  # type: ignore[arg-type]
 
     from app.models.ctem_signal import SIGNAL_STATES, TRIGGER_PATHS
     from app.services.ctem_scope_gate_store import TRIAGE_ACTIONS
@@ -314,6 +323,7 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
         dataclasses.replace(passes, source=_SOURCE),
         *admin_defs,
         *stage_defs,
+        *(dataclasses.replace(d, source=_SOURCE) for d in finding_defs),
     ]
     return definitions, executor
 
