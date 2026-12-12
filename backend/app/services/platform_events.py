@@ -646,9 +646,10 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
     },
     "ctem_case.rescope_requested": {
         "description": (
-            "A person or a supervising run asked the loop to run again on one open CTEM case (#4353), e.g. after "
-            "an approved re-scope: update_ctem_case request_loop with a reason, written on the case history "
-            "(loop_requested), once per case within 10 minutes. Read the reason and the newest scoping note, "
+            "A person, a supervising run or the platform (a ticket detached, #5114) asked the loop to run again "
+            "on one open CTEM case (#4353): a loop request, not a re-scope despite the name. update_ctem_case "
+            "request_loop with a reason, written on the case history (loop_requested), once per case within "
+            "10 minutes. Read the reason and the newest scoping note, "
             "run the loop from its next step. Payload: case_id, vertical, state, trigger_path, requested_by. "
             "Heard only by readers of the case."
         ),

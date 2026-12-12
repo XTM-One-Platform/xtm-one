@@ -185,7 +185,9 @@ Common rules:
   run cancels each and files it again for the new version),
   `ctem_case.deadline_at_risk` and `ctem_case.rescope_requested` (#4353: a
   person or a supervising run asked the loop to run again on one open case with
-  `update_ctem_case` `request_loop` and a reason, e.g. an approved re-scope). A case never waits
+  `update_ctem_case` `request_loop` and a reason; a loop request, not a re-scope despite the
+  name; since #5114 the ticket sync asks it too when it detaches a ticket its owner closed without
+  the work done from an open case). A case never waits
   on nobody: the hourly case sweep raises `ctem_case.stalled` on an open case
   with no open needs_human `ctem:` item of the case (a decision flagged stale
   by a retarget does not count), no armed `ctem-loop-reminder:` timer and no case event for
