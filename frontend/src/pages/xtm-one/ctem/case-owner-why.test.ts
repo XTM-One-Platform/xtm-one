@@ -19,6 +19,13 @@ describe("ownerBasisSentences (#2571)", () => {
     expect(s).toMatch(/^Owner of the asset group DNS, which holds \{assets, plural/);
   });
 
+  it("words an owner set on the assets themselves (#5148)", () => {
+    const [s] = ownerBasisSentences({ kind: "asset", assets: 3, affected: 5 }, t);
+    expect(s).toMatch(/^Set as the owner of 3 of the \{affected, plural/);
+    const [one] = ownerBasisSentences({ kind: "asset", assets: 1, affected: null }, t);
+    expect(one).toMatch(/^Set as the owner of \{assets, plural, one \{# affected asset\}/);
+  });
+
   it("names the primary asset", () => {
     expect(ownerBasisSentences({ kind: "primary_asset", name: "customer portal" }, t)[0]).toContain("customer portal");
   });
@@ -43,6 +50,7 @@ describe("the owning team (#2586)", () => {
   it("is the basis team while the case still belongs to it", () => {
     expect(owningTeam(group, "g-1")).toEqual(team);
     expect(owningTeam({ kind: "primary_asset", name: "portal", team }, "g-1")).toEqual(team);
+    expect(owningTeam({ kind: "asset", assets: 2, affected: 4, team }, "g-1")).toEqual(team);
   });
 
   it("is none once the owner was set by hand or the basis names another team", () => {
@@ -59,6 +67,9 @@ describe("the owning team (#2586)", () => {
     const primary = ownerBasisSentences({ kind: "primary_asset", name: "portal", team }, t, team);
     expect(primary[0]).toContain("The team Payments team is accountable for the primary asset portal");
     expect(primary).toHaveLength(2);
+    const asset = ownerBasisSentences({ kind: "asset", assets: 2, affected: 4, team }, t, team);
+    expect(asset[0]).toContain("The team Payments team is set as the owner of 2 of the");
+    expect(asset).toHaveLength(2);
   });
 
   it("keeps the person sentences without a team", () => {

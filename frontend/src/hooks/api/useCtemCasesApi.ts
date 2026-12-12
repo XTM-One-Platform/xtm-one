@@ -741,9 +741,13 @@ export interface CtemCaseOwnerTeam {
   name: string;
 }
 
-/** How a case's owner was found (backend ctem_case_owner.owner_details, #2571). */
+/**
+ * How a case's owner was found (backend ctem_case_owner.owner_details, #2571). `asset`: the owner
+ * set on the assets themselves (#5148); `primary_asset` is only read from cases routed before #5148.
+ */
 export type CtemCaseOwnerBasis =
   | { kind: "asset_group"; name: string; assets: number; affected: number | null; team?: CtemCaseOwnerTeam }
+  | { kind: "asset"; assets: number; affected: number | null; team?: CtemCaseOwnerTeam }
   | { kind: "primary_asset"; name: string; team?: CtemCaseOwnerTeam }
   | { kind: "default" }
   | { kind: "decider"; source: "decide_group" | "administrator"; candidates: number }

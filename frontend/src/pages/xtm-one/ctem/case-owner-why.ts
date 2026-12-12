@@ -11,7 +11,7 @@ type Translate = (key: string, values?: Record<string, string | number>) => stri
  */
 export function owningTeam(basis: CtemCaseOwnerBasis | null | undefined, ownerGroupId: string | null | undefined): CtemCaseOwnerTeam | null {
   if (!basis || !ownerGroupId) return null;
-  if (basis.kind !== "asset_group" && basis.kind !== "primary_asset") return null;
+  if (basis.kind !== "asset_group" && basis.kind !== "asset" && basis.kind !== "primary_asset") return null;
   return basis.team && basis.team.id === ownerGroupId ? basis.team : null;
 }
 
@@ -53,6 +53,30 @@ export function ownerBasisSentences(basis: CtemCaseOwnerBasis, t: Translate, tea
               group: basis.name,
               assets: basis.assets,
             }),
+      ];
+    case "asset":
+      if (team) {
+        return [
+          basis.affected
+            ? t("The team {team} is set as the owner of {assets} of the {affected, plural, one {# affected asset} other {# affected assets}}.", {
+                team: team.name,
+                assets: basis.assets,
+                affected: basis.affected,
+              })
+            : t("The team {team} is set as the owner of {assets, plural, one {# affected asset} other {# affected assets}}.", {
+                team: team.name,
+                assets: basis.assets,
+              }),
+          lead,
+        ];
+      }
+      return [
+        basis.affected
+          ? t("Set as the owner of {assets} of the {affected, plural, one {# affected asset} other {# affected assets}}.", {
+              assets: basis.assets,
+              affected: basis.affected,
+            })
+          : t("Set as the owner of {assets, plural, one {# affected asset} other {# affected assets}}.", { assets: basis.assets }),
       ];
     case "primary_asset":
       if (team) {
