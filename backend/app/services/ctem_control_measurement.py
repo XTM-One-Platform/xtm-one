@@ -124,13 +124,29 @@ def card_line(max_age_days: int) -> str:
     )
 
 
-def never_measured_line(max_age_days: int) -> str:
-    """The card line of a never_measured case: what closes it, then the one-off expiry (pure, #2461)."""
+#: #5173: the words a card says before the scanner sources the platform reads as connected.
+CONNECTED_SCANNERS_LEAD = "Connected scanner sources (a measuring source is connected, never propose connecting one):"
+
+
+def scanners_line(sources: list[str] | tuple[str, ...] | None) -> str:
+    """#5173: the line naming the connected scanner sources, ``""`` with none (pure)."""
+    names = [str(s) for s in (sources or ()) if str(s or "").strip()]
+    return f"{CONNECTED_SCANNERS_LEAD} {', '.join(names)}." if names else ""
+
+
+def never_measured_line(max_age_days: int, sources: list[str] | tuple[str, ...] | None = None) -> str:
+    """The card line of a never_measured case: what closes it, then the one-off expiry (pure, #2461).
+
+    #5173: *sources*, the connected scanner sources (``ctem_signal_sources.measuring_sources``), are named
+    after it, so a connected Dependabot or Defender source is never read as no measuring source.
+    """
     days = max(int(max_age_days or DEFAULT_MAX_AGE_DAYS), 1)
-    return (
+    line = (
         f"{LINE_LEAD} {NEVER_MEASURED_CLOSES} Each option says whether its pass {CLOSES_WORDS}; a one-off "
         f"test counts once and its evidence expires after {days} days."
     )
+    scanners = scanners_line(sources)
+    return f"{line} {scanners}" if scanners else line
 
 
 def is_never_measured(case: object) -> bool:
@@ -215,7 +231,13 @@ def has_line(ask: Mapping[str, Any] | None) -> bool:
     return LINE_LEAD.casefold() in str((ask or {}).get("context") or "").casefold()
 
 
-def complete_ask(ask: Mapping[str, Any], max_age_days: int, *, never_measured: bool = False) -> dict[str, Any]:
+def complete_ask(
+    ask: Mapping[str, Any],
+    max_age_days: int,
+    *,
+    never_measured: bool = False,
+    sources: list[str] | tuple[str, ...] | None = None,
+) -> dict[str, Any]:
     """*ask* with the measurement line first in its context (pure; an ask that has it keeps its context).
 
     A never_measured case gets the line of what closes it and its recommendation
@@ -226,7 +248,7 @@ def complete_ask(ask: Mapping[str, Any], max_age_days: int, *, never_measured: b
         return out
     from app.services.decision_ask import full_context, lead_full_context
 
-    head = never_measured_line(max_age_days) if never_measured else card_line(max_age_days)
+    head = never_measured_line(max_age_days, sources) if never_measured else card_line(max_age_days)
     # The agent's whole context follows the line, kept reachable when the card cuts it (#2800).
     return lead_full_context(out, head, full_context(out), _MAX_CONTEXT_CHARS)
 
@@ -278,4 +300,12 @@ async def complete_gate_ask(
     except Exception:  # the card is written whatever the profile answers
         logger.info("CTEM control measurement line unavailable for %s", case_id, exc_info=True)
         return ask
-    return complete_ask(ask, days, never_measured=first)
+    sources: list[str] = []
+    if first:
+        from app.services.ctem_signal_sources import measuring_sources
+
+        try:
+            sources = await measuring_sources(db)
+        except Exception:  # the line is written without the sources rather than not at all
+            logger.info("CTEM measuring sources unavailable for %s", case_id, exc_info=True)
+    return complete_ask(ask, days, never_measured=first, sources=sources)

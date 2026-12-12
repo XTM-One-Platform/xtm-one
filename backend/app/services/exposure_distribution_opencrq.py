@@ -86,13 +86,22 @@ def _names_property(schema: Any, name: str, depth: int) -> bool:
 
 
 def weakness_of(finding: Mapping[str, Any]) -> str:
-    """The ``weakness`` text of a non-CVE finding: ``<source>: <check or rule>``, else its title (pure)."""
+    """The ``weakness`` text of a non-CVE finding: ``<source>: <check or rule>``, else its title (pure).
+
+    #5173: a GitHub advisory with no CVE (a Dependabot alert keyed on its package) names its GHSA id first,
+    read from its key or its title, so OpenCRQ books the advisory rather than a manifest path.
+    """
+    from app.services.exposure_findings import ghsa_id
+
     key = str(finding.get("finding_key") or "").strip()
+    ghsa = ghsa_id(key) or ghsa_id(finding.get("title"))
     for prefix in _KEY_PREFIXES:
         if key.startswith(prefix):
             key = key[len(prefix) :]
             break
     what = key or str(finding.get("title") or "").strip()
+    if ghsa and ghsa not in what:
+        what = f"{ghsa} {what}".strip()
     if not what:
         return ""
     provider = str(finding.get("source_provider") or "").strip().lower()
@@ -303,7 +312,11 @@ def plan_evidence(
         ref = {"supportingAssetId": supporting} if _is_uuid(supporting) else {"sourceAssetId": asset_id}
         body = evidence_body(finding, ref, weakness=weakness)
         if body is None:
-            plan.skip("no_cve")
+            # #5173: a GitHub advisory with no CVE is said apart, so the card names why it stayed home.
+            from app.services.exposure_findings import ghsa_id
+
+            advisory = ghsa_id(finding.get("finding_key")) or ghsa_id(finding.get("title"))
+            plan.skip("ghsa_no_cve" if advisory and not weakness else "no_cve")
             continue
         key = evidence_key(body["source"], body["externalId"])
         if key in wanted:

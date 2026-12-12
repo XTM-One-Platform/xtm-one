@@ -529,6 +529,19 @@ REPOSITORY_FORK = "repository_fork"
 REPOSITORY_ARCHIVED = "repository_archived"
 #: Each flag and the repository kind it names, the kinds the GitHub asset sync filters leave out by default.
 REPOSITORY_LEFT_OUT: dict[str, str] = {REPOSITORY_FORK: "fork", REPOSITORY_ARCHIVED: "archived"}
+#: #5173: the reason of a temporary private fork GitHub opens for a security advisory (``<repo>-ghsa-xxxx-xxxx-xxxx``).
+ADVISORY_FORK = "advisory_fork"
+_ADVISORY_FORK_NAME = re.compile(r"-ghsa(?:-[0-9a-z]{4}){3}$", re.IGNORECASE)
+
+
+def is_advisory_fork(repository: object) -> bool:
+    """#5173: whether *repository* (``owner/name`` or ``name``) is a temporary private GHSA advisory fork (pure).
+
+    GitHub names such a fork after its advisory and deletes it when the advisory is published: it is never an
+    asset of the organization, and the integration usually cannot read it (404).
+    """
+    name = str(repository or "").strip().strip("/").rsplit("/", 1)[-1]
+    return bool(name) and _ADVISORY_FORK_NAME.search(name) is not None
 
 
 def repository_not_imported(facts: SignalFacts) -> str:
@@ -1831,6 +1844,13 @@ def decide(
         # CTEM-29: a leaked credential of a disabled account is no way in.
         return done("discarded", "not exposed: the account is disabled", code="account_disabled")
     if not resolution.resolved:
+        if facts.source_provider == "github" and is_advisory_fork(facts.evidence.get("repository")):
+            # #5173: GitHub's temporary private fork of a security advisory is never an asset of the organization.
+            return done(
+                "discarded",
+                "the repository is a temporary private security advisory fork, deleted when the advisory is published",
+                code=ADVISORY_FORK,
+            )
         left_out = repository_not_imported(facts)
         if left_out:
             # #4205: a fork or archived repository the GitHub sync never imports is never in the inventory.
