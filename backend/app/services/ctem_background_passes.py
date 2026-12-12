@@ -390,7 +390,8 @@ async def _detection_desk_gaps(_deadline: float) -> None:
     if await _paused():
         return
     counts = await detection_desk_gap_reconcile.run_reconcile_pass()
-    if counts.get("rows_changed"):
+    # #5107 reopen: a change always, a pass that changed nothing once per hour, so a silent pass shows.
+    if detection_desk_gap_reconcile.should_log_pass(counts):
         logger.info("CTEM detection desk gap reconcile: %s", counts)
 
 

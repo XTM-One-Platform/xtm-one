@@ -8,7 +8,9 @@ remediation item, hostname keys with free text) and the desk state reached 32,38
 
 from __future__ import annotations
 
+import uuid
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -63,9 +65,9 @@ def test_the_acceptance_state_keeps_only_conforming_keyed_entries() -> None:
     assert next(e for e in kept if e["key"] == _GAP_C)["item_id"] == _ITEM_C
     reasons = sorted(e["abandoned_reason"] for e in value[desk.ABANDONED_GAPS])
     assert reasons == [rec.MALFORMED_KEY_REASON, rec.NO_KEY_REASON, "remediation item cancelled"]
-    assert counts == {"folded": 1, "abandoned": 1, "unkeyed": 2}
+    assert counts == {"folded": 1, "abandoned": 1, "unkeyed": 2, "remediated": 0}
     again, counts = rec.reconcile_open_gaps(value, status, now=_NOW, item_keys=item_keys, key_items=key_items)
-    assert again == value and counts == {"folded": 0, "abandoned": 0, "unkeyed": 0}
+    assert again == value and counts == {"folded": 0, "abandoned": 0, "unkeyed": 0, "remediated": 0}
 
 
 def test_a_keyed_entry_with_no_item_filed_leaves_with_its_reason() -> None:
@@ -192,8 +194,9 @@ async def test_the_pass_runs_once_per_window(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_the_upgrade_version_is_bumped_so_existing_tenants_are_repaired() -> None:
-    assert rec.UPGRADE_VERSION == "5107"
-    assert rec.UPGRADE_MARKER_KEY.endswith(":5107")
+    # #5107 reopen: the repair runs again on the next worker start of every tenant.
+    assert rec.UPGRADE_VERSION == "5107.2"
+    assert rec.UPGRADE_MARKER_KEY.endswith(":5107.2")
 
 
 # ── clause 4: the gaps that left for good move out of the main value ──
@@ -229,9 +232,129 @@ def test_the_archive_key_keeps_the_state_namespace() -> None:
     assert rec.archive_key_of(f"workspace:abc:{desk.STATE_KEY}") == f"workspace:abc:{rec.GAPS_ARCHIVE_KEY}"
 
 
+# ── #5107 reopen: items in another scope, done items, mixed item fields, a silent pass ──
+
+_WS_STATE = uuid.UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+_WS_OTHER = uuid.UUID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
+_USER_STATE = uuid.UUID("cccccccc-cccc-4ccc-8ccc-cccccccccccc")
+_USER_OTHER = uuid.UUID("dddddddd-dddd-4ddd-8ddd-dddddddddddd")
+_DESK = uuid.UUID("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee")
+
+
+def _item(item_id: str, key: str, status: str, **scope: Any) -> SimpleNamespace:
+    fields = {"workspace_id": None, "user_id": None, "owner_agent_id": None, "created_by_agent_id": None}
+    return SimpleNamespace(id=uuid.UUID(item_id), correlation_key=key, status=status, **{**fields, **scope})
+
+
+@pytest.mark.parametrize(
+    ("row", "item", "belongs"),
+    [
+        # The desk agent owns a workspace row and files its items in the person's scope.
+        (
+            SimpleNamespace(workspace_id=_WS_STATE, user_id=None, owner_agent_id=_DESK),
+            {"user_id": _USER_OTHER, "owner_agent_id": _DESK},
+            True,
+        ),
+        (
+            SimpleNamespace(workspace_id=_WS_STATE, user_id=None, owner_agent_id=_DESK),
+            {"workspace_id": _WS_OTHER, "created_by_agent_id": _DESK},
+            True,
+        ),
+        # A company-managed row (no workspace) keeps its person's items.
+        (SimpleNamespace(workspace_id=None, user_id=_USER_STATE, owner_agent_id=None), {"user_id": _USER_STATE}, True),
+        (
+            SimpleNamespace(workspace_id=_WS_STATE, user_id=_USER_STATE, owner_agent_id=None),
+            {"user_id": _USER_STATE, "workspace_id": _WS_OTHER},
+            True,
+        ),
+        (
+            SimpleNamespace(workspace_id=_WS_STATE, user_id=None, owner_agent_id=_DESK),
+            {"workspace_id": _WS_OTHER, "user_id": _USER_OTHER},
+            False,
+        ),
+    ],
+)
+def test_an_item_filed_in_another_scope_by_the_desk_belongs_to_its_row(
+    row: SimpleNamespace, item: dict[str, Any], belongs: bool
+) -> None:
+    assert rec.item_in_row_scope(row, _item(_ITEM_A, _GAP_A, "open", **item)) is belongs
+
+
+def test_the_ctem_one_state_keeps_only_its_live_gaps() -> None:
+    """The reopen evidence: cancelled and done items, out of the row's scope, ids under item and item_id."""
+    live_1, live_2 = "27474968-0000-4000-8000-000000000001", "57011108-0000-4000-8000-000000000002"
+    cancelled, done = "9531f911-0000-4000-8000-000000000003", "f9b64f10-0000-4000-8000-000000000004"
+    gap_d = f"{desk.REMEDIATION_PREFIX}asset-4:T1021:no_rule"
+    state = {
+        desk.OPEN_GAPS: [
+            {"key": _GAP_A, "item": live_1, "root_cause": "no_rule"},
+            {"key": _GAP_B, "item": cancelled, "root_cause": "no_log"},
+            {"key": _GAP_C, "item_id": done, "root_cause": "no_rule"},
+            {"key": gap_d, "item_id": live_2, "root_cause": "no_rule"},
+        ],
+    }
+    # Only the named items are known: they were filed out of the row's scope (read by id).
+    named = [
+        _item(live_1, _GAP_A, "open", user_id=_USER_OTHER),
+        _item(cancelled, _GAP_B, "cancelled", workspace_id=_WS_OTHER),
+        _item(done, _GAP_C, "done", workspace_id=_WS_OTHER),
+        _item(live_2, gap_d, "in_progress", workspace_id=_WS_OTHER),
+    ]
+    status, item_keys, key_items = rec.item_maps([], named)
+    value, counts = rec.reconcile_open_gaps(state, status, now=_NOW, item_keys=item_keys, key_items=key_items)
+    assert [(e["key"], e["item_id"]) for e in value[desk.OPEN_GAPS]] == [(_GAP_A, live_1), (gap_d, live_2)]
+    assert all("item" not in e for e in value[desk.OPEN_GAPS])
+    assert [e["key"] for e in value[desk.ABANDONED_GAPS]] == [_GAP_B]
+    assert [e["key"] for e in value[rec.REMEDIATED_GAPS]] == [_GAP_C]
+    assert counts == {"folded": 0, "abandoned": 1, "unkeyed": 0, "remediated": 1}
+    # Both lists leave the state for the archive: the weekly report reads live gaps only.
+    kept, moved = rec.split_archive(value)
+    assert set(moved) == {desk.ABANDONED_GAPS, rec.REMEDIATED_GAPS}
+    assert set(kept) == {desk.OPEN_GAPS}
+    again, counts = rec.reconcile_open_gaps(kept, status, now=_NOW, item_keys=item_keys, key_items=key_items)
+    assert again == kept and counts["abandoned"] == counts["remediated"] == 0
+
+
+def test_the_named_item_wins_over_its_keys_newest_live_item_only_when_it_ended() -> None:
+    old, new = _ITEM_A, _ITEM_B
+    scope = [
+        _item(old, _GAP_A, "cancelled", workspace_id=_WS_STATE),
+        _item(new, _GAP_A, "open", workspace_id=_WS_STATE),
+    ]
+    status, item_keys, key_items = rec.item_maps(scope, [])
+    # A gap re-filed after its cancel is live again, under the newer item.
+    value, counts = rec.reconcile_open_gaps(
+        {desk.OPEN_GAPS: [{"key": _GAP_A, "item_id": old}]}, status, now=_NOW, item_keys=item_keys, key_items=key_items
+    )
+    assert value[desk.OPEN_GAPS] == [{"key": _GAP_A, "item_id": new}] and counts["abandoned"] == 0
+    # A named live item stays live even when its key's status reads otherwise.
+    status[_GAP_A] = "cancelled"
+    value, _ = rec.reconcile_open_gaps(
+        {desk.OPEN_GAPS: [{"key": _GAP_A, "item_id": new}]}, status, now=_NOW, item_keys=item_keys, key_items=key_items
+    )
+    assert value[desk.OPEN_GAPS] == [{"key": _GAP_A, "item_id": new}]
+
+
+def test_a_legacy_item_field_holding_a_gap_key_is_kept() -> None:
+    entry = {"key": _GAP_A, "item": _GAP_A, "remediation_item": _ITEM_A.upper()}
+    assert rec.with_item_id(entry, _ITEM_A) == {"key": _GAP_A, "item": _GAP_A, "item_id": _ITEM_A}
+
+
+def test_a_quiet_pass_logs_its_counts_once_per_hour(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rec, "_last_logged", 0.0)
+    quiet = {"rows_read": 1, "rows_changed": 0}
+    assert rec.should_log_pass({}, now=10.0) is False
+    assert rec.should_log_pass(quiet, now=10.0) is True
+    assert rec.should_log_pass(quiet, now=600.0) is False
+    assert rec.should_log_pass({"rows_read": 1, "rows_changed": 1}, now=700.0) is True
+    assert rec.should_log_pass(quiet, now=700.0 + rec.QUIET_LOG_SECONDS) is True
+
+
 def test_the_prompts_and_the_reporter_name_the_archive() -> None:
     assert rec.GAPS_ARCHIVE_KEY in desk.RECONCILE_STEP
     from pathlib import Path
 
     persona = Path(desk.__file__).parent / "seed_data" / "agent_persona" / f"{desk.COVERAGE_REPORTER}.md"
     assert rec.GAPS_ARCHIVE_KEY in persona.read_text(encoding="utf-8")
+    assert rec.REMEDIATED_GAPS in desk.RECONCILE_STEP
+    assert rec.REMEDIATED_GAPS in persona.read_text(encoding="utf-8")

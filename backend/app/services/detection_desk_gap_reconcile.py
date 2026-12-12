@@ -45,12 +45,30 @@ Now:
 - the gaps marked :data:`app.agents.openaev_detection_desk.RETEST_UNAVAILABLE` and the
   ``abandoned_gaps`` leave the desk state for :data:`GAPS_ARCHIVE_KEY`, bounded under the soft
   limit, so the state keeps only the live open gaps.
+
+#5107 reopen (ctem.one, build 936f054): the boot repair kept 21 of 23 entries whose items were cancelled
+or done, because the items were matched to the state row by workspace or person only and the desk's
+items are filed in another scope. Now:
+
+- the item an entry names is read by its id, whatever its scope, and the items filed under a gap key
+  are matched to the row by its workspace, its person or the desk agent that owns the row
+  (:func:`item_in_row_scope`);
+- the item the entry names wins over the newest item of its key; a dead or done item gives way to a
+  newer live item of the same key (a gap re-filed is live again, under that item);
+- a gap whose remediation item is done leaves ``open_gaps`` for :data:`REMEDIATED_GAPS` in the archive
+  (its re-test is the desk's own step), so the weekly report counts only the live gaps;
+- every kept entry carries its item under ``item_id`` alone (the old ``item`` field holding the same
+  uuid is dropped);
+- the background pass logs its counts at least once per :data:`QUIET_LOG_SECONDS` even when nothing
+  changes, and :data:`UPGRADE_VERSION` is bumped so the next worker start runs the repair again.
 """
 
 from __future__ import annotations
 
 import logging
 import re
+import time
+import uuid
 from datetime import UTC, datetime
 from typing import Any
 
@@ -76,8 +94,12 @@ logger = logging.getLogger(__name__)
 OPEN_GAPS_UNIQUE_BY: dict[str, str] = {OPEN_GAPS: "key"}
 #: The remediation item statuses that end a gap's remediation without a fix.
 DEAD_ITEM_STATUSES: tuple[str, ...] = ("cancelled",)
+#: #5107 reopen: the remediation item statuses that end a gap's remediation with a fix (its re-test follows).
+DONE_ITEM_STATUSES: tuple[str, ...] = ("done",)
+#: #5107 reopen: the archive list of the gaps whose remediation item is done.
+REMEDIATED_GAPS = "remediated_gaps"
 #: The repair rules the boot run last ran for; a new rule bumps it so the next boot runs again.
-UPGRADE_VERSION = "5107"
+UPGRADE_VERSION = "5107.2"
 UPGRADE_MARKER_KEY = f"ctem:detection-desk-gap-reconcile:{UPGRADE_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-detection-desk-gap-reconcile"
 
@@ -92,7 +114,7 @@ _KEY_FIELDS = ("key", "gap_key", "gap", "item", "correlation_key")
 #: #5107: where the gaps that left the desk state for good are kept (abandoned, re-test unavailable).
 GAPS_ARCHIVE_KEY = f"{STATE_KEY}:gaps-archive"
 #: The archive's lists and their bound: the newest items kept, the value under the soft limit.
-ARCHIVE_LISTS: tuple[str, ...] = (ABANDONED_GAPS, RETEST_UNAVAILABLE)
+ARCHIVE_LISTS: tuple[str, ...] = (ABANDONED_GAPS, REMEDIATED_GAPS, RETEST_UNAVAILABLE)
 ARCHIVE_KEEP_LAST = 100
 ARCHIVE_MAX_CHARS = 24000
 #: The reasons an entry leaves ``open_gaps`` without a cancelled item.
@@ -102,6 +124,10 @@ NO_ITEM_REASON = "no remediation item"
 #: #5107: the cadence of the reconcile pass (a Redis slot per window, one replica runs it).
 RECONCILE_PASS_SECONDS = 600
 _RECONCILE_SLOT = "ctem:detection-desk-gap-reconcile:pass"
+#: #5107 reopen: a pass that changed nothing still logs its counts once per this many seconds.
+QUIET_LOG_SECONDS = 3600.0
+#: The legacy fields an entry's remediation item id is folded out of into ``item_id``.
+_LEGACY_ITEM_FIELDS = ("item", "remediation_item", "remediation_item_id", "work_item_id")
 #: What a refused write is told: the one shape of an entry.
 WRITE_SHAPE = (
     f"each {OPEN_GAPS} entry of {STATE_KEY} carries key (the gap key: {GAP_KEY_SHAPE}; the root cause one "
@@ -264,16 +290,21 @@ def reconcile_open_gaps(
     key to the id of the newest item filed under it, which an entry with no item id takes (#5107).
     A gap whose item is cancelled leaves ``open_gaps`` for ``abandoned_gaps`` with its reason and
     date (the newest :data:`ABANDONED_KEEP_LAST` kept); so does an entry with no gap key, a
-    malformed one or no remediation item (#5107, counted ``unkeyed``). A live or done gap stays.
+    malformed one or no remediation item (#5107, counted ``unkeyed``). #5107 reopen: the status of
+    the item the entry names wins over its key's; a cancelled or done item gives way to a newer live
+    item of the same key; a gap whose item is done leaves for :data:`REMEDIATED_GAPS` with the date
+    (counted ``remediated``); only a live gap stays, its item under ``item_id`` alone.
     """
     when = (now or datetime.now(UTC)).isoformat()
     value = dict(state or {})
     raw = value.get(OPEN_GAPS)
     if not isinstance(raw, list):
-        return value, {"folded": 0, "abandoned": 0, "unkeyed": 0}
+        return value, {"folded": 0, "abandoned": 0, "unkeyed": 0, "remediated": 0}
     entries, folded = normalise_open_gaps(raw, item_keys)
+    ended = DEAD_ITEM_STATUSES + DONE_ITEM_STATUSES
     kept: list[dict[str, Any]] = []
     gone: list[dict[str, Any]] = []
+    remediated: list[dict[str, Any]] = []
     unkeyed = 0
     for entry in entries:
         key = str(entry.get("key") or "")
@@ -287,7 +318,17 @@ def reconcile_open_gaps(
             gone.append({**entry, "abandoned_reason": reason, "abandoned_at": when})
             continue
         item = entry_item_id(entry)
-        status = item_status.get(key) or (item_status.get(item) if item else None) or ""
+        status = item_status.get(item, "") or item_status.get(key, "")
+        if status in ended:
+            # A gap re-filed after its item ended is live again, under the newer item of its key.
+            newer = (key_items or {}).get(key, "").lower()
+            newer_status = item_status.get(newer, "") if newer and newer != item else ""
+            if newer_status and newer_status not in ended:
+                item, status = newer, newer_status
+        entry = with_item_id(entry, item)
+        if status in DONE_ITEM_STATUSES:
+            remediated.append({**entry, "remediated_at": when})
+            continue
         if status in DEAD_ITEM_STATUSES:
             gone.append(
                 {
@@ -305,24 +346,53 @@ def reconcile_open_gaps(
         gone_keys = {g.get("key") for g in gone if g.get("key")}
         history = [e for e in history if not e.get("key") or e.get("key") not in gone_keys] + gone
         value[ABANDONED_GAPS] = history[-ABANDONED_KEEP_LAST:]
-    return value, {"folded": folded, "abandoned": len(gone) - unkeyed, "unkeyed": unkeyed}
+    if remediated:
+        previous = value.get(REMEDIATED_GAPS)
+        history = [e for e in previous if isinstance(e, dict)] if isinstance(previous, list) else []
+        done_keys = {g.get("key") for g in remediated if g.get("key")}
+        history = [e for e in history if not e.get("key") or e.get("key") not in done_keys] + remediated
+        value[REMEDIATED_GAPS] = history[-ABANDONED_KEEP_LAST:]
+    return value, {
+        "folded": folded,
+        "abandoned": len(gone) - unkeyed,
+        "unkeyed": unkeyed,
+        "remediated": len(remediated),
+    }
+
+
+def with_item_id(entry: dict[str, Any], item: str) -> dict[str, Any]:
+    """*entry* with its remediation item under ``item_id`` alone (#5107 reopen). Pure.
+
+    A legacy field holding the same uuid (``item``, ``remediation_item``, ...) is dropped; a legacy
+    field holding anything else (a gap key under ``item``) is kept.
+    """
+    if not item:
+        return entry
+    out = {
+        name: value
+        for name, value in entry.items()
+        if not (name in _LEGACY_ITEM_FIELDS and isinstance(value, str) and value.strip().lower() == item)
+    }
+    out["item_id"] = item
+    return out
 
 
 def split_archive(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]]]:
     """The state without its gaps that left for good, and those gaps by archive list (#5107). Pure.
 
-    ``abandoned_gaps`` leaves whole; an ``open_gaps`` entry marked ``retest_unavailable`` leaves for
-    the archive list of that name. The open gaps keep their order.
+    ``abandoned_gaps`` and ``remediated_gaps`` leave whole; an ``open_gaps`` entry marked
+    ``retest_unavailable`` leaves for the archive list of that name. The open gaps keep their order.
     """
     value = dict(state or {})
     moved: dict[str, list[dict[str, Any]]] = {}
-    abandoned = value.pop(ABANDONED_GAPS, None)
-    if isinstance(abandoned, list):
-        rows = [e for e in abandoned if isinstance(e, dict) and e]
-        if rows:
-            moved[ABANDONED_GAPS] = rows
-    elif abandoned is not None:
-        value[ABANDONED_GAPS] = abandoned
+    for name in (ABANDONED_GAPS, REMEDIATED_GAPS):
+        left = value.pop(name, None)
+        if isinstance(left, list):
+            rows = [e for e in left if isinstance(e, dict) and e]
+            if rows:
+                moved[name] = rows
+        elif left is not None:
+            value[name] = left
     open_gaps = value.get(OPEN_GAPS)
     if isinstance(open_gaps, list):
         unavailable = [e for e in open_gaps if isinstance(e, dict) and e.get(RETEST_UNAVAILABLE)]
@@ -445,6 +515,47 @@ async def _write_archive(db: AsyncSession, row: Any, moved: dict[str, list[dict[
     archive.value_updated_at = now
 
 
+def _open_entries(value: Any) -> list[dict[str, Any]]:
+    """The object entries of a desk state value's ``open_gaps`` list. Pure."""
+    raw = value.get(OPEN_GAPS) if isinstance(value, dict) else None
+    return [e for e in raw if isinstance(e, dict)] if isinstance(raw, list) else []
+
+
+def item_in_row_scope(row: Any, item: Any) -> bool:
+    """Whether remediation *item* belongs to desk state *row* (#5107 reopen). Pure.
+
+    The row's workspace, its person, or the desk agent that owns the row and files the items (as
+    owner or creator): the desk's items are often filed in another scope than its state row.
+    """
+    if row.workspace_id is not None and item.workspace_id == row.workspace_id:
+        return True
+    if row.user_id is not None and item.user_id == row.user_id:
+        return True
+    agent = getattr(row, "owner_agent_id", None)
+    return agent is not None and agent in (item.owner_agent_id, item.created_by_agent_id)
+
+
+def item_maps(scope_items: list[Any], named_items: list[Any]) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
+    """The status, item-to-key and key-to-newest-item maps the reconcile reads (#5107 reopen). Pure.
+
+    *scope_items* (oldest first) give the gap keys: the newest item of a key wins, so a gap re-filed
+    after a cancel is live again. *named_items*, the items the entries name read by id, give their
+    own status and key whatever their scope.
+    """
+    status: dict[str, str] = {}
+    item_keys: dict[str, str] = {}
+    key_items: dict[str, str] = {}
+    for i in scope_items:
+        key = _canonical(str(i.correlation_key))
+        status[key] = str(i.status)
+        key_items[key] = str(i.id).lower()
+    for i in [*scope_items, *named_items]:
+        status[str(i.id).lower()] = str(i.status)
+        if i.correlation_key:
+            item_keys[str(i.id).lower()] = str(i.correlation_key)
+    return status, item_keys, key_items
+
+
 async def reconcile_state_rows(db: AsyncSession, *, dry_run: bool = True) -> dict[str, Any]:
     """Normalise and reconcile every desk state row's ``open_gaps``; dry run by default.
 
@@ -469,35 +580,38 @@ async def reconcile_state_rows(db: AsyncSession, *, dry_run: bool = True) -> dic
         "folded": 0,
         "abandoned": 0,
         "unkeyed": 0,
+        "remediated": 0,
         "archived": 0,
     }
     if not rows:
         return out
+    columns = (
+        WorkItem.id,
+        WorkItem.correlation_key,
+        WorkItem.status,
+        WorkItem.user_id,
+        WorkItem.workspace_id,
+        WorkItem.owner_agent_id,
+        WorkItem.created_by_agent_id,
+    )
     items = list(
         (
             await db.execute(
-                select(WorkItem.id, WorkItem.correlation_key, WorkItem.status, WorkItem.user_id, WorkItem.workspace_id)
-                .where(WorkItem.correlation_key.like(f"{GAP_PREFIX}%"))
-                .order_by(WorkItem.created_at)
+                select(*columns).where(WorkItem.correlation_key.like(f"{GAP_PREFIX}%")).order_by(WorkItem.created_at)
             )
         ).all()
     )
+    # #5107 reopen: the item an entry names is read by its id, whatever its key or scope.
+    named = sorted({entry_item_id(e) for row in rows for e in _open_entries(row.value)} - {""})
+    by_id: dict[str, Any] = {str(i.id).lower(): i for i in items}
+    missing = [uuid.UUID(n) for n in named if n not in by_id]
+    if missing:
+        for i in (await db.execute(select(*columns).where(WorkItem.id.in_(missing)))).all():
+            by_id[str(i.id).lower()] = i
     now = datetime.now(UTC)
     for row in rows:
-        scope_items = [
-            i
-            for i in items
-            if (row.workspace_id is not None and i.workspace_id == row.workspace_id)
-            or (row.workspace_id is None and row.user_id is not None and i.user_id == row.user_id)
-        ]
-        item_keys = {str(i.id).lower(): str(i.correlation_key) for i in scope_items}
-        status: dict[str, str] = {}
-        key_items: dict[str, str] = {}
-        for i in scope_items:
-            # The newest item of a key wins: a gap re-filed after a cancel is live again.
-            status[_canonical(str(i.correlation_key))] = str(i.status)
-            status[str(i.id).lower()] = str(i.status)
-            key_items[_canonical(str(i.correlation_key))] = str(i.id).lower()
+        scope_items = [i for i in items if item_in_row_scope(row, i)]
+        status, item_keys, key_items = item_maps(scope_items, list(by_id.values()))
         value, counts = reconcile_open_gaps(
             dict(row.value or {}), status, now=now, item_keys=item_keys, key_items=key_items
         )
@@ -508,6 +622,7 @@ async def reconcile_state_rows(db: AsyncSession, *, dry_run: bool = True) -> dic
         out["folded"] += counts["folded"]
         out["abandoned"] += counts["abandoned"]
         out["unkeyed"] += counts["unkeyed"]
+        out["remediated"] += counts["remediated"]
         out["archived"] += sum(len(rows_) for rows_ in moved.values())
         if not dry_run:
             if moved:
@@ -597,3 +712,23 @@ async def run_reconcile_pass() -> dict[str, Any]:
     except Exception as exc:
         logger.error("Detection desk gap reconcile pass not run: %s", format_exception_message(exc))
     return out
+
+
+#: #5107 reopen: when this process last logged a pass's counts (monotonic seconds; 0: never).
+_last_logged = 0.0
+
+
+def should_log_pass(counts: dict[str, Any], *, now: float | None = None) -> bool:
+    """Whether a pass's counts are logged: a change always, a pass that ran once per hour (#5107 reopen).
+
+    A pass that did not take its slot (empty counts) is never logged. A silent pass was invisible on
+    ctem.one: the counts of a pass that changed nothing show it ran and what it read.
+    """
+    global _last_logged
+    if not counts:
+        return False
+    at = time.monotonic() if now is None else now
+    if counts.get("rows_changed") or not _last_logged or at - _last_logged >= QUIET_LOG_SECONDS:
+        _last_logged = at
+        return True
+    return False

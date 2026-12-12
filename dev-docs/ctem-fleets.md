@@ -2718,10 +2718,19 @@ The `open_gaps` list is held by code, not only by the prompts
   Redis slot), and the boot repair once per `UPGRADE_VERSION`. An empty entry
   is dropped; an entry with no gap key, a malformed one or no remediation item
   (after taking the id of the item filed under its key) moves to
-  `abandoned_gaps` with its reason, like a cancelled remediation.
-- **Bound**: `abandoned_gaps` and the `retest_unavailable` entries move to
-  `openaev:detection-desk:state:gaps-archive` in the same scope, each list
-  keeping its newest `ARCHIVE_KEEP_LAST`, the value under `ARCHIVE_MAX_CHARS`.
+  `abandoned_gaps` with its reason, like a cancelled remediation. The item an
+  entry names is read by its id, whatever its scope; the items filed under a
+  gap key belong to the row through its workspace, its person or the desk agent
+  that owns the row (`item_in_row_scope`, #5107 reopen: on ctem.one the desk's
+  items were filed in another scope and no cancelled item was ever seen). The
+  named item's status wins over its key's; a cancelled or done item gives way
+  to a newer live item of the same key. A gap whose item is done leaves for
+  `remediated_gaps`; a kept entry carries its item under `item_id` alone. The
+  pass logs its counts on a change, and at least once per `QUIET_LOG_SECONDS`.
+- **Bound**: `abandoned_gaps`, `remediated_gaps` and the `retest_unavailable`
+  entries move to `openaev:detection-desk:state:gaps-archive` in the same
+  scope, each list keeping its newest `ARCHIVE_KEEP_LAST`, the value under
+  `ARCHIVE_MAX_CHARS`.
 
 Tests: `tests/test_openaev_detection_desk_fleet.py`,
 `tests/test_detection_desk_gap_reconcile_5107.py`.

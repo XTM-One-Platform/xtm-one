@@ -118,7 +118,8 @@ RECONCILE_STEP = (
     "key of the remediation item it names), and a second entry of the same gap is removed. The platform "
     "also reconciles the list every 10 minutes and refuses an entry with no gap key or no item_id (#5107): "
     f"{ABANDONED_GAPS} and the {RETEST_UNAVAILABLE} entries move to shared state "
-    f"{STATE_KEY}:gaps-archive, read them there."
+    f"{STATE_KEY}:gaps-archive, read them there; so does a gap whose remediation item is done, under "
+    "remediated_gaps, where its re-test is read (#5107)."
 )
 #: What every item of the desk carries in its payload, so a CTEM case delete cancels it (#2389).
 CASE_LINK_RULE = (
