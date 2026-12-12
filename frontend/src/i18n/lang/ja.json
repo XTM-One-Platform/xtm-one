@@ -24416,5 +24416,6 @@
   "Empty: the CTEM Operators decide.": "空の場合: CTEM Operators が判断します。",
   "Managed webhooks": "管理対象のWebhook",
   "Deleted assignment": "削除されたアサインメント",
-  "GitHub hook {id}": "GitHubフック {id}"
+  "The assignment this webhook fed was deleted: remove the webhook.": "このWebhookが送信していたアサインメントは削除されました。Webhookを削除してください。",
+  "The assignment this webhook fed was deleted: an integration manager can remove the webhook.": "このWebhookが送信していたアサインメントは削除されました。連携の管理者がWebhookを削除できます。"
 }
