@@ -87,6 +87,18 @@ def test_a_repository_without_code_scanning_still_reads_its_dependabot_alerts() 
     assert [a["kind"] for a in read.findings["acme/api"]] == ["dependabot"]
 
 
+def test_a_code_scanning_403_keeps_the_dependabot_alerts() -> None:
+    # A private repository without Advanced Security (or a token without the code scanning scope) answers 403.
+    read = _read(
+        {
+            "/repos/acme/api/dependabot/alerts": _Resp(200, [CVE_ALERT]),
+            "/repos/acme/api/code-scanning/alerts": _Resp(403, {}),
+        }
+    )
+    assert [a["kind"] for a in read.findings["acme/api"]] == ["dependabot"]
+    assert read.findings_unread == {}
+
+
 def test_an_unreadable_repository_is_an_access_gap_never_an_empty_list() -> None:
     read = _read({"/repos/acme/api/dependabot/alerts": _Resp(403, {})})
     assert read.error is None

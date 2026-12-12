@@ -672,6 +672,9 @@ GITHUB_ALERT_LISTS: tuple[tuple[str, str], ...] = (
 )
 #: Why a repository's open alerts were not read whole (#5173): counted on the run, never raised.
 ALERTS_ACCESS_GAP = "alerts_not_readable"
+#: The code scanning answers that mean "no code scanning findings" for the repository, never an unread one:
+#: 404 (no analysis) and 403 (no Advanced Security on a private repository, or no code scanning scope).
+_NO_CODE_SCANNING: tuple[str, ...] = ("HTTP 404", "HTTP 403")
 
 
 async def _github_alerts(
@@ -681,8 +684,10 @@ async def _github_alerts(
 
     ``(alerts, gap)``: each alert as ``{kind, alert, repository}`` (the shape a webhook delivery carries, so
     the listener's own builders map it); ``None`` and the reason when a list was not read whole (a 401 or
-    403, a 404 on Dependabot, a cut list): the repository's stored findings are then left as they are. A
-    404 on code scanning is a repository with no analysis: an empty list.
+    403 or a 404 on Dependabot, a cut list): the repository's stored findings are then left as they are. A
+    404 on code scanning is a repository with no analysis, and a 403 one without code scanning for this token
+    (a private repository without Advanced Security, a token without the code scanning scope): no code scanning
+    finding, its Dependabot alerts still kept.
     """
     path = "/".join(quote(part, safe="") for part in row["name"].split("/", 1))
     repository = {"id": row["external_id"], "full_name": row["name"]}
@@ -690,7 +695,7 @@ async def _github_alerts(
     for kind, list_path in GITHUB_ALERT_LISTS:
         url = f"{api}/repos/{path}/{list_path}?state=open&per_page={_PAGE}"
         items, cut, err = await _paged(client, url, headers, GITHUB, MAX_DEPENDENCIES)
-        if err and kind == "code_scanning" and "HTTP 404" in err:
+        if err and kind == "code_scanning" and any(code in err for code in _NO_CODE_SCANNING):
             continue
         if err or cut:
             return None, f"{kind}: {err or 'list cut'}"[:200]
