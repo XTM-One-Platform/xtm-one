@@ -20,6 +20,7 @@ import app.services.work_item as wi_service
 from app.agents.openaev_detection_desk import LAUNCH_PREFIX, ORCHESTRATOR, REMEDIATION_PREFIX
 from app.models.fleet import Fleet, FleetMember
 from app.models.group import Group, GroupMember
+from app.models.role import GroupRole, Role
 from app.services.company_managed_writes import agent_writer
 from app.services.workspaces import create_workspace
 from tests.test_work_item_workspace_scope_postgres import (
@@ -84,11 +85,15 @@ async def _home_fleet(session: Any, agent: Any, *, owner_id: uuid.UUID, slug: st
     return fleet
 
 
-async def _decide_group(session: Any, member: Any, *, notify: bool = True) -> Group:
-    group = Group(id=uuid.uuid4(), name=f"deciders-{uuid.uuid4().hex[:6]}", ctem_access="decide", ctem_notify=notify)
-    session.add(group)
+async def _decide_group(session: Any, member: Any, *, decide: bool = True) -> Group:
+    """A group carrying a CTEM role (#5157): CTEM Operator with *decide*, else view only."""
+    caps = ["ctem.signals.view", "ctem.cases.view"] + (["ctem.cases.decide"] if decide else [])
+    role = Role(id=uuid.uuid4(), name=f"ctem-{uuid.uuid4().hex[:6]}", capabilities=caps)
+    group = Group(id=uuid.uuid4(), name=f"deciders-{uuid.uuid4().hex[:6]}")
+    session.add_all([role, group])
     await session.flush()
     session.add(GroupMember(group_id=group.id, user_id=member.id))
+    session.add(GroupRole(id=uuid.uuid4(), group_id=group.id, role_id=role.id))
     return group
 
 
@@ -136,7 +141,8 @@ async def test_a_company_agent_in_a_ctem_fleet_waits_for_the_decide_groups() -> 
 
 
 @pytest.mark.asyncio
-async def test_a_ctem_company_agent_with_no_notified_decide_group_waits_for_the_administrators() -> None:
+async def test_a_ctem_company_agent_with_no_decide_group_waits_for_the_administrators() -> None:
+    """A group whose role views CTEM without ``ctem.cases.decide`` gets no decision card (#5157)."""
     async with _temp_database() as sessions:
         async with sessions() as session:
             seed_owner = await _make_user(session, email="seed3@example.com")
@@ -144,7 +150,7 @@ async def test_a_ctem_company_agent_with_no_notified_decide_group_waits_for_the_
             quiet = await _make_user(session, email="quiet@example.com")
             agent = await _company_agent(session, seed_owner)
             await _home_fleet(session, agent, owner_id=seed_owner.id, slug="ctem-loop", builtin=True)
-            await _decide_group(session, quiet, notify=False)
+            await _decide_group(session, quiet, decide=False)
             await session.commit()
 
         async with _pointed_at_db(sessions):

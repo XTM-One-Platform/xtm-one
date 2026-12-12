@@ -311,7 +311,9 @@ the call site.
 - `POST /groups` — create group (**Admin**)
 - `GET /groups/{id}` — get group details (**Admin**)
 - `PUT /groups/{id}` — update group (**Admin**)
-- `DELETE /groups/{id}` — delete group (**Admin**)
+- `DELETE /groups/{id}` — delete group (**Admin**); a built-in group (`builtin: true`, CTEM Viewers, CTEM Operators) answers 409
+- `GET /groups/{id}/roles` — the roles a group carries (**Admin**, #5157)
+- `PUT /groups/{id}/roles` — set the roles a group carries, body `{role_ids}` (**Admin**, audited, #5157)
 - `GET /groups/{id}/members` — list group members with pagination (**Admin**)
 - `POST /groups/{id}/members` — add members to group (**Admin**)
 - `DELETE /groups/{id}/members/{user_id}` — remove member from group (**Admin**)

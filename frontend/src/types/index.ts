@@ -7928,10 +7928,8 @@ export interface Group {
   ai_enabled?: boolean;
   /** What the group is for the LLM analytics; `auto` = not classified. */
   kind?: GroupKind;
-  /** The CTEM right the group grants its members; null = none. Admin routes only. */
-  ctem_access?: GroupCtemAccess | null;
-  /** With `decide`: the members get a notification for each case gate. */
-  ctem_notify?: boolean;
+  /** A group the platform seeds (CTEM Viewers, CTEM Operators): renamable, never deletable. */
+  builtin?: boolean;
   /** People who sign in through single sign-on join the group at every
    *  sign-in (`services/group_auto_join.py`); admin routes only. */
   auto_join?: boolean;
@@ -7941,7 +7939,14 @@ export interface Group {
 
 export type GroupKind = "org_unit" | "access" | "distribution" | "auto";
 
-export type GroupCtemAccess = "view" | "decide";
+/** A role a group carries (`GET /groups/{id}/roles`, #5157). */
+export interface GroupRole {
+  id: string;
+  name: string;
+  description: string | null;
+  capabilities: string[];
+  builtin_key: string | null;
+}
 
 export type GroupDetail = Group;
 

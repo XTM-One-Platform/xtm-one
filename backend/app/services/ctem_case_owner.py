@@ -423,8 +423,10 @@ async def decider_owner(db: AsyncSession) -> tuple[Any, ...]:
     from app.core.config import settings
     from app.models.group import Group, GroupMember
     from app.models.user import User
+    from app.services.ctem_access import decide_groups_query
 
     order = (User.created_at.asc(), User.id.asc())
+    deciding = decide_groups_query().with_only_columns(Group.id).order_by(None)
     try:
         async with db.begin_nested():
             deciders = (
@@ -432,7 +434,7 @@ async def decider_owner(db: AsyncSession) -> tuple[Any, ...]:
                     select(User.id, User.email, Group.id, Group.name)
                     .join(GroupMember, GroupMember.user_id == User.id)
                     .join(Group, Group.id == GroupMember.group_id)
-                    .where(Group.ctem_access == "decide", Group.ctem_notify.is_(True), User.is_active.is_(True))
+                    .where(Group.id.in_(deciding), User.is_active.is_(True))
                     .order_by(*order)
                 )
             ).all()
@@ -738,7 +740,7 @@ async def routing_overview(db: AsyncSession, organization_id: uuid.UUID | None) 
 
     ``{default_owner, seed, decide_groups, open, counts}``: *default_owner* the stored setting (``""``
     when never set), *seed* the ``CTEM_CASE_DEFAULT_OWNER`` value used in its place, *decide_groups*
-    the names of the groups granting ``decide`` with notify on, *counts* :func:`count_bases`.
+    the names of the groups carrying ``ctem.cases.decide``, *counts* :func:`count_bases`.
     """
     from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
     from app.models.group import Group
@@ -755,12 +757,11 @@ async def routing_overview(db: AsyncSession, organization_id: uuid.UUID | None) 
         .distinct(event.case_id)
     )
     events = (await db.execute(newest)).all()
+    from app.services.ctem_access import decide_groups_query
+
+    deciding = decide_groups_query().with_only_columns(Group.id).order_by(None)
     groups = (
-        await db.execute(
-            select(Group.name)
-            .where(Group.ctem_access == "decide", Group.ctem_notify.is_(True))
-            .order_by(func.lower(Group.name))
-        )
+        await db.execute(select(Group.name).where(Group.id.in_(deciding)).order_by(func.lower(Group.name)))
     ).scalars()
     row = await current_version(db, organization_id)
     profile = getattr(row, "profile", None) or {}

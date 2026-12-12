@@ -161,7 +161,7 @@ export function CaseAnalystReview({
         {waiting && !applying.applying && item && (
           <GateDecisionAnchor gate={REVIEW_GATE}>
             <WorkItemDecisionCard item={item} inCase canAnswer={mayAnswerCaseGate(item, user, Boolean(isAdmin))}
-                readOnlyNote={t_i18n("Only an administrator or a member of a group with View and decide can answer this decision.")}
+                readOnlyNote={t_i18n("Only an administrator or a member of a group whose role carries Decide on CTEM cases can answer this decision.")}
                 onAnswered={items.refetch}
                 onAnswerSent={({ label }) => recordGateAnswer(item.id, label)}
               />

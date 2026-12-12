@@ -7,7 +7,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AfterCommit, get_current_user, require_admin, run_after_commit
@@ -17,8 +17,10 @@ from app.core.database import get_db
 from app.core.utils import safe_uuid
 from app.llm.provider_access import providers_excluding_group
 from app.models.group import GROUP_KINDS, Group, GroupManager, GroupMember
+from app.models.role import GroupRole, Role
 from app.models.user import User
-from app.services import ctem_access, group_ai_access
+from app.services import capabilities as caps
+from app.services import group_ai_access
 from app.services.audit import log_audit
 from app.services.group_managers import managed_groups, team_member_clause
 from app.services.quota import legacy_quota_notices, read_override_config
@@ -48,16 +50,11 @@ class UpdateGroupRequest(BaseModel):
     ai_enabled: bool | None = None
     # What the group is for the analytics: one of `GROUP_KINDS`.
     kind: str | None = None
-    # The CTEM right granted to the members (`services/ctem_access.py`):
-    # `view`, `decide`, or `none` to remove it; `null` or omitted leaves it.
-    ctem_access: str | None = None
-    # With `decide`: notify the members of the case gates (`null` leaves it).
-    ctem_notify: bool | None = None
     # People who sign in through single sign-on join the group at every sign-in
     # (`services/group_auto_join.py`); `null` or omitted leaves it.
     auto_join: bool | None = None
 
-    _fit_columns = column_length_validator(Group, "name", "kind", "ctem_access", stripped=True)
+    _fit_columns = column_length_validator(Group, "name", "kind", stripped=True)
 
 
 class GroupListItem(BaseModel):
@@ -69,11 +66,23 @@ class GroupListItem(BaseModel):
     quota_config: dict | None = None
     ai_enabled: bool = True
     kind: str = "auto"
-    ctem_access: str | None = None
-    ctem_notify: bool = True
     auto_join: bool = False
+    # A group the platform seeds (``Group.seed_key``, #5157): renamable, never deletable.
+    builtin: bool = False
     created_at: str
     updated_at: str
+
+
+class GroupRoleItem(BaseModel):
+    id: str
+    name: str
+    description: str | None = None
+    capabilities: list[str]
+    builtin_key: str | None = None
+
+
+class GroupRolesWrite(BaseModel):
+    role_ids: list[str]
 
 
 class GroupMemberItem(BaseModel):
@@ -123,9 +132,8 @@ class GroupDetailResponse(BaseModel):
     quota_notices: dict[str, str] = {}
     ai_enabled: bool = True
     kind: str = "auto"
-    ctem_access: str | None = None
-    ctem_notify: bool = True
     auto_join: bool = False
+    builtin: bool = False
     created_at: str
     updated_at: str
 
@@ -294,9 +302,8 @@ async def list_groups(
             member_count=mc or 0,
             created_by=str(g.created_by) if g.created_by else None,
             kind=g.kind or "auto",
-            ctem_access=ctem_access.group_ctem_access(g),
-            ctem_notify=ctem_access.group_ctem_notify(g),
             auto_join=bool(g.auto_join),
+            builtin=getattr(g, "seed_key", None) is not None,
             created_at=g.created_at.isoformat() if g.created_at else "",
             updated_at=g.updated_at.isoformat() if g.updated_at else "",
         )
@@ -360,12 +367,101 @@ async def get_group(
         quota_notices=await legacy_quota_notices(db, group.quota_config, tier="group"),
         ai_enabled=group_ai_access.group_ai_enabled(group),
         kind=group.kind or "auto",
-        ctem_access=ctem_access.group_ctem_access(group),
-        ctem_notify=ctem_access.group_ctem_notify(group),
         auto_join=bool(group.auto_join),
+        builtin=getattr(group, "seed_key", None) is not None,
         created_at=group.created_at.isoformat() if group.created_at else "",
         updated_at=group.updated_at.isoformat() if group.updated_at else "",
     )
+
+
+async def _group_roles(db: AsyncSession, group_id: uuid.UUID) -> list[GroupRoleItem]:
+    rows = (
+        (
+            await db.execute(
+                select(Role)
+                .join(GroupRole, GroupRole.role_id == Role.id)
+                .where(GroupRole.group_id == group_id)
+                .order_by(Role.builtin_key.is_(None), Role.name)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        GroupRoleItem(
+            id=str(r.id),
+            name=r.name,
+            description=r.description,
+            capabilities=caps.clean_capabilities(r.capabilities),
+            builtin_key=r.builtin_key,
+        )
+        for r in rows
+    ]
+
+
+@router.get("/{group_id}/roles", response_model=list[GroupRoleItem])
+async def list_group_roles(
+    group_id: str,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> list[GroupRoleItem]:
+    """The roles a group carries (admin-only, #5157): the group page's Roles tab."""
+    gid = parse_path_id(group_id, not_found_detail="Group not found")
+    if (await db.execute(select(Group.id).where(Group.id == gid))).scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Group not found")
+    return await _group_roles(db, gid)
+
+
+@router.put("/{group_id}/roles", response_model=list[GroupRoleItem])
+async def set_group_roles(
+    group_id: str,
+    body: GroupRolesWrite,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    after_commit: AfterCommit = Depends(run_after_commit, scope="function"),
+) -> list[GroupRoleItem]:
+    """Set the roles a group carries (admin-only, #5157); audited, the capability cache dropped after commit."""
+    gid = parse_path_id(group_id, not_found_detail="Group not found")
+    group = (await db.execute(select(Group).where(Group.id == gid))).scalar_one_or_none()
+    if group is None:
+        raise HTTPException(status_code=404, detail="Group not found")
+    wanted: list[uuid.UUID] = []
+    for raw in body.role_ids:
+        rid = safe_uuid(str(raw))
+        if rid is None:
+            raise HTTPException(status_code=422, detail=f"Invalid role id: {raw!r}")
+        if rid not in wanted:
+            wanted.append(rid)
+    if wanted:
+        known = set((await db.execute(select(Role.id).where(Role.id.in_(wanted)))).scalars().all())
+        missing = [str(r) for r in wanted if r not in known]
+        if missing:
+            raise HTTPException(status_code=422, detail=f"Unknown role(s): {', '.join(missing)}")
+    current = set((await db.execute(select(GroupRole.role_id).where(GroupRole.group_id == gid))).scalars().all())
+    added = [r for r in wanted if r not in current]
+    removed = [r for r in current if r not in wanted]
+    if removed:
+        await db.execute(delete(GroupRole).where(GroupRole.group_id == gid, GroupRole.role_id.in_(removed)))
+    for rid in added:
+        db.add(GroupRole(id=uuid.uuid4(), group_id=gid, role_id=rid))
+    await db.flush()
+    if added or removed:
+        await log_audit(
+            db,
+            user=admin,
+            action="update",
+            entity_type="group",
+            entity_id=group.id,
+            entity_name=group.name,
+            summary=f"Group '{group.name}': {len(added)} role(s) added, {len(removed)} removed",
+            details={"added": [str(r) for r in added], "removed": [str(r) for r in removed]},
+            request=request,
+        )
+    roles = await _group_roles(db, gid)
+    await db.commit()
+    after_commit.add(caps.invalidate_cache_after_commit)
+    return roles
 
 
 @router.get("/{group_id}/members", response_model=PaginatedGroupMembers)
@@ -688,21 +784,6 @@ async def update_group(
             raise HTTPException(status_code=422, detail=f"A group's kind must be one of {', '.join(GROUP_KINDS)}.")
         group.kind = kind
 
-    ctem_change: dict[str, object] = {}
-    if "ctem_access" in body.model_fields_set and body.ctem_access is not None:
-        try:
-            right = ctem_access.normalize_right(body.ctem_access)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from None
-        if right != ctem_access.group_ctem_access(group):
-            ctem_change["ctem_access"] = right
-            ctem_change["previous_ctem_access"] = ctem_access.group_ctem_access(group)
-            group.ctem_access = right
-    if body.ctem_notify is not None and body.ctem_notify != ctem_access.group_ctem_notify(group):
-        ctem_change["ctem_notify"] = body.ctem_notify
-        group.ctem_notify = body.ctem_notify
-    # No cache to drop: the CTEM reach is read on every call (signal members included).
-
     auto_join_change: dict[str, bool] | None = None
     if body.auto_join is not None and body.auto_join != bool(group.auto_join):
         # Audited with the value it replaces; it grants memberships at the next
@@ -716,7 +797,7 @@ async def update_group(
     # generic summary, so the AI switch never hides the rest of the update.
     other_fields = sorted(body.model_fields_set - {"ai_enabled"})
     summary = f"Updated group '{group.name}'"
-    details: dict[str, Any] | None = dict(ctem_change) if ctem_change else None
+    details: dict[str, Any] | None = None
     if auto_join_change:
         details = {**(details or {}), **auto_join_change}
         if not (body.model_fields_set - {"auto_join"}):
@@ -758,12 +839,17 @@ async def update_group(
         quota_config=read_override_config(group.quota_config),
         ai_enabled=group_ai_access.group_ai_enabled(group),
         kind=group.kind or "auto",
-        ctem_access=ctem_access.group_ctem_access(group),
-        ctem_notify=ctem_access.group_ctem_notify(group),
         auto_join=bool(group.auto_join),
+        builtin=getattr(group, "seed_key", None) is not None,
         created_at=group.created_at.isoformat() if group.created_at else "",
         updated_at=group.updated_at.isoformat() if group.updated_at else "",
     )
+
+
+#: What an administrator is told on deleting a built-in group (#5157).
+BUILTIN_GROUP_DELETE_REFUSED = (
+    "A built-in group cannot be deleted. Rename it, change its members and managers, or take its roles off instead."
+)
 
 
 @router.delete("/{group_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -792,6 +878,8 @@ async def delete_group(
     group = result.scalar_one_or_none()
     if not group:
         raise HTTPException(status_code=404, detail="Group not found")
+    if getattr(group, "seed_key", None) is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=BUILTIN_GROUP_DELETE_REFUSED)
 
     # An LLM provider excluding the group keeps it: deleting it would
     # quietly hand its members a vendor they are kept off. Locked first, so an

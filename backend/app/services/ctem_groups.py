@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""The two CTEM access groups the platform seeds in XTM One (#2441).
+"""The two built-in CTEM roles and groups the platform seeds in XTM One (#2441, #5157).
 
-CTEM is reached only through a group's right (``services/ctem_access.py``).
-So that nobody loses CTEM at the upgrade that introduced that rule, two groups
-are seeded, each found by its stable ``Group.seed_key`` (an administrator may
-rename either):
+CTEM is reached only through the CTEM capabilities of a role a group carries
+(``services/ctem_access.py``). Two built-in roles are seeded, each found by its
+``Role.builtin_key``: "CTEM Viewer" (``ctem.signals.view``, ``ctem.cases.view``)
+and "CTEM Operator" (both views and ``ctem.cases.decide``). Two built-in groups
+carry them, each found by its stable ``Group.seed_key``; an administrator may
+rename either and manage its members, managers and roles, never delete it
+(``api/v1/groups.py`` refuses):
 
-* "CTEM Viewers" (``ctem_viewers``): ``view``, read only, ``auto_join`` on
+* "CTEM Viewers" (``ctem_viewers``): the CTEM Viewer role, ``auto_join`` on
   (#2478). The first seed puts every active account in it; every account
   created afterwards (local registration, invitation, administrator, SCIM,
   single sign-on) joins it once, at its creation
@@ -17,14 +20,15 @@ rename either):
   is never overridden at that person's next sign-in. Platforms seeded before
   #2478 get the toggle on once, by migration ``t2478viewersaj01``; nothing
   turns it on again at boot, so an administrator's toggle-off holds.
-* "CTEM Operators" (``ctem_operators``): ``decide``, seeded empty; the
-  administrators choose who acts on cases and signals.
+* "CTEM Operators" (``ctem_operators``): the CTEM Operator role, seeded
+  empty; the administrators choose who acts on cases and signals.
 
 Seeded in ``xtm_one`` and ``dev`` content modes only: Copilot serves no CTEM.
-Idempotent: a seeded group that exists is never renamed, re-filled or changed.
-A seeded group an administrator deleted is created again at the next boot, as
-at its first seed (to keep CTEM away from people, an administrator empties the
-group or sets its right to none instead of deleting it).
+Idempotent: a seeded role or group that exists is never renamed, re-filled or
+changed, and a group created here gets its role once, at its creation (an
+administrator who takes the role off a built-in group is never overridden).
+On an upgraded platform the roles and the bindings come from migration
+``r5157ctemroles01``, which maps each group's former right to its role.
 """
 
 from __future__ import annotations
@@ -37,7 +41,15 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.group import Group, GroupMember
+from app.models.role import GroupRole, Role
 from app.models.user import User
+from app.services.capabilities import (
+    BUILTIN_ROLE_CAPABILITIES,
+    CTEM_BUILTIN_ROLES,
+    CTEM_OPERATOR_KEY,
+    CTEM_VIEWER_KEY,
+    invalidate_cache,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -47,17 +59,17 @@ OPERATORS_KEY = "ctem_operators"
 #: ``GroupMember.source`` of a membership this module grants.
 SEED_SOURCE = "manual"
 
-#: The seeded groups: key -> (name, right, description).
+#: The seeded groups: key -> (name, built-in role key, description).
 SEEDED_GROUPS: dict[str, tuple[str, str, str]] = {
     VIEWERS_KEY: (
         "CTEM Viewers",
-        "view",
+        CTEM_VIEWER_KEY,
         "Read every CTEM signal and case, read only. Every account joins it when it is created; "
         "an administrator may remove anyone.",
     ),
     OPERATORS_KEY: (
         "CTEM Operators",
-        "decide",
+        CTEM_OPERATOR_KEY,
         "Read and act on CTEM signals and cases, and answer the case decisions. Empty at first: "
         "administrators choose its members.",
     ),
@@ -113,15 +125,51 @@ async def _all_active_into(db: AsyncSession, group_id: uuid.UUID) -> int:
     return added
 
 
-async def seed_ctem_groups(db: AsyncSession, *, platform_mode: str) -> int:
-    """Create the seeded CTEM groups missing from the platform; the number created. Commits.
+async def _free_role_name(db: AsyncSession, wanted: str) -> str:
+    name = wanted
+    suffix = 2
+    while (await db.execute(select(Role.id).where(Role.name == name))).scalar_one_or_none() is not None:
+        name = f"{wanted} ({suffix})"
+        suffix += 1
+    return name
 
-    The first creation of "CTEM Viewers" puts every active account in it.
+
+async def seed_ctem_roles(db: AsyncSession) -> dict[str, uuid.UUID]:
+    """The built-in CTEM roles by key, the missing ones created (flushed, not committed)."""
+    found = {
+        key: rid
+        for key, rid in (
+            await db.execute(select(Role.builtin_key, Role.id).where(Role.builtin_key.in_(list(CTEM_BUILTIN_ROLES))))
+        ).all()
+    }
+    for key, (name, description) in CTEM_BUILTIN_ROLES.items():
+        if key in found:
+            continue
+        role = Role(
+            id=uuid.uuid4(),
+            name=await _free_role_name(db, name),
+            description=description,
+            capabilities=list(BUILTIN_ROLE_CAPABILITIES[key]),
+            builtin_key=key,
+        )
+        db.add(role)
+        await db.flush()
+        found[key] = role.id
+        logger.info("CTEM access: seeded role %r", role.name)
+    return found
+
+
+async def seed_ctem_groups(db: AsyncSession, *, platform_mode: str) -> int:
+    """Create the built-in CTEM roles and groups missing from the platform; the number of groups created. Commits.
+
+    The first creation of "CTEM Viewers" puts every active account in it; a
+    group created here carries its built-in role.
     """
     if platform_mode not in CTEM_MODES:
         return 0
+    roles = await seed_ctem_roles(db)
     created = 0
-    for key, (name, right, description) in SEEDED_GROUPS.items():
+    for key, (name, role_key, description) in SEEDED_GROUPS.items():
         found = (await db.execute(select(Group.id).where(Group.seed_key == key))).scalar_one_or_none()
         if found is not None:
             continue
@@ -129,13 +177,13 @@ async def seed_ctem_groups(db: AsyncSession, *, platform_mode: str) -> int:
             id=uuid.uuid4(),
             name=await _free_name(db, name),
             description=description,
-            ctem_access=right,
-            ctem_notify=True,
             auto_join=key in JOINED_AT_CREATION_KEYS,
             kind="access",
             seed_key=key,
         )
         db.add(group)
+        await db.flush()
+        db.add(GroupRole(id=uuid.uuid4(), group_id=group.id, role_id=roles[role_key]))
         await db.flush()
         created += 1
         if key == VIEWERS_KEY:
@@ -144,6 +192,7 @@ async def seed_ctem_groups(db: AsyncSession, *, platform_mode: str) -> int:
         else:
             logger.info("CTEM access: seeded %r, empty", group.name)
     await db.commit()
+    invalidate_cache()
     return created
 
 
