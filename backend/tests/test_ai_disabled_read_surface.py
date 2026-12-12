@@ -506,8 +506,6 @@ _EXEMPT_PLATFORM_ADMINISTRATION = {
     "restore_asset_changes",
     # The owner of an asset or an asset group, a user or a group (#5150).
     "set_asset_owner",
-    # The owner of an asset or an asset group, a user or a group (#5150).
-    "set_asset_owner",
     # A change proposed from chat for that profile (#9484 S-a2): an
     # administrator accepting or rejecting a stored proposal. Accepted fields are
     # saved as the next version, accepted organizations created with monitoring
@@ -962,9 +960,8 @@ _EXEMPT_READ_IN_POST = {
     # assets the given identifiers name - no model, nothing written. A POST
     # only because up to 200 identifiers do not fit a query string.
     "lookup_canonical_assets",
-    # The effective owners of up to 500 assets of the inventory page (#5150).
-    "effective_asset_owners",
-    # The effective owners of up to 500 assets (#5150): a read, the ids do not fit a query string.
+    # The effective owners of up to 500 assets of the inventory page (#5150):
+    # a read, the ids do not fit a query string.
     "effective_asset_owners",
     # The secret picker's check of one vault reference: it reads the
     # secret on the server and answers whether it can be read, nothing written.
