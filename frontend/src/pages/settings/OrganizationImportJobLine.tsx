@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 import { Button } from "@/components/ui/button";
 import { Tip } from "@/components/ui/tooltip";
 import type { ImportJobProgress, OrganizationImportJob } from "@/hooks/api/useOrganizationContextApi";
@@ -23,7 +25,7 @@ function useDuration() {
 }
 
 /** The progress of a running import in one line: "Reading software: 12,400 rows, 3 pages". */
-export function useProgressLine() {
+function useProgressLine() {
   const { t_i18n } = useFormatter();
   return (progress: ImportJobProgress | null): string => {
     if (!progress || (progress.pages === 0 && progress.total_rows === 0)) return t_i18n("Starting");
