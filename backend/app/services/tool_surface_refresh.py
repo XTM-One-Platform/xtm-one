@@ -71,13 +71,12 @@ async def rebuild_bound_builtin_groups(
     from app.models.user import User
     from app.services.builtin_tool_aliases import runtime_builtin_tool_ids
     from app.services.builtin_tools import (
-        build_inventory_write_tools,
-        build_organization_context_write_tools,
+        CTEM_GROUP,
+        SIGNALS_GROUP,
         build_user_admin_tools,
         ctem_repair_tools_for,
         ctem_tools_for,
-        offers_inventory_write,
-        offers_organization_context_write,
+        inventory_tile_tools_for,
         offers_user_admin,
     )
 
@@ -89,26 +88,22 @@ async def rebuild_bound_builtin_groups(
     is_admin = bool(getattr(person, "is_admin", False))
     ids = runtime_builtin_tool_ids(list(agent.builtin_tool_ids or []), getattr(agent, "builtin_allowed_tools", None))
     groups: list[tuple[list[ToolDefinition], ToolExecutor]] = []
-    if offers_organization_context_write(ids, acting_user_id=user_id, acting_is_admin=is_admin):
-        groups.append(
-            build_organization_context_write_tools(
-                user_id=user_id, caller_is_admin=is_admin, agent_name=agent.name, conversation_id=conversation_id
-            )
-        )
-    if offers_inventory_write(ids, acting_user_id=user_id, acting_is_admin=is_admin):
-        groups.append(
-            build_inventory_write_tools(
-                user_id=user_id, caller_is_admin=is_admin, agent_name=agent.name, conversation_id=conversation_id
-            )
-        )
+    inventory = inventory_tile_tools_for(
+        ids, user_id=user_id, caller_is_admin=is_admin, agent_name=agent.name, conversation_id=conversation_id
+    )
+    if inventory is not None:
+        groups.append(inventory)
     if offers_user_admin(ids, acting_user_id=user_id, acting_is_admin=is_admin):
         groups.append(
             build_user_admin_tools(user_id=user_id, caller_is_admin=is_admin, agent_name=agent.name, run_id=run_id)
         )
-    for build in (ctem_tools_for, ctem_repair_tools_for):
-        built = build(agent, ids, user_id=user_id)
+    for tile in (SIGNALS_GROUP, CTEM_GROUP):
+        built = ctem_tools_for(agent, ids, user_id=user_id, group=tile)
         if built is not None:
             groups.append(built)
+    repair = ctem_repair_tools_for(agent, ids, user_id=user_id)
+    if repair is not None:
+        groups.append(repair)
     return groups
 
 

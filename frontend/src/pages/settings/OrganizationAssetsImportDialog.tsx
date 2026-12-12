@@ -39,7 +39,7 @@ import {
   useImportOrganizationAssets,
 } from "@/hooks/api/useOrganizationContextApi";
 import { useFormatter } from "@/i18n";
-import { OrganizationSharedContextNotice } from "./OrganizationSharedContextNotice";
+import { InventorySharedNotice } from "./InventorySharedNotice";
 
 interface Props {
   open: boolean;
@@ -106,7 +106,7 @@ export function OrganizationAssetsImportDialog({ open, onOpenChange }: Props) {
         </DialogHeader>
         <DialogBody className="space-y-4">
           {/* #11994: a CSV reads no platform, so only the shared-visibility sentence. */}
-          <OrganizationSharedContextNotice kind="visibility" elevation={1} />
+          <InventorySharedNotice kind="visibility" elevation={1} />
           {!preview && (
             <div className="flex flex-col items-center gap-3 rounded-sm border border-dashed border-elevation-subtle p-6">
               <Icon name="upload" size={24} className="text-default-secondary" />

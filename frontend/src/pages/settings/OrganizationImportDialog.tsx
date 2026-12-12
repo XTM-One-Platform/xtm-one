@@ -44,7 +44,7 @@ import { typeOptions } from "@/lib/asset-taxonomy";
 import { outboundSections, outboundSources } from "@/lib/organization-outbound-filters";
 import { IMPORT_SOURCE_NAMES } from "@/lib/organization-profile";
 import { defaultSchedule, type SyncSchedule } from "@/lib/organization-sync-schedule";
-import { OrganizationSharedContextNotice } from "./OrganizationSharedContextNotice";
+import { InventorySharedNotice } from "./InventorySharedNotice";
 import { OrganizationSourceCatalog } from "./OrganizationSourceCatalog";
 import { SyncFilterFields, type SyncFilters } from "./OrganizationSyncFilters";
 import { SyncScheduleFields } from "./OrganizationSyncSchedule";
@@ -55,7 +55,7 @@ const glyph = (name: IconName): ElementType => {
   return Glyph;
 };
 
-/** The Shared organization context notice of the source step, folded once read (#3942): remembered on this browser. */
+/** The Shared inventory notice of the source step, folded once read (#3942): remembered on this browser. */
 const NOTICE_FOLDED_KEY = "xtm-one:org-import:shared-context-folded";
 function readNoticeFolded(): boolean {
   try {
@@ -1032,12 +1032,12 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
           data-testid="org-import.notice-toggle"
         >
           <Icon name="info" size={16} className="size-3.5" />
-          {outbound ? t_i18n("Pushed from the organization context") : t_i18n("Shared organization context")}
+          {outbound ? t_i18n("Pushed from the inventory") : t_i18n("Shared inventory")}
           <Icon name="chevron-right" size={16} className="size-3.5" />
         </button>
       ) : (
         <div className="space-y-1">
-          <OrganizationSharedContextNotice elevation={1} direction={direction} />
+          <InventorySharedNotice elevation={1} direction={direction} />
           <button
             type="button"
             onClick={toggleNotice}
@@ -1155,7 +1155,7 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
       {isRunAsModule(source) ? (
         <ModuleRunAsField module={source} value={runAs} onChange={setRunAs} active={open} disabled={createSync.isPending} />
       ) : (
-        <OrganizationSharedContextNotice elevation={1} direction="outbound" actor={{ mode: "runs", who: meLabel }} />
+        <InventorySharedNotice elevation={1} direction="outbound" actor={{ mode: "runs", who: meLabel }} />
       )}
       {createSync.isError && (
         <div className="space-y-1" data-testid="org-import.sync-error">
@@ -1188,7 +1188,7 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
         {keepSync && <SyncScheduleFields idPrefix="org-import-sync" value={schedule} onChange={setSchedule} />}
         {keepSync && isRunAsModule(source) && <ModuleRunAsField module={source} value={runAs} onChange={setRunAs} active={open} disabled={createSync.isPending} />}
       </SettingsSwitchField>
-      {!(keepSync && isRunAsModule(source)) && <OrganizationSharedContextNotice elevation={1} actor={{ mode: keepSync ? "runs" : "reads", who: meLabel }} />}
+      {!(keepSync && isRunAsModule(source)) && <InventorySharedNotice elevation={1} actor={{ mode: keepSync ? "runs" : "reads", who: meLabel }} />}
       {apply.isError && (
         <div className="space-y-1" data-testid="org-import.apply-error">
           <p className="content-compact text-feedback-error-primary">{t_i18n("The import was not started.")}</p>

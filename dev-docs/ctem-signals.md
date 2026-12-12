@@ -1118,14 +1118,18 @@ without the integration, no webhook secret, organization context missing;
 `ctem_platform_sources.CONFIGURATION_CODES`) is `not_configured`, never
 `error`, and counts in no path's errors.
 
-Any other agent reads the signals through the read-only built-in group
-`ctem_read` (`list_ctem_signals` with the same visibility as section 5, plus
-the case reads; `dev-docs/ctem-cases.md` section 8.1). It never records a
-signal.
+Any other agent reaches the signals through the `signals` built-in tile
+(#5222, split out of `ctem`; the former `ctem_read` and `ctem_repair` ids are
+renamed into `ctem` and the migration `t5222tiles01` adds `signals` to every
+agent holding `ctem`): `list_ctem_signals` with the same visibility as
+section 5, triage, sources, passes and `get_ctem_signals_settings` /
+`update_ctem_signals_settings`. The case functions stay on the `ctem` tile
+(`dev-docs/ctem-cases.md` section 8.1); the inventory reads and the exposure
+findings are the `inventory` tile's ("Inventory and findings").
 
 ### 6.1 Administrator functions: run the loop end to end (#2830)
 
-The `ctem` group also carries six administrator functions
+The `signals` tile also carries six administrator functions
 (`builtin_tools/ctem_admin.py`), so an agent (a partner orchestrator over A2A
 included) runs a reset and the passes itself. Each re-reads at call time that
 the person the turn or run acts for is an administrator, as the route does;

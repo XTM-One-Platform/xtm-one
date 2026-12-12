@@ -147,5 +147,12 @@ def test_a_moved_category_names_its_tool_and_an_organization_one_does_not() -> N
     }
 
 
-def test_the_ctem_group_serves_the_settings_reads() -> None:
-    assert {SIGNALS_SETTINGS_TOOL, CASES_SETTINGS_TOOL, INVENTORY_SUMMARY_TOOL} <= set(_names())
+def test_each_tile_serves_its_settings_read() -> None:
+    # #5222: signals settings on the signals tile, cases settings on ctem, the summary on inventory.
+    from app.services.builtin_tools.ctem import cases_tool_names, signals_tool_names
+    from app.services.builtin_tools.inventory_tile import inventory_tool_names
+
+    assert SIGNALS_SETTINGS_TOOL in signals_tool_names()
+    assert CASES_SETTINGS_TOOL in cases_tool_names()
+    assert INVENTORY_SUMMARY_TOOL in inventory_tool_names()
+    assert INVENTORY_SUMMARY_TOOL not in _names()

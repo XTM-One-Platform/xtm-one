@@ -382,11 +382,11 @@ describe("OrganizationImportDialog (#11780)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     await choice("opencti");
     const notice = screen.getByTestId("org-shared-context.source");
-    expect(notice.textContent).toContain("Shared organization context");
+    expect(notice.textContent).toContain("Shared inventory");
     expect(notice.textContent).toContain("with the permissions of the person who sets up this import or sync");
     expect(notice.textContent).toContain("organization segregation and markings, are not carried over");
     expect(notice.textContent).toContain("visible to every user and every agent of this XTM One platform");
-    expect(notice.textContent).toContain("This applies to the organization context only.");
+    expect(notice.textContent).toContain("This applies to the inventory only.");
   });
 
   it("names who the import reads as next to Import, and who the sync runs as once Keep in sync is on (#11994)", async () => {

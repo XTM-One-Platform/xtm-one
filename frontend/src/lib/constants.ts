@@ -226,6 +226,8 @@ export const TRIGGER_ICONS: Record<string, React.ElementType> = {
   platform_event: Radio,
   // The CTEM signal tile of the trigger picker (#1409), a platform_event trigger underneath.
   ctem_signal: Radar,
+  // The CTEM case tile of the trigger picker (#5222), a platform_event trigger on the ctem_case.* events.
+  ctem_case: Briefcase,
 };
 
 export const TRIGGER_LABELS: Record<string, string> = {
@@ -236,7 +238,18 @@ export const TRIGGER_LABELS: Record<string, string> = {
   work_item: "Work item",
   platform_event: "Platform event",
   ctem_signal: "CTEM signal",
+  ctem_case: "CTEM case",
   followup: "Follow-up",
+};
+
+/**
+ * The label of each tile of the trigger picker (the assignment form and the trigger card, #5222):
+ * a noun with a capital in every locale, never the raw trigger type.
+ */
+export const TRIGGER_TILE_LABELS: Record<string, string> = {
+  ...TRIGGER_LABELS,
+  schedule: "Schedule",
+  integration_event: "Event",
 };
 
 // ── Cron helpers ────────────────────────────────────────────────────────────

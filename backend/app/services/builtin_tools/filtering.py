@@ -392,16 +392,15 @@ AGENT_KEYED_BUILTIN_TOOL_IDS: frozenset[str] = frozenset(
         # Platform Health's one internal group (#1943): its fleet agents alone carry it.
         "health_specialists",
         "health_orchestrator",
-        # The write side of the organization profile (#11594): bound to an
-        # agent by an administrator, wired for an administrator's turn alone.
-        "organization_context",
-        # The inventory writes (#5188): the same administrator rule.
+        # The "Inventory and findings" tile (#5222): its writes act for an administrator.
         "inventory",
         # User and group administration: the same, bound by an administrator
         # and wired for an administrator's turn alone.
         "user_admin",
-        # CTEM signal and case tools on any agent, the owner's CTEM rights (#1748).
+        # CTEM case tools on any agent, the owner's CTEM rights (#1748).
         "ctem",
+        # CTEM signal tools on any agent, the same rights (#5222).
+        "signals",
     }
 )
 
