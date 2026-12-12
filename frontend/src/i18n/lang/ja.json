@@ -24352,7 +24352,6 @@
   "Not affected (exposure)": "影響なし",
   "Not proven (exposure)": "未確認",
   "Exposure (case fact)": "露出",
-  "Exposure (finding kind)": "露出",
   "Assets (case fact)": "アセット",
   "Primary assets (case fact)": "主要アセット",
   "Pick a day from {first} to {last}.": "{first}から{last}までの日を選択してください。",
@@ -24426,13 +24425,8 @@
   "Role added": "ロールを追加しました",
   "Role removed": "ロールを削除しました",
   "The roles could not be updated": "ロールを更新できませんでした",
-  "Code flaw": "コードの欠陥",
-  "Misconfiguration": "設定ミス",
-  "Search cases by title": "タイトルでケースを検索",
-  "Search findings": "検出事項を検索",
-  "No case matches this search": "この検索に一致するケースはありません",
-  "No finding matches these filters": "これらのフィルターに一致する検出事項はありません",
-  "No finding on this asset.": "このアセットに検出事項はありません。",
-  "No open case on the assets of this group.": "このグループのアセットにオープンなケースはありません。",
-  "No finding on the assets of this group.": "このグループのアセットに検出事項はありません。"
+  "Managed webhooks": "管理対象のWebhook",
+  "Deleted assignment": "削除されたアサインメント",
+  "The assignment this webhook fed was deleted: remove the webhook.": "このWebhookが送信していたアサインメントは削除されました。Webhookを削除してください。",
+  "The assignment this webhook fed was deleted: an integration manager can remove the webhook.": "このWebhookが送信していたアサインメントは削除されました。連携の管理者がWebhookを削除できます。"
 }
