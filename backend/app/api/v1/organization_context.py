@@ -17,14 +17,15 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Body, Depends, File, Form, Header, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, get_db, require_admin, require_agentic_ai
+from app.api.deps import get_current_user, require_admin
+from app.core.database import get_db
 from app.models.organization_context import OrganizationProfileRecord
 from app.models.user import User
 from app.services import organization_context as org_context
@@ -344,8 +345,8 @@ async def _checked_profile(
     """
     from app.services.ctem_ticketing import target_problem
     from app.services.organization_assets_import import check_links
-    from app.services.organization_opencti_pirs import name_saved_pirs
     from app.services.organization_context_locks import synced_edit_problems
+    from app.services.organization_opencti_pirs import name_saved_pirs
 
     problems = check_links(profile if links_against is None else _with_rows(profile, links_against))
     if problems:

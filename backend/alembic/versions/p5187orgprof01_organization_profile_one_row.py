@@ -104,7 +104,9 @@ def copy_latest_versions(conn: sa.engine.Connection) -> int:
     conn.execute(sa.text("SELECT set_config('lock_timeout', :t, false)"), {"t": DEFAULT_LOCK_TIMEOUT})
     written = 0
     try:
-        orgs = conn.execute(sa.text(f"SELECT DISTINCT organization_id FROM {_VERSIONS} ORDER BY 1")).all()
+        orgs = conn.execute(
+            sa.text("SELECT DISTINCT organization_id FROM organization_context_versions ORDER BY 1")
+        ).all()
         for (org,) in orgs:
             written += conn.execute(sa.text(_COPY), {"org": org}).rowcount or 0
     finally:

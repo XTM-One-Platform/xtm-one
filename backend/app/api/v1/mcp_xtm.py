@@ -156,8 +156,7 @@ XTM_MCP_READ_TOOLS: frozenset[str] = frozenset(
     {
         # Improvement proposals (#8256).
         "list_improvements",
-        # Organization proposals and CTEM pass outcomes, administrators (#3946).
-        "list_organization_proposals",
+        # CTEM pass outcomes, administrators (#3946).
         "get_ctem_pass_outcomes",
         # Agent builder: the list / get half of every entity.
         "list_agents",

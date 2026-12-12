@@ -123,7 +123,9 @@ def _is_empty(path: str, value: Any) -> bool:
     return value is None or value == "" or value == [] or value == {}
 
 
-def validate_field_changes(organization: Any, current: dict[str, Any], changes: list[dict[str, Any]]) -> list[dict]:
+def validate_field_changes(
+    organization: Any, current: dict[str, Any], changes: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
     """*changes* (``[{field, value, basis, confirm}]``) checked against *organization*'s contract, values normalised.
 
     ``ProfileChangeError`` names the first bad change. Each kept change carries

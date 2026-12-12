@@ -16,8 +16,9 @@
 Offered to every built-in agent in XTM One mode. The rules and the storage are
 ``services/builtin_learned_skill.py``'s: one section per topic, bounded, every
 change a skill version naming the run, refused when an administrator froze
-the skill. A change of the organization profile never goes here: it goes
-through ``propose_organization_context_change``.
+the skill. A change of the organization profile never goes here: an
+administrator makes it in Settings > Organization, or through
+``update_organization_context``.
 """
 
 from __future__ import annotations

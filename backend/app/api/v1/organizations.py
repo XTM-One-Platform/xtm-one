@@ -31,7 +31,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, get_db, require_admin
+from app.api.deps import get_current_user, require_admin
+from app.core.database import get_db
 from app.models.organization import Organization
 from app.models.user import User
 from app.services import organization_context as org_context

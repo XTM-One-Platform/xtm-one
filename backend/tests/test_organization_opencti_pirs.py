@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from app.services import organization_context as oc
 from app.services import organization_opencti_pirs as d
 
+
 def test_the_pir_picker_lists_each_pir_once_by_name():
     rows = d.opencti_pirs(
         {"pirs": {"edges": [

@@ -1513,7 +1513,7 @@ POLICY_SETTABLE_PATHS: tuple[str, ...] = (
 )
 
 #: The settable paths beyond the contract fields whose provenance a save keeps too (#1773): what an
-#: agent or the API may write (``organization_context_proposals``), so every written field says who and why.
+#: agent or the API may write (``organization_profile_changes``), so every written field says who and why.
 PROVENANCE_EXTRA_PATHS: tuple[str, ...] = (
     *POLICY_SETTABLE_PATHS,
     "owned_domains",
@@ -1527,7 +1527,7 @@ PROVENANCE_EXTRA_PATHS: tuple[str, ...] = (
 
 
 def accepted_sources(raw: dict[str, Any] | None) -> dict[str, dict[str, str]] | None:
-    """The provenance an ``ai_draft`` save keeps: the settable fields only, ``source`` and ``basis`` bounded.
+    """The provenance an agent's save keeps: the settable fields only, ``source`` and ``basis`` bounded.
 
     An entry may also carry ``confirmed_at`` (#1773): the value was confirmed
     unchanged at that time, by ``source``, on ``basis``.

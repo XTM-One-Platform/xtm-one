@@ -83,7 +83,7 @@ _DESTRUCTIVE_TOKENS = frozenset(
         "close",
         "configure",
         "deactivate",
-        # ``decide_organization_proposal`` accepts a proposal into the profile, or rejects it (#3946).
+        # A ``decide_*`` tool settles a pending item (an approval, a review).
         "decide",
         "delete",
         "detach",

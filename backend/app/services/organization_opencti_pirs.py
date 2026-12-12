@@ -35,14 +35,16 @@ query XtmOrganizationPirs($first: Int, $after: ID) {
 MAX_PIR_PAGES = 50
 
 
-async def read_all_pirs(client: Any, base_url: str, headers: dict) -> tuple[dict, str | None]:
+async def read_all_pirs(
+    client: Any, base_url: str, headers: dict[str, str]
+) -> tuple[dict[str, Any], str | None]:
     """Every PIR of OpenCTI, page after page (#11589: the first 100 only left the rest unnamed).
 
     Answers ``({"pirs": {"edges": [...]}}, None)``, or ``({}, error)`` when a page fails.
     """
     from app.integrations.providers.opencti._common import _graphql
 
-    edges: list[dict] = []
+    edges: list[dict[str, Any]] = []
     after: str | None = None
     for _ in range(MAX_PIR_PAGES):
         data, err = await _graphql(client, base_url, headers, _OCTI_PIRS, {"first": PAGE_SIZE, "after": after})
@@ -57,7 +59,7 @@ async def read_all_pirs(client: Any, base_url: str, headers: dict) -> tuple[dict
     return {"pirs": {"edges": edges}}, None
 
 
-def opencti_pirs(pirs_data: dict) -> list[dict[str, str]]:
+def opencti_pirs(pirs_data: dict[str, Any]) -> list[dict[str, str]]:
     """OpenCTI's PIRs as ``{id, name}`` rows, deduplicated, the name falling back to the id (no I/O)."""
     rows: list[dict[str, str]] = []
     seen: set[str] = set()
