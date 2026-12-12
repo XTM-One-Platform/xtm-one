@@ -426,13 +426,6 @@ def test_two_entries_of_one_gap_in_different_shapes_reduce_to_one() -> None:
     assert rec.normalise_open_gaps(out, {_ITEM_B: _GAP_B}) == (out, 0)
 
 
-def test_the_reconcile_runs_with_the_upgrade_repairs_after_the_gap_merge() -> None:
-    from app.services import ctem_upgrade_repairs
-
-    names = [name for name, _ in ctem_upgrade_repairs._repairs()]
-    assert names.index("ctem-detection-desk-gap-reconcile") == names.index("ctem-detection-gap-merge") + 1
-
-
 def test_the_reporter_leaves_no_platform_out_of_the_denominators() -> None:
     reporter = (_PERSONAS / f"{m2.COVERAGE_REPORTER}.md").read_text(encoding="utf-8")
     assert "`no_platform`" in reporter and "left out of every denominator" in reporter

@@ -47,7 +47,7 @@ The owner is set at the opening by this code, never by the loop agent. The case
 sweep re-routes the open cases whose owner the system set before this routing
 (:func:`route_open_cases`): batched and capped, no platform event and no
 notification, so no agent run per case. An ``owner`` event is written only when
-the owner or the owning team changes; ``ctem_cases.owner_routed`` (the routing
+the owner, the owning team or the routing reason (its basis) changes; ``ctem_cases.owner_routed`` (the routing
 mark, :func:`routed_mark`) keeps a routed case out of the next pass, and a case
 routed to a fallback is routed again only when its organization's owner texts
 changed (:func:`owner_fingerprint`), never on a sync that rewrote the same
@@ -87,8 +87,9 @@ FROM_DEFAULT = "fallback: instance default owner"
 FROM_DECIDER = "fallback: CTEM decider"
 FROM_KEPT = "fallback: kept, no owner found"
 #: The routing version the ``owner`` event's evidence and the case's routing mark carry.
-# 3: a platform group owner text routes to that team (#2577); 4: a group of other kinds of asset never owns one (#5114)
-ROUTE_VERSION = 4
+# 3: a platform group owner text routes to that team (#2577); 4: a group of other kinds of asset never owns one (#5114);
+# 5: a re-route to the same owner whose basis changed records it, so the case explains its own assets (#5125)
+ROUTE_VERSION = 5
 #: The routing mark of a case routed to an asset group or primary asset owner: never routed again by this version.
 ROUTED = f"v{ROUTE_VERSION}"
 #: The record category that says nothing of what an asset is: it never excludes a group (#5114).
@@ -784,13 +785,16 @@ async def owner_fingerprint(db: AsyncSession, organization_id: uuid.UUID | None)
 
 
 async def route_open_cases(db: AsyncSession, *, now: Any, actor: str = "system", limit: int = ROUTE_BATCH) -> int:
-    """Route each open case the system owns (or nobody owns) whose routing mark is stale; how many owners changed.
+    """Route each open case the system owns (or nobody owns) whose routing mark is stale; how many events written.
 
     The caller commits. A case where a person ever set or cleared the owner (an
     ``owner`` event by another actor than *actor*) is left as it is. Every case
     routed gets its routing mark (:func:`routed_mark`), which keeps it out of
     the next pass; an ``owner`` event is written only when the owner or the
-    owning team changes, never for a routing that lands on the same owner. A
+    owning team changes, or when the same owner is found on another basis than
+    the case's newest system ``owner`` event names (#5125: a case re-routed on
+    its own assets never keeps the basis of the assets it was opened on), never
+    for a routing that lands on the same owner for the same reason. A
     case routed to a fallback is routed again once its organization's owner
     texts changed (:func:`owner_fingerprint`), so the owners filled later reach
     the open cases, and a sync that rewrote the same owners routes nothing. No
@@ -875,13 +879,37 @@ async def route_open_cases(db: AsyncSession, *, now: Any, actor: str = "system",
         mark = marks.get(org)
         case.owner_routed = routed_mark(route, mark.split(":", 1)[1]) if mark else routed_mark(route, "unread")
         team = getattr(case, "owner_group_id", None) if route.reason == FROM_KEPT else route.team_id
-        if route.owner == case.owner_user_id and team == getattr(case, "owner_group_id", None):
-            continue  # the same owner and team: nothing changed, nothing recorded.
+        same = route.owner == case.owner_user_id and team == getattr(case, "owner_group_id", None)
+        if same and (route.reason == FROM_KEPT or not await _basis_changed(db, case.id, route.reason, actor)):
+            continue  # the same owner, team and reason: nothing changed, nothing recorded.
         db.add(owner_event(case.id, route, now=now, actor=actor, previous=case.owner_user_id))
         case.owner_user_id = route.owner
         case.owner_group_id = team
         count += 1
     return count
+
+
+async def _basis_changed(db: AsyncSession, case_id: Any, reason: str | None, actor: str) -> bool:
+    """Whether the newest ``owner`` event *actor* wrote on the case names another reason than *reason* (#5125).
+
+    ``False`` when the case has no such event: a case the system never explained gets no event here.
+    """
+    from app.models.ctem_case import CtemCaseEvent
+
+    event = CtemCaseEvent
+    rows = (
+        (
+            await db.execute(
+                select(event.reason)
+                .where(event.case_id == case_id, event.kind == "owner", event.actor == actor)
+                .order_by(event.at.desc())
+                .limit(1)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return bool(rows) and rows[0] is not None and rows[0] != reason
 
 
 async def _fallback_marks(db: AsyncSession, open_cases: Sequence[Any]) -> dict[Any, str]:
