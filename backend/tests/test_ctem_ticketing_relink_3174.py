@@ -178,26 +178,14 @@ async def test_a_failed_recreate_reads_pending_never_created() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("sync", "code"),
-    [
-        (TicketingSync(create_on="manual"), tk.REFUSED_MANUAL),
-        (TicketingSync(create_on="mobilize_p1"), tk.REFUSED_SEVERITY),
-    ],
-)
-async def test_an_agent_recreate_follows_create_on_and_keeps_the_old_ticket(sync: Any, code: str) -> None:
-    """An agent's recreate opens a ticket as sync_case does: create_on refuses it before the old one is retired."""
+async def test_an_agent_recreate_is_no_longer_bound_by_a_severity_rule() -> None:
+    """#5149: no create_on rule: an agent's recreate of a P3 case opens the new ticket."""
     case, adapter = await _case_with_deleted_ticket()
-    case.severity = "P2"
-    before = [dict(t) for t in case.tickets]
-
-    outcome = await tk.relink_ticket(FakeSession(), case, adapter, sync, integration="i", now=NOW)
-
-    assert outcome.action == "none" and outcome.refused["code"] == code and adapter.created == 1
-    assert case.tickets == before and not tk.is_retired(tk.managed_ticket(case))
-    # A person (the case page, or an answered Mobilize decision) opens it whatever create_on says.
-    by_person = await tk.relink_ticket(FakeSession(), case, adapter, sync, integration="i", now=NOW, by_person=True)
-    assert by_person.action == "created" and adapter.created == 2
+    case.severity = "P3"
+    session: Any = FakeSession()
+    fake: Any = adapter
+    outcome = await tk.relink_ticket(session, case, fake, TicketingSync(), integration="i", now=NOW)
+    assert outcome.action == "created" and not outcome.refused and adapter.created == 2
 
 
 @pytest.mark.asyncio

@@ -68,6 +68,7 @@ def test_every_case_write_route_hides_a_demo_case_from_non_administrators() -> N
         api.update_ctem_case,
         api.record_ctem_case_validation,
         api.relink_ctem_case_ticket,
+        api.open_ctem_case_ticket,
     ):
         assert "demo_hidden_from(" in inspect.getsource(route), route.__name__
 
