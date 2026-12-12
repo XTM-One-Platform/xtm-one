@@ -183,7 +183,7 @@ export function MultiSelect({
               <span className="flex min-w-0 items-center gap-2">
                 {option.icon}
                 <span className="min-w-0 truncate">{option.label}</span>
-                {option.detail && <span className="shrink-0 text-muted-foreground">{option.detail}</span>}
+                {option.detail && <span className="shrink-0 text-default-secondary">{option.detail}</span>}
               </span>
             )
           : undefined
