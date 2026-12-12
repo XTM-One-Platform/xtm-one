@@ -351,7 +351,7 @@ export default function CtemGovernance() {
     if (!profile) return;
     save.mutate(
       // #1752: the target alone travels, never the asset rows.
-      { fields: { posture_target: value }, based_on_version: context?.version ?? null },
+      { fields: { posture_target: value }, revision: context?.revision ?? null },
       {
         onSuccess: () => {
           setEditing(false);
