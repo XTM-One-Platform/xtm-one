@@ -97,10 +97,10 @@ async def test_a_profile_save_passes_while_a_sync_holds_the_row_lock(stale_rows:
             await sync.commit()
         async with sessions() as session:
             row, profile = await org_context.current_profile(session, org)
-    assert answer.version == 2
+    assert answer.revision == 2
     assert answer.ignored_row_fields == (["assets_exposure"] if stale_rows else [])
     assert "assets_exposure" not in answer.profile
-    assert row is not None and row.version == 2
+    assert row is not None and row.revision == 2
     assert profile.owned_domains == ["example.com"]
     # The sync's write is kept: the save neither reverted nor refused it.
     assert [a.name for a in profile.assets_exposure] == ["laptop-01 renamed by intune"]

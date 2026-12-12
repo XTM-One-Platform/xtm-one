@@ -422,7 +422,7 @@ async def test_a_profile_save_that_removes_a_row_still_removes_its_record() -> N
 
 
 async def test_a_source_purge_planned_on_the_read_profile_keeps_the_row_writes_of_other_sources() -> None:
-    """The purge and draft paths plan on ``current_profile``: a row API write the JSON never saw survives."""
+    """The purge and import paths plan on ``current_profile``: a row API write the JSON never saw survives."""
     from app.services import organization_context as org_context
     from app.services import organization_context_sources as osources
 
@@ -433,7 +433,7 @@ async def test_a_source_purge_planned_on_the_read_profile_keeps_the_row_writes_o
         _row, base = await org_context.current_profile(session, org)
         plan = osources.plan_rows(base, source="intune", mode="purge")
         assert plan.profile is not None
-        await org_context.save_version(session, plan.profile, source="draft", author_user_id=None, organization_id=org)
+        await org_context.save_version(session, plan.profile, source="import", author_user_id=None, organization_id=org)
         await session.commit()
         _row, after = await org_context.current_profile(session, org)
     assert [a.name for a in after.assets_exposure] == ["db-01"]
