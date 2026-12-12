@@ -232,6 +232,29 @@ describe("CaseAttentionNow: the why of a case by its type (#5128)", () => {
     expect(ja).toContain("CVE-2024-1");
   });
 
+  it("joins 3 or more CVEs as one list with one conjunction in en, fr and es (UX r6 B1)", () => {
+    const threeCves = kase({
+      issues: [
+        { source: "opencti", external_id: "v1", open: true, cve: "CVE-2024-21762" },
+        { source: "opencti", external_id: "v2", open: true, cve: "CVE-2024-23113" },
+        { source: "opencti", external_id: "v3", open: true, cve: "CVE-2024-3400" },
+      ] as CtemCaseDetail["issues"],
+    });
+    const conjunction = { en: / and /g, fr: / et /g, es: / y /g } as const;
+    for (const locale of ["en", "fr", "es"] as const) {
+      const view = renderWithProviders(
+        <MemoryRouter>
+          <CaseAttentionNow c={threeCves} now={NOW} onChanged={() => undefined} />
+        </MemoryRouter>,
+        { locale },
+      );
+      const why = screen.getByTestId("ctem-case-attention-why").textContent ?? "";
+      expect(why).toContain("CVE-2024-21762");
+      expect(why.match(conjunction[locale])?.length ?? 0).toBeLessThanOrEqual(1);
+      view.unmount();
+    }
+  });
+
   it("says each fact once: no fact key both in the why line and in the tiles (UX r4 B1)", () => {
     for (const c of [THREAT, MISCONFIG, kase({}), kase({ issues: [{ source: "opencti", external_id: "v1", open: true, cve: "CVE-1" }, { source: "opencti", external_id: "v2", open: true, cve: "CVE-2" }, { source: "opencti", external_id: "v3", open: true, cve: "CVE-3" }] as CtemCaseDetail["issues"] })]) {
       const { facts } = caseWhyFacts(c);

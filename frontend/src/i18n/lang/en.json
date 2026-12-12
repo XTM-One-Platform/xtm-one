@@ -24346,7 +24346,7 @@
   "Nothing found: {count, plural, one {# open finding} other {# open findings}}, the filter {filter} removed {removed} of them.": "Nothing found: {count, plural, one {# open finding} other {# open findings}}, the filter {filter} removed {removed} of them.",
   "The last run failed.": "The last run failed.",
   "Relevance": "Relevance",
-  "{cves} and {count, plural, one {# more} other {# more}}": "{cves} and {count, plural, one {# more} other {# more}}",
+  "{count, plural, one {# more} other {# more}}": "{count, plural, one {# more} other {# more}}",
   "{score} / {bar}": "{score} / {bar}",
   "Proven (exposure)": "Proven",
   "Not affected (exposure)": "Not affected",

@@ -72,8 +72,10 @@ function factPhrase(fact: CaseWhyFact, t: Translate, locale: string): string {
     return label ? t(label) : "";
   }
   if (fact.key !== "cve") return String(fact.value);
-  const cves = formatList(fact.items ?? [String(fact.value)], locale);
-  return fact.extra ? t("{cves} and {count, plural, one {# more} other {# more}}", { cves, count: fact.extra }) : cves;
+  const shown = fact.items ?? [String(fact.value)];
+  // One list, one conjunction (UX r6 B1): "a, b and 1 more", never "a and b and 1 more".
+  const more = fact.extra ? [t("{count, plural, one {# more} other {# more}}", { count: fact.extra })] : [];
+  return formatList([...shown, ...more], locale);
 }
 
 /** One tile: its label and value, read from a fact that has one. */
