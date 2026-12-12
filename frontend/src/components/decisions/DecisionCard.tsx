@@ -39,6 +39,7 @@ import { Icon, Textarea } from "@filigran/design-system";
 import { ChatMarkdown } from "@/components/chat/ChatMarkdown";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DateFilterInput } from "@/components/ui/date-filter-input";
 import { DisclosureSummary } from "@/components/ui/disclosure";
 import { Label } from "@/components/ui/label";
 import { TruncatedText } from "@/components/ui/truncated-text";
@@ -62,6 +63,20 @@ export interface DecisionOption {
    * opens; the option is never sent without the value.
    */
   needsText?: string;
+  /**
+   * The option also needs a day the person picks (#5174, an accepted risk's review date): its panel opens a
+   * required date field; the option is never sent without it.
+   */
+  needsDate?: DecisionDateField;
+}
+
+/** A required day of an option's panel, `yyyy-mm-dd` bounds and the day it opens on. */
+interface DecisionDateField {
+  label: string;
+  helper?: string;
+  min?: string;
+  max?: string;
+  initial: string;
 }
 
 /** A decision as a person reads it, whatever asks it. */
@@ -260,6 +275,8 @@ function DecisionTile({
 export interface DecisionAnswer {
   option?: string;
   text?: string;
+  /** The day an option's date field holds, `yyyy-mm-dd` (#5174). */
+  date?: string;
 }
 
 export function DecisionCard({
@@ -290,6 +307,7 @@ export function DecisionCard({
   const [text, setText] = useState("");
   const [chosen, setChosen] = useState<string | null>(null);
   const [reason, setReason] = useState("");
+  const [day, setDay] = useState("");
   const textId = useId();
   const options = orderedOptions(view.options.map(shownOption), view.recommendation);
   const confirming = options.find((o) => o.key === chosen) ?? null;
@@ -302,10 +320,11 @@ export function DecisionCard({
   const links = view.links ?? [];
 
   const pick = (option: DecisionOption) => {
-    if (option.confirm || option.asksReason || option.needsText) {
+    if (option.confirm || option.asksReason || option.needsText || option.needsDate) {
       setChosen((current) => (current === option.key ? null : option.key));
       // Words already typed under "Answer differently" are the value of an option that needs one (#4794).
       setReason(option.needsText ? text.trim() : "");
+      setDay(option.needsDate?.initial ?? "");
       return;
     }
     // Words typed under "Answer differently" go with the option.
@@ -384,6 +403,27 @@ export function DecisionCard({
               />
             </div>
           )}
+          {confirming.needsDate && (
+            <div className="space-y-1.5" data-testid={`${testId}-needs-date`}>
+              <Label id={`${textId}-date-label`} htmlFor={`${textId}-date`} className="text-default-secondary">
+                {confirming.needsDate.label}
+              </Label>
+              <DateFilterInput
+                id={`${textId}-date`}
+                aria-labelledby={`${textId}-date-label`}
+                aria-describedby={confirming.needsDate.helper ? `${textId}-date-helper` : undefined}
+                min={confirming.needsDate.min}
+                max={confirming.needsDate.max}
+                value={day}
+                onChange={setDay}
+              />
+              {confirming.needsDate.helper && (
+                <p id={`${textId}-date-helper`} className="content-caption text-default-secondary">
+                  {confirming.needsDate.helper}
+                </p>
+              )}
+            </div>
+          )}
           {confirming.asksReason && !confirming.needsText && (
             <div className="space-y-1.5">
               <Label htmlFor={`${textId}-reason`} className="text-default-secondary">
@@ -405,9 +445,11 @@ export function DecisionCard({
               // The design-system Button wraps its children in an inline-flex span: without min-w-0 on it the
               // label never truncates and overflows the button (lab, UX r2 self-check of #4826).
               className="h-9 min-w-0 max-w-full [&>span]:min-w-0 [&>span]:max-w-full"
-              disabled={disabled || (!!confirming.needsText && !reason.trim())}
+              disabled={disabled || (!!confirming.needsText && !reason.trim()) || (!!confirming.needsDate && !day)}
               data-testid={`${testId}-confirm-send`}
-              onClick={() => onAnswer({ option: confirming.key, text: reason.trim() || undefined })}
+              onClick={() =>
+                onAnswer({ option: confirming.key, text: reason.trim() || undefined, date: confirming.needsDate ? day : undefined })
+              }
             >
               <TruncatedText text={t_i18n("Confirm: {option}", { option: confirming.label })} />
             </Button>

@@ -68,6 +68,13 @@ import { WorkItemAskAgent } from "@/components/work-items/WorkItemAskAgent";
 import { WorkItemCaseLink, linksWithoutCase } from "@/components/work-items/WorkItemCaseLink";
 import { useAnswerWorkItem } from "@/hooks/api/useWorkItemApi";
 import { useFormatter } from "@/i18n";
+import {
+  acceptanceEndOfDay,
+  acceptanceMaxDay,
+  acceptsRisk,
+  isRemediationDecision,
+  utcDayIn,
+} from "@/pages/xtm-one/ctem/case-acceptance";
 import type { WorkItem, WorkItemAskOption } from "@/types";
 
 type Translate = ReturnType<typeof useFormatter>["t_i18n"];
@@ -80,19 +87,43 @@ export function askOptions(
   options: readonly WorkItemAskOption[],
   t_i18n: Translate,
   textLabel?: string | null,
+  correlationKey?: string | null,
 ): DecisionOption[] {
-  return options.map(({ confirm, needs_text: needsText, ...option }) => ({
+  const remediation = isRemediationDecision(correlationKey);
+  return options.map(({ confirm, needs_text: needsText, ...option }) => {
+    // Accepting the risk on a remediation decision records it on the case (#5174): a reason and a review date.
+    if (remediation && acceptsRisk(option.key, option.label)) return acceptRiskOption(option, t_i18n);
+    return {
+      ...option,
+      ...(confirm
+        ? {
+            confirm: t_i18n("The agent acts on this answer as soon as it is sent, and it cannot be changed afterwards."),
+            warning: true,
+          }
+        : {}),
+      ...(needsText
+        ? { needsText: textLabel?.trim() || t_i18n("Type the value for “{option}” (required)", { option: option.label }) }
+        : {}),
+    };
+  });
+}
+
+/**
+ * The accept option of a CTEM remediation decision (#5174): it records the accepted risk on the case, so its panel
+ * asks what the case page's Accept risk dialog asks, a reason and a review date (default and latest day: today + 90).
+ */
+function acceptRiskOption(option: Omit<WorkItemAskOption, "confirm" | "needs_text">, t_i18n: Translate): DecisionOption {
+  return {
     ...option,
-    ...(confirm
-      ? {
-          confirm: t_i18n("The agent acts on this answer as soon as it is sent, and it cannot be changed afterwards."),
-          warning: true,
-        }
-      : {}),
-    ...(needsText
-      ? { needsText: textLabel?.trim() || t_i18n("Type the value for “{option}” (required)", { option: option.label }) }
-      : {}),
-  }));
+    needsText: t_i18n("Reason"),
+    needsDate: {
+      label: t_i18n("Expires on"),
+      helper: t_i18n("The case returns to New on that day."),
+      min: utcDayIn(1),
+      max: acceptanceMaxDay(),
+      initial: acceptanceMaxDay(),
+    },
+  };
 }
 
 /** The option of the current ask *key* names when it keeps its item waiting (#1719); null otherwise. Pure. */
@@ -146,7 +177,7 @@ export function workItemDecisionView(item: WorkItem, t_i18n: Translate, { inCase
     context: (ask?.context ?? "").split("\n"),
     // The whole context when the card's cap cut it (#2800).
     fullContext: ask?.context_full ?? null,
-    options: askOptions(ask?.options ?? [], t_i18n, ask?.text_label),
+    options: askOptions(ask?.options ?? [], t_i18n, ask?.text_label, item.correlation_key),
     recommendation: ask?.recommendation ?? null,
     deadline: ask?.deadline ?? null,
     // The case the item is about leads the card (#2370); an agent link to the same case is not shown twice.
@@ -193,10 +224,12 @@ export function WorkItemDecisionCard({
   // Remounts the card after a sent answer, so the typed words are cleared.
   const [round, setRound] = useState(0);
 
-  const send = async ({ option, text }: DecisionAnswer) => {
+  const send = async ({ option, text, date }: DecisionAnswer) => {
     if (!option && !text) return;
     try {
-      const answered = await answer.mutateAsync({ id: item.id, option, text });
+      // An accepted risk's review date goes as the end of that day in UTC, as the case page sends it (#5174).
+      const acceptedUntil = date ? acceptanceEndOfDay(date) : undefined;
+      const answered = await answer.mutateAsync({ id: item.id, option, text, accepted_until: acceptedUntil });
       setRound((n) => n + 1);
       // A keep-waiting option hands nothing back: the item keeps waiting with the answer on it (#2500).
       const keeps = !!keepsWaitingOption(item, option);
