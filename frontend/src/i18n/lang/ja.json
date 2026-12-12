@@ -24346,7 +24346,7 @@
   "Nothing found: {count, plural, one {# open finding} other {# open findings}}, the filter {filter} removed {removed} of them.": "該当なし: 未解決の検出事項 {count, plural, other {# 件}}のうち、フィルター {filter} が {removed} 件を除外しました。",
   "The last run failed.": "前回の実行は失敗しました。",
   "Relevance": "関連度",
-  "{cves} and {count, plural, one {# more} other {# more}}": "{cves} ほか {count, plural, other {# 件}}",
+  "{count, plural, one {# more} other {# more}}": "ほか {count, plural, other {# 件}}",
   "{score} / {bar}": "{score} / {bar}",
   "Proven (exposure)": "確認済み",
   "Not affected (exposure)": "影響なし",
