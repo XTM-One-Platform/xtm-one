@@ -9,7 +9,7 @@ remediation item, hostname keys with free text) and the desk state reached 32,38
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -302,17 +302,62 @@ def test_the_ctem_one_state_keeps_only_its_live_gaps() -> None:
     ]
     status, item_keys, key_items = rec.item_maps([], named)
     value, counts = rec.reconcile_open_gaps(state, status, now=_NOW, item_keys=item_keys, key_items=key_items)
-    assert [(e["key"], e["item_id"]) for e in value[desk.OPEN_GAPS]] == [(_GAP_A, live_1), (gap_d, live_2)]
+    # #5119: the done gap stays live, stamped, until its re-test closes it.
+    assert [(e["key"], e["item_id"]) for e in value[desk.OPEN_GAPS]] == [
+        (_GAP_A, live_1),
+        (_GAP_C, done),
+        (gap_d, live_2),
+    ]
     assert all("item" not in e for e in value[desk.OPEN_GAPS])
     assert [e["key"] for e in value[desk.ABANDONED_GAPS]] == [_GAP_B]
-    assert [e["key"] for e in value[rec.REMEDIATED_GAPS]] == [_GAP_C]
-    assert counts == {"folded": 0, "abandoned": 1, "unkeyed": 0, "remediated": 1}
-    # Both lists leave the state for the archive: the weekly report reads live gaps only.
+    assert rec.REMEDIATED_GAPS not in value
+    assert counts == {"folded": 0, "abandoned": 1, "unkeyed": 0, "remediated": 0}
     kept, moved = rec.split_archive(value)
-    assert set(moved) == {desk.ABANDONED_GAPS, rec.REMEDIATED_GAPS}
+    assert set(moved) == {desk.ABANDONED_GAPS}
     assert set(kept) == {desk.OPEN_GAPS}
     again, counts = rec.reconcile_open_gaps(kept, status, now=_NOW, item_keys=item_keys, key_items=key_items)
     assert again == kept and counts["abandoned"] == counts["remediated"] == 0
+
+
+# ── #5119: a done gap awaits its re-test in open_gaps ──
+
+
+def test_a_done_gap_stays_open_with_its_retest_until_the_window_ends() -> None:
+    status = {_ITEM_A: "done"}
+    state = {desk.OPEN_GAPS: [{"key": _GAP_A, "item_id": _ITEM_A, "root_cause": "no_rule"}]}
+    value, counts = rec.reconcile_open_gaps(state, status, now=_NOW)
+    [entry] = value[desk.OPEN_GAPS]
+    assert entry[rec.REMEDIATED_AT] == _NOW.isoformat() and counts["remediated"] == 0
+    # The desk records the re-test on the live entry; later passes keep it and its first stamp.
+    value[desk.OPEN_GAPS] = [{**entry, "retest_id": _ITEM_B}]
+    later = _NOW + timedelta(days=rec.RETEST_WINDOW_DAYS - 1)
+    again, counts = rec.reconcile_open_gaps(value, status, now=later)
+    assert again == value and counts["remediated"] == 0
+    # No re-test result after the window: the gap leaves for the archive, its re-test id with it.
+    late = _NOW + timedelta(days=rec.RETEST_WINDOW_DAYS)
+    gone, counts = rec.reconcile_open_gaps(value, status, now=late)
+    assert gone[desk.OPEN_GAPS] == [] and counts["remediated"] == 1
+    [archived] = gone[rec.REMEDIATED_GAPS]
+    assert archived["retest_id"] == _ITEM_B and archived["archived_at"] == late.isoformat()
+    _, moved = rec.split_archive(gone)
+    assert [e["key"] for e in moved[rec.REMEDIATED_GAPS]] == [_GAP_A]
+
+
+def test_an_unreadable_remediated_stamp_is_written_again() -> None:
+    state = {desk.OPEN_GAPS: [{"key": _GAP_A, "item_id": _ITEM_A, rec.REMEDIATED_AT: "yesterday"}]}
+    value, _ = rec.reconcile_open_gaps(state, {_ITEM_A: "done"}, now=_NOW)
+    assert value[desk.OPEN_GAPS][0][rec.REMEDIATED_AT] == _NOW.isoformat()
+
+
+def test_the_prompts_state_the_one_retest_rule() -> None:
+    from pathlib import Path
+
+    window = f"{rec.RETEST_WINDOW_DAYS} days"
+    personas = Path(desk.__file__).parent / "seed_data" / "agent_persona"
+    orchestrator = (personas / "openaev-detection-desk-orchestrator.md").read_text(encoding="utf-8")
+    reporter = (personas / f"{desk.COVERAGE_REPORTER}.md").read_text(encoding="utf-8")
+    for text in (desk.RECONCILE_STEP, orchestrator, reporter):
+        assert rec.REMEDIATED_AT in text and window in text
 
 
 def test_the_named_item_wins_over_its_keys_newest_live_item_only_when_it_ended() -> None:

@@ -61,6 +61,14 @@ items are filed in another scope. Now:
   uuid is dropped);
 - the background pass logs its counts at least once per :data:`QUIET_LOG_SECONDS` even when nothing
   changes, and :data:`UPGRADE_VERSION` is bumped so the next worker start runs the repair again.
+
+#5119: a done gap left ``open_gaps`` on the next pass, before its re-test ran, while the desk records
+the re-test (``retest_id``) on the ``open_gaps`` entry and closes the gap only on a passing re-run.
+One rule now: a gap whose remediation item is done stays in ``open_gaps``, stamped
+:data:`REMEDIATED_AT` once, until the desk closes it on a passing re-test (it removes the entry) or
+marks it ``retest_unavailable``; only a done gap with no re-test result after
+:data:`RETEST_WINDOW_DAYS` leaves for :data:`REMEDIATED_GAPS` in the archive, so the list stays
+bounded.
 """
 
 from __future__ import annotations
@@ -96,8 +104,13 @@ OPEN_GAPS_UNIQUE_BY: dict[str, str] = {OPEN_GAPS: "key"}
 DEAD_ITEM_STATUSES: tuple[str, ...] = ("cancelled",)
 #: #5107 reopen: the remediation item statuses that end a gap's remediation with a fix (its re-test follows).
 DONE_ITEM_STATUSES: tuple[str, ...] = ("done",)
-#: #5107 reopen: the archive list of the gaps whose remediation item is done.
+#: #5107 reopen: the archive list of the gaps whose remediation item is done; #5119: and whose re-test
+#: gave no result within :data:`RETEST_WINDOW_DAYS`.
 REMEDIATED_GAPS = "remediated_gaps"
+#: #5119: the field a live ``open_gaps`` entry carries once its remediation item is done (its re-test is due).
+REMEDIATED_AT = "remediated_at"
+#: #5119: how long a done gap awaits its re-test result in ``open_gaps`` before it leaves for the archive.
+RETEST_WINDOW_DAYS = 30
 #: The repair rules the boot run last ran for; a new rule bumps it so the next boot runs again.
 UPGRADE_VERSION = "5107.2"
 UPGRADE_MARKER_KEY = f"ctem:detection-desk-gap-reconcile:{UPGRADE_VERSION}"
@@ -292,10 +305,13 @@ def reconcile_open_gaps(
     date (the newest :data:`ABANDONED_KEEP_LAST` kept); so does an entry with no gap key, a
     malformed one or no remediation item (#5107, counted ``unkeyed``). #5107 reopen: the status of
     the item the entry names wins over its key's; a cancelled or done item gives way to a newer live
-    item of the same key; a gap whose item is done leaves for :data:`REMEDIATED_GAPS` with the date
-    (counted ``remediated``); only a live gap stays, its item under ``item_id`` alone.
+    item of the same key; its item under ``item_id`` alone. #5119: a gap whose item is done stays,
+    stamped :data:`REMEDIATED_AT` once, while its re-test is due (the desk records ``retest_id`` on it
+    and removes it on a passing re-run); it leaves for :data:`REMEDIATED_GAPS` (counted ``remediated``)
+    only :data:`RETEST_WINDOW_DAYS` after that stamp.
     """
-    when = (now or datetime.now(UTC)).isoformat()
+    moment = now or datetime.now(UTC)
+    when = moment.isoformat()
     value = dict(state or {})
     raw = value.get(OPEN_GAPS)
     if not isinstance(raw, list):
@@ -327,7 +343,13 @@ def reconcile_open_gaps(
                 item, status = newer, newer_status
         entry = with_item_id(entry, item)
         if status in DONE_ITEM_STATUSES:
-            remediated.append({**entry, "remediated_at": when})
+            since = _parsed_time(entry.get(REMEDIATED_AT))
+            if since is None:
+                entry = {**entry, REMEDIATED_AT: when}
+            elif (moment - since).days >= RETEST_WINDOW_DAYS:
+                remediated.append({**entry, "archived_at": when})
+                continue
+            kept.append(entry)
             continue
         if status in DEAD_ITEM_STATUSES:
             gone.append(
@@ -358,6 +380,17 @@ def reconcile_open_gaps(
         "unkeyed": unkeyed,
         "remediated": len(remediated),
     }
+
+
+def _parsed_time(raw: Any) -> datetime | None:
+    """*raw* read as an aware ISO time (UTC when naive), ``None`` when it is not one (#5119). Pure."""
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 def with_item_id(entry: dict[str, Any], item: str) -> dict[str, Any]:
