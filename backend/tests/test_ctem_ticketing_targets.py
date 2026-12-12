@@ -236,6 +236,60 @@ async def test_github_issues_adapter_types_a_missing_repository(monkeypatch: pyt
     assert (await bad.check_target()).ok is False
 
 
+class _GitHubIntegrationSession:
+    async def get(self, model: Any, key: Any) -> Any:
+        return type("Integration", (), {"provider": "github", "user_id": None})()
+
+
+@pytest.mark.asyncio
+async def test_adapter_for_a_github_target_files_in_its_repository_or_the_findings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services import ctem_ticketing as tk
+    from app.services import integration_tools
+    from app.services.organization_context import OrganizationProfile
+
+    async def _token(*args: Any, **kwargs: Any) -> str:
+        return "t"
+
+    monkeypatch.setattr(integration_tools, "_get_token", _token)
+    integration = "22222222-2222-2222-2222-222222222222"
+    fixed = NamedTicketingTarget(id="apps", integration=integration, repository="acme/app")
+    finding = NamedTicketingTarget(id="code", integration=integration, repository_mode="finding")
+    profile = OrganizationProfile(ticketing=TicketingTarget(targets=[fixed, finding]))
+    db: Any = _GitHubIntegrationSession()
+    made = await tk.adapter_for(db, profile, target=fixed)
+    assert isinstance(made, tt.GitHubIssuesAdapter) and made.repository == "acme/app"
+    on_finding = await tk.adapter_for(db, profile, target=finding, repository="acme/api")
+    assert isinstance(on_finding, tt.GitHubIssuesAdapter) and on_finding.repository == "acme/api"
+    assert "names no repository" in str(await tk.adapter_for(db, profile, target=finding))
+
+
+@pytest.mark.asyncio
+async def test_the_save_refuses_a_named_target_whose_repository_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.integrations.providers.github import _common as gh
+    from app.services import ctem_ticketing as tk
+    from app.services import integration_tools
+    from app.services.organization_context import OrganizationProfile
+
+    async def _token(*args: Any, **kwargs: Any) -> str:
+        return "t"
+
+    monkeypatch.setattr(integration_tools, "_get_token", _token)
+    monkeypatch.setattr(gh, "safe_request", _FakeGitHub().request)
+    monkeypatch.setattr(tt.GitHubIssuesAdapter, "_client", lambda self: _Ctx())
+    integration = "22222222-2222-2222-2222-222222222222"
+    good = NamedTicketingTarget(id="apps", integration=integration, repository="acme/app")
+    gone = NamedTicketingTarget(id="gone", integration=integration, repository="acme/gone")
+    db: Any = _GitHubIntegrationSession()
+    ok = OrganizationProfile(ticketing=TicketingTarget(targets=[good]))
+    assert await tk.target_problem(db, ok) is None
+    bad = OrganizationProfile(ticketing=TicketingTarget(targets=[good, gone]))
+    problem = await tk.target_problem(db, bad)
+    assert problem is not None and problem["field"] == "ticketing.targets.1"
+    assert problem["code"] == "fix_ticketing_project"
+
+
 def test_github_issue_keys_parse() -> None:
     assert tt.parse_key("acme/app#12") == ("acme/app", 12)
     assert tt.parse_key("ITS-1") == ("", 0)

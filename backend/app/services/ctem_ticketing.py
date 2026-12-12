@@ -2751,6 +2751,9 @@ async def ticketing_target(db: AsyncSession) -> dict[str, Any]:
 #: The providers the sync knows, by integration provider key. A new ticketing
 #: provider adds its adapter here and documents it in dev-docs/ctem-ticketing.md.
 ADAPTERS: dict[str, type] = {"jira": JiraAdapter, "servicenow": ServiceNowAdapter}
+#: Every provider a ticketing target may name: the adapters above and GitHub issues (#5153), whose adapter
+#: lives in ``ctem_ticketing_targets`` (it imports this module's contract types).
+TICKETING_PROVIDERS: frozenset[str] = frozenset({*ADAPTERS, "github"})
 
 
 def _jira_extra(integration: Any) -> dict[str, Any]:
@@ -2866,12 +2869,20 @@ async def person_ticket_links(db: AsyncSession, rendered: Sequence[dict[str, Any
         ]
 
 
-async def adapter_for(db: AsyncSession, profile: Any) -> TicketingAdapter | str:
-    """The adapter of the declared ticketing target, or the reason there is none (shown on the case)."""
+async def adapter_for(
+    db: AsyncSession, profile: Any, *, target: Any = None, repository: str = ""
+) -> TicketingAdapter | str:
+    """The adapter of a ticketing target, or the reason there is none (shown on the case).
+
+    *target* is a named target (#5153, ``NamedTicketingTarget``); without it the
+    profile's legacy target. A GitHub target files in its fixed repository, or in
+    *repository* (the finding's) when its ``repository_mode`` is ``finding``.
+    """
     from app.models.integration import Integration
     from app.services.integration_tools import _get_token
 
-    target = getattr(profile, "ticketing", None)
+    if target is None:
+        target = getattr(profile, "ticketing", None)
     integration_id = (getattr(target, "integration", "") or "").strip()
     project = (getattr(target, "project", "") or "").strip()
     if not integration_id:
@@ -2882,7 +2893,7 @@ async def adapter_for(db: AsyncSession, profile: Any) -> TicketingAdapter | str:
         return f"the ticketing target {integration_id!r} is not an integration id"
     if integration is None:
         return INTEGRATION_GONE
-    if integration.provider not in ADAPTERS:
+    if integration.provider not in TICKETING_PROVIDERS:
         return f"{integration.provider} has no ticketing sync yet"
     sync = getattr(target, "sync", None)
     status_map = dict(getattr(sync, "status_map", {}) or {})
@@ -2891,6 +2902,19 @@ async def adapter_for(db: AsyncSession, profile: Any) -> TicketingAdapter | str:
     token = await _get_token(db, integration_id, integration.provider, user_id=owner, integ=integration)
     if not token:
         return NO_CREDENTIAL
+    if integration.provider == "github":
+        from app.services.ctem_ticketing_targets import GitHubIssuesAdapter
+
+        repo = (
+            repository.strip()
+            if getattr(target, "repository_mode", "fixed") == "finding"
+            else (getattr(target, "repository", "") or "").strip()
+        )
+        if not repo:
+            return "the GitHub ticketing target names no repository for this case"
+        return GitHubIssuesAdapter(
+            token, repo, status_map=status_map, assignee=str(getattr(sync, "assignee", "") or "").strip()
+        )
     if integration.provider == "jira":
         from app.integrations.providers.jira._common import jira_headers, parse_jira_token
 
@@ -2923,6 +2947,11 @@ async def adapter_for(db: AsyncSession, profile: Any) -> TicketingAdapter | str:
 
 
 async def target_problem(db: AsyncSession, profile: Any) -> dict[str, str] | None:
+    """Why the profile's ticketing cannot be saved: the legacy target first, then each named target (#5153)."""
+    return await _legacy_target_problem(db, profile) or await named_targets_problem(db, profile)
+
+
+async def _legacy_target_problem(db: AsyncSession, profile: Any) -> dict[str, str] | None:
     """Why the profile's ticketing settings cannot be saved, or ``None`` (the settings save calls it).
 
     The refusal is the 422 ``detail`` as is: ``field`` (the profile path), ``code``
@@ -2976,6 +3005,45 @@ async def target_problem(db: AsyncSession, profile: Any) -> dict[str, str] | Non
             "project": project,
             "message": f"ticketing.project: {checked.problem}",
         }
+    return None
+
+
+async def named_targets_problem(db: AsyncSession, profile: Any) -> dict[str, str] | None:
+    """Why a named ticketing target cannot be saved (#5153), or ``None``: each target is read with its credential.
+
+    A Jira project, ServiceNow group or fixed GitHub repository that does not exist (or
+    cannot take issues) refuses the save on ``ticketing.targets.<i>``; a target in
+    ``finding`` mode has no repository to read until a case names one. A credential or
+    network failure never blocks the save, as for the legacy target.
+    """
+    ticketing = getattr(profile, "ticketing", None)
+    for index, target in enumerate(getattr(ticketing, "targets", None) or []):
+        path = f"ticketing.targets.{index}"
+        if not (target.integration or "").strip():
+            return {"field": f"{path}.integration", "code": "check_integration", "message": f"{path}: no integration"}
+        if getattr(target, "repository_mode", "fixed") == "finding":
+            continue
+        try:
+            adapter = await adapter_for(db, profile, target=target)
+            if isinstance(adapter, str):
+                if (
+                    adapter == INTEGRATION_GONE
+                    or "has no ticketing sync" in adapter
+                    or "names no repository" in adapter
+                ):
+                    return {"field": path, "code": "check_integration", "message": f"{path}: {adapter}"}
+                continue
+            check = getattr(adapter, "check_target", None)
+            checked = cast(TargetCheck, await check()) if check is not None else TargetCheck(ok=None)
+        except Exception:
+            logger.warning("CTEM ticketing target %s not checked", target.id, exc_info=True)
+            continue
+        if checked.ok is False:
+            return {
+                "field": path,
+                "code": checked.fix_code or "fix_ticketing_project",
+                "message": f"{path}: {checked.problem}",
+            }
     return None
 
 
