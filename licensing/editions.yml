@@ -812,6 +812,7 @@ ce:
   - frontend/src/pages/integration-detail/supabase
   - frontend/src/pages/integrations
   - frontend/src/pages/xtm-one/ctem/loop  # the CTEM loop trace and decision reason (dev-docs/ctem-loop-visibility.md)
+  - frontend/src/pages/xtm-one/ctem/response  # the ticketing targets and routing (#5153, dev-docs/ctem-ticketing.md section 1bis)
   - frontend/src/testing
 except:
   # The tool contract, provider-agnostic: every integration provider and the

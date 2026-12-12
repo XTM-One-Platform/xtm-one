@@ -119,11 +119,22 @@ describe("the case list hooks", () => {
     await waitFor(() => expect(result.current.data?.cases).toHaveLength(TOTAL));
   });
 
-  it("useCtemCasesForAsset reads every page of the asset's cases", async () => {
+  it("useCtemCasesForAsset reads one server page of the asset's open cases (#5204)", async () => {
     get.mockImplementation(serve as never);
-    const { result } = renderHook(() => useCtemCasesForAsset("web-01"), { wrapper: withProviders(testQueryClient()) });
-    await waitFor(() => expect(result.current.data?.cases).toHaveLength(TOTAL));
-    expect(get).toHaveBeenCalledWith("/ctem-cases?limit=200&offset=400&asset=web-01");
+    const page = { offset: 25, limit: 25, sort: "priority", order: "desc" as const };
+    const { result } = renderHook(() => useCtemCasesForAsset({ asset: "web-01" }, page), { wrapper: withProviders(testQueryClient()) });
+    await waitFor(() => expect(result.current.data).toBeDefined());
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledWith("/ctem-cases?limit=25&offset=25&open_only=true&asset=web-01&sort=priority&order=desc");
+  });
+
+  it("useCtemCasesForAsset reads an asset group's open cases by id, searched (#5204)", async () => {
+    get.mockImplementation(serve as never);
+    const { result } = renderHook(() => useCtemCasesForAsset({ assetGroup: "g-1" }, { offset: 0, limit: 25, q: " nginx " }), {
+      wrapper: withProviders(testQueryClient()),
+    });
+    await waitFor(() => expect(result.current.data).toBeDefined());
+    expect(get).toHaveBeenCalledWith("/ctem-cases?limit=25&offset=0&open_only=true&asset_group=g-1&q=nginx");
   });
 });
 
