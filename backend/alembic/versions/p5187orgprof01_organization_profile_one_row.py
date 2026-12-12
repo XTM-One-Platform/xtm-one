@@ -23,7 +23,7 @@ of earlier versions, the proposals and the setup prompt answers are not
 restored (they were deleted by the upgrade).
 
 Revision ID: p5187orgprof01
-Revises: r5157ctemroles01
+Revises: e5204findasset1
 Create Date: 2026-12-12 13:30:00.000000
 """
 
@@ -38,7 +38,7 @@ from app.core.migration_ddl import DEFAULT_LOCK_TIMEOUT, column_exists, set_lock
 revision: str = "p5187orgprof01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "r5157ctemroles01"
+down_revision: str | Sequence[str] | None = "e5204findasset1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
