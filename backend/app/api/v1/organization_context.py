@@ -531,21 +531,23 @@ async def _audit_default_owner(db: AsyncSession, admin: User, before: Any, profi
     The owner fingerprint of the case routing includes it, so the next sweep routes the open
     fallback cases again (never a case a person assigned).
     """
-    old = str((before or {}).get("case_default_owner") or "").strip()
-    new = str(getattr(profile, "case_default_owner", "") or "").strip()
-    if old == new:
-        return
     from app.services.audit import log_audit
 
-    await log_audit(
-        db,
-        user=admin,
-        action="update",
-        entity_type="ctem_settings",
-        entity_name="Default case owner",
-        summary=f"Default case owner: {old or '(none)'} -> {new or '(none)'}",
-        details={"field": "case_default_owner", "old": old, "new": new},
-    )
+    # #5151: the Decision fallback of the Response tab is audited the same way.
+    for field, name in (("case_default_owner", "Default case owner"), ("case_decision_fallback", "Decision fallback")):
+        old = str((before or {}).get(field) or "").strip()
+        new = str(getattr(profile, field, "") or "").strip()
+        if old == new:
+            continue
+        await log_audit(
+            db,
+            user=admin,
+            action="update",
+            entity_type="ctem_settings",
+            entity_name=name,
+            summary=f"{name}: {old or '(none)'} -> {new or '(none)'}",
+            details={"field": field, "old": old, "new": new},
+        )
 
 
 @router.patch("", response_model=OrganizationContextResponse)
@@ -618,6 +620,9 @@ async def save_organization_context(
     # #4963: the default case owner is set from the CTEM settings; a profile form save that leaves it out keeps it.
     if "case_default_owner" not in submitted:
         kept.append("case_default_owner")
+    # #5151: the Decision fallback too (set from the Response tab card alone).
+    if "case_decision_fallback" not in submitted:
+        kept.append("case_decision_fallback")
     if kept:
         current = await org_context.current_version(db)
         for key in kept:

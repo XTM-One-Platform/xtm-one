@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { CASES_CONFIGURATION_PATH, CASES_RISK_PATH, INVENTORY_CARD_PATH, PROFILE_CARD_TAB, isInventoryTab, profileFieldHref, type ProfileCard } from "@/lib/organization-profile-tabs";
+import { CASES_CONFIGURATION_PATH, CASES_RESPONSE_PATH, CASES_RISK_PATH, INVENTORY_CARD_PATH, PROFILE_CARD_TAB, isInventoryTab, profileFieldHref, type ProfileCard } from "@/lib/organization-profile-tabs";
 import { EXPOSURE_TAB_CARDS, INVENTORY_TABS, RETIRED_TABS } from "./inventory-tabs";
 import { INVENTORY_PATH } from "./inventory";
 
@@ -15,8 +15,8 @@ function tabOfPath(path: string): string | null {
   return RETIRED_TABS[tab] ?? tab;
 }
 
-/** The pages of CTEM > Cases > Configuration (#5131): Exposure policy, the bare path, and Risk and response. */
-const CASES_CONFIGURATION_PAGES = new Set([CASES_CONFIGURATION_PATH, CASES_RISK_PATH]);
+/** The pages of CTEM > Cases > Configuration (#5131, #5151): Exposure policy, the bare path, Risk and Response. */
+const CASES_CONFIGURATION_PAGES = new Set([CASES_CONFIGURATION_PATH, CASES_RISK_PATH, CASES_RESPONSE_PATH]);
 
 /** #1511: no profile card that moved to a CTEM page is reachable by URL only. */
 describe("CTEM > Inventory tabs", () => {
