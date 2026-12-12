@@ -1254,7 +1254,9 @@ then the existing AI assessment and facts grid unchanged.
   (`ctem_cases.owner_routed`, `routed_mark`) is stale: not routed by this version, or routed to a fallback before
   its organization's owner texts changed (`owner_fingerprint`: asset group owners, primary asset owners, the
   instance default; a sync that rewrites the same owners keeps it). An `owner` event is written only when the owner
-  or the owning team changes, never for a routing that lands on the same owner (#3892); no platform event, no agent
+  or the owning team changes, or when the same owner is found for another reason than the case's newest system
+  `owner` event (#5125: routing version 5, so a case re-routed on its own assets never keeps the basis it was opened
+  on); never for a routing that lands on the same owner for the same reason or on a kept owner (#3892); no platform event, no agent
   run; a case where a person ever set or cleared the owner is never touched.
 - **Team owner (#2577)**: an asset group or primary asset owner text that names a platform group (its name,
   case-insensitive) with an active member routes the case to that team: `ctem_cases.owner_group_id` (nullable,
