@@ -2586,7 +2586,22 @@ stages no threat, or whose rule indicates none, is recorded `unresolvable` on th
 (payload `_pir_desk_case_unresolvable`, a note), left for a person and never retried; it does
 not hold the marker. An unreadable OpenCTI keeps the card `unresolved` with its reason in
 `unresolved_reasons`.
-Tests: `tests/test_pir_desk_case_fold_4968.py`, `tests/test_pir_desk_case_fold_5074.py`.
+Names and containers (version `5088.1`): the reader is the card's person, else the owner of the
+organization's company-managed OpenCTI integration (`organization_reader`); a card with neither is
+`unresolvable`, so the pass completes and writes its marker. A follow-up card's subject is read
+for its type and name (`lookup_entity`, `stixCoreObject` with `representative` and the
+`objects` of a container): a threat opens or joins its case; a Report, Grouping or Case is
+about the threats it holds (never a case keyed on a container), one holding none is
+`unresolvable`. The hunt signal carries the threat's name as `subject_label`, so its case is
+`Respond to <name>`; with no name read the id stays and the evidence says why (`label_unread`).
+The same pass repairs the cases the fold opened before (`backfill_fold_cases`): a case titled
+with the raw id is renamed in place; a case keyed on a container is merged into the case of the
+threat it holds (`merge_cases`), its PIR desk cards moved and the container key dropped. Each
+signal handled is marked `pir_desk_backfill`, so a second pass changes nothing. A case lists the
+open PIR desk cards linked to it (payload `ctem_case_id`) among its pending decisions
+(`ctem_gate_order.pending_decisions`).
+Tests: `tests/test_pir_desk_case_fold_4968.py`, `tests/test_pir_desk_case_fold_5074.py`,
+`tests/test_pir_desk_case_fold_5088.py`.
 
 PIR criteria: today's PIRs carry sectors and regions; the personas use any
 other criteria type a PIR carries and never require one, so the fleet gets
