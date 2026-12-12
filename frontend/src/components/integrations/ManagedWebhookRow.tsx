@@ -9,16 +9,56 @@
  * every width: nothing wraps (UX round 1 B1). The name has priority over the meta (UX round 3 B6): the meta is capped
  * at 35% of the row with its full text in a tooltip, the name group keeps a 30% floor and clips its own content, and
  * the scope word stays for screen readers only below the @md container width (the icon already tells an organization
- * from a repository). Gate: tests_unit/managed-webhook-row-guard.test.ts.
+ * from a repository). Read-only where nobody may remove it (Integrations > Configuration card for a viewer or an
+ * integration not connected, #5207): no `onRemove`, no Remove action. `assignment` names, linked, the assignment a
+ * per-assignment webhook feeds (UX round 1 B3 on #5214). Gate: tests_unit/managed-webhook-row-guard.test.ts.
  */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import type { IntlShape } from "react-intl";
 import { Icon } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
 import { useFormatter } from "@/i18n";
+import { formatTimeAgo } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
 import type { ManagedWebhook } from "@/types";
+
+/**
+ * The events of a webhook as words: the catalog label of each event when the provider declares one, else its
+ * humanised name (snake_case to Sentence case), translated (#5207, UX round 1 A1 on #5214).
+ */
+function managedWebhookEventWords(
+  events: readonly string[] | undefined,
+  eventLabels: Readonly<Record<string, string>>,
+  t_text: (text: string) => string,
+): string {
+  return (events ?? [])
+    .filter(Boolean)
+    .map((event) => {
+      const fallback = event.replace(/_/g, " ").trim();
+      return t_text(eventLabels[event] ?? fallback.charAt(0).toUpperCase() + fallback.slice(1).toLowerCase());
+    })
+    .join(", ");
+}
+
+/**
+ * The one meta line of a webhook in the Integrations lists: its events as words, what it feeds and its age, built in
+ * one place for the Webhooks card and the Configuration card (UX round 1 B1 and A1 on #5214).
+ */
+export function managedWebhookMeta(
+  hook: Pick<ManagedWebhook, "events" | "target" | "created_at">,
+  eventLabels: Readonly<Record<string, string>>,
+  { t_i18n, t_text, intl }: { t_i18n: (id: string) => string; t_text: (text: string) => string; intl: Pick<IntlShape, "formatRelativeTime"> },
+): string {
+  return [
+    managedWebhookEventWords(hook.events, eventLabels, t_text),
+    hook.target === "assignment" ? t_i18n("Assignment") : t_i18n("Integration"),
+    hook.created_at ? formatTimeAgo(intl, hook.created_at) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 
 /** The webhook's own settings page on GitHub (#2962). */
 export function githubHookHref(hook: Pick<ManagedWebhook, "repo" | "org" | "hook_id">): string {
@@ -36,6 +76,7 @@ export function ManagedWebhookRow({
   onRemove,
   removing,
   removeDescription,
+  assignment,
 }: {
   hook: ManagedWebhook;
   /** The one meta line, already translated: the last delivery, or the events and the age of the webhook. */
@@ -44,11 +85,13 @@ export function ManagedWebhookRow({
   /** Offered where a test delivery is useful (the CTEM sources). */
   onPing?: () => void;
   pinging?: boolean;
-  /** Called once the removal is confirmed. */
-  onRemove: () => void;
+  /** Called once the removal is confirmed; absent, the row is read-only (no Remove action). */
+  onRemove?: () => void;
   removing?: boolean;
   /** What the removal stops, said in the confirmation (already translated). */
-  removeDescription: string;
+  removeDescription?: string;
+  /** The assignment the webhook feeds, named and linked (or its named deleted state), after the meta. */
+  assignment?: ReactNode;
 }) {
   const { t_i18n } = useFormatter();
   const [confirming, setConfirming] = useState(false);
@@ -77,6 +120,7 @@ export function ManagedWebhookRow({
           {meta}
         </span>
       </Tip>
+      {assignment}
       <span className="flex shrink-0 items-center gap-1">
         {onPing && (
           <Tip content={pingLabel}>
@@ -92,27 +136,31 @@ export function ManagedWebhookRow({
             </a>
           </Button>
         </Tip>
-        <Tip content={removeLabel}>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={removeLabel}
-            disabled={removing}
-            onClick={() => setConfirming(true)}
-            data-testid="managed-webhook-remove"
-          >
-            <Icon name="trash-2" size={16} aria-hidden />
-          </Button>
-        </Tip>
+        {onRemove && (
+          <Tip content={removeLabel}>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={removeLabel}
+              disabled={removing}
+              onClick={() => setConfirming(true)}
+              data-testid="managed-webhook-remove"
+            >
+              <Icon name="trash-2" size={16} aria-hidden />
+            </Button>
+          </Tip>
+        )}
       </span>
-      <ConfirmDialog
-        open={confirming}
-        onOpenChange={setConfirming}
-        title={t_i18n("Remove the webhook on {target}?", { target: hook.repo })}
-        description={removeDescription}
-        confirmLabel={t_i18n("Remove the webhook")}
-        onConfirm={onRemove}
-      />
+      {onRemove && (
+        <ConfirmDialog
+          open={confirming}
+          onOpenChange={setConfirming}
+          title={t_i18n("Remove the webhook on {target}?", { target: hook.repo })}
+          description={removeDescription ?? ""}
+          confirmLabel={t_i18n("Remove the webhook")}
+          onConfirm={onRemove}
+        />
+      )}
     </li>
   );
 }
