@@ -24195,7 +24195,7 @@
   "Findings push to {module} enabled": "Envío de hallazgos a {module} activado",
   "The destination was not enabled": "El destino no se activó",
   "{source} purged": "{source} purgada",
-  "{source} ({count, plural, one {# open finding} other {# open findings}})": "{source} ({count, plural, one {# hallazgo abierto} other {# hallazgos abiertos}})",
+  "{count, plural, one {# open finding} other {# open findings}}": "{count, plural, one {# hallazgo abierto} other {# hallazgos abiertos}}",
   "{source} ({count})": "{source} ({count})",
   "Its findings are withdrawn at the next run.": "Sus hallazgos se retiran en la próxima ejecución.",
   "Disable the push to {module}?": "¿Desactivar el envío a {module}?",

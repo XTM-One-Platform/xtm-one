@@ -24195,7 +24195,7 @@
   "Findings push to {module} enabled": "Findings push to {module} enabled",
   "The destination was not enabled": "The destination was not enabled",
   "{source} purged": "{source} purged",
-  "{source} ({count, plural, one {# open finding} other {# open findings}})": "{source} ({count, plural, one {# open finding} other {# open findings}})",
+  "{count, plural, one {# open finding} other {# open findings}}": "{count, plural, one {# open finding} other {# open findings}}",
   "{source} ({count})": "{source} ({count})",
   "Its findings are withdrawn at the next run.": "Its findings are withdrawn at the next run.",
   "Disable the push to {module}?": "Disable the push to {module}?",

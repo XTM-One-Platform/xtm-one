@@ -129,8 +129,9 @@ describe("the OpenCTI destination", () => {
     await user.click(await screen.findByRole("button", { name: "Edit filters" }));
     const dialog = await screen.findByTestId("ctem-destination-enable-dialog");
     await user.click(within(dialog).getByRole("combobox", { name: "Every source" }));
-    expect(await screen.findByText("GitHub (7 open findings)")).toBeInTheDocument();
-    expect(screen.getByText("OpenCTI (1 open finding)")).toBeInTheDocument();
+    // The count is the option's list detail; the chip of a chosen source names it alone (UX r1 B1 of #5176).
+    expect(await screen.findByRole("option", { name: /GitHub/ })).toHaveTextContent("GitHub7 open findings");
+    expect(screen.getByRole("option", { name: /OpenCTI/ })).toHaveTextContent("OpenCTI1 open finding");
   });
 
   it("says no source wrote a finding when the layer is empty (#5136)", async () => {

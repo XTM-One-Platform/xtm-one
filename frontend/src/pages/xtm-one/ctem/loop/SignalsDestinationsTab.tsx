@@ -220,14 +220,16 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
   // the added sources, plus a saved one no longer added so it can be removed.
   const [providers, setProviders] = useState<string[]>((view.filters.finding_providers ?? []).map((p) => p.toLowerCase()));
   const addedSources = useEveryCtemAddedSource();
-  // #5173: the providers the open findings layer holds come first, with their count, then the added sources and the saved
-  // ones, so a source whose findings already reach the layer is never missing from the choices.
+  // #5173: the providers the open findings layer holds, then the added sources and the saved ones, so a source whose
+  // findings already reach the layer is never missing from the choices (listed alphabetically, like every picker). The
+  // open count is the option's list detail only: the chip and the saved value name the source alone (UX r1 B1 of #5176).
   const layer = useDestinationModules().data?.layer_providers ?? {};
   const providerChoices = [...new Set([...Object.keys(layer), ...(addedSources.data ?? []).map((s) => s.provider.toLowerCase()), ...providers])];
-  const providerLabel = (p: string) =>
-    typeof layer[p] === "number"
-      ? t_i18n("{source} ({count, plural, one {# open finding} other {# open findings}})", { source: providerDisplayName(p), count: layer[p] })
-      : providerDisplayName(p);
+  const providerOption = (p: string) => ({
+    value: p,
+    label: providerDisplayName(p),
+    detail: typeof layer[p] === "number" ? t_i18n("{count, plural, one {# open finding} other {# open findings}}", { count: layer[p] }) : undefined,
+  });
   const [kinds, setKinds] = useState<string[]>(view.filters.finding_kinds ?? view.kinds);
   const [severities, setSeverities] = useState<string[]>(view.filters.finding_severities ?? []);
   const [kev, setKev] = useState(view.filters.finding_kev === true);
@@ -300,7 +302,7 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
               <SettingsField id="ctem-destination-sources" label={t_i18n("Sources")} helper={t_i18n("None chosen: every source.")}>
                 <MultiSelect
                   id="ctem-destination-sources"
-                  options={providerChoices.map((p) => ({ value: p, label: providerLabel(p) }))}
+                  options={providerChoices.map(providerOption)}
                   selected={providers}
                   onChange={(next) => {
                     setProviders(next);
