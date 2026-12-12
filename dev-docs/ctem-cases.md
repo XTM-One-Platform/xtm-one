@@ -1272,6 +1272,26 @@ then the existing AI assessment and facts grid unchanged.
   signal's asset subject, its scope's asset sources and the inventory assets its gate decision matched
   (`decision_assets`: a Defender signal names its host only there), over up to `ROUTE_SIGNALS` signals of the case;
   the assets running the product (`running_asset_names`) only when the signals name no asset at all (#5114).
+- **Response tab and decision routing (#5151)**: CTEM > Cases > Configuration has three tabs: Exposure policy,
+  Risk (risk appetite and costs, reference rates) and Response (`/ctem/cases/configuration/response`): Ownership
+  (the "Case owner routing" card above), Decision routing (`DecisionRoutingCard`) and Ticket behaviour (the profile
+  form's `ticketing` card, moved from Risk and response; the old `?card=ticketing` link lands on Response). The
+  ticketing targets and ticket routing of #5153 mount below Ticket behaviour (`TicketingTargetsSection`, anchor
+  `ticketing-targets`). `ctem_decision_routing.route_decision` answers who a case's decision cards go to, first match
+  wins: a group owner (`owner_group_id`, its lead may decide): every member gets the card (`group:<id>`), the first
+  answer decides; an owner who may decide (`ctem_access.may_decide`, the capability `ctem.cases.decide`); an owner who
+  cannot: the owning group's active members who decide (one person, or the group when several); else the Decision
+  fallback (`case_decision_fallback` of the organization profile: `user:<uuid>` or `group:<uuid>`, patch-only,
+  audited, kept by a profile form save, skipped once it lost decide); else the CTEM Operators
+  (`ctem_access.gate_recipient`); else nobody, and the remediation gate keeps the routing of #1748. From the third
+  step on the case reads `owner_cannot_decide: true` ("Owner can't decide" chip on the case page) and its
+  `decision_route` (`{via, recipient}`). A person who set the owner pins it (`owner_pinned`, an `owner` event by a
+  person): the sweep never re-routes it, and its cards follow it. An owner change (by a person in
+  `ctem_cases_store`, or by the sweep in `route_open_cases`) calls `move_pending_cards`: each open
+  `ctem:remediation:<case>` card is re-addressed to the new route unless it moved less than `DAMPING` (30 minutes)
+  ago (payload `decision_routed_at`), with a note on the card. The card's open `decisions` row follows it
+  (`work_item_group_reroute.sync_open_decision`, in its own savepoint): the "Waiting for you" inbox reads that row, and
+  the flush hook never re-addresses it for an item that keeps `needs_human`.
 - **Team owner (#2577)**: a group owner reference (since #5148; an owner text naming a platform group before it)
   with an active member routes the case to that team: `ctem_cases.owner_group_id` (nullable,
   `ON DELETE SET NULL`) holds the group, `owner_user_id` its lead (first active manager, else first active member

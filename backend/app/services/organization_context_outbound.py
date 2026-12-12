@@ -162,6 +162,12 @@ class OutboundPlan:
     linked: list[tuple[str, str]] = field(default_factory=list)
     #: Display name of a ``delete`` entry whose key is an id rather than a name (OpenCRQ assets, #4230).
     delete_names: dict[str, str] = field(default_factory=dict)
+    #: OpenCRQ assets (OpenCRQ-Platform/opencrq#769): ``(XTM One asset id, stored id, survivor id)`` of each
+    #: stored id OpenCRQ merged into another asset, re-pointed before the run writes.
+    repointed: list[tuple[str, str, str]] = field(default_factory=list)
+    #: OpenCRQ assets: ``(XTM One asset id, stored id)`` of each stored id OpenCRQ no longer holds; the asset
+    #: is matched again (``linked`` or ``create``) instead of updated.
+    missing: list[tuple[str, str]] = field(default_factory=list)
     #: OpenCTI findings (#4648): ``(key, System key, finding)`` of each open vulnerability sent as a
     #: Vulnerability and a ``has`` from its System.
     findings: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
@@ -199,6 +205,14 @@ class OutboundPlan:
             **(
                 {"linked": [{"asset_id": a, ref: s} for a, s in self.linked]}
                 if self.platform == "opencrq" and self.linked
+                else {}
+            ),
+            **(
+                {
+                    "repointed": [{"asset_id": a, "from": o, ref: s} for a, o, s in self.repointed],
+                    "missing_targets": [{"asset_id": a, ref: o} for a, o in self.missing],
+                }
+                if self.platform == "opencrq"
                 else {}
             ),
             **(

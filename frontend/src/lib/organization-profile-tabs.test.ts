@@ -29,10 +29,10 @@ describe("organization profile tabs", () => {
   it("has five tabs, each named in at most three words, one of them drawn by Settings (#5131)", () => {
     expect(PROFILE_TABS).toHaveLength(5);
     expect(SETTINGS_PROFILE_TABS).toEqual(["organization"]);
-    // The profile form still edits two tabs: Risk and response lives on CTEM > Cases > Configuration.
+    // The profile form still edits two tabs: Risk lives on CTEM > Cases > Configuration (Response beside it, #5151).
     expect(FORM_PROFILE_TABS).toEqual(["organization", "risk"]);
     expect(PROFILE_TAB_LABELS.organization).toBe("Organization");
-    expect(PROFILE_TAB_LABELS.risk).toBe("Risk and response");
+    expect(PROFILE_TAB_LABELS.risk).toBe("Risk");
     // No Knowledge and sources tab or page any more (#1975): its cards are on the Organization tab.
     expect((PROFILE_TABS as readonly string[]).includes("knowledge")).toBe(false);
     for (const tab of PROFILE_TABS) expect(PROFILE_TAB_LABELS[tab].split(" ").length).toBeLessThanOrEqual(3);
@@ -101,9 +101,9 @@ describe("organization profile tabs", () => {
     expect(profileFieldHref("software")).toBe("/ctem/inventory/software?card=software");
     expect(profileFieldHref("tracked_organizations")).toBe("/ctem/inventory/business?card=tracked_organizations");
     expect(profileFieldHref("sector")).toBe("/settings/organization?card=identity");
-    // Risk and response moved to CTEM > Cases > Configuration (#5131).
+    // Risk and response moved to CTEM > Cases > Configuration (#5131), split in Risk and Response (#5151).
     expect(profileFieldHref("risk_appetite.approval_threshold")).toBe("/ctem/cases/configuration/risk?card=risk_appetite");
-    expect(profileFieldHref("ticketing.project")).toBe("/ctem/cases/configuration/risk?card=ticketing");
+    expect(profileFieldHref("ticketing.project")).toBe("/ctem/cases/configuration/response?card=ticketing");
     expect(RETIRED_RISK_PATH).toBe("/settings/organization/profile/risk");
     expect(profileFieldHref("enterprise_knowledge")).toBe("/settings/organization?card=enterprise_knowledge");
     expect(profileFieldHref("nope")).toBe("/settings/organization");

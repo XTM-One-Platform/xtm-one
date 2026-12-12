@@ -839,7 +839,7 @@ def build_organization_context_write_tools(
             logger.warning("Organization sync update failed", exc_info=True)
             return "Error: the sync could not be saved right now. Say so; nothing was changed."
 
-    async def _run_sync(sync_id: str = "", preview: bool = False) -> str:
+    async def _run_sync(sync_id: str = "", preview: bool = False, page: int = 0) -> str:
         import json
 
         from app.core.database import async_session
@@ -862,7 +862,7 @@ def build_organization_context_write_tools(
                 if preview is True:
                     # Planned, never queued nor written; a disabled sync is previewed before it is re-enabled.
                     described = _sync_dict(sync)
-                    outcome = await osync.preview_outbound(db, sync)
+                    outcome = await osync.preview_outbound(db, sync, page=max(0, int(page or 0)))
                     await db.rollback()
                     if "preview" not in outcome:
                         return f"Not previewed: {outcome['error']}"
@@ -1256,13 +1256,14 @@ def build_organization_context_write_tools(
         ),
         ToolDefinition(
             name=ORGANIZATION_RUN_SYNC_TOOL,
-            description="Queue a sync now, or preview an outbound one: its plan, nothing run. Poll list_organization_syncs."
+            description="Queue a sync, or preview an outbound one's plan. Poll list_organization_syncs."
             + SHARED_CONTEXT_CLAUSE,
             input_schema={
                 "type": "object",
                 "properties": {
                     "sync_id": {"type": "string"},
                     "preview": {"type": "boolean"},
+                    "page": {"type": "integer"},
                 },
                 "required": ["sync_id"],
             },
