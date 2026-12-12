@@ -52,7 +52,8 @@ RANK: dict[str, int] = {state: index for index, state in enumerate(OPEN_STATES)}
 
 #: The status a gate's next step implies once it is answered or passed (CTEM gate catalog,
 #: ``builtin_fleet_docs.CTEM_GATE_KEYS``). ``None``: the gate does not move the case by itself
-#: (accepting risk and closing without a re-test are a person's state change).
+#: (accepting risk and closing without a re-test are a person's state change). An answer that
+#: accepts the risk on any gate starts nothing either (``ctem_gate_answer.starts_work``, #5170).
 GATE_NEXT: dict[str, str | None] = {
     # #2798: the close at scoping is the agent's own state change, recorded with its reason.
     "ctem.scoping.not_relevant": None,

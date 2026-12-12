@@ -6114,10 +6114,18 @@ async def answer_work_item(
             if group_answer and fanned:
                 members = (await db.execute(select(WorkItem).where(WorkItem.id.in_(fanned)))).scalars().all()
                 for member in members:
-                    chosen_option = str(((member.payload or {}).get("answer") or {}).get("option") or "")
-                    await ctem_gate_answer.apply_answer(db, member, option=chosen_option, by=gate_by, now=now)
+                    member_answer = (member.payload or {}).get("answer") or {}
+                    await ctem_gate_answer.apply_answer(
+                        db,
+                        member,
+                        option=str(member_answer.get("option") or ""),
+                        label=str(member_answer.get("label") or "") or None,
+                        by=gate_by,
+                        now=now,
+                    )
             elif not group_answer:
-                await ctem_gate_answer.apply_answer(db, item, option=key, by=gate_by, now=now)
+                # The label too: an option labelled "Accept the risk: ..." starts nothing (#5170).
+                await ctem_gate_answer.apply_answer(db, item, option=key, label=label, by=gate_by, now=now)
             unapplied = False
             if item.status == "open":
                 from app.services.work_item_answer_consumers import UNAPPLIED_KEY, has_answer_consumer
