@@ -93,6 +93,28 @@ async def test_streams_content_of_a_text_file_incrementally():
     assert sum(1 for ev in events if ev["done"]) == 1
 
 
+async def test_filename_is_used_only_once_its_string_closes():
+    events: list[dict] = []
+    clock = _Clock()
+
+    async def sink(payload):
+        events.append(payload)
+
+    tracker = ArtifactStreamTracker(sink, clock=clock)
+    args = json.dumps({"filename": "data.json", "content": '{"a": 1}'})
+    cut = args.index("data.js") + len("data.js")
+    for frag in (args[:cut], args[cut:]):  # the boundary falls after a known extension
+        clock.now += 0.3
+        await tracker.on_delta("c", "generate_file", frag)
+    await tracker.finish()
+
+    assert events
+    assert {ev["filename"] for ev in events} == {"data.json"}
+    assert {ev["language"] for ev in events} == {"json"}
+    assert _rebuild(events) == '{"a": 1}'
+    assert events[-1]["done"] is True
+
+
 async def test_throttles_progress_between_redraws():
     events: list[dict] = []
     clock = _Clock()

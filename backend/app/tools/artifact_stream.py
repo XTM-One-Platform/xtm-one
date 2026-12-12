@@ -151,6 +151,9 @@ class _JsonStringFields:
     def __init__(self, wanted: frozenset[str]) -> None:
         self._wanted = wanted
         self.values: dict[str, str] = {}
+        # Keys whose string value saw its closing quote: until then values[key]
+        # may be a prefix of the real value (a file name cut after "data.js").
+        self.closed: set[str] = set()
         self._state = "start"  # start, key_or_end, key, colon, value, string, skip, comma
         self._depth = 0
         self._key: list[str] = []
@@ -216,6 +219,8 @@ class _JsonStringFields:
             self._escape = "\\"
         elif ch == '"':
             self._publish()
+            if self._current_key in self._wanted:
+                self.closed.add(self._current_key)
             self._state = "comma"
             return
         else:
@@ -294,7 +299,9 @@ class ArtifactStreamTracker:
 
     async def _maybe_send(self, call_id: str, state: _CallState, *, final: bool) -> None:
         values = state.fields.values
-        filename = values.get("filename")
+        # Only a closed file name: a prefix ("data.js" of "data.json") would
+        # announce an artifact the panel keys apart and never finishes.
+        filename = values.get("filename") if "filename" in state.fields.closed else None
         language = artifact_language(filename)
         if language is None or values.get("encoding") == "base64":
             return
