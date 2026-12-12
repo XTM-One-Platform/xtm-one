@@ -2693,7 +2693,28 @@ cancelled or done without a passing re-test (`gaps_item_not_live`) and the
 gaps with no item (`gaps_without_item`). An existing tenant receives the
 scope at the next seed sync (`seed._sync_agent_fields`).
 
-Tests: `tests/test_openaev_detection_desk_fleet.py`.
+The `open_gaps` list is held by code, not only by the prompts
+(`services/detection_desk_gap_reconcile.py`):
+
+- **Write time**: `register_value_checks` registers `check_open_gaps_write`
+  with `shared_state.register_value_check` for the desk state key (any
+  namespace). Every `set_shared_state` write of that key runs it under the
+  row lock: an entry the write adds or changes is normalised (gap key,
+  `item_id`) or the write is refused with the shape (empty entry, no valid gap
+  key `<asset>:<technique>:<root cause>` with an enumerated cause, no
+  remediation item id). Stored entries are never re-checked by a write.
+- **Reconcile**: the CTEM background pass `detection desk gaps` runs
+  `reconcile_state_rows` once per `RECONCILE_PASS_SECONDS` (one replica, a
+  Redis slot), and the boot repair once per `UPGRADE_VERSION`. An empty entry
+  is dropped; an entry with no gap key, a malformed one or no remediation item
+  (after taking the id of the item filed under its key) moves to
+  `abandoned_gaps` with its reason, like a cancelled remediation.
+- **Bound**: `abandoned_gaps` and the `retest_unavailable` entries move to
+  `openaev:detection-desk:state:gaps-archive` in the same scope, each list
+  keeping its newest `ARCHIVE_KEEP_LAST`, the value under `ARCHIVE_MAX_CHARS`.
+
+Tests: `tests/test_openaev_detection_desk_fleet.py`,
+`tests/test_detection_desk_gap_reconcile_5107.py`.
 
 ### 13.3 M3: Risk budget desk (`opencrq-risk-budget-desk`, #10593)
 

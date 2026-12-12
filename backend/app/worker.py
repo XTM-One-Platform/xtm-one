@@ -231,6 +231,11 @@ async def startup(ctx: dict) -> None:
 
     register_revocation_handlers()
 
+    # #5107: an agent run in this worker writes the detection desk state under the same shape check.
+    from app.services.detection_desk_gap_reconcile import register_value_checks
+
+    register_value_checks()
+
     # Install a generously sized default ThreadPoolExecutor on the worker's
     # event loop FIRST — before the reconciler task or any job runs. asyncpg
     # resolves DNS for every new DB connection on the default executor, which

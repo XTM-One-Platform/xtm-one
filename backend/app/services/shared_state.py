@@ -45,7 +45,7 @@ import logging
 import math
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -228,6 +228,27 @@ _MAX_NOTES = 200
 # ``shared_state_archive_retention_days`` and never touches an item without it,
 # so a caller's own ``archived_at`` field is never read as one.
 ARCHIVE_STAMP = "_archived_at"
+
+
+#: #5107: the value checks a domain registers for its own keys: (does it own this key, check). A check
+#: gets the key, the stored value and the value about to be written, and answers the value to write (as
+#: given or normalised) or raises ``ValueError`` with the shape it expects: nothing is written then.
+ValueCheck = Callable[[str, dict[str, Any], dict[str, Any]], dict[str, Any]]
+_VALUE_CHECKS: list[tuple[Callable[[str], bool], ValueCheck]] = []
+
+
+def register_value_check(owns: Callable[[str], bool], check: ValueCheck) -> None:
+    """Register *check* for the keys *owns* answers True for (#5107); registering it twice is a no-op."""
+    if (owns, check) not in _VALUE_CHECKS:
+        _VALUE_CHECKS.append((owns, check))
+
+
+def checked_value(key: str, stored: dict[str, Any], new_value: dict[str, Any]) -> dict[str, Any]:
+    """*new_value* after every value check registered for *key* (#5107); unchanged when none owns it."""
+    for owns, check in list(_VALUE_CHECKS):
+        if owns(key):
+            new_value = check(key, stored, new_value)
+    return new_value
 
 
 def value_size(value: object) -> int:
@@ -3107,6 +3128,9 @@ async def upsert_state(
             unset_value = apply_unset_keys(base, unset, value_path, unset_done, guard_chars=unset_guard_chars)
             if unset_value is not None:
                 new_value = unset_value
+        if new_value is not None and _VALUE_CHECKS:
+            # #5107: a domain's own shape for its key, before the retention bounds the value.
+            new_value = checked_value(key, dict(state.value or {}), new_value)
         archive_trimmed.clear()
         archive_evicted.clear()
         rolled_out.clear()

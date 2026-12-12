@@ -5006,6 +5006,11 @@ from app.services.default_model_routes import register_default_route_listeners
 
 register_default_route_listeners()
 
+# #5107: the detection desk holds the shape of its open gaps at every shared state write.
+from app.services.detection_desk_gap_reconcile import register_value_checks as register_desk_value_checks
+
+register_desk_value_checks()
+
 # The partner grant registers itself onto the authorization server, which
 # keeps that module free of any import from this feature. Not gated: the task
 # surface, where a token is spent, refuses with a stated reason, where this
