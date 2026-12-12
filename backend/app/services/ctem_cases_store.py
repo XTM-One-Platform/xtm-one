@@ -733,6 +733,11 @@ async def update_case(
         case.owner_user_id = new_owner
         # A person given or cleared by hand owns the case alone: the routed team no longer does (#2577).
         case.owner_group_id = None
+        # #5151: the pending decision cards follow the new owner (damped), else its fallback chain.
+        from app.services import ctem_decision_routing as decision_routing
+
+        await db.flush()
+        await decision_routing.move_pending_cards(db, case, now=now)
     if due_at is not None and due_at != case.due_at:
         db.add(
             _event(

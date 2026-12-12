@@ -24382,5 +24382,6 @@
   "Only teams that decide are listed. A person or team that loses the right to decide is skipped.": "Only teams that decide are listed. A person or team that loses the right to decide is skipped.",
   "Decision fallback saved. The next decision card follows it.": "Decision fallback saved. The next decision card follows it.",
   "Decision fallback was not saved": "Decision fallback was not saved",
-  "A team you cannot see": "A team you cannot see"
+  "A team you cannot see": "A team you cannot see",
+  "Owner can't decide": "Owner can't decide"
 }

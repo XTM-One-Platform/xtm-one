@@ -8,7 +8,7 @@ import { api } from "@/lib/api";
 import { renderWithProviders, testQueryClient } from "@/testing/providers";
 import type { OrganizationContextResponse } from "@/hooks/api/useOrganizationContextApi";
 import { PRIMARY_ASSET_WIDTHS, OrganizationSection } from "./OrganizationSection";
-import { RISK_TAB_CARDS } from "@/lib/organization-profile-tabs";
+import { RESPONSE_TAB_CARDS, RISK_TAB_CARDS } from "@/lib/organization-profile-tabs";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
@@ -793,8 +793,9 @@ describe("OrganizationSection", () => {
     );
     // The app MutationCache raises the global error toast: mount it, so a generic toast would show here (UX A1).
     renderWithProviders(
-      <MemoryRouter initialEntries={["/ctem/cases/configuration/risk"]}>
-        <OrganizationSection embed={{ cards: RISK_TAB_CARDS, header: true }} />
+      <MemoryRouter initialEntries={["/ctem/cases/configuration/response"]}>
+        {/* The ticket behaviour card lives on the Response tab since #5151. */}
+        <OrganizationSection embed={{ cards: RESPONSE_TAB_CARDS, header: true }} />
       </MemoryRouter>,
       { client: testQueryClient({ appMutationCache: true }) },
     );

@@ -678,6 +678,10 @@ interface CtemCaseScoping {
 
 export interface CtemCaseDetail extends CtemCaseSummary {
   keys: string[];
+  /** #5151: the case owner cannot decide; its decision cards go down the fallback chain. Absent on an older API. */
+  owner_cannot_decide?: boolean;
+  /** #5151: an administrator set the case owner; the routing keeps it. Absent on an older API. */
+  owner_pinned?: boolean;
   /** The hosts its visible signals' evidence named that the inventory lacks, never in asset_count (#2890). */
   assets_not_in_inventory?: string[];
   /** How many more such hosts were counted past the server's caps, never listed (#2890). */

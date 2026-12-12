@@ -121,6 +121,22 @@ class _Answer:
     at: datetime | None
 
 
+def test_card_target_of_a_group_and_a_person() -> None:
+    assert routing.card_target(routing.DecisionRoute(group_ids=(str(GROUP),), via=routing.VIA_GROUP_OWNER)) == (
+        None,
+        [str(GROUP)],
+    )
+    assert routing.card_target(routing.DecisionRoute(user_id=OWNER, via=routing.VIA_OWNER)) == (OWNER, None)
+
+
+def test_moved_at_reads_the_card_payload() -> None:
+    now = datetime(2026, 12, 12, 13, 0, tzinfo=UTC)
+    assert routing._moved_at({routing.MOVED_AT_KEY: now.isoformat()}) == now
+    assert routing._moved_at({}) is None
+    assert routing._moved_at({routing.MOVED_AT_KEY: "garbage"}) is None
+    assert routing._moved_at(None) is None
+
+
 def test_first_answer_closes_a_group_card() -> None:
     now = datetime(2026, 12, 12, 13, 0, tzinfo=UTC)
     first = _Answer("a", now)

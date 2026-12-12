@@ -192,7 +192,7 @@ async def _grants_decide(db: Any, group_id: uuid.UUID) -> bool:
     from app.models.group import Group
 
     access = (await db.execute(select(Group.ctem_access).where(Group.id == group_id))).scalar_one_or_none()
-    return access == "decide"
+    return bool(access == "decide")
 
 
 async def decision_fallback(db: Any, organization_id: uuid.UUID | None) -> Fallback:
@@ -209,6 +209,69 @@ async def decision_fallback(db: Any, organization_id: uuid.UUID | None) -> Fallb
         return Fallback()
     profile = getattr(row, "profile", None) or {}
     return parse_fallback(profile.get("case_decision_fallback") if isinstance(profile, Mapping) else None)
+
+
+#: The payload key a pending decision card keeps the time of its last move under (damping).
+MOVED_AT_KEY = "decision_routed_at"
+
+
+def card_target(route: DecisionRoute) -> tuple[uuid.UUID | None, list[str] | None]:
+    """``(waits_for_user_id, waits_for_group_ids)`` of a card sent along *route* (pure)."""
+    if route.group_ids:
+        return None, list(route.group_ids)
+    return route.user_id, None
+
+
+def _moved_at(payload: object) -> datetime | None:
+    raw = payload.get(MOVED_AT_KEY) if isinstance(payload, dict) else None
+    try:
+        return datetime.fromisoformat(str(raw)) if raw else None
+    except ValueError:
+        return None
+
+
+async def move_pending_cards(db: Any, case: Any, *, now: datetime) -> int:
+    """Re-address the open decision cards of *case* to its current route; how many moved. Never commits.
+
+    Called after an owner change. A card already addressed to the route stays; a card moved less than
+    :data:`DAMPING` ago stays where it is (no bounce between inboxes on a flapping owner). An empty
+    route moves nothing: the card keeps its recipient rather than falling to nobody.
+    """
+    from sqlalchemy import select
+
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from app.services.work_item_case_decision_fold import prepend_note
+
+    route = await route_decision(db, case)
+    if not route.recipient:
+        return 0
+    user_id, group_ids = card_target(route)
+    items = (
+        (
+            await db.execute(
+                select(WorkItem)
+                .where(
+                    WorkItem.correlation_key == f"ctem:remediation:{case.id}",
+                    WorkItem.needs_human.is_(True),
+                    WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
+                )
+                .with_for_update()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    moved = 0
+    for item in items:
+        same = item.waits_for_user_id == user_id and list(item.waits_for_group_ids or []) == list(group_ids or [])
+        if same or not may_move(_moved_at(item.payload), now):
+            continue
+        item.waits_for_user_id = user_id
+        item.waits_for_group_ids = group_ids
+        item.payload = {**(item.payload or {}), MOVED_AT_KEY: now.isoformat()}
+        prepend_note(item, f"Decision moved with the case owner to {route.recipient} ({route.via}, #5151).", now)
+        moved += 1
+    return moved
 
 
 async def route_decision(db: Any, case: Any) -> DecisionRoute:
