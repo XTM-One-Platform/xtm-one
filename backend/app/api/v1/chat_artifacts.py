@@ -36,7 +36,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_chat_enabled
 from app.core.database import get_db
 from app.core.utils import safe_uuid
 from app.models.user import User
@@ -83,6 +83,29 @@ class SharedArtifactItem(BaseModel):
     owner_id: str | None
     shared_at: str | None
     permission: str
+
+
+class ArtifactChatRequest(BaseModel):
+    """What the Chat action opens a conversation about: a stored artifact, or a text the page shows.
+
+    ``file_id`` names a stored version (the panel, the dialog, a shared artifact);
+    ``filename`` and ``content`` carry a text the page already shows that is not a
+    chat file (a detection rule drafted on a case).
+    """
+
+    file_id: str | None = None
+    filename: str | None = None
+    content: str | None = None
+
+
+class ArtifactChatResponse(BaseModel):
+    #: The conversation to open, the artifact pinned in its panel.
+    conversation_id: str
+    #: The stored version to pin: the caller's own copy when a conversation was created.
+    file_id: str
+    filename: str
+    #: False when the caller's own conversation already held it: the panel just focuses it.
+    created: bool
 
 
 class ArtifactRevisionResponse(BaseModel):
@@ -305,6 +328,92 @@ async def update_artifact_sharing(
     await db.commit()
     await db.refresh(share)
     return await _sharing_payload(db, file_att, share, user)
+
+
+async def _artifact_source(db: AsyncSession, body: ArtifactChatRequest, user: User) -> tuple[str, bytes | None, Any]:
+    """The name, the text (None: read from storage) and the stored version (None for a page's text)."""
+    from app.services.file_access import load_readable_file
+    from app.services.file_retention import raise_if_deleted
+
+    if body.file_id:
+        file_att = await load_readable_file(db, body.file_id, user)
+        raise_if_deleted(file_att)
+        if artifact_language(file_att.filename) is None:
+            raise HTTPException(status_code=422, detail="Only a text artifact opens in chat.")
+        return file_att.filename, None, file_att
+    filename = (body.filename or "").strip()
+    if not filename or body.content is None:
+        raise HTTPException(status_code=422, detail="Name a stored artifact, or give its name and text.")
+    if artifact_language(filename) is None:
+        raise HTTPException(status_code=422, detail="Only a text artifact opens in chat.")
+    if len(body.content) > ARTIFACT_MAX_CHARS:
+        raise HTTPException(status_code=413, detail="This artifact is too large to open in chat.")
+    return filename[:255], body.content.encode("utf-8"), None
+
+
+@router.post("/artifacts/chat", response_model=ArtifactChatResponse)
+async def open_artifact_in_chat(
+    body: ArtifactChatRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    _chat_gate: None = Depends(require_chat_enabled),
+) -> ArtifactChatResponse:
+    """The Chat action of an artifact (#5194, slice 9): a conversation about it, the artifact pinned.
+
+    An artifact of the caller's own conversation opens there (``created``
+    false): the panel focuses it. Any other artifact the caller may read (a
+    shared one, a detection rule drafted on a case) is copied into a new
+    conversation of the caller's, as the caller's own file of the same name:
+    the agent reads it as a file of the conversation and its edits are new
+    versions of that name. The original and its conversation are never
+    changed nor shared by it.
+    """
+    from app.models.chat import Conversation
+    from app.services.builtin_tools._shared import _persist_generated_file
+    from app.services.file_storage import FileNotFoundInStorageError, file_storage
+    from app.services.general_assistant_link import general_assistant_stand_in
+
+    filename, raw, file_att = await _artifact_source(db, body, user)
+    if (
+        file_att is not None
+        and file_att.conversation_id is not None
+        and await _conversation_owner(db, file_att.conversation_id) == user.id
+    ):
+        return ArtifactChatResponse(
+            conversation_id=str(file_att.conversation_id),
+            file_id=str(file_att.id),
+            filename=filename,
+            created=False,
+        )
+    if raw is None:
+        try:
+            raw = await file_storage.download(file_att.s3_object_name)
+        except FileNotFoundInStorageError:
+            raise HTTPException(status_code=404, detail="File not found") from None
+        if len(raw.decode("utf-8", errors="replace")) > ARTIFACT_MAX_CHARS:
+            raise HTTPException(status_code=413, detail="This artifact is too large to open in chat.")
+
+    stand_in = await general_assistant_stand_in(db)
+    conv = Conversation(
+        user_id=user.id,
+        channel="web",
+        agent_id=stand_in.id if stand_in is not None else None,
+        title=f"Chat: {filename}"[:500],
+    )
+    db.add(conv)
+    await db.commit()
+    saved: Any = await _persist_generated_file(
+        user_id=str(user.id),
+        filename=filename,
+        raw_bytes=raw,
+        content_type=getattr(file_att, "content_type", None),
+        conversation_id=str(conv.id),
+        assignment_run_id=None,
+        source=PERSON_REVISION_SOURCE,
+    )
+    return ArtifactChatResponse(
+        conversation_id=str(conv.id), file_id=str(saved.id), filename=filename, created=True
+    )
 
 
 @router.get("/artifacts/shared", response_model=list[SharedArtifactItem])

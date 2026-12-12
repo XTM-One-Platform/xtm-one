@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from "vitest";
 import { fireEvent, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemCaseDetectionRule } from "@/hooks/api/useCtemCasesApi";
@@ -27,13 +28,19 @@ function rule(over: Partial<CtemCaseDetectionRule>): CtemCaseDetectionRule {
 
 describe("CaseDetectionRules", () => {
   it("is left out of the page while no rule is drafted", () => {
-    renderWithProviders(<CaseDetectionRules rules={[]} />);
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseDetectionRules rules={[]} />
+      </MemoryRouter>,
+    );
     expect(screen.queryByTestId("ctem-case-detection-rules")).toBeNull();
   });
 
   it("lists every rule by name and opens one in the artifact dialog", () => {
     renderWithProviders(
-      <CaseDetectionRules rules={[rule({}), rule({ key: "h2:T1003:no_rule", filename: "T1003.kql", language: "kql", text: "SecurityEvent | take 1" })]} />,
+      <MemoryRouter>
+        <CaseDetectionRules rules={[rule({}), rule({ key: "h2:T1003:no_rule", filename: "T1003.kql", language: "kql", text: "SecurityEvent | take 1" })]} />
+      </MemoryRouter>,
     );
     const chips = screen.getAllByTestId("ctem-case-detection-rule");
     expect(chips.map((c) => c.textContent)).toEqual(["T1059.001.sigma", "T1003.kql"]);
@@ -41,5 +48,7 @@ describe("CaseDetectionRules", () => {
     const dialog = screen.getByTestId("artifact-dialog");
     expect(dialog.textContent).toContain("SecurityEvent");
     expect(screen.queryByTestId("artifact-placement")).toBeNull();
+    // Slice 9: the rule's dialog offers the Chat action.
+    expect(screen.getByRole("button", { name: "Chat about T1003.kql" })).toBeTruthy();
   });
 });

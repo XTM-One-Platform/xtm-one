@@ -638,6 +638,27 @@ export function useSaveArtifactRevision() {
   });
 }
 
+/** The conversation the Chat action of an artifact opens, and the stored version it pins. */
+export interface ArtifactChat {
+  conversation_id: string;
+  file_id: string;
+  filename: string;
+  /** False: the caller's own conversation already held it, the panel just focuses it. */
+  created: boolean;
+}
+
+/** Opens a conversation about an artifact: a stored version (`fileId`) or a text the page shows (`filename`, `content`). */
+export function useOpenArtifactChat() {
+  return useMutation({
+    mutationFn: (body: { fileId?: string; filename?: string; content?: string }) =>
+      api.post<ArtifactChat>("/chat/artifacts/chat", {
+        file_id: body.fileId,
+        filename: body.filename,
+        content: body.content,
+      }),
+  });
+}
+
 /** Who may open a chat artifact, in the shape the Share dialog reads; `can_edit`: the caller saves versions. */
 export interface ArtifactSharing {
   conversation_id: string;

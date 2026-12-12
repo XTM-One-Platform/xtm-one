@@ -88,6 +88,7 @@ import { ArtifactShareDialog } from "@/components/chat-panel/ArtifactShareDialog
 import { SharedArtifactsSection } from "@/pages/chat-panel/SharedArtifactsSection";
 import { ArtifactOpenerProvider, useChatArtifacts } from "@/pages/chat/artifacts-context";
 import type { ArtifactVersion } from "@/pages/chat/artifacts";
+import { ARTIFACT_PIN_PARAM, useArtifactChat } from "@/pages/chat/useArtifactChat";
 import { ContinueInChannelDialog } from "@/pages/chat/ContinueInChannelDialog";
 import { ContinueWithAgentDialog } from "@/components/chat/ContinueWithAgentDialog";
 import { RunnerActivityBlock } from "@/pages/chat/RunnerActivity";
@@ -428,6 +429,47 @@ export default function ChatPanelPage() {
       { replace: true },
     );
   }, [artifactParam, openSharedArtifact, setSearchParams]);
+  // `?pin=<file id>`: the Chat action of an artifact opened this conversation about it (#5194, slice 9):
+  // the version is pinned beside the chat. Read once the conversation is on screen, then dropped.
+  const pinParam = searchParams.get(ARTIFACT_PIN_PARAM);
+  useEffect(() => {
+    if (!pinParam || !conversationId) return;
+    const pinned = pinParam;
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        next.delete(ARTIFACT_PIN_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
+    void (async () => {
+      try {
+        const { filename } = await fetchArtifactSharing(pinned);
+        artifactsSetPlacement("drawer");
+        await artifactsOpen({
+          file_id: pinned,
+          filename,
+          download_url: `/api/v1/chat/files/${encodeURIComponent(pinned)}/download`,
+        });
+      } catch {
+        toast({ title: t_i18n("This artifact is not available."), variant: "error" });
+      }
+    })();
+  }, [pinParam, conversationId, artifactsOpen, artifactsSetPlacement, setSearchParams, t_i18n, toast]);
+  // The Chat action: the conversation on screen that holds the artifact focuses it beside the chat.
+  const focusPinned = useCallback(
+    ({ conversationId: target, fileId }: { conversationId: string; fileId: string }) => {
+      if (target !== conversationIdRef.current) return false;
+      const shown = artifacts.state.artifacts.find((a) => a.versions.some((v) => v.fileId === fileId.toLowerCase()));
+      if (!shown) return false;
+      artifactsSetPlacement("drawer");
+      artifacts.dispatch({ type: "open", id: shown.id });
+      return true;
+    },
+    [artifacts, artifactsSetPlacement],
+  );
+  const openArtifactChat = useArtifactChat(focusPinned);
 
   /* ---------- Launchers: `?agent=`, `?investigate=&pack=`, a primed draft ---------- */
   // Once the panel has its agent and its conversation (`onReady`).
@@ -892,6 +934,14 @@ export default function ChatPanelPage() {
         onExportRendered={handleExportArtifact}
         onSaveVersion={isReadOnlyConv || isChannelOnlyConv ? undefined : handleSaveArtifactVersion}
         onShare={canShareArtifacts ? (version) => setShareArtifactFileId(version.fileId ?? null) : undefined}
+        onChat={
+          openArtifactChat
+            ? (artifact, version) =>
+                void openArtifactChat(
+                  version.fileId ? { fileId: version.fileId } : { filename: artifact.filename, content: version.content },
+                )
+            : undefined
+        }
       />
       {shareArtifactFileId && (
         <ArtifactShareDialog

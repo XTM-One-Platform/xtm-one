@@ -4,7 +4,9 @@
  * "Drafted detection rules" on a case page (#5194): the rules the detection
  * desk drafted on the case's detection gaps, one named chip each, opened in
  * the chat's artifact dialog (highlighted source, copy, download), with no
- * chat round trip. Left out of the page while no rule is drafted.
+ * chat round trip. Left out of the page while no rule is drafted. The dialog's
+ * Chat action opens a conversation about the rule, the rule pinned beside it
+ * as the person's own artifact (slice 9).
  */
 import { useReducer } from "react";
 import { Icon } from "@filigran/design-system";
@@ -14,11 +16,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { CtemCaseDetectionRule } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
 import { EMPTY_ARTIFACTS, artifactsReducer } from "@/pages/chat/artifacts";
+import { useArtifactChat } from "@/pages/chat/useArtifactChat";
 import { CASE_SECTION_ICON, CaseCardTitleText } from "./case-icons";
 
 export function CaseDetectionRules({ rules }: { rules: CtemCaseDetectionRule[] | null | undefined }) {
   const { t_i18n } = useFormatter();
   const [state, dispatch] = useReducer(artifactsReducer, EMPTY_ARTIFACTS);
+  const openChat = useArtifactChat();
   if (!rules || rules.length === 0) return null;
 
   const open = (rule: CtemCaseDetectionRule) =>
@@ -54,6 +58,8 @@ export function CaseDetectionRules({ rules }: { rules: CtemCaseDetectionRule[] |
         onOpen={(id) => dispatch({ type: "open", id })}
         onSelectVersion={(index) => dispatch({ type: "select-version", index })}
         onClose={() => dispatch({ type: "close" })}
+        // A rule is no chat file (its key names the gap): the chat opens on its name and text.
+        onChat={openChat ? (artifact, version) => void openChat({ filename: artifact.filename, content: version.content }) : undefined}
       />
     </Card>
   );

@@ -91,6 +91,11 @@ interface ArtifactPanelProps {
    * not share it (only the conversation's owner or an admin shares).
    */
   onShare?: (version: ArtifactVersion) => void;
+  /**
+   * The Chat action: a conversation about *version*'s artifact, the artifact
+   * pinned beside it; absent where the page cannot open one (chat off).
+   */
+  onChat?: (artifact: Artifact, version: ArtifactVersion) => void;
 }
 
 /* ---------- Rendering ---------- */
@@ -263,6 +268,7 @@ function ArtifactHeader({
   onClose,
   onExportRendered,
   onShare,
+  onChat,
   editing,
 }: {
   artifact: Artifact;
@@ -405,6 +411,22 @@ function ArtifactHeader({
             label={t_i18n("Export {filename}", { filename: artifact.filename })}
             trigger={<DsIcon name="download" size={16} aria-hidden />}
           />
+          {onChat && !editing?.active && (
+            <Tip content={t_i18n("Chat about it")}>
+              <IconButton
+                type="button"
+                variant="default"
+                priority="tertiary"
+                size="sm"
+                data-testid="artifact-chat"
+                aria-label={t_i18n("Chat about {filename}", { filename: artifact.filename })}
+                onClick={() => onChat(artifact, version)}
+                // A version still streaming is not written yet: the chat opens on a whole text.
+                disabled={!version.complete || version.tooLarge}
+                icon={<DsIcon name="message-square" size={16} aria-hidden />}
+              />
+            </Tip>
+          )}
           {onShare && !editing?.active && (
             <Tip content={t_i18n("Share")}>
               <IconButton
