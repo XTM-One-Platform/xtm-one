@@ -13,7 +13,13 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_added_sources, ctem_code_findings, ctem_scanner_findings, exposure_findings
+from app.services import (
+    ctem_added_sources,
+    ctem_code_findings,
+    ctem_scanner_findings,
+    exposure_finding_assets,
+    exposure_findings,
+)
 from app.services import ctem_signal_sources as sources
 from app.services import organization_context_microsoft as microsoft
 
@@ -180,6 +186,12 @@ def _wire(monkeypatch: pytest.MonkeyPatch, runs: list[dict[str, Any]], recorded:
     async def _store(*_a: Any, **_kw: Any) -> None:
         return None
 
+    async def _reconcile(*_a: Any, **_kw: Any) -> exposure_finding_assets.Reconciled:
+        return exposure_finding_assets.Reconciled(matched=1, unmatched=1)
+
+    async def _modes(_db: Any) -> dict[str, str]:
+        return {}
+
     monkeypatch.setattr(sources, "platform_connected_ids", _connected)
     monkeypatch.setattr(sources, "excluded_integrations", _none)
     monkeypatch.setattr(exposure_findings, "intake_states", _intake)
@@ -188,6 +200,8 @@ def _wire(monkeypatch: pytest.MonkeyPatch, runs: list[dict[str, Any]], recorded:
     monkeypatch.setitem(ctem_scanner_findings.TOKEN_EXCHANGES, "defender", _exchange)
     monkeypatch.setattr(ctem_code_findings, "record_findings", _record)
     monkeypatch.setattr(ctem_scanner_findings, "_store_crypto", _store)
+    monkeypatch.setattr(exposure_finding_assets, "reconcile", _reconcile)
+    monkeypatch.setattr(exposure_finding_assets, "modes", _modes)
 
 
 async def test_the_pass_reads_defender_with_no_asset_sync_and_keeps_its_run(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -212,6 +226,7 @@ async def test_the_pass_reads_defender_with_no_asset_sync_and_keeps_its_run(monk
     assert kw["integration_id"] == INTEGRATION and kw["layer_committed"] is True
     (run,) = runs
     assert (run["provider"], run["read"], run["written"], run["skipped"], run["error"]) == ("defender", 3, 2, 0, "")
+    assert (run["matched"], run["unmatched"], run["assets_created"]) == (1, 1, 0)
     assert run["started_at"] and run["finished_at"]
 
 

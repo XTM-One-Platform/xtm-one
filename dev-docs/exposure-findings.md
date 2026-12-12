@@ -63,6 +63,24 @@ query); `PUT /intake/{integration_id}` `{"enabled": bool}` switches it. The
 filter (`FindingFilter`, `filter_clauses`) is the one the distributors'
 preview and push use.
 
+## Assets from findings (#5219)
+
+A findings reader keeps what it read whatever the inventory holds: no asset
+sync is needed and none is called (`test_findings_intake_guard_5219`). After
+the read, `exposure_finding_assets.reconcile` matches each open finding of the
+integration on the one merged inventory asset its asset key or an identity
+key names (`match_asset`, the matcher the OpenCRQ, OpenAEV and OpenCTI pushes
+also use). The integration's option, `assets_from_findings` on its
+`exposure_intake.state`, says what an unmatched finding's asset becomes:
+`match_only` (default) keeps the finding without an asset, still pushable;
+`create` writes one record per unmatched asset from the finding's identity
+keys, source `<provider>_findings`, `sync_id` `findings:<integration id>`,
+deduped by asset key, removed once no open finding of that integration sits
+on it or another source holds it. `PUT /intake/{integration_id}/assets-from-findings`
+`{"mode": "match_only" | "create"}` sets it; `GET /intake` and the Sources
+rows carry it, and the reader's `last_run` carries `matched`, `unmatched`,
+`assets_created` and `assets_removed` once the inventory step ran.
+
 ## Configuration page
 
 `/ctem/signals/configuration/<tab>` (frontend `SignalsConfiguration`), opened

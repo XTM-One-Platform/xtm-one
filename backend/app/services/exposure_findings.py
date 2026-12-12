@@ -324,11 +324,26 @@ async def set_intake(
     return {"integration_id": str(integration_id), "provider": row.provider, "enabled": row.enabled}
 
 
+#: The inventory counts a run carries once its findings were reconciled (#5219 S4, ``exposure_finding_assets``).
+RECONCILE_COUNTS: tuple[str, ...] = ("matched", "unmatched", "assets_created", "assets_removed")
+
+
 def run_status(
-    started: str, *, read: int = 0, written: int = 0, skipped: int = 0, error: str = "", finished: str = ""
+    started: str,
+    *,
+    read: int = 0,
+    written: int = 0,
+    skipped: int = 0,
+    error: str = "",
+    finished: str = "",
+    reconciled: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The last run of a findings reader on one integration, as the Sources row shows it (#5219, pure)."""
-    return {
+    """The last run of a findings reader on one integration, as the Sources row shows it (#5219, pure).
+
+    *reconciled* (S4): the findings matched on an inventory asset, those on none, and the assets the source's
+    "Assets from findings" option created and removed; absent when the run did not reach the inventory step.
+    """
+    out: dict[str, Any] = {
         "started_at": started,
         "finished_at": finished or _now().isoformat(),
         "read": max(0, int(read)),
@@ -336,6 +351,9 @@ def run_status(
         "skipped": max(0, int(skipped)),
         "error": _text(error, 300),
     }
+    if reconciled is not None:
+        out.update({k: max(0, int(reconciled.get(k) or 0)) for k in RECONCILE_COUNTS})
+    return out
 
 
 async def record_run(db: AsyncSession, integration_id: Any, provider: str, run: Mapping[str, Any]) -> None:

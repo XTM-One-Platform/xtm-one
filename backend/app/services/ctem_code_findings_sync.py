@@ -59,7 +59,7 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
     from datetime import UTC, datetime
 
     from app.models.integration import Integration
-    from app.services import ctem_code_findings, exposure_findings
+    from app.services import ctem_code_findings, exposure_finding_assets, exposure_findings
     from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
     from app.services.integration_tools import _get_token
     from app.services.organization_context_code import token_api
@@ -69,6 +69,8 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
     connected = await platform_connected_ids(db, (provider,))
     taken_off = await excluded_integrations(db, organization_id)
     intake = await exposure_findings.intake_states(db)
+    # #5219 S4: each integration's "Assets from findings" option (match only unless set to create).
+    options = await exposure_finding_assets.modes(db)
     for integration_id in sorted(connected.get(provider) or set()):
         if integration_excluded(taken_off, provider, SOURCE_KIND, "", integration_id):
             continue
@@ -109,6 +111,13 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
         counts["recorded"] += int(done.get("recorded", 0))
         counts["closed"] += int(done.get("closed", 0))
         found = sum(len(items) for items in read.findings.values())
+        reconciled = await exposure_finding_assets.reconcile(
+            db,
+            organization_id,
+            provider,
+            integration_id,
+            mode=options.get(str(integration_id).lower(), exposure_finding_assets.MATCH_ONLY),
+        )
         await exposure_findings.record_run(
             db,
             integration_id,
@@ -118,7 +127,10 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
                 read=found,
                 written=int(done.get("layer_written", found)),
                 skipped=int(done.get("layer_skipped", 0)),
-                error=str(done.get("error") or done.get("layer_error") or unread_error(read.unread)),
+                error=str(
+                    done.get("error") or done.get("layer_error") or unread_error(read.unread) or reconciled.error
+                ),
+                reconciled=reconciled.as_run(),
             ),
         )
     return counts

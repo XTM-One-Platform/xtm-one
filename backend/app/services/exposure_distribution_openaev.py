@@ -210,12 +210,10 @@ def plan_findings(
     index = shared.asset_key_index(assets)
     wanted: set[str] = set()
     for finding in findings:
-        keys = [str(finding.get("asset_key") or ""), *[str(k) for k in finding.get("identity_keys") or []]]
-        matches = {index[n] for n in (shared._norm(k) for k in keys) if n in index}
-        if len(matches) != 1:
-            plan.skip("asset_unresolved" if not matches else "asset_ambiguous")
+        asset_id, reason = shared.match_asset(finding, index)
+        if not asset_id:
+            plan.skip(reason)
             continue
-        asset_id = next(iter(matches))
         if not _CVE.match(str(finding.get("finding_key") or "").strip()):
             plan.skip("no_cve")
             continue

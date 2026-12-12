@@ -130,7 +130,10 @@ async def list_exposure_intake(
             )
         )
     ).all()
+    from app.services import exposure_finding_assets
+
     states = await findings.intake_states(db)
+    options = await exposure_finding_assets.modes(db)
     primary = await get_primary(db)
     counts = await findings.intake_counts(db, primary.id) if primary is not None else {}
     out = []
@@ -147,6 +150,8 @@ async def list_exposure_intake(
                 "paths": sorted(paths.get(prov, ())),
                 "findings_30d": seen.get("findings_30d", 0),
                 "last_seen_at": seen.get("last_seen_at"),
+                # #5219 S4: what an unmatched finding's asset becomes (match only unless set to create).
+                exposure_finding_assets.STATE_KEY: options.get(str(iid).lower(), exposure_finding_assets.MATCH_ONLY),
             }
         )
     return {"integrations": out}
@@ -168,6 +173,37 @@ async def set_exposure_intake(
         raise HTTPException(status_code=404, detail="Integration not found")
     out = await findings.set_intake(
         db, integration_id, provider=str(integration.provider), enabled=body.enabled, actor=str(user.id)
+    )
+    await db.commit()
+    return out
+
+
+class AssetsFromFindings(BaseModel):
+    mode: Literal["match_only", "create"]
+
+
+@router.put("/intake/{integration_id}/assets-from-findings")
+async def set_assets_from_findings(
+    integration_id: uuid.UUID,
+    body: AssetsFromFindings,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """#5219 S4: one source's "Assets from findings" option, applied at its next read.
+
+    ``match_only`` (default): a finding on no inventory asset is kept and pushable, no asset is created.
+    ``create``: its asset is created in the inventory from the finding's identity keys, owned by the source,
+    and removed once no open finding of that source sits on it or another source holds it.
+    """
+    _require_xtm_one()
+    from app.models.integration import Integration
+    from app.services import exposure_finding_assets
+
+    integration = await db.get(Integration, integration_id)
+    if integration is None:
+        raise HTTPException(status_code=404, detail="Integration not found")
+    out = await exposure_finding_assets.set_mode(
+        db, integration_id, provider=str(integration.provider), mode=body.mode, actor=str(user.id)
     )
     await db.commit()
     return out
