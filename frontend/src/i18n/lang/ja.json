@@ -24391,5 +24391,11 @@
   "Connect OpenCRQ": "OpenCRQを接続",
   "Waiting for AI": "AIの利用待ち",
   "Unify OpenCTI, OpenAEV and OpenCRQ into a single continuous threat exposure management loop: discovery, validation, risk quantification and mobilization.": "OpenCTI、OpenAEV、OpenCRQを単一の継続的脅威エクスポージャー管理ループに統合：ディスカバリー、検証、リスク定量化、モビライゼーション。",
-  "Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ": "Filigran製：OpenCTI、OpenAEV、OpenCRQを開発したチーム"
+  "Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ": "Filigran製：OpenCTI、OpenAEV、OpenCRQを開発したチーム",
+  "This source has produced no finding yet.": "このソースはまだ検出事項を生成していません。",
+  "Search findings by title, key or asset": "タイトル、キー、アセットで検出事項を検索",
+  "No finding matches this search": "この検索に一致する検出事項はありません",
+  "Open (finding)": "未対応",
+  "Fixed (finding)": "修正済み",
+  "CVE or indicator": "CVE またはインジケーター"
 }
