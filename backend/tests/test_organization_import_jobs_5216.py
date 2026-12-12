@@ -189,6 +189,10 @@ async def test_an_unreachable_platform_ends_failed_unreachable_without_internal_
     assert failed["error_code"] == jobs.ERROR_UNREACHABLE
     assert "GraphQL" not in failed["error"] and "Error:" not in failed["error"]
     assert failed["error"].startswith("OpenCTI: Could not connect to OpenCTI")
+    # The API answer carries the code (the response model listed every field but this one at first).
+    from app.api.v1.organization_context import ImportJobResponse
+
+    assert ImportJobResponse(**failed).error_code == jobs.ERROR_UNREACHABLE
 
 
 async def test_a_run_past_its_limit_is_stopped_and_failed(

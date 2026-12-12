@@ -2911,8 +2911,11 @@ class ImportJobResponse(BaseModel):
     progress: dict[str, Any] | None = None
     #: ``{new, updated, unchanged, skipped, removed, read, applied, version, duration_seconds, warning?}`` once done.
     result: dict[str, Any] | None = None
-    #: Why it failed, in words.
+    #: Why it failed, in words: the platform's own detail, English, shown in a tooltip.
     error: str | None = None
+    #: Why it failed, as a code the UI words per locale (#5221 B4): timeout, interrupted, unreachable, refused,
+    #: unexpected; ``None`` unless failed.
+    error_code: Literal["timeout", "interrupted", "unreachable", "refused", "unexpected"] | None = None
     started_by_email: str | None = None
     #: False when a run of the same section and source was already in progress: this is that run.
     started: bool = True
