@@ -1835,7 +1835,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         recommendation,
                         decision,
                         money.code,
-                        await _gate_recipient(db),
+                        await _gate_recipient(db, case),
                         money.line,
                         facts,
                     )
@@ -1990,13 +1990,23 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 logger.info("Reference rate unavailable for the remediation decision", exc_info=True)
         return decision_rules.figure_currency(given, profile, rate)
 
-    async def _gate_recipient(db: AsyncSession) -> str | None:
-        """The CTEM decide groups a company agent's gate waits for (#1748); ``None``: today's routing."""
+    async def _gate_recipient(db: AsyncSession, case: Any = None) -> str | None:
+        """Who the case's decision card waits for.
+
+        #5151: the case owner first, then its owning group's deciders, the Decision fallback and the CTEM
+        Operators (``ctem_decision_routing``). A route that finds nobody keeps the routing of #1748: the CTEM
+        decide groups for a company agent, ``None`` (the run's person) otherwise.
+        """
         from sqlalchemy import select
 
         from app.models.agent import Agent
         from app.services import ctem_access
+        from app.services import ctem_decision_routing as decision_routing
 
+        if case is not None:
+            route = await decision_routing.route_decision(db, case)
+            if route.recipient:
+                return route.recipient
         try:
             company = (
                 await db.execute(select(Agent.is_company_managed).where(Agent.id == agent_id))

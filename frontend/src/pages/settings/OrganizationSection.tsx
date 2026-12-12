@@ -101,7 +101,6 @@ import { OrganizationProposalsCard } from "./OrganizationProposalsCard";
 import { OrganizationEvidenceHealthCard } from "./OrganizationEvidenceHealthCard";
 import { OrganizationOutsideLensCard } from "./OrganizationOutsideLensCard";
 import { OrganizationFxRatesCard } from "./OrganizationFxRatesCard";
-import { CaseRoutingCard } from "../xtm-one/ctem/CaseRoutingCard";
 import {
   PROFILE_CARD_PARAM,
   PROFILE_CARD_TAB,
@@ -1613,6 +1612,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
           {tab === "risk" && xtmOne && (
           <div role="tabpanel" aria-label={t_i18n(PROFILE_TAB_LABELS.risk)} className="space-y-4" data-testid="settings.organization.panel-risk">
           {missingIn("risk")}
+          {/* CTEM > Cases > Configuration splits this group in two tabs (#5151): Risk draws the risk appetite and the
+              reference rates, Response the ticket behaviour and the case owner card (its own page mounts it). */}
+          {show("risk_appetite") && (
           <SettingsCard
             id={`${fieldId}-risk_appetite`}
             className={SECTION_BAR_ANCHOR_CLASS}
@@ -1654,16 +1656,18 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
             </SettingsFieldGrid>
             )}
           </SettingsCard>
+          )}
 
           {/* One section for the ticketing system and how CTEM cases sync with it (#1889, #917): the PIR list
               moved to the Prioritization policy of CTEM > Inventory. Part of the profile form, read by the next sync. */}
+          {show("ticketing") && (
           <SettingsCard
             id={`${fieldId}-ticketing`}
             className={SECTION_BAR_ANCHOR_CLASS}
             data-anchor="card"
             tabIndex={-1}
             icon={RefreshCw}
-            title={t_i18n("CTEM case sync")}
+            title={t_i18n("Ticket behaviour")}
             description={
               current.ticketing.integration
                 ? t_i18n("How CTEM cases open, update and close their tickets. A change applies to the next sync.")
@@ -1765,10 +1769,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
               />
             </div>
           </SettingsCard>
+          )}
           {/* The reference rates (#1773): their own card, saved through PATCH alone. The PIR details open from each PIR of the Prioritization policy card (#1974). */}
-          {!editing && <OrganizationFxRatesCard id={`${fieldId}-fx_rates`} />}
-          {/* How a case gets its owner and the default case owner (#4963): its own card, saved through PATCH alone. */}
-          {!editing && <CaseRoutingCard id={`${fieldId}-case_routing`} />}
+          {!editing && show("risk_appetite") && <OrganizationFxRatesCard id={`${fieldId}-fx_rates`} />}
           </div>
           )}
 

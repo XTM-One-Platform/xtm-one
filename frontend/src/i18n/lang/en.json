@@ -24368,5 +24368,19 @@
   "The expiry date must be after today.": "The expiry date must be after today.",
   "Pick the expiry date.": "Pick the expiry date.",
   "Type the reason.": "Type the reason.",
-  "The case needs an owner before its risk is accepted.": "The case needs an owner before its risk is accepted."
+  "The case needs an owner before its risk is accepted.": "The case needs an owner before its risk is accepted.",
+  "Ticket behaviour": "Ticket behaviour",
+  "Decision routing": "Decision routing",
+  "Decision fallback": "Decision fallback",
+  "The case owner. A group owner: every member gets the card, the first answer decides.": "The case owner. A group owner: every member gets the card, the first answer decides.",
+  "An owner who cannot decide: the members of the owning group who decide.": "An owner who cannot decide: the members of the owning group who decide.",
+  "Else the decision fallback below.": "Else the decision fallback below.",
+  "Else the CTEM Operators.": "Else the CTEM Operators.",
+  "Every decision card of a case goes to its owner. A case owner an administrator set stays when the routing runs again.": "Every decision card of a case goes to its owner. A case owner an administrator set stays when the routing runs again.",
+  "None: the CTEM Operators decide": "None: the CTEM Operators decide",
+  "Search a team that decides or a person": "Search a team that decides or a person",
+  "Only teams that decide are listed. A person or team that loses the right to decide is skipped.": "Only teams that decide are listed. A person or team that loses the right to decide is skipped.",
+  "Decision fallback saved. The next decision card follows it.": "Decision fallback saved. The next decision card follows it.",
+  "Decision fallback was not saved": "Decision fallback was not saved",
+  "A team you cannot see": "A team you cannot see"
 }
