@@ -6,7 +6,7 @@
  * Administrators only, as the group page. The server is the rule: `PUT /groups/{id}/roles`.
  */
 import { useMemo } from "react";
-import { ShieldCheck, X } from "lucide-react";
+import { Icon } from "@filigran/design-system";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -80,7 +80,7 @@ export function GroupRolesSection({ groupId }: { groupId: string }) {
       <Card>
         <CardContent className="flex flex-wrap items-start gap-4 p-4">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-sm bg-accent/10">
-            <ShieldCheck className="h-4 w-4 text-accent" aria-hidden />
+            <Icon name="shield-check" size={16} className="text-accent" aria-hidden />
           </div>
           <div className="min-w-0 flex-1 space-y-1">
             <p className="content-base font-medium">{t_i18n("What the roles give")}</p>
@@ -109,7 +109,7 @@ export function GroupRolesSection({ groupId }: { groupId: string }) {
         </div>
       ) : carried.length === 0 ? (
         <div className="rounded-sm border border-dashed border-elevation-subtle-soft layer-1 bg-elevation-default p-8 text-center">
-          <ShieldCheck className="mx-auto mb-2 h-8 w-8 text-default-disabled" aria-hidden />
+          <Icon name="shield-check" size={24} className="mx-auto mb-2 text-default-disabled" aria-hidden />
           <p className="content-base text-default-secondary">
             {t_i18n("No role yet. Its members get the platform default role unless another of their groups carries one.")}
           </p>
@@ -140,7 +140,7 @@ export function GroupRolesSection({ groupId }: { groupId: string }) {
                   disabled={setRoles.isPending}
                   onClick={() => handleRemove(role)}
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <Icon name="x" size={16} aria-hidden />
                 </button>
               </Tip>
             </li>
