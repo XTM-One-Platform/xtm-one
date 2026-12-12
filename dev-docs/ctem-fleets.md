@@ -2594,10 +2594,12 @@ about (`resolve_by_entities`): the OpenCTI ids its payload, ask and text name, e
 threats its draft stages (`draftWorkspaceEntities`) or its rule `indicates`, read with the
 card's person's own OpenCTI access. The oldest case keyed on one of those ids, any state, is
 its case; with none, a `pir-desk:hunt:<OpenCTI id>` signal is recorded for the first threat
-and opens the case through the gate and `open_from_signal`. A card whose draft is gone or
-stages no threat, or whose rule indicates none, is recorded `unresolvable` on the card
-(payload `_pir_desk_case_unresolvable`, a note), left for a person and never retried; it does
-not hold the marker. An unreadable OpenCTI keeps the card `unresolved` with its reason in
+and opens the case through the gate and `open_from_signal`. A card whose draft is gone is
+recorded `unresolvable` on the card (payload `_pir_desk_case_unresolvable`, a note), left for a
+person and never retried; it does not hold the marker. A draft that stages no threat, or a rule
+that indicates none, gets its own subject case (`open_subject_case`, key
+`manual:pir-desk-<kind>/<id>`, #5122); a card an earlier pass stamped `unresolvable` for that
+reason alone (`stamped_no_threat`) is read again, gets that case and loses the stamp (#5236). An unreadable OpenCTI keeps the card `unresolved` with its reason in
 `unresolved_reasons`.
 Names and containers (version `5088.2`): the readers are tried in order (`reader_candidates`): the
 card's person, the owners of the company-managed OpenCTI integrations, then the people the open

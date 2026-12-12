@@ -1012,6 +1012,22 @@ def _unresolvable_reason(payload: object) -> str:
     return ""
 
 
+#: #5236: the reasons a fold before #5138 stamped on a draft that staged, or a rule that indicated, no threat.
+_NO_THREAT_REASONS: tuple[str, ...] = ("stages no threat", "indicates no threat")
+
+
+def stamped_no_threat(payload: object, card: Card) -> bool:
+    """Whether *card* was stamped unresolvable only because its draft or rule held no threat (pure, #5236).
+
+    Before #5138 such a card was terminal; it now has a subject case (:func:`open_subject_case`), so the
+    stamp is read again instead of skipping the card. Every other unresolvable reason stays terminal.
+    """
+    if card.kind not in SUBJECT_CASE_TITLES:
+        return False
+    reason = _unresolvable_reason(payload)
+    return bool(reason) and any(reason.endswith(tail) for tail in _NO_THREAT_REASONS)
+
+
 def _case_note(db: Any, case: Any, card: Any, reason: str, now: datetime) -> None:
     from app.models.ctem_case import CtemCaseEvent
 
@@ -1081,8 +1097,13 @@ async def _fold_pass(db: Any, *, now: datetime | None, read: EntityReader | None
         waits = fold.waits_for_a_person(
             needs_human=item.needs_human, owner_agent_id=item.owner_agent_id, status=item.status, due_at=item.due_at
         )
-        if linked_case(item.payload) is None and _unresolvable_reason(item.payload):
+        if (
+            linked_case(item.payload) is None
+            and _unresolvable_reason(item.payload)
+            and not stamped_no_threat(item.payload, card)
+        ):
             # #5074: recorded unresolvable by this version: its entities cannot exist any more.
+            # #5236: a no-threat draft or rule stamped before #5138 is read again for its subject case.
             counts["unresolvable"] += 1
             continue
         case = None
@@ -1104,6 +1125,9 @@ async def _fold_pass(db: Any, *, now: datetime | None, read: EntityReader | None
             case = found.case
             if found.subject and case is not None:
                 counts["subject_cases"] += 1
+                if isinstance(item.payload, Mapping) and UNRESOLVABLE_KEY in item.payload:
+                    # #5236: the pre-#5138 no-threat stamp gives way to the subject case.
+                    item.payload = {k: v for k, v in item.payload.items() if k != UNRESOLVABLE_KEY}
             if found.opened:
                 counts["opened"] += 1
             elif case is None and found.terminal:
