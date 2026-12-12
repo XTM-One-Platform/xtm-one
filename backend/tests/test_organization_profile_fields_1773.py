@@ -25,7 +25,12 @@ def _row(profile: dict[str, Any]) -> Any:
     from datetime import UTC, datetime
 
     return SimpleNamespace(
-        profile=profile, version=3, created_at=datetime(2026, 11, 24, tzinfo=UTC), source="manual", organization_id=None
+        profile=profile,
+        revision=3,
+        version=3,
+        updated_at=datetime(2026, 11, 24, tzinfo=UTC),
+        source="manual",
+        organization_id=None,
     )
 
 

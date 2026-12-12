@@ -36,7 +36,7 @@ async def test_the_name_field_shows_the_primary_name_before_any_save(monkeypatch
     monkeypatch.setattr(route, "get_primary_organization", primary)
     answer = await route.get_organization_context(db=None, _user=None)  # type: ignore[arg-type]
     assert answer.profile["name"] == "My organization"
-    assert answer.version is None
+    assert answer.revision is None
 
 
 async def test_a_saved_name_wins_over_the_primary_name(monkeypatch: pytest.MonkeyPatch) -> None:
