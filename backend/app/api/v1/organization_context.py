@@ -2169,6 +2169,35 @@ async def unresolved_asset_owners(
     return {"items": await owners.unresolved_owners(db, org) if org is not None else []}
 
 
+@router.put("/assets/{asset_id}/owner")
+async def set_canonical_asset_owner(
+    asset_id: uuid.UUID,
+    body: OwnerRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Set or clear the owner of one canonical asset by its id (#5152; administrators).
+
+    The inventory knows an asset by its id, the owner row by its canonical key: this resolves one to the
+    other and writes through the same path as ``PUT /owners/asset/{key}``.
+    """
+    from sqlalchemy import select
+
+    from app.models.organization_asset import OrganizationAsset
+
+    org = await _write_org(db)
+    key = (
+        await db.execute(
+            select(OrganizationAsset.canonical_key).where(
+                OrganizationAsset.organization_id == org, OrganizationAsset.id == asset_id
+            )
+        )
+    ).scalar_one_or_none()
+    if key is None:
+        raise HTTPException(status_code=404, detail="Asset not found")
+    return await set_asset_owner("asset", str(key), body, db, admin)
+
+
 @router.put("/owners/{subject_kind}/{subject_key}")
 async def set_asset_owner(
     subject_kind: str,

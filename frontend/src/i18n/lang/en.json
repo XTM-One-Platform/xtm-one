@@ -24358,5 +24358,15 @@
   "Not proven (exposure)": "Not proven",
   "Exposure (case fact)": "Exposure",
   "Assets (case fact)": "Assets",
-  "Primary assets (case fact)": "Primary assets"
+  "Primary assets (case fact)": "Primary assets",
+  "Deleted team": "Deleted team",
+  "Deleted account": "Deleted account",
+  "Set on the asset": "Set on the asset",
+  "Inherited from {group}": "Inherited from {group}",
+  "Owner unknown": "Owner unknown",
+  "Owner removed": "Owner removed",
+  "Owner saved": "Owner saved",
+  "The owner was not saved": "The owner was not saved",
+  "Device user": "Device user",
+  "Its assets inherit it unless set on the asset": "Its assets inherit it unless set on the asset"
 }

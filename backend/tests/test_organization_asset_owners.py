@@ -126,3 +126,17 @@ def test_an_owner_is_answered_with_its_name_for_every_reader() -> None:
     # A ref with no label (deleted since) keeps its kind and id; no owner stays none.
     assert labelled(IT.as_dict(), labels) == IT.as_dict()
     assert labelled(None, labels) is None
+
+
+def test_an_administrator_sets_an_asset_owner_by_the_asset_id() -> None:
+    """#5152: the inventory addresses an asset by its id; the write route is admin-only and keyed on it."""
+    from fastapi.routing import APIRoute
+
+    from app.api.v1 import organization_context as api
+
+    route = next(
+        r
+        for r in api.router.routes
+        if isinstance(r, APIRoute) and r.path.endswith("/assets/{asset_id}/owner") and "PUT" in r.methods
+    )
+    assert api.require_admin in [d.call for d in route.dependant.dependencies]
