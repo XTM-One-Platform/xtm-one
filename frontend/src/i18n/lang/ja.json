@@ -24446,5 +24446,8 @@
   "Open, copy and export every version": "すべてのバージョンを開く、コピー、エクスポート",
   "Also save new versions": "新しいバージョンの保存も可能",
   "Artifacts shared with me": "共有されたアーティファクト",
-  "This artifact is not available.": "このアーティファクトは利用できません。"
+  "This artifact is not available.": "このアーティファクトは利用できません。",
+  "Chat about it": "チャットで相談",
+  "Chat about {filename}": "{filename} についてチャットで相談",
+  "The chat could not open.": "チャットを開けませんでした。"
 }
