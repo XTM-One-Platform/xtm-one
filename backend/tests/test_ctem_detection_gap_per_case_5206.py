@@ -238,7 +238,6 @@ def test_a_case_whose_gap_names_another_case_s_item_gets_its_own() -> None:
     events = [
         ev(CASE_X, 0, "no_rule", {"item_id": "item-1"}),
         ev(CASE_Y, 1, "no_rule", {"item_id": "item-1"}),
-        ev(CASE_Y, 2, "answered:done", {}),
     ]
     splits = merge.plan_case_splits(events, {"item-1": _item(1, CASE_X)})
     [split] = splits
@@ -247,3 +246,12 @@ def test_a_case_whose_gap_names_another_case_s_item_gets_its_own() -> None:
     assert [e.case_id for e in split["events"]] == [uuid.UUID(CASE_Y)]
     # A caseless item is never split.
     assert merge.plan_case_splits(events, {"item-1": _item(1, "")}) == []
+    # A closed case waits on no decision: no card.
+    assert merge.plan_case_splits(events, {"item-1": _item(1, CASE_X)}, closed_cases={CASE_Y.upper()}) == []
+    # A gap the case already answered: no card.
+    answered = [*events, ev(CASE_Y, 2, "answered:done", {})]
+    assert merge.plan_case_splits(answered, {"item-1": _item(1, CASE_X)}) == []
+    # Proposed again after the answer: the case waits again, it gets its card.
+    again = [*answered, ev(CASE_Y, 3, "no_rule", {"item_id": "item-1"})]
+    [split] = merge.plan_case_splits(again, {"item-1": _item(1, CASE_X)})
+    assert split["case_id"] == CASE_Y and len(split["events"]) == 2

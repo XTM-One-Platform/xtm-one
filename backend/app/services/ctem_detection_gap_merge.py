@@ -280,7 +280,13 @@ async def merge_duplicate_gap_items(db: AsyncSession, *, dry_run: bool = True) -
     out["rekeyed_events"] = len(rekeys)
     # #5206: a case whose gap names another case's open item gets its own.
     by_id: dict[str, dict[str, Any]] = {str(i["id"]): i for i in items if i["identity"] is not None}
-    splits = plan_case_splits(events, {k: v for k, v in by_id.items() if k not in merged_into}, merged_into)
+    splits = plan_case_splits(
+        events,
+        {k: v for k, v in by_id.items() if k not in merged_into},
+        merged_into,
+        await _closed_cases(db, {str(e.case_id) for e in events if e.case_id}),
+        {id(row): key for row, key, _ in rekeys},
+    )
     out["split_items"] = len(splits)
     if dry_run:
         return out
@@ -305,7 +311,11 @@ async def merge_duplicate_gap_items(db: AsyncSession, *, dry_run: bool = True) -
 
 
 def plan_case_splits(
-    events: list[Any], items: dict[str, dict[str, Any]], merged_into: dict[str, str] | None = None
+    events: list[Any],
+    items: dict[str, dict[str, Any]],
+    merged_into: dict[str, str] | None = None,
+    closed_cases: set[str] | None = None,
+    event_keys: dict[int, str] | None = None,
 ) -> list[dict[str, Any]]:
     """The case items to file (#5206): one per case whose gap proposals name another case's open item. Pure.
 
@@ -313,17 +323,32 @@ def plan_case_splits(
     naming a merged-away item (*merged_into*) names the item it was merged into. Each split names
     ``case_id``, ``source`` (the other case's item entry), ``key`` (the case-scoped key) and
     ``events`` (this case's proposals naming the source item, to point to the new one). An item
-    with no case, or of the same case, is never split.
+    with no case, or of the same case, is never split. A case no longer waiting on the decision gets
+    no card, since nothing would ever settle it: a case in *closed_cases* (``CLOSED_STATES``, the
+    tool files no card there either), and a gap whose newest event on the case is an answer.
+    *event_keys* maps ``id(event)`` to the gap key the event re-key gives it (``plan_event_rekeys``).
     """
     merged = merged_into or {}
+    closed = {str(c).strip().lower() for c in (closed_cases or set())}
+    keys = event_keys or {}
+    ordered = sorted(events, key=lambda e: e.at or datetime.min.replace(tzinfo=UTC))
+
+    def gap_of(row: Any) -> tuple[str, str]:
+        return str(row.case_id or "").strip().lower(), keys.get(id(row), str(row.from_value or ""))
+
+    answered: dict[tuple[str, str], bool] = {}
+    for row in ordered:
+        answered[gap_of(row)] = str(row.to_value or "").startswith("answered:")
     splits: dict[tuple[str, str], dict[str, Any]] = {}
-    for row in sorted(events, key=lambda e: e.at or datetime.min.replace(tzinfo=UTC)):
+    for row in ordered:
         if str(row.to_value or "").startswith("answered:"):
             continue
         named = str(_detail(row).get("item_id") or "")
         source = items.get(merged.get(named, named))
         case = str(row.case_id or "").strip().lower()
         if source is None or not case or not source.get("case") or source["case"] == case:
+            continue
+        if case in closed or answered.get(gap_of(row)):
             continue
         split = splits.setdefault(
             (case, source["id"]),
@@ -336,6 +361,22 @@ def plan_case_splits(
         )
         split["events"].append(row)
     return list(splits.values())
+
+
+async def _closed_cases(db: AsyncSession, case_ids: set[str]) -> set[str]:
+    """The ids among *case_ids* of the cases in ``CLOSED_STATES`` (#5206 split guard)."""
+    from app.models.ctem_case import CLOSED_STATES, CtemCase
+
+    ids: list[uuid.UUID] = []
+    for case_id in case_ids:
+        try:
+            ids.append(uuid.UUID(case_id))
+        except ValueError:
+            continue
+    if not ids:
+        return set()
+    rows = await db.execute(select(CtemCase.id).where(CtemCase.id.in_(ids), CtemCase.state.in_(CLOSED_STATES)))
+    return {str(i).lower() for i in rows.scalars()}
 
 
 async def _apply_split(db: AsyncSession, split: dict[str, Any]) -> str:
