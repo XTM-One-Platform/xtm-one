@@ -24,6 +24,7 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store, ctem_gate_order
 from app.services import ctem_gate_answer as answer
+from app.services.ctem_case_loop import PendingEvents
 from app.services.work_item import accepts_risk_option
 
 NOW = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
@@ -164,6 +165,30 @@ async def test_accept_with_reason_and_date_records_the_accepted_risk(writes: lis
     gates = [r for r in db.added if isinstance(r, CtemCaseEvent) and r.kind == "gate"]
     assert gates and gates[-1].to_value == "answered"
     assert item.status == "done" and "2027-01-31" in item.result
+
+
+@pytest.mark.asyncio
+async def test_accept_queues_its_case_events_for_the_caller_to_publish(writes: list[dict[str, Any]]) -> None:
+    # The case page's write queues the owner change and the side findings' outcomes on the caller's
+    # PendingEvents; answer_work_item publishes them after its commit, as the case PATCH route does.
+    case, events = _waiting_case()
+    db = _Session(case, events)
+    item = SimpleNamespace(correlation_key=f"ctem:remediation:{case.id}", status="open", result=None)
+    pending = PendingEvents()
+    await answer.apply_answer(
+        cast(AsyncSession, db),
+        item,
+        option="accept_risk",
+        label=None,
+        by=PERSON,
+        now=NOW,
+        reason="Compensating control",
+        accepted_until=UNTIL,
+        from_card=True,
+        pending=pending,
+    )
+    assert case.state == "accepted_risk"
+    assert writes[0]["events"] is pending
 
 
 @pytest.mark.asyncio

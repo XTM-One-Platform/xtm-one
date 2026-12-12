@@ -6138,7 +6138,10 @@ async def answer_work_item(
                     await publish_transition(fanned_id, previous_status="blocked", note=note, answered=True)
                 return await _read_back(work_item_id, user_id=user_id, writer=writer)
         from app.models.decision_hooks import answer_actor
+        from app.services import ctem_case_loop
 
+        # The case events an accept on the card queues (#5174), published after the commit.
+        case_events: ctem_case_loop.PendingEvents | None = None
         # The decisions row (#842, S2) records who answered by id, not by name: set before
         # needs_human clears, since a query below autoflushes and may close the row (#4179).
         token = answer_actor.set(uid)
@@ -6182,7 +6185,9 @@ async def answer_work_item(
                     )
             elif not group_answer:
                 # The label too: an option labelled "Accept the risk: ..." starts nothing (#5170), unless
-                # the card carried its reason and review date: the case is then accepted (#5174).
+                # the card carried its reason and review date: the case is then accepted (#5174), its
+                # case events (owner set, side findings) published after the commit, as the case page does.
+                case_events = ctem_case_loop.PendingEvents()
                 await ctem_gate_answer.apply_answer(
                     db,
                     item,
@@ -6193,6 +6198,7 @@ async def answer_work_item(
                     reason=words if accepting else None,
                     accepted_until=accepted_until if accepting else None,
                     from_card=accepting,
+                    pending=case_events,
                 )
             unapplied = False
             if item.status == "open":
@@ -6209,6 +6215,8 @@ async def answer_work_item(
             await db.commit()
         finally:
             answer_actor.reset(token)
+    if case_events is not None:
+        await ctem_case_loop.publish_pending(case_events)
     for fanned_id in fanned:
         await publish_transition(fanned_id, previous_status="blocked", note=note, answered=True)
     # A group answered whole is done: its cases carry the answer, nothing reopens it.

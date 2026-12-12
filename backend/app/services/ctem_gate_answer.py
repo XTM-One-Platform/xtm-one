@@ -47,12 +47,15 @@ import re
 import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
+
+if TYPE_CHECKING:
+    from app.services.ctem_case_loop import PendingEvents
 
 logger = logging.getLogger(__name__)
 
@@ -277,7 +280,15 @@ def check_acceptance(*, by: object, reason: str | None, accepted_until: datetime
 
 
 async def _accept_risk(
-    db: AsyncSession, case: Any, item: Any, *, by: str, reason: str, accepted_until: datetime, now: datetime
+    db: AsyncSession,
+    case: Any,
+    item: Any,
+    *,
+    by: str,
+    reason: str,
+    accepted_until: datetime,
+    now: datetime,
+    events: PendingEvents | None = None,
 ) -> None:
     """Move *case* to ``accepted_risk`` as the person who answered *item* (#5174); *item* ends done.
 
@@ -285,7 +296,9 @@ async def _accept_risk(
     person, the case's owner kept (the answering person when it has none), the reason and
     the review date stored, one state event on the history, the case's other work cancelled
     by the close. Raises :class:`CaseRuleError` when the rules refuse it (a date past the
-    horizon or not in the future); the caller then writes nothing.
+    horizon or not in the future); the caller then writes nothing. The case events the write
+    queues (an owner set, the side findings' outcomes) go on *events*, which the caller publishes
+    after its commit, as the case PATCH route does.
     """
     from app.services.ctem_cases_store import update_case
 
@@ -300,6 +313,7 @@ async def _accept_risk(
         reason=reason,
         accepted_until=accepted_until,
         now=now,
+        events=events,
     )
     # The answer is the decision: the item ends done, never cancelled with the case's other work.
     item.status = "done"
@@ -321,6 +335,7 @@ async def apply_answer(
     reason: str | None = None,
     accepted_until: datetime | None = None,
     from_card: bool = False,
+    pending: PendingEvents | None = None,
 ) -> bool:
     """Write what an answer to *item* means on its case; ``True`` when anything was written.
 
@@ -332,7 +347,8 @@ async def apply_answer(
     *reason* and *accepted_until* the case moves to ``accepted_risk`` and *item* ends
     done; without them :class:`CaseRuleError` is raised and the caller writes nothing.
     The caller commits; nothing is published here (the item's own
-    transition carries the answer to the "Gate answered" run).
+    transition carries the answer to the "Gate answered" run). The case events an accept
+    queues go on *pending*; the caller publishes them after its commit (``publish_pending``).
     """
     from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
     from app.services import ctem_case_loop as case_loop
@@ -384,7 +400,9 @@ async def apply_answer(
         except rules.CaseRuleError:
             logger.warning("CTEM gate answer: gate %s of case %s not recorded", gate, case.id)
     if accepting and accepted_until is not None:
-        await _accept_risk(db, case, item, by=str(by), reason=acceptance, accepted_until=accepted_until, now=now)
+        await _accept_risk(
+            db, case, item, by=str(by), reason=acceptance, accepted_until=accepted_until, now=now, events=pending
+        )
         return True
     if case.state != "waiting_decision" or not starts_work(option, label):
         return wrote
