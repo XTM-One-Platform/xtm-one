@@ -3,7 +3,7 @@
 """The CTEM one-off repairs run once per repair version after an upgrade: in the worker (#4671).
 
 Each repair (#4367, #4418, #4380, #4383, #4802, #4655, #4566, #4584, #4557, #4444, #4377, #4379, #4388,
-#4435, #4897, #4994, #5055) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
+#4435, #4897, #4994, #5055, #5144) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
 one replica. They were started by every web process at boot, all at once: on ctem.one on 10 Dec
 2026 the vulnerability backfill (#4444) ran 16 minutes inside a web pod and held its database pool
 at 19 and 20 connections of 20, while that pod's loop stalled 2.5 to 2.9 s at a time (#4671).
@@ -46,6 +46,7 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
     from app.services.ctem_cross_case_cancel_repair import run_upgrade_repair as cross_case_cancel
     from app.services.ctem_decision_executor import run_upgrade_repair as executor_refile
     from app.services.ctem_detection_gap_merge import run_upgrade_merge
+    from app.services.ctem_drift_validation_reopen import run_upgrade_repair as drift_validation_reopen
     from app.services.ctem_gate_answer import run_upgrade_repair as gate_answer
     from app.services.ctem_openaev_copy_repair import run_upgrade_repair as openaev_copy
     from app.services.ctem_openaev_finding_class_repair import run_upgrade_repair as finding_class
@@ -64,6 +65,8 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
         # #4802: the items another case's close cancelled, reopened while their own case is open.
         ("ctem-cross-case-cancel-repair", cross_case_cancel),
         ("ctem-gate-answer-repair", gate_answer),
+        # #5144: the drift cases the declared-host sweep closed over an approved validation, reopened.
+        ("ctem-drift-validation-reopen", drift_validation_reopen),
         ("ctem-openaev-link-repair", openaev_link),
         ("ctem-openaev-copy-repair", openaev_copy),
         ("ctem-openaev-finding-class-repair", finding_class),
