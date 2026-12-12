@@ -375,10 +375,10 @@ def test_pir_names_are_unique_unless_the_same_name_switch_is_on(monkeypatch):
 
 
 def test_the_pir_stub_answers_the_same_name_pair_when_asked(monkeypatch):
-    from app.services import ctem_metrics_collector, organization_context, organization_context_draft
+    from app.services import ctem_metrics_collector, organization_context, organization_opencti_pirs
 
     module = _lab_asgi(monkeypatch)
-    original = organization_context_draft.list_pirs
+    original = organization_opencti_pirs.list_pirs
 
     async def user_creds(db, user_id, provider):
         return ("https://opencti.lab.invalid", {})
@@ -388,9 +388,9 @@ def test_the_pir_stub_answers_the_same_name_pair_when_asked(monkeypatch):
 
     monkeypatch.setattr(ctem_metrics_collector, "_user_creds", user_creds)
     monkeypatch.setattr(organization_context, "current_version", current_version)
-    monkeypatch.setattr(organization_context_draft, "list_pirs", original)
+    monkeypatch.setattr(organization_opencti_pirs, "list_pirs", original)
     assert module.stub_opencti_pirs({"LAB_OPENCTI_PIRS": "1", "LAB_OPENCTI_PIRS_SAME_NAME": "on"}) is True
-    rows, unavailable, _ = asyncio.run(organization_context_draft.list_pirs(None, user_id="admin"))
+    rows, unavailable, _ = asyncio.run(organization_opencti_pirs.list_pirs(None, user_id="admin"))
     assert unavailable is None and len(rows) == len(module.LAB_OPENCTI_PIRS) + 2
 
 

@@ -413,7 +413,7 @@ async def _checked_profile(
     """
     from app.services.ctem_ticketing import target_problem
     from app.services.organization_assets_import import check_links
-    from app.services.organization_context_draft import name_saved_pirs
+    from app.services.organization_opencti_pirs import name_saved_pirs
     from app.services.organization_context_locks import synced_edit_problems
 
     problems = check_links(profile if links_against is None else _with_rows(profile, links_against))
@@ -2284,7 +2284,7 @@ async def list_organization_pirs(
     not connected or without PIRs answers an empty list and the reason, and
     the form keeps the ids typed by hand.
     """
-    from app.services.organization_context_draft import backfill_pir_names, list_pirs
+    from app.services.organization_opencti_pirs import backfill_pir_names, list_pirs
 
     pirs, unavailable, opencti_url = await list_pirs(db, user_id=admin.id)
     if pirs:
@@ -2634,7 +2634,7 @@ async def draft_organization_context(
     saved: the administrator reviews the draft and saves it with ``PUT``
     and source ``draft``.
     """
-    from app.services.organization_context_draft import draft_profile
+    from app.services.organization_opencti_pirs import draft_profile
 
     draft, version = await draft_profile(db, user_id=admin.id, tenant_id=body.tenant_id)
     return DraftOrganizationContextResponse(

@@ -2521,9 +2521,9 @@ def test_the_lab_pir_stub_answers_the_shape_the_route_unpacks(monkeypatch):
     import typing
 
     from app.api.v1 import organization_context as route
-    from app.services import ctem_metrics_collector, organization_context, organization_context_draft
+    from app.services import ctem_metrics_collector, organization_context, organization_opencti_pirs
 
-    original = organization_context_draft.list_pirs
+    original = organization_opencti_pirs.list_pirs
     arity = len(typing.get_args(typing.get_type_hints(original)["return"]))
     module, _ = _lab_asgi_module(monkeypatch)
 
@@ -2535,9 +2535,9 @@ def test_the_lab_pir_stub_answers_the_shape_the_route_unpacks(monkeypatch):
 
     monkeypatch.setattr(ctem_metrics_collector, "_user_creds", user_creds)
     monkeypatch.setattr(organization_context, "current_version", current_version)
-    monkeypatch.setattr(organization_context_draft, "list_pirs", original)
+    monkeypatch.setattr(organization_opencti_pirs, "list_pirs", original)
     assert module.stub_opencti_pirs({"LAB_OPENCTI_PIRS": "1"}) is True
-    answer = asyncio.run(organization_context_draft.list_pirs(None, user_id="admin"))
+    answer = asyncio.run(organization_opencti_pirs.list_pirs(None, user_id="admin"))
     assert len(answer) == arity
 
     response = asyncio.run(route.list_organization_pirs(db=None, admin=types.SimpleNamespace(id="admin")))
@@ -2550,13 +2550,13 @@ def test_the_lab_answers_the_pir_picker_from_its_fixture(monkeypatch):
     import asyncio
     import types
 
-    from app.services import ctem_metrics_collector, organization_context, organization_context_draft
+    from app.services import ctem_metrics_collector, organization_context, organization_opencti_pirs
 
-    original = organization_context_draft.list_pirs
+    original = organization_opencti_pirs.list_pirs
     module, _ = _lab_asgi_module(monkeypatch)
-    assert organization_context_draft.list_pirs is original
+    assert organization_opencti_pirs.list_pirs is original
     assert module.stub_opencti_pirs({}) is False
-    assert organization_context_draft.list_pirs is original
+    assert organization_opencti_pirs.list_pirs is original
 
     fixture = module.LAB_OPENCTI_PIRS
     assert 8 <= len(fixture) <= 10
@@ -2574,9 +2574,9 @@ def test_the_lab_answers_the_pir_picker_from_its_fixture(monkeypatch):
 
     monkeypatch.setattr(ctem_metrics_collector, "_user_creds", user_creds)
     monkeypatch.setattr(organization_context, "current_version", current_version)
-    monkeypatch.setattr(organization_context_draft, "list_pirs", original)
+    monkeypatch.setattr(organization_opencti_pirs, "list_pirs", original)
     assert module.stub_opencti_pirs({"LAB_OPENCTI_PIRS": "1"}) is True
-    stub = organization_context_draft.list_pirs
+    stub = organization_opencti_pirs.list_pirs
     assert stub is not original
 
     rows, unavailable, opencti_url = asyncio.run(stub(None, user_id="admin"))

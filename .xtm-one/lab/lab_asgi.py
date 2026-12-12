@@ -850,7 +850,7 @@ def stub_opencti_pirs(environ: dict) -> bool:
     """
     if environ.get("LAB_OPENCTI_PIRS") != "1":
         return False
-    from app.services import ctem_metrics_collector, organization_context, organization_context_draft
+    from app.services import ctem_metrics_collector, organization_context, organization_opencti_pirs
 
     answered = lab_pirs(environ)
 
@@ -866,7 +866,7 @@ def stub_opencti_pirs(environ: dict) -> bool:
             return [], "unreadable", link_base
         return [dict(row) for row in answered], None, link_base
 
-    organization_context_draft.list_pirs = list_pirs
+    organization_opencti_pirs.list_pirs = list_pirs
     return True
 
 
