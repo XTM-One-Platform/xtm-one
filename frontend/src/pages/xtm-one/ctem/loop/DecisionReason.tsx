@@ -79,6 +79,10 @@ const REASON_SENTENCE = {
   finding_orphan: "OpenAEV finding linked to no asset, host or inject",
   finding_unlinked: "Host to review: OpenAEV linked it to no asset of your inventory",
   finding_unread: "OpenAEV finding not read yet",
+  // #5183: the PIR desk codes (#4968, #5178) and the join of an open case (#4840, ctem_case_loop.py).
+  pir_desk_hunt: "Threat hunted for a PIR: case opened on the threat, reach to your assets not proven yet",
+  pir_desk_hits_no_case: "Hits on a threat hunted for a PIR, and no open case of that threat to join",
+  joined_open_case: "Joined an open case already covering it",
 } as const;
 const REASON_SENTENCES: Readonly<Record<string, string>> = REASON_SENTENCE;
 
@@ -113,6 +117,8 @@ const NEXT_STEP = {
   finding_orphan: "Becomes a case if OpenAEV links it to an asset",
   finding_unlinked: "Becomes a case once your inventory holds this exact host",
   finding_unread: "Decided again once OpenAEV can be read",
+  // #5183: pir_desk_hunt and joined_open_case are case outcomes, which have no next step.
+  pir_desk_hits_no_case: "Joins the case of the threat once that case is open",
 } as const;
 const NEXT_STEPS: Readonly<Record<string, string>> = NEXT_STEP;
 
