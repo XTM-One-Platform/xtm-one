@@ -2877,6 +2877,16 @@ class OrganizationSyncResponse(BaseModel):
     queued: bool = False
 
 
+def _run_as_name(owner: Any, *, admin: bool) -> str | None:
+    """The sync owner's display name; the email fallback is for administrators only (#5131)."""
+    if owner is None:
+        return None
+    name = getattr(owner, "full_name", None)
+    if name:
+        return str(name)
+    return owner.email if admin else None
+
+
 async def _sync_response(db: AsyncSession, row: Any, *, admin: bool = True) -> OrganizationSyncResponse:
     from app.services import organization_context_sync as osync
 
@@ -2901,10 +2911,11 @@ async def _sync_response(db: AsyncSession, row: Any, *, admin: bool = True) -> O
         timezone=row.timezone,
         enabled=row.enabled,
         paused_reason=row.paused_reason,
-        # #5131: a reader follows the syncs; the saving administrator's address stays with administrators.
+        # #5131: a reader follows the syncs; the saving administrator's address stays with administrators,
+        # so a reader's run_as_name is the owner's name alone, never the address it falls back to.
         owner_email=owner.email if owner and admin else None,
         run_as_user_id=str(owner.id) if owner else None,
-        run_as_name=(getattr(owner, "full_name", None) or owner.email) if owner else None,
+        run_as_name=_run_as_name(owner, admin=admin),
         next_run_at=row.next_run_at,
         last_run_at=row.last_run_at,
         last_result=row.last_result,
