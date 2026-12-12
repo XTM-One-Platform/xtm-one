@@ -165,9 +165,11 @@ async def test_a_complete_read_upserts_and_closes_the_gone_ones_of_its_asset() -
         rows=_rows(),
     )
     # one upsert, one close of the asset's gone findings, one drop of the rows an older build wrote with no
-    # integration id on the same assets (#5062)
-    assert done.written == 1 and len(db.statements) == 3
-    upsert, close, legacy = (str(s) for s in db.statements)
+    # integration id on the same assets (#5062); then the inventory asset link of the asset (#5204), reads only
+    # here (the fake answers no inventory, the link is left to the hourly pass)
+    assert done.written == 1 and len(db.statements) >= 3
+    upsert, close, legacy = (str(s) for s in db.statements[:3])
+    assert all(str(s).startswith("SELECT") for s in db.statements[3:])
     assert "ON CONFLICT ON CONSTRAINT uq_exposure_findings_source_asset_finding" in upsert
     assert close.startswith("UPDATE exposure_findings") and "finding_key NOT IN" in close
     assert legacy.startswith("DELETE FROM exposure_findings") and "asset_key IN" in legacy
@@ -184,7 +186,9 @@ async def test_a_delivery_closes_nothing() -> None:
         rows=_rows(),
         close_gone=False,
     )
-    assert len(db.statements) == 1 and str(db.statements[0]).startswith("INSERT INTO exposure_findings")
+    assert str(db.statements[0]).startswith("INSERT INTO exposure_findings")
+    # nothing closed: what follows is the inventory asset link's read (#5204), never an UPDATE of the state
+    assert all(str(s).startswith("SELECT") for s in db.statements[1:])
 
 
 async def test_retention_zero_keeps_every_finding(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -980,16 +980,55 @@ export function useCtemCases(options?: {
   });
 }
 
-/** The cases on one asset (an issue the caller sees names it): the Inventory asset page (#1178). */
-export function useCtemCasesForAsset(asset: string | undefined) {
-  const name = asset?.trim() ?? "";
-  return useQuery<CtemCaseList>({
-    queryKey: ["ctem-cases", "asset", name],
-    queryFn: () => readAllCtemCases(`asset=${encodeURIComponent(name)}`),
-    enabled: name !== "",
+/** The open cases of one asset (by name) or of one asset group (by id), as the server pages and sorts them (#5204). */
+export interface CtemCasesScope {
+  asset?: string;
+  assetGroup?: string;
+}
+
+/** A page of a server-paged case table: the API's `total` counts the whole filtered read (#5204). */
+export type CtemCasePage = CtemCaseList & { total?: number };
+
+/** The search, sort and order of a server-paged case table. */
+export interface CtemCasesTableQuery {
+  q?: string;
+  sort?: string;
+  order?: "asc" | "desc";
+}
+
+function scopedCasesQuery(scope: CtemCasesScope, page: CtemCasesTableQuery): string {
+  const params = new URLSearchParams({ open_only: "true" });
+  if (scope.asset?.trim()) params.set("asset", scope.asset.trim());
+  if (scope.assetGroup) params.set("asset_group", scope.assetGroup);
+  if (page.q?.trim()) params.set("q", page.q.trim());
+  if (page.sort) {
+    params.set("sort", page.sort);
+    params.set("order", page.order ?? "asc");
+  }
+  return params.toString();
+}
+
+const scopeReady = (scope: CtemCasesScope) => Boolean(scope.asset?.trim() || scope.assetGroup);
+
+/**
+ * One page of the open cases on one asset (an issue the caller sees names it, #1178) or on any asset of an asset
+ * group, each case once (#5204): paged and sorted on the server, `total` the whole filtered set.
+ */
+export function useCtemCasesForAsset(scope: CtemCasesScope, page: CtemCasesTableQuery & { offset: number; limit: number }) {
+  const query = scopedCasesQuery(scope, page);
+  return useQuery<CtemCasePage>({
+    queryKey: ["ctem-cases", "scoped", query, page.offset, page.limit],
+    queryFn: () => api.get(`/ctem-cases?limit=${page.limit}&offset=${page.offset}&${query}`),
+    enabled: scopeReady(scope),
+    placeholderData: keepPreviousData,
     retry: ctemCasesRetry,
     throwOnError: false,
   });
+}
+
+/** Every open case of the scope, in the table's sort, read page by page: the CSV export (#5204). */
+export async function readEveryScopedCase(scope: CtemCasesScope, page: CtemCasesTableQuery): Promise<CtemCaseSummary[]> {
+  return (await readAllCtemCases(scopedCasesQuery(scope, page))).cases;
 }
 
 /** The cases one of whose issues reaches a primary asset: the primary asset page (#1980 S2). */
@@ -1307,6 +1346,22 @@ export function useRelinkCtemCaseTicket(id: string) {
   return useMutation<CtemCaseDetail, Error, { key?: string }>({
     mutationFn: (body) => api.post(`/ctem-cases/${id}/ticket/relink`, body),
     // The notice draws the refusal as the key field's error: no second, global toast (UX round 2 on #3180, B1).
+    meta: { suppressGlobalErrorToast: true },
+    onSuccess: (data) => {
+      qc.setQueryData(["ctem-cases", "case", id], data);
+      void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });
+    },
+  });
+}
+
+/**
+ * A person opens the case's ticket from the case page (#5149): at any open stage, no Mobilize decision, the
+ * Community Edition path. 422 `{code, message}` (`not_connected`, `not_opened`) when nothing was opened.
+ */
+export function useOpenCtemCaseTicket(id: string) {
+  const qc = useQueryClient();
+  return useMutation<CtemCaseDetail, Error, void>({
+    mutationFn: () => api.post(`/ctem-cases/${id}/ticket/open`, {}),
     meta: { suppressGlobalErrorToast: true },
     onSuccess: (data) => {
       qc.setQueryData(["ctem-cases", "case", id], data);
