@@ -4,8 +4,8 @@ The #5088 fold merged a case keyed on an OpenCTI report into the case of the thr
 holds (opened in the same instant when none existed) with the #4379 duplicate merge: the survivor
 kept its own ``new`` state, lost the validations, and the open remediation decision, the
 detection-gap items and the loop item were cancelled while ``waiting_on`` still named the gate.
-The fold now re-keys the container case in place when no threat case exists, and otherwise merges
-with ``carry_work``; a person's merge keeps #4379. A boot repair restores the cases already hit.
+A system re-keying now merges with ``carry_work`` (the fold's container path left main with
+#5124); a person's merge keeps #4379. A boot repair restores the cases already hit.
 """
 
 from __future__ import annotations
@@ -30,7 +30,6 @@ from app.models.work_item import WorkItem
 from app.services import ctem_case_loop as loop
 from app.services import ctem_cases_store as store
 from app.services import ctem_fold_merge_repair as repair
-from app.services import pir_desk_case_fold as pir
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.work_item_owner import add_owner
 
@@ -47,28 +46,7 @@ VALIDATION = {
     "at": EARLIER.isoformat(),
 }
 
-ENTITIES = {
-    THREAT: pir.Entity(oid=THREAT, entity_type="intrusion-set", name="APT-Y"),
-    REPORT: pir.Entity(
-        oid=REPORT,
-        entity_type="report",
-        name="Q4 report",
-        container=True,
-        threats=((THREAT, "intrusion-set", "APT-Y"),),
-    ),
-}
-
-
-async def _lookup(db: Any, reader: uuid.UUID, oid: str) -> pir.Entity:
-    return ENTITIES.get(oid, pir.Entity(oid=oid, missing=True))
-
-
 # -- pure ------------------------------------------------------------------------------------------
-
-
-def test_the_container_key_is_written_for_the_threat_once() -> None:
-    keys = [f"manual:threat/opencti:{REPORT}", f"manual:threat/opencti:{THREAT}", "other:key"]
-    assert pir.rekeyed_to_threat(keys, REPORT, THREAT) == [f"manual:threat/opencti:{THREAT}", "other:key"]
 
 
 def test_further_state_reads_only_open_states_in_order() -> None:
@@ -214,21 +192,24 @@ async def _world(sessions: Any, *, threat_case: bool, threat_state: str = "new")
         }
 
 
-async def _fold(sessions: Any) -> tuple[dict[str, Any], loop.PendingEvents]:
-    pending = loop.PendingEvents()
+async def _carry(sessions: Any, world: dict[str, Any]) -> CtemCase:
+    """The system re-keying merge (``carry_work``) of the report case into the threat case; the survivor."""
     async with sessions() as session:
-        counts = await pir.backfill_fold_cases(session, None, NOW, lookup=_lookup, pending=pending)
+        await store.merge_cases(
+            session,
+            organization_id=world["org"],
+            vertical="cyber",
+            target_id=world["threat"],
+            source_ids=[world["case"]],
+            actor="system",
+            now=NOW,
+            carry_work=True,
+        )
         await session.commit()
-    return counts, pending
-
-
-async def _the_threat_case(sessions: Any) -> CtemCase:
     async with sessions() as session:
-        cases: list[CtemCase] = list((await session.execute(select(CtemCase))).scalars().all())
-    found: list[CtemCase] = [c for c in cases if f"manual:threat/opencti:{THREAT}" in (c.keys or [])]
-    assert len(found) == 1, [c.keys for c in cases]
-    assert not any(REPORT in str(k) for c in cases for k in c.keys or [])
-    return found[0]
+        survivor: CtemCase | None = await session.get(CtemCase, world["threat"])
+    assert survivor is not None
+    return survivor
 
 
 async def _assert_kept(sessions: Any, world: dict[str, Any], survivor: CtemCase) -> None:
@@ -252,27 +233,11 @@ async def _assert_kept(sessions: Any, world: dict[str, Any], survivor: CtemCase)
 
 
 @pytest.mark.integration
-async def test_a_case_with_no_threat_case_is_rekeyed_in_place() -> None:
-    async with _database() as sessions:
-        world = await _world(sessions, threat_case=False)
-        counts, pending = await _fold(sessions)
-        assert counts["merged"] == 1, counts
-        survivor = await _the_threat_case(sessions)
-        assert survivor.id == world["case"] and survivor.title == "Respond to APT-Y"
-        await _assert_kept(sessions, world, survivor)
-        assert [name for name, _data, _id in pending.items] == [loop.CASE_RESCOPE_REQUESTED]
-
-
-@pytest.mark.integration
 async def test_a_case_merged_into_a_new_threat_case_carries_its_work_and_state() -> None:
     async with _database() as sessions:
         world = await _world(sessions, threat_case=True)
-        counts, pending = await _fold(sessions)
-        assert counts["merged"] == 1, counts
-        survivor = await _the_threat_case(sessions)
-        assert survivor.id == world["threat"]
+        survivor = await _carry(sessions, world)
         await _assert_kept(sessions, world, survivor)
-        assert [name for name, _data, _id in pending.items] == [loop.CASE_REOPENED]
 
 
 @pytest.mark.integration
