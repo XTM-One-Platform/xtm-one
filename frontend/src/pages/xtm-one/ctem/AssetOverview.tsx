@@ -25,7 +25,7 @@ import { formatCount } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
 import { assetCategoryLabel, assetFieldLabel, sourceLabel } from "./inventory";
 import { CategoryMark, OsMark, SourceLogo } from "./inventory-icons";
-import { OwnerPicker, ownerDetail, ownerName, ownerOrigin } from "./AssetOwner";
+import { OwnerPicker, assetPickerOwners, ownerDetail, ownerName, ownerOrigin } from "./AssetOwner";
 
 /** Sources whose `owner` is the person using the device (endpoint managers, EDRs): shown as the device user, never the owner (#5152). */
 const DEVICE_USER_SOURCES: ReadonlySet<string> = new Set(["intune", "tanium", "defender", "crowdstrike", "sentinelone"]);
@@ -63,8 +63,7 @@ function AssetOwnerFact({ assetId }: { assetId: string }) {
         <OwnerPicker
           subject="asset"
           id={assetId}
-          current={effective?.origin === "asset" ? (effective.owner ?? null) : null}
-          fallback={effective?.origin === "asset" ? (effective.fallback ?? null) : (effective ?? null)}
+          {...assetPickerOwners(effective)}
           labelledBy={labelId}
           onDone={() => setEditing(false)}
         />

@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { EffectiveOwner } from "@/hooks/api/useAssetOwnersApi";
-import { NO_OWNER, fallbackLabel, ownerChoice, ownerDetail, ownerName, ownerOrigin, ownerValue } from "./AssetOwner";
+import { NO_OWNER, assetPickerOwners, fallbackLabel, ownerChoice, ownerDetail, ownerName, ownerOrigin, ownerValue } from "./AssetOwner";
 import { unresolvedSubjectPath } from "./UnresolvedOwnersCard";
 
 // The catalog lookup stands in for t_i18n: the key with its values filled.
@@ -41,6 +41,17 @@ describe("asset owner (#5152)", () => {
     expect(fallbackLabel({ ...inherited, owner: person, origin: "default", via_group: null }, t)).toBe("Use the default case owner (Ada Lovelace)");
     expect(fallbackLabel(null, t)).toBe("No owner");
     expect(fallbackLabel({ owner: null, origin: null, via_group: null, contributors: [] }, t)).toBe("No owner");
+  });
+
+  it("opens an asset's picker on what it resolves to, on its page and in a Suggested owners row (UX r2 B1)", () => {
+    const inherited: EffectiveOwner = { owner: team, origin: "asset_group", via_group: { id: "x", name: "Endpoints" }, contributors: [] };
+    const byDefault: EffectiveOwner = { owner: person, origin: "default", via_group: null, contributors: [] };
+    const own: EffectiveOwner = { owner: person, origin: "asset", via_group: null, contributors: [], fallback: inherited };
+    expect(assetPickerOwners(inherited)).toEqual({ current: null, fallback: inherited });
+    expect(fallbackLabel(assetPickerOwners(byDefault).fallback, t)).toBe("Use the default case owner (Ada Lovelace)");
+    expect(assetPickerOwners(own)).toEqual({ current: person, fallback: inherited });
+    expect(assetPickerOwners({ owner: null, origin: null, via_group: null, contributors: [] })).toEqual({ current: null, fallback: null });
+    expect(fallbackLabel(assetPickerOwners(undefined).fallback, t)).toBe("No owner");
   });
 
   it("links an unresolved suggestion to its asset or group, and a gone one nowhere", () => {

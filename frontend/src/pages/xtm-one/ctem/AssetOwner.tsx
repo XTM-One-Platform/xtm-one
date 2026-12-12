@@ -58,6 +58,16 @@ export function fallbackLabel(fallback: EffectiveOwner | null | undefined, t: Tr
   return t("Use the default case owner ({owner})", { owner });
 }
 
+/**
+ * What the picker of one asset opens on, from its effective owner (UX r2 B1 on #5179): the owner set on the asset as
+ * `current` with what removing it leaves as `fallback`; an inherited or default owner as `fallback` alone. The asset
+ * page and the Suggested owners rows read it here, so both say the same.
+ */
+export function assetPickerOwners(effective: EffectiveOwner | null | undefined): { current: OwnerLabel | null; fallback: EffectiveOwner | null } {
+  if (effective?.origin === "asset") return { current: effective.owner ?? null, fallback: effective.fallback ?? null };
+  return { current: null, fallback: effective?.owner ? effective : null };
+}
+
 /** The write a picker value makes. */
 export function ownerChoice(value: string): OwnerChoice {
   const [kind, id] = value.split(":", 2);
