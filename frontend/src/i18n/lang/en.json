@@ -24372,6 +24372,7 @@
   "Ticket behaviour": "Ticket behaviour",
   "Decision routing": "Decision routing",
   "Decision fallback": "Decision fallback",
+  "Case owner": "Case owner",
   "The case owner. A group owner: every member gets the card, the first answer decides.": "The case owner. A group owner: every member gets the card, the first answer decides.",
   "An owner who cannot decide: the members of the owning group who decide.": "An owner who cannot decide: the members of the owning group who decide.",
   "Else the decision fallback below.": "Else the decision fallback below.",
@@ -24383,5 +24384,11 @@
   "Decision fallback saved. The next decision card follows it.": "Decision fallback saved. The next decision card follows it.",
   "Decision fallback was not saved": "Decision fallback was not saved",
   "A team you cannot see": "A team you cannot see",
-  "Owner can't decide": "Owner can't decide"
+  "Owner can't decide": "Owner can't decide",
+  "Owning team deciders": "Owning team deciders",
+  "CTEM Operators": "CTEM Operators",
+  "The person or team that decides a case card when its owner cannot decide and no member of the owning team can.": "The person or team that decides a case card when its owner cannot decide and no member of the owning team can.",
+  "Example: a security leads team that decides.": "Example: a security leads team that decides.",
+  "Read by the decision routing of every case card.": "Read by the decision routing of every case card.",
+  "Empty: the CTEM Operators decide.": "Empty: the CTEM Operators decide."
 }

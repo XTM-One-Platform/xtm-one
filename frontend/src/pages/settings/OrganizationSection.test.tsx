@@ -359,6 +359,31 @@ describe("OrganizationSection", () => {
     expect(missing.textContent).toContain("Loaded hourly rate");
   });
 
+  it("counts and lists only the fields of its own cards on the Risk and on the Response tab (#5151, UX r1 B1 on #5195)", async () => {
+    get.mockImplementation(async (path: string) =>
+      path === "/organization-context" ? { ...CONTEXT, missing_fields: ["loaded_hourly_rate", "currency", "ticketing.project"] } : [],
+    );
+    renderPage("risk");
+    const riskOverview = await screen.findByTestId("settings.organization.overview");
+    expect(riskOverview.textContent).toContain("2 fields not filled on this page");
+    const riskMissing = screen.getByTestId("settings.organization.missing");
+    expect(riskMissing.textContent).toContain("Loaded hourly rate");
+    expect(riskMissing.textContent).not.toContain("Ticketing");
+    expect(screen.getByTestId("settings.organization.overview-response").getAttribute("href")).toBe("/ctem/cases/configuration/response");
+    cleanup();
+    renderWithProviders(
+      <MemoryRouter initialEntries={["/ctem/cases/configuration/response"]}>
+        <OrganizationSection embed={{ cards: RESPONSE_TAB_CARDS, header: true }} />
+      </MemoryRouter>,
+    );
+    const responseOverview = await screen.findByTestId("settings.organization.overview");
+    expect(responseOverview.textContent).toContain("1 field not filled on this page");
+    const responseMissing = screen.getByTestId("settings.organization.missing");
+    expect(responseMissing.textContent).not.toContain("Loaded hourly rate");
+    expect(responseMissing.textContent).not.toContain("Currency");
+    expect(screen.getByTestId("settings.organization.overview-risk").textContent).toBe("2 more on Cases > Configuration > Risk");
+  });
+
   it("names the other page's missing count as a link to where it lives, with no tab bar marker (#5131, UX r1 B2 on #5142)", async () => {
     renderPage("risk");
     await screen.findByTestId("settings.organization.overview");

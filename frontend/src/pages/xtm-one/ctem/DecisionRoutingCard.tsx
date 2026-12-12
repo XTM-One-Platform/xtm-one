@@ -17,7 +17,7 @@ import { Icon } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { SearchableSelect, type SelectOption } from "@/components/ui/searchable-select";
 import { SECTION_BAR_ANCHOR_CLASS } from "@/components/ui/section-index";
-import { SettingsCard, SettingsSaveBar } from "@/components/ui/settings-form";
+import { SettingsCard, SettingsField, SettingsSaveBar, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { SettingsReadField, SettingsReadGrid } from "@/components/ui/settings-read-view";
 import { useToast } from "@/components/ui/toast";
 import { useUserDirectory, useUserDirectoryByIds } from "@/hooks/api/useAuthApi";
@@ -25,6 +25,8 @@ import { useGroups } from "@/hooks/api/useGroupApi";
 import { useOrganizationContext, usePatchOrganizationContext } from "@/hooks/api/useOrganizationContextApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
+
+import { RoutingSteps } from "./RoutingSteps";
 
 /** The value of the "no fallback" choice: the CTEM Operators take the decision. */
 const NO_FALLBACK = "";
@@ -37,12 +39,20 @@ export function parseFallback(value: string | null | undefined): { kind: "user" 
   return match ? { kind: match[1].toLowerCase() as "user" | "group", id: match[2].toLowerCase() } : null;
 }
 
-/** The routing chain, in order (English, translated at render). @i18n-keys */
+/** The routing chain, in order: each step's name and its one-line source (English, translated at render). @i18n-keys */
 export const DECISION_ROUTING_STEPS = [
-  "The case owner. A group owner: every member gets the card, the first answer decides.",
-  "An owner who cannot decide: the members of the owning group who decide.",
-  "Else the decision fallback below.",
-  "Else the CTEM Operators.",
+  { name: "Case owner", source: "The case owner. A group owner: every member gets the card, the first answer decides." },
+  { name: "Owning team deciders", source: "An owner who cannot decide: the members of the owning group who decide." },
+  { name: "Decision fallback", source: "Else the decision fallback below." },
+  { name: "CTEM Operators", source: "Else the CTEM Operators." },
+] as const;
+
+/** The info bubble of the Decision fallback field: what it is, an example, who reads it, what an empty value does. @i18n-keys */
+export const DECISION_FALLBACK_INFO = [
+  "The person or team that decides a case card when its owner cannot decide and no member of the owning team can.",
+  "Example: a security leads team that decides.",
+  "Read by the decision routing of every case card.",
+  "Empty: the CTEM Operators decide.",
 ] as const;
 
 export function DecisionRoutingCard({ id }: { id?: string }) {
@@ -76,6 +86,13 @@ export function DecisionRoutingCard({ id }: { id?: string }) {
   const current = draft ?? stored;
   const kept: SelectOption[] = current && ![...groupOptions, ...peopleOptions].some((o) => o.value === current) && current === stored ? [{ value: current, label: storedName }] : [];
   const dirty = draft !== null && draft !== stored;
+  const info = (
+    <>
+      {DECISION_FALLBACK_INFO.map((line) => (
+        <p key={line}>{t_i18n(line)}</p>
+      ))}
+    </>
+  );
 
   const onSave = () => {
     if (!context || draft === null) return;
@@ -118,25 +135,32 @@ export function DecisionRoutingCard({ id }: { id?: string }) {
       }
     >
       <div className="space-y-4">
-        <ol className="list-decimal space-y-1 pl-5" data-testid="ctem-decision-routing.steps">
-          {DECISION_ROUTING_STEPS.map((step) => (
-            <li key={step}>{t_i18n(step)}</li>
-          ))}
-        </ol>
+        <RoutingSteps
+          testId="ctem-decision-routing"
+          steps={DECISION_ROUTING_STEPS.map((step, index) => ({
+            key: String(index + 1),
+            name: t_i18n(step.name),
+            source: <span className="block text-default-secondary">{t_i18n(step.source)}</span>,
+          }))}
+        />
         {draft === null ? (
           <SettingsReadGrid data-testid="ctem-decision-routing.read">
             <SettingsReadField
               label={t_i18n("Decision fallback")}
+              info={info}
               value={parsed ? storedName : t_i18n("None: the CTEM Operators decide")}
             />
           </SettingsReadGrid>
         ) : (
-          <div className="space-y-1">
-            <label id="ctem-decision-routing-fallback" className="block font-medium">
-              {t_i18n("Decision fallback")}
-            </label>
+          <SettingsField
+            id="ctem-decision-routing-fallback"
+            label={t_i18n("Decision fallback")}
+            info={info}
+            helper={t_i18n("Only teams that decide are listed. A person or team that loses the right to decide is skipped.")}
+          >
             <SearchableSelect
-              aria-labelledby="ctem-decision-routing-fallback"
+              id="ctem-decision-routing-fallback"
+              aria-labelledby={settingsFieldLabelId("ctem-decision-routing-fallback")}
               className="w-full"
               options={[...kept, ...groupOptions, ...peopleOptions]}
               pinned={[{ value: NO_FALLBACK, label: t_i18n("None: the CTEM Operators decide") }]}
@@ -145,8 +169,7 @@ export function DecisionRoutingCard({ id }: { id?: string }) {
               value={draft}
               onValueChange={setDraft}
             />
-            <p className="text-default-secondary">{t_i18n("Only teams that decide are listed. A person or team that loses the right to decide is skipped.")}</p>
-          </div>
+          </SettingsField>
         )}
         {draft !== null && <SettingsSaveBar dirty={dirty} saving={save.isPending} saveDisabled={!dirty} onSave={onSave} onCancel={() => { setDraft(null); setQuery(""); }} />}
       </div>

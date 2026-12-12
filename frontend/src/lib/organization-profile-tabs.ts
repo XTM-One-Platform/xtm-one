@@ -142,11 +142,32 @@ export const PROFILE_FIELD_CARD = {
   tracked_organizations: "tracked_organizations",
 } as const satisfies Record<string, ProfileCard>;
 
+/** The card of a field, by form key or contract path ("risk_appetite.approval_threshold", "ticketing.project"); null when unknown. */
+function cardOfField(path: string): ProfileCard | null {
+  const fields = PROFILE_FIELD_CARD as Record<string, ProfileCard>;
+  return fields[path] ?? fields[path.split(".").pop() ?? ""] ?? fields[path.split(".")[0]] ?? null;
+}
+
 /** The tab of a field, by form key or contract path ("risk_appetite.approval_threshold", "ticketing.project"); null when unknown. */
 export function tabOfField(path: string): ProfileTab | null {
-  const fields = PROFILE_FIELD_CARD as Record<string, ProfileCard>;
-  const card = fields[path] ?? fields[path.split(".").pop() ?? ""] ?? fields[path.split(".")[0]];
+  const card = cardOfField(path);
   return card ? PROFILE_CARD_TAB[card] : null;
+}
+
+/**
+ * The page that edits a field of the profile form (#5151, UX r1 B1 on #5195): the Organization profile on Settings,
+ * or the Risk or the Response tab of CTEM > Cases > Configuration, which share the form's "risk" tab.
+ */
+export const PROFILE_FORM_PAGES = ["organization", "risk", "response"] as const;
+export type ProfileFormPage = (typeof PROFILE_FORM_PAGES)[number];
+
+/** The page of a field of the profile form; null for a field the form does not edit. */
+export function formPageOfField(path: string): ProfileFormPage | null {
+  const card = cardOfField(path);
+  if (!card) return null;
+  if ((RESPONSE_TAB_CARDS as readonly ProfileCard[]).includes(card)) return "response";
+  const tab = PROFILE_CARD_TAB[card];
+  return tab === "organization" || tab === "risk" ? tab : null;
 }
 
 /** The tab a URL names; anything else is the first tab. */

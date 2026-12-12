@@ -111,7 +111,12 @@ import {
   type ProfileTab,
   changedTabs,
   FORM_PROFILE_TABS,
+  CASES_RESPONSE_PATH,
   CASES_RISK_PATH,
+  formPageOfField,
+  PROFILE_FORM_PAGES,
+  type ProfileFormPage,
+  RESPONSE_TAB_CARDS,
   profileFieldHref,
   parseProfileCard,
   profileTabOfPath,
@@ -208,6 +213,8 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   // The page header: the whole page, or an embedding page that edits with the profile form (#5131).
   const withHeader = full || embed?.header === true;
   const show = (card: ProfileCard) => !embed || embed.cards.includes(card);
+  // The page of the form this mount draws (#5151): the Response tab mounts the ticketing card, the Risk tab the risk appetite.
+  const responsePage = embed?.cards.some((card) => (RESPONSE_TAB_CARDS as readonly ProfileCard[]).includes(card)) === true;
   // On CTEM > Inventory the card edits the hand-declared software only, while the Software list also counts the
   // software of the assets: its empty text says so instead of claiming nothing is matched (UX round 1 on #1254, B4).
   const techEmptyLabel = embed
@@ -1388,7 +1395,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     if (embed && !embed.header) return null;
     // A reader follows the profile, never fills it (UX r1 B3 on #5142): no "+ field" button that opens the form.
     if (reader) return null;
-    const paths = missing.filter((path) => tabOfField(path) === key);
+    // The risk panel draws the Risk or the Response tab: each lists only the fields of its own cards (UX r1 B1 on #5195).
+    const target = key === "risk" ? page : key;
+    const paths = missing.filter((path) => formPageOfField(path) === target);
     if (paths.length === 0) return null;
     return (
       <div data-testid="settings.organization.missing" className="space-y-2 rounded-sm border border-elevation-subtle p-3 content-base">
@@ -1405,17 +1414,23 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     );
   };
 
-  // The missing count of each tab (#12329): the overview row of the page.
-  const missingOf = (key: ProfileTab) => missing.filter((path) => tabOfField(path) === key).length;
-  // The overview row counts the active tab and names the other tab's count, never one total on both tabs.
-  const missingHere = missingOf(tab);
-  // The other tab of the profile form, on CTEM > Cases > Configuration since #5131, keeps its count in the row.
-  const missingElsewhere = (xtmOne ? FORM_PROFILE_TABS : settingsTabs).filter((key) => key !== tab && missingOf(key) > 0);
-  // Each page holds one tab of the form since #5131 (UX r1 B2 on #5142): the other one is named by where it lives, as a link.
-  const placeOf = (key: ProfileTab) =>
+  // The missing count of each page of the form (#12329, #5151): the overview row of the page.
+  // The page this mount draws: the form's risk tab is the Risk or the Response tab of CTEM > Cases > Configuration.
+  const page: ProfileFormPage = tab === "risk" ? (responsePage ? "response" : "risk") : "organization";
+  const missingOf = (key: ProfileFormPage) => missing.filter((path) => formPageOfField(path) === key).length;
+  // The overview row counts the active page and names the other pages' counts, never one total on every page.
+  const missingHere = missingOf(page);
+  // The other pages of the profile form, on CTEM > Cases > Configuration since #5131 and #5151, keep their count in the row.
+  const formPages: readonly ProfileFormPage[] = xtmOne ? PROFILE_FORM_PAGES : ["organization"];
+  const missingElsewhere = formPages.filter((key) => key !== page && missingOf(key) > 0);
+  // Each page holds one part of the form since #5131 (UX r1 B2 on #5142): the others are named by where they live, as links.
+  const casesPlace = (to: string, tabLabel: string) => ({ to, label: [t_i18n("Cases"), t_i18n("Configuration"), tabLabel].join(" > ") });
+  const placeOf = (key: ProfileFormPage) =>
     key === "risk"
-      ? { to: CASES_RISK_PATH, label: [t_i18n("Cases"), t_i18n("Configuration"), t_i18n(PROFILE_TAB_LABELS.risk)].join(" > ") }
-      : { to: profileTabPath(key), label: [t_i18n("Settings"), t_i18n("Organization"), t_i18n("Profile")].join(" > ") };
+      ? casesPlace(CASES_RISK_PATH, t_i18n(PROFILE_TAB_LABELS.risk))
+      : key === "response"
+        ? casesPlace(CASES_RESPONSE_PATH, t_i18n("Response"))
+        : { to: profileTabPath(key), label: [t_i18n("Settings"), t_i18n("Organization"), t_i18n("Profile")].join(" > ") };
 
 
   return (
