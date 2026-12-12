@@ -143,7 +143,9 @@ export function KBHealthWarnings() {
   // (Previously this was suppressed when ANY KB had an error or when docs were
   // processing, which made the "Re-embed all" relaunch button disappear in
   // exactly the states where the user needed it — "impossible to relaunch".)
-  const hasDetectableStaleEmbeddings = modelMismatchKbs.length > 0;
+  // Re-embedding needs AI: not licensed (Community Edition, an expired trial),
+  // nothing can act on stale embeddings, so the notice is not drawn (#5185).
+  const hasDetectableStaleEmbeddings = licensed && modelMismatchKbs.length > 0;
   const hasProcessing = processingKbs.length > 0;
   // Documents are queued/processing but no embedding provider is configured —
   // nothing can ever progress. Surface this distinctly instead of an endless

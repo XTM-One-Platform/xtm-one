@@ -103,6 +103,13 @@ describe("KBHealthWarnings stale embeddings list", () => {
     stale_chunk_count: chunks,
   });
 
+  it("is not drawn when AI is not licensed: nothing can re-embed (#5185)", () => {
+    state.licensed = false;
+    state.kbs = [stale("kb-a", "Alpha", 3)];
+    renderWarnings();
+    expect(screen.queryByText("Knowledge bases have stale embeddings")).toBeNull();
+  });
+
   it("lists the stale knowledge bases in the shared data table, most stale chunks first, with search and export", () => {
     state.licensed = true;
     state.kbs = [stale("kb-a", "Alpha", 3), stale("kb-b", "Bravo", 40)];
