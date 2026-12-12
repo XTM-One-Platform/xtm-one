@@ -1734,6 +1734,8 @@
   "Build your agent step by step on a guided canvas, with instructions at every stage. The easiest way to get started.": "ガイド付きキャンバス上で、各ステップの指示に従いながらエージェントを段階的に構築します。最も簡単な始め方です。",
   "Built by Filigran: the team behind OpenCTI & OpenAEV": "Filigran製：OpenCTIとOpenAEVを開発したチーム",
   "Built-in": "ビルトイン",
+  "Built-in (group)": "ビルトイン",
+  "Built-in (role)": "ビルトイン",
   "Managed by the deployment": "デプロイで管理",
   "Managed by the deployment configuration: change it there.": "デプロイ構成で管理されています：変更はそちらで行ってください。",
   "Built-in Tools": "組み込みツール",
