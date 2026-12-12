@@ -246,8 +246,12 @@ async def test_a_stored_category_selection_is_ignored_no_row_reaches_the_prompt(
 
     sizes = {"assets": 10_000, "software": 2_000, "asset_groups": 12, "primary_assets": 7}
     await _with(monkeypatch, platform=True, profile=BIG_STACK, categories=["software"], sizes=sizes)
+    # The inventory line comes with the "Inventory and findings" tile (#5222).
     agent = SimpleNamespace(
-        id=uuid.uuid4(), organization_context_mode="inherit", organization_context_categories=["software"]
+        id=uuid.uuid4(),
+        organization_context_mode="inherit",
+        organization_context_categories=["software"],
+        builtin_tool_ids=["inventory"],
     )
     assignment = SimpleNamespace(organization_context_mode="inherit", organization_context_categories=["software"])
     for text in (
@@ -260,6 +264,11 @@ async def test_a_stored_category_selection_is_ignored_no_row_reaches_the_prompt(
         for name in INVENTORY_QUERY_TOOLS:
             assert name in text
         assert len(text) <= inj.SUMMARY_MAX_CHARS + 1 + inj.INVENTORY_LINE_MAX_CHARS
+    # Company context alone (#5222): the profile, no inventory line and no inventory function.
+    bare = SimpleNamespace(id=uuid.uuid4(), organization_context_mode="inherit", builtin_tool_ids=["web"])
+    text = await inj.organization_summary_for(_NO_DB, agent=bare)
+    assert text and "Inventory:" not in text
+    assert not any(name in text for name in INVENTORY_QUERY_TOOLS)
 
 
 def test_the_inventory_line_is_bounded_and_empty_without_sizes() -> None:

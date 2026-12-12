@@ -107,7 +107,13 @@ async def test_a_bad_cursor_or_date_is_named(world: SimpleNamespace) -> None:
     assert "since" in await _handler(LIST_FINDINGS_TOOL)(since="yesterday")
 
 
-def test_the_ctem_group_serves_the_findings_reads() -> None:
-    assert set(CTEM_FINDING_TOOL_NAMES) <= set(_names())
-    defs, _executor = build_ctem_tools(user_id=str(uuid.uuid4()), agent_id="")
+def test_the_inventory_tile_serves_the_findings_reads() -> None:
+    # #5222: the findings reads moved from ctem to the "Inventory and findings" tile.
+    from app.services.builtin_tools.inventory_tile import build_inventory_tile_tools
+
+    assert not set(CTEM_FINDING_TOOL_NAMES) & set(_names())
+    defs, executor = build_inventory_tile_tools(user_id=str(uuid.uuid4()), caller_is_admin=False)
     assert set(CTEM_FINDING_TOOL_NAMES) <= {d.name for d in defs}
+    assert all(executor.handler(name) is not None for name in CTEM_FINDING_TOOL_NAMES)
+    ctem_defs, _ = build_ctem_tools(user_id=str(uuid.uuid4()), agent_id="")
+    assert not set(CTEM_FINDING_TOOL_NAMES) & {d.name for d in ctem_defs}

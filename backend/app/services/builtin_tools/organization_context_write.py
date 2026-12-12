@@ -118,10 +118,10 @@ SHARED_CONTEXT_CLAUSE = (
 
 #: Built-in groups only an administrator may bind to an agent.
 #: ``user_admin`` (``builtin_tools/user_admin.py``) is named here by its id, not
-#: imported, so this module stays the single owner of the set. The ``inventory``
-#: tile is bound by anyone since #5222: its writes refuse per call for a
-#: non-administrator; ``organization_context`` is a retired id kept refused.
-ADMIN_BOUND_BUILTIN_TOOL_IDS: frozenset[str] = frozenset({ORGANIZATION_CONTEXT_WRITE_GROUP, "user_admin"})
+#: imported, so this module stays the single owner of the set. Since #5222 the
+#: ``inventory`` tile is bound by anyone (its writes refuse per call for a
+#: non-administrator) and ``organization_context`` is a retired id renamed to it.
+ADMIN_BOUND_BUILTIN_TOOL_IDS: frozenset[str] = frozenset({"user_admin"})
 
 
 def former_names(name: str) -> tuple[str, ...]:
