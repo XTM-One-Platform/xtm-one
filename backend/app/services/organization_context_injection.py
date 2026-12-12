@@ -37,7 +37,7 @@ its own fuller block (``organization_context.fleet_run_context``); the
 assignment engine then leaves this one out so the profile appears once.
 
 An explicit ``off`` on the agent or the assignment also removes the
-``get_organization_context`` tool (:func:`tools_enabled`): the person who
+``get_organization`` tool (:func:`tools_enabled`): the person who
 unchecked it chose an agent without organization context. The platform
 switch only removes the block.
 """
@@ -107,7 +107,7 @@ async def platform_enabled(db: AsyncSession) -> bool:
 
 
 def tools_enabled(*, agent_mode: object = None, assignment_mode: object = None) -> bool:
-    """Whether the turn offers ``get_organization_context``: not when the most specific explicit mode is ``off``."""
+    """Whether the turn offers ``get_organization``: not when the most specific explicit mode is ``off``."""
     for mode in (normalize_mode(assignment_mode), normalize_mode(agent_mode)):
         if mode != "inherit":
             return mode == "always"
@@ -263,7 +263,7 @@ def render_summary(
     head = (
         f"{SUMMARY_HEADER}\nThe organization you work for (profile version {row.version}). "
         "The rest is in the categories below: read only the one your work needs with "
-        'get_organization_context(category="software", query="cisco") (it pages); category="*" lists them.'
+        'get_organization(category="software", query="cisco") (it pages); category="*" lists them.'
     )
     status = indexed_categories(counts)
     index = "Categories:\n" + "\n".join(cats.index_line(category, count) for category, count in status)
@@ -290,7 +290,7 @@ def render_summary(
         )
         block = "\n".join([head, body, index, tail])
     # #1773: a currency without a reference rate into it is named, never left to a guessed rate
-    # (when the bounded block has room; get_organization_context always names it).
+    # (when the bounded block has room; get_organization always names it).
     rates = rate_notice(profile)
     if rates and len(block) + len(rates) + 1 <= SUMMARY_MAX_CHARS:
         block += "\n" + rates
@@ -398,7 +398,7 @@ async def organization_summary_for(
     (sizes and the query functions, :func:`render_inventory_line`). No list
     is preloaded any more (#2443): ``organization_context_categories`` is
     stored and ignored for one release. A failed read never fails the turn:
-    the profile is context, and ``get_organization_context`` stays available.
+    the profile is context, and ``get_organization`` stays available.
     """
     try:
         if not await effective_for(db, agent=agent, assignment=assignment):

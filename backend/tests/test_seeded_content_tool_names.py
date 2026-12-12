@@ -123,7 +123,7 @@ def _agent_loop_tool_names() -> set[str]:
         *always_ask._HANDOVER_TOOLS,
         *always_ask._SKILL_TOOLS,
         ORGANIZATION_CONTEXT_TOOL,
-        # The inventory query functions travel with ``get_organization_context`` (#2443).
+        # The inventory query functions travel with ``get_organization`` (#2443).
         *INVENTORY_QUERY_TOOLS,
         # Offered by agent slug to the seeded CTEM agents (``offers_ctem_case_tools``), outside the groups.
         *CTEM_CASE_TOOL_NAMES,
