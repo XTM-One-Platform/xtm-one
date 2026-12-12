@@ -53,17 +53,8 @@ class Group(Base):
         Boolean, nullable=False, default=False, server_default=expression.false()
     )
 
-    # The CTEM right the group grants its members (``services/ctem_access.py``,
-    # the one reader): ``view`` reads the organization's system signals and
-    # cases, ``decide`` also acts on them and answers the case gates. NULL = no
-    # CTEM right beyond what the member records and reads in the products.
-    ctem_access: Mapped[str | None] = mapped_column(String(20), nullable=True, default=None)
-
-    # With ``decide``: whether the members are notified of the case gates
-    # (on by default); off, they decide from the screens with no bell.
-    ctem_notify: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=expression.true()
-    )
+    # CTEM rights are role capabilities since #5157 (``models/role.py``,
+    # ``services/ctem_access.py``): the group carries roles, never a CTEM field.
 
     # People who sign in through single sign-on (OIDC or SAML) join the group
     # at every sign-in (``services/group_auto_join.py``, the one writer of the
@@ -80,7 +71,7 @@ class Group(Base):
     # The stable key of a group the platform seeds (``services/ctem_groups.py``,
     # #2441: ``ctem_viewers``, ``ctem_operators``); NULL for any other group.
     # The seed finds its group by this key, never by name: an administrator may
-    # rename it.
+    # rename it, never delete it (#5157).
     seed_key: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, default=None)
 
     # The identity provider's id of the group when SCIM provisions it

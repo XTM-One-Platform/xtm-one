@@ -21,9 +21,21 @@ Checked on the server at every creation path, never by prompt:
 * a new share grant is checked in ``helpers.normalize_group_grants`` /
   ``normalize_user_grants`` for the person the request or run acts for.
 
-Steady state costs nothing: while every role carries every capability (an
-install nobody restricted), :func:`capabilities_of` answers from a cached flag
-without reading the person's groups.
+Steady state costs nothing: while every role carries every general capability
+(an install nobody restricted), :func:`capabilities_of` answers from a cached
+flag without reading the person's groups.
+
+Two families (#5157). The GENERAL family (:data:`GENERAL_CAPABILITIES`: what a
+person may create) and the CTEM family (:data:`CTEM_CAPABILITIES`: who reads
+and who decides on CTEM signals and cases, read through
+``services/ctem_access.py``). Each family resolves on its own: a person's
+capabilities of a family are the union of that family's capabilities over the
+roles of their groups that carry at least one capability of it; with no such
+role, the platform default role's capabilities of that family. So the built-in
+CTEM Viewer role, which every account carries through the CTEM Viewers group,
+narrows nobody's general capabilities, and a general role narrows no CTEM
+right. The ``Default`` role carries no CTEM capability: CTEM is reached through
+a role that carries it, never by default.
 """
 
 from __future__ import annotations
@@ -43,9 +55,9 @@ from app.models.role import GroupRole, Role
 
 logger = logging.getLogger(__name__)
 
-#: Every capability, in display order, with what it allows. Names are the
-#: OpenCTI / OpenAEV shape (``family.verb``) so a later sync needs no rename.
-CAPABILITIES: dict[str, str] = {
+#: The general capabilities, in display order, with what each allows. Names are
+#: the OpenCTI / OpenAEV shape (``family.verb``) so a later sync needs no rename.
+GENERAL_CAPABILITIES: dict[str, str] = {
     "agents.create": "create an agent, from scratch, a template or a copy",
     "fleets.create": "create a fleet and add members to it",
     "automations.create": "create assignments, flows, triggers and webhooks",
@@ -55,20 +67,53 @@ CAPABILITIES: dict[str, str] = {
     "chat.use": "chat with the agents shared with them",
     "api.keys": "create personal API keys",
 }
+
+CTEM_SIGNALS_VIEW = "ctem.signals.view"
+CTEM_CASES_VIEW = "ctem.cases.view"
+CTEM_CASES_DECIDE = "ctem.cases.decide"
+#: The CTEM capabilities (#5157), read by ``services/ctem_access.py`` alone.
+CTEM_CAPABILITIES: dict[str, str] = {
+    CTEM_SIGNALS_VIEW: "view the CTEM signals of the organization",
+    CTEM_CASES_VIEW: "view the CTEM cases of the organization",
+    CTEM_CASES_DECIDE: "decide on CTEM cases: triage signals, change cases, answer decisions",
+}
+
+#: Every capability, in display order.
+CAPABILITIES: dict[str, str] = {**GENERAL_CAPABILITIES, **CTEM_CAPABILITIES}
 ALL_CAPABILITIES: frozenset[str] = frozenset(CAPABILITIES)
+ALL_GENERAL: frozenset[str] = frozenset(GENERAL_CAPABILITIES)
+ALL_CTEM: frozenset[str] = frozenset(CTEM_CAPABILITIES)
 
 ADMINISTRATOR_KEY = "administrator"
 DEFAULT_KEY = "default"
-#: key -> (name, description, platform default at the first seed).
+CTEM_VIEWER_KEY = "ctem_viewer"
+CTEM_OPERATOR_KEY = "ctem_operator"
+#: key -> (name, description, platform default at the first seed), seeded in every mode.
 BUILTIN_ROLES: dict[str, tuple[str, str, bool]] = {
     ADMINISTRATOR_KEY: ("Administrator", "Every capability. Administrators hold it whatever their groups.", False),
     DEFAULT_KEY: ("Default", "What every person could do before roles existed.", True),
+}
+#: The capabilities each built-in role is created with.
+BUILTIN_ROLE_CAPABILITIES: dict[str, list[str]] = {
+    ADMINISTRATOR_KEY: list(CAPABILITIES),
+    DEFAULT_KEY: list(GENERAL_CAPABILITIES),
+    CTEM_VIEWER_KEY: [CTEM_SIGNALS_VIEW, CTEM_CASES_VIEW],
+    CTEM_OPERATOR_KEY: [CTEM_SIGNALS_VIEW, CTEM_CASES_VIEW, CTEM_CASES_DECIDE],
+}
+#: The built-in CTEM roles (#5157): key -> (name, description), seeded with the
+#: CTEM groups (``services/ctem_groups.py``, XTM One and dev modes only).
+CTEM_BUILTIN_ROLES: dict[str, tuple[str, str]] = {
+    CTEM_VIEWER_KEY: ("CTEM Viewer", "View the CTEM signals and cases of the organization, read only."),
+    CTEM_OPERATOR_KEY: (
+        "CTEM Operator",
+        "View the CTEM signals and cases and decide on them: triage signals, change cases, answer decisions.",
+    ),
 }
 
 #: Same window and reasoning as ``group_ai_access.CACHE_TTL_SECONDS``.
 CACHE_TTL_SECONDS = 5.0
 
-# (any role narrower than every capability, platform default capabilities, expiry)
+# (any general role narrower than every general capability, platform default capabilities, expiry)
 _cache: tuple[bool, frozenset[str], float] | None = None
 
 
@@ -99,42 +144,31 @@ def _cached_unrestricted() -> bool:
     return cached is not None and cached[2] > time.monotonic() and not cached[0]
 
 
+def _family(caps: Iterable[str], family: frozenset[str]) -> frozenset[str]:
+    return frozenset(c for c in caps if c in family)
+
+
 async def _platform_state(db: AsyncSession) -> tuple[bool, frozenset[str]]:
-    """(whether any role is narrower than every capability, the default role's capabilities)."""
+    """(whether any general role is narrower than every general capability, the default role's capabilities).
+
+    A role carrying no general capability (a CTEM role) restricts nothing.
+    """
     global _cache
     cached = _cache
     if cached is not None and cached[2] > time.monotonic():
         return cached[0], cached[1]
     rows = (await db.execute(select(Role.capabilities, Role.platform_default))).all()
-    restricted = any(frozenset(clean_capabilities(caps)) != ALL_CAPABILITIES for caps, _ in rows)
+    general = [_family(clean_capabilities(caps), ALL_GENERAL) for caps, _ in rows]
+    restricted = any(g and g != ALL_GENERAL for g in general)
     defaults = [frozenset(clean_capabilities(caps)) for caps, is_default in rows if is_default]
-    # No default role row (a database the seed has not reached yet): today's behaviour.
-    default_caps = defaults[0] if defaults else ALL_CAPABILITIES
+    # No default role row (a database the seed has not reached yet): every general capability.
+    default_caps = defaults[0] if defaults else ALL_GENERAL
     _cache = (restricted, default_caps, time.monotonic() + CACHE_TTL_SECONDS)
     return restricted, default_caps
 
 
-def _as_uuid(value: object) -> uuid.UUID | None:
-    if value is None:
-        return None
-    try:
-        return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
-    except (ValueError, TypeError, AttributeError):
-        return None
-
-
-async def capabilities_of(db: AsyncSession, user: Any) -> frozenset[str]:
-    """The capabilities of *user* (a ``User``, or an object with ``id`` and ``is_admin``)."""
-    if user is None:
-        return frozenset()
-    if getattr(user, "is_admin", False):
-        return ALL_CAPABILITIES
-    restricted, default_caps = await _platform_state(db)
-    if not restricted:
-        return ALL_CAPABILITIES
-    person = _as_uuid(getattr(user, "id", None))
-    if person is None:
-        return default_caps
+async def _role_capabilities_of(db: AsyncSession, person: uuid.UUID) -> list[frozenset[str]]:
+    """The capabilities of each role *person*'s groups carry."""
     rows = (
         (
             await db.execute(
@@ -147,28 +181,71 @@ async def capabilities_of(db: AsyncSession, user: Any) -> frozenset[str]:
         .scalars()
         .all()
     )
-    if not rows:
-        return default_caps
+    return [frozenset(clean_capabilities(caps)) for caps in rows]
+
+
+def _resolve(roles: list[frozenset[str]], default_caps: frozenset[str], family: frozenset[str]) -> frozenset[str]:
+    """One family's capabilities: the union over the roles carrying any of it, else the default's."""
+    carrying = [_family(caps, family) for caps in roles]
+    carrying = [caps for caps in carrying if caps]
+    if not carrying:
+        return _family(default_caps, family)
     held: set[str] = set()
-    for caps in rows:
-        held.update(clean_capabilities(caps))
+    for caps in carrying:
+        held.update(caps)
     return frozenset(held)
 
 
+def _as_uuid(value: object) -> uuid.UUID | None:
+    if value is None:
+        return None
+    try:
+        return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+async def capabilities_of(db: AsyncSession, user: Any) -> frozenset[str]:
+    """The GENERAL capabilities of *user* (a ``User``, or an object with ``id`` and ``is_admin``).
+
+    The CTEM family is read by :func:`ctem_capabilities_of` (``services/ctem_access.py``).
+    """
+    if user is None:
+        return frozenset()
+    if getattr(user, "is_admin", False):
+        return ALL_GENERAL
+    restricted, default_caps = await _platform_state(db)
+    if not restricted:
+        return ALL_GENERAL
+    person = _as_uuid(getattr(user, "id", None))
+    if person is None:
+        return _family(default_caps, ALL_GENERAL)
+    return _resolve(await _role_capabilities_of(db, person), default_caps, ALL_GENERAL)
+
+
+async def ctem_capabilities_of(db: AsyncSession, person: uuid.UUID) -> frozenset[str]:
+    """The CTEM capabilities the roles of *person*'s groups carry (#5157); never cached, never widened.
+
+    An administrator is answered by the caller (``ctem_access.level``), never here.
+    """
+    _restricted, default_caps = await _platform_state(db)
+    return _resolve(await _role_capabilities_of(db, person), default_caps, ALL_CTEM)
+
+
 async def capabilities_of_user_id(db: AsyncSession, user_id: object) -> frozenset[str]:
-    """:func:`capabilities_of` for a user id; an unknown or system id holds every capability
+    """:func:`capabilities_of` for a user id; an unknown or system id holds every general capability
     (the platform acting on its own is not a person the roles narrow)."""
     from app.models.user import User
 
     person = _as_uuid(user_id)
     if person is None:
-        return ALL_CAPABILITIES
+        return ALL_GENERAL
     restricted, _ = await _platform_state(db)
     if not restricted:
-        return ALL_CAPABILITIES
+        return ALL_GENERAL
     user = (await db.execute(select(User).where(User.id == person))).scalar_one_or_none()
     if user is None:
-        return ALL_CAPABILITIES
+        return ALL_GENERAL
     return await capabilities_of(db, user)
 
 
@@ -213,8 +290,8 @@ async def ensure_capability(db: AsyncSession, user: Any, capability: str, *, pat
 
 def require_capability(capability: str) -> Callable[..., Awaitable[None]]:
     """A FastAPI dependency refusing the caller without *capability*."""
-    if capability not in ALL_CAPABILITIES:  # pragma: no cover - a typo in a route
-        raise ValueError(f"unknown capability {capability!r}")
+    if capability not in ALL_GENERAL:  # pragma: no cover - a typo in a route, or a CTEM capability
+        raise ValueError(f"unknown general capability {capability!r}")
     from app.api.deps import get_current_user
     from app.core.database import get_db
     from app.models.user import User
@@ -311,7 +388,9 @@ async def seed_builtin_roles(db: AsyncSession) -> int:
 
     Idempotent: an existing built-in role is never renamed or changed, except
     that ``Administrator`` always carries every capability. The ``Default`` role
-    is the platform default only when no role is.
+    is the platform default only when no role is, and is created with the
+    general capabilities alone (no CTEM capability, #5157). The CTEM roles are
+    seeded with their groups (``services/ctem_groups.py``).
     """
     created = 0
     existing = {
@@ -329,7 +408,7 @@ async def seed_builtin_roles(db: AsyncSession) -> int:
                     id=uuid.uuid4(),
                     name=f"{name} (built-in)" if taken else name,
                     description=description,
-                    capabilities=list(CAPABILITIES),
+                    capabilities=list(BUILTIN_ROLE_CAPABILITIES[key]),
                     builtin_key=key,
                     platform_default=is_default and not has_default,
                 )

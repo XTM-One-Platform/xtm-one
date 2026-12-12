@@ -78,10 +78,10 @@ async def test_unrestricted_platform_reads_no_group():
     """Every role at every capability (the migration's state): one roles read, no groups read."""
     db = _Db([(ALL, False), (ALL, True)])
     held = await caps.capabilities_of(db, _person())
-    assert held == caps.ALL_CAPABILITIES
+    assert held == caps.ALL_GENERAL
     assert db.executed == 1
     # Cached: a second person costs nothing.
-    assert await caps.capabilities_of(db, _person()) == caps.ALL_CAPABILITIES
+    assert await caps.capabilities_of(db, _person()) == caps.ALL_GENERAL
     assert db.executed == 1
 
 
@@ -89,13 +89,13 @@ async def test_unrestricted_platform_reads_no_group():
 async def test_no_role_row_keeps_todays_behaviour():
     """A database the seed has not reached: nobody is narrowed."""
     db = _Db([])
-    assert await caps.capabilities_of(db, _person()) == caps.ALL_CAPABILITIES
+    assert await caps.capabilities_of(db, _person()) == caps.ALL_GENERAL
 
 
 @pytest.mark.asyncio
 async def test_administrator_holds_everything_without_a_read():
     db = _Db()
-    assert await caps.capabilities_of(db, _person(admin=True)) == caps.ALL_CAPABILITIES
+    assert await caps.capabilities_of(db, _person(admin=True)) == caps.ALL_GENERAL
     assert db.executed == 0
 
 

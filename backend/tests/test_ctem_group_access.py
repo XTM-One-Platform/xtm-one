@@ -140,13 +140,10 @@ def client(store: _Store, monkeypatch: pytest.MonkeyPatch) -> httpx.AsyncClient:
 # --- the one reader -------------------------------------------------------------------------
 
 
-def test_a_right_is_view_decide_or_none() -> None:
-    assert ctem_access.normalize_right("VIEW") == "view"
-    assert ctem_access.normalize_right(" decide ") == "decide"
-    assert ctem_access.normalize_right("none") is None
-    assert ctem_access.normalize_right(None) is None
-    with pytest.raises(ValueError):
-        ctem_access.normalize_right("admin")
+def test_the_module_reads_no_group_field() -> None:
+    """#5157: CTEM rights are role capabilities; the group right helpers are gone."""
+    for gone in ("normalize_right", "group_ctem_access", "group_ctem_notify", "CTEM_RIGHTS"):
+        assert not hasattr(ctem_access, gone)
 
 
 async def test_levels_by_right() -> None:
@@ -172,28 +169,54 @@ async def test_levels_by_right() -> None:
     assert await ctem_access.refusal(db, ADMIN, write=True) is None
 
 
-async def test_the_strongest_group_right_wins(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.undo()  # the real reader, over a result holding both rights
+@pytest.mark.parametrize(
+    "held,expected",
+    [
+        (frozenset({"ctem.signals.view", "ctem.cases.view", "ctem.cases.decide"}), "decide"),
+        (frozenset({"ctem.cases.decide"}), "decide"),
+        (frozenset({"ctem.signals.view", "ctem.cases.view"}), "view"),
+        (frozenset({"ctem.cases.view"}), "view"),
+        (frozenset(), None),
+    ],
+)
+async def test_the_level_follows_the_role_capabilities(
+    monkeypatch: pytest.MonkeyPatch, held: frozenset[str], expected: str | None
+) -> None:
+    monkeypatch.undo()  # the real reader, over the capabilities the roles carry
 
-    class _Rows:
-        def scalars(self) -> Any:
-            return SimpleNamespace(all=lambda: ["view", "decide"])
+    async def _caps(_db: Any, _person: Any) -> frozenset[str]:
+        return held
 
-    class _Exec(_Db):
-        async def execute(self, _statement: Any) -> Any:
-            return _Rows()
-
-    assert await ctem_access.group_right(_Exec(), DECIDER) == "decide"
+    monkeypatch.setattr(ctem_access, "ctem_capabilities_of", _caps)
+    assert await ctem_access.group_right(_Db(), DECIDER) == expected
 
 
-async def test_an_unreadable_membership_is_no_right(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_holds_ctem_capability(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The helper the decision routing reads (#5151): admins hold all, decide implies the views."""
+    monkeypatch.undo()
+    held = {DECIDER: frozenset({"ctem.cases.decide"}), VIEWER: frozenset({"ctem.cases.view"})}
+
+    async def _caps(_db: Any, person: Any) -> frozenset[str]:
+        return held.get(str(person), frozenset())
+
+    monkeypatch.setattr(ctem_access, "ctem_capabilities_of", _caps)
+    db = _Db()
+    assert await ctem_access.holds_ctem_capability(db, ADMIN, "ctem.cases.decide") is True
+    assert await ctem_access.holds_ctem_capability(db, DECIDER, "ctem.cases.decide") is True
+    assert await ctem_access.holds_ctem_capability(db, DECIDER, "ctem.signals.view") is True
+    assert await ctem_access.holds_ctem_capability(db, VIEWER, "ctem.cases.view") is True
+    assert await ctem_access.holds_ctem_capability(db, VIEWER, "ctem.cases.decide") is False
+    assert await ctem_access.holds_ctem_capability(db, NOBODY, "ctem.cases.view") is False
+
+
+async def test_unreadable_capabilities_are_no_right(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.undo()
 
-    class _Broken(_Db):
-        async def execute(self, _statement: Any) -> Any:
-            raise RuntimeError("down")
+    async def _broken(_db: Any, _person: Any) -> frozenset[str]:
+        raise RuntimeError("down")
 
-    assert await ctem_access.group_right(_Broken(), VIEWER) is None
+    monkeypatch.setattr(ctem_access, "ctem_capabilities_of", _broken)
+    assert await ctem_access.group_right(_Db(), VIEWER) is None
 
 
 # --- the signal API -------------------------------------------------------------------------
