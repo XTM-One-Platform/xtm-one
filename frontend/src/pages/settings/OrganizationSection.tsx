@@ -1620,7 +1620,12 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
             tabIndex={-1}
             icon={Coins}
             title={t_i18n("Risk appetite and costs")}
-            description={t_i18n("Pick the currency first: every amount below is in it. The risk quantifier compares scenarios with the thresholds; the ROI figures use the hourly rate.")}
+            description={
+              // A reader has no Edit: the card states the fact, never an instruction to set a field (UX r2 B1 on #5142).
+              reader
+                ? t_i18n("Every amount below is in this currency. The risk quantifier compares scenarios with the thresholds; the ROI figures use the hourly rate.")
+                : t_i18n("Pick the currency first: every amount below is in it. The risk quantifier compares scenarios with the thresholds; the ROI figures use the hourly rate.")
+            }
           >
             {!editing ? (
               <SettingsReadGrid data-testid="settings.organization.risk">
@@ -1662,7 +1667,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
             description={
               current.ticketing.integration
                 ? t_i18n("How CTEM cases open, update and close their tickets. A change applies to the next sync.")
-                : t_i18n("No ticketing connected: cases stay in XTM One. Set the ticketing integration and project to sync them.")
+                : reader
+                  ? t_i18n("No ticketing connected: cases stay in XTM One.")
+                  : t_i18n("No ticketing connected: cases stay in XTM One. Set the ticketing integration and project to sync them.")
             }
             data-testid="settings.organization.ticketing-sync-group"
           >

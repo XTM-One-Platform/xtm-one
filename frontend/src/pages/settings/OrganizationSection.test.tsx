@@ -242,6 +242,8 @@ describe("OrganizationSection panels (#12329, #1690)", () => {
     renderPage("risk");
     const panel = await screen.findByTestId("settings.organization.panel-risk");
     expect(within(panel).getByRole("heading", { name: /Risk appetite/ })).toBeTruthy();
+    // An administrator keeps the instruction; a reader reads the fact alone (UX r2 B1 on #5142).
+    expect(within(panel).getByText(/^Pick the currency first/)).toBeTruthy();
     expect(screen.queryByTestId("settings.organization.panel-organization")).toBeNull();
     expect(screen.queryByTestId("settings.organization.enterprise-knowledge")).toBeNull();
     // The profile's header, its version line, Draft and Edit move with the tab to CTEM > Cases > Configuration.
@@ -264,6 +266,10 @@ describe("OrganizationSection panels (#12329, #1690)", () => {
     expect(screen.queryByTestId("settings.organization.overview")).toBeNull();
     expect(screen.queryByTestId("settings.organization.missing")).toBeNull();
     expect(screen.queryByTestId("settings.organization.continue-onboarding")).toBeNull();
+    // A reader has no Edit: the cards state the fact, never an instruction to set a field (UX r2 B1 on #5142).
+    expect(within(panel).getByText(/^Every amount below is in this currency\./)).toBeTruthy();
+    expect(within(panel).queryByText(/Pick the currency first/)).toBeNull();
+    expect(within(panel).queryByText(/Set the ticketing integration and project/)).toBeNull();
     // Never an administrators-only read for a reader: the Jira options.
     expect(get).not.toHaveBeenCalledWith(expect.stringMatching(/^\/organization-context\/ticketing\/sync-options/));
   });

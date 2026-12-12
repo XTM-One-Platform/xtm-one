@@ -139,6 +139,11 @@ describe("CTEM > Cases > Configuration (#5131)", () => {
     expect(screen.queryByText("Admin privileges required")).toBeNull();
     const called = get.mock.calls.map(([path]) => String(path));
     expect(called.filter((path) => ADMIN_ONLY.some((route) => path.startsWith(route)))).toEqual([]);
+    // A reader has no Edit: the cards state the fact, never an instruction to set a field (UX r2 B1 on #5142).
+    expect(screen.getByText("No ticketing connected: cases stay in XTM One.")).toBeTruthy();
+    expect(screen.queryByText(/Set the ticketing integration and project/)).toBeNull();
+    expect(screen.getByText(/^Every amount below is in this currency\./)).toBeTruthy();
+    expect(screen.queryByText(/Pick the currency first/)).toBeNull();
   });
 
   it("gives an administrator the profile's Draft and Edit on Risk and response", async () => {
