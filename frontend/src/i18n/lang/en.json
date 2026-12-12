@@ -24393,6 +24393,6 @@
   "Remove the owner set on the rows": "Remove the owner set on the rows",
   "{count, plural, one {The owner of # row was not saved.} other {The owners of # rows were not saved.}}": "{count, plural, one {The owner of # row was not saved.} other {The owners of # rows were not saved.}}",
   "The owner could not be loaded. The other fields still save.": "The owner could not be loaded. The other fields still save.",
-  "Kept as is, each row keeps its owner.": "Kept as is, each row keeps its owner.",
-  "A team or a person of this platform. CTEM cases name the owner as the one to act. An asset without an owner of its own takes its group's owner, else the default case owner.": "A team or a person of this platform. CTEM cases name the owner as the one to act. An asset without an owner of its own takes its group's owner, else the default case owner."
+  "A team or a person of this platform. CTEM cases name the owner as the one to act. An asset without an owner of its own takes its group's owner, else the default case owner.": "A team or a person of this platform. CTEM cases name the owner as the one to act. An asset without an owner of its own takes its group's owner, else the default case owner.",
+  "Not loaded": "Not loaded"
 }

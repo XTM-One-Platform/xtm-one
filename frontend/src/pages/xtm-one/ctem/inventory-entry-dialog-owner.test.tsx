@@ -123,6 +123,35 @@ describe("InventoryEntryDialog owner (#5205)", () => {
     expect(within(screen.getByTestId("ctem-entry-dialog")).queryByText("Owner")).not.toBeInTheDocument();
   });
 
+  it("a bulk form's helper describes the field, never a kept state once a team is picked (UX r1 B1 on #5208)", async () => {
+    render("asset_groups", { kind: "bulk", rows: [{ id: "grp-1" }, { id: "grp-2" }] });
+    await pickTeam();
+    const dialog = screen.getByTestId("ctem-entry-dialog");
+    expect(within(dialog).queryByText(/each row keeps its owner/)).not.toBeInTheDocument();
+    expect(within(dialog).getByText("The team or person who fixes its exposures, for example Payments team.")).toBeInTheDocument();
+  });
+
+  it("an owner that could not be read shows no pinned No owner (UX r1 B2 on #5208)", async () => {
+    post.mockImplementation(async (path: string) => {
+      if (path.endsWith("/owners/effective")) throw new Error("500");
+      return { ...RECORD };
+    });
+    render("assets_exposure", { kind: "update", id: "r-1" });
+    expect(await screen.findByText("The owner could not be loaded. The other fields still save.", {}, { timeout: 8000 })).toBeInTheDocument();
+    const field = screen.getByRole("combobox", { name: "Owner" });
+    expect((field as HTMLInputElement).value).toBe("");
+    expect(field.getAttribute("placeholder")).toBe("Not loaded");
+  }, 10000);
+
+  it("Add pins No owner, the term Update uses for the same state (UX r1 B3 on #5208)", async () => {
+    render("assets_exposure", { kind: "add" });
+    fireEvent.click(await screen.findByRole("combobox", { name: "Owner" }));
+    expect(await screen.findByRole("option", { name: /Payments team/ })).toBeInTheDocument();
+    const names = screen.getAllByRole("option").map((o) => o.textContent ?? "");
+    expect(names.some((n) => n.includes("No owner"))).toBe(true);
+    expect(names.some((n) => n.trim() === "None")).toBe(false);
+  });
+
   it("names each asset once for an owner write, and each group by its id", () => {
     const rows = [{ id: "r-1", asset_id: "a-1" }, { id: "r-2", asset_id: "a-1" }, { id: "r-3" }];
     expect(ownerSubjects("assets_exposure", rows)).toEqual(["a-1"]);

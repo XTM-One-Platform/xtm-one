@@ -47,6 +47,8 @@ export type EntryDialogMode = { kind: "add" } | { kind: "update"; id: string } |
 
 /** The value of a bulk select that leaves the field as each row has it. */
 const KEEP = "__keep__";
+/** The select's value while the row's owner could not be read: matches no choice, so the field shows its placeholder. */
+const UNREAD_OWNER = "__unread__";
 /** The value of a select for "no value" (a Select item cannot be the empty string). */
 const NONE = "__none__";
 
@@ -280,9 +282,12 @@ function EntryForm({
         { value: KEEP, label: t_i18n("Keep as is") },
         { value: NO_OWNER, label: t_i18n("Remove the owner set on the rows") },
       ]
-    : [{ value: NO_OWNER, label: mode.kind === "update" ? fallbackLabel(rowOwner.fallback, t_i18n) : t_i18n("None") }];
+    : // One term for "nothing set" in Add and Update (UX r1 B3 on #5208); never a pinned choice while the owner is unknown (B2).
+      rowOwner.unavailable
+      ? []
+      : [{ value: NO_OWNER, label: mode.kind === "update" ? fallbackLabel(rowOwner.fallback, t_i18n) : t_i18n("No owner") }];
   const ownersNotSaved = (count: number) =>
-    t_i18n("{count, plural, one {The owner of # row was not saved.} other {The owners of # rows were not saved.}}", { count });
+    mode.kind === "update" ? t_i18n("The owner was not saved") : t_i18n("{count, plural, one {The owner of # row was not saved.} other {The owners of # rows were not saved.}}", { count });
   /** Set the owner picked on each asset or group, through the owner API; a refused write is counted, never thrown. */
   const writeOwners = async (ids: readonly string[], owner: OwnerChoice): Promise<OwnersOutcome> => {
     const settled = await Promise.allSettled(ids.map((id) => setOwner.mutateAsync({ subject: isGroup ? "asset_group" : "asset", id, owner })));
@@ -490,9 +495,7 @@ function EntryForm({
             helper={
               rowOwner.unavailable
                 ? t_i18n("The owner could not be loaded. The other fields still save.")
-                : bulk
-                  ? t_i18n("Kept as is, each row keeps its owner.")
-                  : t_i18n("The team or person who fixes its exposures, for example Payments team.")
+                : t_i18n("The team or person who fixes its exposures, for example Payments team.")
             }
             info={t_i18n("A team or a person of this platform. CTEM cases name the owner as the one to act. An asset without an owner of its own takes its group's owner, else the default case owner.")}
           >
@@ -501,7 +504,9 @@ function EntryForm({
               labelledBy={settingsFieldLabelId("entry-owner")}
               current={bulk ? null : rowOwner.current}
               pinned={ownerPinned}
-              value={ownerDraft}
+              // An owner that could not be read shows no value, never a pinned "No owner" (UX r1 B2 on #5208).
+              value={rowOwner.unavailable ? UNREAD_OWNER : ownerDraft}
+              placeholder={rowOwner.unavailable ? t_i18n("Not loaded") : undefined}
               onValueChange={setOwnerDraft}
               disabled={rowOwner.unavailable}
               className="w-full"

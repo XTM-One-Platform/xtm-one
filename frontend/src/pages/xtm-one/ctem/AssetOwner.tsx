@@ -105,6 +105,7 @@ export function OwnerSelect({
   onValueChange,
   pinned,
   disabled,
+  placeholder,
   className = "w-full min-w-[14rem]",
 }: {
   id?: string;
@@ -115,6 +116,8 @@ export function OwnerSelect({
   onValueChange: (value: string) => void;
   pinned: readonly SelectOption[];
   disabled?: boolean;
+  /** What the empty field reads, the search prompt by default. */
+  placeholder?: string;
   className?: string;
 }) {
   const { t_i18n } = useFormatter();
@@ -150,7 +153,7 @@ export function OwnerSelect({
       options={[...kept, ...listed]}
       pinned={pinned}
       onSearchChange={setQuery}
-      placeholder={t_i18n("Search a team or a person")}
+      placeholder={placeholder ?? t_i18n("Search a team or a person")}
       value={value}
       onValueChange={onPick}
       disabled={disabled}
