@@ -255,6 +255,19 @@ Re-import is keyed on source and `external_id`: a row this source wrote is updat
 (`manual`, `csv`, `api`) is never overwritten, and a row this source wrote that the read no longer returns
 is reported as gone, kept unless the administrator removes it. A truncated or failed read removes nothing.
 
+### The import runs in the background
+
+The import dialog starts a job (`POST /organization-context/import/jobs`,
+`backend/app/services/organization_import_jobs.py`) and closes at once. The job holds one Redis record per
+section and source (a second start answers the running one), runs `apply_import` (the save
+`POST /import/apply` still runs inline for short reads) on the worker, or in the web process when it holds the
+background work, under a hard timeout of 30 minutes, and writes its progress (`import_progress`: the phase,
+pages and rows a reader ticks) every few seconds. `GET /organization-context/import/jobs` lists the jobs of the
+last day; Sources and syncs draws each one on its source row (running with its progress, done with its
+counts, failed with its reason and Retry). A job whose run lock lapsed (a worker that died) reads as failed.
+The person who started it gets a bell notification at the end. The Microsoft pager ends a read whose next
+page link repeats a page already read, instead of reading it forever.
+
 ### Outbound to OpenCRQ (#4230)
 
 An outbound `assets` sync to `opencrq` (`backend/app/services/organization_context_opencrq_outbound.py`)
