@@ -24391,5 +24391,8 @@
   "Connect OpenCRQ": "Connecter OpenCRQ",
   "Waiting for AI": "En attente de l'IA",
   "Unify OpenCTI, OpenAEV and OpenCRQ into a single continuous threat exposure management loop: discovery, validation, risk quantification and mobilization.": "Unifiez OpenCTI, OpenAEV et OpenCRQ en une seule boucle continue de gestion de l'exposition aux menaces : découverte, validation, quantification du risque et mobilisation.",
-  "Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ": "Conçu par Filigran : l'équipe derrière OpenCTI, OpenAEV & OpenCRQ"
+  "Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ": "Conçu par Filigran : l'équipe derrière OpenCTI, OpenAEV & OpenCRQ",
+  "Managed webhooks": "Webhooks gérés",
+  "Deleted assignment": "Assignation supprimée",
+  "GitHub hook {id}": "Hook GitHub {id}"
 }
