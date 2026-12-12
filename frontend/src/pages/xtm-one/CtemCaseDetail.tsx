@@ -78,7 +78,6 @@ import { cvssCellText } from "./ctem/case-cvss-line";
 import { CaseRemediationDecision } from "./ctem/CaseRemediationDecision";
 import { CaseAnalystReview } from "./ctem/CaseAnalystReview";
 import { CaseValidation } from "./ctem/CaseValidation";
-import { CaseDetectionRules } from "./ctem/CaseDetectionRules";
 import { CaseCryptoComponents } from "./ctem/CaseCryptoComponents";
 import { CaseDataContext } from "./ctem/CaseDataContext";
 import { CaseRisk } from "./ctem/CaseRisk";
@@ -867,6 +866,12 @@ export default function CtemCaseDetail() {
               <CaseOwner name={ownerName} />
               <CaseOwnerTeam name={ownerTeam?.name} />
               <CaseOwnerWhy basis={kase.owner_basis} contributors={kase.owner_contributors} personName={personName} team={ownerTeam} />
+              {/* #5151: the owner cannot answer the case decisions; they go down the Response tab's fallback chain. */}
+              {kase.owner_cannot_decide && (
+                <Badge variant="warning" className="shrink-0" data-testid="ctem-case.owner-cannot-decide">
+                  {t_i18n("Owner can't decide")}
+                </Badge>
+              )}
             </span>
             <CaseOwnedBy owner={kase.owner_fleet} fleets={fleets.data} caseId={kase.id} />
             <CaseLoopLine c={kase} now={now} />
@@ -979,9 +984,6 @@ export default function CtemCaseDetail() {
           nextCheck={kase.next_check}
           stalledSince={kase.stalled_since}
         />
-
-        {/* The rules the detection desk drafted, each opened in the artifact dialog (#5194). */}
-        <CaseDetectionRules rules={kase.detection_rules} />
 
         <CaseRemediationDecision caseId={kase.id} history={kase.history} gates={kase.gates} personName={personName} />
 

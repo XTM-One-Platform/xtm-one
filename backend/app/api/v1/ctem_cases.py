@@ -1223,15 +1223,20 @@ async def get_ctem_case(
     version_match.reconcile_unverified(body, body.get("running_versions"))
     # The scopes a validation offers, with their counts, as get_ctem_case answers them (#3052).
     body["validation_scopes"] = scopes
-    # The detection rules the detection desk drafted, from the whole history (#5194): the case page
-    # lists them and opens each in the artifact dialog, read by the case's readers only.
-    body["detection_rules"] = view_of.detection_rules_of(view_of.detection_gaps_of(events))
     # Its place in the catch-up backlog, or its spent asks (#2811): what the loop waits on.
     async with view_of.timed("catch-up"):
         await case_routing.with_catch_up(db, [body])
     # Its armed loop reminder: what a deferred case waits for and when the loop looks again (#4309).
     async with view_of.timed("next-check"):
         await case_stall.with_next_check(db, [body])
+    # #5151: who the case's decision cards go to, and whether its owner cannot decide (the case flag).
+    async with view_of.timed("decision-route"):
+        from app.services import ctem_decision_routing as decision_routing
+
+        route = await decision_routing.route_decision(db, case)
+        body["decision_route"] = {"via": route.via, "recipient": route.recipient}
+        body[decision_routing.OWNER_CANNOT_DECIDE] = route.owner_cannot_decide
+        body["owner_pinned"] = decision_routing.owner_pinned(events)
     response.headers["Server-Timing"] = view_of.server_timing(phases)
     return body
 
