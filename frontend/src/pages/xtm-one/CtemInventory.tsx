@@ -7,7 +7,7 @@
  * as fast as ten.
  */
 import { useEffect, useState } from "react";
-import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
+import { Navigate, useSearchParams } from "react-router-dom";
 import { BackButton } from "@/components/ui/back-button";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -32,6 +32,7 @@ import { useFormatter } from "@/i18n";
 import { readTableState, storedPageSize } from "@/lib/data-table-state";
 import { formatCount } from "@/lib/number-format";
 import { ListPageHeader } from "@/components/ui/list-page-header";
+import { PageConfigurationButton } from "@/components/ui/page-configuration-button";
 import { CategoryMark, OsMark, SourceLogo } from "./ctem/inventory-icons";
 import { AssetFacetSidebar, AssetFacetsButton, FACETS_BESIDE_QUERY, SIDEBAR_FACETS } from "./ctem/AssetFacetSidebar";
 import { useMediaQuery } from "@/hooks/useCompactToolbar";
@@ -345,7 +346,6 @@ export default function CtemInventory() {
   const add: AddRequest = { open: adding, onClose: () => setAdding(false) };
   // Asset matching is read by everyone, edited by administrators inside its own card, under the syncs table.
   const matchingLink = tab === "sources" && searchParams.get(MATCHING_PARAM) === "1";
-  const navigate = useNavigate();
   useEffect(() => {
     if (!matchingLink || !isAdmin) return;
     document.querySelector('[data-testid="ctem-inventory.matching"]')?.scrollIntoView({ block: "start" });
@@ -397,9 +397,7 @@ export default function CtemInventory() {
                   read-only for non-administrators). Named and drawn as the Signals page's Configuration (Sam, 11 Dec 2026):
                   the page holds the inventory's sources and its destinations. Secondary before the filled action, which
                   stays at the right end (design-system Page-title actions). */}
-              <Button variant="secondary" className="gap-1.5" onClick={() => navigate(`${INVENTORY_PATH}/sources`)} data-testid="ctem-inventory-sources">
-                <Icon name="settings" size={16} aria-hidden /> {t_i18n("Configuration")}
-              </Button>
+              <PageConfigurationButton to={`${INVENTORY_PATH}/sources`} testId="ctem-inventory-sources" />
               {isAdmin && (tab === "assets" || tab === "asset-groups") && (
                 // The tab's add action, outside the table toolbar (UX round 1 on #1375, B1), the page's primary action
                 // (Sam, 23 Nov 2026: Add filled, Sources outlined).

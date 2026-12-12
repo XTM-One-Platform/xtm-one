@@ -61,8 +61,7 @@ import { CasesBulkActions } from "./ctem/CasesBulkActions";
 import { CasesDeleteAction } from "./ctem/CasesDeleteAction";
 import { CasesFreshness } from "./ctem/CasesFreshness";
 import { CASES_CONFIGURATION_PATH } from "@/lib/organization-profile-tabs";
-import { Button } from "@/components/ui/button";
-import { Icon } from "@filigran/design-system";
+import { PageConfigurationButton } from "@/components/ui/page-configuration-button";
 import { CaseOpeningOffEmptyState, CaseOpeningSwitch } from "./ctem/CaseOpeningSwitch";
 import { CASES_DEMO_PARAM, readShowDemo } from "./ctem/cases-demo-param";
 import { ListPageHeader } from "@/components/ui/list-page-header";
@@ -432,9 +431,7 @@ export default function CtemCases() {
         info={t_i18n("Open issues grouped by the fix that closes them. You see the cases holding at least one issue you can see in OpenCTI or OpenAEV.")}
         infoLabel={t_i18n("About cases")}
         actions={
-          <Button variant="secondary" className="gap-1.5" onClick={() => navigate(CASES_CONFIGURATION_PATH)} data-testid="ctem-cases-configuration-open">
-            <Icon name="settings" size={16} aria-hidden /> {t_i18n("Configuration")}
-          </Button>
+          <PageConfigurationButton to={CASES_CONFIGURATION_PATH} testId="ctem-cases-configuration-open" />
         }
       />
       <CasesFreshness freshness={data?.freshness} />

@@ -24,7 +24,7 @@
  * logos, so the page never reads empty (Sam, 22 Nov 2026).
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router-dom";
+import { Navigate, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { Icon, type IconName } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { DataTable, TOOLBAR_CONTROL_HEIGHT, type DataTableColumn } from "@/components/ui/data-table";
@@ -59,6 +59,7 @@ import { FilterClearButton } from "@/components/ui/filter-pill";
 import { readTableState, storedPageSize } from "@/lib/data-table-state";
 import { useFormatter } from "@/i18n";
 import { ListPageHeader } from "@/components/ui/list-page-header";
+import { PageConfigurationButton } from "@/components/ui/page-configuration-button";
 import { DecisionReason, decisionSentence, SIGNAL_STATE_LABEL } from "./ctem/loop/DecisionReason";
 import { configurationHref, configurationStatus } from "./ctem/loop/signals-configuration";
 import { SignalsPurgeAction } from "./ctem/loop/SignalsPurgeAction";
@@ -121,10 +122,11 @@ function SignalsListPage() {
           // Same audience as the page: a reader sees the sources too, each Connect is gated in the panel.
           // The purge (#2528) is icon-only and administrators only, after the labelled action (13.af).
           <>
-          <Button variant="secondary" className="gap-1.5" asChild>
-            <Link to={configurationHref()} data-testid="ctem-signals-configuration">
-              <Icon name="settings" size={16} aria-hidden /> {t_i18n("Configuration")}
-              {status !== "none" && (
+          <PageConfigurationButton
+            to={configurationHref()}
+            testId="ctem-signals-configuration"
+            status={
+              status !== "none" && (
                 <Tip content={t_i18n(CONFIGURATION_STATUS_TIP[status])}>
                   <span
                     role="img"
@@ -134,9 +136,9 @@ function SignalsListPage() {
                     data-status={status}
                   />
                 </Tip>
-              )}
-            </Link>
-          </Button>
+              )
+            }
+          />
           <SignalsPurgeAction />
           </>
         }

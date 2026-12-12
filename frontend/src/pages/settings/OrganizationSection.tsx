@@ -17,7 +17,7 @@
  */
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { landOnCard } from "@/lib/land-on-card";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Building2, Coins, Link2, Lock, MessageSquare, Package, Pencil, Plus, RefreshCw, Server, Shield, Sparkles } from "lucide-react";
 import { TagInput } from "@/components/ui/tag-input";
 
@@ -112,6 +112,7 @@ import {
   type ProfileTab,
   changedTabs,
   FORM_PROFILE_TABS,
+  CASES_RISK_PATH,
   profileFieldHref,
   parseProfileCard,
   profileTabOfPath,
@@ -1386,6 +1387,8 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     // An embedding page shows the cards alone: the missing fields open the whole form, on Settings. The Risk and response
     // tab of CTEM > Cases > Configuration edits with the profile form (#5131): its missing fields are its own.
     if (embed && !embed.header) return null;
+    // A reader follows the profile, never fills it (UX r1 B3 on #5142): no "+ field" button that opens the form.
+    if (reader) return null;
     const paths = missing.filter((path) => tabOfField(path) === key);
     if (paths.length === 0) return null;
     return (
@@ -1409,6 +1412,11 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   const missingHere = missingOf(tab);
   // The other tab of the profile form, on CTEM > Cases > Configuration since #5131, keeps its count in the row.
   const missingElsewhere = (xtmOne ? FORM_PROFILE_TABS : settingsTabs).filter((key) => key !== tab && missingOf(key) > 0);
+  // Each page holds one tab of the form since #5131 (UX r1 B2 on #5142): the other one is named by where it lives, as a link.
+  const placeOf = (key: ProfileTab) =>
+    key === "risk"
+      ? { to: CASES_RISK_PATH, label: [t_i18n("Cases"), t_i18n("Configuration"), t_i18n(PROFILE_TAB_LABELS.risk)].join(" > ") }
+      : { to: profileTabPath(key), label: [t_i18n("Settings"), t_i18n("Organization"), t_i18n("Profile")].join(" > ") };
 
 
   return (
@@ -1484,20 +1492,26 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
 
       {/* One compact row instead of the four figure cards (#12329): the completeness is per tab on the tab
           bar, the fields not filled sit at the top of their tab, and onboarding stays one click away. */}
-      {withHeader && missing.length > 0 && !editing && (
+      {/* A reader gets no fields-not-filled row and no onboarding button (UX r1 B3 on #5142): both start filling the profile. */}
+      {withHeader && !reader && missing.length > 0 && !editing && (
         <div data-testid="settings.organization.overview" className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-elevation-subtle px-3 py-2 content-base">
           <p>
             {missingHere > 0
-              ? t_i18n("{count, plural, one {# field not filled on this tab, reported by every agent that needs it.} other {# fields not filled on this tab, reported by every agent that needs them.}}", {
+              ? t_i18n("{count, plural, one {# field not filled on this page, reported by every agent that needs it.} other {# fields not filled on this page, reported by every agent that needs them.}}", {
                   count: missingHere,
                 })
-              : t_i18n("Every field of this tab is filled.")}
-            {missingElsewhere.map((key) => (
-              <span key={key} data-testid={`settings.organization.overview-${key}`}>
-                {" "}
-                {t_i18n("{count, plural, one {# more on {tab}.} other {# more on {tab}.}}", { count: missingOf(key), tab: t_i18n(PROFILE_TAB_LABELS[key]) })}
-              </span>
-            ))}
+              : t_i18n("Every field of this page is filled.")}
+            {missingElsewhere.map((key) => {
+              const place = placeOf(key);
+              return (
+                <span key={key}>
+                  {" "}
+                  <Link to={place.to} className="text-accent underline-offset-2 hover:underline" data-testid={`settings.organization.overview-${key}`}>
+                    {t_i18n("{count, plural, one {# more on {place}} other {# more on {place}}}", { count: missingOf(key), place: place.label })}
+                  </Link>
+                </span>
+              );
+            })}
           </p>
           <Button data-testid="settings.organization.continue-onboarding" variant="secondary" className="gap-1.5" onClick={startOnboarding}>
             {aiAvailable ? <MessageSquare className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}

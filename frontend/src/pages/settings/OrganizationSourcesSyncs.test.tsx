@@ -249,6 +249,24 @@ describe("OrganizationSourcesSyncs (#1276)", () => {
     expect(screen.getByTestId("organization-sources.summary").textContent).toContain("1 queued");
   });
 
+  it("says a running sync after a failed run in the neutral tone, never the old error (UX r1 B1 on #5142)", async () => {
+    serve(
+      [
+        sync({ running_since: "2026-12-12T05:10:00Z", last_run_at: "2026-12-12T04:00:00Z", last_result: { error: "OrganizationAssetsBusyError" } }),
+        sync({ id: "s-2", source: "openaev", section: "software", queued: true, last_run_at: "2026-12-12T04:00:00Z", last_result: { error: "boom" } }),
+      ],
+      [source(), source({ key: "openaev", display_name: "OpenAEV", sync_ids: ["s-2"] })],
+    );
+    render();
+    const all = await rows();
+    const running = all.find((row) => row.textContent?.includes("OpenCTI"))!;
+    const queued = all.find((row) => row.textContent?.includes("OpenAEV"))!;
+    expect(within(running).getByTestId("organization-sources.last-busy").textContent).toContain("Running since");
+    expect(within(running).queryByTestId("organization-sources.last-error")).toBeNull();
+    expect(within(queued).getByTestId("organization-sources.last-busy")).toBeTruthy();
+    expect(within(queued).queryByTestId("organization-sources.last-error")).toBeNull();
+  });
+
   it("shows a reader every row and state, with no Run, Add or edit control (#5131)", async () => {
     auth.isAdmin = false;
     serve([sync({ running_since: "2026-12-12T05:10:00Z" })], [source()]);

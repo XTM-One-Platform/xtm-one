@@ -525,7 +525,14 @@ export function OrganizationSourcesSyncs({
       cell: (row) => {
         if (!row.sync) return null;
         const sync = row.sync;
-        return sync.last_result?.error ? (
+        // A running or queued sync says so in the neutral tone, never with the last run's error or warning (UX r1 B1 on
+        // #5142): the line is about the run in progress, not the one before.
+        const busy = sync.running_since != null || sync.queued === true;
+        return busy ? (
+          <span data-testid="organization-sources.last-busy">
+            <TruncatedText text={lastRunLine(sync)} lines={2} className="w-max max-w-[12rem] text-default-secondary" />
+          </span>
+        ) : sync.last_result?.error ? (
           <Tip content={sync.last_result.error}>
             <span className="block w-max max-w-[12rem] line-clamp-2 text-feedback-error-primary" tabIndex={0} data-testid="organization-sources.last-error">
               {lastRunLine(sync)}

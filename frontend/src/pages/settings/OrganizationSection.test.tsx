@@ -260,6 +260,10 @@ describe("OrganizationSection panels (#12329, #1690)", () => {
     expect(screen.queryByTestId("settings.organization.edit")).toBeNull();
     expect(screen.queryByTestId("settings.organization.draft-open")).toBeNull();
     expect(screen.queryByRole("button", { name: /^Edit/ })).toBeNull();
+    // No fields-not-filled row, chip or onboarding button for a reader (UX r1 B3 on #5142).
+    expect(screen.queryByTestId("settings.organization.overview")).toBeNull();
+    expect(screen.queryByTestId("settings.organization.missing")).toBeNull();
+    expect(screen.queryByTestId("settings.organization.continue-onboarding")).toBeNull();
     // Never an administrators-only read for a reader: the Jira options.
     expect(get).not.toHaveBeenCalledWith(expect.stringMatching(/^\/organization-context\/ticketing\/sync-options/));
   });
@@ -349,11 +353,13 @@ describe("OrganizationSection", () => {
     expect(missing.textContent).toContain("Loaded hourly rate");
   });
 
-  it("names the other tab's missing count in the overview row, with no tab bar marker (#5131)", async () => {
+  it("names the other page's missing count as a link to where it lives, with no tab bar marker (#5131, UX r1 B2 on #5142)", async () => {
     renderPage("risk");
     await screen.findByTestId("settings.organization.overview");
-    // size on Organization, loaded_hourly_rate on Risk and response: the row counts this tab and names the other.
-    expect(screen.getByTestId("settings.organization.overview-organization").textContent).toContain("1 more on Organization.");
+    // size on Organization, loaded_hourly_rate on Risk and response: the row counts this page and links the other.
+    const other = screen.getByTestId("settings.organization.overview-organization");
+    expect(other.textContent).toBe("1 more on Settings > Organization > Profile");
+    expect(other.getAttribute("href")).toBe("/settings/organization");
     expect(screen.queryByTestId("settings.organization.tab-organization-missing")).toBeNull();
     expect(screen.queryByTestId("settings.organization.tab-risk-missing")).toBeNull();
   });
@@ -370,8 +376,8 @@ describe("OrganizationSection", () => {
     // loaded_hourly_rate here, size on Organization; pir_ids is reported on CTEM > Inventory with the Prioritization
     // policy (#1889). The row counts this tab and names the other one (UX r1 B1 on #1984).
     // The first sentence ends before the other tab's count (UX r2 B1 on #1984).
-    expect(overview.textContent).toContain("1 field not filled on this tab, reported by every agent that needs it. 1 more on Organization.");
-    expect(screen.getByTestId("settings.organization.overview-organization").textContent).toContain("1 more on Organization.");
+    expect(overview.textContent).toContain("1 field not filled on this page, reported by every agent that needs it. 1 more on Settings > Organization > Profile");
+    expect(screen.getByTestId("settings.organization.overview-organization").textContent).toContain("1 more on Settings > Organization > Profile");
     expect(screen.queryByTestId("settings.save-bar")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Loaded hourly rate" }));
     const rate = await screen.findByRole("textbox", { name: "Loaded hourly rate" });

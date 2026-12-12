@@ -32,7 +32,8 @@ describe("CTEM sub page headers", () => {
     const text = readFileSync(join(process.cwd(), "src", "pages", "xtm-one", "CtemCases.tsx"), "utf8");
     expect(text).not.toMatch(/Recompute/);
     expect(text).not.toMatch(/useToast/);
-    expect(text).toMatch(/data-testid="ctem-cases-configuration-open"/);
+    // The shared header button of Cases, Inventory and Signals (UX r1 B4 on #5142).
+    expect(text).toMatch(/<PageConfigurationButton[^>]*testId="ctem-cases-configuration-open"/);
     // No "Updated ..." freshness in the header actions any more (Sam, 12 Dec 2026).
     expect(text).not.toMatch(/actions=\{<CasesFreshness/);
     expect(text).not.toMatch(/<CasesFreshness[^>]*\bnow=/);
