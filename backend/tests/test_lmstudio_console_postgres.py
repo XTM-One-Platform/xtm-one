@@ -431,11 +431,11 @@ async def test_an_lm_studio_integration_is_created_direct_or_routed_and_connecte
         await session.commit()
 
         direct = CreateIntegrationRequest(provider="lmstudio", name="Local box", extra_config={"base_url": "http://localhost:1234"})
-        await integrations_mod.create_integration(direct, None, user=admin, db=session, _agentic_gate=None)
+        await integrations_mod.create_integration(direct, None, user=admin, db=session)
         routed = CreateIntegrationRequest(
             provider="lmstudio", name="GPU box", extra_config={"base_url": "http://gpu-host:1234"}, relay_group_id=str(relays.id)
         )
-        await integrations_mod.create_integration(routed, None, user=admin, db=session, _agentic_gate=None)
+        await integrations_mod.create_integration(routed, None, user=admin, db=session)
         rows = {r.name: r for r in (await session.execute(select(Integration))).scalars().all()}
         assert {name: (r.status, r.auth_type, r.relay_group_id, r.api_key_enc) for name, r in rows.items()} == {
             "Local box": ("connected", "none", None, None),
