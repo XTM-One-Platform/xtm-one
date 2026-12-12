@@ -24352,6 +24352,7 @@
   "Not affected (exposure)": "Non affecté",
   "Not proven (exposure)": "Non prouvée",
   "Exposure (case fact)": "Exposition",
+  "Exposure (finding kind)": "Exposition",
   "Assets (case fact)": "Actifs",
   "Primary assets (case fact)": "Actifs primaires",
   "Pick a day from {first} to {last}.": "Choisissez un jour du {first} au {last}.",
@@ -24428,5 +24429,14 @@
   "Managed webhooks": "Webhooks gérés",
   "Deleted assignment": "Assignation supprimée",
   "The assignment this webhook fed was deleted: remove the webhook.": "L’assignation alimentée par ce webhook a été supprimée : supprimez le webhook.",
-  "The assignment this webhook fed was deleted: an integration manager can remove the webhook.": "L’assignation alimentée par ce webhook a été supprimée : un gestionnaire de l’intégration peut supprimer le webhook."
+  "The assignment this webhook fed was deleted: an integration manager can remove the webhook.": "L’assignation alimentée par ce webhook a été supprimée : un gestionnaire de l’intégration peut supprimer le webhook.",
+  "Code flaw": "Faille de code",
+  "Misconfiguration": "Mauvaise configuration",
+  "Search cases by title": "Rechercher des cas par titre",
+  "Search findings": "Rechercher des constats",
+  "No case matches this search": "Aucun cas ne correspond à cette recherche",
+  "No finding matches these filters": "Aucun constat ne correspond à ces filtres",
+  "No finding on this asset.": "Aucun constat sur cet actif.",
+  "No open case on the assets of this group.": "Aucun cas ouvert sur les actifs de ce groupe.",
+  "No finding on the assets of this group.": "Aucun constat sur les actifs de ce groupe."
 }
