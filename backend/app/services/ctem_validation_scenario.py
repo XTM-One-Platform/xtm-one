@@ -76,6 +76,9 @@ _UNSAFE_MARK = "\nUnsafe as built:\n"
 #: A scenario records at most this many unsafe steps; a launch names at most :data:`_LINE_UNSAFE` of them.
 _MAX_UNSAFE_STEPS = 10
 _LINE_UNSAFE = 3
+#: The fewest characters of an option's own text a guarded effect keeps as a marked prefix, when not one of its
+#: sentences fits between the unsafe-step warning and the closing sentence (#5104).
+_MIN_GUARDED_BODY = 40
 #: An unsafe step is named in at most this many characters.
 _MAX_STEP_CHARS = 60
 #: One reason is kept up to this many characters, cut on a word with the cut mark beyond (#5075).
@@ -790,13 +793,23 @@ def unsafe_steps(found: Mapping[str, Any] | None) -> list[dict[str, str]]:
     return [dict(s) for s in steps if isinstance(s, Mapping) and s.get("step")]
 
 
-def _unsafe_phrase(steps: list[dict[str, str]]) -> str:
-    """``N steps judged unsafe as built: a, b and K more`` (pure, #5091)."""
-    shown = [s["step"] for s in steps[:_LINE_UNSAFE]]
-    rest = len(steps) - len(shown)
+def _unsafe_head(steps: list[dict[str, str]]) -> str:
+    """``N steps judged unsafe as built``: the start of every unsafe-step warning (pure, #5104)."""
     noun = "step" if len(steps) == 1 else "steps"
-    named = ", ".join(shown) + (f" and {rest} more" if rest else "")
-    return f"{len(steps)} {noun} judged unsafe as built ({named})"
+    return f"{len(steps)} {noun} judged unsafe as built"
+
+
+def _unsafe_phrase(steps: list[dict[str, str]], named: int = _LINE_UNSAFE) -> str:
+    """``N steps judged unsafe as built (a, b and K more)``, at most *named* steps named (pure, #5091, #5104).
+
+    With *named* 0 the steps are counted only, for a card too short to name them.
+    """
+    shown = [s["step"] for s in steps[: min(named, _LINE_UNSAFE)]]
+    if not shown:
+        return _unsafe_head(steps)
+    rest = len(steps) - len(shown)
+    listed = ", ".join(shown) + (f" and {rest} more" if rest else "")
+    return f"{_unsafe_head(steps)} ({listed})"
 
 
 def completion_option(found: Mapping[str, Any] | None) -> dict[str, str]:
@@ -1065,7 +1078,8 @@ def _with_outcome(effect: str, suffix: str) -> str:
         ends = [i for i, char in enumerate(effect) if char in ".!?"]
         effect = effect[: ends[-1] + 1] if ends else ""
     room = MAX_EFFECT_CHARS - len(suffix)
-    kept = fit_sentences(effect, room, _keeps_sentence)
+    # #5104: a patch case rule the effect already carries is kept before the agent's own sentences.
+    kept = fit_sentences(effect, room, _keeps_guarded)
     if not kept and effect:
         kept = fit(effect, room)
     return f"{kept}{suffix}".strip()
@@ -1159,16 +1173,78 @@ def _guard_unsafe(option: dict[str, Any], source: Mapping[str, Any], found: Mapp
     inferred from its free text ("without decoys", "the safe sandbox group" do not leave them out), so the
     person reads the steps and confirms the option replaces or skips them before it runs.
     """
-    from app.services.decision_ask import MAX_EFFECT_CHARS, fit
-
     steps = unsafe_steps(found)
     if not steps or not _runs(source):
         return option
-    warning = f"Confirm: {_unsafe_phrase(steps)}, run unless this option replaces them."
     effect = str(option.get("effect") or "").strip()
-    if warning not in effect:
-        effect = fit(f"{warning} {effect}".strip(), MAX_EFFECT_CHARS)
+    if not effect.startswith(f"Confirm: {_unsafe_head(steps)}"):
+        effect = _guarded_effect(steps, effect)
     return {**option, "effect": effect, "confirm": True}
+
+
+def _closing_tails(effect: str) -> list[str]:
+    """The platform's closing sentences *effect* ends with, longest first (pure, #5104).
+
+    A launch ends with what it does not test then :data:`PARTIAL_RUN` (#4817, #5075); an agent option of a
+    patch case with its case-closing rule (#2683, #4588). ``[""]`` when the platform wrote no closing.
+    """
+    if effect.endswith(PARTIAL_RUN):
+        tails = [PARTIAL_RUN]
+        at = effect.rfind("Not tested: ")
+        if at >= 0:
+            tails.insert(0, effect[at:])
+        return tails
+    return next(([rule] for rule in sorted(_PATCH_RULES, key=len, reverse=True) if effect.endswith(rule)), [""])
+
+
+#: The case-closing rules of a patch case: a guarded launch keeps them before the agent's own sentences (#5104).
+_PATCH_RULES = frozenset(s.strip() for s in (PATCH_AGENT_NOT_CLOSING, PATCH_CLOSING, PATCH_CLEANUP))
+
+
+def _keeps_guarded(sentence: str) -> bool:
+    """Whether a guarded effect keeps *sentence* first: a patch case rule, a figure or a request (pure, #5104)."""
+    return sentence in _PATCH_RULES or _keeps_sentence(sentence)
+
+
+def _guarded_effect(steps: list[dict[str, str]], effect: str) -> str:
+    """*effect* led by the unsafe-step warning, within the effect cap, its closing sentence kept (pure, #5104).
+
+    The warning comes first and the platform's closing sentence (:func:`_closing_tails`) last; the option's
+    own text between them is shortened at a sentence end first, then the warning names fewer steps, and only
+    then is the closing sentence shortened to its shortest form. A text that fits is the warning then the
+    effect, as before.
+    """
+    from app.services.decision_ask import CUT_MARK, MAX_EFFECT_CHARS, fit, fit_sentences
+
+    warnings = [
+        f"Confirm: {_unsafe_phrase(steps, named)}, run unless this option replaces them."
+        for named in range(min(len(steps), _LINE_UNSAFE), -1, -1)
+    ]
+    whole = f"{warnings[0]} {effect}".strip()
+    if len(whole) <= MAX_EFFECT_CHARS:
+        return whole
+    fallback: str | None = None
+    for tail in _closing_tails(effect):
+        body = effect[: len(effect) - len(tail)].strip() if tail else effect
+        if body.endswith(CUT_MARK):
+            ends = [i for i, char in enumerate(body) if char in ".!?"]
+            body = body[: ends[-1] + 1] if ends else ""
+        rooms = [
+            (warning, room)
+            for warning in warnings
+            if (room := MAX_EFFECT_CHARS - len(warning) - len(tail) - (2 if tail else 1)) >= 0
+        ]
+        # Whole sentences under any warning first: a warning naming fewer steps wins over a cut prefix.
+        for warning, room in rooms:
+            kept = fit_sentences(body, room, _keeps_guarded)
+            text = " ".join(part for part in (warning, kept, tail) if part)
+            if kept or not body:
+                return text
+            fallback = fallback or text
+        for warning, room in rooms:
+            if room >= _MIN_GUARDED_BODY:
+                return " ".join(part for part in (warning, fit(body, room), tail) if part)
+    return fallback or fit(whole, MAX_EFFECT_CHARS)
 
 
 def _is_stock_launch(option: Mapping[str, Any]) -> bool:
