@@ -918,7 +918,7 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
                 )
         elif (plan.new or plan.updated or result["removed"]) and plan.profile is not None:
             saved = await org_context.save_version(
-                db, plan.profile, source="import", author_user_id=owner.id, sources=sync_provenance(plan, sync, owner)
+                db, plan.profile, source="draft", author_user_id=owner.id, sources=sync_provenance(plan, sync, owner)
             )
             result["version"] = saved.version
         if (
@@ -1134,7 +1134,7 @@ async def preview_outbound(db: AsyncSession, sync: OrganizationContextSync, *, p
     from app.services import organization_context_outbound as outbound
 
     if (getattr(sync, "direction", None) or "inbound") != "outbound":
-        return {"error": "an inbound sync: preview it with run_organization_import (apply false)."}
+        return {"error": "an inbound sync: preview it with run_inventory_import (apply false)."}
     owner, reason = await _owner(db, sync)
     if owner is None:
         return {"error": reason}

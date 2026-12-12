@@ -28,6 +28,7 @@ import pytest
 from app.core.config import settings
 from app.services import organization_context as org_context
 from app.services import organization_context_categories as cats
+from app.services import organization_onboarding as onboarding
 from app.services.organization_context_injection import render_summary
 
 FULL_PROFILE = {
@@ -44,13 +45,7 @@ FULL_PROFILE = {
 
 def _row(profile: dict) -> SimpleNamespace:
     return SimpleNamespace(
-        profile=profile,
-        revision=3,
-        version=3,
-        created_at=datetime(2026, 11, 24, tzinfo=UTC),
-        updated_at=datetime(2026, 11, 24, tzinfo=UTC),
-        source="manual",
-        organization_id=None,
+        profile=profile, version=3, created_at=datetime(2026, 11, 24, tzinfo=UTC), source="manual", organization_id=None
     )
 
 
@@ -100,14 +95,25 @@ def test_copilot_lists_no_category(copilot):
     assert cats.available() == ()
     assert "No organization context category" in cats.render_categories({})
     # A stored selection is kept as it is: switching the mode never loses it.
-    assert cats.normalize_categories(["software"]) == ["software"]
+    assert cats.normalize_categories(["pirs"]) == ["pirs"]
+    # The inventory and CTEM categories left the profile (#5188): dropped in every mode.
+    assert cats.normalize_categories(["software"]) == []
 
 
 def test_xtm_one_lists_every_category(xtm_one):
-    assert cats.available_names() == cats.CATEGORY_NAMES
+    assert cats.available_names() == cats.SELECTABLE_NAMES
+    assert not set(cats.available_names()) & cats.DOMAIN_CATEGORIES
 
 
-def test_copilot_agent_writes_take_identity_only(copilot):
-    from app.services.organization_profile_changes import _contract_paths
+def test_copilot_onboarding_completes_on_identity(copilot):
+    step = onboarding.render_step(org_context.parse_profile(FULL_PROFILE), version=3)
+    assert "Completeness: 4 of 4 fields filled." in step
+    assert "The onboarding is complete" in step
+    with pytest.raises(onboarding.OnboardingError):
+        onboarding.apply_answers(org_context.parse_profile(FULL_PROFILE), {"currency": "USD"})
+
+
+def test_copilot_proposals_take_identity_only(copilot):
+    from app.services.organization_context_proposals import _contract_paths
 
     assert set(_contract_paths("primary")) == {"name", "sector", "regions", "size"}

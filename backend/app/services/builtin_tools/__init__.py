@@ -284,11 +284,23 @@ from .organization_context import (
 )
 from .organization_context_write import (
     ADMIN_BOUND_BUILTIN_TOOL_IDS,
+    INVENTORY_WRITE_GROUP,
     ORGANIZATION_CONTEXT_WRITE_GROUP,
     ORGANIZATION_UPDATE_TOOL,
+    build_inventory_write_tools,
     build_organization_context_write_tools,
+    offers_inventory_write,
     offers_organization_context_write,
     refused_admin_bound_ids,
+)
+from .organization_onboarding import (
+    ORGANIZATION_ONBOARDING_TOOL,
+    build_organization_onboarding_tool,
+)
+from .organization_proposals import (
+    ORGANIZATION_PROPOSAL_TOOL,
+    build_organization_proposal_tool,
+    offers_organization_proposals,
 )
 from .phone import (
     build_phone_tools,
@@ -440,11 +452,14 @@ __all__ = [
     "CTEM_SIGNAL_TOOL_NAMES",
     "DOCX_CONTENT_TYPE",
     "FLOW_LAB_READ_TOOLS",
+    "INVENTORY_WRITE_GROUP",
     "LEARNED_LESSON_TOOL",
     "MAX_CATALOG_DESCRIPTION_CHARS",
     "MEMORY_STEWARD_SUITE_ID",
     "ORGANIZATION_CONTEXT_TOOL",
     "ORGANIZATION_CONTEXT_WRITE_GROUP",
+    "ORGANIZATION_ONBOARDING_TOOL",
+    "ORGANIZATION_PROPOSAL_TOOL",
     "ORGANIZATION_UPDATE_TOOL",
     "PDF_RENDER_FORMAT",
     "PDF_RENDER_MARGIN",
@@ -485,6 +500,7 @@ __all__ = [
     "build_health_experiment_tools",
     "build_identity_context",
     "build_image_generation_tool",
+    "build_inventory_write_tools",
     "build_kb_document_read_tools",
     "build_kb_document_update_tool",
     "build_kb_search_tool",
@@ -495,6 +511,8 @@ __all__ = [
     "build_memory_store_tool",
     "build_organization_context_tool",
     "build_organization_context_write_tools",
+    "build_organization_onboarding_tool",
+    "build_organization_proposal_tool",
     "build_phone_tools",
     "build_pinned_skills_prompt",
     "build_platform_insights_tools",
@@ -570,8 +588,10 @@ __all__ = [
     "offers_ctem_repair_tools",
     "offers_ctem_signal_tools",
     "offers_ctem_tools",
+    "offers_inventory_write",
     "offers_learned_lesson_tool",
     "offers_organization_context_write",
+    "offers_organization_proposals",
     "offers_user_admin",
     "orchestrator_may_delete_action",
     "orchestrator_phase_gate_blocked",

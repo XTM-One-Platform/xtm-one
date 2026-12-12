@@ -8,7 +8,7 @@
  * survives every re-route; an owner change moves the pending cards, damped so a card never bounces.
  *
  * The fallback is saved through PATCH with `case_decision_fallback` alone (#1752): `user:<id>` or `group:<id>`.
- * The picker offers only the groups that decide (their CTEM right); the people search names any account, the
+ * The picker offers only the groups that decide (a role with `ctem.cases.decide`, #5157); the people search names any account, the
  * backend skips a fallback that lost decide.
  */
 import { useState } from "react";
@@ -70,7 +70,7 @@ export function DecisionRoutingCard({ id }: { id?: string }) {
   const parsed = parseFallback(stored);
   const { data: storedPeople } = useUserDirectoryByIds(parsed?.kind === "user" ? [parsed.id] : null);
 
-  const deciders = (groups ?? []).filter((g) => g.ctem_access === "decide");
+  const deciders = (groups ?? []).filter((g) => g.ctem_decides);
   const term = query.trim().toLowerCase();
   const groupOptions: SelectOption[] = deciders
     .filter((g) => !term || g.name.toLowerCase().includes(term))
@@ -97,7 +97,7 @@ export function DecisionRoutingCard({ id }: { id?: string }) {
   const onSave = () => {
     if (!context || draft === null) return;
     save.mutate(
-      { fields: { case_decision_fallback: draft }, revision: context.revision ?? null },
+      { fields: { case_decision_fallback: draft }, based_on_version: context.version ?? null },
       {
         onSuccess: () => {
           setDraft(null);
