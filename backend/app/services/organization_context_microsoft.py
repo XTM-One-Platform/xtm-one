@@ -600,16 +600,33 @@ def _error_detail(resp: Any) -> str:
     return _text(message, 160)
 
 
+#: The answer of a read whose next page link points at a page it already read (#5216): it would never end.
+PAGE_LOOP = "the next page link repeats a page already read"
+
+
 async def _paged(
-    client: Any, url: str, headers: dict[str, str], source: str, limit: int
+    client: Any, url: str, headers: dict[str, str], source: str, limit: int, *, phase: str = ""
 ) -> tuple[list[dict[str, Any]], bool, str]:
+    """Every page of *url* (``limit`` items at most); *phase* names the read in the import's progress (#5216).
+
+    A next link already followed ends the read with an error instead of reading the same pages forever.
+    """
+    from app.services import import_progress
+
     items: list[dict[str, Any]] = []
     next_url: str | None = url
+    followed: set[str] = set()
     while next_url:
+        if next_url in followed:
+            return items, False, f"{source}: {PAGE_LOOP}"
+        followed.add(next_url)
         data, err = await _get_json(client, next_url, headers, source)
         if err or data is None:
             return items, False, err or f"{source}: no answer"
-        items.extend(v for v in data.get("value") or [] if isinstance(v, dict))
+        page = [v for v in data.get("value") or [] if isinstance(v, dict)]
+        items.extend(page)
+        if phase:
+            import_progress.page(phase, len(page))
         if len(items) >= limit:
             return items[:limit], bool(data.get("@odata.nextLink")) or len(items) > limit, ""
         next_url = data.get("@odata.nextLink")
@@ -646,7 +663,7 @@ async def read_intune(token: str, filters: dict[str, Any], *, limit: int, client
         if own:
             http = await http.__aenter__()
         devices, cut, err = await _paged(
-            http, f"{GRAPH_BASE}/deviceManagement/managedDevices?{query}", headers, INTUNE, limit
+            http, f"{GRAPH_BASE}/deviceManagement/managedDevices?{query}", headers, INTUNE, limit, phase="devices"
         )
         if err:
             result.error = err
@@ -660,7 +677,7 @@ async def read_intune(token: str, filters: dict[str, Any], *, limit: int, client
         async def apps_of(row: dict[str, Any], *, last_pass: bool = False) -> None:
             async with sem:
                 url = f"{GRAPH_BETA}/deviceManagement/managedDevices/{row['external_id']}/detectedApps"
-                apps, app_cut, app_err = await _paged(http, url, headers, INTUNE, MAX_APPS_PER_DEVICE)
+                apps, app_cut, app_err = await _paged(http, url, headers, INTUNE, MAX_APPS_PER_DEVICE, phase="software")
             if app_err and not last_pass and app_err.endswith(_THROTTLED):
                 # Read again at the end of the run, slower, instead of keeping
                 # its old software (95 devices left unread on a tenant, 24 Nov 2026).
@@ -693,7 +710,9 @@ async def read_intune(token: str, filters: dict[str, Any], *, limit: int, client
 
 async def _read_vulnerabilities(http: Any, headers: dict[str, str], result: EndpointRead) -> None:
     """The machines' vulnerabilities into ``result.findings`` (#3927); a failed or cut export records nothing."""
-    entries, cut, err = await _paged(http, VULNERABILITIES_URL, headers, DEFENDER, MAX_VULNERABILITY_ROWS)
+    entries, cut, err = await _paged(
+        http, VULNERABILITIES_URL, headers, DEFENDER, MAX_VULNERABILITY_ROWS, phase="vulnerabilities"
+    )
     if err or cut:
         # Never taken for "no vulnerability": an unread export closes no case.
         result.findings_error = err or f"{DEFENDER}: vulnerability export cut at {MAX_VULNERABILITY_ROWS} rows"
@@ -718,12 +737,15 @@ async def _read_owners(
     at a time. A failed read (a missing ``User.Read.All``, a throttle) leaves that owner empty, tags the
     row ``owner:unread`` and is counted in ``owner_unread``; the sync goes on.
     """
+    from app.services import import_progress
+
     sem = asyncio.Semaphore(_APP_CONCURRENCY)
     owners: dict[str, str] = {}
 
     async def owner_of(machine_id: str) -> None:
         async with sem:
             data, err = await _get_json(http, f"{MDE_BASE}/machines/{machine_id}/logonusers", headers, DEFENDER)
+        import_progress.page("owners", 1)
         if err or data is None:
             result.owner_unread.add(machine_id)
             result.owner_error = result.owner_error or err or f"{DEFENDER}: no answer"
@@ -771,7 +793,9 @@ async def read_defender(token: str, filters: dict[str, Any], *, limit: int, clie
     try:
         if own:
             http = await http.__aenter__()
-        machines, cut, err = await _paged(http, f"{MDE_BASE}/machines{query}", headers, DEFENDER, limit)
+        machines, cut, err = await _paged(
+            http, f"{MDE_BASE}/machines{query}", headers, DEFENDER, limit, phase="devices"
+        )
         if err:
             result.error = err
             return result
@@ -782,7 +806,12 @@ async def read_defender(token: str, filters: dict[str, Any], *, limit: int, clie
         result.total, result.truncated = len(machines), cut
         wanted = {r["external_id"] for r in result.rows}
         inventory, _cut, inv_err = await _paged(
-            http, f"{MDE_BASE}/machines/SoftwareInventoryByMachine?pageSize=50000", headers, DEFENDER, 2_000_000
+            http,
+            f"{MDE_BASE}/machines/SoftwareInventoryByMachine?pageSize=50000",
+            headers,
+            DEFENDER,
+            2_000_000,
+            phase="software",
         )
         if inv_err:
             # Machines without software still sync; the error names the missing permission.
