@@ -252,6 +252,7 @@ async def _move_pending_cards(db: Any, case: Any, *, now: datetime) -> int:
 
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
     from app.services.work_item_case_decision_fold import prepend_note
+    from app.services.work_item_group_reroute import sync_open_decision
 
     route = await route_decision(db, case)
     if not route.recipient:
@@ -281,6 +282,13 @@ async def _move_pending_cards(db: Any, case: Any, *, now: datetime) -> int:
         item.waits_for_group_ids = group_ids
         item.payload = {**(item.payload or {}), MOVED_AT_KEY: now.isoformat()}
         prepend_note(item, f"Decision moved with the case owner to {route.recipient} ({route.via}, #5151).", now)
+        await db.flush()
+        try:
+            async with db.begin_nested():
+                # The decisions inbox reads the ``decisions`` row, which the flush hook never re-addresses.
+                await sync_open_decision(db, item, "groups" if group_ids else "user")
+        except Exception:  # a database without the decisions store: the work item alone is the record
+            logger.info("CTEM decision row of %s not updated", item.id, exc_info=True)
         moved += 1
     return moved
 

@@ -1289,7 +1289,9 @@ then the existing AI assessment and facts grid unchanged.
   person): the sweep never re-routes it, and its cards follow it. An owner change (by a person in
   `ctem_cases_store`, or by the sweep in `route_open_cases`) calls `move_pending_cards`: each open
   `ctem:remediation:<case>` card is re-addressed to the new route unless it moved less than `DAMPING` (30 minutes)
-  ago (payload `decision_routed_at`), with a note on the card.
+  ago (payload `decision_routed_at`), with a note on the card. The card's open `decisions` row follows it
+  (`work_item_group_reroute.sync_open_decision`, in its own savepoint): the "Waiting for you" inbox reads that row, and
+  the flush hook never re-addresses it for an item that keeps `needs_human`.
 - **Team owner (#2577)**: a group owner reference (since #5148; an owner text naming a platform group before it)
   with an active member routes the case to that team: `ctem_cases.owner_group_id` (nullable,
   `ON DELETE SET NULL`) holds the group, `owner_user_id` its lead (first active manager, else first active member

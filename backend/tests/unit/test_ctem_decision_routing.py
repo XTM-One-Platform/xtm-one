@@ -7,6 +7,9 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
 
 from app.services import ctem_decision_routing as routing
 
@@ -156,3 +159,95 @@ async def test_moving_cards_never_fails_the_owner_change() -> None:
     case = type("Case", (), {"id": OWNER, "owner_user_id": OWNER, "owner_group_id": None, "organization_id": None})()
     now = datetime(2026, 12, 12, 13, 0, tzinfo=UTC)
     assert await routing.move_pending_cards(_BrokenSession(), case, now=now) == 0
+
+
+class _Rows:
+    def __init__(self, rows: list[object]) -> None:
+        self._rows = rows
+
+    def scalars(self) -> _Rows:
+        return self
+
+    def all(self) -> list[object]:
+        return self._rows
+
+
+class _Savepoint:
+    async def __aenter__(self) -> None:
+        return None
+
+    async def __aexit__(self, *_exc: object) -> bool:
+        return False
+
+
+class _Session:
+    """A session holding the open cards of one case; savepoints and flushes are no-ops."""
+
+    def __init__(self, rows: list[object]) -> None:
+        self.rows = rows
+        self.flushed = 0
+
+    def begin_nested(self) -> _Savepoint:
+        return _Savepoint()
+
+    async def execute(self, _query: object) -> _Rows:
+        return _Rows(self.rows)
+
+    async def flush(self) -> None:
+        self.flushed += 1
+
+
+def _card(user_id: uuid.UUID | None, groups: list[str] | None) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=uuid.uuid4(),
+        waits_for_user_id=user_id,
+        waits_for_group_ids=groups,
+        payload={},
+        description="brief",
+        last_activity_at=None,
+    )
+
+
+async def test_a_moved_card_re_addresses_its_open_decision_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import work_item_group_reroute
+
+    now = datetime(2026, 12, 12, 13, 0, tzinfo=UTC)
+    moved, kept = _card(OTHER, None), _card(OWNER, None)
+    synced: list[tuple[uuid.UUID, uuid.UUID | None, str]] = []
+
+    async def _route_to_owner(_db: object, _case: object) -> routing.DecisionRoute:
+        return _route()
+
+    async def _sync(_db: object, item: SimpleNamespace, to: str) -> None:
+        synced.append((item.id, item.waits_for_user_id, to))
+
+    monkeypatch.setattr(routing, "route_decision", _route_to_owner)
+    monkeypatch.setattr(work_item_group_reroute, "sync_open_decision", _sync)
+    case = SimpleNamespace(id=OWNER, owner_user_id=OWNER, owner_group_id=None, organization_id=None)
+    session = _Session([moved, kept])
+    assert await routing.move_pending_cards(session, case, now=now) == 1
+    assert moved.waits_for_user_id == OWNER
+    assert moved.payload[routing.MOVED_AT_KEY] == now.isoformat()
+    # the decisions row follows the card, after the work item is flushed; the card already addressed is left alone
+    assert synced == [(moved.id, OWNER, "user")]
+    assert session.flushed == 1
+
+
+async def test_a_failed_decision_row_sync_keeps_the_move(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import work_item_group_reroute
+
+    now = datetime(2026, 12, 12, 13, 0, tzinfo=UTC)
+    card = _card(None, [str(GROUP)])
+
+    async def _route_to_owner(_db: object, _case: object) -> routing.DecisionRoute:
+        return _route()
+
+    async def _broken(_db: object, _item: object, _to: str) -> None:
+        raise RuntimeError("no decisions store")
+
+    monkeypatch.setattr(routing, "route_decision", _route_to_owner)
+    monkeypatch.setattr(work_item_group_reroute, "sync_open_decision", _broken)
+    case = SimpleNamespace(id=OWNER, owner_user_id=OWNER, owner_group_id=None, organization_id=None)
+    assert await routing.move_pending_cards(_Session([card]), case, now=now) == 1
+    assert card.waits_for_user_id == OWNER
+    assert card.waits_for_group_ids is None
