@@ -4,7 +4,8 @@
  * One asset of CTEM > Inventory `/ctem/inventory/assets/:id` (#1178, dev-docs/asset-model.md section 9): the
  * recap of everything known on one real thing. Its fields with the source that set each one, the source records
  * merged into it and why, and its software (the version `unknown` when no source knows it, the bundling
- * component when an SBOM gave it), the open cases on it and the primary assets it supports. Administrators import an
+ * component when an SBOM gave it), the open cases on it, its exposure findings (#5204) and the primary assets it
+ * supports. Administrators import an
  * SBOM (CycloneDX or SPDX JSON) and keep two of its records apart (split, audited).
  */
 import { useEffect, useRef, useState } from "react";
@@ -20,7 +21,6 @@ import { TruncatedText } from "@/components/ui/truncated-text";
 import { Tip, TIP_WRAP_FOCUS_RING } from "@/components/ui/tooltip";
 import { safeHttpUrl } from "@/lib/safe-url";
 import { cn } from "@/lib/utils";
-import { type CtemCaseSummary, useCtemCasesForAsset } from "@/hooks/api/useCtemCasesApi";
 import { useOrganizationContext } from "@/hooks/api/useOrganizationContextApi";
 import {
   useCanonicalAsset,
@@ -33,10 +33,10 @@ import {
 } from "@/hooks/api/useOrganizationAssetsApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
-import { CasePriorityChip, CaseStateChip } from "./ctem/cases-shared";
 import { EntityPageHeader } from "@/components/ui/entity-page-header";
 import { AssetOverviewCard, AssetSection } from "./ctem/AssetOverview";
 import { AssetCryptoSection } from "./ctem/AssetCryptoSection";
+import { ScopedFindingsSection, ScopedOpenCasesSection } from "./ctem/AssetScopeSections";
 import { AssetSoftwareDialog } from "./ctem/AssetSoftwareDialog";
 import { deletableRows, recordRefs } from "./ctem/inventory-entries";
 import { InventoryDeleteAction } from "./ctem/InventoryDeleteAction";
@@ -80,8 +80,6 @@ function RecordSourceLink({ href, sourceName }: { href: string | null | undefine
   );
 }
 
-/** The cases still to work: a resolved one is history, read from the Cases page. */
-const OPEN_STATES = new Set(["new", "analyzing", "waiting_decision", "remediating", "validating", "mitigated_watching", "accepted_risk"]);
 
 export default function CtemAssetDetail() {
   const { t_i18n, intl } = useFormatter();
@@ -103,7 +101,6 @@ export default function CtemAssetDetail() {
   useEffect(() => {
     if (unfilteredTotal !== undefined) setSoftwareAll(unfilteredTotal);
   }, [unfilteredTotal]);
-  const cases = useCtemCasesForAsset(data?.name);
   const { data: context } = useOrganizationContext();
   const importSbom = useImportAssetSbom(id);
   const decide = useRecordAssetDecision();
@@ -143,7 +140,6 @@ export default function CtemAssetDetail() {
     );
   };
 
-  const openCases = (cases.data?.cases ?? []).filter((c) => OPEN_STATES.has(c.state));
   const nameKey = (data?.name ?? "").trim().toLowerCase();
   const primaryAssets = nameKey
     ? (context?.profile.primary_assets ?? []).filter((j) => (j.asset_names ?? []).some((n) => n.trim().toLowerCase() === nameKey))
@@ -293,19 +289,6 @@ export default function CtemAssetDetail() {
     },
   ];
 
-  const caseColumns: DataTableColumn<CtemCaseSummary>[] = [
-    {
-      key: "title",
-      header: "Case",
-      cell: (c) => <TruncatedText text={c.title} className="max-w-[24rem] font-medium" />,
-      csv: (c) => c.title,
-      sortValue: (c) => c.title.toLowerCase(),
-    },
-    { key: "state", header: "State", cell: (c) => <CaseStateChip state={c.state} />, csv: (c) => c.state, sortValue: (c) => c.state },
-    { key: "priority", header: "Priority", cell: (c) => <CasePriorityChip priority={c.priority} />, csv: (c) => c.priority },
-    { key: "due", header: "Due", cell: (c) => date(c.due_at), csv: (c) => c.due_at, sortValue: (c) => c.due_at, hideable: true },
-  ];
-
   const records = data?.records ?? [];
   const software = data?.software;
   // Empty means nothing is known; a search that matches nothing draws the table's own no-match state instead.
@@ -388,28 +371,9 @@ export default function CtemAssetDetail() {
 
       {data && <AssetOverviewCard asset={data} />}
 
-      <AssetSection
-        id="asset-cases"
-        title={t_i18n("Open cases")}
-        count={openCases.length}
-        empty={!cases.isLoading && openCases.length === 0 && !cases.isError}
-        emptyLabel={t_i18n("No open case on this asset.")}
-      >
-        <DataTable<CtemCaseSummary>
-          rows={openCases}
-          columns={caseColumns}
-          rowKey={(c) => c.id}
-          rowHref={(c) => `/ctem/cases/${c.id}`}
-          defaultPageSize={25}
-          noFilters="The few cases on one asset."
-          exportName="ctem-asset-cases"
-          isLoading={cases.isLoading && !cases.data}
-          isError={cases.isError}
-          onRetry={() => void cases.refetch()}
-          emptyLabel={t_i18n("No open case on this asset.")}
-          rowTestId="ctem-asset-case-row"
-        />
-      </AssetSection>
+      {data && <ScopedOpenCasesSection scope={{ asset: data.name }} emptyLabel={t_i18n("No open case on this asset.")} />}
+
+      <ScopedFindingsSection scope="assets" id={id} emptyLabel={t_i18n("No finding on this asset.")} />
 
       <AssetSection
         id="asset-primary-assets"

@@ -2194,6 +2194,8 @@ def list_for_viewer(
     limit: int = 50,
     offset: int = 0,
     owner_group_ids: Iterable[str] = (),
+    asset_names: Iterable[str] | None = None,
+    open_only: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """One page of the cases this viewer sees and their counts by state.
 
@@ -2207,10 +2209,16 @@ def list_for_viewer(
     it narrows the page, not the counts by state. *owner_user_id* also keeps the
     cases a team owns when *owner_group_ids* (that person's groups) holds the team (#2577).
     A demo case (#3475) is on the page when the caller listed it, never in the counts.
+    *asset_names* (#5204) keeps the cases one of whose visible issues names one of those assets: the cases of
+    an asset group, each case once, the counts included. *open_only* keeps every case not resolved; like
+    *state* it narrows the page, not the counts.
     """
     teams = {str(g) for g in owner_group_ids}
     if asset and asset.strip():
         cases = [(c, members) for c, members in cases if names_asset(members, view, asset)]
+    if asset_names is not None:
+        wanted = {" ".join(str(n).split()).casefold() for n in asset_names if str(n).strip()}
+        cases = [(c, members) for c, members in cases if names_any_asset(members, view, wanted)]
     if primary_asset and primary_asset.strip():
         cases = [(c, members) for c, members in cases if reaches_primary_asset(members, view, primary_asset)]
     rows = [s for s in (summary(c, members, view) for c, members in cases) if s is not None]
@@ -2222,6 +2230,9 @@ def list_for_viewer(
         counts[row["state"]] = counts.get(row["state"], 0) + 1
     if state:
         rows = [r for r in rows if r["state"] == state]
+    if open_only:
+        # The asset page's "Open cases" set: every case not resolved (a mitigated or accepted one stays watched).
+        rows = [r for r in rows if r["state"] != "resolved"]
     if owner_user_id:
         rows = [r for r in rows if r["owner_user_id"] == owner_user_id or r.get("owner_group_id") in teams]
     if priority:
@@ -2303,6 +2314,17 @@ def names_asset(rows: list[CtemCaseIssue], view: ViewerView, asset: str) -> bool
     for row in visible_members(rows, view):
         issue = view.issues.get(_member_id(row))
         if issue is not None and any(" ".join(a.split()).casefold() == wanted for a in issue.assets):
+            return True
+    return False
+
+
+def names_any_asset(rows: list[CtemCaseIssue], view: ViewerView, wanted: set[str]) -> bool:
+    """Whether an issue of the case this viewer sees names one of *wanted* (folded names, #5204)."""
+    if not wanted:
+        return False
+    for row in visible_members(rows, view):
+        issue = view.issues.get(_member_id(row))
+        if issue is not None and any(" ".join(a.split()).casefold() in wanted for a in issue.assets):
             return True
     return False
 
