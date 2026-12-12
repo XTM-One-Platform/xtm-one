@@ -953,7 +953,9 @@ click runs one pass: the connected platforms (`POST
 /organization-context/ai-draft`, metered) when a model is available; the
 platform values come first, the AI completes the fields they left, and both
 land in the one review below. The draft proposes only the fields of the two
-Settings tabs (Organization; Risk and response): the frontend
+profile form tabs (Organization on Settings; Risk and response on CTEM >
+Cases > Configuration, which carries the same header, Draft and Edit for
+administrators and reads read-only for everyone else): the frontend
 `isSettingsDraftField` and the backend `OUT_OF_SCOPE_PATHS`
 (`services/organization_context_ai_draft.py`) drop primary assets, software,
 the inventory rows and the PIRs, which CTEM > Inventory > Sources and the
