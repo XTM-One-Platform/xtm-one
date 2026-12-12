@@ -288,10 +288,20 @@ describe("OrganizationImportDialog (#11780)", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("imports the source whole in one call, the removal policy picked", async () => {
+  it("opens the import step with Keep in sync on and its default schedule, Remove the rows off", async () => {
+    open();
+    await toSave();
+    expect(screen.getByRole("switch", { name: "Keep in sync" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByTestId("org-import-sync.schedule")).toBeTruthy();
+    expect((document.getElementById("org-import-remove-gone") as HTMLElement).getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByRole("button", { name: "Import and keep in sync" })).toBeTruthy();
+  });
+
+  it("imports the source whole in one call, the removal policy picked, once Keep in sync is switched off", async () => {
     post.mockResolvedValue({ ...plan({ new: 0, updated: 0, unchanged: 1, skipped: 0, gone: 2 }), applied: true, version: 8 });
     open();
     await toSave();
+    fireEvent.click(screen.getByRole("switch", { name: "Keep in sync" }));
     fireEvent.click(document.getElementById("org-import-remove-gone") as HTMLElement);
     fireEvent.click(screen.getByRole("button", { name: "Import" }));
     await waitFor(() =>
@@ -308,7 +318,7 @@ describe("OrganizationImportDialog (#11780)", () => {
     });
     open();
     await toSave();
-    fireEvent.click(screen.getByRole("switch", { name: "Keep in sync" }));
+    // Keep in sync is on by default: Import creates the import and the sync in one click.
     expect(screen.getByTestId("org-import-sync.schedule")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Import and keep in sync" }));
     await waitFor(() =>
@@ -337,7 +347,6 @@ describe("OrganizationImportDialog (#11780)", () => {
     });
     open();
     await toSave();
-    fireEvent.click(screen.getByRole("switch", { name: "Keep in sync" }));
     fireEvent.click(screen.getByRole("button", { name: "Import and keep in sync" }));
     expect(await screen.findByTestId("org-import.sync-error")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Import and keep in sync" }));
@@ -361,6 +370,8 @@ describe("OrganizationImportDialog (#11780)", () => {
   it("names who the import reads as next to Import, and who the sync runs as once Keep in sync is on (#11994)", async () => {
     open();
     await toSave();
+    // Keep in sync starts on: switched off, the one-time import names who it reads as.
+    fireEvent.click(screen.getByRole("switch", { name: "Keep in sync" }));
     await waitFor(() => expect(screen.getByTestId("org-shared-context.actor").textContent).toBe("Reads as me.admin@example.com"));
     fireEvent.click(screen.getByRole("switch", { name: "Keep in sync" }));
     // #2650: a sync of a module asks who it acts as there instead of naming the importer.
@@ -373,6 +384,7 @@ describe("OrganizationImportDialog (#11780)", () => {
     post.mockRejectedValue(Object.assign(new Error("Request failed"), { status: 422, detail: reason }));
     open();
     await toSave();
+    fireEvent.click(screen.getByRole("switch", { name: "Keep in sync" }));
     fireEvent.click(screen.getByRole("button", { name: "Import" }));
     const block = await screen.findByTestId("org-import.apply-error");
     expect(block.textContent).toContain("The import was not saved.");

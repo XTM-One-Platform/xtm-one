@@ -1229,6 +1229,14 @@ async def get_ctem_case(
     # Its armed loop reminder: what a deferred case waits for and when the loop looks again (#4309).
     async with view_of.timed("next-check"):
         await case_stall.with_next_check(db, [body])
+    # #5151: who the case's decision cards go to, and whether its owner cannot decide (the case flag).
+    async with view_of.timed("decision-route"):
+        from app.services import ctem_decision_routing as decision_routing
+
+        route = await decision_routing.route_decision(db, case)
+        body["decision_route"] = {"via": route.via, "recipient": route.recipient}
+        body[decision_routing.OWNER_CANNOT_DECIDE] = route.owner_cannot_decide
+        body["owner_pinned"] = decision_routing.owner_pinned(events)
     response.headers["Server-Timing"] = view_of.server_timing(phases)
     return body
 
