@@ -504,8 +504,10 @@ _EXEMPT_PLATFORM_ADMINISTRATION = {
     "delete_asset_group",
     "set_primary_asset_asset_links",
     "restore_asset_changes",
-    # The owner of an asset or an asset group, a user or a group (#5150).
+    # The owner of an asset or an asset group, a user or a group (#5150), and
+    # the same write addressed by the inventory's asset id (#5152).
     "set_asset_owner",
+    "set_canonical_asset_owner",
     # A change proposed from chat for that profile (#9484 S-a2): an
     # administrator accepting or rejecting a stored proposal. Accepted fields are
     # saved as the next version, accepted organizations created with monitoring

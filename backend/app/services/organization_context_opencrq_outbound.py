@@ -42,11 +42,13 @@ logger = logging.getLogger(__name__)
 PUSH_PROCEDURE = "supportingAssets.upsertPushedAssets"
 #: Its withdrawal: removes XTM One's observation of each asset, never another source's.
 WITHDRAW_PROCEDURE = "supportingAssets.withdrawPushedAssets"
-#: Why a run refuses on an instance that does not serve :data:`PUSH_PROCEDURE`.
+#: Why a run refuses on an instance that does not serve :data:`PUSH_PROCEDURE` taking ``sameAs``.
 NEEDS_OPENCRQ = (
-    f"needs OpenCRQ with {PUSH_PROCEDURE} (OpenCRQ-Platform/opencrq#669): "
+    f"needs OpenCRQ with {PUSH_PROCEDURE} taking sameAs (OpenCRQ-Platform/opencrq#669, #767): "
     "the push would otherwise duplicate the assets OpenCRQ already holds"
 )
+#: Connector records named in ``sameAs`` per pushed asset (the OpenCRQ input caps it at 32).
+SAME_AS_MAX = 32
 #: The source this module never pushes back (rows read from OpenCRQ, #4193).
 OPENCRQ_SOURCE = "opencrq"
 #: Assets per push call, supporting assets per list page, list pages read at most (#3923).
@@ -175,16 +177,47 @@ def push_body(asset_id: str, rows: Sequence[Mapping[str, Any]]) -> dict[str, Any
         properties["ipAddresses"] = ip
     if properties:
         body["properties"] = properties
+    if same_as := same_as_records(own):
+        body["sameAs"] = same_as
     return body
 
 
+def same_as_records(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, str]]:
+    """The connector records behind a merged asset, as ``sameAs`` entries (#5186, OpenCRQ-Platform/opencrq#767).
+
+    XTM One reads the same OpenAEV (and other) assets OpenCRQ's connectors read: a record's ``source`` and
+    ``external_id`` are the connector family and that connector's own id, the join OpenCRQ resolves before
+    any matcher tier. A record with no ``external_id`` (typed by hand) names nothing.
+    """
+    out: dict[tuple[str, str], dict[str, str]] = {}
+    for row in rows:
+        source = _text(row.get("source"), 64).casefold()
+        external_id = _text(row.get("external_id"), 256)
+        if source and external_id and source != OPENCRQ_SOURCE:
+            out.setdefault((source, external_id), {"source": source, "sourceAssetId": external_id})
+    return list(out.values())[:SAME_AS_MAX]
+
+
 def opencrq_identity_index(assets: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], str]:
-    """``{strong identity key: OpenCRQ supporting asset id}``; a key two OpenCRQ assets share is dropped."""
+    """``{strong identity key: OpenCRQ supporting asset id}``; a key two OpenCRQ assets share is dropped.
+
+    Besides the identity properties, each connector source of the asset is a key
+    ``("record:<source>", <its id>)`` (#5186): the OpenAEV record OpenCRQ holds under the same id XTM One
+    read it under, the one deterministic join between the two.
+    """
     seen: dict[tuple[str, str], set[str]] = {}
     for asset in assets:
         asset_id = _text(asset.get("id"))
         if not asset_id:
             continue
+        for source in asset.get("sources") or []:
+            # A connector source names its family (``source``); XTM One's and a person's own carry none.
+            if not isinstance(source, Mapping):
+                continue
+            slug = _text(source.get("source"), 64).casefold()
+            source_asset_id = _text(source.get("sourceAssetId"), 256)
+            if slug and source_asset_id:
+                seen.setdefault((f"record:{slug}", source_asset_id), set()).add(asset_id)
         props: dict[str, Any] = {}
         for block in ("properties", "manualProperties"):
             if isinstance(asset.get(block), Mapping):
@@ -231,8 +264,11 @@ def plan_opencrq_assets_outbound(
             body["supportingAssetId"] = known
             plan.update.append((known, body["name"], criticality))
         else:
+            records = [(f"record:{s['source']}", s["sourceAssetId"]) for s in body.get("sameAs") or []]
+            by_record = {index[k] for k in records if k in index}
             keys = sorted({k for r in rows for k in identity_keys(r)})
-            matches = {index[k] for k in keys if k in index}
+            # The connector record OpenCRQ holds is the join; a strong key only when no record names one.
+            matches = by_record or {index[k] for k in keys if k in index}
             if len(matches) == 1:
                 target = next(iter(matches))
                 body["supportingAssetId"] = target
@@ -284,6 +320,31 @@ def push_answers(result: Any) -> dict[str, tuple[str, str]]:
     return out
 
 
+def accepts_same_as(manifest: Any) -> bool:
+    """Whether the OpenCRQ *manifest*'s :data:`PUSH_PROCEDURE` input takes ``sameAs`` (OpenCRQ-Platform/opencrq#767).
+
+    An OpenCRQ without it cannot join a pushed application onto the asset its OpenAEV connector holds, and
+    the push would duplicate it (#5186): such an instance is refused like one without the procedure.
+    """
+    procedures = getattr(manifest, "procedures", None) or {}
+    entry = procedures.get(PUSH_PROCEDURE) if isinstance(procedures, Mapping) else None
+    return isinstance(entry, Mapping) and _schema_names(entry.get("input"), "sameAs", 0)
+
+
+def _schema_names(schema: Any, name: str, depth: int) -> bool:
+    """Whether a JSON schema declares property *name* anywhere within a dozen levels."""
+    if depth > 12:
+        return False
+    if isinstance(schema, Mapping):
+        props = schema.get("properties")
+        if isinstance(props, Mapping) and name in props:
+            return True
+        return any(_schema_names(v, name, depth + 1) for v in schema.values())
+    if isinstance(schema, list):
+        return any(_schema_names(v, name, depth + 1) for v in schema)
+    return False
+
+
 async def _served(base_url: str, headers: Any) -> tuple[bool, bool]:
     """``(asset push served, evidence push served)`` of the connected OpenCRQ, one manifest read (fail closed)."""
     assets, evidence, _weakness = await served_features(base_url, headers)
@@ -306,7 +367,7 @@ async def served_features(base_url: str, headers: Any) -> tuple[bool, bool, bool
     manifest = await read_manifest(base_url, headers)
     if manifest is None:
         return False, False, False
-    assets = manifest.serves(PUSH_PROCEDURE) and manifest.serves(WITHDRAW_PROCEDURE)
+    assets = manifest.serves(PUSH_PROCEDURE) and manifest.serves(WITHDRAW_PROCEDURE) and accepts_same_as(manifest)
     evidence = assets and manifest.serves(EVIDENCE_PROCEDURE) and manifest.serves(EVIDENCE_WITHDRAW_PROCEDURE)
     return assets, evidence, evidence and accepts_weakness(manifest)
 
