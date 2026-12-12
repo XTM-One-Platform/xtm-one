@@ -7930,6 +7930,8 @@ export interface Group {
   kind?: GroupKind;
   /** A group the platform seeds (CTEM Viewers, CTEM Operators): renamable, never deletable. */
   builtin?: boolean;
+  /** The group carries a role with `ctem.cases.decide` (#5157); filled by `GET /groups` alone. */
+  ctem_decides?: boolean;
   /** People who sign in through single sign-on join the group at every
    *  sign-in (`services/group_auto_join.py`); admin routes only. */
   auto_join?: boolean;

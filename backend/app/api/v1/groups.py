@@ -20,7 +20,7 @@ from app.models.group import GROUP_KINDS, Group, GroupManager, GroupMember
 from app.models.role import GroupRole, Role
 from app.models.user import User
 from app.services import capabilities as caps
-from app.services import group_ai_access
+from app.services import ctem_access, group_ai_access
 from app.services.audit import log_audit
 from app.services.group_managers import managed_groups, team_member_clause
 from app.services.quota import legacy_quota_notices, read_override_config
@@ -69,6 +69,9 @@ class GroupListItem(BaseModel):
     auto_join: bool = False
     # A group the platform seeds (``Group.seed_key``, #5157): renamable, never deletable.
     builtin: bool = False
+    # The group carries a role with ``ctem.cases.decide`` (#5157): the Decision fallback picker lists it.
+    # Filled by the list route alone; ``False`` elsewhere.
+    ctem_decides: bool = False
     created_at: str
     updated_at: str
 
@@ -293,6 +296,13 @@ async def list_groups(
         .limit(limit)
         .offset(offset)
     )
+    rows = result.all()
+    deciding: set[uuid.UUID] = set()
+    if rows:
+        ids = [g.id for g, _ in rows]
+        deciding = set(
+            (await db.execute(ctem_access.decide_groups_query().where(Group.id.in_(ids)))).scalars().all()
+        )
 
     return [
         GroupListItem(
@@ -304,10 +314,11 @@ async def list_groups(
             kind=g.kind or "auto",
             auto_join=bool(g.auto_join),
             builtin=getattr(g, "seed_key", None) is not None,
+            ctem_decides=g.id in deciding,
             created_at=g.created_at.isoformat() if g.created_at else "",
             updated_at=g.updated_at.isoformat() if g.updated_at else "",
         )
-        for g, mc in result.all()
+        for g, mc in rows
     ]
 
 
