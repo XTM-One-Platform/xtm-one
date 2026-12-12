@@ -1515,11 +1515,12 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
                   count: missingHere,
                 })
               : t_i18n("Every field of this page is filled.")}
-            {missingElsewhere.map((key) => {
+            {missingElsewhere.map((key, index) => {
               const place = placeOf(key);
+              // Two other pages are two links: a separator between them, never two sentences run together (#5151).
               return (
                 <span key={key}>
-                  {" "}
+                  {index > 0 ? <span aria-hidden className="text-default-secondary"> · </span> : " "}
                   <Link to={place.to} className="text-accent underline-offset-2 hover:underline" data-testid={`settings.organization.overview-${key}`}>
                     {t_i18n("{count, plural, one {# more on {place}} other {# more on {place}}}", { count: missingOf(key), place: place.label })}
                   </Link>

@@ -361,7 +361,7 @@ describe("OrganizationSection", () => {
 
   it("counts and lists only the fields of its own cards on the Risk and on the Response tab (#5151, UX r1 B1 on #5195)", async () => {
     get.mockImplementation(async (path: string) =>
-      path === "/organization-context" ? { ...CONTEXT, missing_fields: ["loaded_hourly_rate", "currency", "ticketing.project"] } : [],
+      path === "/organization-context" ? { ...CONTEXT, missing_fields: ["size", "loaded_hourly_rate", "currency", "ticketing.project"] } : [],
     );
     renderPage("risk");
     const riskOverview = await screen.findByTestId("settings.organization.overview");
@@ -382,6 +382,8 @@ describe("OrganizationSection", () => {
     expect(responseMissing.textContent).not.toContain("Loaded hourly rate");
     expect(responseMissing.textContent).not.toContain("Currency");
     expect(screen.getByTestId("settings.organization.overview-risk").textContent).toBe("2 more on Cases > Configuration > Risk");
+    // Two other pages: a separator between the two links, never one run-on sentence.
+    expect(responseOverview.textContent).toContain("Profile · 2 more on Cases");
   });
 
   it("names the other page's missing count as a link to where it lives, with no tab bar marker (#5131, UX r1 B2 on #5142)", async () => {
