@@ -42,7 +42,7 @@ import {
   type CtemPlatformSource,
   type CtemSignalPath,
 } from "@/hooks/api/useCtemSignalsApi";
-import { useAuth } from "@/hooks/useAuth";
+import { useCtemRights } from "@/hooks/useCtemRights";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { PlatformSourceEnableDialog, RunAsName } from "./PlatformSourceControls";
@@ -170,15 +170,16 @@ export default function SignalSourcePage() {
   const { t_i18n } = useFormatter();
   const navigate = useNavigate();
   const { toast } = useToast();
-  const { isAdmin } = useAuth();
+  // Every CTEM right reads the source (#5130); only an administrator pauses, removes, routes or configures it.
+  const { configure: isAdmin } = useCtemRights();
   const { count } = useNumberFormat();
   const { sourceKey: rawKey = "" } = useParams();
   const key = decodeURIComponent(rawKey);
   const ref = sourceRefOfKey(key);
   // The one source, read by its key (B4 of UX round 1 on #4760): never looked up in a first page of sources.
-  const { data: added, isLoading } = useCtemAddedSources({ providers: [ref.provider], integrationId: ref.integration_id, offset: 0, limit: 1 }, isAdmin && !!ref.provider);
+  const { data: added, isLoading } = useCtemAddedSources({ providers: [ref.provider], integrationId: ref.integration_id, offset: 0, limit: 1 }, !!ref.provider);
   const source = (added?.sources ?? []).find((s) => addedSourceKey(s) === key) ?? null;
-  const destinations = useDestinationModules(isAdmin);
+  const destinations = useDestinationModules();
   const destinationLabel = (module: string): string => {
     const view = destinations.data?.modules.find((d) => d.module === module);
     if (!view) return "-";
@@ -193,9 +194,9 @@ export default function SignalSourcePage() {
   const pathById = new Map(paths.map((p) => [p.id, p]));
   const { data: routeData } = useCtemSignalRoutes(isAdmin);
   const routes = routeData?.routes ?? [];
-  const { data: platform } = useCtemPlatformSources(isAdmin);
+  const { data: platform } = useCtemPlatformSources();
   const lines = (platform?.sources ?? []).filter((s) => s.provider === ref.provider && s.integration_id === ref.integration_id);
-  const { data: hooks } = useCtemWebhookSources(isAdmin && ref.provider === "webhook");
+  const { data: hooks } = useCtemWebhookSources(ref.provider === "webhook");
   const hook = ref.provider === "webhook" ? (hooks?.sources ?? []).find((w) => w.id === ref.integration_id) ?? null : null;
   const changeRoutes = useChangeCtemRoutes();
   const changeSources = useChangeCtemSources();
@@ -204,14 +205,6 @@ export default function SignalSourcePage() {
   const [hookOpen, setHookOpen] = useState(false);
   const [enabling, setEnabling] = useState<CtemPlatformSource | null>(null);
 
-  if (!isAdmin) {
-    return (
-      <div className="space-y-4" data-testid="ctem-signal-source-page">
-        <EntityPageHeader backTo={configurationHref("sources")} backLabel="Back to Sources" title={t_i18n("Signal source")} />
-        <p className="content-base text-default-secondary">{t_i18n("Only an administrator sees and changes the signal sources.")}</p>
-      </div>
-    );
-  }
   if (isLoading) {
     return (
       <div className="space-y-4" data-testid="ctem-signal-source-page">
@@ -374,14 +367,16 @@ export default function SignalSourcePage() {
           </ToneBadge>
         }
         actions={
-          <>
-            <Button variant="secondary" onClick={() => setPaused(!source.paused)} disabled={changeSources.isPending} data-testid="ctem-signal-source-pause">
-              {source.paused ? t_i18n("Resume") : t_i18n("Pause")}
-            </Button>
-            <Button variant="secondary" onClick={() => void removeSource()} disabled={changeSources.isPending} data-testid="ctem-signal-source-remove">
-              {t_i18n("Remove")}
-            </Button>
-          </>
+          isAdmin ? (
+            <>
+              <Button variant="secondary" onClick={() => setPaused(!source.paused)} disabled={changeSources.isPending} data-testid="ctem-signal-source-pause">
+                {source.paused ? t_i18n("Resume") : t_i18n("Pause")}
+              </Button>
+              <Button variant="secondary" onClick={() => void removeSource()} disabled={changeSources.isPending} data-testid="ctem-signal-source-remove">
+                {t_i18n("Remove")}
+              </Button>
+            </>
+          ) : undefined
         }
       />
       <>
@@ -413,10 +408,12 @@ export default function SignalSourcePage() {
           <Card data-testid="ctem-signal-source-routing">
             <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0">
               <CardTitle>{t_i18n("Trigger paths it feeds")}</CardTitle>
-              <Button onClick={() => setAddingPaths(true)} data-testid="ctem-signal-source-add-paths">
-                <Icon name="plus" size={16} aria-hidden />
-                {t_i18n("Add paths")}
-              </Button>
+              {isAdmin && (
+                <Button onClick={() => setAddingPaths(true)} data-testid="ctem-signal-source-add-paths">
+                  <Icon name="plus" size={16} aria-hidden />
+                  {t_i18n("Add paths")}
+                </Button>
+              )}
             </CardHeader>
             <CardContent className="@container">
               <DataTable
@@ -428,19 +425,23 @@ export default function SignalSourcePage() {
                 searchFields={(p) => [t_i18n(p.label), p.id]}
                 noFilters="At most the 12 trigger paths, read whole: a search is enough"
                 onRowClick={(p) => navigate(signalPathHref(p.id))}
-                rowActions={(p) => (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void removeFromPath(p.id);
-                    }}
-                    data-testid="ctem-signal-source-path-remove"
-                  >
-                    {t_i18n("Remove")}
-                  </Button>
-                )}
+                rowActions={
+                  isAdmin
+                    ? (p) => (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void removeFromPath(p.id);
+                          }}
+                          data-testid="ctem-signal-source-path-remove"
+                        >
+                          {t_i18n("Remove")}
+                        </Button>
+                      )
+                    : undefined
+                }
                 emptyLabel={t_i18n("This source feeds no trigger path: its findings reach no case. Add a path to route them.")}
                 rowTestId="ctem-signal-source-path"
               />
@@ -466,17 +467,17 @@ export default function SignalSourcePage() {
             <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0">
               <CardTitle>{t_i18n("Connection")}</CardTitle>
               <span className="flex flex-wrap gap-2">
-                {source.integration_id && source.provider !== "webhook" && (
+                {isAdmin && source.integration_id && source.provider !== "webhook" && (
                   <Button variant="secondary" onClick={() => navigate(`/integrations/${encodeURIComponent(source.integration_id)}`)} data-testid="ctem-signal-source-integration">
                     {t_i18n("Open the integration")}
                   </Button>
                 )}
-                {!source.integration_id && (
+                {isAdmin && !source.integration_id && (
                   <Button variant="secondary" onClick={() => navigate(`/integrations/new?provider=${encodeURIComponent(source.provider)}`)} data-testid="ctem-signal-source-connect">
                     {t_i18n("Connect")}
                   </Button>
                 )}
-                {hook && (
+                {isAdmin && hook && (
                   <Button variant="secondary" onClick={() => setHookOpen(true)} data-testid="ctem-signal-source-webhook">
                     {t_i18n("Webhook setup, secret and test")}
                   </Button>
@@ -506,20 +507,24 @@ export default function SignalSourcePage() {
                   storageKey="ctem-signal-source-lines"
                   searchFields={(l) => [t_i18n(PLATFORM_KIND_LABEL[l.kind]), l.integration_name]}
                   noFilters="At most two provisioned sources on one integration: a search is enough"
-                  onRowClick={(l) => setEnabling(l)}
-                  rowActions={(l) => (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setEnabling(l);
-                      }}
-                      data-testid="ctem-signal-source-run-as"
-                    >
-                      {t_i18n("Run as")}
-                    </Button>
-                  )}
+                  onRowClick={isAdmin ? (l) => setEnabling(l) : undefined}
+                  rowActions={
+                    isAdmin
+                      ? (l) => (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEnabling(l);
+                            }}
+                            data-testid="ctem-signal-source-run-as"
+                          >
+                            {t_i18n("Run as")}
+                          </Button>
+                        )
+                      : undefined
+                  }
                   emptyLabel={t_i18n("XTM One provisions nothing on this integration.")}
                   rowTestId="ctem-signal-source-line"
                 />
@@ -554,13 +559,15 @@ export default function SignalSourcePage() {
             </CardContent>
           </Card>
 
-          <AddPathsDialog source={source} paths={paths} open={addingPaths} onOpenChange={setAddingPaths} />
-          {hook && <WebhookSourceDialog open={hookOpen} pathId={hook.trigger_path} pathLabel={t_i18n(pathById.get(hook.trigger_path)?.label ?? hook.trigger_path)} source={hook} onClose={() => setHookOpen(false)} />}
-          <PlatformSourceEnableDialog
-            source={enabling}
-            label={enabling ? `${providerDisplayName(enabling.provider)} ${t_i18n(PLATFORM_KIND_LABEL[enabling.kind])}` : ""}
-            onClose={() => setEnabling(null)}
-          />
+          {isAdmin && <AddPathsDialog source={source} paths={paths} open={addingPaths} onOpenChange={setAddingPaths} />}
+          {isAdmin && hook && <WebhookSourceDialog open={hookOpen} pathId={hook.trigger_path} pathLabel={t_i18n(pathById.get(hook.trigger_path)?.label ?? hook.trigger_path)} source={hook} onClose={() => setHookOpen(false)} />}
+          {isAdmin && (
+            <PlatformSourceEnableDialog
+              source={enabling}
+              label={enabling ? `${providerDisplayName(enabling.provider)} ${t_i18n(PLATFORM_KIND_LABEL[enabling.kind])}` : ""}
+              onClose={() => setEnabling(null)}
+            />
+          )}
       </>
     </div>
   );

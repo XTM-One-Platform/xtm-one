@@ -26,8 +26,9 @@ vi.mock("@/lib/commands/CommandsProvider", async (importOriginal) => ({
 
 const get = vi.mocked(api.get);
 
-/** The routes of the organization context the API answers 403 to a reader (require_admin). */
+/** The routes the API answers 403 to a reader (require_admin): the organization context's, and the user list (#5130). */
 const ADMIN_ONLY = ["/organization-context/syncs", "/organization-context/sources", "/organization-context/pirs", "/organization-context/proposals"];
+const USER_LIST = /^\/users(\?|$)/;
 
 const PROFILE = {
   version: 2,
@@ -54,10 +55,11 @@ const PROFILE = {
 beforeEach(() => {
   vi.clearAllMocks();
   get.mockImplementation(async (path: string) => {
-    if (!auth.isAdmin && ADMIN_ONLY.some((route) => path.startsWith(route))) {
+    if (!auth.isAdmin && (ADMIN_ONLY.some((route) => path.startsWith(route)) || USER_LIST.test(path))) {
       throw Object.assign(new Error("Admin privileges required"), { status: 403 });
     }
     if (path === "/organization-context") return PROFILE;
+    if (path.startsWith("/users/directory?ids=")) return [{ id: "u-run-as", full_name: "Risk lead", email: "risk@acme.example" }];
     if (path === "/organization-context/attack-surface/providers") return { providers: ["shodan"] };
     if (path === "/organization-context/pirs") return { pirs: [], unavailable: null };
     if (path.startsWith("/organization-context/syncs") || path.startsWith("/organization-context/sources")) return [];
@@ -91,6 +93,23 @@ describe("CtemInventory Exposure policy tab", () => {
     // No Edit for a reader, and no sentence pointing at one.
     expect(screen.queryByTestId("settings.organization.edit-prioritization_policy")).toBeNull();
     expect(screen.queryByText(/Edit to start from the recommended policy/)).toBeNull();
+  });
+
+  it("renders for a CTEM viewer whose evidence health pass runs as a named user, the name read from the directory (#5130)", async () => {
+    auth.isAdmin = false;
+    const before = PROFILE.profile as Record<string, unknown>;
+    PROFILE.profile = { ...PROFILE.profile, evidence_health: { enabled: true, integration: "", run_as_user_id: "u-run-as" } } as typeof PROFILE.profile;
+    try {
+      page();
+      expect(await screen.findByText("Evidence health")).toBeTruthy();
+      expect(screen.queryByText("Failed to load this section")).toBeNull();
+      const called = get.mock.calls.map(([path]) => String(path));
+      // Never the administrators' user list: the one id goes through the person directory.
+      expect(called.filter((path) => USER_LIST.test(path))).toEqual([]);
+      expect(called.some((path) => path.startsWith("/users/directory?ids=u-run-as"))).toBe(true);
+    } finally {
+      PROFILE.profile = before as typeof PROFILE.profile;
+    }
   });
 
   it("opens the policy thresholds from the policy card's own Edit for an administrator (UX r1 B2 on #1540)", async () => {

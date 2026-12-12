@@ -918,7 +918,10 @@ explained. A single-platform answer draws the card as before.
 - A recompute never builds a case (#1529). The two ways into a case are a signal
   the scope gate kept (`ctem_case_loop.open_from_signal`) and a split by a
   person or an agent (`create_manual_case`, `create_ctem_case`);
-  `tests/test_ctem_case_creation_paths.py` holds it. Each source issue whose fix
+  `tests/test_ctem_case_creation_paths.py` holds it. Two named exceptions sit
+  outside them: the demo copy (`ctem_case_demo.clone_case`, #3475) and the
+  subject case of a PIR desk draft or rule that names no threat
+  (`pir_desk_case_fold.open_subject_case`, #5122), which has no signal to gate. Each source issue whose fix
   no case holds is recorded as one signal (`services/ctem_source_signals.py`,
   intake `listener`, recorder `system`), idempotent on source, external id and
   fix key: an OpenCTI vulnerability on inventory software is `new_vulnerability`,
@@ -1254,8 +1257,14 @@ then the existing AI assessment and facts grid unchanged.
   (`ctem_cases.owner_routed`, `routed_mark`) is stale: not routed by this version, or routed to a fallback before
   its organization's owner texts changed (`owner_fingerprint`: asset group owners, primary asset owners, the
   instance default; a sync that rewrites the same owners keeps it). An `owner` event is written only when the owner
-  or the owning team changes, never for a routing that lands on the same owner (#3892); no platform event, no agent
-  run; a case where a person ever set or cleared the owner is never touched.
+  or the owning team changes, or when the same owner is found for another reason than the case's newest system
+  `owner` event (#5125: routing version 5, so a case re-routed on its own assets never keeps the basis it was opened
+  on); never for a routing that lands on the same owner for the same reason or on a kept owner (#3892); no platform event, no agent
+  run; a case where a person ever set or cleared the owner is never touched. The affected assets a route reads
+  are the case's own, as the case page shows them (`case_signal_asset_names`, #5145, routing version 6): each
+  signal's asset subject, its scope's asset sources and the inventory assets its gate decision matched
+  (`decision_assets`: a Defender signal names its host only there), over up to `ROUTE_SIGNALS` signals of the case;
+  the assets running the product (`running_asset_names`) only when the signals name no asset at all (#5114).
 - **Team owner (#2577)**: an asset group or primary asset owner text that names a platform group (its name,
   case-insensitive) with an active member routes the case to that team: `ctem_cases.owner_group_id` (nullable,
   `ON DELETE SET NULL`) holds the group, `owner_user_id` its lead (first active manager, else first active member

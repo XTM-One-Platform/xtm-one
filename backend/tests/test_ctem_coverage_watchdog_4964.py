@@ -406,55 +406,9 @@ async def test_a_withdrawn_case_never_waits_with_no_open_decision(monkeypatch: p
     assert linked["links"][0]["url"].endswith(f"/scenarios/{_SCENARIO_ID}")
 
 
-def test_a_case_stranded_by_a_withdrawal_before_5055_is_found() -> None:
-    asked = _event("loop_requested", _NOW, reason=watchdog.WITHDRAWN_RESULT)
-    note = _event("note", _NOW, reason=f"{watchdog.NOTE_MARK} ({_COVERAGE}) after 30 minutes")
-    assert watchdog.stranded_by_withdrawal([_package(), note, asked]) is True
-    # A row written later (a loop step, a new ask) means the case moved on.
-    step = _event("state_changed", _NOW + timedelta(minutes=3))
-    assert watchdog.stranded_by_withdrawal([_package(), asked, step]) is False
-    other = _event("loop_requested", _NOW, reason="approved re-scope")
-    assert watchdog.stranded_by_withdrawal([_package(), other]) is False
-    assert watchdog.stranded_by_withdrawal([_package()]) is False
-
-
-class _ReaskSession(_Session):
-    def __init__(self, cases: list[Any]) -> None:
-        super().__init__()
-        self.cases = cases
-
-    async def execute(self, _stmt: Any) -> Any:
-        cases = self.cases
-        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: cases))
-
-
-async def test_the_upgrade_repair_asks_a_stranded_case_again_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_cases_store as store
-
-    stranded, moved_on = _loop_case(), _loop_case()
-    asked_at = _NOW - timedelta(hours=1)
-    history: dict[Any, list[Any]] = {
-        stranded.id: [_package(), _event("loop_requested", asked_at, reason=watchdog.WITHDRAWN_RESULT)],
-        moved_on.id: [
-            _package(),
-            _event("loop_requested", asked_at, reason=watchdog.WITHDRAWN_RESULT),
-            _event("state_changed", asked_at + timedelta(minutes=2)),
-        ],
-    }
-
-    async def _events_of(_db: Any, ids: list[Any]) -> dict[Any, list[Any]]:
-        return {key: history[key] for key in ids}
-
-    monkeypatch.setattr(store, "events_of", _events_of)
-    db = _ReaskSession([stranded, moved_on])
-    asked, pending = await watchdog.reask_stranded(db, now=_NOW)
-    assert asked == 1
-    assert [data["case_id"] for _n, data, _e in pending.items] == [str(stranded.id)]
-    assert pending.items[0][1]["requested_by"] == "system"
-    # Idempotent: the new ask is written after the withdrawal's, so a second pass asks nothing.
-    history[stranded.id] = [*history[stranded.id], *db.added]
-    again, more = await watchdog.reask_stranded(_ReaskSession([stranded, moved_on]), now=_NOW + timedelta(hours=1))
-    assert again == 0 and more.items == []
+def test_the_one_off_reask_repair_is_gone() -> None:
+    # #5124: the #5055 boot re-ask only had cases to act on in builds after 1.261210.1.
+    assert not hasattr(watchdog, "run_upgrade_repair") and not hasattr(watchdog, "reask_stranded")
 
 
 def test_the_delay_is_a_setting_with_a_30_minute_default() -> None:

@@ -222,9 +222,12 @@ class SignalSourceEnable(BaseModel):
 @router.get("/sources")
 async def list_ctem_signal_sources(
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_admin),
+    user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     """The platform signal sources XTM One provisions, with switch, run-as, status and reason (#2434).
+
+    Read by every CTEM right (the router's dependency, #5130): a viewer sees the configuration read only;
+    the switches stay administrator routes. No credential is in the row.
 
     One row per provisioned ``(provider, kind)`` and connected integration of
     that provider; a source never switched on reads ``off``.
@@ -427,9 +430,9 @@ def _with_url(item: dict[str, Any]) -> dict[str, Any]:
 @router.get("/webhook-sources")
 async def list_ctem_webhook_sources(
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_admin),
+    user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """The generic signed webhook sources of the trigger paths (#2506), never their secrets."""
+    """The generic signed webhook sources of the trigger paths (#2506), never their secrets; every CTEM right (#5130)."""
     _require_xtm_one()
     from app.services import ctem_webhook_sources as webhook_sources
 
@@ -567,9 +570,9 @@ def _routes_of(body: SignalRoutesChange) -> list[Any]:
 @router.get("/routes")
 async def list_ctem_signal_routes(
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_admin),
+    user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """The explicit signal routes of the organization (#4686), who wrote each and when.
+    """The explicit signal routes of the organization (#4686), who wrote each and when; every CTEM right (#5130).
 
     No recording point reads them yet: until the routes take over from the exclusion lists, this
     is the routing being built, not the one in force.
@@ -663,9 +666,9 @@ def _refs_of(body: AddedSourcesChange) -> list[Any]:
 
 @router.get("/added-sources/catalog")
 async def ctem_added_source_catalog(
-    user: User = Depends(require_admin),
+    user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """The providers that produce signals (#4686): their sources and the paths each can feed, the suggested ones."""
+    """The providers that produce signals (#4686): their sources and the paths each can feed; every CTEM right (#5130)."""
     _require_xtm_one()
     from app.services import ctem_added_sources as added
 
@@ -684,9 +687,11 @@ async def list_ctem_added_sources(
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_admin),
+    user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     """One page of the signal sources a person added (#4686), searched, filtered and sorted on the server.
+
+    Every CTEM right reads it (#5130); adding, pausing, resuming and removing stay administrator routes.
 
     ``provider`` may repeat (the Provider filter is multi-select); ``integration_id`` with one ``provider``
     reads one source (its page). Each row carries the paths it feeds, its

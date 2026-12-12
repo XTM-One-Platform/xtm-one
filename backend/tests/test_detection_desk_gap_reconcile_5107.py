@@ -193,10 +193,12 @@ async def test_the_pass_runs_once_per_window(monkeypatch: pytest.MonkeyPatch) ->
     assert ran == [True]
 
 
-def test_the_upgrade_version_is_bumped_so_existing_tenants_are_repaired() -> None:
-    # #5107 reopen: the repair runs again on the next worker start of every tenant.
-    assert rec.UPGRADE_VERSION == "5107.2"
-    assert rec.UPGRADE_MARKER_KEY.endswith(":5107.2")
+def test_the_background_pass_is_the_single_runner() -> None:
+    # #5124: the one-off boot repair is gone; the pass reconciles every window.
+    from app.services import ctem_upgrade_repairs
+
+    assert not hasattr(rec, "run_upgrade_repair")
+    assert "ctem-detection-desk-gap-reconcile" not in [name for name, _ in ctem_upgrade_repairs._repairs()]
 
 
 # ── clause 4: the gaps that left for good move out of the main value ──

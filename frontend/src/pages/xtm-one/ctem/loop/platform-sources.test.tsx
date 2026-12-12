@@ -23,6 +23,8 @@ vi.mock("@/hooks/api/useIntegrationApi", () => ({ useIntegrations: () => ({ data
 vi.mock("@/hooks/api/useAuthApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useAuthApi")>()),
   useUsers: () => ({ data: [{ id: "u-1", email: "soc@acme.example", full_name: "SOC lead", is_active: true }] }),
+  // The run-as name is read from the person directory (#5130).
+  useUserDirectoryByIds: () => ({ data: [{ id: "u-1", email: "soc@acme.example", full_name: "SOC lead" }] }),
   useModuleRunAsCandidates: () => ({
     data: [
       { id: "u-1", name: "SOC lead", email: "soc@acme.example", is_self: false, selectable: true, reason: null },

@@ -118,8 +118,21 @@ LOST_TO_RESTARTS_KEY = "lost_to_restarts"
 #: event as ``partial`` true and ``completed_calls``, so a listener tells it from a task that never ran.
 CANCELLED_AFTER_WORK_KEY = "cancelled_after_work"
 
+#: ``trigger_context`` key set on a run the orchestration engine dead-lettered after its attempt worked
+#: (#5133): ``{"completed_calls": N, "stop_reason": "deadline" | None}``. Carried on its ``run.failed``
+#: event as ``partial`` true, ``completed_calls`` and ``stop_reason``, so a listener tells it from a run
+#: that never acted.
+DEAD_LETTER_WORK_KEY = "dead_letter_work"
+
+#: The ``stop_reason`` of a run its orchestration deadline dead-lettered (#5133).
+DEADLINE_STOP_REASON = "deadline"
+
+#: The last message of the log kept for a run dead-lettered after it worked (#5133).
+DEAD_LETTER_DEADLINE_NOTE = "Run stopped at its deadline: the calls above are what it did before it was stopped."
+DEAD_LETTER_NOTE = "Run stopped by the orchestration engine: the calls above are what it did before it was stopped."
+
 #: The ``trigger_context`` keys this module writes; a retry run starts without them.
-RESUME_STATE_KEYS = (RESUMES_KEY, HANDED_BACK_KEY, RESUME_CREDIT_KEY)
+RESUME_STATE_KEYS = (RESUMES_KEY, HANDED_BACK_KEY, RESUME_CREDIT_KEY, DEAD_LETTER_WORK_KEY)
 
 
 def execution_max_attempts() -> int:
@@ -460,6 +473,81 @@ def lost_to_restarts_of(trigger_context: Any) -> dict[str, int] | None:
     """The :data:`LOST_TO_RESTARTS_KEY` record of a run, else ``None``."""
     record = trigger_context.get(LOST_TO_RESTARTS_KEY) if isinstance(trigger_context, dict) else None
     return record if isinstance(record, dict) else None
+
+
+def dead_letter_work_of(trigger_context: Any) -> dict[str, Any] | None:
+    """The :data:`DEAD_LETTER_WORK_KEY` record of a run, else ``None`` (#5133)."""
+    record = trigger_context.get(DEAD_LETTER_WORK_KEY) if isinstance(trigger_context, dict) else None
+    return record if isinstance(record, dict) else None
+
+
+def _logged_actions(messages: list[Any]) -> list[dict[str, Any]]:
+    """The tool calls of a replayed transcript, for ``actions_taken`` of a dead-lettered run (#5133).
+
+    The shape the engine writes (``assignment_engine._actions_taken``) without its tool surface,
+    which a dead letter no longer has: ``source`` is ``unknown`` (as ``get_tool_source`` answers an
+    unknown name), and a call the tool-call budget cut never ran and is not an action.
+    """
+    from app.services.tool_tracking import _budget_cut_call_ids
+
+    actions: list[dict[str, Any]] = []
+    for index, message in enumerate(messages):
+        if getattr(message, "role", None) != "assistant" or not getattr(message, "tool_calls", None):
+            continue
+        cut = _budget_cut_call_ids(messages, index)
+        for call in message.tool_calls:
+            if call.id in cut:
+                continue
+            actions.append({"tool": call.name, "arguments": call.arguments or {}, "source": "unknown"})
+    return actions
+
+
+async def keep_dead_letter_work(run: Any, *, deadline: bool) -> int:
+    """Write what the checkpoint of a dead-lettered *run* holds onto its record; never raises (#5133).
+
+    Called by the dead letter before :func:`discard`: a run the engine gave up on (its deadline
+    blown mid-run, its worker lost with no attempt left) never reaches the engine's own failure
+    handler, so without this its tool calls die with the checkpoint. The completed rounds become
+    ``run.messages`` (closed by a note saying the run was stopped) and ``actions_taken`` when the
+    run recorded none; the count of completed calls and the stop reason (``deadline`` when
+    *deadline*) are recorded under :data:`DEAD_LETTER_WORK_KEY` for its ``run.failed`` event.
+    The transcript keeps the run's secrets as markers, as the checkpoint stores them.
+
+    Returns the calls the run completed, 0 when the checkpoint holds nothing or cannot be read:
+    a failed read never blocks the failure.
+    """
+    try:
+        replay = await load_replay(run.id)
+        messages = list(replay.resumed.messages)
+        calls = replay.completed_calls
+        if not messages and not calls:
+            return 0
+        if messages and not getattr(run, "messages", None):
+            from app.services.builtin_tools import serialize_messages
+
+            note = DEAD_LETTER_DEADLINE_NOTE if deadline else DEAD_LETTER_NOTE
+            run.messages = [*serialize_messages(messages), {"role": "assistant", "content": note}]
+        if messages and not getattr(run, "actions_taken", None):
+            run.actions_taken = _logged_actions(messages)
+        calls = max(calls, len(getattr(run, "actions_taken", None) or ()))
+        if calls > 0:
+            run.trigger_context = {
+                **(run.trigger_context or {}),
+                DEAD_LETTER_WORK_KEY: {
+                    "completed_calls": calls,
+                    "stop_reason": DEADLINE_STOP_REASON if deadline else None,
+                },
+            }
+            if deadline:
+                run.stop_reason = DEADLINE_STOP_REASON
+        return calls
+    except Exception as exc:
+        logger.warning(
+            "Dead-lettered assignment run %s: its checkpointed work could not be kept: %s",
+            getattr(run, "id", None),
+            exc,
+        )
+        return 0
 
 
 def cancelled_after_work_of(trigger_context: Any) -> dict[str, int] | None:

@@ -822,6 +822,8 @@ async def run_event_data(run: Any, *, reason: str, error: str | None = None, nam
         cancelled_completed_calls=getattr(run, "cancelled_completed_calls", None),
         # Every tool call the run made, so a listener tells an idle run from a working one (#4547).
         actions=_recorded_actions(run),
+        # A run the engine dead-lettered after its attempt worked (#5133).
+        dead_letter_work=(assignment_run_resume.dead_letter_work_of(context) if reason == "failed" else None),
         participant_agent_ids=participant_agent_ids,
         workspace_ids=workspace_ids,
         personal_owner_ids=personal_owner_ids,

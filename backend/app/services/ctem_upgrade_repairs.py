@@ -39,7 +39,7 @@ WEB_GRACE_SECONDS = 90.0
 
 def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
     """The repairs, in the order they run: (task name, coroutine function)."""
-    from app.services import ctem_coverage_watchdog, ctem_family_key_repair, ctem_finding_subject_repair
+    from app.services import ctem_family_key_repair, ctem_finding_subject_repair
     from app.services.ctem_case_side_findings import run_upgrade_repair as side_finding_backfill
     from app.services.ctem_cases_store import run_merged_work_cleanup
     from app.services.ctem_copy_simulation import run_upgrade_sweep
@@ -53,7 +53,6 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
     from app.services.ctem_past_due_repair import run_upgrade_repair as past_due
     from app.services.ctem_scope_gate_backfill import run_upgrade_repair as vulnerability_backfill
     from app.services.ctem_signal_routes_upgrade import run_upgrade_repair as signal_routes
-    from app.services.detection_desk_gap_reconcile import run_upgrade_repair as desk_gap_reconcile
     from app.services.pir_desk_case_fold import run_upgrade_repair as pir_desk_case_fold
     from app.services.work_item_case_decision_fold import run_upgrade_repair as case_decision
 
@@ -61,8 +60,6 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
         ("ctem-family-key-repair", ctem_family_key_repair.run_upgrade_repair),
         ("ctem-finding-subject-repair", ctem_finding_subject_repair.run_upgrade_repair),
         ("ctem-detection-gap-merge", run_upgrade_merge),
-        # #4897: the desk's open gaps keyed, folded and cleared of cancelled remediations, after the merge.
-        ("ctem-detection-desk-gap-reconcile", desk_gap_reconcile),
         ("ctem-past-due-repair", past_due),
         # #4802: the items another case's close cancelled, reopened while their own case is open.
         ("ctem-cross-case-cancel-repair", cross_case_cancel),
@@ -78,11 +75,9 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
         ("ctem-executor-refile-repair", executor_refile),
         # #4686: the sources and routes in effect today, written once (the rows are the marker).
         ("ctem-signal-routes-upgrade", signal_routes),
-        # #5055: the cases a coverage watchdog withdrawal left with no loop run, asked again once.
-        ("ctem-coverage-watchdog-reask", ctem_coverage_watchdog.run_upgrade_repair),
         # #4994: the side findings marked in the notes of recently closed cases, recorded as signals.
         ("ctem-side-finding-backfill", side_finding_backfill),
-        # The longest (16 minutes on ctem.one, 10 Dec 2026) last, so it never delays the others.
+        # The longest (16 minutes on a large tenant) last, so it never delays the others.
         ("ctem-vulnerability-backfill", vulnerability_backfill),
     ]
 

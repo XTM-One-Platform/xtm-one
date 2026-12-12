@@ -180,14 +180,9 @@ async def _card(sessions: Any, world: dict[str, Any], key: str, description: str
         return card.id
 
 
-async def _named_threat(db: Any, reader: uuid.UUID, oid: str) -> pir.Entity:
-    """The #5088 backfill's read: every fold case's subject is the threat APT-Y (no OpenCTI in a test)."""
-    return pir.Entity(oid=oid, entity_type="intrusion-set", name="APT-Y")
-
-
 async def _repair(sessions: Any, read: pir.EntityReader) -> dict[str, Any]:
     async with sessions() as session:
-        counts = await pir.fold_pir_desk_cards(session, now=NOW, read=read, lookup=_named_threat)
+        counts = await pir.fold_pir_desk_cards(session, now=NOW, read=read)
         await session.commit()
         return counts
 
@@ -211,7 +206,8 @@ async def test_a_pre_signal_draft_card_on_a_not_relevant_threat_is_cancelled_by_
 
 
 @pytest.mark.integration
-async def test_a_draft_card_naming_its_threat_is_linked_without_any_opencti_read() -> None:
+async def test_a_draft_card_naming_its_threat_is_linked_when_opencti_is_unread() -> None:
+    """#5122: OpenCTI is asked first (the card's own threat); unread, the ids the card names are the fallback."""
     async with _database() as sessions:
         world = await _people(sessions)
         case_id = await _listener_case(sessions, world, state="resolved", resolution="fixed")
@@ -219,7 +215,7 @@ async def test_a_draft_card_naming_its_threat_is_linked_without_any_opencti_read
         read = _reader()
         counts = await _repair(sessions, read)
         assert counts["kept_closed"] == 1 and counts["unresolved"] == 0, counts
-        assert read.calls == []  # type: ignore[attr-defined]
+        assert read.calls == ["draft"]  # type: ignore[attr-defined]
         async with sessions() as session:
             card = await session.get(WorkItem, draft)
             assert card is not None and card.payload["ctem_case_id"] == str(case_id)

@@ -15,6 +15,8 @@
  * page's More actions menu uses too (#1751): one dialog and one endpoint per
  * action, whichever surface opens it. The action list itself is
  * `case-actions.ts`.
+ *
+ * A person without the CTEM decide right (a CTEM viewer) gets none of them (#5130).
  */
 import { useState } from "react";
 import { Textarea } from "@filigran/design-system";
@@ -35,6 +37,7 @@ import {
   type CtemCaseSummary,
   type CtemCaseUpdate,
 } from "@/hooks/api/useCtemCasesApi";
+import { useCtemRights } from "@/hooks/useCtemRights";
 import { useFormatter } from "@/i18n";
 import type { UserDirectoryItem } from "@/types";
 import { acceptanceMaxDay } from "./case-acceptance";
@@ -349,8 +352,12 @@ export function CasesBulkActions({
   only?: "assign" | "due";
 }) {
   const { t_i18n } = useFormatter();
+  const { decide } = useCtemRights();
   const { open, start, dialogs, pending } = useCaseActionDialogs({ cases, onDone });
   const count = cases.length;
+
+  // A CTEM viewer gets no case action anywhere this bar is drawn (#5130): the server refuses them.
+  if (!decide) return null;
 
   return (
     <>

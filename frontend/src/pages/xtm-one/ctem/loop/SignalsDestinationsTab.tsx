@@ -43,7 +43,7 @@ import {
   type DestinationModuleView,
   type DestinationPreview,
 } from "@/hooks/api/useCtemSignalsApi";
-import { useAuth } from "@/hooks/useAuth";
+import { useCtemRights } from "@/hooks/useCtemRights";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { CTEM_PRODUCT_INFO, INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
@@ -100,21 +100,39 @@ function toggle(list: string[], value: string, on: boolean): string[] {
  * A module that did not answer, said in the person's language with the fix (UX r1 B1/B2 on #4816): the named state in
  * the error token, a link to Integrations, and the module's own cause kept visible as a secondary line, never masked.
  */
-function ModuleNoAnswer({ module, cause, lastRun, onRetry }: { module: string; cause: string; lastRun?: boolean; onRetry?: () => void }) {
+function ModuleNoAnswer({
+  module,
+  cause,
+  lastRun,
+  onRetry,
+  admin = true,
+}: {
+  module: string;
+  cause: string;
+  lastRun?: boolean;
+  onRetry?: () => void;
+  /** A CTEM viewer (#5130 UX r1 B1) reads the state alone: the fix in Integrations is an administrator's. */
+  admin?: boolean;
+}) {
   const { t_i18n } = useFormatter();
   const name = moduleName(module);
+  const message = admin
+    ? lastRun
+      ? t_i18n("The last run to {module} failed: check its Base URL and token in Integrations.", { module: name })
+      : t_i18n("{module} did not answer: check its Base URL and token in Integrations.", { module: name })
+    : lastRun
+      ? t_i18n("The last run to {module} failed.", { module: name })
+      : t_i18n("{module} did not answer.", { module: name });
   return (
     <div className="space-y-1" data-testid="ctem-destination-no-answer" role="alert">
-      <p className="content-base text-feedback-error-primary">
-        {lastRun
-          ? t_i18n("The last run to {module} failed: check its Base URL and token in Integrations.", { module: name })
-          : t_i18n("{module} did not answer: check its Base URL and token in Integrations.", { module: name })}
-      </p>
+      <p className="content-base text-feedback-error-primary">{message}</p>
       {cause && <p className="content-compact break-words text-default-secondary">{cause}</p>}
       <div className="flex flex-wrap items-center gap-3 content-compact">
-        <Link to="/integrations" className="text-accent hover:underline">
-          {t_i18n("Open Integrations")}
-        </Link>
+        {admin && (
+          <Link to="/integrations" className="text-accent hover:underline">
+            {t_i18n("Open Integrations")}
+          </Link>
+        )}
         {onRetry && (
           <Button size="sm" variant="secondary" onClick={onRetry}>
             {t_i18n("Retry")}
@@ -488,8 +506,12 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
       </CardHeader>
       <CardContent className="flex flex-1 flex-col gap-3 content-base">
         <p className="text-default-secondary">{t_i18n(DESTINATION_PURPOSE[module])}</p>
-        {state === "not_connected" && <p className="text-default-secondary">{t_i18n("Connect {module} in Integrations to push findings to it.", { module: name })}</p>}
-        {state === "unreachable" && <ModuleNoAnswer module={module} cause={view?.unreachable_cause ?? ""} onRetry={onRetry} />}
+        {state === "not_connected" && (
+          <p className="text-default-secondary">
+            {admin ? t_i18n("Connect {module} in Integrations to push findings to it.", { module: name }) : t_i18n("{module} is not connected.", { module: name })}
+          </p>
+        )}
+        {state === "unreachable" && <ModuleNoAnswer module={module} cause={view?.unreachable_cause ?? ""} onRetry={onRetry} admin={admin} />}
         {state === "not_supported" && <p className="text-default-secondary">{t_i18n("Module does not support this push yet")}</p>}
         {run && (state === "on" || state === "paused") && (
           <dl className="grid grid-cols-2 gap-2" data-testid="ctem-destination-counts">
@@ -561,7 +583,7 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
             )}
             {run.error && (
               <div className="col-span-2">
-                <ModuleNoAnswer module={module} cause={run.error} lastRun />
+                <ModuleNoAnswer module={module} cause={run.error} lastRun admin={admin} />
               </div>
             )}
           </dl>
@@ -624,8 +646,9 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
 
 export function SignalsDestinationsTab() {
   const { t_i18n } = useFormatter();
-  const { isAdmin: admin } = useAuth();
-  const { data, isError, refetch } = useDestinationModules(admin);
+  // Every CTEM right reads the destinations (#5130); `admin` keeps the switches and settings an administrator's.
+  const { configure: admin } = useCtemRights();
+  const { data, isError, refetch } = useDestinationModules();
   const byModule = new Map((data?.modules ?? []).map((m) => [m.module, m]));
   return (
     // The @container makes @3xl:grid-cols-3 apply: three cards side by side at 1080 and 1728 (UX r1 B4 on #4670).

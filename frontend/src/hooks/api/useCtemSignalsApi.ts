@@ -476,7 +476,7 @@ export interface CtemWebhookSourceCreate {
   mapping: { id: string; label?: string | null; severity?: string | null };
 }
 
-/** The webhook sources, administrators only. */
+/** The webhook sources. Every CTEM right reads it; writes are administrators only (#5130). */
 export function useCtemWebhookSources(enabled = true) {
   return useQuery<{ sources: CtemWebhookSource[] }>({
     queryKey: ["ctem-signals", "webhook-sources"],
@@ -608,7 +608,7 @@ export interface CtemPlatformSourceObject {
   path_label?: string;
 }
 
-/** The platform signal sources, administrators only (the API answers 403 to anyone else). */
+/** The platform signal sources. Every CTEM right reads it; writes are administrators only (#5130). */
 export function useCtemPlatformSources(enabled = true) {
   return useQuery<{ sources: CtemPlatformSource[] }>({
     queryKey: ["ctem-signals", "platform-sources"],
@@ -780,7 +780,7 @@ export function useOpenCtiDestinationMarkings(runAsUserId: string, enabled = tru
   });
 }
 
-/** The three destination modules with their live state, administrators only (#4787). */
+/** The three destination modules with their live state. Every CTEM right reads it; writes are administrators only (#5130). */
 export function useDestinationModules(enabled = true) {
   return useQuery<{ modules: DestinationModuleView[]; not_supported_text: string }>({
     queryKey: ["exposure-findings", "destination-modules"],
@@ -883,7 +883,7 @@ export interface ExposureDestination {
   last_success_at: string | null;
 }
 
-/** The destinations findings are pushed to, administrators only (the signals configuration Overview, #4786). */
+/** The destinations findings are pushed to. Every CTEM right reads it; writes are administrators only (#5130). */
 export function useExposureDestinations(enabled = true) {
   return useQuery<{ destinations: ExposureDestination[] }>({
     queryKey: ["exposure-findings", "destinations"],
@@ -952,7 +952,7 @@ export interface CtemRouteRef {
   integration_id: string;
 }
 
-/** The providers that produce signals, for the Add source dialog (#4686). Administrators only. */
+/** The providers that produce signals, for the Add source dialog (#4686). Every CTEM right reads it; writes are administrators only (#5130). */
 export function useCtemSourceCatalog(enabled = true) {
   return useQuery<{ providers: CtemCatalogProvider[] }>({
     queryKey: ["ctem-signals", "added-sources", "catalog"],
@@ -964,7 +964,7 @@ export function useCtemSourceCatalog(enabled = true) {
   });
 }
 
-/** One page of the added signal sources, searched, filtered and paged on the server (#4686). Administrators only. */
+/** One page of the added signal sources, searched, filtered and paged on the server (#4686). Every CTEM right reads it; writes are administrators only (#5130). */
 export function useCtemAddedSources(query: CtemAddedSourcesQuery, enabled = true) {
   const params = new URLSearchParams({ offset: String(query.offset), limit: String(query.limit) });
   if (query.q?.trim()) params.set("q", query.q.trim());
@@ -1001,7 +1001,7 @@ export async function readEveryAddedSource(): Promise<CtemAddedSource[]> {
   }
 }
 
-/** Every added signal source, unfiltered and unpaged, for the routing matrix (#4686 slice 3c). Administrators only. */
+/** Every added signal source, unfiltered and unpaged, for the routing matrix (#4686 slice 3c). Every CTEM right reads it; writes are administrators only (#5130). */
 export function useEveryCtemAddedSource(enabled = true) {
   return useQuery<CtemAddedSource[]>({
     queryKey: ["ctem-signals", "added-sources", "every"],
@@ -1052,7 +1052,7 @@ export interface CtemSignalRoute extends CtemRouteRef {
   created_at: string | null;
 }
 
-/** The explicit signal routes of the organization (#4686). Administrators only. */
+/** The explicit signal routes of the organization (#4686). Every CTEM right reads it; writes are administrators only (#5130). */
 export function useCtemSignalRoutes(enabled = true) {
   return useQuery<{ routes: CtemSignalRoute[] }>({
     queryKey: ["ctem-signals", "routes"],
