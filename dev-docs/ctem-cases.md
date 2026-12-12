@@ -982,7 +982,18 @@ explained. A single-platform answer draws the card as before.
   decision is counted. A person's merge (`actor_kind="user"`, the API)
   cancels an item a run holds too; an agent's or the loop's merge leaves it
   to its run. The boot cleanup `run_merged_work_cleanup` ends, once, the
-  work a merge left before the fix (idempotent). Manual split: the user picks member issues; the new case
+  work a merge left before the fix (idempotent). A system re-keying is no
+  duplicate merge (#5112): `merge_cases(carry_work=True)` re-points the merged case's open items and armed
+  timers to the survivor instead of cancelling them, carries its
+  validations, exploitation, attack path and pricing, and lifts the survivor
+  to the furthest open state. A closed survivor (any of `CLOSED_STATES`) takes
+  the record but not the work, which is cancelled as in #4379: no loop runs
+  on a closed case. Every
+  merge ends a gate the survivor waits on with no open decision left
+  (`end_orphan_waits`, evidence `decision_withdrawn`). The boot repair
+  `ctem_fold_merge_repair` reopens, once, the work the #5088 fold cancelled,
+  and restores the survivor's state and validations from its history.
+  Manual split: the user picks member issues; the new case
   carries a pinned key `split:<uuid>` that owns those issue ids; recompute
   keeps them there while they stay open.
 - Split inheritance (#3111, `services/ctem_case_split_inherit.py`): unless the
