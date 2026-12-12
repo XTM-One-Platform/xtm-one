@@ -12,16 +12,65 @@
  * internet facing, last seen and status. Architecture, manufacturer, model and the agents or executors are not
  * captured yet, so they are not drawn.
  */
-import type { ComponentProps, ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import { Icon } from "@filigran/design-system";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Tip } from "@/components/ui/tooltip";
+import { useEffectiveOwners } from "@/hooks/api/useAssetOwnersApi";
+import { useAuth } from "@/hooks/useAuth";
 import type { AssetFieldOrigin, AssetSourceRecord, CanonicalAssetDetail } from "@/hooks/api/useOrganizationAssetsApi";
 import { useFormatter } from "@/i18n";
 import { formatCount } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
 import { assetCategoryLabel, assetFieldLabel, sourceLabel } from "./inventory";
 import { CategoryMark, OsMark, SourceLogo } from "./inventory-icons";
+import { OwnerPicker, assetPickerOwners, ownerDetail, ownerName, ownerOrigin } from "./AssetOwner";
+
+/** Sources whose `owner` is the person using the device (endpoint managers, EDRs): shown as the device user, never the owner (#5152). */
+const DEVICE_USER_SOURCES: ReadonlySet<string> = new Set(["intune", "tanium", "defender", "crowdstrike", "sentinelone"]);
+
+/**
+ * The owner of one asset (#5152): its name, where it comes from, and for an administrator a Change action opening
+ * the team and people picker. Every inventory reader sees it; nobody owning the asset says so.
+ */
+function AssetOwnerFact({ assetId }: { assetId: string }) {
+  const { t_i18n } = useFormatter();
+  const { isAdmin } = useAuth();
+  const [editing, setEditing] = useState(false);
+  const read = useEffectiveOwners([assetId]);
+  const effective = read.data?.items[assetId];
+  const labelId = `asset-owner-${assetId}`;
+  const name = ownerName(effective?.owner, t_i18n);
+  const values: ReactNode[] = read.isError
+    ? [<span key="unknown" className="text-default-secondary">{t_i18n("Owner unknown")}</span>]
+    : name
+      ? [name, <span key="detail" className="font-normal text-default-secondary">{[ownerDetail(effective?.owner, t_i18n), ownerOrigin(effective, t_i18n)].filter(Boolean).join(" \u00b7 ")}</span>]
+      : [<span key="none" className="font-normal text-default-secondary">{t_i18n("No owner")}</span>];
+  return (
+    <div className="min-w-0 space-y-2" data-testid="ctem-asset-owner">
+      <div className="flex min-w-0 items-start justify-between gap-2">
+        <span id={labelId} className="min-w-0">
+          <Fact icon="user" label={t_i18n("Owner")} values={values} />
+        </span>
+        {isAdmin && !editing && (
+          <Button variant="ghost" size="sm" onClick={() => setEditing(true)} aria-describedby={labelId} disabled={read.isLoading}>
+            {t_i18n("Change")}
+          </Button>
+        )}
+      </div>
+      {editing && (
+        <OwnerPicker
+          subject="asset"
+          id={assetId}
+          {...assetPickerOwners(effective)}
+          labelledBy={labelId}
+          onDone={() => setEditing(false)}
+        />
+      )}
+    </div>
+  );
+}
 
 type IconName = ComponentProps<typeof Icon>["name"];
 
@@ -156,8 +205,12 @@ export function AssetOverviewCard({ asset }: { asset: CanonicalAssetDetail }) {
     const text = assetFieldLabel(t_i18n, name, fieldText(fields, name));
     if (text) facts.push(<Fact key={name} icon={icon} label={t_i18n(label)} values={[text]} hint={origin(name)} />);
   }
-  const owner = fieldText(fields, "owner");
-  if (owner) facts.push(<Fact key="owner" icon="user" label={t_i18n("Owner")} values={[owner]} hint={origin("owner")} />);
+  facts.push(<AssetOwnerFact key="owner" assetId={asset.id} />);
+  // The person an endpoint manager reports on the device: its own field, never the owner (#5152).
+  const deviceUser = fieldText(fields, "owner");
+  const deviceSource = String(fields?.owner?.source ?? "");
+  if (deviceUser && DEVICE_USER_SOURCES.has(deviceSource))
+    facts.push(<Fact key="device_user" icon="user" label={t_i18n("Device user")} values={[deviceUser]} hint={origin("owner")} />);
   const group = fieldText(fields, "group");
   if (group) facts.push(<Fact key="group" icon="custom/asset-groups" label={t_i18n("Asset group")} values={[group]} hint={origin("group")} />);
   for (const { kind, icon } of IDENTIFIER_FACTS) {

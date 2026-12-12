@@ -144,7 +144,21 @@ default case owner, else none. Primary assets never give an owner. The `owner` a
 (`suggest_owner`): applied when its text is an active user's email or a platform group's name, else kept as an
 unresolved text for an administrator to map, and never over an owner a person set. Migration `o5150assetown01`
 converts the text owners of before as suggestions (unmatched ones listed as unresolved); the text columns stay until
-the readers move to the references (#5148, #5152).
+the readers move to the references.
+
+Reading and setting it: `POST /organization-context/assets/owners/effective` `{asset_ids}` (at most 500, any
+inventory reader) answers each asset's effective owner with its origin (`asset`, `asset_group` with `via_group`,
+`default`) and its contributors, each named (a person's full name and email, a team's name and member count);
+`GET /organization-context/asset-groups/{id}/owner` answers the owner set on a group. An administrator sets or clears
+one with `PUT /organization-context/assets/{id}/owner` (the asset by its id) or
+`PUT /organization-context/owners/{asset|asset_group}/{key}`, body `{user_id}` or `{group_id}` (empty clears). CTEM >
+Inventory shows the effective owner and its origin in the Owner column and on the asset and asset group pages for
+every reader; the administrator's Change opens a picker of teams then people, never free text. An owner set on the
+asset also answers `fallback`, what the asset resolves to once it is removed (the inherited group owner, else the
+default): the picker names that choice ("Use the inherited owner"), "No owner" only when nothing remains.
+`GET /organization-context/assets/owners/unresolved` (administrators) lists the suggested texts no account or team
+matched, each with the asset or group it names (`subject_id`, `subject_name`); the inventory sources page lists them
+with a Set owner picker per row. The device user a source reports stays its own field (Device user) on the asset page.
 
 ## 5. Groups
 
