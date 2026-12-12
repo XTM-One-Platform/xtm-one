@@ -18497,7 +18497,6 @@
   "Saving it makes your own platform token the one its runs read with.": "L'enregistrer fait de votre jeton de plateforme celui avec lequel ses exécutions lisent.",
   "Sync all": "Tout synchroniser",
   "Sync deleted": "Synchronisation supprimée",
-  "Sync run": "Synchronisation exécutée",
   "Sync saved": "Synchronisation enregistrée",
   "Syncs": "Synchronisations",
   "The day of the week the run starts.": "Le jour de la semaine où l'exécution démarre.",
@@ -18507,12 +18506,7 @@
   "The sync could not be saved": "La synchronisation n'a pas pu être enregistrée",
   "The sync could not run": "La synchronisation n'a pas pu s'exécuter",
   "The syncs could not run": "Les synchronisations n’ont pas pu s’exécuter",
-  "{count, plural, one {# sync failed} other {# syncs failed}}": "{count, plural, one {# synchronisation en échec} other {# synchronisations en échec}}",
-  "{count, plural, one {# sync ran with a warning} other {# syncs ran with a warning}}": "{count, plural, one {# synchronisation exécutée avec un avertissement} other {# synchronisations exécutées avec un avertissement}}",
-  "{count, plural, one {# sync started} other {# syncs started}}": "{count, plural, one {# synchronisation lancée} other {# synchronisations lancées}}",
   "Run all syncs": "Exécuter toutes les synchronisations",
-  "The sync ran and failed": "La synchronisation s'est exécutée et a échoué",
-  "The sync ran with a warning": "La synchronisation s'est exécutée avec un avertissement",
   "Signals left for the next run": "Signaux restants pour la prochaine exécution",
   "{count, plural, one {# signal left for the next run} other {# signals left for the next run}}": "{count, plural, one {# signal restant pour la prochaine exécution} other {# signaux restants pour la prochaine exécution}}",
   "The sync was not saved. Try again in a moment.": "La synchronisation n'est pas enregistrée. Réessayez dans un instant.",
@@ -24348,5 +24342,11 @@
   "Kind of finding not supported": "Type de constat non pris en charge",
   "About the cases configuration": "À propos de la configuration des cas",
   "Cases configuration sections": "Sections de la configuration des cas",
-  "How cases are prioritized, routed and synced with your ticketing. Every person who sees Cases reads it; administrators edit it.": "Comment les cas sont priorisés, attribués et synchronisés avec votre outil de tickets. Toute personne qui voit les cas la consulte ; les administrateurs la modifient."
+  "How cases are prioritized, routed and synced with your ticketing. Every person who sees Cases reads it; administrators edit it.": "Comment les cas sont priorisés, attribués et synchronisés avec votre outil de tickets. Toute personne qui voit les cas la consulte ; les administrateurs la modifient.",
+  "Running since {time}": "En cours depuis {time}",
+  "Sync running": "Synchronisation en cours",
+  "Sync queued": "Synchronisation en file d'attente",
+  "Syncs running": "Synchronisations en cours",
+  "{count, plural, one {# running} other {# running}}": "{count, plural, one {# en cours} other {# en cours}}",
+  "{count, plural, one {# sync could not be queued} other {# syncs could not be queued}}": "{count, plural, one {# synchronisation n'a pas pu être mise en file d'attente} other {# synchronisations n'ont pas pu être mises en file d'attente}}"
 }
