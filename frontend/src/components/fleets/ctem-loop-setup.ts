@@ -142,6 +142,12 @@ export interface DashboardSetupEntryFacts {
   fleetAutomationsOn: readonly (number | null | undefined)[] | null;
   /** The person's dismissed notices. */
   dismissed: readonly string[] | null | undefined;
+  /**
+   * Community Edition (AI not licensed): the hero already offers Start free
+   * trial and Activate license, so the setup nudge is not drawn (Sam, 12 Dec
+   * 2026, #5185). The CTEM loop fleet page keeps its own entry.
+   */
+  communityEdition?: boolean;
 }
 
 /**
@@ -153,6 +159,7 @@ export interface DashboardSetupEntryFacts {
  */
 export function dashboardSetupEntryShown(facts: DashboardSetupEntryFacts): boolean {
   if (!facts.canSetUp) return false;
+  if (facts.communityEdition) return false;
   if (facts.dismissed?.includes(SETUP_ENTRY_DISMISS_KEY)) return false;
   if (facts.statusLoading || facts.fleetAutomationsOn == null) return false;
   if (loopRuns(facts.status)) return false;
