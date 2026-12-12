@@ -8,6 +8,8 @@ from datetime import date
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from app.services import ctem_control_measurement as measurement
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_sources as sources
@@ -31,7 +33,10 @@ def test_a_defender_sync_counts_and_threat_intelligence_does_not() -> None:
 
 
 def test_an_excluded_source_does_not_count() -> None:
-    excluded = {"code_flaw": {("github", "listener")}, "new_vulnerability": {("github", "listener")}}
+    excluded: dict[str, set[tuple[str, ...]]] = {
+        "code_flaw": {("github", "listener")},
+        "new_vulnerability": {("github", "listener")},
+    }
     assert "github:listener" not in sources.measuring_source_keys({"github"}, excluded)
 
 
@@ -53,7 +58,7 @@ def test_complete_ask_carries_the_sources_on_a_never_measured_card() -> None:
     assert "github:listener" in str(out["context"]).splitlines()[0]
 
 
-async def test_complete_gate_ask_reads_the_measuring_sources(monkeypatch) -> None:
+async def test_complete_gate_ask_reads_the_measuring_sources(monkeypatch: pytest.MonkeyPatch) -> None:
     case = SimpleNamespace(
         id="c",
         trigger_path=measurement.CONTROL_DECAY,

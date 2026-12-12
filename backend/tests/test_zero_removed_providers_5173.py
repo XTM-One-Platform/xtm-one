@@ -35,7 +35,8 @@ class _Db:
 
 async def test_open_by_provider_folds_vendor_spellings_under_one_key() -> None:
     db = _Db([], [("opencti", 3), ("microsoft_defender", 4), ("defender", 2), ("GitHub", 5), ("", 9)])
-    assert await findings.open_by_provider(db, ORG) == {"defender": 6, "github": 5, "opencti": 3}
+    got = await findings.open_by_provider(db, ORG)  # type: ignore[arg-type]
+    assert got == {"defender": 6, "github": 5, "opencti": 3}
 
 
 async def test_a_zero_by_sources_names_the_providers_left_out_with_their_counts() -> None:
