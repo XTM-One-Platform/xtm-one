@@ -736,7 +736,8 @@ async def update_case(
         # #5151: the pending decision cards follow the new owner (damped), else its fallback chain.
         from app.services import ctem_decision_routing as decision_routing
 
-        await db.flush()
+        # No flush here: the routing savepoint (begin_nested) flushes the new owner first, and a
+        # failure there is logged, never raised, so the owner change cannot fail on routing.
         await decision_routing.move_pending_cards(db, case, now=now)
     if due_at is not None and due_at != case.due_at:
         db.add(
