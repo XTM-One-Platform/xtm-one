@@ -28,7 +28,7 @@ vi.mock("@/components/work-items/WorkItemDecisionCard", () => ({
   WorkItemDecisionCard: ({ item }: { item: { id: string } }) => <div data-testid="unified-decision-card" data-item={item.id} />,
 }));
 
-const { CaseClosure, CaseScoping, evidenceRequests, scopingSummaryAddsValue } = await import("./CasePhaseSections");
+const { CaseClosure, CaseScoping, evidenceRequests, scopingRecordHasContent, scopingSummaryAddsValue } = await import("./CasePhaseSections");
 const { isClosureDecision, isScopingDecision } = await import("./CaseWaitingGates");
 
 const RUN_ID = "b9cb1204-01ae-4b4e-bf7c-880b8b027b92";
@@ -458,6 +458,50 @@ describe("Scoping section (#2798)", () => {
       </MemoryRouter>,
     );
     expect(container.querySelector("[data-testid='ctem-case-scoping']")).toBeNull();
+  });
+
+  it("is left out for a record that holds the verdict alone (Sam, 12 Dec 2026, #5132)", () => {
+    const verdictOnly = scoping({ relevance: null, factors: [], hunts: [], summary: null, context_fields: [], assets: [] });
+    const { container } = renderWithProviders(
+      <MemoryRouter>
+        <CaseScoping state="analyzing" history={[]} scoping={verdictOnly} />
+      </MemoryRouter>,
+    );
+    expect(container.querySelector("[data-testid='ctem-case-scoping']")).toBeNull();
+    expect(scopingRecordHasContent(verdictOnly)).toBe(false);
+    // A not-applicable factor and an empty relevance say nothing either.
+    expect(
+      scopingRecordHasContent(
+        scoping({ relevance: { score: null, bar: 60, relevant: false, override: null }, factors: [{ name: "Region", score: null, applicable: false, basis: null }], hunts: [], summary: "" }),
+      ),
+    ).toBe(false);
+    // A summary that only restates the verdict adds nothing.
+    expect(scopingRecordHasContent(scoping({ relevance: null, factors: [], hunts: [], summary: "Proven affected." }))).toBe(false);
+  });
+
+  it("is drawn for a record with a hunt, a score or a summary (#5132)", () => {
+    const withHunt = scoping({ relevance: null, factors: [], summary: null });
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseScoping state="analyzing" history={[]} scoping={withHunt} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("ctem-case-scoping")).toBeInTheDocument();
+    expect(screen.getAllByTestId("ctem-case-scoping-hunt")).toHaveLength(1);
+    expect(scopingRecordHasContent(scoping({ factors: [], hunts: [], summary: null }))).toBe(true);
+    expect(scopingRecordHasContent(scoping({ relevance: null, factors: [], hunts: [], summary: "Seen on two hosts by the analyst." }))).toBe(true);
+  });
+
+  it("keeps the card for a waiting gate when the record holds the verdict alone (#5132)", () => {
+    state.byId["wi-scope"] = OPEN("wi-scope");
+    const verdictOnly = scoping({ relevance: null, factors: [], hunts: [], summary: null });
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseScoping state="waiting_decision" gates={[rec({})]} history={[]} scoping={verdictOnly} />
+      </MemoryRouter>,
+    );
+    const section = screen.getByTestId("ctem-case-scoping");
+    expect(within(section).queryByTestId("ctem-case-scoping-verdict")).toBeNull();
   });
 });
 

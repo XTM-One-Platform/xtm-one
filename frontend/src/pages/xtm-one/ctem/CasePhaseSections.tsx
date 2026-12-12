@@ -182,6 +182,23 @@ export function scopingSummaryAddsValue(summary: string | null | undefined, said
   return repeated / words.length < 0.8;
 }
 
+/** The applicable factors of a scoping record (#5128): a not-applicable factor is not drawn. */
+function applicableFactors(record: CtemCaseScopingRecord): CtemCaseScopingRecord["factors"] {
+  return record.factors.filter((factor) => factor.applicable !== false && factor.name);
+}
+
+/**
+ * Whether a scoping record says more than its verdict (Sam, 12 Dec 2026, #5132): a relevance score, a factor,
+ * a hunt or a summary that adds to the verdict. A record with the verdict alone draws nothing, so the Scoping card is not drawn for it.
+ */
+export function scopingRecordHasContent(record: CtemCaseScopingRecord | null | undefined): boolean {
+  if (!record) return false;
+  if (record.relevance?.score != null) return true;
+  if (applicableFactors(record).length > 0 || record.hunts.length > 0) return true;
+  // A summary that restates the verdict says nothing more.
+  return scopingSummaryAddsValue(record.summary, [record.verdict]);
+}
+
 /** The mark of a hunt source (#5128): the module emblem of OpenCTI, OpenAEV and OpenCRQ, else the catalog logo. */
 function HuntSourceMark({ source }: { source: string }) {
   const key = validationProviderKey(source);
@@ -246,7 +263,7 @@ function ScopingRecord({ record }: { record: CtemCaseScopingRecord }) {
         : t_i18n("Relevance {score}", { score: count(relevance.score) })
       : null;
   // A not-applicable factor is not drawn (#5128): the chips say why the case is relevant.
-  const factors = record.factors.filter((factor) => factor.applicable !== false && factor.name);
+  const factors = applicableFactors(record);
   const summaryShown =
     !!record.summary &&
     scopingSummaryAddsValue(record.summary, [
@@ -394,7 +411,9 @@ export function CaseScoping({ state, gates, otherDecisions, history, personName,
   const decided = decidedRecords(gates, [SCOPING_GATE]);
   const requests = evidenceRequests(history);
   const waiting = waitingGateRecords(state, gates, otherDecisions).filter(isScopingDecision);
-  if (useHideEmptySection(!scoping && decided.length === 0 && requests.length === 0 && waiting.length === 0)) return null;
+  // A verdict-only record is not drawn (Sam, 12 Dec 2026, #5132): the card exists only when it says more.
+  const shown = scopingRecordHasContent(scoping) ? scoping : null;
+  if (useHideEmptySection(!shown && decided.length === 0 && requests.length === 0 && waiting.length === 0)) return null;
 
   return (
     <Card data-testid="ctem-case-scoping">
@@ -404,7 +423,7 @@ export function CaseScoping({ state, gates, otherDecisions, history, personName,
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3 content-base">
-        {scoping && <ScopingRecord record={scoping} />}
+        {shown && <ScopingRecord record={shown} />}
         {decided.map((record) => (
           <GateDecisionRecord
             key={record.key}
