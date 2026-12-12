@@ -55,6 +55,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.chat_artifact_share import ChatArtifactShare
 from app.models.custom_dashboard import CustomDashboard
 from app.models.dashboard_widget_pack import DashboardWidgetPack
 from app.models.presentation import Presentation
@@ -91,8 +92,8 @@ MAX_LISTED_GRANTS = 50
 #: over as is.
 SHARING_FIELDS: frozenset[str] = frozenset(SharingChange.model_fields)
 
-#: What these functions share: a deck, a video, a custom dashboard or a widget pack.
-type SharedEntity = Presentation | VideoProject | CustomDashboard | DashboardWidgetPack
+#: What these functions share: a deck, a video, a custom dashboard, a widget pack or a chat artifact.
+type SharedEntity = Presentation | VideoProject | CustomDashboard | DashboardWidgetPack | ChatArtifactShare
 
 
 async def apply_sharing(

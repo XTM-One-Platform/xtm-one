@@ -66,6 +66,7 @@ from app.api.v1 import (
     browser_profiles,
     channel_bots,
     chat,
+    chat_artifacts,
     chat_commands,
     chat_continuation,
     chat_export,
@@ -4904,6 +4905,7 @@ application.include_router(chat.router, prefix="/api/v1/chat", tags=["chat"])
 application.include_router(chat_web_stream.router, prefix=chat_web_stream.WEB_CHAT_PREFIX, tags=["chat"])
 application.include_router(chat_continuation.router, prefix="/api/v1/chat", tags=["chat"])
 application.include_router(chat_export.router, prefix="/api/v1/chat", tags=["chat"])
+application.include_router(chat_artifacts.router, prefix="/api/v1/chat", tags=["chat"])
 application.include_router(chat_commands.router, prefix="/api/v1/chat", tags=["chat"])
 # The waiting arcade: mounted unconditionally, every route 404s when
 # ARCADE_ENABLED=false (router-level dependency).

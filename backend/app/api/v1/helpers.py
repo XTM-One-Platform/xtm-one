@@ -39,6 +39,7 @@ from app.models.agent_skill_package_origin import AgentSkillPackageOrigin
 from app.models.assignment import Assignment, AssignmentRun
 from app.models.browser_profile import BrowserProfile
 from app.models.channel_bot import ChannelBot
+from app.models.chat_artifact_share import ChatArtifactShare
 from app.models.custom_dashboard import CustomDashboard
 from app.models.custom_tool import CustomTool
 from app.models.dashboard_widget_pack import DashboardWidgetPack
@@ -98,6 +99,7 @@ type CompanyManagedEntity = (
     | CustomDashboard
     | DashboardWidgetPack
     | TrainingJob
+    | ChatArtifactShare
 )
 type VisibilityQueryable = CompanyManagedEntity | _EvaluationModel
 

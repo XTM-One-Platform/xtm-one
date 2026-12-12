@@ -57,7 +57,11 @@ import {
   useConversation,
   useConversations,
   useDismissInterruptedTurn,
+  useExportArtifact,
   useExportConversation,
+  useSaveArtifactRevision,
+  useArtifactSharing,
+  fetchArtifactSharing,
 } from "@/hooks/api/useChatApi";
 import { useFlowChatEntries } from "@/hooks/api/useFlowApi";
 import { useGeneralAssistantConfig } from "@/hooks/api/useSettingsApi";
@@ -80,6 +84,12 @@ import { conversationAgentId } from "@/lib/general-assistant-stand-in";
 import { isLiveRunnerActivity, renderedCommandIds } from "@/lib/runner-activity";
 import { initialChatAgent, saveBlobAs, unavailableDefaultChatAgent } from "@/lib/utils";
 import { ConversationFilesPanel } from "@/pages/chat/ConversationFilesPanel";
+import { ArtifactSurface } from "@/components/chat-panel/ArtifactPanel";
+import { ArtifactShareDialog } from "@/components/chat-panel/ArtifactShareDialog";
+import { SharedArtifactsSection } from "@/pages/chat-panel/SharedArtifactsSection";
+import { ArtifactOpenerProvider, artifactSiblings, useChatArtifacts } from "@/pages/chat/artifacts-context";
+import { activeArtifact, artifactEditable, type ArtifactVersion } from "@/pages/chat/artifacts";
+import { ARTIFACT_PIN_PARAM, useArtifactChat } from "@/pages/chat/useArtifactChat";
 import { ContinueInChannelDialog } from "@/pages/chat/ContinueInChannelDialog";
 import { ContinueWithAgentDialog } from "@/components/chat/ContinueWithAgentDialog";
 import { RunnerActivityBlock } from "@/pages/chat/RunnerActivity";
@@ -171,7 +181,9 @@ export default function ChatPanelPage() {
   /* ---------- The conversation on screen ---------- */
   // A turn in flight this page follows no stream of (come back to, or
   // reloaded, during it): the conversation is read again until it ends.
-  const frames = useTurnFrames(conversationId);
+  // The text files the agent writes open live in the artifact panel (#5194).
+  const artifacts = useChatArtifacts(conversationId);
+  const frames = useTurnFrames(conversationId, { onToolProgress: artifacts.onProgress });
   const conversationQuery = useConversation(conversationId ?? "", {
     notFoundIsOrdinary: true,
     followTurn: !frames.working,
@@ -216,6 +228,12 @@ export default function ChatPanelPage() {
 
   const tools = useSessionTools({ agentId: agentForNext, conversation, createdHere });
   const storedMessages = conversation?.messages;
+  // A file card opens its artifact with every same-name file of the conversation as its versions.
+  const openArtifactBase = artifacts.open;
+  const openArtifactWithVersions = useCallback<typeof openArtifactBase>(
+    (file, siblings) => openArtifactBase(file, siblings ?? artifactSiblings(storedMessages ?? [], file.filename)),
+    [openArtifactBase, storedMessages],
+  );
   // The Health companion follows the turn on screen.
   useEffect(() => {
     setChatActivity(frames.working ? "running" : "idle");
@@ -375,12 +393,90 @@ export default function ChatPanelPage() {
   );
   // The conversations shared with the user follow the list's search.
   const selectShared = useCallback((id: string) => setSearchParams((current) => withConversation(current, id)), [setSearchParams]);
+  // An artifact shared with the user opens alone, in the dialog, by its latest version (#5194, slice 8).
+  const artifactsOpen = artifacts.open;
+  const artifactsSetPlacement = artifacts.setPlacement;
+  const openSharedArtifact = useCallback(
+    async (file: { file_id: string; filename?: string }) => {
+      try {
+        // A deep link carries the id alone: the name (and so the renderer) comes from the artifact's sharing.
+        const filename = file.filename || (await fetchArtifactSharing(file.file_id)).filename;
+        artifactsSetPlacement("dialog");
+        await artifactsOpen({
+          file_id: file.file_id,
+          filename,
+          download_url: `/api/v1/chat/files/${encodeURIComponent(file.file_id)}/download`,
+        });
+      } catch {
+        toast({ title: t_i18n("This artifact is not available."), variant: "error" });
+      }
+    },
+    [artifactsOpen, artifactsSetPlacement, t_i18n, toast],
+  );
   const sidebarSections = useCallback(
     ({ query }: ChatSidebarSearch) => (
-      <SharedConversationsSection query={query} activeConversationId={conversationId} onSelect={selectShared} />
+      <>
+        <SharedConversationsSection query={query} activeConversationId={conversationId} onSelect={selectShared} />
+        <SharedArtifactsSection query={query} onOpen={(item) => void openSharedArtifact(item)} />
+      </>
     ),
-    [conversationId, selectShared],
+    [conversationId, selectShared, openSharedArtifact],
   );
+  // `?artifact=<file id>`: the address a Share dialog copies. Read once, then dropped from the URL.
+  const artifactParam = searchParams.get("artifact");
+  useEffect(() => {
+    if (!artifactParam) return;
+    void openSharedArtifact({ file_id: artifactParam });
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        next.delete("artifact");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [artifactParam, openSharedArtifact, setSearchParams]);
+  // `?pin=<file id>`: the Chat action of an artifact opened this conversation about it (#5194, slice 9):
+  // the version is pinned beside the chat. Read once the conversation is on screen, then dropped.
+  const pinParam = searchParams.get(ARTIFACT_PIN_PARAM);
+  useEffect(() => {
+    if (!pinParam || !conversationId) return;
+    const pinned = pinParam;
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        next.delete(ARTIFACT_PIN_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
+    void (async () => {
+      try {
+        const { filename } = await fetchArtifactSharing(pinned);
+        artifactsSetPlacement("drawer");
+        await artifactsOpen({
+          file_id: pinned,
+          filename,
+          download_url: `/api/v1/chat/files/${encodeURIComponent(pinned)}/download`,
+        });
+      } catch {
+        toast({ title: t_i18n("This artifact is not available."), variant: "error" });
+      }
+    })();
+  }, [pinParam, conversationId, artifactsOpen, artifactsSetPlacement, setSearchParams, t_i18n, toast]);
+  // The Chat action: the conversation on screen that holds the artifact focuses it beside the chat.
+  const focusPinned = useCallback(
+    ({ conversationId: target, fileId }: { conversationId: string; fileId: string }) => {
+      if (target !== conversationIdRef.current) return false;
+      const shown = artifacts.state.artifacts.find((a) => a.versions.some((v) => v.fileId === fileId.toLowerCase()));
+      if (!shown) return false;
+      artifactsSetPlacement("drawer");
+      artifacts.dispatch({ type: "open", id: shown.id });
+      return true;
+    },
+    [artifacts, artifactsSetPlacement],
+  );
+  const openArtifactChat = useArtifactChat(focusPinned);
 
   /* ---------- Launchers: `?agent=`, `?investigate=&pack=`, a primed draft ---------- */
   // Once the panel has its agent and its conversation (`onReady`).
@@ -584,6 +680,49 @@ export default function ChatPanelPage() {
       : unavailableDefaultChatAgent(user, agents, isXtmOne, gaConfig?.linked_agent_id ?? null);
   const canContinueWithAgent = !!conversation && !isReadOnlyConv && !isChannelOnlyConv;
 
+  // A Markdown artifact as a document: the renderers generate_file uses.
+  const { mutateAsync: exportArtifactMutate } = useExportArtifact();
+  const handleExportArtifact = useCallback(
+    async (version: ArtifactVersion, format: "pdf" | "docx") => {
+      if (!version.fileId) return;
+      try {
+        const { blob, filename } = await exportArtifactMutate({ fileId: version.fileId, format });
+        saveBlobAs(blob, filename ?? `artifact.${format}`);
+      } catch (err) {
+        toast({
+          title: t_i18n("Export failed"),
+          description: err instanceof Error && err.message ? err.message : undefined,
+          variant: "error",
+        });
+      }
+    },
+    [exportArtifactMutate, t_i18n, toast],
+  );
+
+  // A person's edit of an artifact: its next version, the base of the agent's next edit.
+  const { mutateAsync: saveRevisionMutate } = useSaveArtifactRevision();
+  const artifactsDispatch = artifacts.dispatch;
+  const handleSaveArtifactVersion = useCallback(
+    async (version: ArtifactVersion, content: string) => {
+      if (!version.fileId) throw new Error(t_i18n("This version is not stored yet."));
+      const saved = await saveRevisionMutate({ fileId: version.fileId, content });
+      artifactsDispatch({ type: "loaded", fileId: saved.id, filename: saved.filename, content, open: true });
+    },
+    [artifactsDispatch, saveRevisionMutate, t_i18n],
+  );
+  // Edit only where the artifact's sharing says the reader may save a version (UX round 2, B1).
+  const shownArtifactFileId = activeArtifact(artifacts.state)?.version.fileId ?? null;
+  const { data: shownArtifactSharing } = useArtifactSharing(shownArtifactFileId);
+  const canEditShownArtifact = artifactEditable({
+    conversationWritable: !isReadOnlyConv && !isChannelOnlyConv,
+    fileId: shownArtifactFileId,
+    canEdit: shownArtifactSharing?.can_edit,
+  });
+
+  // Sharing an artifact: its conversation's owner (or an admin) shares the artifact alone (#5194, slice 8).
+  const [shareArtifactFileId, setShareArtifactFileId] = useState<string | null>(null);
+  const canShareArtifacts = conversation?.access === "owner";
+
   // A conversation as a document: its charts are written as tables.
   const { mutateAsync: exportMutate } = useExportConversation();
   const handleExport = useCallback(
@@ -711,6 +850,7 @@ export default function ChatPanelPage() {
   const disabledComposerControls = readOnly || frames.working;
   return (
     <ChatFrame>
+      <ArtifactOpenerProvider value={openArtifactWithVersions}>
       <ChatActionsContext.Provider value={chatActions}>
         <XtmChatPanel
           ref={panelRef}
@@ -798,6 +938,33 @@ export default function ChatPanelPage() {
           holdSendsDuringTurn
         />
       </ChatActionsContext.Provider>
+      </ArtifactOpenerProvider>
+      <ArtifactSurface
+        state={artifacts.state}
+        placement={artifacts.placement}
+        onPlacementChange={artifacts.setPlacement}
+        onOpen={(id) => artifacts.dispatch({ type: "open", id })}
+        onSelectVersion={(index) => artifacts.dispatch({ type: "select-version", index })}
+        onClose={() => artifacts.dispatch({ type: "close" })}
+        onExportRendered={handleExportArtifact}
+        onSaveVersion={canEditShownArtifact ? handleSaveArtifactVersion : undefined}
+        onShare={canShareArtifacts ? (version) => setShareArtifactFileId(version.fileId ?? null) : undefined}
+        onChat={
+          openArtifactChat
+            ? (artifact, version) =>
+                void openArtifactChat(
+                  version.fileId ? { fileId: version.fileId } : { filename: artifact.filename, content: version.content },
+                )
+            : undefined
+        }
+      />
+      {shareArtifactFileId && (
+        <ArtifactShareDialog
+          fileId={shareArtifactFileId}
+          open
+          onOpenChange={(next) => !next && setShareArtifactFileId(null)}
+        />
+      )}
 
       {filingConfirm}
       <SourcePackPicker
