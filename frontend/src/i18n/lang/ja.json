@@ -24438,5 +24438,13 @@
   "Discard your changes?": "変更を破棄しますか？",
   "Your edit of {filename} is not saved.": "{filename} の編集は保存されていません。",
   "Saved as a new version": "新しいバージョンとして保存しました",
-  "This version is not stored yet.": "このバージョンはまだ保存されていません。"
+  "This version is not stored yet.": "このバージョンはまだ保存されていません。",
+  "Share {filename}": "{filename} を共有",
+  "Access is granted here, to this artifact and every version of it, never to the conversation it came from. Everyone with access can open, copy and export it; editors can also save new versions.": "ここで付与するアクセスは、このアーティファクトとそのすべてのバージョンに対するもので、元の会話には及びません。アクセスできる人は開く、コピー、エクスポートができ、編集者は新しいバージョンも保存できます。",
+  "Company-managed artifact": "会社管理のアーティファクト",
+  "Anyone else who opens it is told the artifact is not available.": "それ以外の人が開くと、アーティファクトは利用できないと表示されます。",
+  "Open, copy and export every version": "すべてのバージョンを開く、コピー、エクスポート",
+  "Also save new versions": "新しいバージョンの保存も可能",
+  "Artifacts shared with me": "共有されたアーティファクト",
+  "This artifact is not available.": "このアーティファクトは利用できません。"
 }
