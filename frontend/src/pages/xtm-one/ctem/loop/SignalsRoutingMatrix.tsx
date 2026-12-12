@@ -34,7 +34,8 @@ import { addedSourceKey, addedSourceName, providerDisplayName } from "./signals-
 
 const LENS_ORDER = ["inside", "outside", "world"] as const;
 
-export function SignalsRoutingMatrix() {
+/** `readOnly` (a CTEM viewer, #5130): the same ticks, every box disabled; the routes and destinations are an administrator's to change. */
+export function SignalsRoutingMatrix({ readOnly = false }: { readOnly?: boolean } = {}) {
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
   // Every added source, never one page of the Sources table: the matrix lists them all, and an untick of a provider-wide
@@ -88,7 +89,7 @@ export function SignalsRoutingMatrix() {
               <SelectionBox
                 checked={matrixRouted(row, p.id, stored)}
                 onToggle={() => toggle(row, p, !matrixRouted(row, p.id, stored))}
-                disabled={change.isPending}
+                disabled={readOnly || change.isPending}
                 label={t_i18n("Route {source} to {path}", { source: nameOf(row), path: t_i18n(p.label) })}
               />
             </span>
@@ -121,7 +122,7 @@ export function SignalsRoutingMatrix() {
                   { onError: (err) => toast({ title: t_i18n("The destination was not changed"), description: err.message, variant: "error" }) },
                 )
               }
-              disabled={!live || purge.isPending}
+              disabled={readOnly || !live || purge.isPending}
               reason={view && !live ? t_i18n(DESTINATION_STATE_LABEL[view.state]) : undefined}
               label={t_i18n("Push the findings of {source} to {module}", { source: nameOf(row), module: providerDisplayName(m) })}
             />

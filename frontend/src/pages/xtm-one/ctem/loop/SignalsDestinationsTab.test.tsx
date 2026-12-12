@@ -12,7 +12,8 @@ import { renderWithProviders } from "@/testing/providers";
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() }));
 vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<object>()), api }));
-vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: "u-1" }, isAdmin: true }) }));
+const auth = vi.hoisted(() => ({ isAdmin: true }));
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: "u-1" }, isAdmin: auth.isAdmin }) }));
 vi.mock("@/components/module-run-as/ModuleRunAsField", () => ({ ModuleRunAsField: () => null }));
 
 import { SignalsDestinationsTab } from "./SignalsDestinationsTab";
@@ -217,5 +218,29 @@ describe("Sync now on a destination card (#5058)", () => {
     const matched = await screen.findByTestId("ctem-destination-matched");
     expect(within(matched).getByText("Findings matched")).toBeInTheDocument();
     expect(within(matched).getByText("Never")).toBeInTheDocument();
+  });
+});
+
+describe("a CTEM viewer on a destination (#5130 UX r1 B1)", () => {
+  beforeEach(() => {
+    for (const fn of Object.values(api)) fn.mockReset();
+    auth.isAdmin = false;
+    return () => {
+      auth.isAdmin = true;
+    };
+  });
+
+  it("reads a failed run without the administrator's fix: no Base URL instruction, no Open Integrations", async () => {
+    serve({ ...opencti({ matched: 1, error: "502 Bad Gateway" }), run_status: null });
+    renderWithProviders(
+      <MemoryRouter>
+        <SignalsDestinationsTab />
+      </MemoryRouter>,
+    );
+    const failed = await screen.findByTestId("ctem-destination-no-answer");
+    expect(failed).toHaveTextContent("The last run to OpenCTI failed.");
+    expect(failed).toHaveTextContent("502 Bad Gateway");
+    expect(failed).not.toHaveTextContent("Base URL");
+    expect(within(failed).queryByRole("link", { name: "Open Integrations" })).not.toBeInTheDocument();
   });
 });

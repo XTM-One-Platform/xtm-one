@@ -12,6 +12,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { isOpenCaseState, type CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
+import { useCtemRights } from "@/hooks/useCtemRights";
 import { useFormatter } from "@/i18n";
 import { CasesBulkActions } from "./CasesBulkActions";
 import { NEXT_ACTION_DIALOG, useAttentionWhy } from "./CasesAttentionBand";
@@ -38,7 +39,9 @@ export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseSummary; no
   const opened = caseOpenedAt(c);
   const days = opened ? Math.max(0, Math.floor((now - Date.parse(opened)) / DAY_MS)) : null;
   const why = open ? whyOf(attention) : "";
-  const dialog = NEXT_ACTION_DIALOG[attention.next];
+  // A CTEM viewer reads why, never gets the next action (#5130).
+  const { decide } = useCtemRights();
+  const dialog = decide ? NEXT_ACTION_DIALOG[attention.next] : undefined;
 
   return (
     <Card data-testid="ctem-case-attention-now">
