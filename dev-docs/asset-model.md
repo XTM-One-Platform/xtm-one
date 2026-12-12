@@ -251,11 +251,13 @@ the merged records hold (hostname, FQDN, cloud resource id, directory device id,
 endpoint URL). A merged asset whose only source is `opencrq` (the inbound side, #4193) is never pushed back.
 
 Deduplication: the write goes through `supportingAssets.upsertPushedAssets` (OpenCRQ #669), which resolves each
-asset with OpenCRQ's identity matcher and answers the canonical id; a run on an OpenCRQ that does not serve it (or
-its withdrawal `supportingAssets.withdrawPushedAssets`) is refused and writes nothing, never falling back to
-`createSupportingAsset`. Before any create the planner also links a new asset to an existing OpenCRQ asset when a
-strong identity key (hostname / FQDN, cloud resource id, device id, hardware UUID, normalised URL) names exactly
-one of them; a name alone never links. An asset leaving XTM One or the filters withdraws XTM One's observation only.
+asset with OpenCRQ's identity matcher and answers the canonical id. Each pushed asset names in `sameAs` the connector
+records behind it (`source`, `external_id` of every non-OpenCRQ record): XTM One reads the same OpenAEV assets OpenCRQ's
+connector reads, so OpenCRQ joins the asset holding that record before any matcher tier (OpenCRQ #767). A run on an
+OpenCRQ that does not serve the push taking `sameAs` (or its withdrawal `supportingAssets.withdrawPushedAssets`) is
+refused and writes nothing, never falling back to `createSupportingAsset`. Before any create the planner also links a
+new asset to the OpenCRQ asset holding one of its connector records, else to the one a strong identity key (hostname
+/ FQDN, cloud resource id, device id, hardware UUID, normalised URL) names exactly; a name alone never links. An asset leaving XTM One or the filters withdraws XTM One's observation only.
 
 ### Outbound to OpenCTI (#1982 S3)
 
