@@ -572,15 +572,14 @@ ee:
   - frontend/src/pages/analytics/OutcomesTab.tsx
   # Langfuse export of the traces (EE) beside the audit log retention: EE by precaution.
   - frontend/src/pages/settings/ObservabilitySection.tsx
-  # Agent-built dashboards and "Draft with AI" (product, 2026-11-12). The home
+  # Agent-built dashboards (product, 2026-11-12; "Draft with AI" removed with #5187). The home
   # dashboards (CTEM command center, Copilot) stay CE: dashboard_layouts.py is in `except`.
   - backend/app/services/custom_dashboard*.py
   - backend/app/services/dashboard_*.py
   - backend/app/api/v1/custom_dashboards.py
   - backend/app/api/v1/dashboard_*.py
   - backend/app/api/v1/schemas/custom_dashboard.py
-  - backend/app/services/organization_*_ai_draft.py
-  - backend/app/services/organization_context_proposals.py
+  - backend/app/services/organization_profile_changes.py  # the agent field changes of the organization_context group (#5187)
   - backend/app/services/organization_context_agent_tools.py  # the profile's platform tools of the organization_context group
   - backend/app/services/organization_context_categories.py  # the organization context in each agent's prompt
   - backend/app/services/organization_context_injection.py
@@ -597,7 +596,6 @@ ee:
   - frontend/src/hooks/api/useWidgetPackApi.ts
   - frontend/src/hooks/api/dashboard-access.ts
   - frontend/src/lib/public-dashboard.ts
-  - frontend/src/lib/*ai-draft.ts
   - frontend/src/pages/CustomDashboard*.tsx
   - frontend/src/pages/DashboardPublic.tsx
   - frontend/src/pages/DecisionLink*.tsx
@@ -605,7 +603,6 @@ ee:
   - frontend/src/pages/DashboardStaticRender.tsx
   - frontend/src/pages/DashboardStudio.tsx
   - frontend/src/pages/WidgetPacks.tsx
-  - frontend/src/pages/settings/*AiDraft*.tsx
   # Second review of the CE files, 2026-11-12: agentic files left CE by the first pass
   - backend/app/api/v1/integration_github_webhooks.py
   - backend/app/api/v1/integration_notifications.py
@@ -667,12 +664,10 @@ ee:
   - backend/app/services/defender_stream.py
   - backend/app/services/drata_webhooks.py
   - backend/app/services/teams_late_reply.py
-  - backend/app/services/organization_onboarding.py
   - frontend/src/components/chat-panel/**
   - frontend/src/pages/chat-panel/**
   - frontend/src/pages/ChatPanelPage.tsx
   - frontend/src/hooks/api/usePresentationClicker.ts
-  - frontend/src/lib/organization-onboarding.ts
   # Frontend: pages and settings
   - frontend/src/pages/Health.tsx
   - frontend/src/pages/Intents.tsx
