@@ -171,6 +171,8 @@ EXPOSURE_FIELDS: tuple[str, ...] = (
     "validation_reachability_controls",
     # Default case owner (#4963): read by the case routing, never dumped into the always-on block.
     "case_default_owner",
+    # Decision fallback (#5151): read by the decision routing, never dumped into the always-on block.
+    "case_decision_fallback",
 )
 #: Profile fields read by a CTEM page only (#11547 S2e), never dumped into the
 #: always-on block and not contract fields, like the parts above.
@@ -1244,6 +1246,10 @@ class OrganizationProfile(BaseModel):
     #: The default case owner (#4963): an account email or a platform group name, the third step of the
     #: case routing (``services/ctem_case_owner.py``). Empty: the ``CTEM_CASE_DEFAULT_OWNER`` seed.
     case_default_owner: str = Field(default="", max_length=320)
+    #: The Decision fallback (#5151): ``user:<uuid>`` or ``group:<uuid>``, the person or group a case decision
+    #: goes to when neither its owner nor its owning group can decide (``services/ctem_decision_routing.py``).
+    #: Empty: the CTEM Operators (the groups granting decide).
+    case_decision_fallback: str = Field(default="", max_length=60, pattern=r"^((user|group):[0-9a-fA-F-]{36})?$")
     #: The Exposure Posture score (0-100) the organization aims for, drawn as the
     #: target line of the CTEM Governance & Risk page (#11547 S2e). Empty: no target,
     #: the page asks for one. Not a contract field and never preloaded.
@@ -1479,7 +1485,7 @@ def brief_notice_instruction(missing: list[str]) -> str:
 
     ``""`` for a complete profile: a brief then carries no notice. Implemented
     once here and read by every profile block an agent gets (the basic
-    summary of every turn and the ``get_organization`` reading),
+    summary of every turn and the ``get_organization_context`` reading),
     only on a run that is CTEM work (:func:`ctem_work_for`, #1384).
     """
     if not missing:
@@ -1652,7 +1658,7 @@ async def asset_list_counts(db: AsyncSession, organization_id: uuid.UUID | None)
 
 
 async def agent_list_counts(db: AsyncSession, organization_id: uuid.UUID | None) -> dict[str, int] | None:
-    """The category sizes an agent reads, counted from what ``get_organization`` pages (#2144).
+    """The category sizes an agent reads, counted from what ``get_organization_context`` pages (#2144).
 
     :func:`asset_list_counts`, then ``assets_exposure`` from the merged
     inventory (one asset per identity cluster) and ``software`` from the
@@ -2088,7 +2094,7 @@ async def fleet_run_context(
     """The organization profile block appended to a fleet member's run prompt.
 
     A run of an agent whose home fleet exists starts from the profile instead
-    of discovering it (or not) through ``get_organization``: the
+    of discovering it (or not) through ``get_organization_context``: the
     filled fields quarantined, the missing ones named. An agent in no fleet
     gets ``""`` (it still has the tool). A failed read never fails the run.
     *fleet* (a ``FleetRunDefaults`` the caller resolved, e.g.
@@ -2292,14 +2298,14 @@ def exposure_line(profile: OrganizationProfile, asset_counts: dict[str, int] | N
     if not counts:
         return ""
     parts = ", ".join(f"{name} ({count})" for name, count in counts.items())
-    return f"Also filled, read by tool: {parts}; read one with get_organization(category=NAME)."
+    return f"Also filled, read by tool: {parts}; read one with get_organization_context(category=NAME)."
 
 
 #: The scope of the "Fields not filled" line of :func:`render_for_agent` (#2968): it names the contract
 #: fields, so an empty category (address ranges, enterprise knowledge) is never read as filled.
 CATEGORY_SCOPE_NOTE = (
     "This line covers the profile fields only, not the categories (assets, address ranges, enterprise "
-    'knowledge...): get_organization(category="*") lists their sizes, an empty one is not filled.'
+    'knowledge...): get_organization_context(category="*") lists their sizes, an empty one is not filled.'
 )
 
 
