@@ -165,6 +165,7 @@ async def pending_decisions(
         return []
 
     faults = await _open_execution_faults(case_id, user_id=user_id, fixed_version=fixed_version)
+    faults += await _open_pir_desk_cards(case_id, user_id=user_id, fixed_version=fixed_version)
     try:
         found = await work_item_service.list_work_items(
             user_id=user_id, correlation_key_prefix="ctem:", search=case_id, open_only=True, limit=50
@@ -220,6 +221,46 @@ async def _open_execution_faults(case_id: str, *, user_id: str, fixed_version: s
         for item in found
         if failure_case(item.get("correlation_key"), item.get("payload")) == case_id
     ]
+
+
+#: #5088: the namespace of the PIR desk's cards (``opencti_pir_desk.KEY_PREFIX``).
+PIR_DESK_PREFIX = "opencti:pir-desk:"
+
+
+async def _open_pir_desk_cards(case_id: str, *, user_id: str, fixed_version: str | None) -> list[dict[str, Any]]:
+    """The open PIR desk cards waiting for a person that name *case_id* as their case (#5088).
+
+    Keyed on a draft, a rule or an entity, never on the case, so the ``ctem:`` read misses them;
+    the case is their payload ``ctem_case_id`` (``pir_desk_case_fold``, ``opencti_pir_desk``).
+    Never raises: an unreadable list answers ``[]``.
+    """
+    from app.services import work_item as work_item_service
+    from app.services.ctem_decision_retarget import decision_version
+
+    try:
+        found = await work_item_service.list_work_items(
+            user_id=user_id, correlation_key_prefix=PIR_DESK_PREFIX, open_only=True, limit=200
+        )
+    except Exception:
+        logger.warning("CTEM case PIR desk cards unreadable; the case read answers without them", exc_info=True)
+        return []
+    out: list[dict[str, Any]] = []
+    for item in found:
+        payload = item.get("payload")
+        linked = str(payload.get("ctem_case_id") or "").strip() if isinstance(payload, dict) else ""
+        if not item.get("needs_human") or linked != case_id:
+            continue
+        out.append(
+            {
+                "work_item_id": item.get("id"),
+                "key": item.get("correlation_key"),
+                "title": item.get("title"),
+                "deadline": decision_deadline_of(item),
+                **decision_version(payload, fixed_version),
+                "_at": item.get("created_at") or "",
+            }
+        )
+    return out
 
 
 async def open_gate_item_keys(db: Any, case_id: str) -> set[str]:

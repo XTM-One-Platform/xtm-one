@@ -74,9 +74,19 @@ def test_unresolvable_is_counted_in_the_report() -> None:
     assert pir.COUNT_KEYS.index("unresolvable") < pir.COUNT_KEYS.index("unresolved")
 
 
-async def test_a_followup_card_is_about_its_own_entity_with_no_read() -> None:
-    got = await pir.read_card_entities(None, SimpleNamespace(), pir.Card("followup", THREAT))
-    assert got.threats == ((THREAT, ""),) and not got.gone and not got.error
+async def test_a_followup_card_on_a_threat_is_about_that_threat_and_its_name() -> None:
+    """#5088: the follow-up's subject is read for its type and name with the card's person's access."""
+    person = uuid.uuid4()
+    seen: list[tuple[Any, str]] = []
+
+    async def lookup(db: Any, reader: uuid.UUID, oid: str) -> pir.Entity:
+        seen.append((reader, oid))
+        return pir.Entity(oid=oid, entity_type="intrusion-set", name="APT-Y")
+
+    item = SimpleNamespace(waits_for_user_id=person, user_id=None)
+    got = await pir.read_card_entities(None, item, pir.Card("followup", THREAT), lookup=lookup)
+    assert got.threats == ((THREAT, "intrusion-set"),) and got.name_of(THREAT) == "APT-Y"
+    assert not got.gone and not got.error and seen == [(person, THREAT)]
 
 
 # -- PostgreSQL ------------------------------------------------------------------------------------
@@ -170,9 +180,14 @@ async def _card(sessions: Any, world: dict[str, Any], key: str, description: str
         return card.id
 
 
+async def _named_threat(db: Any, reader: uuid.UUID, oid: str) -> pir.Entity:
+    """The #5088 backfill's read: every fold case's subject is the threat APT-Y (no OpenCTI in a test)."""
+    return pir.Entity(oid=oid, entity_type="intrusion-set", name="APT-Y")
+
+
 async def _repair(sessions: Any, read: pir.EntityReader) -> dict[str, Any]:
     async with sessions() as session:
-        counts = await pir.fold_pir_desk_cards(session, now=NOW, read=read)
+        counts = await pir.fold_pir_desk_cards(session, now=NOW, read=read, lookup=_named_threat)
         await session.commit()
         return counts
 

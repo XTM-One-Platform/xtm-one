@@ -563,6 +563,10 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
         "finds the platform-seeded skills a built-in agent's seed binds, by their slug tag, to rewrite "
         "that agent at an administrator's fleet reset; lists nothing to a caller, never a caller tier (#1508)"
     ),
+    ("services/pir_desk_case_fold.py", "organization_reader"): (
+        "names the owner of the organization's company-managed OpenCTI integration, whose own access reads "
+        "the entity of a PIR desk card with no person at boot; lists nothing to a caller, never a caller tier (#5088)"
+    ),
 }
 
 
