@@ -150,6 +150,20 @@ _RUNS = re.compile(
     r"|replace|replaces|emulate|emulates)\b",
     re.I,
 )
+#: A run verb a negation turns off (#5162): "Nothing runs", "no test is launched", "does not run", "never
+#: starts", "without running". Removed from an option's text before :data:`_RUNS` reads it.
+_NEGATED_RUN = re.compile(
+    r"\b(?:nothing|none|no\s+\w+(?:\s+(?:is|are|gets|get))?|not|never|without|don't|doesn't|won't)\s+"
+    r"(?:(?:be|being|get|gets|\w+ly)\s+)?"
+    r"(?:launch\w*|run\w*|play\w*|start\w*|validat\w*|execut\w*|swap\w*|replac\w*|emulat\w*)\b",
+    re.I,
+)
+#: The suffix :func:`_unsafe_steps` writes on a step whose inject is disabled for safety (#5162): it never runs.
+#: Only the structured ``disabled: true`` / ``enabled: false`` flag writes it; a "(disabled ...)" the agent wrote
+#: at the end of a step name is removed first (:data:`_FREE_DISABLED`), so wording alone never drops a step from
+#: the guard (fails closed).
+_DISABLED_SUFFIX = " (disabled)"
+_FREE_DISABLED = re.compile(r"\s*\(\s*disabled\b[^)]*\)\s*$", re.I)
 #: The intent each stock not-playable option carries, by its key in :data:`NOT_PLAYABLE_OPTIONS`.
 _STOCK_INTENT = {"A": "complete", "B": "manual", "C": "cleanup", "L": "launch"}
 #: Which stock option a card short of room keeps first (#4587): the exit that stops and cleans up, then the
@@ -339,7 +353,10 @@ def _unsafe_steps(raw: object) -> list[tuple[str, str]]:
     """The ``(step, reason)`` of each step the scenario-creator step judged unsafe as built (pure, #5091).
 
     *raw* is a list of ``{step, reason}`` (``inject_id`` or ``name`` stand for the step) or of step names;
-    each step is named on one line, at most :data:`_MAX_UNSAFE_STEPS` of them.
+    each step is named on one line, at most :data:`_MAX_UNSAFE_STEPS` of them. A step whose inject is disabled
+    for safety (``disabled: true`` or ``enabled: false``, #5162) is named with :data:`_DISABLED_SUFFIX`: it
+    stays on the record but never runs, so no option is guarded for it. The flag is the only signal: a
+    "(disabled ...)" written at the end of the step name is removed, and the step stays guarded.
     """
     from app.services import ctem_cases as rules
     from app.services.decision_ask import fit
@@ -352,13 +369,18 @@ def _unsafe_steps(raw: object) -> list[tuple[str, str]]:
         )
     out: list[tuple[str, str]] = []
     for item in raw:
+        off = False
         if isinstance(item, Mapping):
             step = _one_line(item.get("step") or item.get("name") or item.get("inject_id"))
             why = _one_line(item.get("reason"))
+            off = item.get("disabled") is True or item.get("enabled") is False
         else:
             step, why = _one_line(item), ""
         # The step and its reason are written "step: reason" on one line: the step never holds that separator.
-        step = fit(step.replace(": ", " ").strip(), _MAX_STEP_CHARS)
+        step = _FREE_DISABLED.sub("", step.replace(": ", " ")).strip()
+        if off and step:
+            step = fit(step, _MAX_STEP_CHARS - len(_DISABLED_SUFFIX)) + _DISABLED_SUFFIX
+        step = fit(step, _MAX_STEP_CHARS)
         if step and all(step != known for known, _ in out):
             out.append((step, fit(why, _MAX_REASON_CHARS) if why else ""))
     return out[:_MAX_UNSAFE_STEPS]
@@ -793,6 +815,15 @@ def unsafe_steps(found: Mapping[str, Any] | None) -> list[dict[str, str]]:
     return [dict(s) for s in steps if isinstance(s, Mapping) and s.get("step")]
 
 
+def runnable_unsafe_steps(found: Mapping[str, Any] | None) -> list[dict[str, str]]:
+    """The unsafe steps of *found* that would run: those not recorded disabled for safety (pure, #5162).
+
+    Only the :data:`_DISABLED_SUFFIX` :func:`_unsafe_steps` writes from the structured flag marks a step
+    disabled; free text in the step name never does.
+    """
+    return [s for s in unsafe_steps(found) if not str(s["step"]).endswith(_DISABLED_SUFFIX)]
+
+
 def _unsafe_head(steps: list[dict[str, str]]) -> str:
     """``N steps judged unsafe as built``: the start of every unsafe-step warning (pure, #5104)."""
     noun = "step" if len(steps) == 1 else "steps"
@@ -1143,14 +1174,16 @@ def _runs(option: Mapping[str, Any]) -> bool:
 
     A plain launch does; a cleanup, a manual validation, a completion or a version read never does; any
     other option does when its label or effect says it launches, runs, plays, validates, executes, swaps or
-    replaces steps ("Swap in decoys, then validate", "Validate the 6 safe steps only").
+    replaces steps ("Swap in decoys, then validate", "Validate the 6 safe steps only"). A negated run verb
+    never counts (#5162): "Nothing runs", "no test is launched", "does not run".
     """
     intent = _intent(option)
     if intent == "launch":
         return True
     if intent is not None or _reads_version(option) or _closes_patch_case(option):
         return False
-    return bool(_RUNS.search(f"{_words(option.get('label'))} {_words(option.get('effect'))}"))
+    text = f"{_words(option.get('label'))} {_words(option.get('effect'))}"
+    return bool(_RUNS.search(_NEGATED_RUN.sub(" ", text)))
 
 
 def _stock_launch_wanted(given: list[Mapping[str, Any]], ask: Mapping[str, Any], found: Mapping[str, Any]) -> bool:
@@ -1158,9 +1191,9 @@ def _stock_launch_wanted(given: list[Mapping[str, Any]], ask: Mapping[str, Any],
 
     Never when an agent option already runs the scenario in any wording (:func:`_runs`), when the agent
     recommends such an option, or when the scenario records steps judged unsafe as built: a one-click
-    "as it is" launch would run them.
+    "as it is" launch would run them (a step disabled for safety does not run, #5162).
     """
-    if unsafe_steps(found):
+    if runnable_unsafe_steps(found):
         return False
     if any(_runs(o) for o in given):
         return False
@@ -1178,9 +1211,11 @@ def _guard_unsafe(option: dict[str, Any], source: Mapping[str, Any], found: Mapp
     Every kept option that runs the scenario (:func:`_runs`) names the steps judged unsafe as built first and
     asks the person to confirm it, whatever its wording: whether an option leaves those steps out is never
     inferred from its free text ("without decoys", "the safe sandbox group" do not leave them out), so the
-    person reads the steps and confirms the option replaces or skips them before it runs.
+    person reads the steps and confirms the option replaces or skips them before it runs. Only the steps that
+    would run are named: a step disabled for safety in the scenario is left out, and with none left the option
+    is unchanged (#5162).
     """
-    steps = unsafe_steps(found)
+    steps = runnable_unsafe_steps(found)
     if not steps or not _runs(source):
         return option
     effect = str(option.get("effect") or "").strip()
