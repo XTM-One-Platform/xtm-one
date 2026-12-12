@@ -24364,5 +24364,11 @@
   "Sync queued": "同期は待機中",
   "Syncs running": "同期を実行中",
   "{count, plural, one {# running} other {# running}}": "{count, plural, other {# 件実行中}}",
-  "{count, plural, one {# sync could not be queued} other {# syncs could not be queued}}": "{count, plural, other {# 件の同期を待機列に追加できませんでした}}"
+  "{count, plural, one {# sync could not be queued} other {# syncs could not be queued}}": "{count, plural, other {# 件の同期を待機列に追加できませんでした}}",
+  "Pick a day from {first} to {last}.": "{first}から{last}までの日を選択してください。",
+  "The expiry date is past the latest day allowed. Pick an earlier day.": "有効期限が許可された最終日を過ぎています。より早い日を選択してください。",
+  "The expiry date must be after today.": "有効期限は今日より後の日付にしてください。",
+  "Pick the expiry date.": "有効期限を選択してください。",
+  "Type the reason.": "理由を入力してください。",
+  "The case needs an owner before its risk is accepted.": "リスクを受容する前に、ケースに担当者を設定してください。"
 }
