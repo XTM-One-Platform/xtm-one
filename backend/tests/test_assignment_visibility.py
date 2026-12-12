@@ -567,6 +567,11 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
         "names the owner of the organization's company-managed OpenCTI integration, whose own access reads "
         "the entity of a PIR desk card with no person at boot; lists nothing to a caller, never a caller tier (#5088)"
     ),
+    ("services/pir_desk_case_fold.py", "reader_candidates"): (
+        "orders the owners of the organization's company-managed OpenCTI integrations as fallback readers of a "
+        "PIR desk card or fold case, each read with that person's own access; lists nothing to a caller, never a "
+        "caller tier (#5088 reopen)"
+    ),
 }
 
 
