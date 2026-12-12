@@ -430,7 +430,8 @@ async def _build_posture_payload(
         "version": grc_reg.platform_version if grc_reg else None,
         "healthy": grc_reg.is_healthy(now) if grc_reg else False,
         "last_sync": None,
-        "coming_soon": grc_reg is None,
+        # OpenCRQ is generally available: never a coming-soon module (#5185).
+        "coming_soon": False,
     }
 
     blind_spots = [
