@@ -24,7 +24,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, Header, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -2109,6 +2109,87 @@ async def import_asset_sbom(
     )
     await db.commit()
     return AssetSbomImportResponse(**result)
+
+
+class OwnerRequest(BaseModel):
+    """The owner a person sets on an asset or an asset group (#5150): a user or a group, or none to clear it."""
+
+    user_id: uuid.UUID | None = None
+    group_id: uuid.UUID | None = None
+
+
+@router.post("/assets/owners/effective")
+async def effective_asset_owners(
+    asset_ids: list[uuid.UUID] = Body(..., embed=True, max_length=500),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """The effective owner of each asset (#5150): set on it, else its smallest owned group's, else the default.
+
+    Every inventory reader reads it, administrator or not.
+    """
+    from app.services import organization_asset_owners as owners
+
+    org = await _built_store(db)
+    if org is None:
+        return {"items": {}}
+    found = await owners.effective_owners(db, org, asset_ids)
+    return {"items": {str(k): v.as_dict() for k, v in found.items()}}
+
+
+@router.get("/assets/owners/unresolved")
+async def unresolved_asset_owners(
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """The suggested owner texts no user or group matched, for an administrator to map (#5150)."""
+    from app.services import organization_asset_owners as owners
+
+    org = await _built_store(db)
+    return {"items": await owners.unresolved_owners(db, org) if org is not None else []}
+
+
+@router.put("/owners/{subject_kind}/{subject_key}")
+async def set_asset_owner(
+    subject_kind: str,
+    subject_key: str,
+    body: OwnerRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Set or clear the owner of an asset (by canonical key) or an asset group (by id) (#5150; administrators)."""
+    from app.models.organization_asset_owner import SUBJECT_KINDS
+    from app.services import organization_asset_owners as owners
+    from app.services.audit import log_audit
+
+    if subject_kind not in SUBJECT_KINDS:
+        raise HTTPException(status_code=422, detail=f"subject_kind must be one of {', '.join(SUBJECT_KINDS)}")
+    if body.user_id is not None and body.group_id is not None:
+        raise HTTPException(status_code=422, detail="give a user or a group, not both")
+    org = await _write_org(db)
+    ref = (
+        owners.OwnerRef(user_id=body.user_id, group_id=body.group_id)
+        if body.user_id is not None or body.group_id is not None
+        else None
+    )
+    key = subject_key[:64]
+    row = await owners.set_owner(db, org, subject_kind, key, ref, actor=_actor(admin))
+    owner = ref.as_dict() if row is not None and ref is not None else None
+    await log_audit(
+        db,
+        user=admin,
+        action="configure",
+        entity_type="organization_context",
+        entity_name=f"{subject_kind}_owner",
+        summary=(
+            f"Owner of {subject_kind} {key} set to {owner['kind']} {owner['id']}"
+            if owner is not None
+            else f"Owner of {subject_kind} {key} cleared"
+        ),
+        details={"subject_kind": subject_kind, "subject_key": key, "owner": owner},
+    )
+    await db.commit()
+    return {"owner": owner}
 
 
 @router.get("/assets/{asset_id}")

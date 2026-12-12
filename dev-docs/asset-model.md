@@ -134,6 +134,18 @@ to one tenant member (email, then display name, exact and case-insensitive) and 
 replaced, and the text is kept in `linked_person`. The create and update tools say which of `resolved`, `unresolved`,
 `ambiguous` or `kept_manual` OpenCRQ applied.
 
+**Owner references (#5150, epic #5147).** In XTM One an owner is a user or a group of the platform, never text:
+`organization_asset_owners` holds one row per owned asset (by its `canonical_key`) or asset group (by its id), with
+`owner_user_id` or `owner_group_id` (a group is a team). The effective owner of an asset
+(`services/organization_asset_owners.effective_owners`) is the owner set on the asset, else the owner of its smallest
+owned asset group (fewest assets, then the name; the owners of its other groups are contributors), else the instance
+default case owner, else none. Primary assets never give an owner. The `owner` an endpoint manager or an EDR reports
+(Intune's primary user, the account Defender saw) is the device user, never an owner. A source only suggests an owner
+(`suggest_owner`): applied when its text is an active user's email or a platform group's name, else kept as an
+unresolved text for an administrator to map, and never over an owner a person set. Migration `o5150assetown01`
+converts the text owners of before as suggestions (unmatched ones listed as unresolved); the text columns stay until
+the readers move to the references (#5148, #5152).
+
 ## 5. Groups
 
 | OpenAEV | OpenCRQ | OpenCTI | XTM One |
