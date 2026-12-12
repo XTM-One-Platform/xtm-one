@@ -74,6 +74,16 @@ gate, re-read at each call for the person the turn or run acts for: XTM One
 mode and an administrator. A finding of another organization is answered as
 not found. Nothing is written.
 
+The same group serves the CTEM settings reads of `builtin_tools/ctem_settings.py`
+(#5188): `get_ctem_signals_settings` (signal sources, attack surface, evidence
+health, owned domains, address ranges, intelligence policy) and
+`get_ctem_cases_settings` (prioritization policy, case attention, default owner,
+recompute, ticketing, validation groups, reachability controls, posture target),
+and `get_inventory_summary` (counts and syncs), with the CTEM read right. A
+`get_organization` read of the former inventory or CTEM categories still
+answers for one release, under a `[DEPRECATED]` line naming the tool
+(`MOVED_CATEGORIES`).
+
 ## Configuration page
 
 `/ctem/signals/configuration/<tab>` (frontend `SignalsConfiguration`), opened

@@ -125,29 +125,13 @@ def build_organization_context_tool(
                         )
                     if found_category.name == cats.ENTERPRISE_KNOWLEDGE:
                         return await _enterprise_knowledge(db, profile, str(query or ""), _int(limit))
-                    rows = (
-                        cats.tracked_rows(tracked)
-                        if not found_category.field
-                        else cats.agent_rows_of(profile, found_category)
-                    )
-                    org_id = getattr(row, "organization_id", None)
-                    if found_category.name == "assets_exposure" and isinstance(org_id, uuid.UUID):
-                        merged = await _inventory_assets(db, org_id, str(query or ""), _int(offset), _int(limit))
-                        if merged is not None:
-                            return merged
-                    if found_category.name == cats.SOFTWARE and isinstance(org_id, uuid.UUID):
-                        paged = await _software_page(db, org_id, str(query or ""), _int(offset), _int(limit))
-                        if paged is not None:
-                            return paged
-                    if found_category.name == cats.PRIMARY_ASSETS and isinstance(org_id, uuid.UUID):
-                        rows = await _primary_asset_rows(db, org_id, rows)
-                    return cats.render_page(
-                        found_category,
-                        rows,
-                        query=str(query or ""),
-                        offset=_int(offset),
-                        limit=_int(limit) or cats.DEFAULT_PAGE,
-                    )
+                    # #5188: an inventory or CTEM category is read with its domain tool; for one release
+                    # the rows are still answered, under a line naming that tool.
+                    from .ctem_settings import moved_category_line
+
+                    moved = moved_category_line(found_category.name)
+                    answer = await _category_page(db, row, profile, tracked, found_category, query, offset, limit)
+                    return f"{moved}\n{answer}" if moved else answer
                 if not ref:
                     return await _primary_block(db)
                 if ref == orgs.EVERY_ORGANIZATION:
@@ -166,6 +150,32 @@ def build_organization_context_tool(
             return (
                 "Error: the organization profile could not be read right now. Say so in your output; do not guess it."
             )
+
+    async def _category_page(
+        db: Any, row: Any, profile: Any, tracked: list[Any], found_category: Any, query: Any, offset: Any, limit: Any
+    ) -> str:
+        """One page of *found_category* of the primary profile."""
+        from app.services import organization_context_categories as cats
+
+        rows = cats.tracked_rows(tracked) if not found_category.field else cats.agent_rows_of(profile, found_category)
+        org_id = getattr(row, "organization_id", None)
+        if found_category.name == "assets_exposure" and isinstance(org_id, uuid.UUID):
+            merged = await _inventory_assets(db, org_id, str(query or ""), _int(offset), _int(limit))
+            if merged is not None:
+                return merged
+        if found_category.name == cats.SOFTWARE and isinstance(org_id, uuid.UUID):
+            paged = await _software_page(db, org_id, str(query or ""), _int(offset), _int(limit))
+            if paged is not None:
+                return paged
+        if found_category.name == cats.PRIMARY_ASSETS and isinstance(org_id, uuid.UUID):
+            rows = await _primary_asset_rows(db, org_id, rows)
+        return cats.render_page(
+            found_category,
+            rows,
+            query=str(query or ""),
+            offset=_int(offset),
+            limit=_int(limit) or cats.DEFAULT_PAGE,
+        )
 
     async def _primary_block(db: AsyncSession) -> str:
         """The primary profile as an agent reads it, its asset and group counts from the records (#1543)."""

@@ -57,6 +57,7 @@ def _names() -> tuple[str, ...]:
     from .ctem_cases import CTEM_CASE_TOOL_NAMES
     from .ctem_findings import CTEM_FINDING_TOOL_NAMES
     from .ctem_repair import PASSES_TOOL
+    from .ctem_settings import CTEM_SETTINGS_TOOL_NAMES, INVENTORY_SUMMARY_TOOL
     from .ctem_signals import CTEM_SIGNAL_TOOL_NAMES
     from .ctem_stage_assessment import STAGE_ASSESSMENT_TOOL
 
@@ -68,6 +69,8 @@ def _names() -> tuple[str, ...]:
         *CTEM_ADMIN_TOOL_NAMES,
         STAGE_ASSESSMENT_TOOL,
         *CTEM_FINDING_TOOL_NAMES,
+        *CTEM_SETTINGS_TOOL_NAMES,
+        INVENTORY_SUMMARY_TOOL,
     )
 
 
@@ -291,6 +294,12 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
     finding_defs, finding_exec = build_ctem_finding_tools(user_id=user_id)
     for name in (d.name for d in finding_defs):
         executor.register(name, finding_exec.handler(name))  # type: ignore[arg-type]
+    # The CTEM settings and the inventory summary (#5188), replacing those categories of get_organization.
+    from .ctem_settings import build_ctem_settings_tools
+
+    settings_defs, settings_exec = build_ctem_settings_tools(user_id=user_id)
+    for name in (d.name for d in settings_defs):
+        executor.register(name, settings_exec.handler(name))  # type: ignore[arg-type]
 
     from app.models.ctem_signal import SIGNAL_STATES, TRIGGER_PATHS
     from app.services.ctem_scope_gate_store import TRIAGE_ACTIONS
@@ -324,6 +333,7 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
         *admin_defs,
         *stage_defs,
         *(dataclasses.replace(d, source=_SOURCE) for d in finding_defs),
+        *(dataclasses.replace(d, source=_SOURCE) for d in settings_defs),
     ]
     return definitions, executor
 

@@ -174,9 +174,10 @@ from app.services.builtin_tool_groups import schema_chars
 #: +129 over #4225, on 8 Dec 2026). Raised to 506_300 for the time budget of
 #: ``bulk_update_ctem_cases`` (#4579: its ``unchanged`` and ``pending`` lists, on 10 Dec 2026). Raised to
 #: 506_450 for ``side_findings`` on ``update_ctem_case`` (#4994: side findings become signals, 11 Dec 2026).
-#: Raised to 507_700 for ``list_exposure_findings`` and ``get_exposure_finding`` (#5188: the exposure
-#: findings had no agent read, 12 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 507_700
+#: Raised to 508_400 for ``list_exposure_findings``, ``get_exposure_finding``, ``get_ctem_signals_settings``,
+#: ``get_ctem_cases_settings`` and ``get_inventory_summary`` (#5188: the exposure findings had no agent read,
+#: the CTEM settings and inventory counts left the categories of ``get_organization``, 12 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 508_400
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity
