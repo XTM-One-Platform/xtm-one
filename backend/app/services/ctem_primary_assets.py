@@ -26,7 +26,7 @@ import re
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from functools import lru_cache
+from functools import lru_cache, partial
 from typing import Any
 
 from sqlalchemy import select
@@ -1722,23 +1722,12 @@ async def load_index(
             )
         )
     ).all()
-    by_asset: dict[Any, Reacher] = {}
-    asset_ids: list[uuid.UUID] = []
-    for record_id, asset_id, name, external_id, fields, category in records:
-        if asset_id is not None and asset_id not in by_asset:
-            asset_ids.append(asset_id)
-        holder = by_asset.setdefault(asset_id or record_id, Reacher(name=str(name)))
-        holder.keys |= {k for k in (_key(name), _key(external_id), _key((fields or {}).get("hostname"))) if k}
-        holder.products.update(_record_products(dict(fields or {}), category=category))
-        if _is_repository(category, dict(fields or {})):
-            holder.repository = True
-        elif not holder.os_family:
-            holder.os_family = str((fields or {}).get("os_family") or "").strip()
-        holder.os_builds |= os_builds_of(dict(fields or {}))
-        for item, kind, through in record_links.get(record_id, []):
-            entry = (item, kind, through or str(name))
-            if entry not in holder.links:
-                holder.links.append(entry)
+    from app.services.ctem_scope_gate_store import run_in_cpu_lane
+
+    # #5235: the index is built in the CPU lane, never on the event loop: on ctem.one this build (thousands of
+    # records, up to MAX_SOFTWARE_ROWS installed rows) held the worker loop 2.5 to 3 s and the signal
+    # inbox's recordings, waiting on that loop, ran past their 5 s budget and were left for a retry.
+    by_asset, asset_ids = await run_in_cpu_lane(partial(_reachers_of_records, list(records), record_links))
     if asset_ids:
         soft = OrganizationAssetSoftware
         scope = [soft.organization_id == organization_id, soft.asset_id.in_(asset_ids)]
@@ -1757,15 +1746,44 @@ async def load_index(
         ).all()
         if len(installed) > MAX_SOFTWARE_ROWS:
             index.truncated, installed = True, installed[:MAX_SOFTWARE_ROWS]
-        for asset_id, product_key, product, version in installed:
-            owner = by_asset.get(asset_id)
-            if owner is not None and product:
-                owner.products.setdefault(str(product_key or _key(product)), str(product))
-                if str(version or "").strip().lower() not in _UNKNOWN_VERSIONS:
-                    owner.versioned.add(str(product))
-                    owner.versions.setdefault(str(product), set()).add(str(version).strip())
+        await run_in_cpu_lane(partial(_add_installed, by_asset, list(installed)))
     index.reachers = [r for r in by_asset.values() if r.links]
     return index
+
+
+def _reachers_of_records(
+    records: list[Any], record_links: dict[uuid.UUID, list[tuple[Link, str, str]]]
+) -> tuple[dict[Any, Reacher], list[uuid.UUID]]:
+    """#5235: the reachers of :func:`load_index` built from its record rows, and their asset ids in order. Pure."""
+    by_asset: dict[Any, Reacher] = {}
+    asset_ids: list[uuid.UUID] = []
+    for record_id, asset_id, name, external_id, fields, category in records:
+        if asset_id is not None and asset_id not in by_asset:
+            asset_ids.append(asset_id)
+        holder = by_asset.setdefault(asset_id or record_id, Reacher(name=str(name)))
+        holder.keys |= {k for k in (_key(name), _key(external_id), _key((fields or {}).get("hostname"))) if k}
+        holder.products.update(_record_products(dict(fields or {}), category=category))
+        if _is_repository(category, dict(fields or {})):
+            holder.repository = True
+        elif not holder.os_family:
+            holder.os_family = str((fields or {}).get("os_family") or "").strip()
+        holder.os_builds |= os_builds_of(dict(fields or {}))
+        for item, kind, through in record_links.get(record_id, []):
+            entry = (item, kind, through or str(name))
+            if entry not in holder.links:
+                holder.links.append(entry)
+    return by_asset, asset_ids
+
+
+def _add_installed(by_asset: dict[Any, Reacher], installed: list[Any]) -> None:
+    """#5235: the installed software rows of :func:`load_index` added to their reachers, in place."""
+    for asset_id, product_key, product, version in installed:
+        owner = by_asset.get(asset_id)
+        if owner is not None and product:
+            owner.products.setdefault(str(product_key or _key(product)), str(product))
+            if str(version or "").strip().lower() not in _UNKNOWN_VERSIONS:
+                owner.versioned.add(str(product))
+                owner.versions.setdefault(str(product), set()).add(str(version).strip())
 
 
 #: Largest page of supporting assets one read answers.

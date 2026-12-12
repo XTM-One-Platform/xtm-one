@@ -67,16 +67,17 @@ async def test_the_claim_skips_dead_letters_and_live_leases() -> None:
 
 async def test_fresh_deliveries_are_claimed_first_newest_first_within_their_share() -> None:
     """A new detection records within one pass while a 1M backlog drains behind it."""
-    db = _Session([[_row(9)], [], [_row(1), _row(2)]])
+    db = _Session([[_row(9)], [], [], [_row(1), _row(2)]])
     rows = await inbox.claim(db, 8)
-    # #4973: the other-kinds lane reads between the fresh lane and the backlog; empty here, its share goes back.
-    fresh, backlog = (_sql(s) for s in (db.statements[0], db.statements[2]))
+    # #4973, #5235: the other-kinds and retry lanes read between the fresh lane and the backlog; empty here,
+    # their shares go back.
+    fresh, backlog = (_sql(s) for s in (db.statements[0], db.statements[3]))
     assert "created_at >=" in fresh and "ORDER BY ctem_signal_inbox.created_at DESC" in fresh
     assert "LIMIT %(param_1)s" in fresh
     assert db.statements[0]._limit_clause.value == max(1, int(8 * inbox.FRESH_SHARE))
     assert "ORDER BY ctem_signal_inbox.attempts, ctem_signal_inbox.created_at" in backlog
     assert "NOT IN" in backlog
-    assert db.statements[2]._limit_clause.value == 7
+    assert db.statements[3]._limit_clause.value == 7
     assert [row.id for row in rows] == [9, 1, 2]
 
 
@@ -288,7 +289,10 @@ def test_only_a_recorded_or_folded_row_is_ever_deleted() -> None:
     assert "await _delete_many(settled)" in drain
     # Only the folded, the recorded_noop and the recorded rows enter ``settled``.
     assert drain.count("settled.append(") == 3
-    assert "if await _record_row(row, counts):" in drain
+    # #5235: a row whose settling raised is skipped before ``settled.append``: it stays unsettled, leased back.
+    assert "recorded = await _record_row(row, counts)" in drain
+    failed = drain.split("recorded = await _record_row(row, counts)", 1)[1].split("if recorded:", 1)[0]
+    assert "continue" in failed and "settled.append(" not in failed
     record_row = inspect.getsource(inbox._record_row)
     assert "_delete" not in record_row
     body = record_row.split("except Exception", 1)[1]
