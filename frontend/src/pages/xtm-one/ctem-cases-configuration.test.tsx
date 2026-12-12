@@ -38,17 +38,15 @@ const ADMIN_ONLY = [
   "/organization-context/syncs",
   "/organization-context/sources",
   "/organization-context/pirs",
-  "/organization-context/proposals",
   "/organization-context/ticketing/sync-options",
-  "/organization-context/versions",
 ];
 /** The administrators' user list (#5130): a reader resolves one name through the person directory. */
 const USER_LIST = /^\/users(\?|$)/;
 
 const PROFILE = {
-  version: 2,
+  revision: 2,
   source: "form",
-  created_at: "2026-11-20T10:00:00Z",
+  updated_at: "2026-11-20T10:00:00Z",
   author_user_id: null,
   profile: {
     name: "Acme",
@@ -132,7 +130,8 @@ describe("CTEM > Cases > Configuration (#5131)", () => {
     auth.isAdmin = false;
     page("/ctem/cases/configuration/risk");
     expect(await screen.findByTestId("settings.organization.risk")).toBeTruthy();
-    expect(screen.getByText("Version 2, saved Nov 20, 2026, 10:00 AM from the form", { exact: false })).toBeTruthy();
+    // No version line since the profile is one row (#5187).
+    expect(screen.queryByText(/^Version \d+, saved/)).toBeNull();
     expect(screen.queryByTestId("settings.organization.edit")).toBeNull();
     expect(screen.queryByTestId("settings.organization.draft-open")).toBeNull();
     expect(screen.queryByRole("button", { name: /^Edit/ })).toBeNull();
@@ -146,11 +145,11 @@ describe("CTEM > Cases > Configuration (#5131)", () => {
     expect(screen.queryByText(/Pick the currency first/)).toBeNull();
   });
 
-  it("gives an administrator the profile's Draft and Edit on Risk and response", async () => {
+  it("gives an administrator the profile's Edit on Risk and response, the one action (#5187)", async () => {
     auth.isAdmin = true;
     page("/ctem/cases/configuration/risk");
     expect(await screen.findByTestId("settings.organization.edit")).toBeTruthy();
-    expect(screen.getByTestId("settings.organization.draft-open")).toBeTruthy();
+    expect(screen.queryByTestId("settings.organization.draft-open")).toBeNull();
     auth.isAdmin = false;
   });
 });

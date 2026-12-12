@@ -237,7 +237,6 @@ const PENDING_TITLED_CUTS: string[] = [
   "pages/profile/agent-accounts/AgentAccountOverview.tsx",
   "pages/settings/FleetMemberPresetsSection.tsx",
   "pages/settings/TrackedOrganizations.tsx",
-  "pages/settings/TrackedOrganizationsAiDraftReview.tsx",
   "pages/Traces.tsx",
   "pages/TraceSessions.tsx",
   "pages/Value.tsx",

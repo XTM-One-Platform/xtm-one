@@ -42,7 +42,6 @@ const CAPTION_TEXT_PENDING: Record<string, number> = {
   "ModelDirectory.tsx": 4,
   "ModelPricingSection.tsx": 8,
   "OAuthDefaultsSection.tsx": 5,
-  "OrganizationAiDraftDialog.tsx": 1,
   "PlatformModelSetting.tsx": 1,
   "PronunciationLexiconSection.tsx": 3,
   "ProviderCard.tsx": 17,

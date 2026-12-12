@@ -226,7 +226,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   // Primary assets are an Inventory source (#1754): their sources are configured and run in CTEM > Inventory > Sources
   // like every other source, nothing is pre-provisioned and the card names none of them (Sam, 24 Nov 2026, #1883).
   const [form, setForm] = useState<ProfileForm | null>(null);
-  // "Restore from a past version" on the primary-asset card (#1558).
   // The amount field the last Save refused: marked aria-invalid (the Input adapter draws the error border) until edited.
   const [invalidField, setInvalidField] = useState<AmountField | null>(null);
   // The exposure rows are checked live once a Save was refused for them (UX B3), and the API's refusal is drawn on its row.

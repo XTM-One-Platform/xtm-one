@@ -17,14 +17,14 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * The guided CTEM loop setup (#1087, slice 3): the step order, their copy and
  * the pure rules the dialog follows. The states come from `GET
  * /fleets/setup/ctem-loop`; each step is recorded on its own through `PUT
- * /organization-context/setup-prompt/steps`, so leaving midway loses nothing.
+ * /fleets/setup/ctem-loop/steps`, so leaving midway loses nothing.
  */
 import type { CtemSignalCreate } from "@/hooks/api/useCtemSignalsApi";
 import type { FleetSetupStatus, FleetSetupStep } from "@/hooks/api/useFleetApi";
 
 export type SetupStepKey = FleetSetupStep["key"];
 
-/** The steps in the order the flow walks them (`organization_setup_prompt.STEPS`). */
+/** The steps in the order the flow walks them (`fleet_setup_status.STEPS`). */
 export const SETUP_STEPS: readonly SetupStepKey[] = ["organization", "modules", "ecosystem", "gates", "preview", "enable"];
 
 /** @i18n-keys */

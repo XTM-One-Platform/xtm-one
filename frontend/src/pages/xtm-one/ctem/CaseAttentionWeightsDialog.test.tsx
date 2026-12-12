@@ -9,7 +9,7 @@ import { DEFAULT_CASE_ATTENTION_WEIGHTS, weightsFromProfile, weightsToProfile } 
 const saved = vi.hoisted(() => ({ calls: [] as unknown[] }));
 vi.mock("@/hooks/api/useOrganizationContextApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useOrganizationContextApi")>()),
-  useOrganizationContext: () => ({ data: { version: 3, profile: { name: "Acme", primary_assets: [] } } }),
+  useOrganizationContext: () => ({ data: { revision: 3, profile: { name: "Acme", primary_assets: [] } } }),
   usePatchOrganizationContext: () => ({ isPending: false, mutate: (body: unknown) => saved.calls.push(body) }),
 }));
 
@@ -55,9 +55,9 @@ describe("case attention points (#1176 slice 2b)", () => {
     renderWithProviders(<CaseAttentionWeightsDialog open onClose={() => undefined} />);
     fireEvent.change(screen.getByTestId("ctem-attention-kev-input"), { target: { value: "30" } });
     fireEvent.click(screen.getByTestId("ctem-cases-attention-weights-save"));
-    const body = saved.calls[saved.calls.length - 1] as { fields: { case_attention: { kev: number; priority_critical: number } }; based_on_version: number };
+    const body = saved.calls[saved.calls.length - 1] as { fields: { case_attention: { kev: number; priority_critical: number } }; revision: number };
     expect(Object.keys(body.fields)).toEqual(["case_attention"]);
-    expect(body.based_on_version).toBe(3);
+    expect(body.revision).toBe(3);
     expect(body.fields.case_attention.kev).toBe(30);
     expect(body.fields.case_attention.priority_critical).toBe(40);
   });

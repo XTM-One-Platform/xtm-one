@@ -899,7 +899,6 @@ describe("OrganizationSection", () => {
     );
     expect(await screen.findByTestId("settings.organization.panel-organization")).toBeTruthy();
     expect(screen.queryByTestId("settings.organization.panel-risk")).toBeNull();
-    expect(screen.getByTestId("settings.organization.setup-guide")).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Save/ })).toBeTruthy();
   });
 
