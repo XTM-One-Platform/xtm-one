@@ -1400,6 +1400,8 @@ async def open_from_signal(
                     case.fixed_version = None
                 case.product_label = products_label(merged, case.product_label)
     _link(db, signal, case, vertical=vertical, events=events, now=now, created=created)
+    if not created:
+        await flag_decisions_on_join(db, signal, case, now=now)
     if not created and fix.key.startswith(FIRST_MEASUREMENT_PREFIX):
         # #3202: the roll-up title counts the assets the joining signal adds.
         await retitle_first_measurement(db, case)
@@ -1468,7 +1470,9 @@ async def join_case(
 
     if not await case_opening.is_on(db, case.vertical):
         return False
-    _link(db, signal, case, vertical=case.vertical, events=events, now=now or datetime.now(UTC), created=False)
+    at = now or datetime.now(UTC)
+    _link(db, signal, case, vertical=case.vertical, events=events, now=at, created=False)
+    await flag_decisions_on_join(db, signal, case, now=at)
     return True
 
 
@@ -1546,8 +1550,23 @@ async def join_held_signal(
         "reason_code": JOINED_OPEN_CASE_CODE,
         "reason_params": {"case_key": held_key[:COLUMN_MAX], "held_on": held},
     }
-    _link(db, signal, case, vertical=vertical, events=events, now=now or datetime.now(UTC), created=False)
+    at = now or datetime.now(UTC)
+    _link(db, signal, case, vertical=vertical, events=events, now=at, created=False)
+    await flag_decisions_on_join(db, signal, case, now=at)
     return case
+
+
+async def flag_decisions_on_join(db: AsyncSession, signal: CtemSignal, case: CtemCase, *, now: datetime) -> list[Any]:
+    """Flag the open decisions of *case* a joining *signal* outdates (#5169); the flagged items.
+
+    A signal joining a case that waits on a person changes the facts its open
+    ``ctem:`` decisions were asked on: each gets a stamped note naming the signal
+    and ``stale_evidence`` in its payload, as a retarget flags them (#3484), so
+    the case page shows it and a close answered on it is not applied.
+    """
+    from app.services.ctem_decision_retarget import flag_on_join
+
+    return await flag_on_join(db, case, signal_id=str(signal.id), now=now)
 
 
 def _link(

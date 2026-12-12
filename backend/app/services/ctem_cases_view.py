@@ -1168,6 +1168,17 @@ def _cvss_origin(issue: rules.SourceIssue) -> dict[str, str]:
     }
 
 
+def _closed_case_member(out: dict[str, Any], state: str | None) -> dict[str, Any]:
+    """A member of a closed case reads ``open: false`` (#5169), its source's word kept as ``open_at_source``.
+
+    The head counts such a member under ``open_at_source_count`` and never as open (#2675); the member row
+    says the same, so ``open`` is never true beside ``open_issue_count: 0``.
+    """
+    if state not in CLOSED_STATES or "open" not in out:
+        return out
+    return {**out, "open": False, "open_at_source": bool(out["open"])}
+
+
 def _visible_issue(
     row: CtemCaseIssue, issue: rules.SourceIssue | None, signal: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -2049,7 +2060,10 @@ def hydrate(
     visible = [r for r in sorted(rows, key=lambda r: _rank(r, view)) if view.sees(_member_id(r))]
     restricted = len(rows) - len(visible)
     issues = [
-        _visible_issue(r, view.issues.get(_member_id(r)), view.signal_details.get(_member_id(r))) for r in visible
+        _closed_case_member(
+            _visible_issue(r, view.issues.get(_member_id(r)), view.signal_details.get(_member_id(r))), case.state
+        )
+        for r in visible
     ] + [{"restricted": True} for _ in range(restricted)]
     from app.services import ctem_case_assets as case_assets
     from app.services import ctem_case_owner

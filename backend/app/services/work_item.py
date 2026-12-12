@@ -5922,14 +5922,44 @@ async def answer_work_item(
             answer["past_due"] = resolved
         from app.services import ctem_decision_groups
         from app.services.ctem_decision_retarget import (
+            NOT_APPLIED_EVIDENCE,
             NOT_APPLIED_KEY,
             NOT_APPLIED_STALE,
+            join_not_applied_note,
             not_applied_note,
+            rerun_for_joined_signals,
+            stale_evidence_answer,
             stale_retarget,
         )
         from app.services.decision_ask import keeps_waiting
 
-        stale = None if ctem_decision_groups.is_group_key(item.correlation_key) else await stale_retarget(db, item)
+        grouped = ctem_decision_groups.is_group_key(item.correlation_key)
+        joined = None if grouped else stale_evidence_answer(item, key, label, words)
+        if joined is not None:
+            # A close asked before a signal joined the case (#5169): recorded, never applied; the item keeps
+            # waiting with its ask, the case goes back to analysis and its loop runs to file it anew.
+            payload = dict(item.payload or {})
+            payload["answer"] = {**answer, NOT_APPLIED_KEY: NOT_APPLIED_EVIDENCE}
+            item.payload = payload
+            said = f"[{key}] {label}" if key else words
+            who = f" by {answered_by}" if answered_by else ""
+            note = stamped_note(f"ANSWERED{who}: {said} ({join_not_applied_note(joined)})", now)
+            item.description = f"{note}\n\n{item.description}" if item.description else note
+            item.last_activity_at = now
+            rerun = await rerun_for_joined_signals(
+                db, item, signals=joined, actor=str(answered_by or acting_as or "system"), now=now
+            )
+            if by_recipient:
+                await _audit_recipient_write(
+                    db, uid, item, action="answer", summary=f"Answered work item {item.title}: {said} (not applied)"
+                )
+            await db.commit()
+            if rerun is not None:
+                from app.services.ctem_case_loop import publish_pending
+
+                await publish_pending(rerun)
+            return await _read_back(work_item_id, user_id=user_id, writer=writer)
+        stale = None if grouped else await stale_retarget(db, item)
         if stale is not None:
             # Filed for a version the case left (#3496): the answer is recorded, never applied; the item
             # keeps waiting with its ask and nothing is published, so no gate listener reopens the case.
