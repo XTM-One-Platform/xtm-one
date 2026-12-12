@@ -11,7 +11,7 @@ import type {
   CaseAttentionProfile,
   PrioritizationPolicy,
   SignalSourcesSettings,
-  TicketingProfile,
+  TicketingSync,
   ValidationSampleGroup,
 } from "@/lib/organization-profile";
 
@@ -61,7 +61,7 @@ export interface OrganizationProfile {
   loaded_hourly_rate: number | null;
   currency: string;
   /** The ticketing target; `sync` is how CTEM cases sync with it (#917, absent on an older profile: the defaults). */
-  ticketing: TicketingProfile;
+  ticketing: { integration: string; project: string; sync?: TicketingSync };
   /** The Exposure Posture score aimed for, 0-100 (#11547 S2e); absent or null: no target. */
   posture_target?: number | null;
   /** The CTEM prioritization rules (#11543); the Governance & Risk page reads its accepted risks. */
@@ -76,6 +76,8 @@ export interface OrganizationProfile {
   validation_sample_groups?: ValidationSampleGroup[];
   /** The default case owner (#4963): an account email or a platform group name, set in CTEM > Cases routing. */
   case_default_owner?: string;
+  /** The Decision fallback of the Response tab (#5151): `user:<id>` or `group:<id>`; empty: the CTEM Operators. */
+  case_decision_fallback?: string;
   /** Parts edited elsewhere (CTEM-28, #1216), carried whole by every profile save. */
   evidence_health?: Record<string, unknown>;
   cases_recompute?: Record<string, unknown>;

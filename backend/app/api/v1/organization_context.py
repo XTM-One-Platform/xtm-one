@@ -525,37 +525,29 @@ def _stored_rows(submitted: dict[str, Any], stored: dict[str, Any]) -> tuple[dic
     return kept, ignored
 
 
-async def _rebind_ticketing(db: AsyncSession, before: Any, profile: Any) -> None:
-    """Rebind the fleets' Ticketing capability when the ticketing targets change (#5153); the caller commits."""
-    from app.services.ctem_ticketing_targets import rebind_ticketing_capability
-
-    after = profile.ticketing.model_dump(mode="json")
-    if ((before or {}).get("ticketing") or None) == after:
-        return
-    await rebind_ticketing_capability(db, profile.ticketing)
-
-
 async def _audit_default_owner(db: AsyncSession, admin: User, before: Any, profile: Any) -> None:
     """One audit entry when the default case owner changes (#4963); the caller commits.
 
     The owner fingerprint of the case routing includes it, so the next sweep routes the open
     fallback cases again (never a case a person assigned).
     """
-    old = str((before or {}).get("case_default_owner") or "").strip()
-    new = str(getattr(profile, "case_default_owner", "") or "").strip()
-    if old == new:
-        return
     from app.services.audit import log_audit
 
-    await log_audit(
-        db,
-        user=admin,
-        action="update",
-        entity_type="ctem_settings",
-        entity_name="Default case owner",
-        summary=f"Default case owner: {old or '(none)'} -> {new or '(none)'}",
-        details={"field": "case_default_owner", "old": old, "new": new},
-    )
+    # #5151: the Decision fallback of the Response tab is audited the same way.
+    for field, name in (("case_default_owner", "Default case owner"), ("case_decision_fallback", "Decision fallback")):
+        old = str((before or {}).get(field) or "").strip()
+        new = str(getattr(profile, field, "") or "").strip()
+        if old == new:
+            continue
+        await log_audit(
+            db,
+            user=admin,
+            action="update",
+            entity_type="ctem_settings",
+            entity_name=name,
+            summary=f"{name}: {old or '(none)'} -> {new or '(none)'}",
+            details={"field": field, "old": old, "new": new},
+        )
 
 
 @router.patch("", response_model=OrganizationContextResponse)
@@ -593,7 +585,6 @@ async def patch_organization_context(
     try:
         row = await org_context.save_version(db, profile, source="form", author_user_id=admin.id)
         await _audit_default_owner(db, admin, stored, profile)
-        await _rebind_ticketing(db, stored, profile)
         await db.commit()
     except IntegrityError:
         await db.rollback()
@@ -629,6 +620,9 @@ async def save_organization_context(
     # #4963: the default case owner is set from the CTEM settings; a profile form save that leaves it out keeps it.
     if "case_default_owner" not in submitted:
         kept.append("case_default_owner")
+    # #5151: the Decision fallback too (set from the Response tab card alone).
+    if "case_decision_fallback" not in submitted:
+        kept.append("case_decision_fallback")
     if kept:
         current = await org_context.current_version(db)
         for key in kept:
@@ -665,7 +659,6 @@ async def save_organization_context(
             sources=org_context.accepted_sources(body.sources) if body.source == "ai_draft" else None,
         )
         await _audit_default_owner(db, admin, current.profile if current is not None else None, profile)
-        await _rebind_ticketing(db, current.profile if current is not None else None, profile)
         await db.commit()
     except IntegrityError:
         await db.rollback()
@@ -741,7 +734,6 @@ async def restore_organization_context_version(
     sources = {name: {"source": f"restored from v{version}", "basis": basis} for name in fields}
     try:
         row = await org_context.save_version(db, profile, source="api", author_user_id=admin.id, sources=sources)
-        await _rebind_ticketing(db, stored, profile)
         await db.commit()
     except IntegrityError:
         await db.rollback()

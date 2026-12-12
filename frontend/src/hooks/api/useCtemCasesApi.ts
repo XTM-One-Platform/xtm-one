@@ -678,6 +678,10 @@ interface CtemCaseScoping {
 
 export interface CtemCaseDetail extends CtemCaseSummary {
   keys: string[];
+  /** #5151: the case owner cannot decide; its decision cards go down the fallback chain. Absent on an older API. */
+  owner_cannot_decide?: boolean;
+  /** #5151: an administrator set the case owner; the routing keeps it. Absent on an older API. */
+  owner_pinned?: boolean;
   /** The hosts its visible signals' evidence named that the inventory lacks, never in asset_count (#2890). */
   assets_not_in_inventory?: string[];
   /** How many more such hosts were counted past the server's caps, never listed (#2890). */
@@ -1303,22 +1307,6 @@ export function useRelinkCtemCaseTicket(id: string) {
   return useMutation<CtemCaseDetail, Error, { key?: string }>({
     mutationFn: (body) => api.post(`/ctem-cases/${id}/ticket/relink`, body),
     // The notice draws the refusal as the key field's error: no second, global toast (UX round 2 on #3180, B1).
-    meta: { suppressGlobalErrorToast: true },
-    onSuccess: (data) => {
-      qc.setQueryData(["ctem-cases", "case", id], data);
-      void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });
-    },
-  });
-}
-
-/**
- * A person opens the case's ticket from the case page (#5149): at any open stage, no Mobilize decision, the
- * Community Edition path. 422 `{code, message}` (`not_connected`, `not_opened`) when nothing was opened.
- */
-export function useOpenCtemCaseTicket(id: string) {
-  const qc = useQueryClient();
-  return useMutation<CtemCaseDetail, Error, void>({
-    mutationFn: () => api.post(`/ctem-cases/${id}/ticket/open`, {}),
     meta: { suppressGlobalErrorToast: true },
     onSuccess: (data) => {
       qc.setQueryData(["ctem-cases", "case", id], data);
