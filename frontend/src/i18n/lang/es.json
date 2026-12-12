@@ -20625,6 +20625,7 @@
   "No primary asset depends on this organization": "Ningún activo primario depende de esta organización",
   "Not exposed: the account is disabled": "No expuesto: la cuenta está desactivada",
   "Not in scope: the GitHub asset sync leaves out {reason, select, archived {archived repositories} other {forks}}": "Fuera de alcance: la sincronización de activos de GitHub excluye {reason, select, archived {los repositorios archivados} other {los forks}}",
+  "Not in scope: a temporary private fork GitHub opens for a security advisory": "Fuera de alcance: un fork privado temporal que GitHub abre para un aviso de seguridad",
   "Version not verified: matched on {assets, plural, one {# asset} other {# assets}} by software name, no running version proven": "Versión no verificada: coincidencia en {assets, plural, one {# activo} other {# activos}} por nombre de software, ninguna versión en ejecución probada",
   "Becomes a case once a primary asset depends on this organization": "Se convierte en un caso cuando un activo primario dependa de esta organización",
   "Becomes a case if the account is enabled again": "Se convierte en un caso si la cuenta se vuelve a activar",
