@@ -134,8 +134,13 @@ async def backfill_pir_names(db: AsyncSession, rows: list[dict[str, str]]) -> in
     The lazy backfill of the profiles saved before every write path stored
     names: the stored profile gains the missing names, its ``pir_ids`` and
     every other field untouched (``pir_names`` is not a contract field).
-    Answers how many names were stored.
+    ``revision`` and ``updated_at`` are kept too: a name lookup is not a save, and
+    ``updated_at`` is what the scope gate recheck and the agent context read as the
+    profile's last change. Answers how many names were stored.
     """
+    from sqlalchemy import update
+
+    from app.models.organization_context import OrganizationProfileRecord
     from app.services import organization_context as org_context
 
     row = await org_context.current_version(db)
@@ -147,8 +152,15 @@ async def backfill_pir_names(db: AsyncSession, rows: list[dict[str, str]]) -> in
     found = missing_pir_names(ids, names, rows)
     if not found:
         return 0
+    profile = {**stored, "pir_names": {**names, **found}}
     try:
-        row.profile = {**stored, "pir_names": {**names, **found}}
+        # An UPDATE naming updated_at as itself, so the column's onupdate never fires; the ORM-enabled
+        # statement synchronizes the row already loaded in the session.
+        await db.execute(
+            update(OrganizationProfileRecord)
+            .where(OrganizationProfileRecord.id == row.id)
+            .values(profile=profile, updated_at=OrganizationProfileRecord.updated_at)
+        )
         await db.commit()
     except Exception as exc:  # the backfill never fails the PIR list it rides on
         await db.rollback()

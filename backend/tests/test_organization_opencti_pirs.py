@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import uuid
 from types import SimpleNamespace
+from typing import Any
 
 from app.services import organization_context as oc
 from app.services import organization_opencti_pirs as d
@@ -124,19 +125,34 @@ async def test_a_fully_named_profile_reads_nothing(monkeypatch):
 
 
 async def test_the_backfill_stores_missing_names_and_keeps_the_ids(monkeypatch):
-    row = SimpleNamespace(profile={"name": "Acme", "pir_ids": ["pir-1", "pir-2"], "pir_names": {"pir-2": "Old"}})
+    row_id = uuid.uuid4()
+    row = SimpleNamespace(
+        id=row_id, profile={"name": "Acme", "pir_ids": ["pir-1", "pir-2"], "pir_names": {"pir-2": "Old"}}
+    )
     commits: list[bool] = []
+    statements: list[object] = []
 
     async def current_version(db):
         return row
+
+    async def execute(statement: object) -> None:
+        statements.append(statement)
 
     async def commit():
         commits.append(True)
 
     monkeypatch.setattr(oc, "current_version", current_version)
-    db = SimpleNamespace(commit=commit)
+    db: Any = SimpleNamespace(execute=execute, commit=commit)
     stored = await d.backfill_pir_names(db, [{"id": "pir-1", "name": "New"}, {"id": "pir-2", "name": "Renamed"}])
-    assert stored == 1 and commits == [True]
-    assert row.profile == {"name": "Acme", "pir_ids": ["pir-1", "pir-2"], "pir_names": {"pir-2": "Old", "pir-1": "New"}}
+    assert stored == 1 and commits == [True] and len(statements) == 1
+    values = {column.key: value for column, value in statements[0]._values.items()}  # type: ignore[attr-defined]
+    assert values["profile"].value == {
+        "name": "Acme",
+        "pir_ids": ["pir-1", "pir-2"],
+        "pir_names": {"pir-2": "Old", "pir-1": "New"},
+    }
+    # A name lookup is not a save: updated_at is written as itself, so its onupdate never fires.
+    assert str(values["updated_at"]) == "organization_profiles.updated_at"
+    assert "revision" not in values
     # Nothing missing: nothing written.
-    assert await d.backfill_pir_names(db, [{"id": "pir-1", "name": "New"}]) == 0 and commits == [True]
+    assert await d.backfill_pir_names(db, [{"id": "pir-2", "name": "New"}]) == 0 and commits == [True]
