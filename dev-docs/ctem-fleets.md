@@ -2724,13 +2724,20 @@ The `open_gaps` list is held by code, not only by the prompts
   that owns the row (`item_in_row_scope`, #5107 reopen: on ctem.one the desk's
   items were filed in another scope and no cancelled item was ever seen). The
   named item's status wins over its key's; a cancelled or done item gives way
-  to a newer live item of the same key. A gap whose item is done leaves for
-  `remediated_gaps`; a kept entry carries its item under `item_id` alone. The
-  pass logs its counts on a change, and at least once per `QUIET_LOG_SECONDS`.
+  to a newer live item of the same key. A gap whose item is done stays in
+  `open_gaps`, stamped `remediated_at` once, while its re-test is due (#5119):
+  the orchestrator records `retest_id` and the result on that entry and removes
+  it on a passing re-run, or marks it `retest_unavailable`. Only a done gap with
+  no re-test result `RETEST_WINDOW_DAYS` (30) after its stamp leaves for
+  `remediated_gaps`, with `archived_at`. A kept entry carries its item under
+  `item_id` alone. The pass logs its counts on a change, and at least once per
+  `QUIET_LOG_SECONDS`.
 - **Bound**: `abandoned_gaps`, `remediated_gaps` and the `retest_unavailable`
   entries move to `openaev:detection-desk:state:gaps-archive` in the same
   scope, each list keeping its newest `ARCHIVE_KEEP_LAST`, the value under
-  `ARCHIVE_MAX_CHARS`.
+  `ARCHIVE_MAX_CHARS`. The Coverage Reporter lists a done gap with no re-test
+  result under `gaps_item_not_live`, read from `open_gaps` (`remediated_at`)
+  and from the archive's `remediated_gaps`.
 
 Tests: `tests/test_openaev_detection_desk_fleet.py`,
 `tests/test_detection_desk_gap_reconcile_5107.py`.
