@@ -150,8 +150,22 @@ def test_system_and_platform_credential_operations_are_never_tools() -> None:
         "updateOpenCTIManifest",
         "consumeProvisionedNewsFeedItems",
         "createApiToken",
+        "enrollPlatformKey",
+        "newProductVersion",
+        "upsertSaasManagerInstances",
+        "purgeSaasManagerInstances",
+        # BYPASS only: the Hub strips it from every API token.
+        "adminRegisteredPlatforms",
+        "adminUnregisterPlatform",
     ):
         assert op in api.NOT_EXPOSED, op
+        assert op not in api.OPERATIONS, op
+
+
+def test_hub_administrator_operations_are_never_tools() -> None:
+    # BYPASS only on the Hub, which never lets an API token carry it.
+    for op in ("adminAddUser", "deleteOrganization", "rolePortals", "votingRounds", "generateManifest"):
+        assert api.NOT_EXPOSED.get(op) == api._BYPASS_ONLY_REASON, op
         assert op not in api.OPERATIONS, op
 
 
@@ -200,6 +214,29 @@ def test_paging_and_ordering_arguments_are_optional_with_defaults() -> None:
     assert schema["properties"]["first"]["maximum"] == api._MAX_FIRST
 
 
+def test_the_saas_platform_list_pages_by_cursor() -> None:
+    # The Hub moved it from page / pageSize to first / after (26 Nov 2026): the
+    # old arguments fail validation whatever the token may read.
+    root = api.root_fields("Query")["saasManagerPlatforms"]
+    schema = api.input_schema("saasManagerPlatforms", root)
+    assert {"first", "after", "products"} <= set(schema["properties"])
+    assert not {"page", "pageSize", "product"} & set(schema["properties"])
+    assert schema["required"] == []
+    body = api.selection(root.type.named)
+    assert "edges { cursor node { " in body and "pageInfo {" in body
+
+
+def test_the_organization_members_and_saas_facets_take_their_hub_arguments() -> None:
+    root = api.root_fields("Query")["organizationMembers"]
+    schema = api.input_schema("organizationMembers", root)
+    assert schema["required"] == ["organizationId"]
+    assert schema["properties"]["first"]["maximum"] == api._MAX_FIRST
+    root = api.root_fields("Query")["saasManagerPlatformFacets"]
+    schema = api.input_schema("saasManagerPlatformFacets", root)
+    assert schema["required"] == []
+    assert {"products", "plans", "contractEnds", "health", "quickFilter"} <= set(schema["properties"])
+
+
 def test_a_connection_selects_its_nodes_and_page_info() -> None:
     body = api.selection("UserConnection")
     assert body.startswith("totalCount edges { cursor node { ")
@@ -231,19 +268,20 @@ async def test_a_read_sends_the_token_and_defaults_and_quarantines_the_answer(fa
 
 
 async def test_a_write_runs_as_a_mutation_with_its_input(fake_hub: _Install) -> None:
-    fake = fake_hub({"editOrganization": {"id": "o1", "name": "Acme", "domains": ["acme.io"]}})
+    fake = fake_hub({"updateEpic": {"id": "e1", "title": "Graph view"}})
     executor, _ = _executor()
-    out = await _call(executor, "update_xtm_hub_organization", id="o1", input={"name": "Acme", "domains": ["acme.io"]})
+    epic = {"title": "Graph view", "edition_type": "community_edition"}
+    out = await _call(executor, "update_xtm_hub_epic", id="e1", input=epic)
     call = fake.calls[-1]
-    assert call["query"].startswith("mutation XtmOneHub_editOrganization($id: ID!, $input: OrganizationInput!)")
-    assert call["variables"] == {"id": "o1", "input": {"name": "Acme", "domains": ["acme.io"]}}
-    assert "acme.io" in out
+    assert call["query"].startswith("mutation XtmOneHub_updateEpic($id: ID!, $input: UpdateEpicInput!)")
+    assert call["variables"] == {"id": "e1", "input": epic}
+    assert "Graph view" in out
 
 
 async def test_a_missing_required_argument_is_refused_before_any_request(fake_hub: _Install) -> None:
     fake = fake_hub({})
     executor, _ = _executor()
-    out = await _call(executor, "delete_xtm_hub_organization")
+    out = await _call(executor, "delete_xtm_hub_epic")
     assert out == "Error: id is required."
     assert fake.calls == []
 
