@@ -240,7 +240,7 @@ def _followups(**_: Any) -> pir.EntityReader:
 
 async def _repair(sessions: Any) -> dict[str, Any]:
     async with sessions() as session:
-        counts = await pir.fold_pir_desk_cards(session, now=NOW, read=_followups(), lookup=_lookup)
+        counts = await pir.fold_pir_desk_cards(session, now=NOW, read=_followups())
         await session.commit()
         return counts
 
@@ -301,105 +301,6 @@ async def test_cards_with_no_person_and_no_organization_access_let_the_pass_comp
         assert counts["unresolved"] == 0 and counts["unresolvable"] == 1, counts
 
 
-async def _fold_case(sessions: Any, world: dict[str, Any], subject: str, card_key: str) -> uuid.UUID:
-    """A case the #5074 fold opened: titled and keyed with the raw OpenCTI id, its signal unnamed."""
-    async with sessions() as session:
-        case = CtemCase(
-            organization_id=world["org"],
-            vertical="cyber",
-            title=f"Respond to {subject}",
-            remediation_kind="manual",
-            keys=[f"manual:threat/opencti:{subject}"],
-            pinned_issues=[],
-            state="new",
-            state_since=NOW,
-        )
-        session.add(case)
-        await session.flush()
-        session.add(
-            CtemSignal(
-                organization_id=world["org"],
-                trigger_path="relevant_threat",
-                lens="world",
-                source_provider="opencti",
-                source_external_id=subject,
-                subject_kind="threat",
-                subject_ref=subject,
-                evidence={"pir_desk_card": card_key, "entity": subject, "recorded_by": "pir-desk-case-fold 5074.1"},
-                dedupe_key=f"pir-desk:hunt:{subject}",
-                state="case_opened",
-                case_id=case.id,
-                recorded_via="listener",
-                recorded_by="system",
-            )
-        )
-        await session.commit()
-        return case.id
-
-
-@pytest.mark.integration
-async def test_the_backfill_renames_a_raw_id_case_in_place_once() -> None:
-    async with _database() as sessions:
-        world = await _people(sessions)
-        key = f"opencti:pir-desk:followup:{THREAT}"
-        case_id = await _fold_case(sessions, world, THREAT, key)
-        await _card(sessions, world, key)
-        first = await _repair(sessions)
-        assert first["renamed"] == 1 and first["unresolved"] == 0, first
-        (case,) = await _cases(sessions)
-        assert case.id == case_id and case.title == "Respond to APT-Y"
-        again = await _repair(sessions)
-        assert again["renamed"] == again["merged"] == 0
-        (same,) = await _cases(sessions)
-        assert same.title == "Respond to APT-Y"
-
-
-@pytest.mark.integration
-async def test_the_backfill_ends_when_opencti_refuses_every_reader_and_the_marker_can_be_written() -> None:
-    async with _database() as sessions:
-        world = await _people(sessions)
-        key = f"opencti:pir-desk:followup:{THREAT}"
-        await _fold_case(sessions, world, THREAT, key)
-        async with sessions() as session:
-            counts = await pir.fold_pir_desk_cards(session, now=NOW, read=_followups(), lookup=_refused)
-            await session.commit()
-        assert counts["backfill_unreadable"] == 1 and counts["backfill_unread"] == 0, counts
-        assert counts["unresolved"] == 0, counts
-
-
-@pytest.mark.integration
-async def test_the_backfill_names_a_raw_id_case_from_a_name_another_source_gave() -> None:
-    async with _database() as sessions:
-        world = await _people(sessions)
-        key = f"opencti:pir-desk:followup:{THREAT}"
-        await _fold_case(sessions, world, THREAT, key)
-        async with sessions() as session:
-            session.add(
-                CtemSignal(
-                    organization_id=world["org"],
-                    trigger_path="relevant_threat",
-                    lens="world",
-                    source_provider="opencti",
-                    source_external_id=THREAT,
-                    subject_kind="threat",
-                    subject_ref=THREAT,
-                    subject_label="APT-Y",
-                    evidence={"stix_type": "intrusion-set"},
-                    dedupe_key=f"listener:{THREAT}",
-                    state="to_validate",
-                    recorded_via="listener",
-                    recorded_by="system",
-                )
-            )
-            await session.commit()
-        async with sessions() as session:
-            counts = await pir.fold_pir_desk_cards(session, now=NOW, read=_followups(), lookup=_refused)
-            await session.commit()
-        assert counts["renamed"] == 1 and counts["unresolved"] == 0, counts
-        (case,) = await _cases(sessions)
-        assert case.title == "Respond to APT-Y"
-
-
 @pytest.mark.integration
 async def test_the_fold_writes_a_bare_threat_key_with_its_source() -> None:
     oid = "590027f4-e2b0-40ab-bd25-37675685cb16"
@@ -425,27 +326,3 @@ async def test_the_fold_writes_a_bare_threat_key_with_its_source() -> None:
         assert case.keys == [f"manual:threat/opencti:{oid}"]
         assert (await _repair(sessions))["threat_keys_normalized"] == 0
 
-
-@pytest.mark.integration
-async def test_the_backfill_rekeys_a_report_keyed_case_to_the_threat_with_its_card() -> None:
-    async with _database() as sessions:
-        world = await _people(sessions)
-        key = f"opencti:pir-desk:followup:{REPORT}"
-        report_case = await _fold_case(sessions, world, REPORT, key)
-        card = await _card(sessions, world, key)
-        async with sessions() as session:
-            item = await session.get(WorkItem, card)
-            item.payload = {"ctem_case_id": str(report_case)}
-            await session.commit()
-        counts = await _repair(sessions)
-        assert counts["merged"] == 1, counts
-        cases = await _cases(sessions)
-        # #5112: no threat case existed: the report case is re-keyed in place, never merged into a new one.
-        (survivor,) = cases
-        assert survivor.id == report_case and f"manual:threat/opencti:{THREAT}" in survivor.keys
-        assert not any(REPORT in str(k) for k in survivor.keys) and survivor.title == "Respond to APT-Y"
-        async with sessions() as session:
-            item = await session.get(WorkItem, card)
-            assert item is not None and item.payload["ctem_case_id"] == str(survivor.id)
-        again = await _repair(sessions)
-        assert again["merged"] == 0 and len(await _cases(sessions)) == len(cases)

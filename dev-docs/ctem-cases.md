@@ -982,21 +982,7 @@ explained. A single-platform answer draws the card as before.
   decision is counted. A person's merge (`actor_kind="user"`, the API)
   cancels an item a run holds too; an agent's or the loop's merge leaves it
   to its run. The boot cleanup `run_merged_work_cleanup` ends, once, the
-  work a merge left before the fix (idempotent). A system re-keying is no
-  duplicate merge (#5112): `merge_cases(carry_work=True)`, used by the PIR
-  desk container fold, re-points the merged case's open items and armed
-  timers to the survivor instead of cancelling them, carries its
-  validations, exploitation, attack path and pricing, and lifts the survivor
-  to the furthest open state. A closed survivor (any of `CLOSED_STATES`) takes
-  the record but not the work, which is cancelled as in #4379: no loop runs
-  on a closed case. The container fold re-keys the case in place
-  when no case holds the threat yet, and raises `ctem_case.reopened` (state
-  lifted) or `ctem_case.rescope_requested` so the loop runs at once. Every
-  merge ends a gate the survivor waits on with no open decision left
-  (`end_orphan_waits`, evidence `decision_withdrawn`). The boot repair
-  `ctem_fold_merge_repair` reopens, once, the work the #5088 fold cancelled,
-  and restores the survivor's state and validations from its history.
-  Manual split: the user picks member issues; the new case
+  work a merge left before the fix (idempotent). Manual split: the user picks member issues; the new case
   carries a pinned key `split:<uuid>` that owns those issue ids; recompute
   keeps them there while they stay open.
 - Split inheritance (#3111, `services/ctem_case_split_inherit.py`): unless the
@@ -1268,7 +1254,9 @@ then the existing AI assessment and facts grid unchanged.
   (`ctem_cases.owner_routed`, `routed_mark`) is stale: not routed by this version, or routed to a fallback before
   its organization's owner texts changed (`owner_fingerprint`: asset group owners, primary asset owners, the
   instance default; a sync that rewrites the same owners keeps it). An `owner` event is written only when the owner
-  or the owning team changes, never for a routing that lands on the same owner (#3892); no platform event, no agent
+  or the owning team changes, or when the same owner is found for another reason than the case's newest system
+  `owner` event (#5125: routing version 5, so a case re-routed on its own assets never keeps the basis it was opened
+  on); never for a routing that lands on the same owner for the same reason or on a kept owner (#3892); no platform event, no agent
   run; a case where a person ever set or cleared the owner is never touched.
 - **Team owner (#2577)**: an asset group or primary asset owner text that names a platform group (its name,
   case-insensitive) with an active member routes the case to that team: `ctem_cases.owner_group_id` (nullable,
