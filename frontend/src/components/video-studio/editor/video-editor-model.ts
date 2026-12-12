@@ -427,6 +427,29 @@ export function followStep(sound: SoundClock, target: number, rate: number): { s
   return { seek: false, rate, play: sound.paused };
 }
 
+/** The most a playing sound is sent past the playhead to cover its own seek: a slower seek is a stall, not a lead. */
+const SOUND_SEEK_LEAD_MAX_S = 0.25;
+
+/**
+ * Where a sound is sent when `followStep` asks for a seek. A playing sound does not play while it seeks, so it lands
+ * behind the playhead by the time its seek took; sent that far ahead (`lead`, measured on the previous seeks), it lands
+ * on the playhead instead of sitting just under SOUND_RESEEK_S behind it (#3507: held drift -0.064 to -0.101 s, every
+ * peak at readyState 4, not seeking). A paused sound starts exactly at the playhead: the clock waits for it.
+ */
+export function followTarget(target: number, lead: number, paused: boolean): number {
+  if (paused) return target;
+  return target + Math.min(SOUND_SEEK_LEAD_MAX_S, Math.max(0, lead));
+}
+
+/**
+ * The seek lead after a seek of a playing sound that took `latencyMs`: the output seconds the playhead moved meanwhile
+ * (at `rate`), averaged with the previous lead so one slow seek does not throw the next one far ahead.
+ */
+export function nextSeekLead(previous: number | null, latencyMs: number, rate: number): number {
+  const measured = Math.min(SOUND_SEEK_LEAD_MAX_S, Math.max(0, (latencyMs / 1000) * rate));
+  return previous === null ? measured : (previous + measured) / 2;
+}
+
 /** What the load gate reads of a media element: its state and the seconds of it already loaded. */
 export interface LoadedMedia {
   readyState: number;
