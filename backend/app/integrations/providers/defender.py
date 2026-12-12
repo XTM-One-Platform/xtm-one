@@ -1006,7 +1006,13 @@ def build_tools(
                     else:
                         next_page = None
                     break
-                if isinstance(link, str) and link:
+                if lighter and page_start is not None:
+                    # The lighter page's own link would carry its query, without
+                    # $expand=alerts: the next page asks past it with the page's
+                    # query, $expand kept, so only these rows lack their alerts.
+                    next_page = _incidents_page_url(page_query, page_start + len(page)) if page else None
+                    skip_paged = True
+                elif isinstance(link, str) and link:
                     next_page = link
                 elif fresh and not plain and offset is not None:
                     # Graph may end a page without @odata.nextLink, a short one
