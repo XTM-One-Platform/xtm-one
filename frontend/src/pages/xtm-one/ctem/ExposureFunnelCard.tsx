@@ -180,7 +180,8 @@ export function ExposureFunnelCard() {
           <div className="flex flex-wrap items-center justify-end gap-3">
             {empty && (
               <p className="content-caption text-default-secondary" data-testid="ctem-exposure-funnel-empty">
-                {t_i18n("No signal yet")}{" "}
+                {t_i18n("No signal yet")}
+                <span aria-hidden="true" className="mx-1.5">·</span>
                 <Link to="/ctem/signals/configuration/sources" className={cn(LINK, "text-accent")}>
                   {t_i18n("Connect a signal source")}
                 </Link>

@@ -22,6 +22,7 @@ import { usePlatformRegistrations } from "@/hooks/api/usePlatformApi";
 import { PlatformSplash } from "@/components/ui/platform-splash";
 import { FILIGRAN_CONTACT_URL, XTM_ONE_TRIAL_URL } from "@/lib/constants";
 import { withBasePath } from "@/lib/base-path";
+import { formatList } from "@/lib/format-list";
 
 const VALUE_PROPS = [
   {
@@ -40,15 +41,6 @@ const VALUE_PROPS = [
     desc: "Anthropic, OpenAI, Gemini, Mistral, Bedrock, OpenRouter and more: wired into MCP servers, knowledge bases and custom tools.",
   },
 ];
-
-/**
- * "OpenCTI", "OpenCTI & OpenAEV", "OpenCTI, OpenAEV & OpenCRQ": the connected
- * modules as the headline names them, whatever their number (#5185).
- */
-function joinModuleNames(names: readonly string[]): string {
-  if (names.length <= 1) return names.join("");
-  return `${names.slice(0, -1).join(", ")} & ${names[names.length - 1]}`;
-}
 
 const PLATFORM_INFO: Record<string, { name: string; logo: string }> = {
   opencti: { name: "OpenCTI", logo: withBasePath("/logos/opencti.svg") },
@@ -118,7 +110,7 @@ export function CtemTrialSplash() {
         connectedNames.length > 0
           ? intl.formatMessage(
               { id: "Unlock the AI brain for your {names} deployment" },
-              { names: <span className="text-gradient-accent">{joinModuleNames(connectedNames)}</span> },
+              { names: <span className="text-gradient-accent">{formatList(connectedNames, intl.locale)}</span> },
             )
           : intl.formatMessage(
               { id: "Activate {product} to power your CTEM with Agentic AI" },

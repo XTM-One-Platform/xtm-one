@@ -47,6 +47,8 @@ describe("home cards on an empty platform with no organization context (#5020)",
     expect(screen.getByTestId("ctem-exposure-funnel-empty-band")).toBeTruthy();
     expect(screen.getByTestId("ctem-exposure-funnel-branch")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Connect a signal source" }).getAttribute("href")).toBe("/ctem/signals/configuration/sources");
+    // UX round 1 B3: the two phrases read apart, joined by a middle dot.
+    expect(screen.getByTestId("ctem-exposure-funnel-empty").textContent).toBe("No signal yet·Connect a signal source");
   });
 
   it("draws the four number tiles at zero", async () => {
