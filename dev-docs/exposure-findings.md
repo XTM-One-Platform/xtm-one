@@ -97,7 +97,9 @@ now an alias is released, never deleted.
 
 `exposure_distribution_opencrq` is the OpenCRQ findings push (section
 `findings`): `filters.findings` on (off by default) pushes the findings, each
-with its asset upserted by its identity only, as OpenCRQ evidence
+with its asset upserted by its identity only (`sourceAssetId`, name,
+`categoryId` and `subcategoryId`, which `upsertPushedAssets` requires, and the
+identity `properties`; #5082), as OpenCRQ evidence
 (`upsertPushedEvidence`, opencrq evidence route), assets first, batches of
 200, run as the sync's owner (its OpenCRQ token writes). Selection: open findings on a stable asset key with a
 CVE, kinds `vulnerability` and `code_flaw` unless `finding_kinds` says

@@ -65,6 +65,9 @@ SECTION_SCOPES: dict[str, tuple[str, ...]] = {
 LOCK_SECONDS = 300
 #: How often a live run refreshes its lock (#4329), well inside :data:`LOCK_SECONDS`, so a run of any length keeps it.
 LOCK_REFRESH_SECONDS = 60
+#: How much of an outbound run's error ``last_result`` keeps (#5082): a module's validation refusal lists the
+#: accepted values before the field it names, so the old 500-character cut hid the field.
+OUTBOUND_ERROR_CAP = 4000
 #: The error a run cut by a worker shutdown records (#4329): retried, never a failure of the sync itself.
 INTERRUPTED_ERROR = "interrupted (worker shutdown), retried"
 #: Texts of a connection a cancellation closed or invalidated under the run (#4329), lower case.
@@ -983,7 +986,8 @@ async def _run_outbound(
     result["added"], result["updated"], result["removed"] = len(plan.create), len(plan.update), len(plan.delete)
     result["skipped_platform_rows"] = len(plan.skipped)
     if plan.error:
-        result["error"] = plan.error[:500]
+        # #5082: an outbound refusal names its field after the accepted values; 500 characters hid it.
+        result["error"] = plan.error[:OUTBOUND_ERROR_CAP]
         if _pausing(plan.error):
             sync.paused_reason = plan.error[:500]
     if result["error"] or result["added"] or result["updated"] or result["removed"]:
