@@ -72,6 +72,7 @@ const REASON_SENTENCE = {
   no_dependency: "No primary asset depends on this organization",
   account_disabled: "Not exposed: the account is disabled",
   repository_not_imported: "Not in scope: the GitHub asset sync leaves out {reason, select, archived {archived repositories} other {forks}}",
+  advisory_fork: "Not in scope: a temporary private fork GitHub opens for a security advisory",
   version_not_verified:
     "Version not verified: matched on {assets, plural, one {# asset} other {# assets}} by software name, no running version proven",
   finding_note: "OpenAEV note ({type}): context, not a weakness",

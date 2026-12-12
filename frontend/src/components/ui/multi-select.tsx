@@ -42,6 +42,12 @@ interface MultiSelectOption {
   /** A 16 px mark before the label in the list (a provider logo, the XTM One emblem; #1373). */
   icon?: ReactNode;
   /**
+   * Secondary text after the label, in the list only (a live count): the chip of a chosen option and
+   * the saved value read the label alone, so a figure the value does not hold never cuts the chip
+   * (UX r1 B1 of #5176).
+   */
+  detail?: string;
+  /**
    * Always selected and never removable (an always-on built-in option, #1373): its row is shown
    * checked and inert, no change from the field drops it, and the field draws no remove or clear
    * control for it (UX r1 B1 of #1376): it reads as the field's value, its icon before the text.
@@ -142,6 +148,7 @@ export function MultiSelect({
   const onlyLocked = lockedSelected.length > 0 && lockedSelected.length === value.length;
   const lockedLabel = lockedSelected.map((option) => option.label).join(", ");
   const hasIcons = options.some((option) => option.icon);
+  const hasDetails = options.some((option) => option.detail);
 
   const handleChange = (next: MultiSelectOption | MultiSelectOption[] | null) => {
     if (disabled) return;
@@ -171,11 +178,12 @@ export function MultiSelect({
       isOptionEqualToValue={(a, b) => a.value === b.value}
       isOptionDisabled={locked.size > 0 ? (option) => locked.has(option.value) : undefined}
       renderOption={
-        hasIcons
+        hasIcons || hasDetails
           ? (option) => (
               <span className="flex min-w-0 items-center gap-2">
                 {option.icon}
                 <span className="min-w-0 truncate">{option.label}</span>
+                {option.detail && <span className="shrink-0 text-default-secondary">{option.detail}</span>}
               </span>
             )
           : undefined

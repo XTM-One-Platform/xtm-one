@@ -1,0 +1,138 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""#5173: the GitHub asset sync reads the open Dependabot and code scanning alerts into the findings layer."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+from app.services import ctem_code_findings as ccf
+from app.services import exposure_findings as ef
+from app.services import organization_context_code as code
+
+REPO = {
+    "id": 4242,
+    "name": "api",
+    "full_name": "acme/api",
+    "private": True,
+    "visibility": "private",
+    "owner": {"login": "acme"},
+    "archived": False,
+    "fork": False,
+}
+CVE_ALERT = {
+    "number": 7,
+    "html_url": "https://github.com/acme/api/security/dependabot/7",
+    "dependency": {"package": {"name": "jinja2", "ecosystem": "pip"}, "manifest_path": "requirements.txt"},
+    "security_advisory": {"ghsa_id": "GHSA-aaaa-bbbb-cccc", "cve_id": "CVE-2026-1111", "severity": "high"},
+    "security_vulnerability": {"severity": "high", "first_patched_version": {"identifier": "3.1.5"}},
+}
+GHSA_ALERT = {
+    "number": 8,
+    "dependency": {"package": {"name": "lodash", "ecosystem": "npm"}, "manifest_path": "package-lock.json"},
+    "security_advisory": {"ghsa_id": "GHSA-jfh8-c2jp-5v3q", "cve_id": None, "severity": "medium"},
+    "security_vulnerability": {"severity": "medium"},
+}
+CODE_ALERT = {
+    "number": 3,
+    "rule": {"id": "py/sql-injection", "description": "SQL injection", "security_severity_level": "high"},
+    "tool": {"name": "CodeQL"},
+    "most_recent_instance": {"location": {"path": "app/db.py"}},
+}
+
+
+class _Resp:
+    def __init__(self, status: int, body: Any) -> None:
+        self.status_code = status
+        self._body = body
+        self.headers: dict[str, str] = {}
+
+    def json(self) -> Any:
+        return self._body
+
+
+class _Client:
+    def __init__(self, routes: dict[str, _Resp]) -> None:
+        self.routes = routes
+
+    async def get(self, url: str, headers: dict[str, str] | None = None) -> _Resp:
+        for prefix, resp in self.routes.items():
+            if url.startswith(prefix):
+                return resp
+        return _Resp(404, {})
+
+
+def _read(routes: dict[str, _Resp]) -> code.CodeRead:
+    api = code.GITHUB_API
+    base = {f"{api}/orgs/acme/repos": _Resp(200, [REPO])}
+    client = _Client({**base, **{f"{api}{k}": v for k, v in routes.items()}})
+    return asyncio.run(code.read_repositories("github", "t", api, {"organizations": ["acme"]}, limit=10, client=client))
+
+
+def test_the_open_alerts_are_read_whole_under_the_repository_name() -> None:
+    read = _read(
+        {
+            "/repos/acme/api/dependabot/alerts": _Resp(200, [CVE_ALERT, GHSA_ALERT]),
+            "/repos/acme/api/code-scanning/alerts": _Resp(200, [CODE_ALERT]),
+        }
+    )
+    assert read.error is None
+    assert sorted(a["kind"] for a in read.findings["acme/api"]) == ["code_scanning", "dependabot", "dependabot"]
+    assert read.findings_unread == {}
+
+
+def test_a_repository_without_code_scanning_still_reads_its_dependabot_alerts() -> None:
+    read = _read({"/repos/acme/api/dependabot/alerts": _Resp(200, [CVE_ALERT])})
+    assert [a["kind"] for a in read.findings["acme/api"]] == ["dependabot"]
+
+
+def test_a_code_scanning_403_keeps_the_dependabot_alerts() -> None:
+    # A private repository without Advanced Security (or a token without the code scanning scope) answers 403.
+    read = _read(
+        {
+            "/repos/acme/api/dependabot/alerts": _Resp(200, [CVE_ALERT]),
+            "/repos/acme/api/code-scanning/alerts": _Resp(403, {}),
+        }
+    )
+    assert [a["kind"] for a in read.findings["acme/api"]] == ["dependabot"]
+    assert read.findings_unread == {}
+
+
+def test_an_unreadable_repository_is_an_access_gap_never_an_empty_list() -> None:
+    read = _read({"/repos/acme/api/dependabot/alerts": _Resp(403, {})})
+    assert read.error is None
+    assert "acme/api" not in read.findings  # its stored findings stay as they are, never closed
+    assert read.findings_unread == {"4242": code.ALERTS_ACCESS_GAP}
+
+
+def test_a_synced_alert_is_the_same_finding_as_its_webhook_delivery() -> None:
+    from app.services import ctem_signal_listeners as listeners
+
+    repository = {"id": "4242", "full_name": "acme/api"}
+    synced = ccf.github_signal_fields({"kind": "dependabot", "alert": CVE_ALERT, "repository": repository})
+    row = next(r for r in listeners.LISTENERS if r.provider == "github" and r.trigger_path == "code_flaw")
+    delivered = listeners._dependabot_signal(row, {"action": "created", "alert": CVE_ALERT, "repository": REPO})
+    assert synced is not None and delivered is not None
+    assert synced["external_id"] == delivered["external_id"] == "4242:7"
+    rows, _ = ef.rows_of_read(
+        {"acme/api": [{"kind": "dependabot", "alert": CVE_ALERT, "repository": repository}]},
+        ccf.github_signal_fields,
+        trigger_path="code_flaw",
+    )
+    finding = ef.from_signal_fields(delivered, asset_key="acme/api", trigger_path="code_flaw")
+    assert finding is not None and rows["acme/api"][0].finding_key == finding.finding_key
+
+
+def test_the_github_sync_spec_writes_the_layer_only() -> None:
+    spec = ccf.spec_of("github")
+    assert spec.provider == "github" and spec.layer_only
+    assert ccf.spec_of("defender") is ccf.DEFENDER_TVM and ccf.spec_of("gitlab") is ccf.GITLAB
+    fields = spec.fields(
+        {"kind": "code_scanning", "alert": CODE_ALERT, "repository": {"id": 4242, "full_name": "acme/api"}}
+    )
+    assert fields is not None and fields["external_id"] == "4242:code:3"
+
+
+def test_a_complete_read_replaces_the_rows_of_the_provider_level_route() -> None:
+    assert "oauth_default" in ef.REPLACED_INTEGRATION_IDS and "" in ef.REPLACED_INTEGRATION_IDS

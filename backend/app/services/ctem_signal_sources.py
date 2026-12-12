@@ -1028,6 +1028,58 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
     return bound
 
 
+#: #5173: the paths whose sources measure a weakness a control_decay case asks for (a scanner's findings).
+MEASURING_PATHS: tuple[str, ...] = ("code_flaw", "new_vulnerability")
+#: #5173: providers of those paths that are no scanner of the organization (threat intelligence, simulations).
+_NOT_SCANNERS = frozenset({"opencti", "openaev", "cloudflare"})
+
+
+def measuring_source_keys(connected: Any, excluded: dict[str, set[tuple[str, ...]]] | None = None) -> list[str]:
+    """#5173: the scanner sources of :data:`MEASURING_PATHS` that feed, ``provider:kind[:name]`` sorted (pure).
+
+    A source counts when its provider is *connected* (a listener or a sync needs nothing else) and it is
+    not excluded from the path; a default-off source counts only once routed or included, which *excluded*
+    says (:func:`parse_excluded` lists every default-off source). Threat intelligence and simulation
+    providers are no scanner.
+    """
+    excluded = excluded or {}
+    keys: set[str] = set()
+    for path in MEASURING_PATHS:
+        for s in PATH_SOURCES.get(path, ()):
+            if s.provider in _NOT_SCANNERS or s.kind not in {"listener", "sync"} or s.provider not in connected:
+                continue
+            if _key_tuple(s.key) in excluded.get(path, set()):
+                continue
+            keys.add(s.key)
+    return sorted(keys)
+
+
+async def measuring_sources(db: AsyncSession) -> list[str]:
+    """#5173: the connected scanner sources of the platform (:func:`measuring_source_keys`), whoever reads.
+
+    The routes answer the exclusions once the organization holds them, else the profile's lists; an
+    OAuth default app counts as a connected provider (its webhook route delivers with no integration).
+    """
+    from app.models.oauth_default import OAuthDefault
+    from app.services import organization_context as org_context
+
+    providers = tuple(sorted({s.provider for p in MEASURING_PATHS for s in PATH_SOURCES.get(p, ())}))
+    connected = set(await platform_connected_ids(db, providers))
+    connected |= set(
+        (await db.execute(select(OAuthDefault.provider).where(OAuthDefault.provider.in_(providers)))).scalars()
+    )
+    if not connected:
+        return []
+    routed = await routed_maps(db, None)
+    if routed is not None:
+        excluded = routed[0]
+    else:
+        version = await org_context.current_version(db)
+        profile = org_context.cached_profile(version) if version else org_context.parse_profile({})
+        excluded = parse_excluded(profile)
+    return measuring_source_keys(connected, excluded)
+
+
 #: The ``(provider, kind)`` sources XTM One must provision in the source platform before they deliver.
 PROVISIONED_PAIRS: tuple[tuple[str, str], ...] = (
     ("opencti", "listener"),

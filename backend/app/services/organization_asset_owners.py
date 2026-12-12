@@ -89,9 +89,12 @@ class EffectiveOwner:
     #: The asset group the owner is inherited from (``FROM_GROUP`` only).
     via_group: GroupOwner | None = None
     contributors: tuple[OwnerRef, ...] = field(default_factory=tuple)
+    #: What the asset resolves to once its own owner is removed (``FROM_ASSET`` only, #5152 UX r1 B2): the
+    #: inherited group owner, else the default case owner, else ``None``.
+    fallback: EffectiveOwner | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "owner": self.owner.as_dict() if self.owner is not None else None,
             "origin": self.origin,
             "via_group": (
@@ -99,6 +102,9 @@ class EffectiveOwner:
             ),
             "contributors": [c.as_dict() for c in self.contributors],
         }
+        if self.origin == FROM_ASSET:
+            out["fallback"] = self.fallback.as_dict() if self.fallback is not None and self.fallback.owner else None
+        return out
 
 
 def pick_owner(asset_owner: OwnerRef | None, groups: Iterable[GroupOwner], default: OwnerRef | None) -> EffectiveOwner:
@@ -114,7 +120,8 @@ def pick_owner(asset_owner: OwnerRef | None, groups: Iterable[GroupOwner], defau
         key=lambda g: (g.size, _key(g.name), str(g.group_id)),
     )
     if asset_owner is not None:
-        return EffectiveOwner(asset_owner, FROM_ASSET, None, _contributors(owned, asset_owner))
+        fallback = pick_owner(None, owned, default)
+        return EffectiveOwner(asset_owner, FROM_ASSET, None, _contributors(owned, asset_owner), fallback)
     first_owner = owned[0].owner if owned else None
     if first_owner is not None:
         return EffectiveOwner(first_owner, FROM_GROUP, owned[0], _contributors(owned[1:], first_owner))
@@ -322,6 +329,79 @@ async def _resolvable(db: AsyncSession, refs: Iterable[OwnerRef | None]) -> tupl
     return users, groups
 
 
+async def owner_labels(db: AsyncSession, refs: Iterable[OwnerRef | None]) -> dict[OwnerRef, dict[str, Any]]:
+    """The name each owner ref is shown by (#5152): a user's full name and email, a group's name and member count.
+
+    One query per kind; a ref whose user or group no longer exists is absent (the reader shows no name).
+    """
+    from app.models.group import Group, GroupMember
+    from app.models.user import User
+
+    wanted = [r for r in dict.fromkeys(refs) if r is not None]
+    user_ids = sorted({r.user_id for r in wanted if r.group_id is None and r.user_id is not None})
+    group_ids = sorted({r.group_id for r in wanted if r.group_id is not None})
+    out: dict[OwnerRef, dict[str, Any]] = {}
+    if user_ids:
+        for user_id, full_name, email in (
+            await db.execute(select(User.id, User.full_name, User.email).where(User.id.in_(user_ids)))
+        ).all():
+            out[OwnerRef(user_id=user_id)] = {"name": str(full_name or email), "email": str(email)}
+    if group_ids:
+        counts: dict[uuid.UUID, int] = {
+            gid: int(n)
+            for gid, n in (
+                await db.execute(
+                    select(GroupMember.group_id, func.count())
+                    .where(GroupMember.group_id.in_(group_ids))
+                    .group_by(GroupMember.group_id)
+                )
+            ).all()
+        }
+        for group_id, name in (await db.execute(select(Group.id, Group.name).where(Group.id.in_(group_ids)))).all():
+            out[OwnerRef(group_id=group_id)] = {"name": str(name), "members": int(counts.get(group_id, 0))}
+    return out
+
+
+def labelled(
+    owner: Mapping[str, Any] | None, labels: Mapping[tuple[str, str], Mapping[str, Any]]
+) -> dict[str, Any] | None:
+    """An owner dict (``{kind, id}``) with its label fields added (pure); ``None`` stays ``None``."""
+    if owner is None:
+        return None
+    return {**owner, **labels.get((str(owner["kind"]), str(owner["id"])), {})}
+
+
+async def labelled_owners(db: AsyncSession, found: Mapping[uuid.UUID, EffectiveOwner]) -> dict[str, dict[str, Any]]:
+    """Each effective owner as the API answers it (#5152): owner and contributors with their names."""
+    refs = [e.owner for e in found.values()] + [c for e in found.values() for c in e.contributors]
+    refs += [e.fallback.owner for e in found.values() if e.fallback is not None]
+    labels = {(ref.kind, str(ref.as_dict()["id"])): value for ref, value in (await owner_labels(db, refs)).items()}
+    out: dict[str, dict[str, Any]] = {}
+    for asset_id, effective in found.items():
+        item = effective.as_dict()
+        item["owner"] = labelled(item["owner"], labels)
+        item["contributors"] = [labelled(c, labels) for c in item["contributors"]]
+        if item.get("fallback"):
+            item["fallback"]["owner"] = labelled(item["fallback"]["owner"], labels)
+            item["fallback"]["contributors"] = [labelled(c, labels) for c in item["fallback"]["contributors"]]
+        out[str(asset_id)] = item
+    return out
+
+
+async def group_owner(db: AsyncSession, organization_id: uuid.UUID, group_id: uuid.UUID) -> dict[str, Any] | None:
+    """The owner set on one asset group, with its name (#5152); ``None`` when unset or no longer resolvable."""
+    row = await _row(db, organization_id, FROM_GROUP, str(group_id))
+    ref = _ref(row) if row is not None else None
+    if ref is None:
+        return None
+    users_ok, groups_ok = await _resolvable(db, [ref])
+    live = live_refs({(FROM_GROUP, str(group_id)): ref}, users_ok, groups_ok)[(FROM_GROUP, str(group_id))]
+    if live is None:
+        return None
+    labels = await owner_labels(db, [live])
+    return {**live.as_dict(), **labels.get(live, {}), "origin": row.origin if row is not None else BY_PERSON}
+
+
 async def default_owner_ref(db: AsyncSession, organization_id: uuid.UUID | None) -> OwnerRef | None:
     """The instance default case owner (#4963) as a user or group; ``None`` when unset or unmatched."""
     from app.services import ctem_case_owner
@@ -411,21 +491,62 @@ async def effective_owners(
 
 
 async def unresolved_owners(db: AsyncSession, organization_id: uuid.UUID, *, limit: int = 200) -> list[dict[str, Any]]:
-    """The suggested owner texts no user or group matched, for an administrator to map."""
-    rows = (
-        await db.execute(
-            select(OrganizationAssetOwner)
-            .where(OrganizationAssetOwner.organization_id == organization_id, OrganizationAssetOwner.unresolved != "")
-            .order_by(OrganizationAssetOwner.unresolved, OrganizationAssetOwner.subject_key)
-            .limit(limit)
+    """The suggested owner texts no user or group matched, for an administrator to map.
+
+    Each row names its subject (#5152): ``subject_id`` (the asset's or the group's id, what the inventory
+    opens and what the owner write takes) and ``subject_name``; both ``None`` when the subject is gone.
+    """
+    from app.models.organization_asset import OrganizationAsset
+    from app.models.organization_asset_record import OrganizationAssetGroup
+
+    rows = list(
+        (
+            await db.execute(
+                select(OrganizationAssetOwner)
+                .where(
+                    OrganizationAssetOwner.organization_id == organization_id, OrganizationAssetOwner.unresolved != ""
+                )
+                .order_by(OrganizationAssetOwner.unresolved, OrganizationAssetOwner.subject_key)
+                .limit(limit)
+            )
+        ).scalars()
+    )
+    asset_keys = [r.subject_key for r in rows if r.subject_kind == "asset"]
+    group_ids = [_uuid(r.subject_key) for r in rows if r.subject_kind == "asset_group"]
+    names: dict[tuple[str, str], tuple[str, str]] = {}
+    if asset_keys:
+        for key, asset_id, name in await db.execute(
+            select(OrganizationAsset.canonical_key, OrganizationAsset.id, OrganizationAsset.name).where(
+                OrganizationAsset.organization_id == organization_id, OrganizationAsset.canonical_key.in_(asset_keys)
+            )
+        ):
+            names[("asset", str(key))] = (str(asset_id), str(name))
+    if any(group_ids):
+        for group_id, name in await db.execute(
+            select(OrganizationAssetGroup.id, OrganizationAssetGroup.name).where(
+                OrganizationAssetGroup.organization_id == organization_id,
+                OrganizationAssetGroup.id.in_([g for g in group_ids if g is not None]),
+            )
+        ):
+            names[("asset_group", str(group_id))] = (str(group_id), str(name))
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        subject_id, subject_name = names.get((r.subject_kind, r.subject_key), (None, None))
+        out.append(
+            {
+                "subject_kind": r.subject_kind,
+                "subject_key": r.subject_key,
+                "subject_id": subject_id,
+                "subject_name": subject_name,
+                "text": r.unresolved,
+                "suggested_by": r.suggested_by,
+            }
         )
-    ).scalars()
-    return [
-        {
-            "subject_kind": r.subject_kind,
-            "subject_key": r.subject_key,
-            "text": r.unresolved,
-            "suggested_by": r.suggested_by,
-        }
-        for r in rows
-    ]
+    return out
+
+
+def _uuid(value: str) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        return None
