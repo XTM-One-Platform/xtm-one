@@ -158,9 +158,12 @@ _NEGATED_RUN = re.compile(
     r"(?:launch\w*|run\w*|play\w*|start\w*|validat\w*|execut\w*|swap\w*|replac\w*|emulat\w*)\b",
     re.I,
 )
-#: A step of ``unsafe_steps`` whose inject is disabled for safety in the scenario (#5162): it never runs.
-_DISABLED_STEP = re.compile(r"\(\s*disabled\b[^)]*\)|\bdisabled for safety\b", re.I)
+#: The suffix :func:`_unsafe_steps` writes on a step whose inject is disabled for safety (#5162): it never runs.
+#: Only the structured ``disabled: true`` / ``enabled: false`` flag writes it; a "(disabled ...)" the agent wrote
+#: at the end of a step name is removed first (:data:`_FREE_DISABLED`), so wording alone never drops a step from
+#: the guard (fails closed).
 _DISABLED_SUFFIX = " (disabled)"
+_FREE_DISABLED = re.compile(r"\s*\(\s*disabled\b[^)]*\)\s*$", re.I)
 #: The intent each stock not-playable option carries, by its key in :data:`NOT_PLAYABLE_OPTIONS`.
 _STOCK_INTENT = {"A": "complete", "B": "manual", "C": "cleanup", "L": "launch"}
 #: Which stock option a card short of room keeps first (#4587): the exit that stops and cleans up, then the
@@ -352,7 +355,8 @@ def _unsafe_steps(raw: object) -> list[tuple[str, str]]:
     *raw* is a list of ``{step, reason}`` (``inject_id`` or ``name`` stand for the step) or of step names;
     each step is named on one line, at most :data:`_MAX_UNSAFE_STEPS` of them. A step whose inject is disabled
     for safety (``disabled: true`` or ``enabled: false``, #5162) is named with :data:`_DISABLED_SUFFIX`: it
-    stays on the record but never runs, so no option is guarded for it.
+    stays on the record but never runs, so no option is guarded for it. The flag is the only signal: a
+    "(disabled ...)" written at the end of the step name is removed, and the step stays guarded.
     """
     from app.services import ctem_cases as rules
     from app.services.decision_ask import fit
@@ -373,8 +377,8 @@ def _unsafe_steps(raw: object) -> list[tuple[str, str]]:
         else:
             step, why = _one_line(item), ""
         # The step and its reason are written "step: reason" on one line: the step never holds that separator.
-        step = step.replace(": ", " ").strip()
-        if off and step and not _DISABLED_STEP.search(step):
+        step = _FREE_DISABLED.sub("", step.replace(": ", " ")).strip()
+        if off and step:
             step = fit(step, _MAX_STEP_CHARS - len(_DISABLED_SUFFIX)) + _DISABLED_SUFFIX
         step = fit(step, _MAX_STEP_CHARS)
         if step and all(step != known for known, _ in out):
@@ -812,8 +816,12 @@ def unsafe_steps(found: Mapping[str, Any] | None) -> list[dict[str, str]]:
 
 
 def runnable_unsafe_steps(found: Mapping[str, Any] | None) -> list[dict[str, str]]:
-    """The unsafe steps of *found* that would run: those not disabled for safety in the scenario (pure, #5162)."""
-    return [s for s in unsafe_steps(found) if not _DISABLED_STEP.search(str(s["step"]))]
+    """The unsafe steps of *found* that would run: those not recorded disabled for safety (pure, #5162).
+
+    Only the :data:`_DISABLED_SUFFIX` :func:`_unsafe_steps` writes from the structured flag marks a step
+    disabled; free text in the step name never does.
+    """
+    return [s for s in unsafe_steps(found) if not str(s["step"]).endswith(_DISABLED_SUFFIX)]
 
 
 def _unsafe_head(steps: list[dict[str, str]]) -> str:

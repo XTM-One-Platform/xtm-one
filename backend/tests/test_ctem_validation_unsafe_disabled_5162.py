@@ -62,7 +62,7 @@ def _option(out: dict[str, Any], label: str) -> dict[str, Any]:
 
 
 _SMB = {"step": "Copy a file over SMB with no cleanup", "reason": "leaves a file on the share", "disabled": True}
-_GUEST = {"step": "Create a Guest admin account (disabled)", "reason": "adds a privileged account"}
+_GUEST = {"step": "Create a Guest admin account", "reason": "adds a privileged account", "enabled": False}
 _CREDS = {"step": "Copy browser credentials", "reason": "copies real passwords"}
 
 
@@ -121,6 +121,23 @@ def test_5162_a_launch_replacing_the_unsafe_steps_once_they_are_disabled_gets_no
     option = _option(out, label)
     assert "confirm" not in option
     assert "run unless this option replaces them" not in option["effect"]
+
+
+def test_5162_free_text_disabled_in_the_step_name_keeps_the_step_guarded() -> None:
+    # Review of #5165: wording alone never drops a step from the guard; only the structured flag does.
+    for name in ("Create a Guest admin account (disabled)", "Create a Guest admin account (disabled for safety)"):
+        found = _found([{"step": name, "reason": "adds a privileged account"}])
+        assert [s["step"] for s in scenario_mod.runnable_unsafe_steps(found)] == ["Create a Guest admin account"]
+        out = scenario_mod.complete_ask(_ask((_LAUNCH, "Runs the scenario on 2 groups.")), found, None, "APT-X")
+        launch = _option(out, _LAUNCH)
+        assert launch.get("confirm") is True
+        assert launch["effect"].startswith("Confirm: 1 step judged unsafe as built (Create a Guest admin account)")
+
+
+def test_5162_a_flagged_step_named_disabled_is_marked_once() -> None:
+    found = _found([{"step": "Copy a file over SMB (disabled for safety)", "reason": "x", "disabled": True}])
+    assert [s["step"] for s in scenario_mod.unsafe_steps(found)] == ["Copy a file over SMB (disabled)"]
+    assert scenario_mod.runnable_unsafe_steps(found) == []
 
 
 def test_5162_a_disabled_step_stays_on_the_record_marked_disabled() -> None:
