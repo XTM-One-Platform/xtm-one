@@ -94,6 +94,11 @@ class ScannerRead:
     error: str = ""
     #: The cryptographic components the same read states (#3976): certificate, TLS and SSH plugin outputs.
     crypto: list[Any] = field(default_factory=list)
+    #: #5219: findings already in the shape of the provider's own :class:`FindingSpec` (Defender), recorded
+    #: with the spec :func:`spec_of` names instead of :attr:`findings`, so their keys stay the ones recorded before.
+    records: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    #: #5219: the rows the source answered (export rows, findings), said on the source's last run.
+    rows: int = 0
 
 
 def versions_from_output(output: str) -> tuple[str, str]:
@@ -975,7 +980,60 @@ async def read_sentinelone(token: str, *, client: Any = None) -> ScannerRead:
             await http.__aexit__(None, None, None)
 
 
+# ── Microsoft Defender XDR reader (#5219) ───────────────────────────────
+
+#: Machines asked for identity at most: a device of the export past it is kept with the export's own name.
+DEFENDER_MACHINES = 100_000
+
+
+async def read_defender(token: str, *, client: Any = None) -> ScannerRead:
+    """The Defender Vulnerability Management export of every device, with no asset sync (#5219); never raises.
+
+    *token* is a Defender for Endpoint bearer (:func:`organization_context_microsoft.mde_token`). The
+    ``/machines`` list gives each device its identity keys (Entra device id, hostname, FQDN); every device of
+    the export is kept, whether an inventory imported it or not, under the keys the Defender asset sync wrote
+    (``<deviceId>:<CVE>:<vendor>/<software>``), so nothing reopens or closes on the switch. A failed or cut
+    export records and closes nothing.
+    """
+    from app.core.egress import egress_client
+    from app.services import organization_context_microsoft as mde
+
+    result = ScannerRead()
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    own = client is None
+    http = client or egress_client(timeout=120)
+    try:
+        if own:
+            http = await http.__aenter__()
+        machines, _cut, err = await mde._paged(
+            http, f"{mde.MDE_BASE}/machines", headers, mde.DEFENDER, DEFENDER_MACHINES
+        )
+        if err:
+            result.error = err
+            return result
+        rows = [mde.defender_machine_row(m) for m in machines]
+        identity = {r["external_id"]: r for r in rows if r["external_id"]}
+        entries, cut, err = await mde._paged(
+            http, mde.VULNERABILITIES_URL, headers, mde.DEFENDER, mde.MAX_VULNERABILITY_ROWS
+        )
+        if err or cut:
+            result.error = err or f"{mde.DEFENDER}: vulnerability export cut at {mde.MAX_VULNERABILITY_ROWS} rows"
+            return result
+        result.rows = len(entries)
+        result.records = mde.defender_vulnerabilities_by_machine(entries, identity, keep_unlisted=True)
+        return result
+    except Exception as exc:  # reported, never guessed
+        logger.warning("Defender vulnerability read failed: %s", type(exc).__name__)
+        result.error = f"{mde.DEFENDER}: {type(exc).__name__}"
+        return result
+    finally:
+        if own:
+            await http.__aexit__(None, None, None)
+
+
 Reader = Callable[[str], Awaitable[ScannerRead]]
+#: The exchange of a stored credential for the bearer a reader reads with: ``(bearer, reason)``.
+TokenExchange = Callable[[str, str], Awaitable[tuple[str | None, str]]]
 
 #: The scanner and EDR readers by provider key, every one on the same finding model.
 READERS: dict[str, Reader] = {
@@ -984,7 +1042,25 @@ READERS: dict[str, Reader] = {
     "rapid7": read_rapid7,
     "crowdstrike": read_crowdstrike,
     "sentinelone": read_sentinelone,
+    "defender": read_defender,
 }
+
+
+def _mde_token(token: str, integration_id: str) -> Awaitable[tuple[str | None, str]]:
+    from app.services.organization_context_microsoft import mde_token
+
+    return mde_token(token, integration_id)
+
+
+#: #5219: the providers whose stored credential is exchanged before the read (Defender: delegated or app).
+TOKEN_EXCHANGES: dict[str, TokenExchange] = {"defender": _mde_token}
+
+
+def spec_of(provider: str) -> FindingSpec:
+    """The finding spec a provider's read is recorded with: Defender keeps its own (#3927), else the scanner one."""
+    from app.services.ctem_code_findings import DEFENDER_TVM
+
+    return DEFENDER_TVM if provider == "defender" else scanner_spec(provider)
 
 
 # ── the schedule ────────────────────────────────────────────────────────
@@ -1016,7 +1092,13 @@ async def _keep_slot(provider: str, seconds: int) -> None:
 
 
 async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.UUID) -> dict[str, int]:
-    """Read every connected integration of *provider* and record its findings; the counts. Commits."""
+    """Read every connected integration of *provider* and record its findings; the counts. Commits.
+
+    #5219: each integration's run (started, rows read, written, skipped, error) is kept on its intake row, so
+    the Sources row says what the reader did, never "on, 0, no error" when nothing ran.
+    """
+    from datetime import UTC, datetime
+
     from app.models.integration import Integration
     from app.services import ctem_code_findings, exposure_findings
     from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
@@ -1025,6 +1107,8 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
     counts = {"recorded": 0, "closed": 0, "failed": 0}
     crypto: list[Any] = []
     reader = READERS[provider]
+    exchange = TOKEN_EXCHANGES.get(provider)
+    spec = spec_of(provider)
     connected = await platform_connected_ids(db, (provider,))
     # #2736: an integration taken off ``<provider>:sync`` in the drawer is never exported nor recorded.
     taken_off = await excluded_integrations(db, organization_id)
@@ -1038,24 +1122,55 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
         integration = await db.get(Integration, uuid.UUID(integration_id))
         if integration is None:
             continue
+        started = datetime.now(UTC).isoformat()
         owner = str(integration.user_id) if integration.user_id else None
         token = await _get_token(db, integration_id, provider, user_id=owner, integ=integration)
-        if not token:
+        bearer, reason = (str(token).strip(), "") if token else (None, "no credential stored")
+        if bearer and exchange is not None:
+            bearer, reason = await exchange(bearer, integration_id)
+        if not bearer:
             counts["failed"] += 1
+            await exposure_findings.record_run(
+                db, integration_id, provider, exposure_findings.run_status(started, error=reason or "no token")
+            )
             continue
-        read = await reader(str(token).strip())
+        read = await reader(bearer)
         if read.error:
             logger.info("CTEM %s scanner sync unread on %s: %s", provider, integration_id, read.error)
             counts["failed"] += 1
+            await exposure_findings.record_run(
+                db, integration_id, provider, exposure_findings.run_status(started, error=read.error)
+            )
             continue
-        findings = {asset: [f.as_record() for f in items] for asset, items in read.findings.items()}
+        findings = read.records or {
+            asset: [f.as_record() for f in items] for asset, items in read.findings.items()
+        }
         done = await ctem_code_findings.record_findings(
-            db, findings, organization_id=organization_id, spec=scanner_spec(provider), integration_id=integration_id
+            db,
+            findings,
+            organization_id=organization_id,
+            spec=spec,
+            integration_id=integration_id,
+            # #5136, #5219: the layer is kept once read, committed apart from the routing; its counts are the run's.
+            layer_committed=True,
         )
         await db.commit()
         counts["recorded"] += done["recorded"]
         counts["closed"] += done["closed"]
         crypto.extend(read.crypto or [])
+        found = sum(len(items) for items in findings.values())
+        await exposure_findings.record_run(
+            db,
+            integration_id,
+            provider,
+            exposure_findings.run_status(
+                started,
+                read=read.rows or found,
+                written=int(done.get("layer_written", found)),
+                skipped=int(done.get("layer_skipped", 0)),
+                error=str(done.get("error") or done.get("layer_error") or ""),
+            ),
+        )
     # One store per pass, every integration's components together: with every integration read the
     # source's refs no longer reported (or on an integration taken off) are cleared; with one unread,
     # the refs it carried are kept and only the refs read are replaced. A provider whose cryptography

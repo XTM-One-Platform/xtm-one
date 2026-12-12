@@ -326,6 +326,8 @@ async def record_findings(
         if layer_committed and not layer_kept:
             # The sync's own read: what the layer took is said on its last result (#5136).
             counts["layer_written"] = layer.written
+            if layer.skipped:
+                counts["layer_skipped"] = layer.skipped
             if layer.errors:
                 counts["layer_errors"] = layer.errors
                 counts["layer_error"] = layer.error

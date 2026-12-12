@@ -458,7 +458,8 @@ async def list_sources(
     provider), ``status``, ``state`` (:func:`source_state`), ``paused``, ``origin``, ``created_by``,
     ``created_at``, ``paths`` (the trigger paths a route of this source feeds: its own integration, or
     every integration), ``kinds`` (what its provider produces), ``findings_30d`` and ``last_seen_at`` (its
-    open findings seen in 30 days and its last sighting). *providers*, *states* and *kinds* keep the rows
+    open findings seen in 30 days and its last sighting), ``last_run`` (#5219: its findings reader's last run on
+    that integration, ``None`` when no reader ran). *providers*, *states* and *kinds* keep the rows
     carrying one of them; *integration_id* keeps the rows of that integration (with one provider, the one
     source a source page reads, whatever its rank among the others); *sort* is ``key:asc|desc`` over
     :data:`SORT_KEYS`. The organization's added sources are one bounded list (one row per integration of a
@@ -467,7 +468,7 @@ async def list_sources(
     """
     from app.models.ctem_webhook_source import CtemWebhookSource
     from app.models.integration import Integration
-    from app.services.exposure_findings import intake_counts
+    from app.services.exposure_findings import intake_counts, last_runs
 
     limit = max(1, min(limit, MAX_PAGE))
     offset = max(0, offset)
@@ -525,6 +526,8 @@ async def list_sources(
     except Exception:
         runs_on = None
     counts = await intake_counts(db, organization_id)
+    # #5219: what the source's findings reader did last, so a row never reads "0, no error" when nothing ran.
+    runs = await last_runs(db)
     kinds_of = provider_kinds()
     wanted_states = {s for s in states if s}
     wanted_kinds = {k for k in kinds if k}
@@ -563,6 +566,7 @@ async def list_sources(
                 "kinds": produces,
                 "findings_30d": int(seen.get("findings_30d", 0)),
                 "last_seen_at": seen.get("last_seen_at"),
+                "last_run": runs.get((source.integration_id or "").lower()),
             }
         )
     ordered = sort_rows(out, sort)

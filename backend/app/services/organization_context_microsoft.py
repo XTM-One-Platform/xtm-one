@@ -349,27 +349,33 @@ MAX_VULNERABILITY_ROWS = 2_000_000
 
 
 def defender_vulnerabilities_by_machine(
-    entries: list[dict[str, Any]], machines: dict[str, dict[str, Any]]
+    entries: list[dict[str, Any]], machines: dict[str, dict[str, Any]], *, keep_unlisted: bool = False
 ) -> dict[str, list[dict[str, Any]]]:
     """The ``SoftwareVulnerabilitiesByMachine`` export as findings per machine id (#3927, pure).
 
-    *machines* maps each machine read in this sync to its asset row: every one of them is listed,
+    *machines* maps each machine read to its asset row (its identity): every one of them is listed,
     with no finding when Defender reports none, so a clean rescan closes its cases. One finding per
     (device, CVE, software), keyed ``<deviceId>:<cveId>:<vendor>/<software>``: an upgrade that leaves
-    the CVE open keeps its key and carries the new installed version.
+    the CVE open keeps its key and carries the new installed version. *keep_unlisted* (#5219, the
+    findings reader): a device of the export missing from *machines* is kept with the name the export
+    gives, never dropped; the findings never depend on which devices an inventory imported.
     """
     out: dict[str, dict[str, dict[str, Any]]] = {machine: {} for machine in machines}
     for entry in entries:
         machine = _text(entry.get("deviceId") or entry.get("machineId"))
         cve = _text(entry.get("cveId"), 40).upper()
         product = _text(entry.get("softwareName"), 300)
-        if machine not in out or not cve or not product:
+        if not machine or not cve or not product:
             continue
+        if machine not in out:
+            if not keep_unlisted:
+                continue
+            out[machine] = {}
         vendor = _text(entry.get("softwareVendor"), 200)
         key = f"{machine}:{cve}:{vendor.lower()}/{product.lower()}"
         if key in out[machine]:
             continue
-        row = machines[machine]
+        row = machines.get(machine) or {}
         out[machine][key] = {
             "external_id": key,
             "cve_id": cve,
@@ -503,7 +509,6 @@ async def access_token(db: Any, user_id: str, source: str) -> tuple[str | None, 
 
     provider = INTUNE if source == INTUNE else DEFENDER
     integ = await _integration(db, user_id, provider)
-    label = "Microsoft Intune" if source == INTUNE else "Microsoft Defender"
     if integ is None:
         return None, not_connected_message(source)
     token = await it._get_token(db, str(integ.id), provider, user_id=user_id)
@@ -511,8 +516,20 @@ async def access_token(db: Any, user_id: str, source: str) -> tuple[str | None, 
         return None, no_token_message(source)
     if source == INTUNE:
         return token, ""
+    return await mde_token(token, str(integ.id))
+
+
+async def mde_token(token: str, integration_id: str) -> tuple[str | None, str]:
+    """A Defender for Endpoint bearer from a Defender integration's stored credential, or the reason (#5219).
+
+    The credential is the delegated marker (an OAuth integration: its consent is exchanged for the ``.default``
+    scope of the Defender for Endpoint API) or the app credentials (``tenant||client_id||secret``).
+    """
+    from app.services import integration_tools as it
+
+    label = "Microsoft Defender"
     if token == "__oauth__":  # noqa: S105 - the delegated marker of integration_tools, not a secret
-        mde = await it._acquire_azure_delegated_token(str(integ.id), MDE_SCOPE)
+        mde = await it._acquire_azure_delegated_token(integration_id, MDE_SCOPE)
         return (mde, "") if mde else (None, f"no token for the {label} integration: authorize it again")
     from app.integrations.providers import defender as mde_provider
 
