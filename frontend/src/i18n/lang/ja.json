@@ -24391,5 +24391,14 @@
   "Suggested by {source}": "{source} の提案",
   "Set owner": "所有者を設定",
   "Deleted asset": "削除された資産",
-  "Deleted asset group": "削除された資産グループ"
+  "Deleted asset group": "削除された資産グループ",
+  "Code flaw": "コードの欠陥",
+  "Misconfiguration": "設定ミス",
+  "Search cases by title": "タイトルでケースを検索",
+  "Search findings": "検出事項を検索",
+  "No case matches this search": "この検索に一致するケースはありません",
+  "No finding matches these filters": "これらのフィルターに一致する検出事項はありません",
+  "No finding on this asset.": "このアセットに検出事項はありません。",
+  "No open case on the assets of this group.": "このグループのアセットにオープンなケースはありません。",
+  "No finding on the assets of this group.": "このグループのアセットに検出事項はありません。"
 }
