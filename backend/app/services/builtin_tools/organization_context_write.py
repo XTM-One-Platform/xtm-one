@@ -118,10 +118,10 @@ SHARED_CONTEXT_CLAUSE = (
 
 #: Built-in groups only an administrator may bind to an agent.
 #: ``user_admin`` (``builtin_tools/user_admin.py``) is named here by its id, not
-#: imported, so this module stays the single owner of the set.
-ADMIN_BOUND_BUILTIN_TOOL_IDS: frozenset[str] = frozenset(
-    {ORGANIZATION_CONTEXT_WRITE_GROUP, INVENTORY_WRITE_GROUP, "user_admin"}
-)
+#: imported, so this module stays the single owner of the set. The ``inventory``
+#: tile is bound by anyone since #5222: its writes refuse per call for a
+#: non-administrator; ``organization_context`` is a retired id kept refused.
+ADMIN_BOUND_BUILTIN_TOOL_IDS: frozenset[str] = frozenset({ORGANIZATION_CONTEXT_WRITE_GROUP, "user_admin"})
 
 
 def former_names(name: str) -> tuple[str, ...]:
@@ -1421,6 +1421,40 @@ def _of_group(
             executor.unregister(former)
     source = f"builtin:{group}"
     return [dataclasses.replace(d, source=source) for d in kept], executor
+
+
+def build_company_context_write_tools(
+    *,
+    user_id: str | None,
+    caller_is_admin: bool,
+    agent_name: str = "",
+    conversation_id: str | None = None,
+    include_proposal: bool = True,
+) -> tuple[list[ToolDefinition], CallableToolExecutor]:
+    """The profile writes the company context checkbox carries (#5222), no tile of their own.
+
+    Every agent the company context is on for offers ``update_organization``; a
+    call is refused unless the person the turn or run acts for is an
+    administrator, read again at the call. An administrator's turn also gets
+    the other profile functions of the retired ``organization_context`` tile,
+    so no binding of it loses a tool.
+    """
+    defs, executor = build_organization_context_write_tools(
+        user_id=user_id,
+        caller_is_admin=caller_is_admin,
+        agent_name=agent_name,
+        conversation_id=conversation_id,
+        include_proposal=include_proposal,
+    )
+    if caller_is_admin and user_id:
+        return defs, executor
+    kept = [d for d in defs if d.name == ORGANIZATION_UPDATE_TOOL]
+    for definition in defs:
+        if definition.name != ORGANIZATION_UPDATE_TOOL:
+            executor.unregister(definition.name)
+            for former in definition.aliases:
+                executor.unregister(former)
+    return kept, executor
 
 
 def build_inventory_write_tools(

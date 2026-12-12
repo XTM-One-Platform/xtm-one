@@ -48,39 +48,64 @@ from app.tools.base import CallableToolExecutor, ToolDefinition
 from ._shared import logger
 
 CTEM_GROUP = "ctem"
+#: The signals tile (#5222): every signal, signal source, pass and signal setting function.
+SIGNALS_GROUP = "signals"
 TRIAGE_TOOL = "triage_ctem_signals"
 _SOURCE = f"builtin:{CTEM_GROUP}"
 
 
 def _names() -> tuple[str, ...]:
-    from .ctem_admin import CTEM_ADMIN_TOOL_NAMES
-    from .ctem_cases import CTEM_CASE_TOOL_NAMES
-    from .ctem_findings import CTEM_FINDING_TOOL_NAMES
+    """Every function this module builds: the ``signals`` tile then the ``ctem`` tile (#5222)."""
+    return (*signals_tool_names(), *cases_tool_names())
+
+
+def signals_tool_names() -> tuple[str, ...]:
+    """The functions of the ``signals`` tile (#5222): signals, sources, triage, passes and their settings."""
+    from .ctem_admin import CTEM_ADMIN_TOOL_NAMES, TICKET_PRIORITIES_TOOL
     from .ctem_repair import PASSES_TOOL
-    from .ctem_settings import CTEM_SETTINGS_TOOL_NAMES, INVENTORY_SUMMARY_TOOL
+    from .ctem_settings import SIGNALS_SETTINGS_TOOL
     from .ctem_signals import CTEM_SIGNAL_TOOL_NAMES
-    from .ctem_stage_assessment import STAGE_ASSESSMENT_TOOL
 
     return (
         *CTEM_SIGNAL_TOOL_NAMES,
         TRIAGE_TOOL,
-        *CTEM_CASE_TOOL_NAMES,
         PASSES_TOOL,
-        *CTEM_ADMIN_TOOL_NAMES,
-        STAGE_ASSESSMENT_TOOL,
-        *CTEM_FINDING_TOOL_NAMES,
-        *CTEM_SETTINGS_TOOL_NAMES,
-        INVENTORY_SUMMARY_TOOL,
+        *(name for name in CTEM_ADMIN_TOOL_NAMES if name != TICKET_PRIORITIES_TOOL),
+        SIGNALS_SETTINGS_TOOL,
     )
 
 
-def offers_ctem_tools(builtin_tool_ids: Any) -> bool:
-    """Whether a turn or run wires the group: bound to the agent, XTM One mode only."""
+def cases_tool_names() -> tuple[str, ...]:
+    """The functions of the ``ctem`` tile (#5222): cases, stage assessment, ticket priorities, case settings."""
+    from .ctem_admin import TICKET_PRIORITIES_TOOL
+    from .ctem_cases import CTEM_CASE_TOOL_NAMES
+    from .ctem_settings import CASES_SETTINGS_TOOL
+    from .ctem_stage_assessment import STAGE_ASSESSMENT_TOOL
+
+    return (
+        *CTEM_CASE_TOOL_NAMES,
+        STAGE_ASSESSMENT_TOOL,
+        TICKET_PRIORITIES_TOOL,
+        CASES_SETTINGS_TOOL,
+    )
+
+
+def group_tool_names(group: str) -> tuple[str, ...]:
+    """The functions *group* (``signals`` or ``ctem``) serves out of this module (#5222)."""
+    if group == SIGNALS_GROUP:
+        return signals_tool_names()
+    if group == CTEM_GROUP:
+        return cases_tool_names()
+    raise ValueError(f"unknown CTEM tile {group!r}")
+
+
+def offers_ctem_tools(builtin_tool_ids: Any, group: str = CTEM_GROUP) -> bool:
+    """Whether a turn or run wires *group* (``ctem`` or ``signals``): bound to the agent, XTM One mode only."""
     from app.core.config import settings
 
     if settings.is_copilot_like:
         return False
-    return CTEM_GROUP in (builtin_tool_ids or ())
+    return group in (builtin_tool_ids or ())
 
 
 def _carried(agent: Any, builtin_tool_ids: Any) -> set[str]:
@@ -98,18 +123,30 @@ def _carried(agent: Any, builtin_tool_ids: Any) -> set[str]:
 
 
 def ctem_tools_for(
-    agent: Any, builtin_tool_ids: Any, *, user_id: str | None
+    agent: Any, builtin_tool_ids: Any, *, user_id: str | None, group: str = CTEM_GROUP
 ) -> tuple[list[ToolDefinition], CallableToolExecutor] | None:
-    """The group's tools for one turn or run, ``None`` when not wired or nothing is left to add."""
-    if not user_id or not offers_ctem_tools(builtin_tool_ids):
+    """*group*'s tools (``ctem`` or ``signals``) for one turn or run, ``None`` when not wired or nothing is left to add."""
+    if not user_id or not offers_ctem_tools(builtin_tool_ids, group):
         return None
-    carried = _carried(agent, builtin_tool_ids) & set(_names())
-    if carried >= set(_names()):
+    wanted = set(group_tool_names(group))
+    carried = _carried(agent, builtin_tool_ids) & wanted
+    if carried >= wanted:
         return None
-    defs, executor = build_ctem_tools(user_id=user_id, agent_id=str(getattr(agent, "id", "") or ""))
-    for name in carried:
+    return build_ctem_group_tools(
+        group, user_id=user_id, agent_id=str(getattr(agent, "id", "") or ""), leave_out=carried
+    )
+
+
+def build_ctem_group_tools(
+    group: str, *, user_id: str, agent_id: str, leave_out: set[str] | frozenset[str] = frozenset()
+) -> tuple[list[ToolDefinition], CallableToolExecutor]:
+    """The functions of *group* (``ctem`` or ``signals``), each stamped ``builtin:<group>`` (#5222)."""
+    wanted = set(group_tool_names(group)) - set(leave_out)
+    defs, executor = build_ctem_tools(user_id=user_id, agent_id=agent_id)
+    for name in {d.name for d in defs} - wanted:
         executor.unregister(name)
-    return [d for d in defs if d.name not in carried], executor
+    source = f"builtin:{group}"
+    return [dataclasses.replace(d, source=source) for d in defs if d.name in wanted], executor
 
 
 #: The CTEM reads the platform tools MCP server offers (#2911): no write, no administrator function.
@@ -288,16 +325,12 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
 
     stage_defs, stage_exec = build_ctem_stage_assessment_tools(user_id=user_id)
     executor.register(STAGE_ASSESSMENT_TOOL, stage_exec.handler(STAGE_ASSESSMENT_TOOL))  # type: ignore[arg-type]
-    # The exposure findings reads (#5188), with the gate of GET /exposure-findings.
-    from .ctem_findings import build_ctem_finding_tools
-
-    finding_defs, finding_exec = build_ctem_finding_tools(user_id=user_id)
-    for name in (d.name for d in finding_defs):
-        executor.register(name, finding_exec.handler(name))  # type: ignore[arg-type]
-    # The CTEM settings and the inventory summary (#5188), replacing those categories of get_organization.
-    from .ctem_settings import build_ctem_settings_tools
+    # The CTEM settings reads (#5188); the inventory summary and the findings reads are the
+    # inventory tile's (#5222, builtin_tools/inventory_tile.py).
+    from .ctem_settings import CTEM_SETTINGS_TOOL_NAMES, build_ctem_settings_tools
 
     settings_defs, settings_exec = build_ctem_settings_tools(user_id=user_id)
+    settings_defs = [d for d in settings_defs if d.name in CTEM_SETTINGS_TOOL_NAMES]
     for name in (d.name for d in settings_defs):
         executor.register(name, settings_exec.handler(name))  # type: ignore[arg-type]
 
@@ -332,7 +365,6 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
         dataclasses.replace(passes, source=_SOURCE),
         *admin_defs,
         *stage_defs,
-        *(dataclasses.replace(d, source=_SOURCE) for d in finding_defs),
         *(dataclasses.replace(d, source=_SOURCE) for d in settings_defs),
     ]
     return definitions, executor
@@ -341,9 +373,14 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
 __all__ = [
     "CTEM_GROUP",
     "CTEM_MCP_READ_TOOLS",
+    "SIGNALS_GROUP",
     "TRIAGE_TOOL",
+    "build_ctem_group_tools",
     "build_ctem_tools",
+    "cases_tool_names",
     "ctem_mcp_read_tools",
     "ctem_tools_for",
+    "group_tool_names",
     "offers_ctem_tools",
+    "signals_tool_names",
 ]

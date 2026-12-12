@@ -7260,11 +7260,17 @@ async def execute_assignment_run(
             if _ctem_ok and offers_ctem_signal_tools(agent.slug, is_builtin=agent.is_builtin):
                 composite.add_tools(*build_ctem_signal_tools(user_id=str(run.user_id)))
             # --- CTEM group (#1748): signal and case tools on any agent, the run user's rights ---
-            from app.services.builtin_tools import ctem_tools_for
+            # One call per tile (#5222): ctem (cases) and signals.
+            from app.services.builtin_tools import CTEM_GROUP, SIGNALS_GROUP, ctem_tools_for
 
-            _ctem_group = ctem_tools_for(agent, agent_builtin_tool_ids, user_id=str(run.user_id)) if _ctem_ok else None
-            if _ctem_group is not None:
-                composite.add_tools(*_ctem_group)
+            for _tile in (SIGNALS_GROUP, CTEM_GROUP):
+                _ctem_group = (
+                    ctem_tools_for(agent, agent_builtin_tool_ids, user_id=str(run.user_id), group=_tile)
+                    if _ctem_ok
+                    else None
+                )
+                if _ctem_group is not None:
+                    composite.add_tools(*_ctem_group)
             # --- Attack surface passes read (#1778, #2443): the CTEM case agents not bound to ctem ---
             from app.services.builtin_tools import ctem_repair_tools_for
 
@@ -7285,48 +7291,31 @@ async def execute_assignment_run(
                     )
                 )
 
-            # --- Organization profile write group (opt-in, administrators only, #11594) ---
-            # The run acts as ``effective_user_id``; the group is wired only
-            # when that person is an administrator, and each executor checks again.
-            if "organization_context" in agent_builtin_tool_ids and effective_user_id:
+            # --- Company context writes and the "Inventory and findings" tile (#5222) ---
+            # The run acts as ``effective_user_id``: update_organization rides with the company
+            # context, the inventory tile with its binding; every write checks an administrator per call.
+            _org_context_on = tools_enabled_for(agent=agent, assignment=assignment)
+            if effective_user_id and (_org_context_on or "inventory" in agent_builtin_tool_ids):
                 from app.models.user import User as _OrgActingUser
-                from app.services.builtin_tools import (
-                    build_organization_context_write_tools,
-                    offers_organization_context_write,
-                )
+                from app.services.builtin_tools import build_company_context_write_tools, inventory_tile_tools_for
 
                 _org_acting_admin = bool(getattr(await db.get(_OrgActingUser, effective_user_id), "is_admin", False))
-                if offers_organization_context_write(
-                    agent_builtin_tool_ids,
-                    acting_user_id=str(effective_user_id),
-                    acting_is_admin=_org_acting_admin,
-                ):
+                if _org_context_on:
                     composite.add_tools(
-                        *build_organization_context_write_tools(
+                        *build_company_context_write_tools(
                             user_id=str(effective_user_id),
                             caller_is_admin=_org_acting_admin,
                             agent_name=agent.name,
                         )
                     )
-
-            # --- Inventory writes (opt-in, administrators only, #5188) ---
-            if "inventory" in agent_builtin_tool_ids and effective_user_id:
-                from app.models.user import User as _InvActingUser
-                from app.services.builtin_tools import build_inventory_write_tools, offers_inventory_write
-
-                _inv_acting_admin = bool(getattr(await db.get(_InvActingUser, effective_user_id), "is_admin", False))
-                if offers_inventory_write(
+                _inventory_tile = inventory_tile_tools_for(
                     agent_builtin_tool_ids,
-                    acting_user_id=str(effective_user_id),
-                    acting_is_admin=_inv_acting_admin,
-                ):
-                    composite.add_tools(
-                        *build_inventory_write_tools(
-                            user_id=str(effective_user_id),
-                            caller_is_admin=_inv_acting_admin,
-                            agent_name=agent.name,
-                        )
-                    )
+                    user_id=str(effective_user_id),
+                    caller_is_admin=_org_acting_admin,
+                    agent_name=agent.name,
+                )
+                if _inventory_tile is not None:
+                    composite.add_tools(*_inventory_tile)
 
             # --- User and group administration (opt-in, administrators only, #250) ---
             if "user_admin" in agent_builtin_tool_ids and effective_user_id:
