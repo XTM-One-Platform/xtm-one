@@ -284,9 +284,12 @@ from .organization_context import (
 )
 from .organization_context_write import (
     ADMIN_BOUND_BUILTIN_TOOL_IDS,
+    INVENTORY_WRITE_GROUP,
     ORGANIZATION_CONTEXT_WRITE_GROUP,
     ORGANIZATION_UPDATE_TOOL,
+    build_inventory_write_tools,
     build_organization_context_write_tools,
+    offers_inventory_write,
     offers_organization_context_write,
     refused_admin_bound_ids,
 )
@@ -449,6 +452,7 @@ __all__ = [
     "CTEM_SIGNAL_TOOL_NAMES",
     "DOCX_CONTENT_TYPE",
     "FLOW_LAB_READ_TOOLS",
+    "INVENTORY_WRITE_GROUP",
     "LEARNED_LESSON_TOOL",
     "MAX_CATALOG_DESCRIPTION_CHARS",
     "MEMORY_STEWARD_SUITE_ID",
@@ -496,6 +500,7 @@ __all__ = [
     "build_health_experiment_tools",
     "build_identity_context",
     "build_image_generation_tool",
+    "build_inventory_write_tools",
     "build_kb_document_read_tools",
     "build_kb_document_update_tool",
     "build_kb_search_tool",
@@ -583,6 +588,7 @@ __all__ = [
     "offers_ctem_repair_tools",
     "offers_ctem_signal_tools",
     "offers_ctem_tools",
+    "offers_inventory_write",
     "offers_learned_lesson_tool",
     "offers_organization_context_write",
     "offers_organization_proposals",

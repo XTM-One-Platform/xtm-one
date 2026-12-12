@@ -71,10 +71,12 @@ async def rebuild_bound_builtin_groups(
     from app.models.user import User
     from app.services.builtin_tool_aliases import runtime_builtin_tool_ids
     from app.services.builtin_tools import (
+        build_inventory_write_tools,
         build_organization_context_write_tools,
         build_user_admin_tools,
         ctem_repair_tools_for,
         ctem_tools_for,
+        offers_inventory_write,
         offers_organization_context_write,
         offers_user_admin,
     )
@@ -90,6 +92,12 @@ async def rebuild_bound_builtin_groups(
     if offers_organization_context_write(ids, acting_user_id=user_id, acting_is_admin=is_admin):
         groups.append(
             build_organization_context_write_tools(
+                user_id=user_id, caller_is_admin=is_admin, agent_name=agent.name, conversation_id=conversation_id
+            )
+        )
+    if offers_inventory_write(ids, acting_user_id=user_id, acting_is_admin=is_admin):
+        groups.append(
+            build_inventory_write_tools(
                 user_id=user_id, caller_is_admin=is_admin, agent_name=agent.name, conversation_id=conversation_id
             )
         )

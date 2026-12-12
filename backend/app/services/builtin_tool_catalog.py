@@ -266,10 +266,13 @@ def build_builtin_tool_member_catalog(*, include_disabled: bool = False) -> dict
 
     # Organization profile editing (#11594): every call checks the acting
     # person is an administrator, so the builder needs no identity here.
-    from app.services.builtin_tools import build_organization_context_write_tools
+    from app.services.builtin_tools import build_inventory_write_tools, build_organization_context_write_tools
 
     oc_defs, _ = build_organization_context_write_tools(user_id=None, caller_is_admin=False)
     catalog["organization_context"] = _extract(oc_defs)
+    # The inventory writes, their own group by domain (#5188), the same administrator rule.
+    inv_defs, _ = build_inventory_write_tools(user_id=None, caller_is_admin=False)
+    catalog["inventory"] = _extract(inv_defs)
 
     # User administration (#250): every call checks the acting person is an
     # administrator, so the builder needs no identity here.

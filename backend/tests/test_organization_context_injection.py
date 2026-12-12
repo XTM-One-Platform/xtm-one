@@ -176,12 +176,15 @@ def test_check_categories_reads_lists_strings_and_refuses_unknown_names() -> Non
     assert check_categories(None) is None
     assert check_categories("inherit") is None
     assert check_categories("none") == []
-    assert check_categories("Software, primary_assets") == ["software", "primary_assets"]
+    assert check_categories("Pirs, primary_assets") == ["pirs", "primary_assets"]
     assert check_categories("primary_assets") == ["primary_assets"], "#1844: primary_assets is the category's only name"
     with pytest.raises(ValueError, match="tech_stack unknown"):
-        check_categories("Tech_Stack, software")
-    with pytest.raises(ValueError, match="software"):
+        check_categories("Tech_Stack, pirs")
+    with pytest.raises(ValueError, match="primary_assets"):
         check_categories(["vendors"])
+    # #5188: the inventory and CTEM categories moved to their domain tools.
+    with pytest.raises(ValueError, match="software moved"):
+        check_categories("Software, primary_assets")
 
 
 @pytest.mark.parametrize(

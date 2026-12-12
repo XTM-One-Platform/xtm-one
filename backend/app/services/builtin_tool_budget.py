@@ -177,7 +177,9 @@ from app.services.builtin_tool_groups import schema_chars
 #: Raised to 508_400 for ``list_exposure_findings``, ``get_exposure_finding``, ``get_ctem_signals_settings``,
 #: ``get_ctem_cases_settings`` and ``get_inventory_summary`` (#5188: the exposure findings had no agent read,
 #: the CTEM settings and inventory counts left the categories of ``get_organization``, 12 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 508_400
+#: Raised to 508_500 for the ``inventory`` group split out of ``organization_context`` (#5188: the same
+#: functions, two group entries and the moved-category pointers, total 508,401 on 12 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 508_500
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity

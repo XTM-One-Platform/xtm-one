@@ -65,6 +65,8 @@ MOVED_CATEGORIES: dict[str, str] = {
     "asset_groups": "get_inventory_summary",
     "software": "search_software",
     "attack_surface": SIGNALS_SETTINGS_TOOL,
+    "owned_domains": SIGNALS_SETTINGS_TOOL,
+    "address_ranges": SIGNALS_SETTINGS_TOOL,
     "prioritization_policy": CASES_SETTINGS_TOOL,
     "validation_sample_groups": CASES_SETTINGS_TOOL,
     "validation_reachability_controls": CASES_SETTINGS_TOOL,
@@ -87,7 +89,9 @@ def moved_category_line(category: str) -> str | None:
     tool = MOVED_CATEGORIES.get(str(category or "").strip().lower())
     if tool is None:
         return None
-    return f"[DEPRECATED] category {category} moved: read it with {tool}. This category read is answered for one release."
+    return (
+        f"[DEPRECATED] category {category} moved: read it with {tool}. This category read is answered for one release."
+    )
 
 
 def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], CallableToolExecutor]:

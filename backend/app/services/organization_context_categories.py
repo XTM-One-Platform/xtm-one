@@ -113,6 +113,28 @@ CATEGORY_NAMES: tuple[str, ...] = tuple(category.name for category in CATEGORIES
 _BY_NAME = {category.name: category for category in CATEGORIES}
 
 
+#: The inventory and CTEM categories (#5188): read with their domain tools now (``get_inventory_summary``,
+#: ``search_assets``, ``search_software``, ``get_ctem_signals_settings``, ``get_ctem_cases_settings``), still
+#: answered by ``get_organization(category=...)`` for one release under a [DEPRECATED] pointer, never
+#: selected any more by an agent, an assignment or the platform (migration ``o5188orgcats01`` drops them
+#: from the stored selections). ``builtin_tools/ctem_settings.MOVED_CATEGORIES`` names each one's tool.
+DOMAIN_CATEGORIES: frozenset[str] = frozenset(
+    {
+        "assets_exposure",
+        "asset_groups",
+        "software",
+        "attack_surface",
+        "owned_domains",
+        "address_ranges",
+        "prioritization_policy",
+        "validation_sample_groups",
+        "validation_reachability_controls",
+    }
+)
+#: The categories a selection may name: the organization's own (#5188).
+SELECTABLE_NAMES: tuple[str, ...] = tuple(name for name in CATEGORY_NAMES if name not in DOMAIN_CATEGORIES)
+
+
 def available() -> tuple[Category, ...]:
     """The categories this platform's mode exposes: every one, none in Copilot mode (#1690).
 
@@ -125,8 +147,8 @@ def available() -> tuple[Category, ...]:
 
 
 def available_names() -> tuple[str, ...]:
-    """The names of :func:`available`."""
-    return tuple(category.name for category in available())
+    """The names of :func:`available` a selection may name: the inventory and CTEM ones left out (#5188)."""
+    return tuple(category.name for category in available() if category.name not in DOMAIN_CATEGORIES)
 
 
 def canonical_name(name: object) -> str:
@@ -139,10 +161,14 @@ def get(name: str) -> Category | None:
 
 
 def normalize_categories(value: object) -> list[str]:
-    """A stored list, deduplicated, unknown names dropped (a category removed from the model)."""
+    """A stored list, deduplicated, unknown and inventory or CTEM names dropped (#5188)."""
     if not isinstance(value, list | tuple):
         return []
-    return [name for name in dict.fromkeys(canonical_name(v) for v in value) if name in _BY_NAME]
+    return [
+        name
+        for name in dict.fromkeys(canonical_name(v) for v in value)
+        if name in _BY_NAME and name not in DOMAIN_CATEGORIES
+    ]
 
 
 def check_categories(value: object) -> list[str] | None:
@@ -163,10 +189,17 @@ def check_categories(value: object) -> list[str] | None:
     if not isinstance(value, list | tuple):
         raise ValueError("organization_context_categories must be a list of category names")
     names = [canonical_name(v) for v in value]
+    moved = [name for name in names if name in DOMAIN_CATEGORIES]
+    if moved:
+        raise ValueError(
+            f"organization_context_categories {', '.join(moved)} moved to the inventory and CTEM tools "
+            f"(get_inventory_summary, get_ctem_signals_settings, get_ctem_cases_settings); "
+            f"one of {', '.join(SELECTABLE_NAMES)}"
+        )
     unknown = [name for name in names if name not in _BY_NAME]
     if unknown:
         raise ValueError(
-            f"organization_context_categories {', '.join(unknown)} unknown; one of {', '.join(CATEGORY_NAMES)}"
+            f"organization_context_categories {', '.join(unknown)} unknown; one of {', '.join(SELECTABLE_NAMES)}"
         )
     return list(dict.fromkeys(names))
 

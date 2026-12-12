@@ -4991,6 +4991,18 @@ async def run_agent_chat(
                         ),
                     )
                 )
+            # The inventory writes (#5188): their own group, the same administrator rule.
+            from app.services.builtin_tools import build_inventory_write_tools, offers_inventory_write
+
+            if offers_inventory_write(agent_builtin_tool_ids, acting_user_id=user_id, acting_is_admin=_caller_admin):
+                composite.add_tools(
+                    *build_inventory_write_tools(
+                        user_id=user_id,
+                        caller_is_admin=_caller_admin,
+                        agent_name=agent.name,
+                        conversation_id=str(conversation_id) if conversation_id else None,
+                    )
+                )
             # User and group administration (#250): the same rule, bound by an
             # administrator, wired for an administrator's turn; each executor checks again.
             from app.services.builtin_tools import build_user_admin_tools, offers_user_admin

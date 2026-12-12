@@ -138,7 +138,13 @@ def test_a_moved_category_names_its_tool_and_an_organization_one_does_not() -> N
     assert SIGNALS_SETTINGS_TOOL in (moved_category_line("attack_surface") or "")
     assert moved_category_line("pirs") is None
     assert moved_category_line("primary_assets") is None
-    assert set(ctem_settings.MOVED_CATEGORIES) <= {"assets_exposure", "asset_groups", "software", *CASES_FIELDS, *SIGNALS_FIELDS}
+    assert set(ctem_settings.MOVED_CATEGORIES) <= {
+        "assets_exposure",
+        "asset_groups",
+        "software",
+        *CASES_FIELDS,
+        *SIGNALS_FIELDS,
+    }
 
 
 def test_the_ctem_group_serves_the_settings_reads() -> None:

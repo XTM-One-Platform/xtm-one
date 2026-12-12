@@ -61,6 +61,8 @@ from app.tools.base import CallableToolExecutor, ToolDefinition
 from ._shared import logger
 
 ORGANIZATION_CONTEXT_WRITE_GROUP = "organization_context"
+#: The inventory writes, their own built-in group (#5188): bound and wired by the same administrator rule.
+INVENTORY_WRITE_GROUP = "inventory"
 ORGANIZATION_UPDATE_TOOL = "update_organization"
 # The inventory writes are named after their domain (#5188); the profile group still serves them.
 ORGANIZATION_UPSERT_ROWS_TOOL = "upsert_inventory_rows"
@@ -83,6 +85,16 @@ DEPRECATED_TOOL_NAMES: dict[str, str] = {
     "run_organization_sync": ORGANIZATION_RUN_SYNC_TOOL,
     "update_organization_sync": ORGANIZATION_UPDATE_SYNC_TOOL,
 }
+#: The functions of the ``inventory`` group (#5188); every other function of this module is the profile's.
+INVENTORY_WRITE_TOOL_NAMES: tuple[str, ...] = (
+    ORGANIZATION_UPSERT_ROWS_TOOL,
+    ORGANIZATION_REMOVE_ROWS_TOOL,
+    ORGANIZATION_IMPORT_TOOL,
+    ORGANIZATION_LIST_SYNCS_TOOL,
+    ORGANIZATION_CREATE_SYNC_TOOL,
+    ORGANIZATION_UPDATE_SYNC_TOOL,
+    ORGANIZATION_RUN_SYNC_TOOL,
+)
 ORGANIZATION_LIST_PROPOSALS_TOOL = "list_organization_proposals"
 ORGANIZATION_DECIDE_PROPOSAL_TOOL = "decide_organization_proposal"
 ORGANIZATION_VERSIONS_TOOL = "list_organization_versions"
@@ -107,7 +119,9 @@ SHARED_CONTEXT_CLAUSE = (
 #: Built-in groups only an administrator may bind to an agent.
 #: ``user_admin`` (``builtin_tools/user_admin.py``) is named here by its id, not
 #: imported, so this module stays the single owner of the set.
-ADMIN_BOUND_BUILTIN_TOOL_IDS: frozenset[str] = frozenset({ORGANIZATION_CONTEXT_WRITE_GROUP, "user_admin"})
+ADMIN_BOUND_BUILTIN_TOOL_IDS: frozenset[str] = frozenset(
+    {ORGANIZATION_CONTEXT_WRITE_GROUP, INVENTORY_WRITE_GROUP, "user_admin"}
+)
 
 
 def former_names(name: str) -> tuple[str, ...]:
@@ -118,6 +132,11 @@ def former_names(name: str) -> tuple[str, ...]:
 def offers_organization_context_write(builtin_tool_ids, *, acting_user_id: str | None, acting_is_admin: bool) -> bool:
     """Whether a turn wires the write group: bound to the agent, for a known administrator."""
     return bool(acting_user_id) and acting_is_admin and ORGANIZATION_CONTEXT_WRITE_GROUP in (builtin_tool_ids or ())
+
+
+def offers_inventory_write(builtin_tool_ids: Any, *, acting_user_id: str | None, acting_is_admin: bool) -> bool:
+    """Whether a turn wires the inventory group (#5188): bound to the agent, for a known administrator."""
+    return bool(acting_user_id) and acting_is_admin and INVENTORY_WRITE_GROUP in (builtin_tool_ids or ())
 
 
 def refused_admin_bound_ids(requested, *, before=(), caller_is_admin: bool) -> list[str]:
@@ -171,8 +190,14 @@ def build_organization_context_write_tools(
     agent_name: str = "",
     conversation_id: str | None = None,
     include_proposal: bool = True,
+    group: str = ORGANIZATION_CONTEXT_WRITE_GROUP,
 ) -> tuple[list[ToolDefinition], CallableToolExecutor]:
-    """The write tools of the profile, acting for *user_id* (an administrator)."""
+    """The write tools of one group, acting for *user_id* (an administrator).
+
+    *group* is ``organization_context`` (the profile) or ``inventory`` (its rows, imports
+    and syncs, #5188): the functions of the other group are left out of both the
+    definitions and the executor.
+    """
 
     async def _update(
         organization: str = "", changes: list[Any] | None = None, based_on_version: int | None = None
@@ -1365,4 +1390,34 @@ def build_organization_context_write_tools(
             if handler is not None:
                 executor.register(definition.name, handler)
                 definitions.append(dataclasses.replace(definition, source=_SOURCE))
-    return definitions, executor
+    return _of_group(definitions, executor, group)
+
+
+def _of_group(
+    definitions: list[ToolDefinition], executor: CallableToolExecutor, group: str
+) -> tuple[list[ToolDefinition], CallableToolExecutor]:
+    """*definitions* kept to *group*'s functions, each stamped ``builtin:<group>`` (#5188)."""
+    if group not in (ORGANIZATION_CONTEXT_WRITE_GROUP, INVENTORY_WRITE_GROUP):
+        raise ValueError(f"unknown group {group!r}")
+    inventory = group == INVENTORY_WRITE_GROUP
+    kept = [d for d in definitions if (d.name in INVENTORY_WRITE_TOOL_NAMES) == inventory]
+    for name in {d.name for d in definitions} - {d.name for d in kept}:
+        executor.unregister(name)
+        for former in former_names(name):
+            executor.unregister(former)
+    source = f"builtin:{group}"
+    return [dataclasses.replace(d, source=source) for d in kept], executor
+
+
+def build_inventory_write_tools(
+    *, user_id: str | None, caller_is_admin: bool, agent_name: str = "", conversation_id: str | None = None
+) -> tuple[list[ToolDefinition], CallableToolExecutor]:
+    """The ``inventory`` group (#5188): rows, imports and syncs of the inventory, for an administrator."""
+    return build_organization_context_write_tools(
+        user_id=user_id,
+        caller_is_admin=caller_is_admin,
+        agent_name=agent_name,
+        conversation_id=conversation_id,
+        include_proposal=False,
+        group=INVENTORY_WRITE_GROUP,
+    )
