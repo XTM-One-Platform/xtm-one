@@ -101,7 +101,6 @@ import { OrganizationProposalsCard } from "./OrganizationProposalsCard";
 import { OrganizationEvidenceHealthCard } from "./OrganizationEvidenceHealthCard";
 import { OrganizationOutsideLensCard } from "./OrganizationOutsideLensCard";
 import { OrganizationFxRatesCard } from "./OrganizationFxRatesCard";
-import { CaseRoutingCard } from "../xtm-one/ctem/CaseRoutingCard";
 import {
   PROFILE_CARD_PARAM,
   PROFILE_CARD_TAB,
@@ -112,7 +111,12 @@ import {
   type ProfileTab,
   changedTabs,
   FORM_PROFILE_TABS,
+  CASES_RESPONSE_PATH,
   CASES_RISK_PATH,
+  formPageOfField,
+  PROFILE_FORM_PAGES,
+  type ProfileFormPage,
+  RESPONSE_TAB_CARDS,
   profileFieldHref,
   parseProfileCard,
   profileTabOfPath,
@@ -209,6 +213,8 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   // The page header: the whole page, or an embedding page that edits with the profile form (#5131).
   const withHeader = full || embed?.header === true;
   const show = (card: ProfileCard) => !embed || embed.cards.includes(card);
+  // The page of the form this mount draws (#5151): the Response tab mounts the ticketing card, the Risk tab the risk appetite.
+  const responsePage = embed?.cards.some((card) => (RESPONSE_TAB_CARDS as readonly ProfileCard[]).includes(card)) === true;
   // On CTEM > Inventory the card edits the hand-declared software only, while the Software list also counts the
   // software of the assets: its empty text says so instead of claiming nothing is matched (UX round 1 on #1254, B4).
   const techEmptyLabel = embed
@@ -1389,7 +1395,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     if (embed && !embed.header) return null;
     // A reader follows the profile, never fills it (UX r1 B3 on #5142): no "+ field" button that opens the form.
     if (reader) return null;
-    const paths = missing.filter((path) => tabOfField(path) === key);
+    // The risk panel draws the Risk or the Response tab: each lists only the fields of its own cards (UX r1 B1 on #5195).
+    const target = key === "risk" ? page : key;
+    const paths = missing.filter((path) => formPageOfField(path) === target);
     if (paths.length === 0) return null;
     return (
       <div data-testid="settings.organization.missing" className="space-y-2 rounded-sm border border-elevation-subtle p-3 content-base">
@@ -1406,17 +1414,23 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     );
   };
 
-  // The missing count of each tab (#12329): the overview row of the page.
-  const missingOf = (key: ProfileTab) => missing.filter((path) => tabOfField(path) === key).length;
-  // The overview row counts the active tab and names the other tab's count, never one total on both tabs.
-  const missingHere = missingOf(tab);
-  // The other tab of the profile form, on CTEM > Cases > Configuration since #5131, keeps its count in the row.
-  const missingElsewhere = (xtmOne ? FORM_PROFILE_TABS : settingsTabs).filter((key) => key !== tab && missingOf(key) > 0);
-  // Each page holds one tab of the form since #5131 (UX r1 B2 on #5142): the other one is named by where it lives, as a link.
-  const placeOf = (key: ProfileTab) =>
+  // The missing count of each page of the form (#12329, #5151): the overview row of the page.
+  // The page this mount draws: the form's risk tab is the Risk or the Response tab of CTEM > Cases > Configuration.
+  const page: ProfileFormPage = tab === "risk" ? (responsePage ? "response" : "risk") : "organization";
+  const missingOf = (key: ProfileFormPage) => missing.filter((path) => formPageOfField(path) === key).length;
+  // The overview row counts the active page and names the other pages' counts, never one total on every page.
+  const missingHere = missingOf(page);
+  // The other pages of the profile form, on CTEM > Cases > Configuration since #5131 and #5151, keep their count in the row.
+  const formPages: readonly ProfileFormPage[] = xtmOne ? PROFILE_FORM_PAGES : ["organization"];
+  const missingElsewhere = formPages.filter((key) => key !== page && missingOf(key) > 0);
+  // Each page holds one part of the form since #5131 (UX r1 B2 on #5142): the others are named by where they live, as links.
+  const casesPlace = (to: string, tabLabel: string) => ({ to, label: [t_i18n("Cases"), t_i18n("Configuration"), tabLabel].join(" > ") });
+  const placeOf = (key: ProfileFormPage) =>
     key === "risk"
-      ? { to: CASES_RISK_PATH, label: [t_i18n("Cases"), t_i18n("Configuration"), t_i18n(PROFILE_TAB_LABELS.risk)].join(" > ") }
-      : { to: profileTabPath(key), label: [t_i18n("Settings"), t_i18n("Organization"), t_i18n("Profile")].join(" > ") };
+      ? casesPlace(CASES_RISK_PATH, t_i18n(PROFILE_TAB_LABELS.risk))
+      : key === "response"
+        ? casesPlace(CASES_RESPONSE_PATH, t_i18n("Response"))
+        : { to: profileTabPath(key), label: [t_i18n("Settings"), t_i18n("Organization"), t_i18n("Profile")].join(" > ") };
 
 
   return (
@@ -1501,11 +1515,12 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
                   count: missingHere,
                 })
               : t_i18n("Every field of this page is filled.")}
-            {missingElsewhere.map((key) => {
+            {missingElsewhere.map((key, index) => {
               const place = placeOf(key);
+              // Two other pages are two links: a separator between them, never two sentences run together (#5151).
               return (
                 <span key={key}>
-                  {" "}
+                  {index > 0 ? <span aria-hidden className="text-default-secondary"> · </span> : " "}
                   <Link to={place.to} className="text-accent underline-offset-2 hover:underline" data-testid={`settings.organization.overview-${key}`}>
                     {t_i18n("{count, plural, one {# more on {place}} other {# more on {place}}}", { count: missingOf(key), place: place.label })}
                   </Link>
@@ -1613,6 +1628,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
           {tab === "risk" && xtmOne && (
           <div role="tabpanel" aria-label={t_i18n(PROFILE_TAB_LABELS.risk)} className="space-y-4" data-testid="settings.organization.panel-risk">
           {missingIn("risk")}
+          {/* CTEM > Cases > Configuration splits this group in two tabs (#5151): Risk draws the risk appetite and the
+              reference rates, Response the ticket behaviour and the case owner card (its own page mounts it). */}
+          {show("risk_appetite") && (
           <SettingsCard
             id={`${fieldId}-risk_appetite`}
             className={SECTION_BAR_ANCHOR_CLASS}
@@ -1654,16 +1672,18 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
             </SettingsFieldGrid>
             )}
           </SettingsCard>
+          )}
 
           {/* One section for the ticketing system and how CTEM cases sync with it (#1889, #917): the PIR list
               moved to the Prioritization policy of CTEM > Inventory. Part of the profile form, read by the next sync. */}
+          {show("ticketing") && (
           <SettingsCard
             id={`${fieldId}-ticketing`}
             className={SECTION_BAR_ANCHOR_CLASS}
             data-anchor="card"
             tabIndex={-1}
             icon={RefreshCw}
-            title={t_i18n("CTEM case sync")}
+            title={t_i18n("Ticket behaviour")}
             description={
               current.ticketing.integration
                 ? t_i18n("How CTEM cases open, update and close their tickets. A change applies to the next sync.")
@@ -1765,10 +1785,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
               />
             </div>
           </SettingsCard>
+          )}
           {/* The reference rates (#1773): their own card, saved through PATCH alone. The PIR details open from each PIR of the Prioritization policy card (#1974). */}
-          {!editing && <OrganizationFxRatesCard id={`${fieldId}-fx_rates`} />}
-          {/* How a case gets its owner and the default case owner (#4963): its own card, saved through PATCH alone. */}
-          {!editing && <CaseRoutingCard id={`${fieldId}-case_routing`} />}
+          {!editing && show("risk_appetite") && <OrganizationFxRatesCard id={`${fieldId}-fx_rates`} />}
           </div>
           )}
 

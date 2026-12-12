@@ -40,6 +40,7 @@ const CARDS: Record<string, RegExp> = {
   "../../pages/xtm-one/ctem/ValidationSampleCard.tsx": /fields: \{ validation_sample_groups: next \}/,
   "../../pages/xtm-one/CtemGovernance.tsx": /fields: \{ posture_target: value \}/,
   "../../pages/xtm-one/ctem/CaseRoutingCard.tsx": /fields: \{ case_default_owner: draft\.trim\(\) \}/,
+  "../../pages/xtm-one/ctem/DecisionRoutingCard.tsx": /fields: \{ case_decision_fallback: draft \}/,
 };
 
 for (const [path, fields] of Object.entries(CARDS)) {

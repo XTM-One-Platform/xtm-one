@@ -907,6 +907,10 @@ async def route_open_cases(db: AsyncSession, *, now: Any, actor: str = "system",
         db.add(owner_event(case.id, route, now=now, actor=actor, previous=case.owner_user_id))
         case.owner_user_id = route.owner
         case.owner_group_id = team
+        # #5151: the pending decision cards follow the routed owner (damped).
+        from app.services import ctem_decision_routing as decision_routing
+
+        await decision_routing.move_pending_cards(db, case, now=now)
         count += 1
     return count
 
