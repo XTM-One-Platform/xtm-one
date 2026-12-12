@@ -29,7 +29,7 @@ import { caseDetailPath } from "../cases-kanban";
 import { CASE_STATE_LABEL, CaseStateChip } from "../cases-shared";
 import { severityLabelKey } from "../ctem-viz";
 import { nonEmptyColumns } from "./source-findings";
-import { FINDING_KIND_LABEL, findingKindLabel } from "./signals-sources-model";
+import { FINDING_KIND_ONE_LABEL, findingKindOneLabel } from "./signals-sources-model";
 
 const URL_KEY = "fd_";
 const STORAGE_KEY = "ctem-signal-source-findings";
@@ -104,16 +104,20 @@ export function SourceFindingsSection({
       key: "finding",
       header: "Finding",
       fill: true,
+      // The fill column keeps a real floor in the table layout (the cell's own min width, never one on the text inside
+      // it, which painted the title under the next cells at 1080: UX r1 B1 on #5218).
+      className: "min-w-[10rem]",
+      headerClassName: "min-w-[10rem]",
       sortValue: (f) => (f.title || f.finding_key).toLowerCase(),
       csv: (f) => f.title || f.finding_key,
-      cell: (f) => <TruncatedText text={f.title || f.finding_key} className="block min-w-[12rem]" />,
+      cell: (f) => <TruncatedText text={f.title || f.finding_key} className="block" />,
     },
     {
       key: "kind",
       header: "Type",
       sortValue: (f) => f.kind,
       csv: (f) => f.kind,
-      cell: (f) => <span className="whitespace-nowrap">{t_i18n(findingKindLabel(f.kind))}</span>,
+      cell: (f) => <span className="whitespace-nowrap">{t_i18n(findingKindOneLabel(f.kind))}</span>,
       hideable: true,
     },
     {
@@ -138,8 +142,11 @@ export function SourceFindingsSection({
       header: "Asset",
       sortValue: (f) => f.asset_key.toLowerCase(),
       csv: (f) => f.asset_key,
-      cell: (f) => <TruncatedText text={f.asset_key} className="block max-w-[14rem]" />,
+      cell: (f) => <TruncatedText text={f.asset_key} className="block max-w-[12rem]" />,
       hideable: true,
+      // Steps aside in a card narrower than 72rem (1080 screens), one click away in Columns, so the finding keeps its
+      // width beside the case (UX r1 B1 on #5218).
+      hideBelow: "6xl",
     },
     {
       key: "case",
@@ -148,7 +155,7 @@ export function SourceFindingsSection({
       cell: (f) =>
         f.case ? (
           <span className="flex min-w-0 items-center gap-2">
-            <TruncatedText text={f.case.title} className="block max-w-[14rem]" />
+            <TruncatedText text={f.case.title} className="block max-w-[8rem]" />
             {f.case.state in CASE_STATE_LABEL && <CaseStateChip state={f.case.state as CtemCaseState} />}
           </span>
         ) : (
@@ -212,7 +219,7 @@ export function SourceFindingsSection({
           searchPlaceholder={t_i18n("Search findings by title, key or asset")}
           filters={[
             { key: "state", label: "State", options: Object.entries(FINDING_STATE_LABEL).map(([value, label]) => ({ value, label: t_i18n(label) })) },
-            { key: "kind", label: "Type", options: Object.entries(FINDING_KIND_LABEL).map(([value, label]) => ({ value, label: t_i18n(label) })) },
+            { key: "kind", label: "Type", options: Object.entries(FINDING_KIND_ONE_LABEL).map(([value, label]) => ({ value, label: t_i18n(label) })) },
             { key: "severity", label: "Severity", options: SEVERITIES.map((value) => ({ value, label: t_i18n(severityLabelKey(value)) })) },
           ]}
           exportName="ctem-signal-source-findings"

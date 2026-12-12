@@ -8,6 +8,7 @@ import {
   addSourceRoutes,
   catalogMatches,
   findingKindLabel,
+  findingKindOneLabel,
   sourceRefOfKey,
   sourcesApiSort,
   suggestedPaths,
@@ -46,6 +47,10 @@ describe("signals sources model", () => {
     expect(addedSourceState({ paused: true, status: "" })).toBe("paused");
     expect(findingKindLabel("code_flaw")).toBe("Code flaws");
     expect(findingKindLabel("other")).toBe("other");
+    // One finding's kind is singular (UX r1 B2 on #5218).
+    expect(findingKindOneLabel("code_flaw")).toBe("Code flaw");
+    expect(findingKindOneLabel("misconfiguration")).toBe("Misconfiguration");
+    expect(findingKindOneLabel("other")).toBe("other");
   });
 
   it("ticks only the paths a source feeds by default", () => {

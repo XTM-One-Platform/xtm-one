@@ -129,6 +129,23 @@ export function findingKindLabel(kind: string): string {
   return (FINDING_KIND_LABEL as Record<string, string>)[kind] ?? kind;
 }
 
+/**
+ * The kind of ONE finding (a row, a filter option of a findings list): singular, never the plural catalog of a
+ * summary such as the Sources tab's "Produces" (UX r1 B2 on #5218). @i18n-keys
+ */
+export const FINDING_KIND_ONE_LABEL = {
+  vulnerability: "Vulnerability",
+  code_flaw: "Code flaw",
+  secret: "Secret",
+  exposure: "Exposure",
+  misconfiguration: "Misconfiguration",
+} as const satisfies Record<keyof typeof FINDING_KIND_LABEL, string>;
+
+/** The singular words of one finding's kind; an unknown kind reads as itself. */
+export function findingKindOneLabel(kind: string): string {
+  return (FINDING_KIND_ONE_LABEL as Record<string, string>)[kind] ?? kind;
+}
+
 /** The API sort (`key:asc|desc`) of the table's sort; a column the API does not sort reads as the name. */
 const SOURCE_SORT_KEYS = ["name", "kinds", "paths", "findings", "last_seen", "state", "created"] as const;
 export function sourcesApiSort(sort: { key: string; direction: "asc" | "desc" } | null | undefined): string {
