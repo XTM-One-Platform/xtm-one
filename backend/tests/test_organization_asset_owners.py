@@ -10,6 +10,7 @@ from app.services.organization_asset_owners import (
     FROM_GROUP,
     GroupOwner,
     OwnerRef,
+    live_refs,
     match_text,
     pick_owner,
 )
@@ -77,3 +78,27 @@ def test_the_dict_names_the_kind_and_the_group_inherited_from() -> None:
     out = pick_owner(None, [group], None).as_dict()
     assert out["owner"] == {"kind": "group", "id": str(INFRA.group_id)}
     assert out["via_group"] == {"id": str(group.group_id), "name": "Servers"}
+
+
+def test_an_owner_that_no_longer_resolves_reads_as_unset() -> None:
+    gone_user = OwnerRef(user_id=uuid.uuid4())
+    gone_group = OwnerRef(group_id=uuid.uuid4())
+    refs = {
+        ("asset", "a"): ALICE,
+        ("asset", "b"): gone_user,
+        ("asset_group", "g1"): INFRA,
+        ("asset_group", "g2"): gone_group,
+        ("asset", "c"): None,
+    }
+    assert ALICE.user_id is not None and INFRA.group_id is not None
+    live = live_refs(refs, active_users=[ALICE.user_id], groups=[INFRA.group_id])
+    assert live == {
+        ("asset", "a"): ALICE,
+        ("asset", "b"): None,
+        ("asset_group", "g1"): INFRA,
+        ("asset_group", "g2"): None,
+        ("asset", "c"): None,
+    }
+    # The asset whose own owner is gone falls through to its owned group.
+    picked = pick_owner(live[("asset", "b")], [_group("Servers", 4, live[("asset_group", "g1")])], DEFAULT)
+    assert picked.owner == INFRA and picked.origin == FROM_GROUP

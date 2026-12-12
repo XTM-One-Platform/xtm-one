@@ -172,3 +172,82 @@ async def test_a_suggestion_never_replaces_the_owner_a_person_set() -> None:
 
         stored = (await session.execute(select(OrganizationAssetOwner))).scalars().all()
         assert [(r.owner_user_id, r.origin, r.set_by) for r in stored] == [(bob.id, owners.BY_PERSON, "admin")]
+
+
+@pytest.mark.asyncio
+async def test_a_batch_of_suggestions_is_applied_in_one_pass() -> None:
+    async with (
+        scratch_database("assetownersbatch", tables=ALL_TABLES, extensions=("vector",)) as db,
+        db.sessions() as session,
+    ):
+        org = Organization(id=uuid.uuid4(), name="Org", role="primary")
+        email = f"carol-{uuid.uuid4().hex[:8]}@test.local"
+        carol = User(id=uuid.uuid4(), email=email, full_name="Carol", hashed_password="x", role="user")
+        infra = Group(id=uuid.uuid4(), name=f"Infra {uuid.uuid4().hex[:6]}")
+        session.add_all([org, carol, infra])
+        await session.commit()
+        await owners.set_owner(session, org.id, "asset", "kept", owners.OwnerRef(group_id=infra.id), actor="admin")
+
+        rows = await owners.suggest_owners(
+            session,
+            org.id,
+            "asset",
+            [
+                ("by-user", email.upper(), "servicenow"),
+                ("by-group", infra.name, "servicenow"),
+                ("unknown", "Unknown Squad", "servicenow"),
+                ("kept", email, "servicenow"),
+                ("empty", "", "servicenow"),
+            ],
+        )
+        await session.commit()
+        got = {k: (r.owner_user_id, r.owner_group_id, r.unresolved, r.origin) for k, r in rows.items()}
+        assert got == {
+            "by-user": (carol.id, None, "", owners.BY_SUGGESTION),
+            "by-group": (None, infra.id, "", owners.BY_SUGGESTION),
+            "unknown": (None, None, "Unknown Squad", owners.BY_SUGGESTION),
+            "kept": (None, infra.id, "", owners.BY_PERSON),
+        }
+
+
+@pytest.mark.asyncio
+async def test_an_owner_that_no_longer_resolves_is_skipped_by_the_reader() -> None:
+    async with (
+        scratch_database("assetownersdangling", tables=ALL_TABLES, extensions=("vector",)) as db,
+        db.sessions() as session,
+    ):
+        org = Organization(id=uuid.uuid4(), name="Org", role="primary")
+        dave = User(
+            id=uuid.uuid4(),
+            email=f"dave-{uuid.uuid4().hex[:8]}@test.local",
+            full_name="Dave",
+            hashed_password="x",
+            role="user",
+        )
+        gone = User(
+            id=uuid.uuid4(),
+            email=f"gone-{uuid.uuid4().hex[:8]}@test.local",
+            full_name="Gone",
+            hashed_password="x",
+            role="user",
+        )
+        gone.is_active = False
+        session.add_all([org, dave, gone])
+        await session.flush()
+        live, inactive, no_group = (_asset(org.id, k) for k in ("live", "inactive", "no-group"))
+        session.add_all([live, inactive, no_group])
+        await session.flush()
+        await owners.set_owner(session, org.id, "asset", "live", owners.OwnerRef(user_id=dave.id), actor="admin")
+        await owners.set_owner(session, org.id, "asset", "inactive", owners.OwnerRef(user_id=gone.id), actor="admin")
+        # A group that was removed: no row in groups (there is no foreign key).
+        await owners.set_owner(
+            session, org.id, "asset", "no-group", owners.OwnerRef(group_id=uuid.uuid4()), actor="admin"
+        )
+        await session.commit()
+
+        found = await owners.effective_owners(session, org.id, [live.id, inactive.id, no_group.id])
+        assert found[live.id].owner == owners.OwnerRef(user_id=dave.id)
+        assert found[live.id].origin == owners.FROM_ASSET
+        # The dangling owners fall through: no group and no default here, so no owner.
+        assert found[inactive.id].owner is None and found[inactive.id].origin is None
+        assert found[no_group.id].owner is None and found[no_group.id].origin is None

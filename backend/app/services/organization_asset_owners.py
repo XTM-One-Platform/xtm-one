@@ -215,22 +215,62 @@ async def suggest_owner(
     Never over an owner a person set (that row is answered unchanged); an empty
     text changes nothing.
     """
-    text = str(text or "").strip()[:200]
-    row = await _row(db, organization_id, kind, key)
-    if not text or (row is not None and row.origin == BY_PERSON):
-        return row
-    users, groups = await lookup(db, [text])
-    owner = match_text(text, users, groups)
-    if row is None:
-        row = OrganizationAssetOwner(organization_id=organization_id, subject_kind=kind, subject_key=key)
-        db.add(row)
-    row.owner_user_id = owner.user_id if owner else None
-    row.owner_group_id = owner.group_id if owner else None
-    row.origin, row.suggested_by = BY_SUGGESTION, source[:80]
-    row.unresolved = "" if owner else text
-    row.set_by = source[:120]
+    rows = await suggest_owners(db, organization_id, kind, [(key, text, source)])
+    return rows.get(key)
+
+
+async def suggest_owners(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    kind: str,
+    suggestions: Iterable[tuple[str, str, str]],
+) -> dict[str, OrganizationAssetOwner]:
+    """Apply a batch of ``(key, text, source)`` suggestions as :func:`suggest_owner` does, in a fixed number of queries.
+
+    The distinct texts are matched in one :func:`lookup`, the existing owner
+    rows of the keys are loaded in one query, and the changes are flushed once.
+    When a key appears more than once, its last suggestion wins. Answers the
+    owner row of each key that has one.
+    """
+    wanted: dict[str, tuple[str, str]] = {}
+    for key, text, source in suggestions:
+        wanted[str(key)] = (str(text or "").strip()[:200], str(source or ""))
+    if not wanted:
+        return {}
+    existing: dict[str, OrganizationAssetOwner] = {
+        row.subject_key: row
+        for row in (
+            await db.execute(
+                select(OrganizationAssetOwner).where(
+                    OrganizationAssetOwner.organization_id == organization_id,
+                    OrganizationAssetOwner.subject_kind == kind,
+                    OrganizationAssetOwner.subject_key.in_(sorted(wanted)),
+                )
+            )
+        ).scalars()
+    }
+    todo = {
+        key: (text, source)
+        for key, (text, source) in wanted.items()
+        if text and not (key in existing and existing[key].origin == BY_PERSON)
+    }
+    if not todo:
+        return existing
+    users, groups = await lookup(db, [text for text, _ in todo.values()])
+    for key, (text, source) in todo.items():
+        owner = match_text(text, users, groups)
+        row = existing.get(key)
+        if row is None:
+            row = OrganizationAssetOwner(organization_id=organization_id, subject_kind=kind, subject_key=key)
+            db.add(row)
+            existing[key] = row
+        row.owner_user_id = owner.user_id if owner else None
+        row.owner_group_id = owner.group_id if owner else None
+        row.origin, row.suggested_by = BY_SUGGESTION, source[:80]
+        row.unresolved = "" if owner else text
+        row.set_by = source[:120]
     await db.flush()
-    return row
+    return existing
 
 
 def _ref(row: OrganizationAssetOwner) -> OwnerRef | None:
@@ -239,6 +279,47 @@ def _ref(row: OrganizationAssetOwner) -> OwnerRef | None:
     if row.owner_user_id is not None:
         return OwnerRef(user_id=row.owner_user_id)
     return None
+
+
+def live_refs(
+    refs: Mapping[tuple[str, str], OwnerRef | None],
+    active_users: Iterable[uuid.UUID],
+    groups: Iterable[uuid.UUID],
+) -> dict[tuple[str, str], OwnerRef | None]:
+    """The owner refs whose user is active or whose group exists (pure); a dangling one reads as unset.
+
+    There is no foreign key to users or groups: a deleted or deactivated
+    account, or a removed group, is skipped here so the asset falls through to
+    its next owned group or the default owner.
+    """
+    users_ok, groups_ok = set(active_users), set(groups)
+    out: dict[tuple[str, str], OwnerRef | None] = {}
+    for subject, ref in refs.items():
+        if ref is None:
+            out[subject] = None
+        elif ref.group_id is not None:
+            out[subject] = ref if ref.group_id in groups_ok else None
+        else:
+            out[subject] = ref if ref.user_id in users_ok else None
+    return out
+
+
+async def _resolvable(db: AsyncSession, refs: Iterable[OwnerRef | None]) -> tuple[set[uuid.UUID], set[uuid.UUID]]:
+    """The active users and existing groups among *refs*, one query each."""
+    from app.models.group import Group
+    from app.models.user import User
+
+    user_ids = {r.user_id for r in refs if r is not None and r.group_id is None and r.user_id is not None}
+    group_ids = {r.group_id for r in refs if r is not None and r.group_id is not None}
+    users: set[uuid.UUID] = set()
+    groups: set[uuid.UUID] = set()
+    if user_ids:
+        users = set(
+            (await db.execute(select(User.id).where(User.id.in_(sorted(user_ids)), User.is_active.is_(True)))).scalars()
+        )
+    if group_ids:
+        groups = set((await db.execute(select(Group.id).where(Group.id.in_(sorted(group_ids))))).scalars())
+    return users, groups
 
 
 async def default_owner_ref(db: AsyncSession, organization_id: uuid.UUID | None) -> OwnerRef | None:
@@ -303,6 +384,8 @@ async def effective_owners(
             )
         ).scalars():
             owners[(row.subject_kind, row.subject_key)] = _ref(row)
+        users_ok, groups_ok = await _resolvable(db, owners.values())
+        owners = live_refs(owners, users_ok, groups_ok)
     sizes = await group_member_counts(db, organization_id) if group_names else {}
     default = await default_owner_ref(db, organization_id)
     out: dict[uuid.UUID, EffectiveOwner] = {}

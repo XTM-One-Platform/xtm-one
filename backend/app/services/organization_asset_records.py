@@ -1265,10 +1265,13 @@ async def _suggest_owners(db: AsyncSession, organization_id: uuid.UUID, record_i
             .where(OrganizationAssetRecord.id.in_(list(record_ids)), OrganizationAssetRecord.owner != "")
         )
     ).all()
-    for source, owner_text, key in rows:
-        if source in owners.HAND_SOURCES or source in owners.DEVICE_USER_SOURCES:
-            continue
-        await owners.suggest_owner(db, organization_id, "asset", str(key), str(owner_text), source=str(source))
+    batch = [
+        (str(key), str(owner_text), str(source))
+        for source, owner_text, key in rows
+        if source not in owners.HAND_SOURCES and source not in owners.DEVICE_USER_SOURCES
+    ]
+    if batch:
+        await owners.suggest_owners(db, organization_id, "asset", batch)
 
 
 async def remove_gone(
