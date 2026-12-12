@@ -918,7 +918,7 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
                 )
         elif (plan.new or plan.updated or result["removed"]) and plan.profile is not None:
             saved = await org_context.save_version(
-                db, plan.profile, source="import", author_user_id=owner.id, sources=sync_provenance(plan, sync, owner)
+                db, plan.profile, source="draft", author_user_id=owner.id, sources=sync_provenance(plan, sync, owner)
             )
             result["version"] = saved.version
         if (
@@ -1113,6 +1113,53 @@ async def _run_outbound(
             )[:500],
             details={**result, "trigger": trigger, "plan": plan.summary()},
         )
+
+
+#: Rows of each plan list an outbound preview names; the rest are counted.
+PREVIEW_SAMPLE = 20
+#: Rows of each plan list one preview page names (``page`` 1 and on): every row is reachable by paging.
+PREVIEW_PAGE = 500
+
+
+async def preview_outbound(db: AsyncSession, sync: OrganizationContextSync, *, page: int = 0) -> dict[str, Any]:
+    """What an outbound run of *sync* would write now, planned as its run-as user; nothing written.
+
+    The plan comes from the run's own planner with ``apply=False`` (the read of the platform included),
+    so it is the plan the next run would apply. A disabled or paused sync is planned too: the preview is
+    how an administrator checks one before re-enabling it. Each plan list is sampled to
+    :data:`PREVIEW_SAMPLE` rows next to its full count; *page* 1 and on names rows
+    ``[(page - 1) * PREVIEW_PAGE, page * PREVIEW_PAGE)`` of every list instead, and ``next_page`` says
+    whether a list holds more (OpenCRQ-Platform/opencrq#769: an administrator reads every update target).
+    """
+    from app.services import organization_context_outbound as outbound
+
+    if (getattr(sync, "direction", None) or "inbound") != "outbound":
+        return {"error": "an inbound sync: preview it with run_organization_import (apply false)."}
+    owner, reason = await _owner(db, sync)
+    if owner is None:
+        return {"error": reason}
+    plan, _ids = await outbound.run_outbound(db, sync, user_id=owner.id, apply=False)
+    summary = plan.summary()
+    start, size = ((page - 1) * PREVIEW_PAGE, PREVIEW_PAGE) if page > 0 else (0, PREVIEW_SAMPLE)
+    counts: dict[str, int] = {}
+    sample: dict[str, Any] = {}
+    for key, value in summary.items():
+        if isinstance(value, list):
+            counts[key] = len(value)
+            if value[start : start + size]:
+                sample[key] = value[start : start + size]
+        elif key != "error" and value not in (None, "", {}):
+            sample[key] = value
+    paged = {"page": page, "next_page": page + 1 if any(n > start + size for n in counts.values()) else None}
+    return {
+        "preview": True,
+        "written": False,
+        "run_as_user_id": str(owner.id),
+        "counts": counts,
+        "plan": sample,
+        **(paged if page > 0 else {"sampled_to": PREVIEW_SAMPLE}),
+        "error": plan.error or None,
+    }
 
 
 async def section_syncs(db: AsyncSession) -> list[OrganizationContextSync]:

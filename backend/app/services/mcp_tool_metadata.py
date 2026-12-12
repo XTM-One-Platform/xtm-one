@@ -83,8 +83,10 @@ _DESTRUCTIVE_TOKENS = frozenset(
         "close",
         "configure",
         "deactivate",
-        # A ``decide_*`` tool settles a pending item (an approval, a review).
+        # ``decide_organization_proposal`` accepts a proposal into the profile, or rejects it (#3946).
         "decide",
+        # ``dedupe_opencrq_supporting_assets`` folds duplicate assets into one, for good (#5202).
+        "dedupe",
         "delete",
         "detach",
         "disable",

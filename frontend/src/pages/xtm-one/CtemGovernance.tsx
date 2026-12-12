@@ -351,7 +351,7 @@ export default function CtemGovernance() {
     if (!profile) return;
     save.mutate(
       // #1752: the target alone travels, never the asset rows.
-      { fields: { posture_target: value }, revision: context?.revision ?? null },
+      { fields: { posture_target: value }, based_on_version: context?.version ?? null },
       {
         onSuccess: () => {
           setEditing(false);
@@ -469,7 +469,6 @@ export default function CtemGovernance() {
 
         <HeroCard
           title={t_i18n("SLA adherence")}
-          chips={<Badge variant="outline" className="content-caption">{t_i18n("Soon")}</Badge>}
           testId="ctem-governance-sla"
         >
           <div className="flex items-start gap-3">

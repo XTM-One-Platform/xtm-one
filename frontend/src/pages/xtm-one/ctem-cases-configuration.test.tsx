@@ -38,15 +38,17 @@ const ADMIN_ONLY = [
   "/organization-context/syncs",
   "/organization-context/sources",
   "/organization-context/pirs",
+  "/organization-context/proposals",
   "/organization-context/ticketing/sync-options",
+  "/organization-context/versions",
 ];
 /** The administrators' user list (#5130): a reader resolves one name through the person directory. */
 const USER_LIST = /^\/users(\?|$)/;
 
 const PROFILE = {
-  revision: 2,
+  version: 2,
   source: "form",
-  updated_at: "2026-11-20T10:00:00Z",
+  created_at: "2026-11-20T10:00:00Z",
   author_user_id: null,
   profile: {
     name: "Acme",
@@ -65,6 +67,9 @@ const PROFILE = {
   missing_fields: [],
 };
 
+/** GET /ctem-cases/routing (#4963), read by the Ownership card of the Response tab (#5151). */
+const ROUTING = { default_owner: "", seed: "", decide_groups: ["CTEM Operators"], open: 3, counts: { asset_group: 1, primary_asset: 0, default: 0, decider: 2, person: 0, other: 0 } };
+
 beforeEach(() => {
   vi.clearAllMocks();
   get.mockImplementation(async (path: string) => {
@@ -72,6 +77,7 @@ beforeEach(() => {
       throw Object.assign(new Error("Admin privileges required"), { status: 403 });
     }
     if (path === "/organization-context") return PROFILE;
+    if (path.startsWith("/ctem-cases/routing")) return ROUTING;
     if (path.startsWith("/users/directory?ids=")) return [{ id: "u-run-as", full_name: "Risk lead", email: "risk@acme.example" }];
     if (path === "/organization-context/attack-surface/providers") return { providers: ["shodan"] };
     if (path === "/organization-context/pirs") return { pirs: [], unavailable: null };
@@ -101,12 +107,12 @@ function page(path = "/ctem/cases/configuration") {
   );
 }
 
-describe("CTEM > Cases > Configuration (#5131)", () => {
-  it("draws two tabs, Exposure policy then Risk and response, with Back to Cases", async () => {
+describe("CTEM > Cases > Configuration (#5131, #5151)", () => {
+  it("draws three tabs, Exposure policy, Risk then Response, with Back to Cases", async () => {
     auth.isAdmin = false;
     page();
     const tabs = await screen.findAllByRole("tab");
-    expect(tabs.map((tab) => tab.textContent)).toEqual(["Exposure policy", "Risk and response"]);
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["Exposure policy", "Risk", "Response"]);
     expect(screen.getByRole("tab", { name: "Exposure policy" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("button", { name: /Back to Cases/ })).toBeTruthy();
   });
@@ -121,17 +127,34 @@ describe("CTEM > Cases > Configuration (#5131)", () => {
     expect(screen.queryByRole("tab", { name: "Exposure policy" })).toBeNull();
   });
 
-  it("lands the former Settings Risk and response path on the Risk and response tab, its card kept", async () => {
+  it("lands the former Settings Risk and response path on Risk, and its ticketing card on Response (#5151)", async () => {
+    page("/settings/organization/profile/risk?card=risk_appetite");
+    await waitFor(() => expect(screen.getByTestId("location-probe").textContent).toBe("/ctem/cases/configuration/risk?card=risk_appetite"));
+    cleanup();
     page("/settings/organization/profile/risk?card=ticketing");
-    await waitFor(() => expect(screen.getByTestId("location-probe").textContent).toBe("/ctem/cases/configuration/risk?card=ticketing"));
+    await waitFor(() => expect(screen.getByTestId("location-probe").textContent).toBe("/ctem/cases/configuration/response?card=ticketing"));
   });
 
-  it("shows a reader the Risk and response values read-only, never an administrators-only read", async () => {
+  it("draws Ownership, Decision routing and Ticket behaviour on Response, read-only for a reader (#5151)", async () => {
+    auth.isAdmin = false;
+    page("/ctem/cases/configuration/response");
+    expect(await screen.findByTestId("ctem-case-routing")).toBeTruthy();
+    expect(screen.getByTestId("ctem-decision-routing")).toBeTruthy();
+    expect(await screen.findByText("Ticket behaviour")).toBeTruthy();
+    expect(screen.getByText("No ticketing connected: cases stay in XTM One.")).toBeTruthy();
+    expect(screen.getByText("None: the CTEM Operators decide")).toBeTruthy();
+    // Risk appetite stays on Risk.
+    expect(screen.queryByTestId("settings.organization.risk")).toBeNull();
+    expect(screen.queryByTestId("ctem-decision-routing.edit")).toBeNull();
+    const called = get.mock.calls.map(([path]) => String(path));
+    expect(called.filter((path) => ADMIN_ONLY.some((route) => path.startsWith(route)))).toEqual([]);
+  });
+
+  it("shows a reader the Risk values read-only, never an administrators-only read", async () => {
     auth.isAdmin = false;
     page("/ctem/cases/configuration/risk");
     expect(await screen.findByTestId("settings.organization.risk")).toBeTruthy();
-    // No version line since the profile is one row (#5187).
-    expect(screen.queryByText(/^Version \d+, saved/)).toBeNull();
+    expect(screen.getByText("Version 2, saved Nov 20, 2026, 10:00 AM from the form", { exact: false })).toBeTruthy();
     expect(screen.queryByTestId("settings.organization.edit")).toBeNull();
     expect(screen.queryByTestId("settings.organization.draft-open")).toBeNull();
     expect(screen.queryByRole("button", { name: /^Edit/ })).toBeNull();
@@ -139,17 +162,17 @@ describe("CTEM > Cases > Configuration (#5131)", () => {
     const called = get.mock.calls.map(([path]) => String(path));
     expect(called.filter((path) => ADMIN_ONLY.some((route) => path.startsWith(route)))).toEqual([]);
     // A reader has no Edit: the cards state the fact, never an instruction to set a field (UX r2 B1 on #5142).
-    expect(screen.getByText("No ticketing connected: cases stay in XTM One.")).toBeTruthy();
-    expect(screen.queryByText(/Set the ticketing integration and project/)).toBeNull();
+    // The ticket behaviour moved to Response (#5151).
+    expect(screen.queryByText("Ticket behaviour")).toBeNull();
     expect(screen.getByText(/^Every amount below is in this currency\./)).toBeTruthy();
     expect(screen.queryByText(/Pick the currency first/)).toBeNull();
   });
 
-  it("gives an administrator the profile's Edit on Risk and response, the one action (#5187)", async () => {
+  it("gives an administrator the profile's Draft and Edit on Risk", async () => {
     auth.isAdmin = true;
     page("/ctem/cases/configuration/risk");
     expect(await screen.findByTestId("settings.organization.edit")).toBeTruthy();
-    expect(screen.queryByTestId("settings.organization.draft-open")).toBeNull();
+    expect(screen.getByTestId("settings.organization.draft-open")).toBeTruthy();
     auth.isAdmin = false;
   });
 });

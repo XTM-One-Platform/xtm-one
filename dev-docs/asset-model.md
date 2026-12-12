@@ -273,6 +273,13 @@ refused and writes nothing, never falling back to `createSupportingAsset`. Befor
 new asset to the OpenCRQ asset holding one of its connector records, else to the one a strong identity key (hostname
 / FQDN, cloud resource id, device id, hardware UUID, normalised URL) names exactly; a name alone never links. An asset leaving XTM One or the filters withdraws XTM One's observation only.
 
+Merged ids (OpenCRQ #769): OpenCRQ's dedupe folds a copy into its survivor and moves XTM One's observation with it.
+Before it plans, a run reads `supportingAssets.resolvePushedAssets` (when served) for every stored id and re-points one
+OpenCRQ merged away to the asset now holding the observation (`repointed` in the plan); a stored id OpenCRQ no longer
+holds with no redirect is dropped (`missing_targets`) and the asset is matched again (`linked` or `create`), never
+updated on the id gone. `run_organization_sync` with `preview` and `page` 1 and on names every row of each plan list,
+500 a page, with `next_page`; without `page` it samples 20.
+
 ### Outbound to OpenCTI (#1982 S3)
 
 An outbound `assets` sync to `opencti` (`backend/app/services/organization_context_opencti_outbound.py`)
@@ -525,12 +532,12 @@ and `asset_groups` into row writes (`apply_profile_lists`). Row API, administrat
 - `GET /api/v1/organization-context/changes?entity_id=&since=&before_id=&limit=`: the change log, newest first;
   `POST /api/v1/organization-context/changes/restore` `{change_ids}`: a delete comes back, an update gets its
   `before` fields, a create goes.
-- `PATCH /api/v1/organization-context` `{fields, revision}` (administrators, #1738; `revision` since #5187): the
-  profile with those top-level fields set, every other field as stored, saved in place at the next revision; 422
-  for `assets_exposure`, `asset_groups` or an unknown field, 409 on a stale revision. The settings cards that edit
-  non-row fields (owned domains, address ranges, outside lens) use it, so no asset row travels with them. `PUT`
-  judges the synced-row lock (#1367) against the profile `GET` answered (rows from the records), never the stored
-  profile JSON: a sync that moved `last_seen` since no longer refuses a save that did not touch it.
+- `PATCH /api/v1/organization-context` `{fields, based_on_version}` (administrators, #1738): the next profile
+  version with those top-level fields set, every other field as stored; 422 for `assets_exposure`,
+  `asset_groups` or an unknown field, 409 on a stale base. The settings cards that edit non-row fields (owned
+  domains, address ranges, outside lens) use it, so no asset row travels with them. `PUT` and the version
+  restore judge the synced-row lock (#1367) against the profile `GET` answered (rows from the records), never
+  the stored version JSON: a sync that moved `last_seen` since no longer refuses a save that did not touch it.
 
 Group memberships kept in sync (#1556): a group source answers each group's members (OpenAEV: static and
 dynamic, a dynamic group stored as its resolved members), and `organization_asset_records.sync_group_members`
