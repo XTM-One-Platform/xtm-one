@@ -15,7 +15,7 @@ proposed from chat (#9484, S-a2); ``GET /setup-prompt`` and
 instance (#9173, S3); ``DELETE /setup-prompt`` forgets its answer so it is
 proposed again (Settings > Platform, Reset onboarding). The
 rules are ``services/organization_context.py``'s; agents read the same
-profile through ``get_organization_context``.
+profile through ``get_organization``.
 """
 
 from __future__ import annotations

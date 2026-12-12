@@ -32,7 +32,7 @@ from app.models.organization import ORGANIZATION_CRITICALITIES, ORGANIZATION_REL
 from app.models.organization_context import OrganizationContextVersion
 from app.services import organization_context as org_context
 
-#: The argument of ``get_organization_context`` that lists the tracked organizations.
+#: The argument of ``get_organization`` that lists the tracked organizations.
 EVERY_ORGANIZATION = "*"
 
 #: The name the primary organization is created with when nothing names it yet (#5043): an
@@ -277,7 +277,7 @@ def archive(organization: Organization) -> None:
 
 
 def render_tracked_list(organizations: list[Organization]) -> str:
-    """What ``get_organization_context(organization="*")`` answers."""
+    """What ``get_organization(organization="*")`` answers."""
     tracked = [o for o in organizations if o.role == "tracked"]
     if not tracked:
         return "No tracked organization. The primary organization is read without the organization argument."
