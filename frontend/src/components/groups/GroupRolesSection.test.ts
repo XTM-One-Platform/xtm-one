@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { roleCapabilitiesText } from "@/lib/role-capabilities-text";
 import groupDetailSource from "@/pages/GroupDetail.tsx?raw";
 import rolesSource from "@/components/groups/GroupRolesSection.tsx?raw";
+import assignedSource from "@/components/groups/AssignedItemsSection.tsx?raw";
 
 const t = (key: string) => key;
 
@@ -31,6 +32,12 @@ describe("group tabs share one assigned-items component (#5157)", () => {
     for (const source of [groupDetailSource, rolesSource]) {
       expect(source).not.toMatch(/aria-label=\{t_i18n\("Remove (manager|role)"\)\}/);
     }
+  });
+
+  it("keeps ja words whole on the intro and empty-state text of the shared component", () => {
+    const keepAll = /<p lang=\{intl\.locale\} className="[^"]*\[word-break:keep-all\][^"]*">\s*\{t_i18n\((text|emptyText)\)\}/g;
+    const matched = [...assignedSource.matchAll(keepAll)].map((m) => m[1]).sort();
+    expect(matched).toEqual(["emptyText", "text"]);
   });
 
   it("gives the built-in badges a context key (es gender agreement)", () => {

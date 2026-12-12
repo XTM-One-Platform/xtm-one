@@ -6,6 +6,7 @@
  * and Roles tabs of a group draw it through this one component, so the row, its
  * padding and the remove button (one icon size, a Tip) never drift apart; a
  * third tab of the same shape reuses it (guarded by GroupRolesSection.test.ts).
+ * Every text it draws keeps words whole in ja (lang + word-break keep-all).
  */
 import type { ReactNode } from "react";
 import { Icon } from "@filigran/design-system";
@@ -58,7 +59,7 @@ export function AssignedItemsSection({
   items,
   testId,
 }: AssignedItemsSectionProps) {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, intl } = useFormatter();
   return (
     <div className="space-y-4" data-testid={testId}>
       <Card>
@@ -68,7 +69,9 @@ export function AssignedItemsSection({
           </div>
           <div className="min-w-0 flex-1 space-y-1">
             <p className="content-base font-medium">{t_i18n(title)}</p>
-            <p className="content-compact text-default-secondary">{t_i18n(text)}</p>
+            <p lang={intl.locale} className="content-compact text-default-secondary break-words [word-break:keep-all]">
+              {t_i18n(text)}
+            </p>
           </div>
           <SearchableSelect
             aria-label={t_i18n(addLabel)}
@@ -90,7 +93,9 @@ export function AssignedItemsSection({
       ) : items.length === 0 ? (
         <div className="rounded-sm border border-dashed border-elevation-subtle-soft layer-1 bg-elevation-default p-8 text-center">
           {icon({ size: 24, className: "mx-auto mb-2 text-default-disabled" })}
-          <p className="content-base text-default-secondary">{t_i18n(emptyText)}</p>
+          <p lang={intl.locale} className="content-base text-default-secondary break-words [word-break:keep-all]">
+            {t_i18n(emptyText)}
+          </p>
         </div>
       ) : (
         <ul className="space-y-2">
