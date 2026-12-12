@@ -155,7 +155,10 @@ describe("OrganizationTicketingJiraFields form standard (#4899)", () => {
 
   it("shows a reading state, never the not-read state, while a target's read is pending (UX r3 B1 of #4918)", () => {
     expect(SOURCE).toMatch(/useDebounce\(target\.project, TARGET_DEBOUNCE_MS\)/);
-    expect(SOURCE).toMatch(/const reading = settledProject !== target\.project \|\| settledRecordType !== sync\.record_type \|\| options\.isPending;/);
+    // A reader never reads the options (#5131): the reading state is an administrator's alone.
+    expect(SOURCE).toMatch(
+      /const reading = isAdmin && \(settledProject !== target\.project \|\| settledRecordType !== sync\.record_type \|\| options\.isPending\);/,
+    );
     expect(SOURCE).toMatch(/const fields = reading \? null :/);
     expect(SOURCE).toMatch(/const cause = reading \? null :/);
     expect(SOURCE).toMatch(/reading\s*\?\s*t_i18n\("Reading the project's fields…"\)/);

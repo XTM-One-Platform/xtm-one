@@ -113,18 +113,18 @@ describe("signal source rules", () => {
     expect(connectedCount(PATHS)).toBe(1);
   });
 
-  it("sends Connect to the right page: a listener to its integration, a pass and the playbook to their inventory card", () => {
+  it("sends Connect to the right page: a listener to its integration, a pass and the playbook to their card on Cases > Configuration (#5131)", () => {
     expect(connectHref({ provider: "aikido", kind: "listener" })).toBe("/integrations/new?provider=aikido");
-    // The outside lens card lives on CTEM > Inventory (#1178).
-    expect(connectHref({ provider: "shodan", kind: "pass" })).toContain("/ctem/inventory");
-    // The PIR list lives on the Intelligence policy card of CTEM > Inventory > Exposure policy (#2435).
-    expect(connectHref({ provider: "opencti", kind: "pir_playbook" })).toBe("/ctem/inventory/exposure?card=intelligence_policy");
+    // The outside lens card lives on CTEM > Cases > Configuration (#5131).
+    expect(connectHref({ provider: "shodan", kind: "pass" })).toContain("/ctem/cases/configuration");
+    // The PIR list lives on the Intelligence policy card of CTEM > Cases > Configuration > Exposure policy (#2435, #5131).
+    expect(connectHref({ provider: "opencti", kind: "pir_playbook" })).toBe("/ctem/cases/configuration?card=intelligence_policy");
     expect(connectTarget(PATHS[0])?.kind).toBe("pir_playbook");
     expect(connectTarget(PATHS[2])).toBeNull();
   });
 
   it("sends the OpenCRQ pass to the evidence health card, never to a new OpenCRQ integration (#1344)", () => {
-    expect(connectHref({ provider: "opencrq", kind: "pass" })).toBe("/ctem/inventory/exposure?card=evidence_health");
+    expect(connectHref({ provider: "opencrq", kind: "pass" })).toBe("/ctem/cases/configuration?card=evidence_health");
     expect(connectHref({ provider: "opencrq", kind: "listener" })).toBe("/integrations/new?provider=opencrq");
     const off = { provider: "opencrq", kind: "pass" as const, event: "", bound: false, off: true };
     expect(connectTarget({ sources: [{ provider: "aikido", kind: "listener", event: "", bound: false }, off] })).toBe(off);

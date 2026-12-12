@@ -32,6 +32,7 @@ import { Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import {
   hasRunWarning,
+  isSyncBusy,
   useApplyOrganizationSourceRows,
   useDeleteOrganizationSync,
   useOrganizationRowsPreview,
@@ -80,8 +81,8 @@ const SOURCE_KIND_NAMES = {
   manual: SOURCE_KIND_LABELS.manual,
 } as const satisfies Record<OrganizationSource["kind"], string>;
 
-/** The state of a row: a sync's own state, or "source" for a source with no sync. */
-type RowState = SyncState | "failed" | "warning" | "source";
+/** The state of a row: a sync's own state, running or queued (#5131), or "source" for a source with no sync. */
+type RowState = SyncState | "running" | "queued" | "failed" | "warning" | "source";
 
 /** What each kind of source with no sync waits for, in its own words (UX r1 B4). @i18n-keys */
 const SOURCE_SCHEDULE_LABELS = {
@@ -123,6 +124,8 @@ function historyKindOf(entry: { action: string; trigger: string }): keyof typeof
 
 /** @i18n-keys */
 const ROW_STATE_LABELS = {
+  running: "Running",
+  queued: "Queued",
   enabled: "Enabled",
   paused: "Paused",
   disabled: "Disabled",
@@ -146,6 +149,9 @@ type Row = { id: string; sync: OrganizationSync; source: OrganizationSource | un
 
 const rowStateOf = (row: Row): RowState => {
   if (!row.sync) return "source";
+  // #5131: a run in progress or waiting for the scheduler says so before the last run's outcome.
+  if (row.sync.running_since != null) return "running";
+  if (row.sync.queued) return "queued";
   if (row.sync.enabled && !row.sync.paused_reason && row.sync.last_result?.error) return "failed";
   // #2781: the sync landed but a post-step failed (the held-signal recheck): a warning, never a plain green.
   // #4206: a signal recheck cut by its per-run cap is a warning too, until a run drains the rest.
@@ -286,6 +292,9 @@ export function OrganizationSourcesSyncs({
   };
 
   const lastRunLine = (sync: OrganizationSync): string => {
+    // #5131: the run in progress, with its start when known.
+    if (sync.running_since) return t_i18n("Running since {time}", { time: new Intl.DateTimeFormat(locale, { timeStyle: "short", timeZone: displayTimeZone() }).format(new Date(sync.running_since)) });
+    if (sync.running_since === "") return t_i18n("Running");
     if (!sync.last_run_at) return t_i18n("Never run");
     const when = formatTimeAgo(intl, sync.last_run_at);
     const result = sync.last_result ?? {};
@@ -304,44 +313,33 @@ export function OrganizationSourcesSyncs({
     return sync.next_run_at ? exactTime(sync.next_run_at) : t_i18n("Not scheduled");
   };
 
-  const runNow = (sync: OrganizationSync) =>
-    run.mutate(sync.id, {
-      onSuccess: (done) =>
-        done.last_result?.error
-          ? toast({ title: t_i18n("The sync ran and failed"), description: done.last_result.error || done.paused_reason || undefined, variant: "error" })
-          : hasRunWarning(done.last_result)
-            ? // #2795, #4206: the rows landed but a post-step failed or left signals: a warning toast, never the green one.
-              toast({ title: t_i18n("The sync ran with a warning"), description: runWarning(done.last_result), variant: "warning" })
-            : toast({
-              title: t_i18n("Sync run"),
-              description: t_i18n("{added} added, {updated} updated, {removed} removed", {
-                added: done.last_result?.added ?? 0,
-                updated: done.last_result?.updated ?? 0,
-                removed: done.last_result?.removed ?? 0,
-              }),
-              variant: "success",
-            }),
-      onError: reportFailure(t_i18n("The sync could not run")),
-    });
+  /**
+   * Run now (#5131): the sync is queued, its row turns Queued then Running and shows the outcome when the run ends; no
+   * toast says what the row already shows. A refusal (a disabled sync) is said.
+   */
+  const runNow = (sync: OrganizationSync) => run.mutate(sync.id, { onError: reportFailure(t_i18n("The sync could not run")) });
 
   /**
-   * Run all syncs (#1548): every enabled section sync of the card's scope runs now, one after the other, through Run
-   * now; a saved Sync all row is left out, its section syncs run here already. One toast gives the count started.
+   * Run all syncs (#1548; #5131): every enabled section sync of the card's scope not already running or queued is
+   * queued; the scheduler runs them one after the other, so none fails on another writer. A saved Sync all row is left
+   * out, its section syncs run here already.
    */
   const runnable = syncs.filter((sync) => sync.section !== "all" && sync.enabled && !sync.paused_reason);
+  const busy = syncs.filter((sync) => sync.section !== "all" && isSyncBusy(sync));
   const runAllNow = () => {
-    const ids = runnable.map((sync) => sync.id);
+    const ids = runnable.filter((sync) => !isSyncBusy(sync)).map((sync) => sync.id);
     if (ids.length === 0) return;
-    toast({ title: t_i18n("{count, plural, one {# sync started} other {# syncs started}}", { count: ids.length }), variant: "success" });
     runAll.mutate(ids, {
-      onSuccess: ({ warned, failed }) => {
-        if (failed > 0) toast({ title: t_i18n("{count, plural, one {# sync failed} other {# syncs failed}}", { count: failed }), variant: "error" });
-        if (warned > 0)
-          toast({ title: t_i18n("{count, plural, one {# sync ran with a warning} other {# syncs ran with a warning}}", { count: warned }), variant: "warning" });
+      onSuccess: ({ refused }) => {
+        if (refused > 0) toast({ title: t_i18n("{count, plural, one {# sync could not be queued} other {# syncs could not be queued}}", { count: refused }), variant: "error" });
       },
       onError: reportFailure(t_i18n("The syncs could not run")),
     });
   };
+
+  /** #5131: why a row's actions are off while its sync runs or waits for the scheduler. */
+  const busyReason = (sync: OrganizationSync): string | undefined =>
+    sync.running_since != null ? t_i18n("Sync running") : sync.queued ? t_i18n("Sync queued") : undefined;
 
   const setEnabled = (sync: OrganizationSync, enabled: boolean) =>
     update.mutate({ id: sync.id, body: bodyOf(sync, { enabled }) }, { onError: reportFailure(t_i18n("The sync could not be saved")) });
@@ -357,17 +355,23 @@ export function OrganizationSourcesSyncs({
     const name = nameOf(row);
     if (row.sync) {
       const sync = row.sync;
+      const history: OverflowMenuItem = { id: "history", label: t_i18n("View history"), icon: HistoryIcon, onSelect: () => setHistory(sync) };
+      // #5131: a reader follows the syncs, read-only: the history alone.
+      if (!isAdmin) return [history];
+      const reason = busyReason(sync);
+      const off = disabled || reason !== undefined;
       return [
-        { id: "run", label: t_i18n("Run now"), icon: PlayIcon, onSelect: () => runNow(sync), disabled: disabled || run.isPending || runAll.isPending },
-        { id: "edit", label: t_i18n("Edit"), icon: PencilIcon, onSelect: () => setEditing(sync), disabled },
+        { id: "run", label: t_i18n("Run now"), icon: PlayIcon, onSelect: () => runNow(sync), disabled: off || run.isPending || runAll.isPending, disabledReason: reason },
+        { id: "edit", label: t_i18n("Edit"), icon: PencilIcon, onSelect: () => setEditing(sync), disabled: off, disabledReason: reason },
         sync.enabled
-          ? { id: "disable", label: t_i18n("Disable"), icon: PauseIcon, onSelect: () => setEnabled(sync, false), disabled: disabled || update.isPending }
-          : { id: "enable", label: t_i18n("Enable"), icon: PlayIcon, onSelect: () => setEnabled(sync, true), disabled: disabled || update.isPending },
-        { id: "history", label: t_i18n("View history"), icon: HistoryIcon, onSelect: () => setHistory(sync) },
-        { id: "delete", label: t_i18n("Delete {name}", { name }), icon: TrashIcon, onSelect: () => setDeleting(row), destructive: true, separatorBefore: true, disabled },
+          ? { id: "disable", label: t_i18n("Disable"), icon: PauseIcon, onSelect: () => setEnabled(sync, false), disabled: off || update.isPending, disabledReason: reason }
+          : { id: "enable", label: t_i18n("Enable"), icon: PlayIcon, onSelect: () => setEnabled(sync, true), disabled: off || update.isPending, disabledReason: reason },
+        history,
+        { id: "delete", label: t_i18n("Delete {name}", { name }), icon: TrashIcon, onSelect: () => setDeleting(row), destructive: true, separatorBefore: true, disabled: off, disabledReason: reason },
       ];
     }
     const items: OverflowMenuItem[] = [];
+    if (!isAdmin) return items;
     const preset = presetOf(row);
     if (preset && onSetUpSync) items.push({ id: "set-up-sync", label: t_i18n("Set up a sync"), icon: PlusIcon, onSelect: () => onSetUpSync(preset), disabled });
     if (canPurgeSource(row.source)) {
@@ -521,7 +525,14 @@ export function OrganizationSourcesSyncs({
       cell: (row) => {
         if (!row.sync) return null;
         const sync = row.sync;
-        return sync.last_result?.error ? (
+        // A running or queued sync says so in the neutral tone, never with the last run's error or warning (UX r1 B1 on
+        // #5142): the line is about the run in progress, not the one before.
+        const busy = sync.running_since != null || sync.queued === true;
+        return busy ? (
+          <span data-testid="organization-sources.last-busy">
+            <TruncatedText text={lastRunLine(sync)} lines={2} className="w-max max-w-[12rem] text-default-secondary" />
+          </span>
+        ) : sync.last_result?.error ? (
           <Tip content={sync.last_result.error}>
             <span className="block w-max max-w-[12rem] line-clamp-2 text-feedback-error-primary" tabIndex={0} data-testid="organization-sources.last-error">
               {lastRunLine(sync)}
@@ -559,8 +570,11 @@ export function OrganizationSourcesSyncs({
       cell: (row) => {
         const state = rowStateOf(row);
         const variant = state === "failed" ? "destructive" : state === "paused" || state === "warning" ? "warning" : "outline";
+        // #5131: a running sync turns its icon; a queued one shows the clock it waits on.
+        const icon = state === "running" ? "refresh-cw" : state === "queued" ? "clock" : null;
         return (
-          <Badge variant={variant} className="whitespace-nowrap">
+          <Badge variant={variant} className="gap-1 whitespace-nowrap" data-testid={icon ? `organization-sources.${state}` : undefined}>
+            {icon && <Icon name={icon} size={16} aria-hidden className={state === "running" ? "motion-safe:animate-spin" : undefined} />}
             {t_i18n(ROW_STATE_LABELS[state])}
           </Badge>
         );
@@ -590,9 +604,15 @@ export function OrganizationSourcesSyncs({
     const name = nameOf(row);
     return (
       <span className="inline-flex items-center gap-1">
-        {row.sync && (
-          <Tip content={t_i18n("Run now")}>
-            <Button variant="ghost" size="icon" aria-label={t_i18n("Run {name} now", { name })} onClick={() => row.sync && runNow(row.sync)} disabled={disabled || run.isPending || runAll.isPending}>
+        {row.sync && isAdmin && (
+          <Tip content={busyReason(row.sync) ?? t_i18n("Run now")}>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={t_i18n("Run {name} now", { name })}
+              onClick={() => row.sync && runNow(row.sync)}
+              disabled={disabled || run.isPending || runAll.isPending || isSyncBusy(row.sync)}
+            >
               {run.isPending && run.variables === row.sync.id ? <Spinner size="sm" tone="inherit" label={t_i18n("Running...")} /> : <Icon name="play" size={16} aria-hidden />}
             </Button>
           </Tip>
@@ -606,6 +626,8 @@ export function OrganizationSourcesSyncs({
   const sectionSyncs = syncs.filter((sync) => sync.section !== "all");
   const failed = rows.filter((row) => rowStateOf(row) === "failed");
   const warned = rows.filter((row) => rowStateOf(row) === "warning");
+  const running = rows.filter((row) => rowStateOf(row) === "running");
+  const queued = rows.filter((row) => rowStateOf(row) === "queued");
   const nextRuns = syncs
     .filter((sync) => sync.enabled && !sync.paused_reason && sync.next_run_at)
     .map((sync) => sync.next_run_at as string)
@@ -616,6 +638,9 @@ export function OrganizationSourcesSyncs({
       count: new Set(rows.filter((row) => row.sync?.section !== "all").map((row) => (row.sync ? row.sync.source : row.source.key))).size,
     }),
     t_i18n("{count, plural, one {# sync} other {# syncs}}", { count: sectionSyncs.length }),
+    // #5131: the syncs in progress and those waiting, before the next scheduled run.
+    ...(running.length > 0 ? [t_i18n("{count, plural, one {# running} other {# running}}", { count: running.length })] : []),
+    ...(queued.length > 0 ? [t_i18n("{count, plural, one {# queued} other {# queued}}", { count: queued.length })] : []),
     nextRuns.length > 0 ? t_i18n("next run {time}", { time: exactTime(nextRuns[0]) }) : t_i18n("no run scheduled"),
   ].join(", ");
 
@@ -636,16 +661,19 @@ export function OrganizationSourcesSyncs({
   const actions = (
     <span className="flex flex-wrap items-center gap-2">
       {isAdmin && runnable.length > 0 && (
-        <Button
-          variant="secondary"
-          className="gap-1.5"
-          onClick={runAllNow}
-          disabled={disabled || runAll.isPending || run.isPending}
-          aria-busy={runAll.isPending || undefined}
-          data-testid="organization-sources.run-all"
-        >
-          {runAll.isPending ? <Spinner size="sm" tone="inherit" label={t_i18n("Running...")} /> : <Icon name="refresh-cw" size={16} aria-hidden />} {t_i18n("Run all syncs")}
-        </Button>
+        // #5131: off, its icon turning, while any sync of the card runs or waits: no second start.
+        <Tip content={busy.length > 0 ? t_i18n("Syncs running") : ""} wrap="auto">
+          <Button
+            variant="secondary"
+            className="gap-1.5"
+            onClick={runAllNow}
+            disabled={disabled || runAll.isPending || run.isPending || busy.length > 0}
+            aria-busy={runAll.isPending || busy.length > 0 || undefined}
+            data-testid="organization-sources.run-all"
+          >
+            <Icon name="refresh-cw" size={16} aria-hidden className={runAll.isPending || busy.length > 0 ? "motion-safe:animate-spin" : undefined} /> {t_i18n("Run all syncs")}
+          </Button>
+        </Tip>
       )}
       {(rows.length > 0 || variant === "section") && addSource}
     </span>

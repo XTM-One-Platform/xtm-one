@@ -651,6 +651,33 @@ async def test_a_case_delete_is_refused_to_a_non_administrator(api):
     assert api.db.commits == 0
 
 
+async def test_a_ctem_reader_reads_the_case_routing_and_a_person_without_a_right_is_refused(
+    api: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#5131: CTEM > Cases > Configuration shows the case routing read-only to every CTEM reader;
+    the routing read is no longer administrators only, a person with no CTEM right still gets 403."""
+    from app.services import ctem_access, ctem_case_owner
+
+    async def _overview(_db: object, organization_id: object) -> dict[str, object]:
+        assert organization_id == ORG
+        return {"default_owner": "", "seed": "", "decide_groups": [], "open": 0, "counts": {}}
+
+    monkeypatch.setattr(ctem_case_owner, "routing_overview", _overview)
+    api.user.role = "user"
+    api.user.is_admin = False
+    async with api.client as client:
+        read = await client.get("/api/v1/ctem-cases/routing")
+        assert read.status_code == 200
+        assert read.json()["open"] == 0
+
+        async def _none(_db: object, _user_id: object) -> None:
+            return None
+
+        monkeypatch.setattr(ctem_access, "group_right", _none)
+        refused = await client.get("/api/v1/ctem-cases/routing")
+    assert refused.status_code == 403
+
+
 async def test_a_bulk_delete_as_administrator_answers_the_dry_run(api, monkeypatch):
     """#1723: the route selects with the filter and answers the service's dry run with the unknown ids."""
     from app.services import ctem_case_delete as case_delete

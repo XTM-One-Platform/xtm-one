@@ -149,6 +149,77 @@ def test_the_rescope_closes_a_signal_provider_gap_on_its_own_rule() -> None:
     assert rescope.close_resolution(why) == "not_relevant"
 
 
+# ── #5161: a vendor or product form of a signal provider names the same provider ──
+
+
+@pytest.mark.parametrize(
+    ("name", "key"),
+    [
+        ("microsoft_defender_tvm", "defender"),
+        ("microsoft_defender", "defender"),
+        ("defender_tvm", "defender"),
+        ("ms-defender", "defender"),
+        ("MDE", "defender"),
+        ("defender", "defender"),
+        ("tenable_io", "tenable"),
+        ("crowdstrike_falcon", "crowdstrike"),
+        ("sentinel_one", "sentinelone"),
+        ("prisma_cloud", "prisma_cloud"),
+        ("acme_scanner", ""),
+        ("", ""),
+    ],
+)
+def test_signal_provider_key_reads_vendor_and_product_forms(name: str, key: str) -> None:
+    assert sources.signal_provider_key(name) == key
+
+
+def test_an_aliased_signal_provider_inventory_gap_is_named() -> None:
+    named = sources.signal_provider_named_as_inventory_gap
+    assert named("blind_spot", "inventory:source:microsoft_defender_tvm") == "defender"
+    assert named("blind_spot", "inventory:source:defender") == "defender"
+    assert named("blind_spot", "inventory:source:acme_scanner") == ""
+
+
+def test_record_refuses_an_aliased_signal_provider_inventory_gap() -> None:
+    inp = signals.SignalInput(
+        trigger_path="blind_spot",
+        source_provider="microsoft_defender",
+        subject_kind="software",
+        subject_ref="inventory:source:microsoft_defender_tvm",
+        evidence={"detail": f"{CVE} seen on fw-1.example.com"},
+    )
+    with pytest.raises(signals.SignalError, match="defender is a signal source"):
+        signals.normalize(inp)
+
+
+def test_record_keeps_a_gap_naming_an_unbound_provider() -> None:
+    inp = signals.SignalInput(
+        trigger_path="blind_spot",
+        source_provider="manual",
+        subject_kind="asset",
+        subject_ref="inventory:source:acme_scanner",
+    )
+    assert signals.normalize(inp) is not None
+
+
+def test_the_rescope_closes_an_aliased_signal_provider_gap() -> None:
+    signal = SimpleNamespace(
+        trigger_path="blind_spot",
+        dedupe_key="blind_spot:microsoft_defender:software:inventory:source:microsoft_defender_tvm",
+        subject_ref="inventory:source:microsoft_defender_tvm",
+        evidence={"detail": CVE},
+    )
+    verdict = rescope.decide_member(signal, records={}, sync_ids=set(), hosts={}, now=NOW, stale_days=30)
+    assert verdict.holds is False
+    assert verdict.reason == rescope.SIGNAL_SOURCE_NOT_INVENTORY
+    assert verdict.evidence.startswith("defender is bound as a signal source")
+    closes, why = rescope.case_outcome(False, [verdict], 0)
+    assert closes and why == rescope.SIGNAL_SOURCE_NOT_INVENTORY
+    # The open remediation decision is cancelled with the evidence, the case resolved not_relevant.
+    assert rescope.proven_by_source([verdict])
+    assert rescope.close_resolution(why) == "not_relevant"
+
+
 # ── fix 8: no remediation option requires a Settings change ──
 
 

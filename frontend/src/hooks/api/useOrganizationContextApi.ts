@@ -711,7 +711,17 @@ export interface OrganizationSync {
     /** #4206: how many signals that recheck left for the next run, when they could be counted. */
     recheck_remaining?: number;
   } | null;
+  /** #5131: when the run in progress started (ISO), "" when its start is unknown, null when none runs. */
+  running_since?: string | null;
+  /** #5131: the sync waits for the scheduler (Run now, Run all syncs, or behind another writer of the assets). */
+  queued?: boolean;
 }
+
+/** #5131: a sync whose run is in progress or waits for the scheduler: its row is followed until the run ends. */
+export const isSyncBusy = (sync: Pick<OrganizationSync, "running_since" | "queued">): boolean => sync.running_since != null || Boolean(sync.queued);
+
+/** #5131: how often a list with a running or queued sync is read again. */
+export const SYNC_FOLLOW_MS = 5000;
 
 /** #2781, #4206: the last run landed with something to say (a failed post-step, signals left for the next run). */
 export const hasRunWarning = (result: OrganizationSync["last_result"] | undefined): boolean => Boolean(result?.warning || result?.recheck_truncated);
@@ -726,12 +736,17 @@ const SYNCS = [...KEY, "syncs"] as const;
 /** Where a list of syncs is shown (#1134 S2): the business profile, the inventory, or every sync (""). */
 export type OrganizationSyncScope = "profile" | "inventory" | "";
 
-/** `enabled` false for a reader: the syncs API is for administrators only (403 otherwise, UX r1 B1 on #1540). */
+/**
+ * `enabled` false where the caller may not read them (#5131: administrators, and in XTM One every person with a CTEM
+ * right, read them). While a sync runs or is queued the list is read again every SYNC_FOLLOW_MS, so its row follows the
+ * run to its end without a reload.
+ */
 export function useOrganizationSyncs(scope: OrganizationSyncScope = "", enabled = true) {
   return useQuery<OrganizationSync[]>({
     queryKey: [...SYNCS, scope],
     queryFn: () => api.get(scope ? `/organization-context/syncs?scope=${scope}` : "/organization-context/syncs"),
     enabled,
+    refetchInterval: (query) => (Array.isArray(query.state.data) && query.state.data.some(isSyncBusy) ? SYNC_FOLLOW_MS : false),
     // The list says its own failure with a retry; it never takes the page down.
     throwOnError: false,
     meta: { suppressGlobalErrorToast: true },
@@ -871,7 +886,10 @@ export function useOrganizationSyncHistory(id: string | null) {
   });
 }
 
-/** Run now: a run that changed the profile saves a version, so the profile is read again too. */
+/**
+ * Run now (#5131): the sync is queued for the scheduler, which runs it; the answer is the row, queued or running. The
+ * list then follows the row until the run ends; a run that changed the profile saves a version, read again with it.
+ */
 export function useRunOrganizationSync() {
   const qc = useQueryClient();
   return useMutation<OrganizationSync, Error, string>({
@@ -881,40 +899,33 @@ export function useRunOrganizationSync() {
   });
 }
 
-/**
- * What Run all syncs did: the syncs that ran, those whose run was refused or failed (#1548), and those that ran with a
- * warning (`last_result.warning`, #2795, or signals a capped recheck left, #4206), counted apart from both.
- */
+/** What Run all syncs did (#5131): the syncs queued (or already running), and those whose queueing was refused. */
 export interface RunAllSyncsResult {
-  ran: number;
-  warned: number;
-  failed: number;
+  queued: number;
+  refused: number;
 }
 
 /**
- * Run all syncs (#1548): every given sync runs now, one after the other (two runs never write the profile at once),
- * through the per-sync Run now endpoint; the list is read again after each so its Last run cell follows. No "Sync all"
- * row is created.
+ * Run all syncs (#1548; #5131): every given sync is queued through the per-sync Run now endpoint; the scheduler runs
+ * them one after the other, so two runs never write the assets at once and none fails on the other. The list is read
+ * again once and follows the rows until their runs end. No "Sync all" row is created.
  */
 export function useRunOrganizationSyncs() {
   const qc = useQueryClient();
   return useMutation<RunAllSyncsResult, Error, string[]>({
     mutationFn: async (ids) => {
-      let ran = 0;
-      let warned = 0;
-      let failed = 0;
+      let queued = 0;
+      let refused = 0;
       for (const id of ids) {
         try {
-          const done: OrganizationSync = await api.post(`/organization-context/syncs/${id}/run`, {});
-          if (done?.last_result?.error) failed += 1;
-          else if (hasRunWarning(done?.last_result)) warned += 1;
-          else ran += 1;
+          await api.post(`/organization-context/syncs/${id}/run`, {});
+          queued += 1;
         } catch {
-          failed += 1;
+          refused += 1;
         }
-        await qc.invalidateQueries({ queryKey: KEY });
       }
-      return { ran, warned, failed };
+      await qc.invalidateQueries({ queryKey: KEY });
+      return { queued, refused };
     },
     meta: { suppressGlobalErrorToast: true },
   });

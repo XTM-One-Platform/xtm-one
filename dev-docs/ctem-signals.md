@@ -370,7 +370,11 @@ the gap: an inferred primary asset link alone caps it at P3
 (`severity_capped_by` `coverage_inferred_link`). A recorder cites a related CVE
 or case as `related_signal` / `related_case` text, never as a CVE id the gate
 reads. A `blind_spot` whose subject is `inventory:source:<provider>` for a
-provider of `PATH_SOURCES` (a signal source) is refused at record: what a signal
+provider of `PATH_SOURCES` (a signal source) is refused at record. The name is
+read through `ctem_signal_sources.signal_provider_key` (#5161): a vendor or
+product form of the key (`microsoft_defender_tvm`, `ms-defender`, `tenable_io`)
+or a short name of `SIGNAL_PROVIDER_ALIASES` (`mde`, `falcon`) names the same
+provider; recorders still write the platform key. What a signal
 source sees and the inventory lacks is no coverage gap; the re-scope resolves an
 open case whose every member is such a signal `not_relevant`
 (`signal_source_not_inventory`) and cancels its open decisions. A remediation

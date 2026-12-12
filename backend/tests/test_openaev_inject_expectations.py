@@ -24,6 +24,7 @@ import pytest
 from app.integrations.providers.openaev import _common, build_tools
 from app.integrations.providers.openaev.core import (
     _contract_default_expectations,
+    _contract_predefined_expectations,
     _expectations_for_registered_platforms,
 )
 from app.tools.base import CallableToolExecutor, ToolCall
@@ -139,6 +140,9 @@ class _Recorder:
         self.bodies: list[dict] = []
         self.available_expectations: list = []
         self.contract_error: str | None = None
+        #: A whole ``injector_contract_content`` served instead of one built
+        #: from ``available_expectations`` (both expectation lists, #5163).
+        self.contract_content: str | None = None
         #: The registered security platform types; None makes the read fail.
         self.security_platform_types: list[str] | None = None
         self.platform_reads = 0
@@ -161,12 +165,8 @@ class _Recorder:
             # The expectations default reads what the contract offers.
             if self.contract_error:
                 return None, self.contract_error
-            return (
-                _Resp(
-                    {"injector_contract_content": _contract_content(self.available_expectations)}
-                ),
-                None,
-            )
+            content = self.contract_content or _contract_content(self.available_expectations)
+            return _Resp({"injector_contract_content": content}), None
         self.bodies.append(kwargs.get("json") or {})
         return _Resp({"scenario_id": "s1", "inject_id": "i1"}), None
 
@@ -571,3 +571,99 @@ async def test_explicit_expectations_never_read_the_platforms(monkeypatch):
 
     assert _types(_content(recorder)["expectations"]) == ["PREVENTION", "DETECTION"]
     assert recorder.platform_reads == 0
+
+
+# ── #5163: each predefined type once, LOGGING left out like the others ────
+
+#: The native Nmap TCP Connect Scan contract: DETECTION, PREVENTION and LOGGING
+#: predefined, each scoped to network or SIEM platforms, served in
+#: ``availableExpectations`` AND again in the legacy ``predefinedExpectations``.
+TCP_SCAN_PREDEFINED = [
+    _expectation("DETECTION", predefined=True, platforms=["NDR", "SIEM", "XDR"]),
+    _expectation("PREVENTION", predefined=True, platforms=["NDR", "XDR"]),
+    _expectation("LOGGING", predefined=True, platforms=["NDR", "SIEM", "XDR"]),
+]
+
+
+def _both_lists_content(items: list[dict]) -> str:
+    """A contract serving the same items in both expectation lists."""
+    return json.dumps(
+        {
+            "fields": [
+                {
+                    "key": "expectations",
+                    "type": "expectation",
+                    "availableExpectations": items,
+                    "predefinedExpectations": [dict(item) for item in items],
+                }
+            ]
+        }
+    )
+
+
+def test_predefined_reader_yields_each_type_once_from_both_lists():
+    predefined = _contract_predefined_expectations(_both_lists_content(TCP_SCAN_PREDEFINED))
+    assert _types(predefined) == ["DETECTION", "PREVENTION", "LOGGING"]
+
+
+def test_predefined_reader_keeps_the_first_occurrence_of_a_type():
+    content = json.dumps(
+        {
+            "fields": [
+                {
+                    "key": "expectations",
+                    "availableExpectations": [_expectation("LOGGING", predefined=True, platforms=["SIEM"])],
+                    "predefinedExpectations": [{"expectation_type": "LOGGING"}],
+                }
+            ]
+        }
+    )
+    predefined = _contract_predefined_expectations(content)
+    assert len(predefined) == 1
+    assert predefined[0]["expectation_expected_security_platform_types"] == ["SIEM"]
+
+
+def test_helper_leaves_out_logging_scoped_to_unregistered_platforms():
+    kept, left_out = _expectations_for_registered_platforms(
+        _both_lists_content(TCP_SCAN_PREDEFINED), {"EDR", "VULNERABILITY_SCANNER"}
+    )
+    assert kept == []
+    assert _types(left_out) == ["DETECTION", "PREVENTION", "LOGGING"]
+
+
+def test_helper_keeps_detection_and_logging_once_on_a_siem_tenant():
+    kept, left_out = _expectations_for_registered_platforms(_both_lists_content(TCP_SCAN_PREDEFINED), {"SIEM"})
+    assert _types(kept) == ["DETECTION", "LOGGING"]
+    assert _types(left_out) == ["PREVENTION"]
+
+
+@pytest.mark.asyncio
+async def test_omitting_names_logging_and_writes_no_doubled_type(monkeypatch):
+    recorder, executor = _install(monkeypatch)
+    recorder.contract_content = _both_lists_content(TCP_SCAN_PREDEFINED)
+    recorder.security_platform_types = ["EDR", "VULNERABILITY_SCANNER"]
+
+    out = await _add(executor)
+
+    # Nothing measurable is left: no list is written (an empty one would make
+    # OpenAEV seed the predefined set again) and the answer names every type,
+    # LOGGING included, once.
+    assert "expectations" not in _content(recorder)
+    assert "cannot be met" in out
+    assert out.count("LOGGING (expects NDR, SIEM, XDR)") == 1
+    assert out.count("DETECTION (expects NDR, SIEM, XDR)") == 1
+    assert out.count("PREVENTION (expects NDR, XDR)") == 1
+
+
+@pytest.mark.asyncio
+async def test_omitting_on_a_siem_tenant_writes_each_kept_type_once(monkeypatch):
+    recorder, executor = _install(monkeypatch)
+    recorder.contract_content = _both_lists_content(TCP_SCAN_PREDEFINED)
+    recorder.security_platform_types = ["SIEM"]
+
+    out = await _add(executor)
+
+    assert _types(_content(recorder)["expectations"]) == ["DETECTION", "LOGGING"]
+    assert "Expectations left out" in out
+    assert "PREVENTION (expects NDR, XDR)" in out
+    assert "LOGGING (expects" not in out

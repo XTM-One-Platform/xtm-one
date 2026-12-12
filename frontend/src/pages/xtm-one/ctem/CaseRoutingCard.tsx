@@ -85,7 +85,8 @@ export function CaseRoutingCard({ id }: { id?: string }) {
   const { t_i18n, intl } = useFormatter();
   const { toast } = useToast();
   const { isAdmin } = useAuth();
-  const { data: routing, isError } = useCtemCaseRouting(isAdmin);
+  // Read by every CTEM reader (#5131): CTEM > Cases > Configuration shows the routing read-only, Edit for administrators.
+  const { data: routing, isError } = useCtemCaseRouting(true);
   const { data: context } = useOrganizationContext();
   const save = usePatchOrganizationContext();
   const [draft, setDraft] = useState<string | null>(null);
@@ -101,7 +102,6 @@ export function CaseRoutingCard({ id }: { id?: string }) {
   // A read still pending is never shown as "no match" (UX r2 B6): the placeholder of a previous email counts as pending.
   const ownerPending = groupsRead.isLoading || shownRead.isLoading || (shownRead.isPlaceholderData && shownRead.isFetching);
 
-  if (!isAdmin) return null;
 
   const dirty = draft !== null && draft.trim() !== stored;
   const term = query.trim().toLowerCase();
@@ -157,7 +157,8 @@ export function CaseRoutingCard({ id }: { id?: string }) {
         ? [owner.name, t_i18n("Team, {count, plural, =0 {no member} one {# member} other {# members}}", { count: owner.members })]
         : owner.kind === "person"
           ? [owner.name, owner.email]
-          : [owner.value, t_i18n("No team or account has this name")];
+          : // A reader may not see every team or account: the saved value alone, never a claim that it names nobody.
+            [owner.value, isAdmin ? t_i18n("No team or account has this name") : ""];
     return (
       <>
         <span className="block font-medium" data-testid="ctem-case-routing.default-owner-name">
@@ -192,7 +193,7 @@ export function CaseRoutingCard({ id }: { id?: string }) {
       title={t_i18n("Case owner routing")}
       description={t_i18n("A new CTEM case takes the owner of the first step that finds one, in this order. A case a person assigned keeps its owner.")}
       action={
-        draft === null ? (
+        isAdmin && draft === null ? (
           <Button
             variant="secondary"
             className="gap-1.5"

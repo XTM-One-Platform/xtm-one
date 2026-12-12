@@ -60,6 +60,8 @@ import { CTEM_CASE_STATES, useCtemCaseOpening, useCtemCases, type CtemCaseOpened
 import { CasesBulkActions } from "./ctem/CasesBulkActions";
 import { CasesDeleteAction } from "./ctem/CasesDeleteAction";
 import { CasesFreshness } from "./ctem/CasesFreshness";
+import { CASES_CONFIGURATION_PATH } from "@/lib/organization-profile-tabs";
+import { PageConfigurationButton } from "@/components/ui/page-configuration-button";
 import { CaseOpeningOffEmptyState, CaseOpeningSwitch } from "./ctem/CaseOpeningSwitch";
 import { CASES_DEMO_PARAM, readShowDemo } from "./ctem/cases-demo-param";
 import { ListPageHeader } from "@/components/ui/list-page-header";
@@ -421,13 +423,18 @@ export default function CtemCases() {
     <div className="space-y-6">
       {/* The app's standard list header (#1367, Sam 23 Nov 2026: no band with a surface and a border): the
           definition behind the "i", no refresh button (cases recompute by themselves, dev-docs/ctem-cases.md
-          s.4.3); the freshness line says when. */}
+          s.4.3). Top right, Configuration (#5131, Sam 12 Dec 2026), drawn as the Inventory's, for every reader:
+          the page reads read-only without the administrator right. The "Updated ..." line is gone; a product
+          that did not answer is still said below the header. */}
       <ListPageHeader
         title={t_i18n("Cases")}
         info={t_i18n("Open issues grouped by the fix that closes them. You see the cases holding at least one issue you can see in OpenCTI or OpenAEV.")}
         infoLabel={t_i18n("About cases")}
-        actions={<CasesFreshness freshness={data?.freshness} now={now} />}
+        actions={
+          <PageConfigurationButton to={CASES_CONFIGURATION_PATH} testId="ctem-cases-configuration-open" />
+        }
       />
+      <CasesFreshness freshness={data?.freshness} />
 
       {/* The scope is one choice among four: the shared SegmentedFilter radio, as Signals draws its
           state scope (UX r1 B1 on #1515); the toggles beside it combine, as pressed chips. */}

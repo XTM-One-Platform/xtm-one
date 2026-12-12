@@ -45,6 +45,7 @@ excluded map, so each recording point keeps reading one map.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
@@ -386,20 +387,56 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
 INVENTORY_SOURCE_SUBJECT = "inventory:source:"
 
 
+#: #5161: product short names an agent writes for a signal provider that hold none of its key's words.
+#: A vendor or product prefix or suffix around the key (``microsoft_defender_tvm``, ``tenable_io``) is
+#: matched by :func:`signal_provider_key` without an entry here.
+SIGNAL_PROVIDER_ALIASES: dict[str, str] = {
+    "mde": "defender",
+    "mdatp": "defender",
+    "falcon": "crowdstrike",
+    "insightvm": "rapid7",
+    "aad": "entra",
+}
+
+_PROVIDER_SEPARATORS = re.compile(r"[^a-z0-9]+")
+
+
+def signal_provider_key(name: str | None) -> str:
+    """#5161: the :data:`PATH_SOURCES` provider key a provider name stands for, ``""`` when none (pure).
+
+    The name is lower-cased and split on any separator; the key is the exact name, an alias of
+    :data:`SIGNAL_PROVIDER_ALIASES`, or the longest run of its words that spells a key, with or without
+    the separator (``microsoft_defender_tvm`` and ``ms-defender`` give ``defender``, ``sentinel_one``
+    gives ``sentinelone``). A name holding no key's words gives ``""``.
+    """
+    words = [w for w in _PROVIDER_SEPARATORS.split(str(name or "").lower()) if w]
+    if not words:
+        return ""
+    providers = {s.provider for sources in PATH_SOURCES.values() for s in sources}
+    for size in range(len(words), 0, -1):
+        for start in range(len(words) - size + 1):
+            run = words[start : start + size]
+            for candidate in ("_".join(run), "".join(run)):
+                key = candidate if candidate in providers else SIGNAL_PROVIDER_ALIASES.get(candidate, "")
+                if key in providers:
+                    return key
+    return ""
+
+
 def signal_provider_named_as_inventory_gap(trigger_path: str, subject_ref: str | None) -> str:
     """#4815: the provider a ``blind_spot`` names as a missing inventory source when it is a signal source.
 
     A provider listed in :data:`PATH_SOURCES` feeds signals; "seen by that source, absent from the
-    inventory" is not a coverage gap (owner ruling on #4815). ``""`` for any other signal (pure).
+    inventory" is not a coverage gap (owner ruling on #4815). The name in the subject is read through
+    :func:`signal_provider_key`, so a vendor or product form of the key matches too (#5161).
+    ``""`` for any other signal (pure).
     """
     if trigger_path != "blind_spot":
         return ""
     ref = str(subject_ref or "").strip().lower()
     if not ref.startswith(INVENTORY_SOURCE_SUBJECT):
         return ""
-    provider = ref[len(INVENTORY_SOURCE_SUBJECT) :].split(":", 1)[0].strip()
-    providers = {s.provider for sources in PATH_SOURCES.values() for s in sources}
-    return provider if provider in providers else ""
+    return signal_provider_key(ref[len(INVENTORY_SOURCE_SUBJECT) :].split(":", 1)[0])
 
 
 #: The paths a PIR playbook feeds (#2436), with the OpenCTI entity types its playbook delivers.

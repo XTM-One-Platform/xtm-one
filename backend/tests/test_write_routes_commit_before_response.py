@@ -159,12 +159,6 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "the ROI units of a cancelled case item: reads, then rows added in the caller's transaction, "
         "which the case routes commit after update_case before answering (past the depth since #4994)"
     ),
-    r"passes the session to runner\(\) in app\.services\.exposure_findings_push\.run_findings_outbound": (
-        "the findings push runners (#5082) only read through it (credentials, the profile version, "
-        "assets, findings, platform settings) and write to OpenCTI, OpenCRQ or OpenAEV over HTTP; "
-        "their route caller, the destination preview, runs with apply=False and rolls back before "
-        "answering"
-    ),
     r"db\.run_sync\(\) in app\.a2a\.hooks\.converge_exposures": (
         "the A2A exposure converge (#11786) adds exposures and notices on the caller's "
         "session; its route callers, create_integration (provision_settings) and "

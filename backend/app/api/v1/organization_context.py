@@ -24,7 +24,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, Header, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -2111,6 +2111,87 @@ async def import_asset_sbom(
     return AssetSbomImportResponse(**result)
 
 
+class OwnerRequest(BaseModel):
+    """The owner a person sets on an asset or an asset group (#5150): a user or a group, or none to clear it."""
+
+    user_id: uuid.UUID | None = None
+    group_id: uuid.UUID | None = None
+
+
+@router.post("/assets/owners/effective")
+async def effective_asset_owners(
+    asset_ids: list[uuid.UUID] = Body(..., embed=True, max_length=500),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """The effective owner of each asset (#5150): set on it, else its smallest owned group's, else the default.
+
+    Every inventory reader reads it, administrator or not.
+    """
+    from app.services import organization_asset_owners as owners
+
+    org = await _built_store(db)
+    if org is None:
+        return {"items": {}}
+    found = await owners.effective_owners(db, org, asset_ids)
+    return {"items": {str(k): v.as_dict() for k, v in found.items()}}
+
+
+@router.get("/assets/owners/unresolved")
+async def unresolved_asset_owners(
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """The suggested owner texts no user or group matched, for an administrator to map (#5150)."""
+    from app.services import organization_asset_owners as owners
+
+    org = await _built_store(db)
+    return {"items": await owners.unresolved_owners(db, org) if org is not None else []}
+
+
+@router.put("/owners/{subject_kind}/{subject_key}")
+async def set_asset_owner(
+    subject_kind: str,
+    subject_key: str,
+    body: OwnerRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Set or clear the owner of an asset (by canonical key) or an asset group (by id) (#5150; administrators)."""
+    from app.models.organization_asset_owner import SUBJECT_KINDS
+    from app.services import organization_asset_owners as owners
+    from app.services.audit import log_audit
+
+    if subject_kind not in SUBJECT_KINDS:
+        raise HTTPException(status_code=422, detail=f"subject_kind must be one of {', '.join(SUBJECT_KINDS)}")
+    if body.user_id is not None and body.group_id is not None:
+        raise HTTPException(status_code=422, detail="give a user or a group, not both")
+    org = await _write_org(db)
+    ref = (
+        owners.OwnerRef(user_id=body.user_id, group_id=body.group_id)
+        if body.user_id is not None or body.group_id is not None
+        else None
+    )
+    key = subject_key[:64]
+    row = await owners.set_owner(db, org, subject_kind, key, ref, actor=_actor(admin))
+    owner = ref.as_dict() if row is not None and ref is not None else None
+    await log_audit(
+        db,
+        user=admin,
+        action="configure",
+        entity_type="organization_context",
+        entity_name=f"{subject_kind}_owner",
+        summary=(
+            f"Owner of {subject_kind} {key} set to {owner['kind']} {owner['id']}"
+            if owner is not None
+            else f"Owner of {subject_kind} {key} cleared"
+        ),
+        details={"subject_kind": subject_kind, "subject_key": key, "owner": owner},
+    )
+    await db.commit()
+    return {"owner": owner}
+
+
 @router.get("/assets/{asset_id}")
 async def get_canonical_asset(
     asset_id: uuid.UUID,
@@ -2871,11 +2952,30 @@ class OrganizationSyncResponse(BaseModel):
     last_run_at: datetime | None = None
     #: ``{added, updated, removed, version, error}`` of the last run.
     last_result: dict[str, Any] | None = None
+    #: #5131: when the run in progress started (ISO), ``""`` when its start is unknown, ``None`` when none runs.
+    running_since: str | None = None
+    #: #5131: the sync waits for the scheduler's next tick (Run now, Run all syncs, or behind another asset writer).
+    queued: bool = False
 
 
-async def _sync_response(db: AsyncSession, row: Any) -> OrganizationSyncResponse:
+def _run_as_name(owner: Any, *, admin: bool) -> str | None:
+    """The sync owner's display name; the email fallback is for administrators only (#5131)."""
+    if owner is None:
+        return None
+    name = getattr(owner, "full_name", None)
+    if name:
+        return str(name)
+    return owner.email if admin else None
+
+
+async def _sync_response(db: AsyncSession, row: Any, *, admin: bool = True) -> OrganizationSyncResponse:
+    from app.services import organization_context_sync as osync
+
     owner = await db.get(User, row.owner_user_id) if row.owner_user_id else None
+    running = await osync.running_since(row.id)
     return OrganizationSyncResponse(
+        running_since=running,
+        queued=osync.is_queued(row, running=running is not None),
         id=str(row.id),
         section=row.section,
         source=row.source,
@@ -2892,9 +2992,11 @@ async def _sync_response(db: AsyncSession, row: Any) -> OrganizationSyncResponse
         timezone=row.timezone,
         enabled=row.enabled,
         paused_reason=row.paused_reason,
-        owner_email=owner.email if owner else None,
+        # #5131: a reader follows the syncs; the saving administrator's address stays with administrators,
+        # so a reader's run_as_name is the owner's name alone, never the address it falls back to.
+        owner_email=owner.email if owner and admin else None,
         run_as_user_id=str(owner.id) if owner else None,
-        run_as_name=(getattr(owner, "full_name", None) or owner.email) if owner else None,
+        run_as_name=_run_as_name(owner, admin=admin),
         next_run_at=row.next_run_at,
         last_run_at=row.last_run_at,
         last_result=row.last_result,
@@ -2960,16 +3062,34 @@ async def list_organization_sync_directions(
     ]
 
 
+async def require_sync_reader(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> User:
+    """Who reads the sources and syncs (#5131): administrators, and in XTM One every person with a CTEM right.
+
+    CTEM > Inventory > Configuration is read-only for them, never hidden; every write stays administrators only.
+    """
+    if user.is_admin:
+        return user
+    from app.core.config import settings
+    from app.services import ctem_access
+
+    if not settings.is_copilot_like and await ctem_access.level(db, user) is not None:
+        return user
+    raise HTTPException(status_code=403, detail="Administrator access required")
+
+
 @router.get("/syncs", response_model=list[OrganizationSyncResponse])
 async def list_organization_syncs(
     scope: Literal["profile", "inventory", ""] = "",
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_admin),
+    reader: User = Depends(require_sync_reader),
 ) -> list[OrganizationSyncResponse]:
     """The scheduled syncs, global first (#11913); *scope* keeps one location's sections (#1134 S2)."""
     from app.services import organization_context_sync as osync
 
-    return [await _sync_response(db, row) for row in await osync.all_syncs(db, scope)]
+    return [await _sync_response(db, row, admin=reader.is_admin) for row in await osync.all_syncs(db, scope)]
 
 
 @router.post("/syncs", response_model=OrganizationSyncResponse, status_code=201)
@@ -3163,7 +3283,7 @@ async def organization_sync_history(
     sync_id: uuid.UUID,
     limit: int = Query(default=20, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_admin),
+    _reader: User = Depends(require_sync_reader),
 ) -> list[SyncHistoryEntry]:
     """The last runs of a sync that changed the profile or failed, and its saves, newest first (#1276)."""
     from app.services import organization_context_sources as osources
@@ -3189,7 +3309,7 @@ class OrganizationSourceResponse(BaseModel):
 async def list_organization_sources(
     scope: Literal["profile", "inventory", ""] = "",
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_admin),
+    _reader: User = Depends(require_sync_reader),
 ) -> list[OrganizationSourceResponse]:
     """Every source of rows of the profile, with its kind, name, rows per field and syncs (#1276)."""
     from app.services import organization_context_sources as osources
@@ -3261,18 +3381,34 @@ async def run_organization_sync(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ) -> OrganizationSyncResponse:
-    """Run a sync now, outside its schedule; its next scheduled run is unchanged (#11913)."""
+    """Queue a sync to run now, outside its schedule (#11913; #5131: queued, never run in the request).
+
+    The scheduler's next tick runs it, one sync after the other, so Run all syncs never makes two runs write
+    the assets at once; a sync that meets another writer of the organization's assets waits behind it, queued.
+    The answer carries ``queued`` (or ``running_since`` when a run of it is already in progress); the page
+    follows the row until its run ends. A disabled or paused sync is refused (409).
+    """
     from app.services import organization_context_sync as osync
+    from app.services.audit import log_audit
 
     row = await _sync_or_404(db, sync_id)
-    try:
-        await osync.run_now(db, row, trigger=f"run now by {admin.email}")
-        await db.commit()
-    except IntegrityError:
-        await db.rollback()
+    if not row.enabled or row.paused_reason:
         raise HTTPException(
-            status_code=409, detail="Another version was saved at the same time. Run it again."
-        ) from None
+            status_code=409, detail=row.paused_reason or "The sync is disabled: enable it, then run it."
+        )
+    if await osync.running_since(row.id) is None:
+        queued_at = osync.queue_now(row)
+        await log_audit(
+            db,
+            user=admin,
+            action="trigger",
+            entity_type="organization_context_sync",
+            entity_id=row.id,
+            entity_name=f"{row.section} from {row.source or 'every source'}",
+            summary=f"Organization sync of {row.section} queued to run now by {admin.email}"[:500],
+            details={"queued_at": queued_at.isoformat(), "trigger": f"run now by {admin.email}"},
+        )
+        await db.commit()
     return await _sync_response(db, row)
 
 
