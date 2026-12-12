@@ -1199,7 +1199,8 @@ async def merge_cases(
     person's merge of duplicates): the merged case's work is carried instead of cancelled
     (:func:`_carry_merged_work`: its open items and armed timers re-pointed to the survivor),
     its record too (:func:`_carry_case_record`: validations, exploitation, attack path, pricing),
-    and the survivor is lifted to the furthest open state of the two. Either way a gate the
+    and the survivor is lifted to the furthest open state of the two. A closed survivor takes the
+    record but not the work, which is cancelled as in #4379. Either way a gate the
     survivor still waits on with no open decision left is ended (:func:`end_orphan_waits`).
 
     *audit_user*, the person the merge is made for (a ``User``), gets one audit row per
@@ -1294,8 +1295,11 @@ async def merge_cases(
             )
         if carry_work:
             _carry_case_record(source, target, actor=actor, now=now, db=db)
+        if carry_work and target.state in OPEN_STATES:
             await _carry_merged_work(db, source, target, now=now)
         else:
+            # A closed survivor is never reopened by a re-keying and its loop never runs: work
+            # carried onto it would stay open and unseen, so it is cancelled as before (#5112 review).
             await _cancel_merged_work(db, source, target, now=now, keep_held=actor_kind != "user")
         await db.delete(source)
     target.keys = keys

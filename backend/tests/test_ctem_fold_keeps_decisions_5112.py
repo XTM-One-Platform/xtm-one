@@ -104,7 +104,7 @@ async def _database() -> AsyncIterator[Any]:
         yield db.sessions
 
 
-async def _world(sessions: Any, *, threat_case: bool) -> dict[str, Any]:
+async def _world(sessions: Any, *, threat_case: bool, threat_state: str = "new") -> dict[str, Any]:
     """A report-keyed case in ``waiting_decision`` with a validation, its gate decision, 2 gap items and its loop item."""
     org = Organization(id=uuid.uuid4(), name="Org", role="primary")
     user = User(id=uuid.uuid4(), email=f"p-{uuid.uuid4().hex[:8]}@test.local", full_name="P", hashed_password="x")
@@ -136,7 +136,7 @@ async def _world(sessions: Any, *, threat_case: bool) -> dict[str, Any]:
                 remediation_kind="manual",
                 keys=[f"manual:threat/opencti:{THREAT}"],
                 pinned_issues=[],
-                state="new",
+                state=threat_state,
                 state_since=EARLIER,
             )
             session.add(threat)
@@ -273,6 +273,40 @@ async def test_a_case_merged_into_a_new_threat_case_carries_its_work_and_state()
         assert survivor.id == world["threat"]
         await _assert_kept(sessions, world, survivor)
         assert [name for name, _data, _id in pending.items] == [loop.CASE_REOPENED]
+
+
+@pytest.mark.integration
+async def test_a_merge_into_a_closed_threat_case_cancels_the_work_it_cannot_run() -> None:
+    async with _database() as sessions:
+        world = await _world(sessions, threat_case=True, threat_state="resolved")
+        async with sessions() as session:
+            await store.merge_cases(
+                session,
+                organization_id=world["org"],
+                vertical="cyber",
+                target_id=world["threat"],
+                source_ids=[world["case"]],
+                actor="system",
+                now=NOW,
+                carry_work=True,
+            )
+            await session.commit()
+        async with sessions() as session:
+            for name, item_id in world["items"].items():
+                item = await session.get(WorkItem, item_id)
+                assert item is not None and item.status == "cancelled", (name, item.status if item else None)
+            survivor = await session.get(CtemCase, world["threat"])
+            assert survivor is not None and survivor.state == "resolved"
+            # The record is still carried: the evidence is never lost.
+            assert [v["ref"] for v in survivor.validations] == ["sim-1"]
+            rows = (
+                (await session.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == world["threat"])))
+                .scalars()
+                .all()
+            )
+        from app.services import ctem_gate_answer as answers
+
+        assert answers.unpaired_gates(rows) == []
 
 
 @pytest.mark.integration

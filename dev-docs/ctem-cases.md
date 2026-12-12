@@ -987,7 +987,9 @@ explained. A single-platform answer draws the card as before.
   desk container fold, re-points the merged case's open items and armed
   timers to the survivor instead of cancelling them, carries its
   validations, exploitation, attack path and pricing, and lifts the survivor
-  to the furthest open state. The container fold re-keys the case in place
+  to the furthest open state. A closed survivor (any of `CLOSED_STATES`) takes
+  the record but not the work, which is cancelled as in #4379: no loop runs
+  on a closed case. The container fold re-keys the case in place
   when no case holds the threat yet, and raises `ctem_case.reopened` (state
   lifted) or `ctem_case.rescope_requested` so the loop runs at once. Every
   merge ends a gate the survivor waits on with no open decision left
