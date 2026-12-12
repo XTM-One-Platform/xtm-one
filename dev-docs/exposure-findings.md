@@ -88,8 +88,15 @@ The same group serves the CTEM settings reads of `builtin_tools/ctem_settings.py
 (#5188): `get_ctem_signals_settings` (signal sources, attack surface, evidence
 health, owned domains, address ranges, intelligence policy) and
 `get_ctem_cases_settings` (prioritization policy, case attention, default owner,
-recompute, ticketing, validation groups, reachability controls, posture target),
-and `get_inventory_summary` (counts and syncs), with the CTEM read right. A
+recompute, ticketing, validation groups, reachability controls, posture target,
+risk appetite, decision fallback),
+and `get_inventory_summary` (counts and syncs), with the CTEM read right. The
+writes sit on the same tiles (#5222): `update_ctem_signals_settings` (owned
+domains, address ranges, attack surface, evidence health) on signals and
+`update_ctem_cases_settings` (the prioritization policy rules, the validation
+sample) on ctem, administrators only, validated and versioned as
+`update_organization` saves; `update_organization` refuses those paths and names
+the write that owns each. A
 `get_organization` read of the former inventory or CTEM categories still
 answers for one release, under a `[DEPRECATED]` line naming the tool
 (`MOVED_CATEGORIES`).
