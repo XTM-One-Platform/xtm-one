@@ -417,6 +417,25 @@ describe("the sources side panel (#1445)", () => {
     expect(screen.getByTestId("ctem-path-source-row").getAttribute("data-state")).toBe("off");
   });
 
+  it("draws a source's signals (30 days) compact with the exact value on hover (UX round 1 on #5234, B1)", () => {
+    const path: CtemSignalPath = {
+      ...EXPOSURE,
+      sources: [
+        { ...(EXPOSURE.sources ?? [])[0], count_30d: 4213 },
+        { ...(EXPOSURE.sources ?? [])[1], count_30d: 87 },
+      ],
+    };
+    open(path);
+    const [busy, small] = rowsBy(path);
+    const figure = within(busy).getByTestId("ctem-signal-path-settings-source-count");
+    expect(figure).toHaveTextContent("4.2K");
+    expect(figure).toHaveAttribute("title", "4,213");
+    // A figure drawn whole carries no tooltip.
+    const whole = within(small).getByTestId("ctem-signal-path-settings-source-count");
+    expect(whole).toHaveTextContent("87");
+    expect(whole).not.toHaveAttribute("title");
+  });
+
   it("never reads a path Enabled when its webhook listeners wait for a webhook or are off (UX r1 #2796 B1)", () => {
     const conn = (secret: boolean, used = true) => ({ id: `i-${secret}-${used}`, name: "GitHub", status: "connected", webhook_secret_set: secret, last_delivery_at: null, used });
     const aikido = (integrations: ReturnType<typeof conn>[]) => ({ ...GH({ integrations }), provider: "aikido", key: "aikido:listener" });

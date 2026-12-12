@@ -41,6 +41,7 @@ import { CHANNEL_TYPE_LABELS } from "@/lib/constants";
 import { useClickOutside } from "@/hooks/useClickOutside";
 import { useMinuteTick } from "@/hooks/useMinuteTick";
 import { cn } from "@/lib/utils";
+import { sidebarRowClass, sidebarRowIconClass } from "@/pages/chat-panel/sidebar-row";
 import { conversationAgentId, generalAssistantStandIn } from "@/lib/general-assistant-stand-in";
 import { useChatSendEnabled } from "@/hooks/usePlatformConfig";
 import { useAiDisabledReason } from "@/hooks/useAiDisabled";
@@ -585,19 +586,9 @@ export function ConversationRow({
       {...conversationDragProps(conv.id, movable)}
       onClick={() => onSelect(conv.id)}
       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") onSelect(conv.id); }}
-      className={cn(
-        "group flex w-full items-start gap-2.5 rounded-sm px-3 py-2.5 text-left transition-all duration-200 cursor-pointer",
-        isActive
-          ? "bg-accent/10 text-default-primary"
-          : "text-default-secondary hover:bg-elevation-hover hover:text-default-primary",
-      )}
+      className={sidebarRowClass(isActive)}
     >
-      <div
-        className={cn(
-          "mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-sm transition-colors",
-          isActive ? "bg-accent/20" : "bg-elevation-hover",
-        )}
-      >
+      <div className={sidebarRowIconClass(isActive)}>
         {conversationAgentId(conv) ? (
           <Bot className="h-3.5 w-3.5" />
         ) : (
