@@ -868,7 +868,12 @@ def _case_note(db: Any, case: Any, card: Any, reason: str, now: datetime) -> Non
 
 
 async def fold_pir_desk_cards(
-    db: Any, *, now: datetime | None = None, read: EntityReader | None = None, lookup: EntityLookup | None = None
+    db: Any,
+    *,
+    now: datetime | None = None,
+    read: EntityReader | None = None,
+    lookup: EntityLookup | None = None,
+    pending: Any = None,
 ) -> dict[str, Any]:
     """One pass over the waiting PIR desk cards; the counts and the unresolved card ids. The caller commits.
 
@@ -876,16 +881,18 @@ async def fold_pir_desk_cards(
     *read* reads a card's OpenCTI entities (default :func:`read_card_entities`), *lookup* one OpenCTI
     object for the backfill of the cases the fold opened (#5088, default :func:`lookup_entity`).
     Idempotent: a second pass changes nothing. A reader OpenCTI refuses is asked once per pass (5088.2).
+    *pending* (``ctem_case_loop.PendingEvents``, #5112) queues the Loop events of the cases a container
+    fold re-homed; the caller raises them with ``publish_pending`` after its commit.
     """
     token = _REFUSED.set(set())
     try:
-        return await _fold_pass(db, now=now, read=read, lookup=lookup)
+        return await _fold_pass(db, now=now, read=read, lookup=lookup, pending=pending)
     finally:
         _REFUSED.reset(token)
 
 
 async def _fold_pass(
-    db: Any, *, now: datetime | None, read: EntityReader | None, lookup: EntityLookup | None
+    db: Any, *, now: datetime | None, read: EntityReader | None, lookup: EntityLookup | None, pending: Any = None
 ) -> dict[str, Any]:
     from app.models.ctem_case import OPEN_STATES
     from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
@@ -1019,7 +1026,7 @@ async def _fold_pass(
             fold.prepend_note(item, f"Linked to CTEM case {case.id} (closed: {case.state}) at upgrade (#4968).", now)
             counts["kept_closed"] += 1
     # #5088: the cases this fold opened before it read names and types, repaired in place.
-    backfill = await backfill_fold_cases(db, organization_id, now, lookup=lookup)
+    backfill = await backfill_fold_cases(db, organization_id, now, lookup=lookup, pending=pending)
     counts.update(backfill)
     counts["threat_keys_normalized"] = await normalize_threat_keys(db, organization_id)
     counts["unresolved"] += backfill["backfill_unread"]
@@ -1111,50 +1118,96 @@ async def _move_cards(db: Any, source_id: uuid.UUID, target_id: uuid.UUID, now: 
     return moved
 
 
+def rekeyed_to_threat(keys: Iterable[Any], container_oid: str, threat_oid: str) -> list[str]:
+    """*keys* with every ``<kind>:threat/opencti:<container>`` written for *threat_oid*, once each (pure, #5112)."""
+    tail = f"threat/opencti:{container_oid}".lower()
+    out: list[str] = []
+    for key in keys or []:
+        text_ = str(key)
+        if text_.lower().endswith(tail):
+            text_ = f"{text_[: len(text_) - len(tail)]}threat/opencti:{threat_oid}"
+        if text_ not in out:
+            out.append(text_)
+    return out
+
+
+async def _ask_loop(db: Any, pending: Any, case: Any, reason: str, now: datetime, *, reopened: bool) -> None:
+    """Queue the event that makes the Loop pick *case* up at once (#5112); raised after the caller's commit."""
+    from app.models.ctem_case import OPEN_STATES
+    from app.services import ctem_case_loop as loop
+
+    if pending is None or case.state not in OPEN_STATES:
+        return
+    if reopened:
+        pending.add(
+            loop.CASE_REOPENED, loop.case_data(case), loop.case_event_id(loop.CASE_REOPENED, case, now.isoformat())
+        )
+        return
+    loop.request_loop(db, pending, case, actor="system", reason=reason, history=[], now=now)
+
+
 async def _fold_container_case(
-    db: Any, organization_id: uuid.UUID, case: Any, signal: Any, entity: Entity, now: datetime
+    db: Any,
+    organization_id: uuid.UUID,
+    case: Any,
+    signal: Any,
+    entity: Entity,
+    now: datetime,
+    *,
+    pending: Any = None,
 ) -> str:
-    """Re-home a case keyed on a container onto the case of the first threat it holds (#5088); the outcome."""
+    """Re-home a case keyed on a container onto the first threat it holds (#5088, #5112); the outcome.
+
+    No other case is keyed on the threat: the container case is re-keyed in place (its container
+    key written for the threat, its title named after it), so its state, validations and open
+    decisions stay as they are. Another case is: the container case is merged into it with
+    ``carry_work`` (``ctem_cases_store.merge_cases``), its decisions, detection-gap items and loop
+    item re-pointed, its validations carried and the survivor lifted to the furthest open state;
+    nothing is cancelled. Either way the Loop is asked to run on the case at once (*pending*).
+    """
     from app.services import ctem_cases_store as store
 
-    oid, kind, name = entity.threats[0]
+    oid, _kind, name = entity.threats[0]
+    reason = (
+        f"PIR desk case keyed on the OpenCTI {entity.entity_type or 'container'} {entity.oid}, "
+        f"which holds the threat {name or oid} (#5088)"
+    )
     target = await case_of_entities(db, organization_id, [oid])
     if target is None or target.id == case.id:
-        card = Card("followup", oid)
-        item = SimpleNamespace(correlation_key=(signal.evidence or {}).get("pir_desk_card") or "")
-        found = await open_hunt_case(db, organization_id, item, card, (oid, kind), now, name=name)
-        target = found.case
-    if target is None or target.id == case.id:
-        return "unresolved"
-    from app.services.ctem_gate_order import open_gate_item_keys
-
-    container_tail = f"threat/opencti:{entity.oid}"
-    keep, fold_away = target, case
-    if await open_gate_item_keys(db, str(case.id)) and not await open_gate_item_keys(db, str(target.id)):
-        # 5088.2: the container case holds the open decisions (a person already working it): it survives
-        # and takes the threat case's keys, so no decision is cancelled by the merge.
-        keep, fold_away = case, target
-    await _move_cards(db, fold_away.id, keep.id, now)
+        # #5112: no case for the threat yet: a key correction, never a new case and a merge.
+        case.keys = rekeyed_to_threat(case.keys, entity.oid, oid)
+        case.title = HUNT_TITLE.format(subject=name or oid)[:300]
+        _case_note(
+            db,
+            case,
+            SimpleNamespace(id=signal.id, correlation_key=(signal.evidence or {}).get("pir_desk_card") or "", title=""),
+            f"Re-keyed in place: {reason}",
+            now,
+        )
+        await store.end_orphan_waits(db, case, now=now)
+        await _ask_loop(db, pending, case, reason, now, reopened=False)
+        return "merged"
+    await _move_cards(db, case.id, target.id, now)
+    state_before = target.state
     try:
         survivor = await store.merge_cases(
             db,
             organization_id=organization_id,
             vertical=case.vertical,
-            target_id=keep.id,
-            source_ids=[fold_away.id],
+            target_id=target.id,
+            source_ids=[case.id],
             actor="system",
-            reason=f"PIR desk case keyed on the OpenCTI {entity.entity_type or 'container'} {entity.oid}, "
-            f"which holds the threat {name or oid} (#5088)",
+            reason=reason,
             now=now,
+            carry_work=True,
         )
     except Exception as exc:
         logger.info("PIR desk case fold: container case %s not merged: %s", case.id, format_exception_message(exc))
         return "unresolved"
     # Never a case keyed on a container: the merged key leaves the survivor.
+    container_tail = f"threat/opencti:{entity.oid}"
     survivor.keys = [k for k in survivor.keys or [] if not str(k).lower().endswith(container_tail)]
-    if survivor.id == case.id:
-        # The container case kept its decisions: it now names the threat it is about.
-        survivor.title = HUNT_TITLE.format(subject=name or oid)[:300]
+    await _ask_loop(db, pending, survivor, reason, now, reopened=survivor.state != state_before)
     return "merged"
 
 
@@ -1180,7 +1233,12 @@ async def normalize_threat_keys(db: Any, organization_id: uuid.UUID | None) -> i
 
 
 async def backfill_fold_cases(
-    db: Any, organization_id: uuid.UUID | None, now: datetime, *, lookup: EntityLookup | None = None
+    db: Any,
+    organization_id: uuid.UUID | None,
+    now: datetime,
+    *,
+    lookup: EntityLookup | None = None,
+    pending: Any = None,
 ) -> dict[str, int]:
     """#5088: the cases the fold opened before it read names and types, repaired in place; the counts.
 
@@ -1258,7 +1316,7 @@ async def backfill_fold_cases(
             _mark(signal, "named")
             continue
         if entity.container and entity.threats and case.organization_id is not None:
-            outcome = await _fold_container_case(db, case.organization_id, case, signal, entity, now)
+            outcome = await _fold_container_case(db, case.organization_id, case, signal, entity, now, pending=pending)
             if outcome == "merged":
                 out["merged"] += 1
                 _mark(signal, "merged")
@@ -1308,6 +1366,7 @@ async def run_upgrade_repair() -> dict[str, Any]:
     raises; answers the counts (the fold report, logged).
     """
     from app.core.database import async_session
+    from app.services import ctem_case_loop as loop
 
     counts: dict[str, Any] = {}
     try:
@@ -1320,9 +1379,11 @@ async def run_upgrade_repair() -> dict[str, Any]:
             if not taken:
                 return counts
             try:
+                pending = loop.PendingEvents()
                 async with async_session() as db:
-                    counts = await fold_pir_desk_cards(db)
+                    counts = await fold_pir_desk_cards(db, pending=pending)
                     await db.commit()
+                await loop.publish_pending(pending)
                 if not counts.get("unresolved"):
                     await _mark_upgrade_done()
             finally:

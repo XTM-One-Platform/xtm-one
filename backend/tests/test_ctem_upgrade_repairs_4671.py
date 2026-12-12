@@ -36,8 +36,9 @@ def _fake_repairs(monkeypatch: Any, calls: list[str], *, failing: str | None = N
 
 def test_every_repair_is_listed_once_with_the_backfill_last() -> None:
     names = [name for name, _ in repairs._repairs()]
-    assert len(names) == len(set(names)) == 19
+    assert len(names) == len(set(names)) == 20
     assert names.index("ctem-pir-desk-case-fold") < names.index("ctem-case-decision-fold")
+    assert names.index("ctem-pir-desk-case-fold") < names.index("ctem-fold-merge-repair")
     assert "ctem-cross-case-cancel-repair" in names
     assert names[-2:] == ["ctem-side-finding-backfill", "ctem-vulnerability-backfill"]
     assert all(callable(run) for _, run in repairs._repairs())
@@ -46,7 +47,7 @@ def test_every_repair_is_listed_once_with_the_backfill_last() -> None:
 async def test_the_worker_runs_every_repair_in_order(monkeypatch: Any) -> None:
     calls: list[str] = []
     _fake_repairs(monkeypatch, calls)
-    assert await repairs.run_in_worker() == 19
+    assert await repairs.run_in_worker() == 20
     assert calls == [name for name, _ in repairs._repairs()]
 
 

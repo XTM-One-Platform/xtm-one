@@ -427,7 +427,7 @@ async def test_the_fold_writes_a_bare_threat_key_with_its_source() -> None:
 
 
 @pytest.mark.integration
-async def test_the_backfill_merges_a_report_keyed_case_into_the_threat_case_with_its_card() -> None:
+async def test_the_backfill_rekeys_a_report_keyed_case_to_the_threat_with_its_card() -> None:
     async with _database() as sessions:
         world = await _people(sessions)
         key = f"opencti:pir-desk:followup:{REPORT}"
@@ -440,9 +440,10 @@ async def test_the_backfill_merges_a_report_keyed_case_into_the_threat_case_with
         counts = await _repair(sessions)
         assert counts["merged"] == 1, counts
         cases = await _cases(sessions)
-        assert [c.id for c in cases if c.id == report_case] == []
-        survivor = next(c for c in cases if f"manual:threat/opencti:{THREAT}" in c.keys)
-        assert not any(REPORT in str(k) for k in survivor.keys)
+        # #5112: no threat case existed: the report case is re-keyed in place, never merged into a new one.
+        (survivor,) = cases
+        assert survivor.id == report_case and f"manual:threat/opencti:{THREAT}" in survivor.keys
+        assert not any(REPORT in str(k) for k in survivor.keys) and survivor.title == "Respond to APT-Y"
         async with sessions() as session:
             item = await session.get(WorkItem, card)
             assert item is not None and item.payload["ctem_case_id"] == str(survivor.id)
