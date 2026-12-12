@@ -24350,6 +24350,7 @@
   "Not affected (exposure)": "Not affected",
   "Not proven (exposure)": "Not proven",
   "Exposure (case fact)": "Exposure",
+  "Exposure (finding kind)": "Exposure",
   "Assets (case fact)": "Assets",
   "Primary assets (case fact)": "Primary assets",
   "Pick a day from {first} to {last}.": "Pick a day from {first} to {last}.",
@@ -24431,5 +24432,14 @@
   "{count, plural, one {The owner of # row was not saved.} other {The owners of # rows were not saved.}}": "{count, plural, one {The owner of # row was not saved.} other {The owners of # rows were not saved.}}",
   "The owner could not be loaded. The other fields still save.": "The owner could not be loaded. The other fields still save.",
   "A team or a person of this platform. CTEM cases name the owner as the one to act. An asset without an owner of its own takes its group's owner, else the default case owner.": "A team or a person of this platform. CTEM cases name the owner as the one to act. An asset without an owner of its own takes its group's owner, else the default case owner.",
-  "Not loaded": "Not loaded"
+  "Not loaded": "Not loaded",
+  "Code flaw": "Code flaw",
+  "Misconfiguration": "Misconfiguration",
+  "Search cases by title": "Search cases by title",
+  "Search findings": "Search findings",
+  "No case matches this search": "No case matches this search",
+  "No finding matches these filters": "No finding matches these filters",
+  "No finding on this asset.": "No finding on this asset.",
+  "No open case on the assets of this group.": "No open case on the assets of this group.",
+  "No finding on the assets of this group.": "No finding on the assets of this group."
 }
