@@ -172,8 +172,19 @@ def _rows(device: str, *cves: str) -> list[ef.FindingRow]:
     ]
 
 
-async def test_one_bad_device_skips_one_asset_never_the_read() -> None:
-    """Acceptance 2: the other device's findings are written; the result counts 1 asset in error."""
+async def test_one_bad_device_skips_one_asset_never_the_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Acceptance 2: the other device's findings are written; the result counts 1 asset in error.
+
+    The record-time asset link (#5204) runs in its own savepoint and is covered by
+    ``test_exposure_finding_assets_5204_postgres.py``; it is stubbed here so the rollback
+    count is the per-asset write's alone.
+    """
+    from app.services import exposure_finding_assets
+
+    async def _no_link(*_args: Any, **_kwargs: Any) -> int:
+        return 0
+
+    monkeypatch.setattr(exposure_finding_assets, "link_read", _no_link)
     db = _Db(bad_asset="bad-device")
     done = await ef.record(
         cast(AsyncSession, db),

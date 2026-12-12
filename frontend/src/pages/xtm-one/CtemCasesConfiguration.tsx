@@ -78,10 +78,9 @@ export default function CtemCasesConfiguration() {
           <CaseRoutingCard id="ctem-cases-configuration-ownership" />
           {/* Decision routing (#5151): every decision of a case goes to its owner, then the fallback chain. */}
           <DecisionRoutingCard id="ctem-cases-configuration-decision-routing" />
-          {/* Ticket behaviour: the profile form's ticketing card, moved from Risk and response (#5151). */}
+          {/* Ticket behaviour: the profile form's ticketing card, moved from Risk and response (#5151), then the named
+              ticketing targets and their routing (#5153), the `ticketing_targets` card of RESPONSE_TAB_CARDS. */}
           <OrganizationSection key="response" embed={{ cards: RESPONSE_TAB_CARDS, readOnly: !isAdmin, header: true }} />
-          {/* Slot for the ticketing targets and the ticket routing of #5153 (lane C): <TicketingTargetsSection />,
-              anchor id `ticketing-targets`, mounted here by whichever of #5151 and #5153 merges second. */}
         </div>
       ) : (
         // Read for everyone; each card's Edit is drawn for administrators only (#1511).

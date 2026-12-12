@@ -62,6 +62,7 @@ import {
 } from "@/hooks/api/useFleetApi";
 import { useFormatter } from "@/i18n";
 import { formatList } from "@/lib/format-list";
+import { profileCardHref } from "@/lib/organization-profile-tabs";
 import { cn } from "@/lib/utils";
 
 import {
@@ -95,6 +96,9 @@ import {
 } from "./capability-slots-table";
 import { FleetFoldHeader } from "./FleetFoldHeader";
 import { fleetRefusalMessage } from "./fleet-refusals";
+
+/** Where the CTEM ticketing targets are set (#5153): the Ticketing capability they bind is read-only on the fleet. */
+const TICKETING_TARGETS_HREF = profileCardHref("ticketing_targets");
 
 /** Ten rows a page: the Members table stays one short scroll away (no nested scroll box). */
 const SLOTS_PAGE_SIZE = 10;
@@ -361,8 +365,18 @@ export function FleetCapabilitySlotsCard({
     },
   ];
 
+  // #5153: a capability the CTEM ticketing targets bind is read-only here; the row says where it is set.
+  const managedAction = (type: FleetCapabilityType) => (
+    <Button type="button" variant="outline" className="w-[240px]" asChild data-testid={`type-managed-${type.capability}`}>
+      <Link to={TICKETING_TARGETS_HREF} target={inSetup ? "_blank" : undefined} rel={inSetup ? "noreferrer" : undefined}>
+        {t_i18n("Set in ticketing targets")}
+      </Link>
+    </Button>
+  );
+
   // The type picker: its last column, which never opens the row.
   const typeAction = (type: FleetCapabilityType) => {
+    if (type.managed_by === "ticketing_targets") return managedAction(type);
     if (!typeEditable(type)) return null;
     if (type.candidates.length > 0 || type.builtin)
       return picker(
@@ -491,7 +505,7 @@ export function FleetCapabilitySlotsCard({
                 {t_i18n("Custom")}
               </Badge>
             )}
-            {member.can_edit ? (
+            {member.can_edit && type.managed_by !== "ticketing_targets" ? (
               <>
                 {member.custom && (
                   <Button
