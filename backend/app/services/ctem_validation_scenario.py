@@ -67,6 +67,17 @@ _TESTS_MARK = "\nPlayable tests: "
 #: What opens the reasons of the untested techniques no scoped platform can run, after the name and the tests
 #: in the ``reason`` of a scenario event: one ``ids: reason`` line per reason, kept whole (#5075).
 _WHY_MARK = "\nNot runnable:\n"
+#: What opens the reasons of the techniques whose inject carries a payload but was disabled for safety (#5093),
+#: after the reasons of :data:`_WHY_MARK`: one ``ids: reason`` line per reason, kept whole.
+_DISABLED_MARK = "\nDisabled for safety:\n"
+#: What opens the steps the scenario-creator step judged unsafe as built (#5091), last in the ``reason`` of a
+#: scenario event: one ``step: reason`` line per step.
+_UNSAFE_MARK = "\nUnsafe as built:\n"
+#: A scenario records at most this many unsafe steps; a launch names at most :data:`_LINE_UNSAFE` of them.
+_MAX_UNSAFE_STEPS = 10
+_LINE_UNSAFE = 3
+#: An unsafe step is named in at most this many characters.
+_MAX_STEP_CHARS = 60
 #: One reason is kept up to this many characters, cut on a word with the cut mark beyond (#5075).
 _MAX_REASON_CHARS = 300
 #: The not-playable line names at most this many tests, in at most this many characters, then "and K more".
@@ -128,6 +139,14 @@ _MANUAL = re.compile(r"\b(?:manual|manually|by hand)\b", re.I)
 _COMPLETE = re.compile(r"\b(?:complete|completes|completion|build|builds|payloads?)\b", re.I)
 #: A plain launch of the scenario: never offered on a not-playable card (#2468), whoever wrote it.
 _LAUNCH = re.compile(r"^\s*(?:launch|run|play|start)\b", re.I)
+#: An option that runs the scenario in any wording, read from its label and effect (#5091): "Swap in decoys,
+#: then validate", "Use local-only versions", "Validate the 6 safe steps only". A cleanup, a manual validation,
+#: a completion and a version read never count.
+_RUNS = re.compile(
+    r"\b(?:launch|launches|run|runs|play|plays|start|starts|validate|validates|execute|executes|swap|swaps"
+    r"|replace|replaces|emulate|emulates)\b",
+    re.I,
+)
 #: The intent each stock not-playable option carries, by its key in :data:`NOT_PLAYABLE_OPTIONS`.
 _STOCK_INTENT = {"A": "complete", "B": "manual", "C": "cleanup", "L": "launch"}
 #: Which stock option a card short of room keeps first (#4587): the exit that stops and cleans up, then the
@@ -139,9 +158,10 @@ _LETTER_PREFIX = re.compile(r"^\s*(?:\(?[A-H]\)|[A-H][.:)])\s+")
 _KEEP_SENTENCE = re.compile(r"\d|\?|\b(?:please|give|tell|confirm|provide|state|explain|reply|answer|choose)\b", re.I)
 #: Characters of a raw list a person should not read in the not-playable line (#2683).
 _RAW_LIST = re.compile(r"[\[\]{}\"]")
-#: ``playable/total[/incompatible][+c][|tests][|inc=...;miss=...;why=...]``, the ``from`` value of a scenario
-#: event (#4817: the incompatible count, ``+c`` once a completion ran, the untested technique ids).
-_FIGURES = re.compile(r"^(\d{1,4})/(\d{1,4})(?:/(\d{1,4}))?(\+c)?(?:\|([^|]*))?(?:\|(.*))?$", re.S)
+#: ``playable/total[/incompatible][-disabled][+c][|tests][|inc=...;miss=...;dis=...]``, the ``from`` value of a
+#: scenario event (#4817: the incompatible count, ``+c`` once a completion ran, the untested technique ids;
+#: #5093: the count and ids of the techniques disabled for safety).
+_FIGURES = re.compile(r"^(\d{1,4})/(\d{1,4})(?:/(\d{1,4}))?(?:-(\d{1,4}))?(\+c)?(?:\|([^|]*))?(?:\|(.*))?$", re.S)
 #: A MITRE ATT&CK technique id (#4817).
 _TECHNIQUE = re.compile(r"^T\d{4}(?:\.\d{3})?$")
 #: The ``from`` column of a case event holds at most this many characters.
@@ -212,26 +232,33 @@ def _int(value: object) -> int | None:
     return number if number >= 0 else None
 
 
-def playability(total: int, playable: int, incompatible: int = 0) -> dict[str, Any]:
+def playability(total: int, playable: int, incompatible: int = 0, disabled: int = 0) -> dict[str, Any]:
     """``{techniques_total, techniques_playable, techniques_missing, techniques_incompatible,
-    techniques_missing_emulable, playable}`` (pure).
+    techniques_disabled, techniques_missing_emulable, playable}`` (pure).
 
     Playable when every technique the scoped platforms can emulate has an enabled inject carrying a
     payload (#4817): *incompatible* techniques (no scoped platform can run them, Linux-only techniques on
     Windows targets) are never counted against it. A scenario with no playable technique never is.
+    *disabled* (#5093): techniques whose inject carries a payload but was disabled for safety; they are
+    untested, never counted as without a payload.
     """
     total = max(int(total), 0)
     playable = min(max(int(playable), 0), total)
     incompatible = min(max(int(incompatible), 0), total - playable)
-    emulable_missing = total - playable - incompatible
-    return {
+    disabled = min(max(int(disabled), 0), total - playable - incompatible)
+    emulable_missing = total - playable - incompatible - disabled
+    out: dict[str, Any] = {
         "techniques_total": total,
         "techniques_playable": playable,
         "techniques_missing": total - playable,
         "techniques_incompatible": incompatible,
         "techniques_missing_emulable": emulable_missing,
-        "playable": total > 0 and playable > 0 and emulable_missing == 0,
+        "playable": total > 0 and playable > 0 and emulable_missing == 0 and disabled == 0,
     }
+    if disabled:
+        # A scenario with no technique disabled for safety keeps its figures as before #5093.
+        out["techniques_disabled"] = disabled
+    return out
 
 
 def _technique_ids(raw: object, field: str) -> list[str]:
@@ -258,12 +285,14 @@ def _technique_ids(raw: object, field: str) -> list[str]:
     return ids
 
 
-def _gap_segment(incompatible: list[str], missing: list[str]) -> str:
+def _gap_segment(incompatible: list[str], missing: list[str], disabled: list[str] | None = None) -> str:
     parts = []
     if incompatible:
         parts.append("inc=" + ",".join(incompatible))
     if missing:
         parts.append("miss=" + ",".join(missing))
+    if disabled:
+        parts.append("dis=" + ",".join(disabled))
     return ";".join(parts)
 
 
@@ -303,6 +332,50 @@ def _reason_groups(ids: list[str], own: Mapping[str, str], shared: str) -> list[
     return [(fit(why, _MAX_REASON_CHARS), techniques) for why, techniques in groups.items()]
 
 
+def _unsafe_steps(raw: object) -> list[tuple[str, str]]:
+    """The ``(step, reason)`` of each step the scenario-creator step judged unsafe as built (pure, #5091).
+
+    *raw* is a list of ``{step, reason}`` (``inject_id`` or ``name`` stand for the step) or of step names;
+    each step is named on one line, at most :data:`_MAX_UNSAFE_STEPS` of them.
+    """
+    from app.services import ctem_cases as rules
+    from app.services.decision_ask import fit
+
+    if raw is None or raw == "":
+        return []
+    if not isinstance(raw, list):
+        raise rules.CaseRuleError(
+            "scenario.unsafe_steps must be a list of {step, reason}: the inject judged unsafe as built and why"
+        )
+    out: list[tuple[str, str]] = []
+    for item in raw:
+        if isinstance(item, Mapping):
+            step = _one_line(item.get("step") or item.get("name") or item.get("inject_id"))
+            why = _one_line(item.get("reason"))
+        else:
+            step, why = _one_line(item), ""
+        # The step and its reason are written "step: reason" on one line: the step never holds that separator.
+        step = fit(step.replace(": ", " ").strip(), _MAX_STEP_CHARS)
+        if step and all(step != known for known, _ in out):
+            out.append((step, fit(why, _MAX_REASON_CHARS) if why else ""))
+    return out[:_MAX_UNSAFE_STEPS]
+
+
+def _unsafe_text(steps: list[tuple[str, str]]) -> str:
+    return "\n".join(f"{step}: {why}" if why else step for step, why in steps)
+
+
+def _parse_unsafe(text: str) -> list[dict[str, str]]:
+    """The ``{step, reason}`` lines :func:`_unsafe_text` wrote (pure, #5091)."""
+    steps: list[dict[str, str]] = []
+    for line in text.split("\n"):
+        step, colon, why = line.partition(": ")
+        step = step.strip() if colon else line.strip()
+        if step:
+            steps.append({"step": step, "reason": why.strip() if colon else ""})
+    return steps
+
+
 def _why_text(groups: list[tuple[str, list[str]]]) -> str:
     return "\n".join(f"{', '.join(ids)}: {why}" if ids else why for why, ids in groups)
 
@@ -323,13 +396,15 @@ def _parse_why(text: str) -> list[dict[str, Any]]:
 
 
 def _parse_gap(raw: str | None) -> dict[str, Any]:
-    out: dict[str, Any] = {"incompatible_ids": [], "missing_ids": [], "incompatible_reason": None}
+    out: dict[str, Any] = {"incompatible_ids": [], "missing_ids": [], "disabled_ids": [], "incompatible_reason": None}
     for part in str(raw or "").split(";"):
         name, _, value = part.partition("=")
         if name == "inc":
             out["incompatible_ids"] = [v for v in value.split(",") if v]
         elif name == "miss":
             out["missing_ids"] = [v for v in value.split(",") if v]
+        elif name == "dis":
+            out["disabled_ids"] = [v for v in value.split(",") if v]
         elif name == "why":
             out["incompatible_reason"] = value.strip() or None
     return out
@@ -389,6 +464,20 @@ def record_scenario(
         )
     if set(incompatible_ids) & set(missing_ids):
         raise rules.CaseRuleError("a technique is either incompatible with the scoped platforms or missing, not both")
+    # #5093: a technique whose inject carries a payload but was disabled for safety is its own category.
+    disabled_ids = _technique_ids(scenario.get("disabled_techniques"), "disabled_techniques")
+    if set(disabled_ids) & (set(missing_ids) | set(incompatible_ids)):
+        raise rules.CaseRuleError(
+            "a technique disabled for safety (disabled_techniques) is neither missing nor incompatible: list it once"
+        )
+    disabled = _int(scenario.get("techniques_disabled"))
+    disabled = len(disabled_ids) if disabled is None else disabled
+    if disabled < len(disabled_ids) or playable + incompatible + disabled > total:
+        raise rules.CaseRuleError(
+            "scenario.techniques_disabled counts the techniques whose inject was disabled for safety: at least "
+            "the ids of disabled_techniques, and with techniques_playable and techniques_incompatible at most "
+            "techniques_total"
+        )
     # #5075: each reason is kept whole in the event's reason, never cut into the 300-character figures.
     groups = _reason_groups(
         incompatible_ids,
@@ -396,11 +485,27 @@ def record_scenario(
         _one_line(scenario.get("incompatible_reason")),
     )
     why = _why_text(groups) or None
+    disabled_why = (
+        _why_text(
+            _reason_groups(
+                disabled_ids,
+                _own_reasons(scenario.get("disabled_techniques")),
+                _one_line(scenario.get("disabled_reason")),
+            )
+        )
+        or None
+    )
+    unsafe = _unsafe_text(_unsafe_steps(scenario.get("unsafe_steps"))) or None
     completed = scenario.get("completion_ran") is True
     items = _fit(playable_items(scenario.get("playable_tests")), _MAX_TESTS_CHARS)
     tests = "; ".join(items) or None
-    head = f"{playable}/{total}" + (f"/{incompatible}" if incompatible else "") + ("+c" if completed else "")
-    gap = _gap_segment(incompatible_ids, missing_ids)
+    head = (
+        f"{playable}/{total}"
+        + (f"/{incompatible}" if incompatible else "")
+        + (f"-{disabled}" if disabled else "")
+        + ("+c" if completed else "")
+    )
+    gap = _gap_segment(incompatible_ids, missing_ids, disabled_ids)
     room = _MAX_FIGURES_CHARS - len(head) - len(gap) - 2
     if room < 0:
         # The ids never cost the figures: a list too long for the event is cut to its counts.
@@ -417,9 +522,13 @@ def record_scenario(
         "figures": figures,
         "playable_tests": tests,
         "incompatible_why": why,
+        "disabled_why": disabled_why,
+        "unsafe_why": unsafe,
     }
     if previous and all(previous.get(k) == v for k, v in stored.items()):
         return case
+    tail = (_WHY_MARK + why if why else "") + (_DISABLED_MARK + disabled_why if disabled_why else "")
+    tail += _UNSAFE_MARK + unsafe if unsafe else ""
     db.add(
         loop._event(
             case.id,
@@ -428,8 +537,7 @@ def record_scenario(
             now or datetime.now(UTC),
             from_value=stored["figures"],
             to_value=scenario_id,
-            reason=(((name or "") + _TESTS_MARK + tests if tests else name or "") + (_WHY_MARK + why if why else ""))
-            or None,
+            reason=(((name or "") + _TESTS_MARK + tests if tests else name or "") + tail) or None,
             evidence=stored["url"],
         )
     )
@@ -457,9 +565,9 @@ def _figures(raw: object) -> tuple[dict[str, Any], str | None]:
     found = _FIGURES.match(str(raw or ""))
     if found is None:
         return {}, None
-    tests = (found.group(5) or "").strip() or None
-    figures = playability(int(found.group(2)), int(found.group(1)), int(found.group(3) or 0))
-    return {**figures, "completion_ran": bool(found.group(4)), **_parse_gap(found.group(6))}, tests
+    tests = (found.group(6) or "").strip() or None
+    figures = playability(int(found.group(2)), int(found.group(1)), int(found.group(3) or 0), int(found.group(4) or 0))
+    return {**figures, "completion_ran": bool(found.group(5)), **_parse_gap(found.group(7))}, tests
 
 
 def scenario_of(events: list[Any]) -> dict[str, Any] | None:
@@ -470,21 +578,30 @@ def scenario_of(events: list[Any]) -> dict[str, Any] | None:
     newest = max(rows, key=lambda row: row.at)
     figures, tests = _figures(newest.from_value)
     # Every test is in the reason after the name since #4842; an older event keeps them in ``from`` only.
-    # #5075: the reasons of the techniques no scoped platform can run follow, whole, after their mark.
-    body, why_marked, why = str(newest.reason or "").partition(_WHY_MARK)
+    # #5075: the reasons of the techniques no scoped platform can run follow, whole, after their mark;
+    # #5093 and #5091: then the techniques disabled for safety and the steps judged unsafe as built.
+    rest, unsafe_marked, unsafe = str(newest.reason or "").partition(_UNSAFE_MARK)
+    rest, disabled_marked, disabled_why = rest.partition(_DISABLED_MARK)
+    body, why_marked, why = rest.partition(_WHY_MARK)
     name, marked, full = body.partition(_TESTS_MARK)
     if marked:
         tests = full.strip() or tests
     if why_marked:
         figures["incompatible_reasons"] = _parse_why(why)
+    if disabled_marked:
+        figures["disabled_reasons"] = _parse_why(disabled_why)
+    figures["unsafe_steps"] = _parse_unsafe(unsafe) if unsafe_marked else []
+    any_mark = marked or why_marked or disabled_marked or unsafe_marked
     return {
         "scenario_id": newest.to_value,
-        "name": (name.strip() or None) if marked or why_marked else newest.reason,
+        "name": (name.strip() or None) if any_mark else newest.reason,
         "url": newest.evidence,
         "figures": newest.from_value,
         **figures,
         "playable_tests": tests,
         "incompatible_why": (why.strip() or None) if why_marked else None,
+        "disabled_why": (disabled_why.strip() or None) if disabled_marked else None,
+        "unsafe_why": (unsafe.strip() or None) if unsafe_marked else None,
         "at": newest.at.isoformat() if newest.at else None,
     }
 
@@ -574,9 +691,13 @@ def not_playable_line(
     stands in its own sentence, never after the list (#4842). *package*: *threat* names the threat
     package (else the scenario itself).
     """
-    missing = found.get("techniques_missing") or 0
+    disabled = int(found.get("techniques_disabled") or 0)
+    # #5093: an inject disabled for safety carries a payload: never counted as one without.
+    missing = max(int(found.get("techniques_missing") or 0) - disabled, 0)
     total = found.get("techniques_total") or 0
     line = f"{NOT_PLAYABLE_LEAD} {missing} of {total} techniques have no payload"
+    if disabled:
+        line += f"; {disabled} {'is' if disabled == 1 else 'are'} disabled for safety"
     items = [item for item in playable_items(found.get("playable_tests")) if _plain(item)]
     if items:
         name = _plain(threat)
@@ -613,23 +734,96 @@ def untested(found: Mapping[str, Any]) -> dict[str, Any]:
     no scoped platform can run. *text* names them in plain words, ids and reason included when recorded.
     """
     incompatible = int(found.get("techniques_incompatible") or 0)
+    disabled = int(found.get("techniques_disabled") or 0)
     emulable = found.get("techniques_missing_emulable")
-    emulable = max(int(found.get("techniques_missing") or 0) - incompatible, 0) if emulable is None else int(emulable)
+    emulable = (
+        max(int(found.get("techniques_missing") or 0) - incompatible - disabled, 0)
+        if emulable is None
+        else int(emulable)
+    )
     missing_ids = list(found.get("missing_ids") or [])
     incompatible_ids = list(found.get("incompatible_ids") or [])
+    disabled_ids = list(found.get("disabled_ids") or [])
     parts = []
     if emulable:
         named = _ids_text(missing_ids, emulable)
         parts.append(f"{emulable} without a payload" + (f" ({named})" if named else ""))
+    if disabled:
+        # #5093: a payload disabled for safety is never counted as no payload.
+        parts.extend(_disabled_parts(found, disabled, disabled_ids))
     if incompatible:
         parts.extend(_incompatible_parts(found, incompatible, incompatible_ids))
     return {
-        "count": emulable + incompatible,
-        "ids": missing_ids + incompatible_ids,
+        "count": emulable + disabled + incompatible,
+        "ids": missing_ids + disabled_ids + incompatible_ids,
         "emulable": emulable,
+        "disabled": disabled,
         "incompatible": incompatible,
         "text": "; ".join(parts),
     }
+
+
+def _disabled_parts(found: Mapping[str, Any], count: int, ids: list[str]) -> list[str]:
+    """The phrases of the *count* techniques disabled for safety, one per recorded reason (pure, #5093)."""
+    parts: list[str] = []
+    grouped: list[str] = []
+    for group in found.get("disabled_reasons") or []:
+        why = _plain(group.get("reason")) if isinstance(group, Mapping) else None
+        if not why:
+            continue
+        techniques = [t for t in (group.get("ids") or []) if t in ids]
+        if not techniques:
+            # No id was recorded: the reason speaks for every one of them.
+            return [*parts, f"{count - len(grouped)} disabled for safety: {why}"] if count > len(grouped) else parts
+        parts.append(f"{len(techniques)} disabled for safety ({_ids_text(techniques, len(techniques))}): {why}")
+        grouped.extend(techniques)
+    left = count - len(grouped)
+    if left > 0:
+        named = _ids_text([technique for technique in ids if technique not in grouped], left)
+        parts.append(f"{left} disabled for safety" + (f" ({named})" if named else ""))
+    return parts
+
+
+def unsafe_steps(found: Mapping[str, Any] | None) -> list[dict[str, str]]:
+    """The steps of *found* judged unsafe as built, ``[{step, reason}]`` (pure, #5091)."""
+    steps = (found or {}).get("unsafe_steps") or []
+    return [dict(s) for s in steps if isinstance(s, Mapping) and s.get("step")]
+
+
+def _unsafe_phrase(steps: list[dict[str, str]]) -> str:
+    """``N steps judged unsafe as built: a, b and K more`` (pure, #5091)."""
+    shown = [s["step"] for s in steps[:_LINE_UNSAFE]]
+    rest = len(steps) - len(shown)
+    noun = "step" if len(steps) == 1 else "steps"
+    named = ", ".join(shown) + (f" and {rest} more" if rest else "")
+    return f"{len(steps)} {noun} judged unsafe as built ({named})"
+
+
+def completion_option(found: Mapping[str, Any] | None) -> dict[str, str]:
+    """The stock completion, scoped to the techniques of *found* that have no payload (pure, #5093).
+
+    When techniques are disabled for safety, the completion names the ones to build and the disabled injects
+    to give a cleanup command; it never builds new payloads for them. Otherwise the stock option as is.
+    """
+    from app.services.decision_ask import MAX_EFFECT_CHARS, fit
+
+    stock = NOT_PLAYABLE_OPTIONS[0]
+    gap = untested(found) if found else None
+    if not gap or not gap["disabled"]:
+        return dict(stock)
+    missing = _ids_text(list((found or {}).get("missing_ids") or []), gap["emulable"])
+    disabled = _ids_text(list((found or {}).get("disabled_ids") or []), gap["disabled"])
+    build = (
+        f"builds payloads for the {gap['emulable']} techniques that have none" + (f" ({missing})" if missing else "")
+        if gap["emulable"]
+        else "builds no new payload"
+    )
+    effect = (
+        f"The OpenAEV Payload Creator {build}, and adds a cleanup command to the {gap['disabled']} injects "
+        f"disabled for safety" + (f" ({disabled})" if disabled else "") + ", re-enabled once the healthcheck "
+        "passes, never rebuilding their payloads; a new validation gate follows with the completed scenario."
+    )
+    return {**stock, "effect": fit(effect, MAX_EFFECT_CHARS)}
 
 
 def _incompatible_groups(found: Mapping[str, Any], ids: list[str]) -> list[tuple[str, list[str]]]:
@@ -923,6 +1117,60 @@ def _agent_option(option: Mapping[str, Any], key: str) -> dict[str, Any]:
     return {**dict(option), "key": key, "label": _label(option), "effect": effect}
 
 
+def _runs(option: Mapping[str, Any]) -> bool:
+    """Whether *option* runs the scenario, in any wording, from its label and effect (pure, #5091).
+
+    A plain launch does; a cleanup, a manual validation, a completion or a version read never does; any
+    other option does when its label or effect says it launches, runs, plays, validates, executes, swaps or
+    replaces steps ("Swap in decoys, then validate", "Validate the 6 safe steps only").
+    """
+    intent = _intent(option)
+    if intent == "launch":
+        return True
+    if intent is not None or _reads_version(option) or _closes_patch_case(option):
+        return False
+    return bool(_RUNS.search(f"{_words(option.get('label'))} {_words(option.get('effect'))}"))
+
+
+def _stock_launch_wanted(given: list[Mapping[str, Any]], ask: Mapping[str, Any], found: Mapping[str, Any]) -> bool:
+    """Whether a partial card adds the stock launch of the playable part (pure, #4817, #5091).
+
+    Never when an agent option already runs the scenario in any wording (:func:`_runs`), when the agent
+    recommends such an option, or when the scenario records steps judged unsafe as built: a one-click
+    "as it is" launch would run them.
+    """
+    if unsafe_steps(found):
+        return False
+    if any(_runs(o) for o in given):
+        return False
+    recommended = str(ask.get("recommendation") or "")
+    return not any(
+        str(o.get("key")) == recommended and _runs(o)
+        for o in (ask.get("options") or [])
+        if isinstance(o, Mapping) and recommended
+    )
+
+
+def _guard_unsafe(option: dict[str, Any], source: Mapping[str, Any], found: Mapping[str, Any]) -> dict[str, Any]:
+    """*option* naming the unsafe steps and asking a confirmation when it runs the scenario (pure, #5091).
+
+    Every kept option that runs the scenario (:func:`_runs`) names the steps judged unsafe as built first and
+    asks the person to confirm it, whatever its wording: whether an option leaves those steps out is never
+    inferred from its free text ("without decoys", "the safe sandbox group" do not leave them out), so the
+    person reads the steps and confirms the option replaces or skips them before it runs.
+    """
+    from app.services.decision_ask import MAX_EFFECT_CHARS, fit
+
+    steps = unsafe_steps(found)
+    if not steps or not _runs(source):
+        return option
+    warning = f"Confirm: {_unsafe_phrase(steps)}, run unless this option replaces them."
+    effect = str(option.get("effect") or "").strip()
+    if warning not in effect:
+        effect = fit(f"{warning} {effect}".strip(), MAX_EFFECT_CHARS)
+    return {**option, "effect": effect, "confirm": True}
+
+
 def _is_stock_launch(option: Mapping[str, Any]) -> bool:
     """Whether *option* is the partial launch the platform wrote on an earlier pass (pure, #4817)."""
     return str(option.get("label") or "").startswith("Play the ") and PARTIAL_RUN in str(option.get("effect") or "")
@@ -936,7 +1184,9 @@ def can_complete(found: Mapping[str, Any] | None) -> bool:
     """
     if not found or found.get("completion_ran"):
         return False
-    return bool(untested(found)["emulable"])
+    gap = untested(found)
+    # #5093: a disabled inject is completed by its cleanup command, never by a new payload.
+    return bool(gap["emulable"] or gap["disabled"])
 
 
 def _partial_given(options: list[Mapping[str, Any]], found: Mapping[str, Any]) -> list[Mapping[str, Any]]:
@@ -971,8 +1221,23 @@ def _fit_stock(wanted: list[dict[str, str]], room: int) -> list[dict[str, str]]:
     return [o for o in wanted if any(o is k for k in kept)]
 
 
+def _completion_effects(scenario: Mapping[str, Any] | None) -> set[tuple[str, str]]:
+    """The ``(label, effect)`` of the scoped completion the platform writes for *scenario* (pure, #5093)."""
+    from app.services.decision_ask import MAX_EFFECT_CHARS, fit
+
+    option = completion_option(scenario)
+    return {
+        (option["label"], option["effect"]),
+        (option["label"], fit(option["effect"].rstrip(".") + PATCH_NOT_CLOSING, MAX_EFFECT_CHARS)),
+    }
+
+
 def _patch_options(
-    ask: Mapping[str, Any], *, version_check_failed: bool = False, partial: Mapping[str, Any] | None = None
+    ask: Mapping[str, Any],
+    *,
+    version_check_failed: bool = False,
+    partial: Mapping[str, Any] | None = None,
+    scenario: Mapping[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """The options of a not-playable card of a patch case and its recommendation.
 
@@ -1003,6 +1268,8 @@ def _patch_options(
     }
     standard.add((VERSION_CHECK_OPTION["label"], VERSION_CHECK_OPTION["effect"]))
     standard.add((VERSION_CHECK_OPTION["label"], VERSION_CHECK_FAILED_EFFECT))
+    scenario = partial if partial is not None else scenario
+    standard |= _completion_effects(scenario)
     given = [
         o
         for o in (ask.get("options") or [])
@@ -1020,10 +1287,10 @@ def _patch_options(
     # one is never added beside it with the opposite outcome.
     reads = any(_reads_version(o) for o in given)
     wanted = (
-        ([partial_launch_option(partial)] if partial is not None and "launch" not in covered else [])
+        ([partial_launch_option(partial)] if partial is not None and _stock_launch_wanted(given, ask, partial) else [])
         + ([] if closing or reads else [VERSION_CHECK_OPTION])
         + [
-            o
+            completion_option(scenario) if _STOCK_INTENT[o["key"]] == "complete" else o
             for o in NOT_PLAYABLE_OPTIONS
             if _STOCK_INTENT[o["key"]] not in covered
             and (partial is None or _STOCK_INTENT[o["key"]] != "complete" or can_complete(partial))
@@ -1036,6 +1303,7 @@ def _patch_options(
         options = [
             {**o, "effect": _launch_effect(o["effect"], partial)} if _intent(o) == "launch" else o for o in options
         ]
+        options = [_guard_unsafe(o, source, partial) for source, o in zip(given, options, strict=True)]
     recommended = str(ask.get("recommendation") or "")
     recommendation: str | None = None
     for source, option in zip(given, options, strict=True):
@@ -1068,7 +1336,7 @@ def _patch_options(
 
 
 def _threat_options(
-    ask: Mapping[str, Any], partial: Mapping[str, Any] | None = None
+    ask: Mapping[str, Any], partial: Mapping[str, Any] | None = None, *, scenario: Mapping[str, Any] | None = None
 ) -> tuple[list[dict[str, Any]], str | None]:
     """The options of a not-playable card of a case that is no patch case and its recommendation (pure,
     #2970).
@@ -1088,7 +1356,8 @@ def _threat_options(
     """
     from app.services.decision_ask import MAX_OPTIONS
 
-    standard = {(o["label"], o["effect"]) for o in NOT_PLAYABLE_OPTIONS}
+    scenario = partial if partial is not None else scenario
+    standard = {(o["label"], o["effect"]) for o in NOT_PLAYABLE_OPTIONS} | _completion_effects(scenario)
     given = [
         o
         for o in (ask.get("options") or [])
@@ -1101,8 +1370,11 @@ def _threat_options(
         given = _partial_given(given, partial)
     given = given[:MAX_OPTIONS]
     covered = {_intent(o) for o in given}
-    wanted = ([partial_launch_option(partial)] if partial is not None and "launch" not in covered else []) + [
-        o
+    # #5091: the stock launch is never added beside an agent option that runs the scenario in any wording,
+    # nor on a scenario with steps judged unsafe as built.
+    launch = partial is not None and _stock_launch_wanted(given, ask, partial)
+    wanted = ([partial_launch_option(partial)] if partial is not None and launch else []) + [
+        completion_option(scenario) if _STOCK_INTENT[o["key"]] == "complete" else o
         for o in NOT_PLAYABLE_OPTIONS
         if _STOCK_INTENT[o["key"]] not in covered
         and (partial is None or _STOCK_INTENT[o["key"]] != "complete" or can_complete(partial))
@@ -1115,6 +1387,7 @@ def _threat_options(
             {**o, "effect": _launch_effect(str(o.get("effect") or ""), partial)} if _intent(o) == "launch" else o
             for o in options
         ]
+        options = [_guard_unsafe(o, source, partial) for source, o in zip(given, options, strict=True)]
     recommended = str(ask.get("recommendation") or "")
     recommendation = next(
         (option["key"] for source, option in zip(given, options, strict=True) if str(source.get("key")) == recommended),
@@ -1192,9 +1465,11 @@ def complete_ask(
         rest = full_context(out)
         out["question"] = NOT_PLAYABLE_QUESTION
         if patch_case:
-            out["options"], out["recommendation"] = _patch_options(ask, version_check_failed=version_check_failed)
+            out["options"], out["recommendation"] = _patch_options(
+                ask, version_check_failed=version_check_failed, scenario=found
+            )
         else:
-            out["options"], out["recommendation"] = _threat_options(ask)
+            out["options"], out["recommendation"] = _threat_options(ask, scenario=found)
         if not rest.startswith(NOT_PLAYABLE_LEAD):
             keep = _keeps_sentence if patch_case else None
             out = lead_full_context(out, head, rest, _MAX_CONTEXT_CHARS, keep=keep)
