@@ -294,6 +294,12 @@ async def can_read_file(
     # which verifies every NEW file of a spec against its writer.
     if file_id is not None and await _visible_video_names_file(db, file_id, user, await _groups()):
         return True
+    # Shared-artifact path (#5194, slice 8): a version of a chat artifact
+    # shared with the requester (a person, one of their groups, or the whole
+    # company). The grant names the artifact (its conversation and its name),
+    # never the conversation: the other files and the transcript stay closed.
+    if await shared_artifact_permission(db, file_att, user, await _groups()) is not None:
+        return True
     # Someone's file of a conversation the requester may read (the owner-less
     # one was tried above): last, as a file a deck shows is more often asked for
     # by the deck's readers than by the conversation's. Never an internal one (a
@@ -307,6 +313,48 @@ async def can_read_file(
         and not is_internal_file_source(getattr(file_att, "source", None))
         and await _conversation_reader()
     )
+
+
+async def shared_artifact_permission(
+    db: AsyncSession, file_att: object, user: User, group_ids: list[str] | None = None
+) -> str | None:
+    """The tier a share of the chat artifact *file_att* is a version of gives *user*, or ``None``.
+
+    ``read_only`` opens and exports it, ``config`` also saves versions. A
+    company-managed artifact (not narrowed by ``access_restricted``) opens for
+    everyone, read only. Only a text artifact of a conversation, never an
+    internal file, can be reached this way (#5194, slice 8).
+    """
+    conversation_id = getattr(file_att, "conversation_id", None)
+    filename = getattr(file_att, "filename", None)
+    if conversation_id is None or not filename:
+        return None
+    from app.llm.base import is_internal_file_source
+    from app.tools.artifact_stream import artifact_language
+
+    if is_internal_file_source(getattr(file_att, "source", None)) or artifact_language(filename) is None:
+        return None
+    from app.api.v1.helpers import get_effective_permission, get_user_group_ids
+    from app.models.chat_artifact_share import ChatArtifactShare
+
+    share = (
+        await db.execute(
+            select(ChatArtifactShare).where(
+                ChatArtifactShare.conversation_id == conversation_id,
+                ChatArtifactShare.filename == filename,
+            )
+        )
+    ).scalar_one_or_none()
+    if share is None:
+        return None
+    if group_ids is None:
+        group_ids = await get_user_group_ids(db, user.id)
+    tier = get_effective_permission(share, user.id, group_ids)
+    if tier is not None:
+        return tier
+    if share.is_company_managed and not share.access_restricted:
+        return "read_only"
+    return None
 
 
 def _file_uuid(file_att: object) -> uuid.UUID | None:

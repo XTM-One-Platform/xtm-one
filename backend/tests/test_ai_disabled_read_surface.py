@@ -1202,6 +1202,9 @@ _EXEMPT_OWN_DATA_HOUSEKEEPING = {
     # A person's own edit of a chat artifact saved as its next version
     # (#5194): a file write by the file's or conversation's owner, no model call.
     "save_artifact_revision",
+    # Who may open a chat artifact (#5194, slice 8): a grant write by the
+    # conversation's owner or an admin, as a deck's or a video's, no model call.
+    "update_artifact_sharing",
     # The embedded chat's rename / file of its own conversation: a thin
     # delegate of `update_conversation`, owner-only, no model call.
     "update_platform_chat_session",

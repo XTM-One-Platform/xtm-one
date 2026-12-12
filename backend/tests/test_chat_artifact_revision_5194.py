@@ -82,6 +82,12 @@ def wired(monkeypatch):
     monkeypatch.setattr(file_access, "load_readable_file", load_readable_file)
     monkeypatch.setattr(file_retention, "raise_if_deleted", lambda row: None)
     monkeypatch.setattr(shared, "_persist_generated_file", persist)
+
+    async def no_share(*_args, **_kwargs):
+        return state.get("share_tier")
+
+    # The artifact's share (slice 8) is read apart: none unless a test grants one.
+    monkeypatch.setattr(file_access, "shared_artifact_permission", no_share)
     return state, stored
 
 
@@ -121,6 +127,18 @@ async def test_a_shared_reader_reads_only(wired):
         await _save(_user(), _Db(OWNER))
     assert err.value.status_code == 403
     assert stored == []
+
+
+async def test_an_artifact_share_at_the_edit_tier_saves_and_the_view_tier_reads_only(wired):
+    state, stored = wired
+    state["share_tier"] = "config"
+    await _save(_user(), _Db(OWNER))
+    assert len(stored) == 1
+    state["share_tier"] = "read_only"
+    with pytest.raises(HTTPException) as err:
+        await _save(_user(), _Db(OWNER))
+    assert err.value.status_code == 403
+    assert len(stored) == 1
 
 
 async def test_an_outsider_gets_the_unknown_file(wired):
