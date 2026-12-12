@@ -1238,25 +1238,32 @@ then the existing AI assessment and facts grid unchanged.
   person and nobody: it keeps exactly the open cases with an armed reminder, and
   such a case is never "nobody". A case with no reminder and no gate is
   unchanged.
-- **Owner routing (#2560)**: `ctem_case_owner.route_case` routes a case to the owner of the asset group holding the
-  most affected assets (membership rows, ties by group name), the other group owners recorded as contributors;
-  else the owner of a primary asset the case reaches (an inventory link of an affected record or group, or a
-  `primary_asset` scope source; the owner text is read from the organization profile); else the default case owner
-  (#4963: `case_default_owner` of the organization profile, set in the CTEM settings, seeded by
-  `CTEM_CASE_DEFAULT_OWNER`; an email or a platform group name, a group routed as a team like an asset group owner,
-  its change audited and part of the owner fingerprint); else the CTEM decider, as a team when exactly one group
-  grants `decide` with notify on. Settings > Organization context, Risk tab, card "Case owner routing" (#4963)
-  lists the four steps in order with where each is set and the open cases each routed (`GET /ctem-cases/routing`,
-  administrators: `{default_owner, seed, decide_groups, open, counts}`, the newest `owner` event of each open case
-  read by `ctem_case_owner.count_bases`), and edits the default case owner through PATCH. The asset record's `owner` (the device user an endpoint source
-  fills) is never a candidate. An owner text counts only when it is an active account's email. The `owner` case
+- **Owner routing (#2560, #5148)**: `ctem_case_owner.route_case` routes a case on the owner references of the
+  inventory (`organization_asset_owners`, #5150; an owner is an XTM One user or a platform group, never text). Each
+  affected asset resolves to its effective owner (`effective_owners`: the owner set on the asset, else the owner of
+  the smallest owned asset group holding it, else the instance default); the owner holding the most of the case's
+  assets takes it (`pick_case_owner`), the others recorded as contributors. A tie goes to the owner of the most
+  critical asset (record `criticality`, `criticality_rank`); a tie left after that goes to the default case owner.
+  Primary assets never give an owner (business context only, #5147). A record of a kind its group's other members
+  are not never inherits that group's owner (#5114, `_case_assets` passes it as `exclude`). Else the default case
+  owner (#4963: `case_default_owner` of the organization profile, set in the CTEM settings, seeded by
+  `CTEM_CASE_DEFAULT_OWNER`; an email or a platform group name resolved by `organization_asset_owners.lookup`, a
+  group routed as a team, its change audited and part of the owner fingerprint); else the CTEM decider, as a team
+  when exactly one group grants `decide` with notify on. Settings > Organization context, Risk tab, card "Case owner
+  routing" (#4963) lists the steps in order with where each is set and the open cases each routed (`GET
+  /ctem-cases/routing`, administrators: `{default_owner, seed, decide_groups, open, counts}`, the newest `owner`
+  event of each open case read by `ctem_case_owner.count_bases`; an `asset` basis counts as `asset_group`,
+  `primary_asset` counts only cases routed before routing version 7), and edits the default case owner through
+  PATCH. The asset record's `owner` (the device user an endpoint source fills) is never a candidate. The `owner` case
   event carries the reason (`asset group: All MacOS x86_64 (12 of 15 affected assets)`,
   `fallback: CTEM decider (administrator)`) and, as JSON evidence, the routing version, whether it is a fallback
   and the contributors; the case read answers them as `owner_reason` and `owner_contributors`. The sweep's owner
   pass (`route_open_cases`) re-routes at most `ROUTE_BATCH` open cases per sweep whose routing mark
   (`ctem_cases.owner_routed`, `routed_mark`) is stale: not routed by this version, or routed to a fallback before
-  its organization's owner texts changed (`owner_fingerprint`: asset group owners, primary asset owners, the
-  instance default; a sync that rewrites the same owners keeps it). An `owner` event is written only when the owner
+  its organization's owners changed (`owner_fingerprint`: the `organization_asset_owners` rows with a reference,
+  the instance default; a sync that suggests the same owners keeps it). Routing version 7 (#5148) re-routes every
+  open system-routed case once on the owner references; the reason of an owner set on the asset itself reads
+  `asset owner (3 of 4 affected assets)` (basis `{"kind": "asset", "assets", "affected"}`). An `owner` event is written only when the owner
   or the owning team changes, or when the same owner is found for another reason than the case's newest system
   `owner` event (#5125: routing version 5, so a case re-routed on its own assets never keeps the basis it was opened
   on); never for a routing that lands on the same owner for the same reason or on a kept owner (#3892); no platform event, no agent
@@ -1265,10 +1272,10 @@ then the existing AI assessment and facts grid unchanged.
   signal's asset subject, its scope's asset sources and the inventory assets its gate decision matched
   (`decision_assets`: a Defender signal names its host only there), over up to `ROUTE_SIGNALS` signals of the case;
   the assets running the product (`running_asset_names`) only when the signals name no asset at all (#5114).
-- **Team owner (#2577)**: an asset group or primary asset owner text that names a platform group (its name,
-  case-insensitive) with an active member routes the case to that team: `ctem_cases.owner_group_id` (nullable,
+- **Team owner (#2577)**: a group owner reference (since #5148; an owner text naming a platform group before it)
+  with an active member routes the case to that team: `ctem_cases.owner_group_id` (nullable,
   `ON DELETE SET NULL`) holds the group, `owner_user_id` its lead (first active manager, else first active member
-  by account creation; `ctem_case_owner.team_owners`). The `owner` event's `basis` carries `team: {id, name}`;
+  by account creation; `ctem_case_owner.teams_by_id`, `team_owners` for the decide group). The `owner` event's `basis` carries `team: {id, name}`;
   the case read and list rows answer `owner_group_id`. The list's `owner_user_id` filter (the "Mine" chip) also
   keeps the cases a team of that person owns. An email owner wins as before; a team with no active member is
   passed over. A person set or cleared by hand clears the team. Routing version 3 re-routes the open cases once.

@@ -1,7 +1,8 @@
-"""The owner a CTEM case is routed to (#1736 slice 3, #2452, #2560).
+"""The owner a CTEM case is routed to (#1736 slice 3, #2452, #2560, #5148).
 
-Group owner over device user, the majority group with contributors, the primary
-asset owner, the default then the decider, and the sweep's capped re-routing.
+The majority effective owner of the case's assets (users and groups by reference,
+primary assets never count), the tie on criticality, the default then the decider,
+and the sweep's capped re-routing.
 """
 
 from __future__ import annotations
@@ -14,6 +15,8 @@ from typing import Any, cast
 import pytest
 
 from app.services import ctem_case_owner as owner_of
+from app.services import organization_asset_owners as asset_owners
+from app.services.organization_asset_owners import EffectiveOwner, GroupOwner, OwnerRef
 
 IT = uuid.uuid4()
 CLOUD = uuid.uuid4()
@@ -27,7 +30,10 @@ USERS = {
     "default@example.com": DEFAULT,
     "abdulaziz@example.com": EMPLOYEE,
 }
-Candidate = owner_of.Candidate
+IT_REF = OwnerRef(user_id=IT)
+CLOUD_REF = OwnerRef(user_id=CLOUD)
+RISK_REF = OwnerRef(user_id=RISK)
+PAYMENTS_REF = OwnerRef(group_id=uuid.uuid4())
 
 
 def _signal(**kw: Any) -> SimpleNamespace:
@@ -55,78 +61,79 @@ def test_asset_names_reads_the_subject_then_the_asset_sources() -> None:
     assert owner_of.asset_names(_signal(subject_kind="software", decision={"scope": "bad"})) == []
 
 
-def test_primary_asset_names_read_the_scope() -> None:
-    assert owner_of.primary_asset_names(_signal()) == ["customer portal"]
-    assert owner_of.primary_asset_names(_signal(decision=None)) == []
+def _eff(ref: OwnerRef | None, origin: str | None, via: str = "") -> EffectiveOwner:
+    group = GroupOwner(uuid.uuid4(), via, 10, ref) if via else None
+    return EffectiveOwner(ref, origin, group)
 
 
-def test_the_group_owner_wins_and_the_device_user_is_never_a_candidate() -> None:
-    # The device user (a record's owner) is not an input of the routing at all: only groups and primary assets are.
-    route = owner_of.pick_route(
-        [Candidate("All MacOS x86_64", "IT@example.com", 3)],
-        [Candidate("customer portal", "risk@example.com", 3)],
-        USERS,
-        affected=3,
-        default="default@example.com",
-    )
+def test_the_owner_holding_most_assets_takes_the_case_and_the_others_contribute() -> None:
+    # #5148: each asset's effective owner counts once; primary assets are no input at all.
+    owners = {
+        **{uuid.uuid4(): _eff(IT_REF, "asset_group", "All endpoints") for _ in range(5)},
+        **{uuid.uuid4(): _eff(CLOUD_REF, "asset_group", "OVHCloud Servers") for _ in range(2)},
+    }
+    choice = owner_of.pick_case_owner(owners, {})
+    assert choice is not None and choice.owner.owner == IT_REF and choice.owner.assets == 5
+    assert [h.owner for h in choice.contributors] == [CLOUD_REF]
+    route = owner_of.route_of(choice, {}, affected=7)
     assert route.owner == IT
-    assert route.reason == "asset group: All MacOS x86_64 (3 of 3 affected assets)"
-    assert EMPLOYEE not in {route.owner, *(c[0] for c in route.contributors)}
-
-
-def test_a_case_on_several_groups_takes_the_majority_group_and_lists_the_others() -> None:
-    route = owner_of.pick_route(
-        [
-            Candidate("OVHCloud Servers", "cloud@example.com", 20),
-            Candidate("All endpoints", "it@example.com", 174),
-            Candidate("All Windows x86_64", "it@example.com", 60),
-        ],
-        [],
-        USERS,
-        affected=194,
-    )
-    assert route.owner == IT
-    assert route.reason == "asset group: All endpoints (174 of 194 affected assets)"
+    assert route.reason == "asset group: All endpoints (5 of 7 affected assets)"
     assert route.contributors == ((CLOUD, "asset group: OVHCloud Servers"),)
     assert route.fallback is False
     evidence = json.loads(route.evidence())
-    assert evidence["route"] == owner_of.ROUTE_VERSION and evidence["fallback"] is False
-    assert evidence["contributors"] == [{"user_id": str(CLOUD), "via": "asset group: OVHCloud Servers"}]
+    assert evidence["route"] == owner_of.ROUTE_VERSION == 7 and evidence["fallback"] is False
 
 
-def test_a_tie_is_broken_by_the_group_name() -> None:
-    route = owner_of.pick_route(
-        [Candidate("b group", "cloud@example.com", 5), Candidate("A group", "it@example.com", 5)], [], USERS, affected=5
-    )
-    assert route.owner == IT and route.contributors == ((CLOUD, "asset group: b group"),)
-
-
-def test_a_group_whose_owner_is_no_account_gives_way_to_the_next_group() -> None:
-    route = owner_of.pick_route(
-        [Candidate("All endpoints", "IT team", 100), Candidate("All MacOS x86_64", "it@example.com", 10)],
-        [],
-        USERS,
-        affected=100,
-    )
-    assert route.owner == IT and route.reason == "asset group: All MacOS x86_64 (10 of 100 affected assets)"
-
-
-def test_the_primary_asset_owner_when_no_group_has_an_owner() -> None:
-    route = owner_of.pick_route(
-        [Candidate("All endpoints", "", 12)],
-        [Candidate("billing", "", 2), Candidate("customer portal", "risk@example.com", 1)],
-        USERS,
-        affected=12,
-        default="default@example.com",
-    )
-    assert route == owner_of.Route(RISK, "primary asset: customer portal")
+def test_an_owner_set_on_the_asset_itself_is_its_own_basis() -> None:
+    owners = {uuid.uuid4(): _eff(RISK_REF, "asset"), uuid.uuid4(): _eff(RISK_REF, "asset")}
+    route = owner_of.route_of(owner_of.pick_case_owner(owners, {}), {}, affected=2)
+    assert route == owner_of.Route(RISK, "asset owner (2 of 2 affected assets)")
     assert route.fallback is False
+    assert owner_of.basis_of(route.reason) == {"kind": "asset", "assets": 2, "affected": 2}
 
 
-def test_the_default_then_nobody() -> None:
-    route = owner_of.pick_route([], [], USERS, affected=0, default="default@example.com")
-    assert route == owner_of.Route(DEFAULT, owner_of.FROM_DEFAULT) and route.fallback is True
-    assert owner_of.pick_route([Candidate("g", "Adam Pagliuca", 1)], [], USERS, affected=1) == owner_of.Route()
+def test_a_tie_goes_to_the_owner_of_the_most_critical_asset() -> None:
+    a, b = uuid.uuid4(), uuid.uuid4()
+    owners = {a: _eff(IT_REF, "asset_group", "Laptops"), b: _eff(CLOUD_REF, "asset_group", "Servers")}
+    choice = owner_of.pick_case_owner(
+        owners, {a: owner_of.criticality_rank("low"), b: owner_of.criticality_rank("Critical")}
+    )
+    assert choice is not None and choice.owner.owner == CLOUD_REF
+
+
+def test_a_tie_left_after_criticality_falls_to_the_default() -> None:
+    a, b = uuid.uuid4(), uuid.uuid4()
+    owners = {a: _eff(IT_REF, "asset_group", "Laptops"), b: _eff(CLOUD_REF, "asset_group", "Servers")}
+    assert owner_of.pick_case_owner(owners, {a: 3, b: 3}) is None
+    assert owner_of.route_of(None, {}, affected=2) == owner_of.Route()
+
+
+def test_assets_with_no_owner_count_for_nobody() -> None:
+    assert owner_of.pick_case_owner({uuid.uuid4(): _eff(None, None)}, {}) is None
+
+
+def test_a_group_owner_is_the_team_led_by_its_lead_and_a_group_with_no_member_takes_nothing() -> None:
+    team = owner_of.Team(PAYMENTS_REF.group_id, "Payments team", CLOUD)  # type: ignore[arg-type]
+    owners = {uuid.uuid4(): _eff(PAYMENTS_REF, "asset_group", "Payments servers") for _ in range(3)}
+    owners[uuid.uuid4()] = _eff(IT_REF, "asset")
+    choice = owner_of.pick_case_owner(owners, {})
+    route = owner_of.route_of(choice, {team.id: team}, affected=4)
+    assert route.owner == CLOUD and route.team == team and route.contributors == ((IT, owner_of.FROM_ASSET),)
+    basis = json.loads(route.evidence())["basis"]
+    assert basis["kind"] == "asset_group" and basis["team"] == {"id": str(team.id), "name": "Payments team"}
+    # No active member: the group takes nothing, the case falls back.
+    assert owner_of.route_of(choice, {}, affected=4) == owner_of.Route()
+
+
+def test_the_criticality_rank() -> None:
+    assert [owner_of.criticality_rank(v) for v in ("critical", " HIGH ", "medium", "low", "unknown", None)] == [
+        4,
+        3,
+        2,
+        1,
+        0,
+        0,
+    ]
 
 
 def test_the_default_reads_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -182,50 +189,41 @@ def _no_decider(monkeypatch: pytest.MonkeyPatch, who: tuple[Any, Any] = (None, N
     monkeypatch.setattr(owner_of, "decider_owner", decider)
 
 
+def _patch_reads(monkeypatch: pytest.MonkeyPatch, assets: Any, effective: Any) -> None:
+    """Stand in for the inventory reads of :func:`route_case` (#5148): the case's assets, their effective owners."""
+    monkeypatch.setattr(owner_of, "_case_assets", assets)
+    if effective is not None:
+        monkeypatch.setattr(asset_owners, "effective_owners", effective)
+
+
 @pytest.mark.asyncio
-async def test_route_case_reads_groups_by_membership_and_never_the_record_owner(
+async def test_route_case_routes_on_the_effective_owners_of_the_affected_assets(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("CTEM_CASE_DEFAULT_OWNER", raising=False)
     _no_decider(monkeypatch)
-    rec_a, rec_b, group = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    db = Session(
-        [(rec_a, "abdulaziz's macbook air"), (rec_b, "adams-macbook-pro")],  # records (no owner column read)
-        [(group, rec_a, "All MacOS x86_64", "it@example.com"), (group, rec_b, "All MacOS x86_64", "it@example.com")],
-        [],  # primary asset links
-        [(IT, "it@example.com")],  # users
-    )
-    route = await owner_of.route_case(
-        cast("Any", db), uuid.uuid4(), ["abdulaziz's macbook air", "adams-macbook-pro"], profile_owners={}
-    )
+    a, b = uuid.uuid4(), uuid.uuid4()
+    seen: dict[str, Any] = {}
+
+    async def assets(_db: Any, _org: Any, names: Any) -> Any:
+        seen["names"] = list(names)
+        return [a, b], {a: 3, b: 1}, {b: {uuid.uuid4()}}
+
+    async def effective(_db: Any, _org: Any, ids: Any, *, exclude: Any = None) -> Any:
+        seen["exclude"] = exclude
+        return {a: _eff(IT_REF, "asset_group", "All MacOS x86_64"), b: _eff(IT_REF, "asset")}
+
+    _patch_reads(monkeypatch, assets, effective)
+    route = await owner_of.route_case(cast("Any", Session()), uuid.uuid4(), ["mac-a", "mac-b"])
     assert route.owner == IT and route.reason == "asset group: All MacOS x86_64 (2 of 2 affected assets)"
-
-
-@pytest.mark.asyncio
-async def test_route_case_reaches_the_primary_asset_through_a_link(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("CTEM_CASE_DEFAULT_OWNER", raising=False)
-    _no_decider(monkeypatch)
-    rec = uuid.uuid4()
-    db = Session(
-        [(rec, "air-dmz.dev.filigran.io")],
-        [],  # no group
-        [("Customer Portal", rec, None)],  # a direct link
-        [(RISK, "risk@example.com")],
-    )
-    route = await owner_of.route_case(
-        cast("Any", db),
-        uuid.uuid4(),
-        ["air-dmz.dev.filigran.io"],
-        profile_owners={"customer portal": "risk@example.com"},
-    )
-    assert route == owner_of.Route(RISK, "primary asset: customer portal")
+    assert seen["names"] == ["mac-a", "mac-b"] and b in seen["exclude"]
 
 
 @pytest.mark.asyncio
 async def test_a_failed_inventory_read_falls_to_the_decider(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CTEM_CASE_DEFAULT_OWNER", "default@example.com")
     _no_decider(monkeypatch, (IT, "fallback: CTEM decider (administrator)"))
-    route = await owner_of.route_case(cast("Any", Session(fail=True)), uuid.uuid4(), ["web-01"], profile_owners={})
+    route = await owner_of.route_case(cast("Any", Session(fail=True)), uuid.uuid4(), ["web-01"])
     assert route == owner_of.Route(IT, "fallback: CTEM decider (administrator)")
 
 
@@ -233,8 +231,13 @@ async def test_a_failed_inventory_read_falls_to_the_decider(monkeypatch: pytest.
 async def test_the_default_wins_over_the_decider(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CTEM_CASE_DEFAULT_OWNER", "default@example.com")
     _no_decider(monkeypatch, (IT, "fallback: CTEM decider (administrator)"))
-    db = Session([], [(DEFAULT, "default@example.com")])  # no record, then the users
-    route = await owner_of.route_case(cast("Any", db), uuid.uuid4(), ["web-01"], profile_owners={})
+
+    async def no_assets(_db: Any, _org: Any, _names: Any) -> Any:
+        return [], {}, {}
+
+    _patch_reads(monkeypatch, no_assets, None)
+    db = Session([(DEFAULT, "default@example.com")], [])  # the default's lookup: users, then groups
+    route = await owner_of.route_case(cast("Any", db), uuid.uuid4(), ["web-01"])
     assert route == owner_of.Route(DEFAULT, owner_of.FROM_DEFAULT)
 
 
@@ -242,7 +245,7 @@ async def test_the_default_wins_over_the_decider(monkeypatch: pytest.MonkeyPatch
 async def test_nobody_decides_answers_no_owner(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CTEM_CASE_DEFAULT_OWNER", raising=False)
     _no_decider(monkeypatch)
-    assert await owner_of.route_case(cast("Any", Session()), None, [], profile_owners={}) == owner_of.Route()
+    assert await owner_of.route_case(cast("Any", Session()), None, []) == owner_of.Route()
 
 
 # --- #2452: the CTEM decider -------------------------------------------------------
@@ -320,22 +323,18 @@ def test_the_basis_is_stored_as_data_and_read_from_older_reasons() -> None:
 
 
 def _sweep(monkeypatch: pytest.MonkeyPatch, route: owner_of.Route, calls: list[Any]) -> None:
-    async def routed(_db: Any, org: Any, names: Any, primaries: Any, **kw: Any) -> owner_of.Route:
-        calls.append((org, list(names), list(primaries), kw.get("decider")))
+    async def routed(_db: Any, org: Any, names: Any, **kw: Any) -> owner_of.Route:
+        calls.append((org, list(names), None, kw.get("decider")))
         return route
 
     async def no_running(_db: Any, _signal: Any, _case: Any = None) -> list[str]:
         return []
-
-    async def owners(_db: Any, _org: Any) -> dict[str, str]:
-        return {}
 
     async def no_marks(_db: Any, _open: Any) -> dict[Any, str]:
         return {}
 
     monkeypatch.setattr(owner_of, "route_case", routed)
     monkeypatch.setattr(owner_of, "case_asset_names", no_running)
-    monkeypatch.setattr(owner_of, "primary_asset_owners", owners)
     monkeypatch.setattr(owner_of, "_fallback_marks", no_marks)
 
     async def no_default(_db: Any, _org: Any) -> str:
@@ -376,7 +375,7 @@ async def test_the_repair_reroutes_a_thousand_open_cases_without_an_event_or_a_r
     assert json.loads(events[0].evidence or "{}")["route"] == owner_of.ROUTE_VERSION
     # One decider read for the whole pass, handed to every routing.
     assert {c[3] for c in calls} == {(SAM, "fallback: CTEM decider (administrator)")}
-    assert calls[0][1] == ["web-01", "db-02"] and calls[0][2] == ["customer portal"]
+    assert calls[0][1] == ["web-01", "db-02"]
 
 
 @pytest.mark.asyncio
@@ -407,47 +406,6 @@ async def test_the_repair_writes_nothing_when_no_case_is_left() -> None:
 PAYMENTS = owner_of.Team(uuid.uuid4(), "Payments team", CLOUD)
 
 
-def test_a_group_owned_by_a_platform_group_routes_to_that_team_and_its_lead() -> None:
-    route = owner_of.pick_route(
-        [Candidate("Payments servers", "Payments Team", 8), Candidate("All endpoints", "it@example.com", 2)],
-        [],
-        USERS,
-        affected=10,
-        teams={"payments team": PAYMENTS},
-    )
-    assert route.owner == CLOUD and route.team == PAYMENTS and route.team_id == PAYMENTS.id
-    assert route.reason == "asset group: Payments servers (8 of 10 affected assets)"
-    assert route.contributors == ((IT, "asset group: All endpoints"),)
-    basis = json.loads(route.evidence())["basis"]
-    assert basis["kind"] == "asset_group" and basis["team"] == {"id": str(PAYMENTS.id), "name": "Payments team"}
-
-
-def test_a_team_with_no_active_member_is_passed_over_and_an_email_keeps_todays_routing() -> None:
-    # No team resolved (no active member, or no such group): the next group's email owner wins, no team.
-    route = owner_of.pick_route(
-        [Candidate("Payments servers", "Payments team", 8), Candidate("All endpoints", "it@example.com", 2)],
-        [],
-        USERS,
-        affected=10,
-        teams={},
-    )
-    assert route.owner == IT and route.team is None and route.team_id is None
-    assert "team" not in json.loads(route.evidence())["basis"]
-
-
-def test_a_primary_asset_owned_by_a_team_routes_to_it() -> None:
-    route = owner_of.pick_route(
-        [], [Candidate("billing", "payments team", 1)], USERS, affected=1, teams={"payments team": PAYMENTS}
-    )
-    assert route == owner_of.Route(CLOUD, "primary asset: billing", team=PAYMENTS)
-
-
-def test_team_names_are_the_owner_texts_without_an_email() -> None:
-    assert owner_of.team_names(
-        [Candidate("a", " Payments  Team ", 1), Candidate("b", "it@example.com", 1), Candidate("c", "", 1)]
-    ) == ["payments team"]
-
-
 @pytest.mark.asyncio
 async def test_team_owners_take_a_manager_before_a_member_and_read_nothing_for_no_name() -> None:
     gid = uuid.uuid4()
@@ -463,18 +421,29 @@ async def test_team_owners_take_a_manager_before_a_member_and_read_nothing_for_n
 
 
 @pytest.mark.asyncio
-async def test_route_case_reads_the_teams_after_the_users(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_teams_by_id_read_the_lead_of_each_group() -> None:
+    gid = uuid.uuid4()
+    db = Session([], [(gid, "Payments team", BOB)])
+    assert await owner_of.teams_by_id(cast("Any", db), [gid]) == {gid: owner_of.Team(gid, "Payments team", BOB)}
+    assert await owner_of.teams_by_id(cast("Any", Session(fail=True)), []) == {}
+
+
+@pytest.mark.asyncio
+async def test_route_case_names_the_team_of_a_group_owner(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CTEM_CASE_DEFAULT_OWNER", raising=False)
     _no_decider(monkeypatch)
-    rec, group, gid = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    db = Session(
-        [(rec, "pay-01")],
-        [(group, rec, "Payments servers", "Payments team")],
-        [],  # primary asset links (no user read: no email owner)
-        [],  # team managers
-        [(gid, "Payments team", BOB)],  # team members
-    )
-    route = await owner_of.route_case(cast("Any", db), uuid.uuid4(), ["pay-01"], profile_owners={})
+    gid = uuid.uuid4()
+    asset = uuid.uuid4()
+
+    async def assets(_db: Any, _org: Any, _names: Any) -> Any:
+        return [asset], {}, {}
+
+    async def effective(_db: Any, _org: Any, _ids: Any, *, exclude: Any = None) -> Any:
+        return {asset: _eff(OwnerRef(group_id=gid), "asset_group", "Payments servers")}
+
+    _patch_reads(monkeypatch, assets, effective)
+    db = Session([], [(gid, "Payments team", BOB)])  # team managers, then members
+    route = await owner_of.route_case(cast("Any", db), uuid.uuid4(), ["pay-01"])
     assert route.owner == BOB and route.team == owner_of.Team(gid, "Payments team", BOB)
 
 
@@ -532,42 +501,39 @@ async def test_an_owner_text_set_to_an_account_writes_one_real_owner_event(monke
 
 
 def test_the_routing_mark_settles_an_owner_and_fingerprints_a_fallback() -> None:
-    owned = owner_of.Route(IT, "primary asset: billing")
+    owned = owner_of.Route(IT, "asset owner (1 of 1 affected assets)")
+    assert owner_of.routed_mark(owner_of.Route(IT, "primary asset: billing"), "abc") == owner_of.ROUTED  # pre-#5148
     assert owner_of.routed_mark(owned, "abc") == owner_of.ROUTED
     assert owner_of.routed_mark(owner_of.Route(SAM, DECIDER), "abc") == f"{owner_of.ROUTED}:abc"
     assert owner_of.routed_mark(owner_of.Route(SAM, owner_of.FROM_KEPT), "abc") == f"{owner_of.ROUTED}:abc"
 
 
-def test_the_fingerprint_moves_only_with_an_owner_text(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_fingerprint_moves_only_with_an_owner(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CTEM_CASE_DEFAULT_OWNER", raising=False)
-    base = owner_of.fingerprint_of([("All endpoints", ""), ("DNS", "it@example.com")], {"billing": "risk@example.com"})
-    # A sync that rewrites the same owners (order, spacing, case, an empty owner) keeps it.
+    group = uuid.uuid4()
+    base = owner_of.fingerprint_of([("asset_group", "g1", IT, None), ("asset", "k1", None, group)])
+    # The same owners in another order, or an unresolved row (no reference), keep it.
     same = owner_of.fingerprint_of(
-        [("dns", " IT@example.com "), ("All endpoints", None), ("Servers", "")], {"Billing": "risk@example.com"}
+        [("asset", "k1", None, group), ("asset_group", "g2", None, None), ("asset_group", "g1", IT, None)]
     )
     assert same == base
-    # An owner text set, changed or the default owner changed moves it.
-    assert (
-        owner_of.fingerprint_of(
-            [("All endpoints", "cloud@example.com"), ("DNS", "it@example.com")], {"billing": "risk@example.com"}
-        )
-        != base
-    )
-    assert owner_of.fingerprint_of([("DNS", "it@example.com")], {"billing": "cloud@example.com"}) != base
+    # An owner set, changed, or the default owner changed moves it.
+    assert owner_of.fingerprint_of([("asset_group", "g1", CLOUD, None), ("asset", "k1", None, group)]) != base
+    assert owner_of.fingerprint_of([("asset_group", "g1", IT, None)]) != base
     monkeypatch.setenv("CTEM_CASE_DEFAULT_OWNER", "default@example.com")
-    assert owner_of.fingerprint_of([("DNS", "it@example.com")], {"billing": "risk@example.com"}) != base
+    assert owner_of.fingerprint_of([("asset_group", "g1", IT, None), ("asset", "k1", None, group)]) != base
 
 
 @pytest.mark.asyncio
-async def test_the_owner_fingerprint_reads_the_groups_and_the_profile(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_the_owner_fingerprint_reads_the_owner_rows(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CTEM_CASE_DEFAULT_OWNER", raising=False)
 
-    async def owners(_db: Any, _org: Any) -> dict[str, str]:
-        return {"billing": "risk@example.com"}
+    async def no_default(_db: Any, _org: Any) -> str:
+        return ""
 
-    monkeypatch.setattr(owner_of, "primary_asset_owners", owners)
-    db = Session([("DNS", "it@example.com")])
+    monkeypatch.setattr(owner_of, "default_owner", no_default)
+    db = Session([("asset_group", "g1", IT, None)])
     assert await owner_of.owner_fingerprint(cast("Any", db), uuid.uuid4()) == owner_of.fingerprint_of(
-        [("DNS", "it@example.com")], {"billing": "risk@example.com"}
+        [("asset_group", "g1", IT, None)], ""
     )
     assert await owner_of.owner_fingerprint(cast("Any", Session(fail=True)), uuid.uuid4()) is None
