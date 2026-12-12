@@ -36,6 +36,7 @@ Create Date: 2026-12-12 13:30:00.000000
 import json
 import uuid
 from collections.abc import Sequence
+from typing import Any
 
 import sqlalchemy as sa
 
@@ -74,7 +75,7 @@ _TABLE = "groups"
 _COLUMNS = (("ctem_access", "VARCHAR(20)"), ("ctem_notify", "BOOLEAN NOT NULL DEFAULT true"))
 
 
-def _has_column(conn, table: str, column: str) -> bool:
+def _has_column(conn: Any, table: str, column: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
@@ -86,11 +87,11 @@ def _has_column(conn, table: str, column: str) -> bool:
     )
 
 
-def _role_id(conn, key: str):
+def _role_id(conn: Any, key: str) -> Any:
     return conn.execute(sa.text("SELECT id FROM roles WHERE builtin_key = :k"), {"k": key}).scalar()
 
 
-def _free_role_name(conn, wanted: str) -> str:
+def _free_role_name(conn: Any, wanted: str) -> str:
     name, suffix = wanted, 2
     while conn.execute(sa.text("SELECT 1 FROM roles WHERE name = :n"), {"n": name}).scalar():
         name = f"{wanted} ({suffix})"

@@ -4,7 +4,7 @@
 
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import type { Group, GroupDetail, GroupManager, PaginatedGroupMembers, UserGroupItem } from "@/types";
+import type { Group, GroupDetail, GroupManager, GroupRole, PaginatedGroupMembers, UserGroupItem } from "@/types";
 
 // --- Groups ---
 
@@ -111,13 +111,35 @@ export function useCreateGroup() {
 
 export function useUpdateGroup() {
   const qc = useQueryClient();
-  return useMutation<Group, Error, { groupId: string; data: { name?: string; description?: string | null; quota_config?: Record<string, unknown> | null; ai_enabled?: boolean; kind?: Group["kind"]; ctem_access?: Group["ctem_access"] | "none"; ctem_notify?: boolean; auto_join?: boolean } }>({
+  return useMutation<Group, Error, { groupId: string; data: { name?: string; description?: string | null; quota_config?: Record<string, unknown> | null; ai_enabled?: boolean; kind?: Group["kind"]; auto_join?: boolean } }>({
     mutationFn: ({ groupId, data }) => api.put(`/groups/${groupId}`, data),
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: ["groups"] });
       qc.invalidateQueries({ queryKey: ["group", vars.groupId] });
       // The administrator may be a member of the group they just switched.
-      if ("ai_enabled" in vars.data || "ctem_access" in vars.data) qc.invalidateQueries({ queryKey: ["me"] });
+      if ("ai_enabled" in vars.data) qc.invalidateQueries({ queryKey: ["me"] });
+    },
+  });
+}
+
+/** The roles a group carries (#5157): the group page's Roles tab. */
+export function useGroupRoles(groupId: string) {
+  return useQuery<GroupRole[]>({
+    queryKey: ["group-roles", groupId],
+    queryFn: () => api.get(`/groups/${groupId}/roles`),
+    enabled: !!groupId,
+  });
+}
+
+/** Set the roles a group carries; what its members may do changes, the admin's own `me` included. */
+export function useSetGroupRoles() {
+  const qc = useQueryClient();
+  return useMutation<GroupRole[], Error, { groupId: string; roleIds: string[] }>({
+    mutationFn: ({ groupId, roleIds }) => api.put(`/groups/${groupId}/roles`, { role_ids: roleIds }),
+    onSuccess: (_, vars) => {
+      qc.invalidateQueries({ queryKey: ["group-roles", vars.groupId] });
+      qc.invalidateQueries({ queryKey: ["roles"] });
+      qc.invalidateQueries({ queryKey: ["me"] });
     },
   });
 }

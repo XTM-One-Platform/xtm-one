@@ -404,7 +404,7 @@ async def list_group_roles(
     group_id: str,
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
-):
+) -> list[GroupRoleItem]:
     """The roles a group carries (admin-only, #5157): the group page's Roles tab."""
     gid = parse_path_id(group_id, not_found_detail="Group not found")
     if (await db.execute(select(Group.id).where(Group.id == gid))).scalar_one_or_none() is None:
@@ -420,7 +420,7 @@ async def set_group_roles(
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
     after_commit: AfterCommit = Depends(run_after_commit, scope="function"),
-):
+) -> list[GroupRoleItem]:
     """Set the roles a group carries (admin-only, #5157); audited, the capability cache dropped after commit."""
     gid = parse_path_id(group_id, not_found_detail="Group not found")
     group = (await db.execute(select(Group).where(Group.id == gid))).scalar_one_or_none()

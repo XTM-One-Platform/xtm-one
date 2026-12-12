@@ -7,8 +7,8 @@
  */
 import type { User } from "@/types";
 
-/** The capability names the server knows, in its order. */
-export const CAPABILITIES = [
+/** The general capability names the server knows, in its order (what a person may create). */
+const GENERAL_CAPABILITIES = [
   "agents.create",
   "fleets.create",
   "automations.create",
@@ -18,6 +18,12 @@ export const CAPABILITIES = [
   "chat.use",
   "api.keys",
 ] as const;
+
+/** The CTEM capabilities (#5157): who reads and who decides on CTEM signals and cases. */
+const CTEM_CAPABILITIES = ["ctem.signals.view", "ctem.cases.view", "ctem.cases.decide"] as const;
+
+/** Every capability the server knows, in its order. */
+export const CAPABILITIES = [...GENERAL_CAPABILITIES, ...CTEM_CAPABILITIES] as const;
 
 export type Capability = (typeof CAPABILITIES)[number];
 
@@ -31,6 +37,9 @@ export const CAPABILITY_LABELS = {
   "sharing.groups": "Share with groups and people",
   "chat.use": "Chat with agents",
   "api.keys": "Create API keys",
+  "ctem.signals.view": "View CTEM signals",
+  "ctem.cases.view": "View CTEM cases",
+  "ctem.cases.decide": "Decide on CTEM cases",
 } as const satisfies Record<Capability, string>;
 
 /** @i18n-keys */
@@ -43,6 +52,9 @@ export const CAPABILITY_HINTS = {
   "sharing.groups": "Share an object with a group or with people.",
   "chat.use": "Chat with the agents shared with them.",
   "api.keys": "Create personal API keys.",
+  "ctem.signals.view": "Read every CTEM signal of the organization.",
+  "ctem.cases.view": "Read every CTEM case of the organization: lists, case page, history.",
+  "ctem.cases.decide": "Triage signals, change cases and answer the case decisions. Their agents get the same reach.",
 } as const satisfies Record<Capability, string>;
 
 /**
