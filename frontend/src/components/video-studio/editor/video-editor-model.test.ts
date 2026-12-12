@@ -30,6 +30,8 @@ import {
 import {
   adoptDismissalSignatures,
   followStep,
+  followTarget,
+  nextSeekLead,
   blankScene,
   canDismiss,
   coverRect,
@@ -512,6 +514,20 @@ test("a sound plays at the transport's speed and is moved only past a gap (#3507
   assert.deepEqual(followStep({ readyState: 4, seeking: false, paused: true, currentTime: 1.1 }, 1.2, 1), { seek: true, rate: 1, play: true });
   // Paused on the playhead: played from where it is.
   assert.equal(followStep({ readyState: 4, seeking: false, paused: true, currentTime: 1.19 }, 1.2, 1).seek, false);
+});
+
+test("a playing sound is sent ahead by its seek latency, so it lands on the playhead (#3507: held drift behind)", () => {
+  // Paused: exactly at the playhead, the clock waits for it.
+  assert.equal(followTarget(2, 0.09, true), 2);
+  // Playing: ahead by the measured lead, capped so a slow seek is never a long lead.
+  assert.ok(Math.abs(followTarget(2, 0.09, false) - 2.09) < 1e-9);
+  assert.equal(followTarget(2, 1, false), 2.25);
+  assert.equal(followTarget(2, -0.1, false), 2);
+  // The lead is the output seconds the seek took, at the transport's speed, averaged with the previous one.
+  assert.equal(nextSeekLead(null, 90, 1), 0.09);
+  assert.ok(Math.abs(nextSeekLead(null, 90, 2) - 0.18) < 1e-9);
+  assert.ok(Math.abs(nextSeekLead(0.1, 50, 1) - 0.075) < 1e-9);
+  assert.equal(nextSeekLead(null, 5000, 1), 0.25);
 });
 
 test("a media element holds a window only once it is loaded, however long that takes, unless it failed", () => {
