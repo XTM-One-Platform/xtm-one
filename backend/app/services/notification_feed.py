@@ -87,6 +87,7 @@ NOTIFICATION_KINDS: tuple[str, ...] = (
     "builtin_tools_outside_allowlist",
     "dashboard_alert",
     "shared_agent_lending",
+    "organization_import",
 )
 
 #: The former decision kinds, read as ``decision`` for one release (#842, S4).
@@ -359,6 +360,14 @@ def present_activity(activity: Any, *, flows_enabled: bool) -> NotificationItem 
         dashboard_id = _str(metadata, "dashboard_id")
         route = f"/dashboards/{dashboard_id}" if _is_uuid(dashboard_id) else "/dashboards"
         return item("dashboard_alert", route, "Dashboard", critical=_str(metadata, "severity") == "critical")
+    if source == "organization_import":
+        # A platform import run in the background ended (#5216, ``organization_import_jobs.notify``): its sources table.
+        return item(
+            "organization_import",
+            "/ctem/inventory/sources",
+            "Organization import",
+            critical=_str(metadata, "state") == "failed",
+        )
     if source == "agent_account":
         return item(
             "agent_account",
