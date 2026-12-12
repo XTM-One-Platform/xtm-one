@@ -186,6 +186,7 @@ async def pending_decisions(
 
     faults = await _open_execution_faults(case_id, user_id=user_id, fixed_version=fixed_version)
     faults += await _open_pir_desk_cards(case_id, user_id=user_id, fixed_version=fixed_version)
+    faults += await _open_detection_gap_cards(case_id, user_id=user_id, fixed_version=fixed_version)
     try:
         found = await work_item_service.list_work_items(
             user_id=user_id, correlation_key_prefix="ctem:", search=case_id, open_only=True, limit=50
@@ -277,6 +278,45 @@ async def _open_pir_desk_cards(case_id: str, *, user_id: str, fixed_version: str
                 "key": item.get("correlation_key"),
                 "title": item.get("title"),
                 "deadline": decision_deadline_of(item),
+                **decision_version(payload, fixed_version),
+                "_at": item.get("created_at") or "",
+            }
+        )
+    return out
+
+
+async def _open_detection_gap_cards(case_id: str, *, user_id: str, fixed_version: str | None) -> list[dict[str, Any]]:
+    """The open detection desk gap cards waiting for a person that were filed for *case_id* (#5206).
+
+    Keyed ``openaev:detection-desk:gap:<case id>:<asset>:<technique>:<root cause>``, so the
+    ``ctem:`` read misses them; the case is their payload ``ctem_case_id``, so an item of another
+    case with the same gap is never listed here. Never raises: an unreadable list answers ``[]``.
+    """
+    from app.agents.openaev_detection_desk import REMEDIATION_PREFIX
+    from app.services import work_item as work_item_service
+    from app.services.ctem_decision_retarget import decision_version
+
+    try:
+        found = await work_item_service.list_work_items(
+            user_id=user_id, correlation_key_prefix=f"{REMEDIATION_PREFIX}{case_id}:", open_only=True, limit=200
+        )
+    except Exception:
+        logger.warning("CTEM case detection gap cards unreadable; the case read answers without them", exc_info=True)
+        return []
+    out: list[dict[str, Any]] = []
+    for item in found:
+        payload = item.get("payload")
+        linked = str(payload.get("ctem_case_id") or "").strip() if isinstance(payload, dict) else ""
+        key = str(item.get("correlation_key") or "")
+        if not item.get("needs_human") or linked != case_id or not key.startswith(REMEDIATION_PREFIX):
+            continue
+        out.append(
+            {
+                "work_item_id": item.get("id"),
+                "key": key,
+                "title": item.get("title"),
+                "deadline": decision_deadline_of(item),
+                "overdue": deadline_passed(decision_deadline_of(item)),
                 **decision_version(payload, fixed_version),
                 "_at": item.get("created_at") or "",
             }

@@ -1026,10 +1026,23 @@ async def index_workspace_conversation_job(ctx: dict, *, conversation_id: str) -
         logger.exception("Workspace conversation %s indexing failed", conversation_id)
 
 
+async def organization_import_job(ctx: dict[str, object], *, job_id: str, section: str, source: str) -> None:
+    """Run one platform import of the organization context to its end (#5216).
+
+    Queued by ``organization_import_jobs.start``; the job records its progress and outcome itself,
+    under its own hard timeout, and never raises. Not gated on the AI switch: no model is involved.
+    """
+    del ctx
+    from app.services.organization_import_jobs import run_job
+
+    await run_job(job_id, section, source)
+
+
 settings = {
     "queue": queue,
     "functions": [
         process_document_job,
+        organization_import_job,
         workset_auto_pass_job,
         workset_cluster_job,
         send_notification_push_job,

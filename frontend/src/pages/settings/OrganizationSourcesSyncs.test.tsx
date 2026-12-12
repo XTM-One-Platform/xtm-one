@@ -6,7 +6,7 @@ import { MemoryRouter } from "react-router-dom";
 
 import { api } from "@/lib/api";
 import { renderWithProviders } from "@/testing/providers";
-import type { OrganizationSource, OrganizationSync } from "@/hooks/api/useOrganizationContextApi";
+import type { OrganizationImportJob, OrganizationSource, OrganizationSync } from "@/hooks/api/useOrganizationContextApi";
 import { OrganizationSourcesSyncs, type SyncPreset } from "./OrganizationSourcesSyncs";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
@@ -56,8 +56,9 @@ const source = (patch: Partial<OrganizationSource> = {}): OrganizationSource => 
 
 const plan = { source: "opencti", mode: "purge", count: 1186, counts: { assets_exposure: 1186 }, rows: {}, kept_elsewhere: { assets_exposure: ["web-01"] } };
 
-function serve(syncs: OrganizationSync[], sources: OrganizationSource[]) {
+function serve(syncs: OrganizationSync[], sources: OrganizationSource[], jobs: OrganizationImportJob[] = []) {
   get.mockImplementation(async (path: string) => {
+    if (path.startsWith("/organization-context/import/jobs")) return jobs;
     if (path.startsWith("/organization-context/syncs/directions")) return [];
     if (path.includes("/history")) return [{ at: "2026-11-14T05:00:00Z", action: "run", by: null, summary: "", trigger: "schedule", added: 3, updated: 1, removed: 0, version: 9, error: null }];
     if (path.includes("rows-preview")) return path.includes("mode=release") ? { ...plan, mode: "release" } : plan;
@@ -84,6 +85,66 @@ const rows = async () => {
 beforeEach(() => {
   vi.clearAllMocks();
   auth.isAdmin = true;
+});
+
+const importJob = (patch: Partial<OrganizationImportJob> = {}): OrganizationImportJob => ({
+  id: "job-1",
+  section: "assets",
+  source: "defender",
+  state: "running",
+  keep_in_sync: false,
+  queued_at: new Date().toISOString(),
+  started_at: new Date().toISOString(),
+  ended_at: null,
+  progress: { phase: "devices", pages: 2, rows: 400, total_rows: 400 },
+  result: null,
+  error: null,
+  error_code: null,
+  started_by_email: "admin@example.com",
+  ...patch,
+});
+
+describe("OrganizationSourcesSyncs, background imports (#5216, UX r1 on #5221)", () => {
+  it("B1: a first import of a platform with no row and no sync gets its own row, running", async () => {
+    serve([], [], [importJob()]);
+    render("inventory");
+    const all = await rows();
+    const row = all.find((r) => r.textContent?.includes("Microsoft Defender for Endpoint"));
+    expect(row?.textContent).toContain("Reading devices: 400 rows, 2 pages");
+    expect(row?.textContent).toContain("Running");
+  });
+
+  it("B1: an import of a profile section is not listed on the Inventory table", async () => {
+    serve([], [source()], [importJob({ section: "pirs", source: "opencti" })]);
+    render("inventory");
+    const all = await rows();
+    expect(all).toHaveLength(1);
+  });
+
+  it("B2 and B5: a failed import says so in Last run and State, and Retry is in the actions menu", async () => {
+    serve(
+      [sync({ last_run_at: "2026-11-14T05:00:00Z" })],
+      [source()],
+      [importJob({ source: "opencti", state: "failed", ended_at: new Date().toISOString(), error: "OpenCTI: Could not connect", error_code: "unreachable" })],
+    );
+    post.mockResolvedValue(importJob({ source: "opencti", state: "queued" }));
+    render();
+    const [row] = await rows();
+    expect(within(row).getByTestId("organization-sources.import-failed").textContent).toContain("OpenCTI unreachable");
+    expect(row.textContent).toContain("Failed");
+    expect(row.textContent).not.toContain("3 added");
+    fireEvent.pointerDown(within(row).getByRole("button", { name: "Actions on OpenCTI" }), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Retry the import" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/organization-context/import/jobs/assets/opencti/retry", {}));
+  });
+
+  it("B5: an import older than the sync's last run leaves the sync's own outcome", async () => {
+    serve([sync({ last_run_at: new Date().toISOString() })], [source()], [importJob({ source: "opencti", state: "failed", ended_at: "2026-11-01T00:00:00Z", error_code: "timeout" })]);
+    render();
+    const [row] = await rows();
+    expect(within(row).queryByTestId("organization-sources.import-failed")).toBeNull();
+    expect(row.textContent).not.toContain("Failed");
+  });
 });
 
 describe("OrganizationSourcesSyncs (#1276)", () => {

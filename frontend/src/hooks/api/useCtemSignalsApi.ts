@@ -913,6 +913,72 @@ export function useExposureDestinations(enabled = true) {
   });
 }
 
+/** One finding a source produced (`GET /exposure-findings/by-source`, `exposure_findings.to_dict` plus its case, #5213). */
+export interface ExposureFindingRow {
+  id: string;
+  source_provider: string;
+  integration_id: string | null;
+  asset_key: string;
+  finding_key: string;
+  /** `vulnerability`, `code_flaw`, `secret`, `misconfiguration` or `exposure`. */
+  kind: string;
+  severity: string | null;
+  cvss: number | null;
+  kev: boolean | null;
+  /** `open` or `fixed`. */
+  state: string;
+  title: string | null;
+  source_link: string | null;
+  trigger_path: string | null;
+  first_seen_at: string | null;
+  last_seen_at: string | null;
+  /** The case its signal joined, else null. */
+  case: { id: string; title: string; state: string } | null;
+}
+
+/** The query of one source's Findings table: its filter, its server sort and its page. */
+export interface ExposureSourceFindingsQuery {
+  provider: string;
+  integrationId: string;
+  q: string;
+  states: string[];
+  kinds: string[];
+  severities: string[];
+  sort: string;
+  direction: "asc" | "desc";
+  offset: number;
+  limit: number;
+}
+
+/** The URL of one page of a source's findings; shared by the page read and the full Export. */
+export function exposureSourceFindingsUrl(query: ExposureSourceFindingsQuery): string {
+  const params = new URLSearchParams({
+    provider: query.provider,
+    integration_id: query.integrationId,
+    sort: query.sort,
+    direction: query.direction,
+    offset: String(query.offset),
+    limit: String(query.limit),
+  });
+  if (query.q) params.set("q", query.q);
+  query.states.forEach((v) => params.append("state", v));
+  query.kinds.forEach((v) => params.append("kind", v));
+  query.severities.forEach((v) => params.append("severity", v));
+  return `/exposure-findings/by-source?${params.toString()}`;
+}
+
+/** One page of the findings a source produced (#5213). Every CTEM right reads it (#5130). */
+export function useExposureSourceFindings(query: ExposureSourceFindingsQuery, enabled = true) {
+  return useQuery<{ findings: ExposureFindingRow[]; total: number }>({
+    queryKey: ["exposure-findings", "by-source", query],
+    queryFn: () => api.get(exposureSourceFindingsUrl(query)),
+    enabled: enabled && !!query.provider,
+    placeholderData: keepPreviousData,
+    retry: false,
+    throwOnError: false,
+  });
+}
+
 /** One signal source a person added (`GET /ctem-signals/added-sources`, #4686). */
 export interface CtemAddedSource {
   provider: string;
