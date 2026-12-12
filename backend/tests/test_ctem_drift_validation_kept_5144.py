@@ -146,12 +146,20 @@ ASK = {
 }
 
 
-async def _drift_case(session: Any, *, state: str, validations: list[dict[str, Any]] | None = None) -> CtemCase:
-    org = Organization(id=uuid.uuid4(), name="Org", role="primary")
-    session.add(org)
-    await session.flush()
+async def _drift_case(
+    session: Any,
+    *,
+    state: str,
+    validations: list[dict[str, Any]] | None = None,
+    org_id: uuid.UUID | None = None,
+) -> CtemCase:
+    if org_id is None:
+        org = Organization(id=uuid.uuid4(), name="Org", role="primary")
+        session.add(org)
+        await session.flush()
+        org_id = org.id
     case = CtemCase(
-        organization_id=org.id,
+        organization_id=org_id,
         vertical="cyber",
         title=f"New internet-facing host {HOST}",
         remediation_kind="manual",
@@ -164,13 +172,13 @@ async def _drift_case(session: Any, *, state: str, validations: list[dict[str, A
     session.add(case)
     await session.flush()
     signal = CtemSignal(
-        organization_id=org.id,
+        organization_id=org_id,
         trigger_path="surface_drift",
         lens="outside",
         source_provider="openaev",
         subject_kind="asset",
         subject_ref=ASSET_ID,
-        dedupe_key=f"surface_drift:openaev:{ASSET_ID}",
+        dedupe_key=f"surface_drift:openaev:{ASSET_ID}:{case.id}",
         state="case_opened",
         case_id=case.id,
         evidence={"event": "asset_created", "internet_facing": True, "hostnames": [HOST]},
@@ -181,12 +189,16 @@ async def _drift_case(session: Any, *, state: str, validations: list[dict[str, A
     session.add(signal)
     await session.flush()
     session.add(CtemCaseIssue(case_id=case.id, source="signal", external_id=str(signal.id), open=True))
-    session.add(CtemCaseEvent(case_id=case.id, actor="system", kind="gate", at=SEEN, from_value=GATE, to_value="waited"))
+    session.add(
+        CtemCaseEvent(case_id=case.id, actor="system", kind="gate", at=SEEN, from_value=GATE, to_value="waited")
+    )
     return case
 
 
 def _answer(case: CtemCase, at: datetime, option: str = "approve_once") -> CtemCaseEvent:
-    return CtemCaseEvent(case_id=case.id, actor="u-1", kind="gate", at=at, from_value=GATE, to_value="answered", evidence=option)
+    return CtemCaseEvent(
+        case_id=case.id, actor="u-1", kind="gate", at=at, from_value=GATE, to_value="answered", evidence=option
+    )
 
 
 def _decision(case_id: uuid.UUID, *, answered: bool) -> WorkItem:
@@ -214,7 +226,9 @@ def _world(monkeypatch: pytest.MonkeyPatch, inventory: store.IdentifierIndex, *,
 
 async def _declared_events(session: Any, case_id: uuid.UUID) -> list[str]:
     rows = (await session.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == case_id))).scalars().all()
-    return [str(e.reason or "") for e in rows if drift.DECLARED_SINCE in str(e.reason or "") or e.to_value == "resolved"]
+    return [
+        str(e.reason or "") for e in rows if drift.DECLARED_SINCE in str(e.reason or "") or e.to_value == "resolved"
+    ]
 
 
 @pytest.mark.integration
@@ -314,8 +328,10 @@ async def test_the_sweep_resolves_once_the_validation_ran_with_no_open_port(monk
 # ── the one-off reopen, on PostgreSQL ───────────────────────────────────
 
 
-async def _closed_over_validation(session: Any, *, from_state: str, answered: bool) -> uuid.UUID:
-    case = await _drift_case(session, state="resolved")
+async def _closed_over_validation(
+    session: Any, *, from_state: str, answered: bool, org_id: uuid.UUID | None = None
+) -> uuid.UUID:
+    case = await _drift_case(session, state="resolved", org_id=org_id)
     case.resolution_kind = drift.RESOLUTION
     if answered:
         session.add(_answer(case, SEEN + timedelta(minutes=5)))
@@ -351,9 +367,16 @@ async def _closed_over_validation(session: Any, *, from_state: str, answered: bo
 async def test_the_repair_reopens_a_case_closed_over_an_approved_validation_once() -> None:
     async with _database() as sessions:
         async with sessions() as session:
-            from_validating = await _closed_over_validation(session, from_state="validating", answered=True)
-            from_waiting = await _closed_over_validation(session, from_state="waiting_decision", answered=True)
-            never_asked = await _closed_over_validation(session, from_state="analyzing", answered=False)
+            org = Organization(id=uuid.uuid4(), name="Org", role="primary")
+            session.add(org)
+            await session.flush()
+            from_validating = await _closed_over_validation(
+                session, from_state="validating", answered=True, org_id=org.id
+            )
+            from_waiting = await _closed_over_validation(
+                session, from_state="waiting_decision", answered=True, org_id=org.id
+            )
+            never_asked = await _closed_over_validation(session, from_state="analyzing", answered=False, org_id=org.id)
             await session.commit()
         async with sessions() as session:
             assert await reopen.reopen_validation_declared_closes(session, now=NOW) == 2

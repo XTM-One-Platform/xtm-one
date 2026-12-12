@@ -505,9 +505,7 @@ def validation_pending(events: Iterable[Any], validations: Any) -> bool:
     from app.services.ctem_gate_answer import starts_work
 
     gates = [
-        e
-        for e in events
-        if getattr(e, "kind", None) == "gate" and getattr(e, "from_value", None) in VALIDATION_GATES
+        e for e in events if getattr(e, "kind", None) == "gate" and getattr(e, "from_value", None) in VALIDATION_GATES
     ]
     if not gates:
         return False

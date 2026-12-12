@@ -42,7 +42,9 @@ _UPGRADE_LOCK_KEY = "ctem-drift-validation-reopen"
 REPAIR_LIMIT = 500
 
 
-async def reopen_validation_declared_closes(db: AsyncSession, *, events: Any = None, now: datetime | None = None) -> int:
+async def reopen_validation_declared_closes(
+    db: AsyncSession, *, events: Any = None, now: datetime | None = None
+) -> int:
     """Reopen the cases a declared close resolved over an approved validation; how many. The caller commits."""
     from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
     from app.services import ctem_case_asset_retire as retire
