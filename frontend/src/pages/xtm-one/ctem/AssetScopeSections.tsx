@@ -165,8 +165,7 @@ export function ScopedFindingsSection({
       cell: (f) => <span className="whitespace-nowrap [word-break:keep-all]">{t_i18n(labelOf(KIND_LABELS, f.kind))}</span>,
       csv: (f) => f.kind,
       sortValue: (f) => f.kind,
-      // The group table also names the asset: Kind steps aside there in the 810 px card at 1080 (measured 810/810).
-      ...(scope === "asset-groups" ? { hideBelow: "6xl" as const } : {}),
+      // Kind is drawn on both tables, as on the asset page; the Finding fill column gives way (UX r2 B1 on #5217).
     },
     {
       key: "severity",
