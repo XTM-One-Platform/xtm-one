@@ -88,14 +88,17 @@ FROM_DECIDER = "fallback: CTEM decider"
 FROM_KEPT = "fallback: kept, no owner found"
 #: The routing version the ``owner`` event's evidence and the case's routing mark carry.
 # 3: a platform group owner text routes to that team (#2577); 4: a group of other kinds of asset never owns one (#5114);
-# 5: a re-route to the same owner whose basis changed records it, so the case explains its own assets (#5125)
-ROUTE_VERSION = 5
+# 5: a re-route to the same owner whose basis changed records it, so the case explains its own assets (#5125);
+# 6: the assets the gate decision matched are the case's own, never the product's installs (#5145)
+ROUTE_VERSION = 6
 #: The routing mark of a case routed to an asset group or primary asset owner: never routed again by this version.
 ROUTED = f"v{ROUTE_VERSION}"
 #: The record category that says nothing of what an asset is: it never excludes a group (#5114).
 UNTYPED_CATEGORY = "generic_asset"
 #: Most open cases one sweep re-routes (#2560); the rest wait for the next sweep.
 ROUTE_BATCH = 100
+#: Most signals of one case a re-route reads its assets from (#5145; 20 left most of a large case out).
+ROUTE_SIGNALS = 200
 
 
 def _key(value: object) -> str:
@@ -231,6 +234,22 @@ def asset_names(signal: Any) -> list[str]:
     names.extend(_scope_names(signal, ASSET_SOURCES))
     keys = [_key(n) for n in names]
     return list(dict.fromkeys(k for k in keys if k))[:MAX_ASSETS]
+
+
+def case_signal_asset_names(signal: Any) -> list[str]:
+    """The affected asset names a signal gives its case, as the case page reads them (pure, #5145).
+
+    :func:`asset_names`, then the inventory assets the gate decision matched
+    (:func:`~app.services.ctem_primary_assets.decision_assets`: ``reconcile.assets`` and the proven chain
+    hops), lower-cased. A Defender signal names its host there only: without them a case of one
+    desktop was routed on every install of its product.
+    """
+    from app.services.ctem_primary_assets import decision_assets
+
+    decision = getattr(signal, "decision", None)
+    matched = decision_assets(decision if isinstance(decision, dict) else {})
+    names = [*asset_names(signal), *(_key(n) for n in matched)]
+    return list(dict.fromkeys(n for n in names if n))[:MAX_ASSETS]
 
 
 def primary_asset_names(signal: Any) -> list[str]:
@@ -397,8 +416,9 @@ async def case_asset_names(db: AsyncSession, signal: Any, case: Any = None) -> l
 
     #5114: a signal that names its assets is the case's own scope; the organization-wide list of the
     assets running the product (every install of 7-Zip) is read only when the signal names none.
+    #5145: the assets its gate decision matched count as named (:func:`case_signal_asset_names`).
     """
-    names = asset_names(signal) if signal is not None else []
+    names = case_signal_asset_names(signal) if signal is not None else []
     if case is not None and not names:
         from app.services.ctem_case_versions import running_asset_names
 
@@ -846,12 +866,15 @@ async def route_open_cases(db: AsyncSession, *, now: Any, actor: str = "system",
     count = 0
     for case in cases:
         signals = (
-            (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id).limit(20))).scalars().all()
+            (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id).limit(ROUTE_SIGNALS)))
+            .scalars()
+            .all()
         )
         names: list[str] = []
         primaries: list[str] = []
         for signal in signals:
-            names += asset_names(signal)
+            # #5145: the assets the case page shows, the gate decision's matched hosts included.
+            names += case_signal_asset_names(signal)
             primaries += primary_asset_names(signal)
         if not names:  # #5114: the signals' own assets first, the product's installs only without them
             names += await case_asset_names(db, None, case)

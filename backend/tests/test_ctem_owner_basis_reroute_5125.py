@@ -30,7 +30,7 @@ def _case() -> SimpleNamespace:
 
 
 def test_the_routing_version_moved_so_the_stale_bases_are_read_again() -> None:
-    assert owner_of.ROUTE_VERSION == 5 and owner_of.ROUTED == "v5"
+    assert owner_of.ROUTE_VERSION >= 5 and f"v{owner_of.ROUTE_VERSION}" == owner_of.ROUTED
 
 
 @pytest.mark.asyncio
