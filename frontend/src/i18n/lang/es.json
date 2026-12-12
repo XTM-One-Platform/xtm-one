@@ -24358,5 +24358,11 @@
   "Not proven (exposure)": "No probada",
   "Exposure (case fact)": "Exposición",
   "Assets (case fact)": "Activos",
-  "Primary assets (case fact)": "Activos primarios"
+  "Primary assets (case fact)": "Activos primarios",
+  "Pick a day from {first} to {last}.": "Elija un día del {first} al {last}.",
+  "The expiry date is past the latest day allowed. Pick an earlier day.": "La fecha de vencimiento supera el último día permitido. Elija un día anterior.",
+  "The expiry date must be after today.": "La fecha de vencimiento debe ser posterior a hoy.",
+  "Pick the expiry date.": "Elija la fecha de vencimiento.",
+  "Type the reason.": "Escriba el motivo.",
+  "The case needs an owner before its risk is accepted.": "El caso necesita un responsable antes de aceptar su riesgo."
 }
