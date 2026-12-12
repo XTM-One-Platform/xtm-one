@@ -5968,7 +5968,7 @@
   "Unlink dataset": "データセットのリンクを解除",
   "Unlock": "ロック解除",
   "Unlock failed": "ロック解除に失敗しました",
-  "Unlock the AI brain for your {names} deployment": "{names}環境のAIブレインを解放しましょう",
+  "Unlock the AI brain for your {names} deployment": "{names}でAIを解放",
   "Unlock this version before deleting it": "削除する前にこのバージョンのロックを解除してください",
   "Unlock version": "バージョンのロックを解除",
   "Unlocks the {stage} stage of your CTEM loop": "CTEMループの{stage}ステージが利用可能になります",
