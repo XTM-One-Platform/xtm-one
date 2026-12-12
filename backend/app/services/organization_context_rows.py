@@ -2,11 +2,11 @@
 
 """Row-level writes on the organization profile, for agents (#11888).
 
-``update_organization_context`` replaces a whole field: an agent filling
+``update_organization`` replaces a whole field: an agent filling
 the assets from an endpoint manager (Intune, an EDR, a CMDB) would re-send
 every row and could overwrite the ones a person typed. This module is the
-row path the ``organization_context`` group's ``upsert_organization_rows``
-and ``remove_organization_rows`` tools stand on:
+row path the ``organization_context`` group's ``upsert_inventory_rows``
+and ``remove_inventory_rows`` tools stand on:
 
 - assets and asset groups are keyed on ``source`` + ``external_id``; the
   source is the platform the rows come from (``intune``...), never a hand
@@ -229,7 +229,7 @@ def plan_remove(profile: OrganizationProfile, section: str, source: str, externa
     if section not in SOURCED_SECTIONS:
         raise RowError(
             "only assets and asset_groups rows can be removed by source; "
-            "change the other sections with update_organization_context"
+            "change the other sections with update_organization"
         )
     check_call(section, source, len(external_ids))
     attr = ROW_SECTIONS[section][0]
@@ -342,7 +342,7 @@ def plan_record_remove(
     if section not in SOURCED_SECTIONS:
         raise RowError(
             "only assets and asset_groups rows can be removed by source; "
-            "change the other sections with update_organization_context"
+            "change the other sections with update_organization"
         )
     check_call(section, source, len(external_ids))
     plan = RowPlan(section=section, source=source)

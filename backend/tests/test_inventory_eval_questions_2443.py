@@ -3,7 +3,7 @@
 The questions an agent asks of an inventory of thousands of assets, on the S1
 fixture (10,000 assets, 2,000 software, 20,000 installations, an SBOM chain, a
 group, a primary asset), plus one IP-identified source record and one change.
-Before #2443 each of them was a page of ``get_organization_context(category=...)``
+Before #2443 each of them was a page of ``get_organization(category=...)``
 read in Python (or a preloaded, truncated slice of the prompt); each is now one
 call with a bounded number of SQL statements and an exact answer.
 """

@@ -625,7 +625,7 @@ drops every `x-xtm-*` keyword before a schema goes to a provider
 "Driven by the context of the organization" means these fields, held once
 in the versioned store `organization_context_versions` (S3, #8987;
 `services/organization_context.py` validates them and names the missing
-ones). Every agent reads it with the core tool `get_organization_context`;
+ones). Every agent reads it with the core tool `get_organization`;
 `GET /api/v1/organization-context` serves it, `PUT` (administrators) saves
 the next version with its source (`form`, `draft`, `api`). A `PUT` carrying
 `based_on_version` answers 409 when another version was saved since, and
@@ -657,7 +657,7 @@ wins) and cites the rate, its date and its source, or, with no such rate,
 reports the comparison as unknown (`above_approval_threshold: null` in the
 Risk Quantifier's output) and names the missing rate. The rates are set by
 the API (`PUT /api/v1/organization-context` with `fx_rates`) or through an
-agent (`update_organization_context` / a proposal on `fx_rates`); a form
+agent (`update_organization` / a proposal on `fx_rates`); a form
 save that does not send the key keeps the stored rates. They are shown in
 the always-on summary next to the currency, at most ten, and are not a
 category of the index.
@@ -669,7 +669,7 @@ Fleet runs (slice 3b): the prompt of every assignment run of an agent that
 has a home fleet ends with a `--- Organization context ---` block
 (`services/organization_context.fleet_run_context`, appended after the run
 context line): the current version, the filled fields quarantined and the
-missing fields named, the text `get_organization_context` answers. An agent
+missing fields named, the text `get_organization` answers. An agent
 in no fleet gets no block and keeps the tool; an unreadable profile never
 fails the run.
 
@@ -693,7 +693,7 @@ call that reads it, at most `SUMMARY_MAX_CHARS` = 2,000 characters (about
 generated from `OrganizationProfile`: every list field but `regions` and
 `onboarding_skipped` (`pir_ids` read as `pirs`), plus
 `tracked_organizations`; a list added to the model is a category without a
-change there. `get_organization_context(category, query, offset, limit)`
+change there. `get_organization(category, query, offset, limit)`
 reads one by page (at most 200 rows, `query` a case-insensitive substring
 over the row's values); `category="*"` lists them with their sizes. No
 list is preloaded into a prompt (#2443): after the block comes one
@@ -729,7 +729,7 @@ The #11543 categories ride the same registry: `assets_exposure` and
 is the one object field declared in `_OBJECT_CATEGORIES` and read as one
 row per rule set away from its default, per exclusion and per accepted risk
 (`policy_rows`, the count `exposure_counts` gives). An agent writes a rule
-the way it reads it, one dotted path per rule: `update_organization_context`
+the way it reads it, one dotted path per rule: `update_organization`
 (administrator) and `propose_organization_context_change` take every scalar
 rule of `POLICY_SETTABLE_PATHS` (`organization_context.py`: the scope
 threshold, `cvss_min`, `epss_min`, `kev_always_in`,
@@ -1138,7 +1138,7 @@ the #9173 CTA in Community Edition or without an LLM.
 |---|---|
 | S1 seed infrastructure | Shipped in #8988: `fleets.is_builtin`, `BUILTIN_FLEETS` (`backend/app/agents/builtin_fleets.py`, entry shape in its docstring) seeded by `app.agents.fleet_seed.seed_builtin_fleets` at boot in xtm_one and dev modes (company-managed, by slug, members by agent slug, gated member skipped with reports moved up, workspace per fleet, `entry_handovers` to the orchestrator, stale ones swept); REST, `fleets` tools and `apply_fleet_spec` refuse writes except `BUILTIN_FLEET_WRITABLE_FIELDS`. Left: max_iterations 100 on single-shot generators |
 | S2 reactive modules | No OpenAEV or OpenCRQ event; OpenCTI event filters by entity type and label to verify; debounce for F4 refresh |
-| S3 organization context | Store, API and `get_organization_context` shipped (#8987 slice 1); S2 trigger filters derived from the profile's PIRs (section 8.3); injection in fleet runs (section 6, slice 3b); filters from sector and regions (section 8.3, slice 3c); OpenCRQ primary-asset sync (section 6, slice 3d); onboarding form in Settings > Organization (administrators: every contract field, the missing fields named, each save a version with source `form`, the OpenCRQ check as a dry-run plan then apply; slice 2a); draft from OpenCTI, OpenAEV and OpenCRQ (`POST /organization-context/draft`, section 6, slice 2b); "Draft from the platforms" in Settings > Organization opens the form on the draft, names the platform of each filled field and each platform not read, saves with source `draft` (slice 2c). S3 complete |
+| S3 organization context | Store, API and `get_organization` shipped (#8987 slice 1); S2 trigger filters derived from the profile's PIRs (section 8.3); injection in fleet runs (section 6, slice 3b); filters from sector and regions (section 8.3, slice 3c); OpenCRQ primary-asset sync (section 6, slice 3d); onboarding form in Settings > Organization (administrators: every contract field, the missing fields named, each save a version with source `form`, the OpenCRQ check as a dry-run plan then apply; slice 2a); draft from OpenCTI, OpenAEV and OpenCRQ (`POST /organization-context/draft`, section 6, slice 2b); "Draft from the platforms" in Settings > Organization opens the form on the draft, names the platform of each filled field and each platform not read, saves with source `draft` (slice 2c). S3 complete |
 | S4 ROI engine | Units in output schemas, baselines, rate, aggregation per agent and fleet, last-30-day usage |
 | F1 to F3 | F1 shipped in #9114: `ctem-threat-response` in `BUILTIN_FLEETS`, the orchestrator and the three shared role agents (`CTEM_FLEET_AGENTS`, F2 and F3 reuse them by slug, with their ROI units), the three orchestrator assignments (`CTEM_F1_ASSIGNMENTS`; the OpenCTI trigger provisioned from the profile's sector and regions). Approval work items are the orchestrator's persona (`needs_human`, keys `ctem:f1:`). Left: OpenCRQ write path for expected loss (UC7; the quantifier drafts, never writes); ticketing integration |
 | F4 | Orchestrator, event refresh assignment |
@@ -1498,7 +1498,7 @@ provisioning states, so an edit never removes what was created.
 
 Status: decided (6 Nov 2026: D1 A, D2 A, D3 A, section 9.9). Built in
 slices M1 to M6 (section 9.10); M1 (model, migration, API, the
-`organization` argument of `get_organization_context`) and M2 (the tracked
+`organization` argument of `get_organization`) and M2 (the tracked
 organizations list and form under Settings > Organization,
 `TrackedOrganizations.tsx`) are implemented, the rest is design. Read from `main` at `dcfbdcc597d9` (xtm-one),
 OpenCTI `master` (`modules/pir/pir.graphql`, `vocabulary-utils.ts`) and
@@ -1515,7 +1515,7 @@ in an expected loss for the primary organization and proposed actions.
 
 | Platform | Exists | Gap |
 |---|---|---|
-| XTM One | One profile, `organization_context_versions` (unique `version`, section 6); `get_organization_context`; the fleet-run block; trigger filters from `pir_ids`, `sector`, `regions` (section 8.3) | No notion of a second organization |
+| XTM One | One profile, `organization_context_versions` (unique `version`, section 6); `get_organization`; the fleet-run block; trigger filters from `pir_ids`, `sector`, `regions` (section 8.3) | No notion of a second organization |
 | OpenCTI | `Organization` entity with `x_opencti_organization_type` (vocabulary `organization_type_ov`: `constituent`, `csirt`, `partner`, `vendor`, `other`); `Pir` (`pir_type` `THREAT_LANDSCAPE`, `THREAT_ORIGIN`, `THREAT_CUSTOM`, `pir_criteria` of weighted filter groups, `pir_filters`); the PIR form builds `targets` criteria on locations and sectors | No `customer` or `subsidiary` type; nothing links an Organization to a PIR other than criteria |
 | OpenCRQ | `organizations` are scopes (sector, country, revenue band, estate); `risk_scenarios` belong to one scope with an attack outcome and primary assets; `support_to_primary_links` and `support_to_support_links` model dependencies; supporting asset category `saas_application` (`saas_app`, `saas_tenant`) | No third-party scenario type and no supplier entity (a `vendor_dependency` reason exists only for finding dismissal) |
 
@@ -1543,7 +1543,7 @@ in an expected loss for the primary organization and proposed actions.
   tracked ones (administrators), and the per-organization profile at
   `/api/v1/organizations/{id}/context` with the same `PUT` and sources as
   section 6. `/api/v1/organization-context` stays and answers the primary.
-- `get_organization_context` gains an optional `organization` argument
+- `get_organization` gains an optional `organization` argument
   (name or id); without it, the primary, as today. A new
   `list_tracked_organizations` is not needed: the tool answers the list of
   tracked names when asked with `organization="*"`.
@@ -1721,7 +1721,7 @@ Each slice is one small PR with its acceptance in the XTM One mode lab.
 
 | Slice | Content | Acceptance in the lab |
 |---|---|---|
-| M1 | `organizations` table, migration, API, `get_organization_context(organization=)` | The existing profile reads as the primary; every reader unchanged (tests); a tracked organization saved and versioned alone |
+| M1 | `organizations` table, migration, API, `get_organization(organization=)` | The existing profile reads as the primary; every reader unchanged (tests); a tracked organization saved and versioned alone |
 | M2 | Organization page: primary plus tracked list and form | Add, edit, archive a tracked provider |
 | M3 | OpenCTI identity link and PIR per tracked organization | The PIR appears in OpenCTI with its criteria; its id in the profile |
 | M4 | `provision.organizations` in the OpenCTI provisioner, the organization resolved in the run block | A report naming the provider fires one run whose prompt names it |

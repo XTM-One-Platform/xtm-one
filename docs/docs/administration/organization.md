@@ -6,7 +6,7 @@ Administrators fill it in `Settings` > `Organization`. There is one profile per 
 
 ## How agents use it
 
-Every agent has a read-only tool, `get_organization_context`, that returns the profile, in chat and in assignment runs alike. An agent that belongs to a fleet also starts each run with the profile in its context.
+Every agent has a read-only tool, `get_organization`, that returns the profile, in chat and in assignment runs alike. An agent that belongs to a fleet also starts each run with the profile in its context.
 
 By default, every agent also starts each chat and each run with a short block: the organization's name, sector, regions, size and risk appetite, then one line per category of the profile with its size and the call that reads it. The categories are the long lists of the profile:
 
@@ -48,22 +48,22 @@ The organization profile is one shared context for the whole platform. Every imp
 
 This applies to the organization context only. Agent integrations, dashboards and every other feature keep each user's own permissions.
 
-A CSV upload and a row typed by hand read no platform, so they carry the shared-visibility sentence only. The agent tools of the **Organization context** group (`update_organization_context`, `upsert_organization_rows`, `run_organization_import`, `create_organization_sync`, `run_organization_sync`, `propose_organization_context_change`) state the same in their description, and their previews and results carry the notice, so the agent tells the person before it applies.
+A CSV upload and a row typed by hand read no platform, so they carry the shared-visibility sentence only. The agent tools of the **Organization context** group (`update_organization`, `upsert_inventory_rows`, `run_inventory_import`, `create_inventory_sync`, `run_inventory_sync`, `propose_organization_context_change`) state the same in their description, and their previews and results carry the notice, so the agent tells the person before it applies.
 
 ## Let an agent edit the profile
 
 Reading the profile needs nothing. Changing it is the **Organization Profile Editing** built-in tool group (`organization_context`), off by default and marked administrator-only in an agent's built-in tools:
 
-- `update_organization_context` saves field changes at once, on your profile or a tracked organization's: the whole new value of each field with its basis. Each value is validated like this form. The change is a new saved version authored by the administrator the agent acts for, the agent's name and the basis kept per field, so **Saved versions** below can roll it back. Each save writes an audit log entry.
+- `update_organization` saves field changes at once, on your profile or a tracked organization's: the whole new value of each field with its basis. Each value is validated like this form. The change is a new saved version authored by the administrator the agent acts for, the agent's name and the basis kept per field, so **Saved versions** below can roll it back. Each save writes an audit log entry.
 - `propose_organization_context_change` records a proposal an administrator accepts or rejects here instead.
-- `list_organization_proposals` and `decide_organization_proposal` read the proposals and accept or reject a pending one, as the review on this page does: `accept` names the fields or organizations kept, an empty list rejects it (a proposal already applied with `update_organization_context`, for example). A decided proposal is refused, and each decision writes an audit log entry.
+- `list_organization_proposals` and `decide_organization_proposal` read the proposals and accept or reject a pending one, as the review on this page does: `accept` names the fields or organizations kept, an empty list rejects it (a proposal already applied with `update_organization`, for example). A decided proposal is refused, and each decision writes an audit log entry.
 - `list_organization_versions` lists the saved versions of the profile, newest first, with their source, author and primary asset count; with `version` it reads that version's whole profile. `restore_organization_version` saves the next version with some fields (or every field) taken from a past one, with the same checks as the restore on this page, and answers the rows it drops; each restore writes an audit log entry.
-- `update_organization_context` and `restore_organization_version` take `based_on_version`, the version the agent read: when another version was saved since, nothing is saved and the agent is told to read the profile again.
+- `update_organization` and `restore_organization_version` take `based_on_version`, the version the agent read: when another version was saved since, nothing is saved and the agent is told to read the profile again.
 - `reconcile_organization_with_opencrq` runs the primary-asset reconcile with OpenCRQ of this page: `apply` false (the default) answers the plan, `apply` true saves a version of the profile. Nothing is written to OpenCRQ: the assets read are its primary assets.
-- `upsert_organization_rows` adds or updates rows of one section without resending the list. Assets and asset groups are keyed on the source the rows come from and their `external_id` there; a row a person wrote (source `manual`, `csv` or `api`) is never updated or removed, and a field the source does not send (owner, environment, group) keeps the value a person set. Software products are added when their name is new and never overwritten. Rows are validated like the CSV import; a bad row is refused with its reason and the others go on. At most 500 rows per call.
-- `remove_organization_rows` removes the assets or asset groups a source synced, by `external_id` (a device retired from the source).
-- `run_organization_import` runs the import of [Draft the profile from your platforms](#draft-the-profile-from-your-platforms) for one section and one platform, with the same rules.
-- `list_organization_syncs`, `create_organization_sync` and `run_organization_sync` read, add and run now the scheduled syncs of **Settings > Organization > Syncs** (see [Keep a section in sync](#keep-a-section-in-sync)). A sync an agent creates is saved with the administrator the agent acts for as its owner: its runs read the platform with that administrator's token, exactly as a sync saved in the dialog. The agent previews the import with `run_organization_import` first; `create_organization_sync` refuses what the scheduler could not run (an unknown section, a platform that cannot feed it, an unknown time zone) and a second **Sync all** schedule.
+- `upsert_inventory_rows` adds or updates rows of one section without resending the list. Assets and asset groups are keyed on the source the rows come from and their `external_id` there; a row a person wrote (source `manual`, `csv` or `api`) is never updated or removed, and a field the source does not send (owner, environment, group) keeps the value a person set. Software products are added when their name is new and never overwritten. Rows are validated like the CSV import; a bad row is refused with its reason and the others go on. At most 500 rows per call.
+- `remove_inventory_rows` removes the assets or asset groups a source synced, by `external_id` (a device retired from the source).
+- `run_inventory_import` runs the import of [Draft the profile from your platforms](#draft-the-profile-from-your-platforms) for one section and one platform, with the same rules.
+- `list_inventory_syncs`, `create_inventory_sync` and `run_inventory_sync` read, add and run now the scheduled syncs of **Settings > Organization > Syncs** (see [Keep a section in sync](#keep-a-section-in-sync)). A sync an agent creates is saved with the administrator the agent acts for as its owner: its runs read the platform with that administrator's token, exactly as a sync saved in the dialog. The agent previews the import with `run_inventory_import` first; `create_inventory_sync` refuses what the scheduler could not run (an unknown section, a platform that cannot feed it, an unknown time zone) and a second **Sync all** schedule.
 
 The row and import tools preview by default: they answer what would be added, updated, left unchanged, removed or refused, with the reasons, and save nothing. With `apply` set to true they save a new version, authored by the administrator the agent acts for, with the agent and the counts kept as the basis.
 
@@ -77,7 +77,7 @@ An agent bound to the integration (read-only is enough) and to **Organization Pr
 
 ```text
 List every managed device in Intune with intune_list_devices (page through all of them),
-then upsert them into the assets with upsert_organization_rows, source intune,
+then upsert them into the assets with upsert_inventory_rows, source intune,
 rows_format intune_device. Show me the preview first; apply only when I say so.
 ```
 
@@ -87,8 +87,8 @@ With `rows_format` `intune_device` the platform maps each device itself: the Int
 
 ```text
 Read every managed device from Intune. Upsert them into the assets with
-upsert_organization_rows, source intune, rows_format intune_device, apply true.
-Then remove with remove_organization_rows the intune assets whose device id
+upsert_inventory_rows, source intune, rows_format intune_device, apply true.
+Then remove with remove_inventory_rows the intune assets whose device id
 Intune no longer lists. Report the counts and every refused row with its reason.
 ```
 
@@ -97,9 +97,9 @@ The run acts as the assignment's user, who must be an administrator for the tool
 **A platform sync instead of an assignment.** For a platform the import reads (OpenCTI, OpenAEV, OpenCRQ), the agent can schedule the platform sync itself, with no model call at each run:
 
 ```text
-Preview the OpenCTI import of the assets with run_organization_import. If it looks right,
-keep it in sync every day at 06:00 Paris time with create_organization_sync, then
-run it once now with run_organization_sync and report the counts.
+Preview the OpenCTI import of the assets with run_inventory_import. If it looks right,
+keep it in sync every day at 06:00 Paris time with create_inventory_sync, then
+run it once now with run_inventory_sync and report the counts.
 ```
 
 **In one click.** On **Settings > Organization**, **Draft > From a connected integration** opens a dialog: pick a connected integration, turn on **Keep the assets in sync every day** if you want the scheduled assignment, then **Open the chat**. The chat opens with the agent and its preview instruction ready to send; nothing is saved until you confirm in the chat. The dialog calls `POST /api/v1/organization-context/fill-agent`, which, with an `integration_id`, creates that agent for you: bound to the integration read-only and to **Organization Profile Editing**, its persona and its first prompt written for the platform (Intune devices are mapped on the server, any other platform's devices are mapped by the agent with their own id as `external_id`). With `schedule` true it also creates the assignment **Keep my assets in sync from <integration>** (`cron` `0 6 * * *` by default, `timezone` optional). A second call for the same integration reuses the agent and the assignment. The call creates nothing when AI is off or unlicensed.

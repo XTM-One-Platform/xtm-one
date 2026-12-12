@@ -233,7 +233,7 @@ async def test_an_unknown_category_names_the_accepted_ones(with_stack, tool):
 async def test_the_saved_attack_surface_pass_is_read_back_as_a_category(
     monkeypatch: pytest.MonkeyPatch, tool: Any
 ) -> None:
-    """#1691: the CTEM-26 pass an agent saves is read with get_organization_context, not only by the pass."""
+    """#1691: the CTEM-26 pass an agent saves is read with get_organization, not only by the pass."""
     surface = {"enabled": True, "integration": "shodan-1", "integrations": ["gti-1"], "cadence_hours": 12}
 
     async def _current(_db: Any, organization_id: Any = None) -> Any:

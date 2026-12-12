@@ -13,7 +13,7 @@
 
 """The inventory query functions every agent reads the organization's assets and software with (#2443, S1).
 
-Core read functions, built next to ``get_organization_context`` for every agent
+Core read functions, built next to ``get_organization`` for every agent
 run and turn the profile is offered to (``organization_context_injection.tools_enabled_for``),
 none in Copilot mode (no inventory). Each answers one question with SQL paging,
 filtering and grouping (``services/organization_inventory_query.py``): an

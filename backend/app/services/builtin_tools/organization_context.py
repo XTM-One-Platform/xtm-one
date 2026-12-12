@@ -11,7 +11,7 @@
 # distributed under the License is distributed on an "AS IS" BASIS,
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
-"""``get_organization_context``: the organization profile, for every agent.
+"""``get_organization``: the organization profile, for every agent.
 
 A ``core`` tool (``ToolDefinition.core``) built for every agent run and
 turn, whatever the agent's built-in selection and deny list: an analyst ranks
@@ -50,7 +50,9 @@ if TYPE_CHECKING:
 
     from app.services.organization_context import OrganizationProfile
 
-ORGANIZATION_CONTEXT_TOOL = "get_organization_context"
+ORGANIZATION_CONTEXT_TOOL = "get_organization"
+#: [DEPRECATED] (#5188): the former name of the read, answered by the same handler for one release.
+DEPRECATED_CONTEXT_TOOL = "get_organization_context"
 _SOURCE = "builtin:organization_context"
 
 
@@ -119,7 +121,7 @@ def build_organization_context_tool(
                     if found_category is None:
                         return (
                             f"No category {wanted!r}. One of: {', '.join(cats.available_names())} "
-                            '(get_organization_context(category="*") lists them with their sizes).'
+                            '(get_organization(category="*") lists them with their sizes).'
                         )
                     if found_category.name == cats.ENTERPRISE_KNOWLEDGE:
                         return await _enterprise_knowledge(db, profile, str(query or ""), _int(limit))
@@ -154,7 +156,7 @@ def build_organization_context_tool(
                 if found is None:
                     return (
                         f"No active organization is named {ref!r} (or several are). "
-                        'Call get_organization_context(organization="*") for the list.'
+                        'Call get_organization(organization="*") for the list.'
                     )
                 if found.role == "primary":
                     return await _primary_block(db)
@@ -315,6 +317,7 @@ def build_organization_context_tool(
         source=_SOURCE,
         priority=0,
         core=True,
+        aliases=(DEPRECATED_CONTEXT_TOOL,),
     )
     # The inventory query functions ride with the profile read (#2443): wherever an agent reads
     # the profile it queries the assets and software, never a list preloaded into its prompt.

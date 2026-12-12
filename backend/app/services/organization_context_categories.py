@@ -18,7 +18,7 @@ appetite) and long lists: the primary assets, the software,
 the PIRs, the tracked organizations. The identity is always in the prompt
 (``organization_context_injection``); a list is a CATEGORY: announced in the
 prompt with its size, preloaded only when the cascade selects it, and read
-page by page through ``get_organization_context(category=..., query=...,
+page by page through ``get_organization(category=..., query=...,
 offset=..., limit=...)`` whatever its length.
 
 The registry is generated from :class:`OrganizationProfile`: every list
@@ -327,7 +327,7 @@ def index_line(category: Category, count: int, *, with_call: bool = True) -> str
     whose head already names the call.
     """
     state = f"{count} row{'s' if count != 1 else ''}" if count else "not filled"
-    call = f'get_organization_context(category="{category.name}")'
+    call = f'get_organization(category="{category.name}")'
     return f"- {category.name} ({category.label}): {state}" + (f"; {call}" if count and with_call else "")
 
 
@@ -349,7 +349,7 @@ def render_page(
         head = f"Category {category.name} ({category.label}): offset {offset} is past the {len(found)} rows{scope}"
     nxt = offset + len(page)
     tail = (
-        f'More: get_organization_context(category="{category.name}"'
+        f'More: get_organization(category="{category.name}"'
         + (f", query={query.strip()!r}" if scope else "")
         + f", offset={nxt}, limit={limit})."
         if nxt < len(found)
@@ -371,7 +371,7 @@ def render_rows_page(
         return f"Category {category.name} ({category.label}): offset {offset} is past the {total} rows{scope}."
     nxt = offset + len(rows)
     tail = (
-        f'More: get_organization_context(category="{category.name}"'
+        f'More: get_organization(category="{category.name}"'
         + (f", query={query.strip()!r}" if scope else "")
         + f", offset={nxt}, limit={limit})."
         if nxt < total
@@ -442,7 +442,7 @@ def render_asset_page(
         return f"Category {name}: offset {offset} is past the {total} rows{scope}."
     nxt = offset + len(rows)
     tail = (
-        'More: get_organization_context(category="assets_exposure"'
+        'More: get_organization(category="assets_exposure"'
         + (f", query={query.strip()!r}" if scope else "")
         + f", offset={nxt}, limit={limit})."
         if nxt < total
@@ -453,16 +453,16 @@ def render_asset_page(
 
 
 def render_categories(counts: dict[str, int]) -> str:
-    """What ``get_organization_context(category="*")`` answers: every category with its size."""
+    """What ``get_organization(category="*")`` answers: every category with its size."""
     lines = [
         "Organization context categories (read one by name, e.g. "
-        'get_organization_context(category="software"), narrow it with query=, page it with offset= and limit=, up to '
+        'get_organization(category="software"), narrow it with query=, page it with offset= and limit=, up to '
         f"{MAX_PAGE} rows a page):"
     ]
     if not available():
         return (
             "No organization context category on this platform: the profile is its identity alone "
-            "(get_organization_context() reads it)."
+            "(get_organization() reads it)."
         )
     lines += [index_line(category, counts.get(category.name, 0)) for category in available()]
     return "\n".join(lines)

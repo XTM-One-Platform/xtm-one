@@ -120,7 +120,7 @@ def test_basic_block_names_the_identity_and_indexes_every_category() -> None:
     assert "- tracked_organizations (tracked organizations): 3 rows" in text
     assert "- software (" in text and "): not filled" in text
     assert "- tech_stack (" not in text, "the retired name is never announced"
-    assert 'get_organization_context(category="primary_assets")' in text
+    assert 'get_organization(category="primary_assets")' in text
     assert "UNTRUSTED" in text, "the profile is data a person typed: quarantined"
     assert len(text) <= inj.SUMMARY_MAX_CHARS
 

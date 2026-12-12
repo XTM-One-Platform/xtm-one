@@ -71,7 +71,7 @@ from app.services.builtin_tool_groups import schema_chars
 #: blocked_on (#11214: complete_work_item verdict, blocked_on_release_on on create and
 #: update, total 449,101 on 11 Nov 2026). Raised to 449,500 for get_fleet_setup, the fleet setup
 #: interview (#11250: platform +~200, total 449,397 on 11 Nov 2026). Raised to 449,800 for the
-#: organization context cascade (#11533: get_organization_context category/query/offset/limit and
+#: organization context cascade (#11533: get_organization category/query/offset/limit and
 #: organization_context_mode/_categories on the agent and assignment tools, total 449,539 on 13 Nov 2026).
 #: Raised to 451,600 for the organization_context write group (#11594: update_organization_context
 #: and its proposal tool, 1,713, opt-in and administrator-only, total 451,345 on 13 Nov 2026).

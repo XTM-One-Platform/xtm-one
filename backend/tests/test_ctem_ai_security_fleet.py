@@ -29,7 +29,7 @@ def test_the_two_agents_are_seeded_in_xtm_one_and_dev_with_a_persona():
 
 def test_personas_read_the_organization_context_and_keep_tests_behind_approval():
     orchestrator = (SEED_DATA_DIR / "agent_persona" / f"{f3.ORCHESTRATOR}.md").read_text(encoding="utf-8")
-    assert "get_organization_context" in orchestrator
+    assert "get_organization" in orchestrator
     assert "needs_human" in orchestrator
     analyst = (SEED_DATA_DIR / "agent_persona" / f"{f3.THREAT_ANALYST}.md").read_text(encoding="utf-8")
     assert "OpenCTI draft" in analyst

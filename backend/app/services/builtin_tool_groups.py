@@ -289,7 +289,7 @@ BUILTIN_TOOL_GROUPS: tuple[BuiltinToolGroup, ...] = (
     ),
     BuiltinToolGroup(
         # The write side of the organization profile (#11594); every agent
-        # reads it with the core get_organization_context. Only an
+        # reads it with the core get_organization. Only an
         # administrator binds it, and a turn wires it for an administrator alone.
         id="organization_context",
         name="Organization Profile Editing",
