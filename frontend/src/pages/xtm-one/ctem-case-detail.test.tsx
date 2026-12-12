@@ -149,7 +149,8 @@ describe("CtemCaseDetail header actions by CTEM right (#5130)", () => {
     page();
     expect(await screen.findByRole("button", { name: "Accept risk" })).toBeInTheDocument();
     expect(screen.getByTestId("ctem-case-primary-action")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "More actions" })).toBeInTheDocument();
+    // The header draws the menu once per width (EntityHeaderMoreActions); one wrapper holds them.
+    expect(within(screen.getByTestId("ctem-case-more-actions")).getAllByRole("button", { name: "More actions" }).length).toBeGreaterThan(0);
     expect(screen.getByTestId("ctem-case-chat")).toBeInTheDocument();
   });
 
@@ -160,7 +161,7 @@ describe("CtemCaseDetail header actions by CTEM right (#5130)", () => {
       expect(await screen.findByTestId("ctem-case-chat")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Accept risk" })).toBeNull();
       expect(screen.queryByTestId("ctem-case-primary-action")).toBeNull();
-      expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
+      expect(screen.queryByTestId("ctem-case-more-actions")).toBeNull();
       expect(screen.queryByTestId("ctem-cases-single-assign")).toBeNull();
       expect(screen.queryByTestId("ctem-cases-single-due")).toBeNull();
     } finally {

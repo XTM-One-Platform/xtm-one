@@ -924,7 +924,11 @@ export default function CtemCaseDetail() {
               </Button>
             )}
             {/* Every other case action, the same set as the Cases bulk bar (#1751), at every width. */}
-            {moreActions.length > 0 && <EntityHeaderMoreActions items={[]} menuOnly={moreActions} />}
+            {moreActions.length > 0 && (
+              <span className="contents" data-testid="ctem-case-more-actions">
+                <EntityHeaderMoreActions items={[]} menuOnly={moreActions} />
+              </span>
+            )}
           </>
         }
       />
