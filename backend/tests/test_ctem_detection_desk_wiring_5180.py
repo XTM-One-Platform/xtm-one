@@ -83,3 +83,40 @@ def test_the_detection_orchestrator_drafts_kql_through_the_converter() -> None:
     # The converter keeps its home in the loop: connected to the desk, never a member.
     members = {m["agent"] for m in desk.DETECTION_DESK_FLEET["members"]}
     assert desk.RULE_CONVERTER not in members
+
+
+def _simulation_finished_prompt() -> str:
+    return next(a for a in desk.DETECTION_DESK_ASSIGNMENTS if a["name"] == "Simulation finished")["prompt"]
+
+
+def test_a_caseless_gap_a_member_can_deploy_is_deployed_alert_only_never_ticketed() -> None:
+    # Point 5 (12 Dec 2026): deploy alert-only under ctem.production_change, rule ids and rollback
+    # recorded, re-tested in the platform; the card a person answers only when no member can deploy.
+    rule = desk.CASELESS_DEPLOY_RULE
+    phrases = ("alert-only", "ctem.production_change", "rollback", "rule ids", desk.RETEST_PREFIX, "never ticketed")
+    for phrase in phrases:
+        assert phrase in rule, phrase
+    assert f"options are {desk.GAP_DEPLOY}" in rule
+    assert "keeps the card a person answers" in rule
+    prompt = _simulation_finished_prompt()
+    assert rule in prompt
+    assert prompt.index(rule) < prompt.index("Any other such gap is needs_human")
+    persona = _persona_text(_agents()[desk.ORCHESTRATOR])
+    assert "deployed in the platform, never ticketed" in persona
+    assert "`ctem.production_change`" in persona
+
+
+def test_the_deployer_is_reached_from_the_desk_and_answers_an_applied_change() -> None:
+    orch = _agents()[desk.ORCHESTRATOR]
+    assert orch["handover_type_slugs"][desk.RULE_DEPLOYER] == "delegate"
+    assert desk.RULE_DEPLOYER in {c["agent"] for c in desk.DETECTION_DESK_FLEET["connected"]}
+    assert desk.RULE_DEPLOYER not in {m["agent"] for m in desk.DETECTION_DESK_FLEET["members"]}
+    coordinator = _persona_text(_agents()[desk.RULE_DEPLOYER])
+    assert "rule with no CTEM case (#5180)" in coordinator
+    assert "alert-only" in coordinator and "`detection_rule`" in coordinator
+
+
+def test_a_deploy_answer_files_the_retest_with_the_rule_ids_and_rollback() -> None:
+    text = " ".join(str(a.get("prompt", "")) for a in desk.DETECTION_DESK_ASSIGNMENTS)
+    assert f"Answered {desk.GAP_DEPLOY}" in text
+    assert "rule_ids and rollback" in text
