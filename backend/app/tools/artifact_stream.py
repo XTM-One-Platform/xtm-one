@@ -148,11 +148,17 @@ class _JsonStringFields:
     other value (a number, a nested object) is skipped by depth.
     """
 
-    def __init__(self, wanted: frozenset[str]) -> None:
+    def __init__(self, wanted: frozenset[str], *, cap: int | None = None) -> None:
         self._wanted = wanted
+        # A wanted value keeps at most *cap* characters: past it the rest is
+        # only counted, so a value of any size costs bounded memory and time.
+        self._cap = cap
+        # The closed values (capped); the open one lives in _buf until it closes.
         self.values: dict[str, str] = {}
-        # Keys whose string value saw its closing quote: until then values[key]
-        # may be a prefix of the real value (a file name cut after "data.js").
+        self._lengths: dict[str, int] = {}
+        self._dropped = 0
+        # Keys whose string value saw its closing quote: until then the value
+        # may be a prefix of the real one (a file name cut after "data.js").
         self.closed: set[str] = set()
         self._state = "start"  # start, key_or_end, key, colon, value, string, skip, comma
         self._depth = 0
@@ -166,6 +172,27 @@ class _JsonStringFields:
     def feed(self, chunk: str) -> None:
         for ch in chunk:
             self._step(ch)
+
+    def _open_key(self) -> str | None:
+        if self._state == "string" and self._current_key in self._wanted:
+            return self._current_key
+        return None
+
+    def length(self, key: str) -> int:
+        """The characters of *key*'s value so far, those past the cap included."""
+        if key == self._open_key():
+            return len(self._buf) + self._dropped
+        return self._lengths.get(key, 0)
+
+    def text(self, key: str, start: int = 0) -> str:
+        """*key*'s value so far from *start* (kept characters only).
+
+        Joins only the characters asked for: reading the new tail of a growing
+        value costs the tail, never the whole value again.
+        """
+        if key == self._open_key():
+            return "".join(self._buf[start:])
+        return self.values.get(key, "")[start:]
 
     def _step(self, ch: str) -> None:
         state = self._state
@@ -190,6 +217,7 @@ class _JsonStringFields:
                 return
             if ch == '"':
                 self._buf = []
+                self._dropped = 0
                 self._escape = ""
                 self._state = "string"
             else:
@@ -211,26 +239,31 @@ class _JsonStringFields:
                 if len(self._escape) < 6:
                     return
                 with contextlib.suppress(ValueError):
-                    self._buf.append(chr(int(self._escape[2:], 16)))
+                    self._keep(chr(int(self._escape[2:], 16)))
             else:
-                self._buf.append({"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f"}.get(ch, ch))
+                self._keep({"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f"}.get(ch, ch))
             self._escape = ""
         elif ch == "\\":
             self._escape = "\\"
         elif ch == '"':
-            self._publish()
-            if self._current_key in self._wanted:
-                self.closed.add(self._current_key)
+            key = self._current_key
+            if key in self._wanted:
+                self.values[key] = "".join(self._buf)
+                self._lengths[key] = len(self._buf) + self._dropped
+                self.closed.add(key)
+            self._buf = []
+            self._dropped = 0
             self._state = "comma"
-            return
+        else:
+            self._keep(ch)
+
+    def _keep(self, ch: str) -> None:
+        if self._current_key not in self._wanted:
+            return  # a value nobody asked for is never kept
+        if self._cap is not None and len(self._buf) >= self._cap:
+            self._dropped += 1
         else:
             self._buf.append(ch)
-        if self._current_key in self._wanted:
-            self._publish()
-
-    def _publish(self) -> None:
-        if self._current_key in self._wanted:
-            self.values[self._current_key] = "".join(self._buf)
 
     def _skip(self, ch: str) -> None:
         if self._skip_in_string:
@@ -258,7 +291,10 @@ class _JsonStringFields:
 class _CallState:
     name: str
     fields: _JsonStringFields = field(
-        default_factory=lambda: _JsonStringFields(frozenset({"filename", "content", "encoding"}))
+        # One character past the cap is kept so the size check sees the cap crossed.
+        default_factory=lambda: _JsonStringFields(
+            frozenset({"filename", "content", "encoding"}), cap=ARTIFACT_MAX_CHARS + 1
+        )
     )
     last_sent: float = 0.0
     sent_chars: int = 0
@@ -298,18 +334,17 @@ class ArtifactStreamTracker:
             await self._maybe_send(call_id, state, final=True)
 
     async def _maybe_send(self, call_id: str, state: _CallState, *, final: bool) -> None:
-        values = state.fields.values
+        fields = state.fields
         # Only a closed file name: a prefix ("data.js" of "data.json") would
         # announce an artifact the panel keys apart and never finishes.
-        filename = values.get("filename") if "filename" in state.fields.closed else None
+        filename = fields.text("filename") if "filename" in fields.closed else None
         language = artifact_language(filename)
-        if language is None or values.get("encoding") == "base64":
+        if language is None or fields.text("encoding") == "base64":
             return
         if state.finished:
             return
-        content = values.get("content") or ""
         now = self._clock()
-        size = len(content)
+        size = fields.length("content")
         if not final and state.announced and now - state.last_sent < PROGRESS_INTERVAL_S:
             return
         if not final and state.announced and size == state.sent_chars:
@@ -330,7 +365,7 @@ class ArtifactStreamTracker:
             payload["too_large"] = True
         else:
             payload["offset"] = state.sent_chars
-            payload["append"] = content[state.sent_chars :]
+            payload["append"] = fields.text("content", state.sent_chars)
             state.sent_chars = size
         state.announced = True
         state.finished = final

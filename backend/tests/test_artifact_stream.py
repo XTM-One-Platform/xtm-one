@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -186,12 +187,35 @@ async def test_too_large_artifact_is_announced_without_its_text():
 
     tracker = ArtifactStreamTracker(sink, clock=clock)
     args = json.dumps({"filename": "big.log", "content": "a" * (ARTIFACT_MAX_CHARS + 10)})
+    started = time.monotonic()
     for frag in _fragments(args, 50_000):
         clock.now += 1
         await tracker.on_delta("c", "generate_file", frag)
     await tracker.finish()
+    # Linear in the input: the parser never re-joins the whole value per character.
+    assert time.monotonic() - started < 10
     assert events[-1]["too_large"] is True
+    assert events[-1]["chars"] == ARTIFACT_MAX_CHARS + 10
     assert "append" not in events[-1]
+    assert sum(1 for ev in events if ev.get("too_large")) == 2  # announced once, then the final state
+
+
+async def test_a_long_value_streams_in_linear_time():
+    events: list[dict] = []
+    clock = _Clock()
+
+    async def sink(payload):
+        events.append(payload)
+
+    tracker = ArtifactStreamTracker(sink, clock=clock)
+    content = "b" * 300_000
+    started = time.monotonic()
+    for frag in _fragments(json.dumps({"filename": "long.md", "content": content}), 50):
+        clock.now += 0.01
+        await tracker.on_delta("c", "generate_file", frag)
+    await tracker.finish()
+    assert time.monotonic() - started < 10
+    assert _rebuild(events) == content
 
 
 async def test_openai_deltas_name_the_tool_once():
