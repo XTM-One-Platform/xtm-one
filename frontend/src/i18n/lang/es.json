@@ -24368,5 +24368,19 @@
   "The expiry date must be after today.": "La fecha de vencimiento debe ser posterior a hoy.",
   "Pick the expiry date.": "Elija la fecha de vencimiento.",
   "Type the reason.": "Escriba el motivo.",
-  "The case needs an owner before its risk is accepted.": "El caso necesita un responsable antes de aceptar su riesgo."
+  "The case needs an owner before its risk is accepted.": "El caso necesita un responsable antes de aceptar su riesgo.",
+  "Ticket behaviour": "Comportamiento de los tickets",
+  "Decision routing": "Enrutamiento de decisiones",
+  "Decision fallback": "Respaldo de decisión",
+  "The case owner. A group owner: every member gets the card, the first answer decides.": "El propietario del caso. Un grupo propietario: cada miembro recibe la tarjeta, la primera respuesta decide.",
+  "An owner who cannot decide: the members of the owning group who decide.": "Un propietario que no puede decidir: los miembros del grupo propietario que deciden.",
+  "Else the decision fallback below.": "Si no, el respaldo de decisión de abajo.",
+  "Else the CTEM Operators.": "Si no, los CTEM Operators.",
+  "Every decision card of a case goes to its owner. A case owner an administrator set stays when the routing runs again.": "Cada tarjeta de decisión de un caso va a su propietario. Un propietario de caso fijado por un administrador se mantiene cuando el enrutamiento se vuelve a ejecutar.",
+  "None: the CTEM Operators decide": "Ninguno: deciden los CTEM Operators",
+  "Search a team that decides or a person": "Buscar un equipo que decide o una persona",
+  "Only teams that decide are listed. A person or team that loses the right to decide is skipped.": "Solo se listan los equipos que deciden. Una persona o un equipo que pierde el derecho a decidir se omite.",
+  "Decision fallback saved. The next decision card follows it.": "Respaldo de decisión guardado. La próxima tarjeta de decisión lo sigue.",
+  "Decision fallback was not saved": "El respaldo de decisión no se guardó",
+  "A team you cannot see": "Un equipo que no puede ver"
 }
