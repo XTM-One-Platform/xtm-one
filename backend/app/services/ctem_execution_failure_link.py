@@ -5,9 +5,15 @@
 A validation simulation of a CTEM case whose injects end ``ERROR`` or
 ``TIMEOUT`` reached two fleets at once: the CTEM loop filed its re-run gate
 ``ctem:validation:<case id>`` and the Detection validation desk filed
-``openaev:detection-desk:execution-failure:<injector id>`` (fix the injector or
-accept the failure). Two cards for one fault, unlinked, and a re-run approved
-before the fix times out again.
+``openaev:detection-desk:execution-failure:<injector id>:<case id>`` (fix the
+injector or accept the failure). Two cards for one fault, unlinked, and a re-run
+approved before the fix times out again.
+
+The desk's item is keyed by injector AND case (#5197): keyed by injector alone, a
+second case's fault on the same injector was deduplicated into the first case's
+item as a note, so the second case had no card and no link. :func:`scoped_key`
+writes the case into a key filed in the former shape, and a dedupe that finds an
+item of the former shape takes it only when it is about the same case.
 
 The platform links them where the items are written, whichever comes first:
 
@@ -108,18 +114,63 @@ def gate_case(correlation_key: object) -> str | None:
     return _uuid_text(key[len(VALIDATION_GATE_PREFIX) :]) if key.startswith(VALIDATION_GATE_PREFIX) else None
 
 
-def failure_case(correlation_key: object, payload: object) -> str | None:
-    """The case an execution-failure item is about (``case_id``, else ``ctem_case_id``), else ``None``. Pure."""
-    if not str(correlation_key or "").startswith(EXECUTION_FAILURE_PREFIX) or not isinstance(payload, Mapping):
+def _key_parts(correlation_key: object) -> tuple[str, str] | None:
+    """(injector id, scope) of an execution-failure key, the scope empty in the former shape, else ``None``."""
+    key = str(correlation_key or "").strip()
+    if not key.startswith(EXECUTION_FAILURE_PREFIX):
+        return None
+    injector, _, scope = key[len(EXECUTION_FAILURE_PREFIX) :].partition(":")
+    return (injector.strip(), scope.strip()) if injector.strip() else None
+
+
+def _payload_case(payload: object) -> str | None:
+    if not isinstance(payload, Mapping):
         return None
     return _uuid_text(payload.get("case_id")) or _uuid_text(payload.get("ctem_case_id"))
 
 
+def failure_case(correlation_key: object, payload: object) -> str | None:
+    """The case an execution-failure item is about (``case_id``, else ``ctem_case_id``), else ``None``. Pure.
+
+    Read from the payload alone: the scope of the key is the simulation id when the
+    simulation validates no case (#5197), never a case.
+    """
+    return _payload_case(payload) if _key_parts(correlation_key) is not None else None
+
+
 def injector_of(correlation_key: object) -> str | None:
-    """The injector id of an execution-failure key, else ``None``. Pure."""
-    key = str(correlation_key or "").strip()
-    rest = key[len(EXECUTION_FAILURE_PREFIX) :].strip() if key.startswith(EXECUTION_FAILURE_PREFIX) else ""
-    return rest or None
+    """The injector id of an execution-failure key, in both shapes (#5197), else ``None``. Pure."""
+    parts = _key_parts(correlation_key)
+    return parts[0] if parts else None
+
+
+def scoped_key(correlation_key: str | None, payload: object) -> str | None:
+    """*correlation_key* scoped to the case its payload names, for an execution-failure key. Pure.
+
+    An execution-failure key whose payload names a case is written
+    ``<prefix><injector>:<case>`` (#5197), whatever scope it was filed with (none,
+    the former shape, or another case): a fault of the same injector on another
+    case is never deduplicated into this case's item. A payload with no case keeps
+    the key as filed (the simulation id scopes it). Any other key is returned as given.
+    """
+    parts = _key_parts(correlation_key)
+    case_id = _payload_case(payload) if parts else None
+    return f"{EXECUTION_FAILURE_PREFIX}{parts[0]}:{case_id}" if parts and case_id else correlation_key
+
+
+def legacy_key(correlation_key: object) -> str | None:
+    """The former injector-only key of a scoped execution-failure key, else ``None``. Pure."""
+    parts = _key_parts(correlation_key)
+    return f"{EXECUTION_FAILURE_PREFIX}{parts[0]}" if parts and parts[1] else None
+
+
+def same_case(correlation_key: object, payload: object, existing_key: object, existing_payload: object) -> bool:
+    """Whether an open item of the former shape is about the case a new filing names (#5197). Pure.
+
+    Both name the same case, or neither names one: a fault of another case, or of a
+    simulation that validates no case, is never folded into a case's item.
+    """
+    return failure_case(existing_key, existing_payload) == failure_case(correlation_key, payload)
 
 
 def is_parked(blocked_reason: object) -> bool:
@@ -384,6 +435,7 @@ __all__ = [
     "gate_case",
     "injector_of",
     "is_parked",
+    "legacy_key",
     "link_at_create",
     "next_validation_note",
     "open_failure_ids",
@@ -391,4 +443,6 @@ __all__ = [
     "recommendation_at_create",
     "release_on_answer",
     "restore_parked",
+    "same_case",
+    "scoped_key",
 ]
