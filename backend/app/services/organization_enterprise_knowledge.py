@@ -15,7 +15,7 @@
 
 The profile links knowledge bases (SOPs, runbooks, the patch policy) in
 ``enterprise_knowledge``. They are never preloaded: an agent asks
-``get_organization_context(category="enterprise_knowledge", query=...)`` and
+``get_organization(category="enterprise_knowledge", query=...)`` and
 reads the passages that answer it, searched only in the linked knowledge
 bases THE CALLER can read (``user_visible_filter``, the platform's single
 visibility choke point). A linked knowledge base the caller cannot read is
@@ -98,7 +98,7 @@ def render_links(links: list[LinkedKnowledgeBase]) -> str:
         state = "searchable" if link.readable else "not readable by you"
         lines.append(f"- {link.label} ({link.kind}): {state}")
     lines.append(
-        'Ask: get_organization_context(category="enterprise_knowledge", query="the procedure or policy you need").'
+        'Ask: get_organization(category="enterprise_knowledge", query="the procedure or policy you need").'
     )
     return "\n".join(lines)
 

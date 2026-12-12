@@ -7309,6 +7309,25 @@ async def execute_assignment_run(
                         )
                     )
 
+            # --- Inventory writes (opt-in, administrators only, #5188) ---
+            if "inventory" in agent_builtin_tool_ids and effective_user_id:
+                from app.models.user import User as _InvActingUser
+                from app.services.builtin_tools import build_inventory_write_tools, offers_inventory_write
+
+                _inv_acting_admin = bool(getattr(await db.get(_InvActingUser, effective_user_id), "is_admin", False))
+                if offers_inventory_write(
+                    agent_builtin_tool_ids,
+                    acting_user_id=str(effective_user_id),
+                    acting_is_admin=_inv_acting_admin,
+                ):
+                    composite.add_tools(
+                        *build_inventory_write_tools(
+                            user_id=str(effective_user_id),
+                            caller_is_admin=_inv_acting_admin,
+                            agent_name=agent.name,
+                        )
+                    )
+
             # --- User and group administration (opt-in, administrators only, #250) ---
             if "user_admin" in agent_builtin_tool_ids and effective_user_id:
                 from app.models.user import User as _AdminActingUser

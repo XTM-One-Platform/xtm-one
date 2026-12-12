@@ -185,7 +185,7 @@ Audit of the default layout, and where it shows:
 | widget | state | notice when | otherwise |
 |---|---|---|---|
 | hero | tenant posture | never | |
-| briefing | AI, the analyst prompt calls `get_organization_context` | no profile saved (`useNoOrganizationProfile`), ready briefing only | |
+| briefing | AI, the analyst prompt calls `get_organization` | no profile saved (`useNoOrganizationProfile`), ready briefing only | |
 | act_now | module facts | `actNowIsGeneric` | KEV tailored by tech stack |
 | lifecycle_band | tenant posture, chips open `/ctem/<stage>` | never | |
 | stats_coverage | KEV module-wide | cyber, OpenCTI connected, `kev_tailored_count` null | Findings open `/ctem/<stage>` (no module list) |
@@ -337,7 +337,7 @@ person may read); the runs, findings and hours saved of the page follow it.
   dismissible; the Settings link for administrators only. Agent-written briefs
   and reports get the same line from the context injection
   (`organization_context.brief_notice_instruction`, in the basic summary of
-  every turn and in the `get_organization_context` reading): one info line,
+  every turn and in the `get_organization` reading): one info line,
   "Organization context incomplete: missing <fields>. The analysis would be
   sharper with them.", none when the profile is complete.
 - **Audit of the home notices**:

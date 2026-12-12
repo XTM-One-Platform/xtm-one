@@ -1,6 +1,6 @@
 """#2144: the category sizes an agent reads name what the paged read answers.
 
-``get_organization_context(category="*")`` and the prompt summary counted
+``get_organization(category="*")`` and the prompt summary counted
 ``software`` from the profile's hand-typed rows and ``assets_exposure`` from the
 asset records, while the paged reads answer from the Software entities and the
 merged inventory: 73 stated against 7948 paged, 2049 against 1789.
