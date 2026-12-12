@@ -148,6 +148,16 @@ function CsvTable({ text }: { text: string }) {
   );
 }
 
+// A document is drawn as a page in both themes: the browser's own light canvas
+// colours, set first so the document's own styles still win.
+const PAGE_BASE_STYLE = "<style>html{color-scheme:light;background:Canvas;color:CanvasText}</style>";
+
+function withPageBase(html: string): string {
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
+  if (!doctype) return PAGE_BASE_STYLE + html;
+  return doctype[0] + PAGE_BASE_STYLE + html.slice(doctype[0].length);
+}
+
 function HtmlPreview({ html, title }: { html: string; title: string }) {
   // No script, no same origin, no form, no top navigation: the agent's HTML is
   // shown, never run with the reader's session.
@@ -156,8 +166,8 @@ function HtmlPreview({ html, title }: { html: string; title: string }) {
       data-testid="artifact-html"
       title={title}
       sandbox=""
-      srcDoc={html}
-      className="h-full w-full border-0 bg-white"
+      srcDoc={withPageBase(html)}
+      className="h-full w-full border-0"
     />
   );
 }
