@@ -1968,7 +1968,7 @@ async def _apply_profile_groups(
     return [g.id for g in stored if g.id not in kept]
 
 
-# ── The agent row tools (upsert_organization_rows, remove_organization_rows) ──
+# ── The agent row tools (upsert_inventory_rows, remove_inventory_rows) ──
 
 
 def _section_model(section: str) -> tuple[Any, Any]:
