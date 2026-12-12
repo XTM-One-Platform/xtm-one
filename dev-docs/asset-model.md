@@ -255,6 +255,19 @@ Re-import is keyed on source and `external_id`: a row this source wrote is updat
 (`manual`, `csv`, `api`) is never overwritten, and a row this source wrote that the read no longer returns
 is reported as gone, kept unless the administrator removes it. A truncated or failed read removes nothing.
 
+### The import runs in the background
+
+The import dialog starts a job (`POST /organization-context/import/jobs`,
+`backend/app/services/organization_import_jobs.py`) and closes at once. The job holds one Redis record per
+section and source (a second start answers the running one), runs `apply_import` (the save
+`POST /import/apply` still runs inline for short reads) on the worker, or in the web process when it holds the
+background work, under a hard timeout of 30 minutes, and writes its progress (`import_progress`: the phase,
+pages and rows a reader ticks) every few seconds. `GET /organization-context/import/jobs` lists the jobs of the
+last day; Sources and syncs draws each one on its source row (running with its progress, done with its
+counts, failed with its reason and Retry). A job whose run lock lapsed (a worker that died) reads as failed.
+The person who started it gets a bell notification at the end. The Microsoft pager ends a read whose next
+page link repeats a page already read, instead of reading it forever.
+
 ### Outbound to OpenCRQ (#4230)
 
 An outbound `assets` sync to `opencrq` (`backend/app/services/organization_context_opencrq_outbound.py`)
@@ -534,12 +547,12 @@ and `asset_groups` into row writes (`apply_profile_lists`). Row API, administrat
 - `GET /api/v1/organization-context/changes?entity_id=&since=&before_id=&limit=`: the change log, newest first;
   `POST /api/v1/organization-context/changes/restore` `{change_ids}`: a delete comes back, an update gets its
   `before` fields, a create goes.
-- `PATCH /api/v1/organization-context` `{fields, revision}` (administrators, #1738; `revision` since #5187): the
-  profile with those top-level fields set, every other field as stored, saved in place at the next revision; 422
-  for `assets_exposure`, `asset_groups` or an unknown field, 409 on a stale revision. The settings cards that edit
-  non-row fields (owned domains, address ranges, outside lens) use it, so no asset row travels with them. `PUT`
-  judges the synced-row lock (#1367) against the profile `GET` answered (rows from the records), never the stored
-  profile JSON: a sync that moved `last_seen` since no longer refuses a save that did not touch it.
+- `PATCH /api/v1/organization-context` `{fields, based_on_version}` (administrators, #1738): the next profile
+  version with those top-level fields set, every other field as stored; 422 for `assets_exposure`,
+  `asset_groups` or an unknown field, 409 on a stale base. The settings cards that edit non-row fields (owned
+  domains, address ranges, outside lens) use it, so no asset row travels with them. `PUT` and the version
+  restore judge the synced-row lock (#1367) against the profile `GET` answered (rows from the records), never
+  the stored version JSON: a sync that moved `last_seen` since no longer refuses a save that did not touch it.
 
 Group memberships kept in sync (#1556): a group source answers each group's members (OpenAEV: static and
 dynamic, a dynamic group stored as its resolved members), and `organization_asset_records.sync_group_members`
