@@ -78,6 +78,9 @@ beforeEach(() => {
     if (path === "/organization-context/attack-surface/providers") return { providers: ["shodan"] };
     if (path === "/organization-context/pirs") return { pirs: [], unavailable: null };
     if (path.startsWith("/organization-context/syncs") || path.startsWith("/organization-context/sources")) return [];
+    // An object route answers an object, never the list default: the routing card reads its counts.
+    if (path === "/ctem-cases/routing") return { default_owner: "", decide_groups: [], open: 0, counts: { asset_group: 0, primary_asset: 0, default: 0, decider: 0 } };
+    if (path === "/organization-context/asset-groups") return { items: [] };
     return [];
   });
 });

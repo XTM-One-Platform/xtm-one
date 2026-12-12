@@ -22,15 +22,15 @@ describe("OrganizationTicketingSync form standard", () => {
 
   it("gives every field an info bubble in edit mode", () => {
     const fields = SOURCE.match(/<Settings(?:Switch)?Field\b[\s\S]*?>/g) ?? [];
-    // create on, case reopened, record type, priority (one per severity, one in the source), labels, two switches
-    expect(fields.length).toBe(7);
+    // case reopened, record type, priority (one per severity, one in the source), labels, two switches (#5149: no create on)
+    expect(fields.length).toBe(6);
     for (const field of fields) expect(field).toMatch(/info=\{info\("/);
   });
 
   it("gives every tile an info bubble in read mode", () => {
     const tiles = SOURCE.match(/<SettingsReadField\b[\s\S]*?\/>/g) ?? [];
-    // the eight settings plus the Jira resolution mapping (#4935)
-    expect(tiles.length).toBe(9);
+    // the seven settings plus the Jira resolution mapping (#4935); #5149 removed "Ticket for a case"
+    expect(tiles.length).toBe(8);
     for (const tile of tiles) expect(tile).toMatch(/info=\{info\("/);
   });
 
@@ -69,10 +69,15 @@ describe("OrganizationTicketingSync form standard", () => {
     const grid = read.slice(read.indexOf("<SettingsReadGrid"));
     const labels = [...grid.matchAll(/label=\{t_i18n\("([^"]+)"\)\}/g)].map((m) => m[1]);
     // The full-width tiles are defined apart and placed after every half tile.
-    expect(labels).toEqual(["Ticket for a case", "Record type", "Labels", "Priority by severity", "Done asks for the re-test", "Case reopened", "Due date from the SLA"]);
+    // #5149 removed "Ticket for a case": five half tiles, then the due date tile.
+    expect(labels).toEqual(["Record type", "Labels", "Priority by severity", "Done asks for the re-test", "Case reopened"]);
+    expect(grid).not.toMatch(/Ticket for a case/);
     expect(read.indexOf('t_i18n("Status mapping")')).toBeLessThan(read.indexOf("<SettingsReadGrid"));
-    // Seven half tiles without the Jira assignee: the last one spans the row.
-    expect(grid).toMatch(/label=\{t_i18n\("Due date from the SLA"\)\}[\s\S]*?wide=\{!jiraTarget\}/);
+    // Six half tiles without the Jira assignee: Due date from the SLA closes the pairs; with the assignee
+    // (seven half tiles) it moves to the full-width tiles and spans the row.
+    expect(read).toMatch(/label=\{t_i18n\("Due date from the SLA"\)\}[\s\S]*?wide=\{jiraTarget\}/);
+    expect(grid).toMatch(/\{!jiraTarget && dueTile\}\s*\{jiraTarget \? jiraFields/);
+    expect(read).toMatch(/const wideTiles = \(\s*<>\s*\{jiraTarget && dueTile\}/);
     // The eligibility policy group (#4904) is a full-row group of its own, drawn after them.
     expect(grid).toMatch(/\{jiraTarget \? jiraFields\(false, wideTiles\) : wideTiles\}\s*<OrganizationTicketingPolicy [^>]*\/>\s*<\/SettingsReadGrid>/);
   });
