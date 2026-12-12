@@ -4,11 +4,12 @@
  * The why of a case, at the top of its page (#5128, Sam 12 Dec 2026: "Header is all about the
  * why ... always relevant depending the type of case ... avoiding empty / non relevant").
  *
- * - One why line, built from the case's own data by its type (ctem/case-why.ts): a threat
- *   names the threat, its relevance against the bar and whether exposure is proven; a
- *   vulnerability its CVEs, KEV, CVSS and assets; a misconfiguration its subject, severity and
- *   assets. Never a model's text, never markdown.
+ * - One why line, built from the case's own data by its type (ctem/case-why.ts): what no tile
+ *   shows, the threat, the control or the CVEs, joined in the viewer's language. Never a
+ *   model's text, never markdown.
  * - The fact tiles of that type, each drawn only with a value: no "-", no 0, no "Not scored".
+ *   A fact is said once, in the line or in a tile, never both (UX r4 B1); the severity is the
+ *   header's priority chip, never a tile.
  * - One compact secondary line: opened, age, last change, due. What the case waits for stays in
  *   the status chip and the Decisions card, never here (no duplicate).
  *
@@ -20,23 +21,25 @@ import { DateTimeCell } from "@/components/ui/date-time-cell";
 import type { CtemCaseDetail } from "@/hooks/api/useCtemCasesApi";
 import { isOpenCaseState } from "@/hooks/api/useCtemCasesApi";
 import { useCtemRights } from "@/hooks/useCtemRights";
+import { formatList } from "@/lib/format-list";
 import { exactPercent, formatCount } from "@/lib/number-format";
 import { useFormatter } from "@/i18n";
 import { CasesBulkActions } from "./CasesBulkActions";
 import { NEXT_ACTION_DIALOG } from "./CasesAttentionBand";
 import { caseAttention, caseOpenedAt } from "./case-attention";
+import { cvssCellText } from "./case-cvss-line";
 import { CaseIcon } from "./case-icons";
-import { type CaseWhyFact, caseWhyFacts, caseWhyTiles } from "./case-why";
+import { type CaseWhyFact, caseWhyFacts, caseWhyLineFacts, caseWhyTiles } from "./case-why";
 import { CtemWidgetHeader } from "./CtemWidgetHeader";
 import { useCaseAttentionWeights } from "./useCaseAttentionWeights";
 
 const DAY_MS = 24 * 3600 * 1000;
 
-/** The verdict words of a scoping note, as the analysts write them. @i18n-keys */
-const EXPOSURE_LABEL = {
-  "proven affected": "Exposure proven",
-  "proven not affected": "Proven not affected",
-  unproven: "Exposure not proven",
+/** The verdict of a scoping note, as the value of the Exposure tile (never its label again, UX r4 B1). @i18n-keys */
+const EXPOSURE_VALUE = {
+  "proven affected": "Proven (exposure)",
+  "proven not affected": "Not affected (exposure)",
+  unproven: "Not proven (exposure)",
 } as const;
 
 const FACT_ICON: Record<CaseWhyFact["key"], IconName> = {
@@ -46,8 +49,7 @@ const FACT_ICON: Record<CaseWhyFact["key"], IconName> = {
   cvss: "thermometer",
   epss: "activity",
   assets: "server",
-  primary_assets: "server",
-  severity: "flag",
+  primary_assets: "gem",
   cve: "bug",
   subject: "signpost",
 };
@@ -55,39 +57,17 @@ const FACT_ICON: Record<CaseWhyFact["key"], IconName> = {
 type Translate = (key: string, values?: Record<string, string | number>) => string;
 
 function exposureText(value: string, t: Translate): string {
-  return t(EXPOSURE_LABEL[value as keyof typeof EXPOSURE_LABEL] ?? "Exposure not proven");
+  return t(EXPOSURE_VALUE[value as keyof typeof EXPOSURE_VALUE] ?? "Not proven (exposure)");
 }
 
 // To one decimal: most EPSS are under 1%, which a whole percent would draw as 0% (#4442).
 const percent = (value: number, locale: string): string => exactPercent(locale, value);
 
-/** One fact as the why line says it, in words. */
+/** One fact of the why line, in words: the subject, or the CVEs joined in the viewer's language. */
 function factPhrase(fact: CaseWhyFact, t: Translate, locale: string): string {
-  const n = typeof fact.value === "number" ? fact.value : 0;
-  switch (fact.key) {
-    case "subject":
-      return String(fact.value);
-    case "cve":
-      return fact.extra ? t("{cves} and {count, plural, one {# more} other {# more}}", { cves: String(fact.value), count: fact.extra }) : String(fact.value);
-    case "relevance":
-      return fact.extra != null
-        ? t("relevant {score} over a bar of {bar}", { score: formatCount(locale, n), bar: String(fact.extra) })
-        : t("relevance {score}", { score: formatCount(locale, n) });
-    case "exposure":
-      return exposureText(String(fact.value), t).toLowerCase();
-    case "kev":
-      return t("{count, plural, one {# KEV} other {# KEV}}", { count: n });
-    case "cvss":
-      return fact.extra ? t("CVSS {score} (v{version})", { score: n, version: String(fact.extra) }) : t("CVSS {score}", { score: n });
-    case "epss":
-      return t("EPSS {value}", { value: percent(n, locale) });
-    case "assets":
-      return t("{count, plural, one {on # asset} other {on # assets}}", { count: n });
-    case "primary_assets":
-      return t("{count, plural, one {incl. # primary asset} other {incl. # primary assets}}", { count: n });
-    case "severity":
-      return t("severity {severity}", { severity: String(fact.value) });
-  }
+  if (fact.key !== "cve") return String(fact.value);
+  const cves = formatList(fact.items ?? [String(fact.value)], locale);
+  return fact.extra ? t("{cves} and {count, plural, one {# more} other {# more}}", { cves, count: fact.extra }) : cves;
 }
 
 /** One tile: its label and value, read from a fact that has one. */
@@ -97,30 +77,35 @@ function factTile(fact: CaseWhyFact, t: Translate, locale: string): { label: str
     case "relevance":
       return {
         label: t("Relevance"),
-        value: fact.extra != null ? t("{score} / {bar}", { score: formatCount(locale, n), bar: String(fact.extra) }) : formatCount(locale, n),
+        value:
+          fact.extra != null && typeof fact.extra === "number"
+            ? t("{score} / {bar}", { score: formatCount(locale, n), bar: formatCount(locale, fact.extra) })
+            : formatCount(locale, n),
       };
     case "exposure":
-      return { label: t("Exposure"), value: exposureText(String(fact.value), t) };
+      return { label: t("Exposure (case fact)"), value: exposureText(String(fact.value), t) };
     case "kev":
       return { label: t("KEV"), value: formatCount(locale, n) };
     case "cvss":
-      return { label: t("Max CVSS"), value: fact.extra ? t("{score} (v{version})", { score: n, version: String(fact.extra) }) : String(n) };
+      // Localized as the Affected assets table draws it ("8,8" in fr, UX r4 B2).
+      return { label: t("Max CVSS"), value: cvssCellText(n, fact.extra ? String(fact.extra) : null, locale, t) ?? "" };
     case "epss":
       return { label: t("EPSS"), value: percent(n, locale) };
     case "assets":
-      return { label: t("Assets"), value: formatCount(locale, n) };
-    case "severity":
-      return { label: t("Severity"), value: String(fact.value) };
+      return { label: t("Assets (case fact)"), value: formatCount(locale, n) };
+    case "primary_assets":
+      return { label: t("Primary assets (case fact)"), value: formatCount(locale, n) };
     default:
       return { label: "", value: String(fact.value) };
   }
 }
 
-/** The why line: the facts in words, joined; the first word capitalised. */
+/** The why line: the facts no tile shows, in words, joined in the viewer's language (UX r4 B2). */
 function caseWhyLine(facts: readonly CaseWhyFact[], t: Translate, locale: string): string {
-  const phrases = facts.map((fact) => factPhrase(fact, t, locale)).filter((p) => p.length > 0);
-  const line = phrases.join(", ");
-  return line ? line.charAt(0).toUpperCase() + line.slice(1) : "";
+  const phrases = caseWhyLineFacts(facts)
+    .map((fact) => factPhrase(fact, t, locale))
+    .filter((p) => p.length > 0);
+  return phrases.length > 0 ? formatList(phrases, locale) : "";
 }
 
 export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseDetail; now: number; onChanged: () => void }) {
@@ -140,7 +125,7 @@ export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseDetail; now
   return (
     <Card data-testid="ctem-case-attention-now" data-case-type={type}>
       <CardContent className="flex flex-col gap-3 p-4">
-        {why && (
+        {(why || tiles.length > 0) && (
           <div className="flex min-w-0 flex-col gap-1">
             {/* The shared section title of the CTEM pages, h3 in the case page outline (UX r1 B1). */}
             <CtemWidgetHeader
@@ -155,9 +140,11 @@ export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseDetail; now
                 ) : undefined
               }
             />
-            <p className="content-base min-w-0 break-words" data-testid="ctem-case-attention-why">
-              {why}
-            </p>
+            {why && (
+              <p className="content-base min-w-0 break-words" data-testid="ctem-case-attention-why">
+                {why}
+              </p>
+            )}
           </div>
         )}
         {tiles.length > 0 && (

@@ -8,6 +8,10 @@
  * its remediation kind, its threat package and its CVE facts. No product-specific case is
  * named. From the type come the one why line under the title and the fact tiles of the
  * header; a fact with no value is never returned, so the page draws no "-" tile.
+ *
+ * Each fact is said once (UX r4 B1): the why line names what no tile shows (the threat, the
+ * control, the CVEs), the tiles carry the figures. The severity is never a fact: the header's
+ * priority chip already says it.
  */
 import type { CtemCaseDetail } from "@/hooks/api/useCtemCasesApi";
 import { ctemCaseMaxCvss, isRestrictedIssue } from "@/hooks/api/useCtemCasesApi";
@@ -34,7 +38,6 @@ type WhyCase = Pick<
   | "issues"
   | "asset_count"
   | "primary_asset_count"
-  | "severity"
   | "scoping"
   | "product_label"
 >;
@@ -49,13 +52,18 @@ export function caseWhyType(kase: WhyCase): CaseWhyType {
   return "other";
 }
 
-/** One fact of the header: a tile and a part of the why line. `value` is never empty. */
+/** One fact of the header: a part of the why line or a tile, never both. `value` is never empty. */
 export interface CaseWhyFact {
-  key: "relevance" | "exposure" | "kev" | "cvss" | "epss" | "assets" | "primary_assets" | "severity" | "cve" | "subject";
+  key: "relevance" | "exposure" | "kev" | "cvss" | "epss" | "assets" | "primary_assets" | "cve" | "subject";
   value: string | number;
-  /** The second number of a fact (the relevance bar, the CVSS version), when there is one. */
+  /** The second number of a fact (the relevance bar, the CVSS version, the CVEs not named), when there is one. */
   extra?: string | number | null;
+  /** The names of a list fact (the CVEs), joined by the page in the viewer's language. */
+  items?: readonly string[];
 }
+
+/** The facts the why line says in words: the subject and the CVEs. Every other fact is a tile. */
+const LINE_FACTS: ReadonlySet<CaseWhyFact["key"]> = new Set(["subject", "cve"]);
 
 function firstCves(kase: WhyCase, max = 2): { shown: string[]; more: number } {
   const all = [
@@ -91,7 +99,7 @@ export function caseWhyFacts(kase: WhyCase): { type: CaseWhyType; facts: CaseWhy
   }
   if (type === "vulnerability") {
     const cves = firstCves(kase);
-    if (cves.shown.length > 0) facts.push({ key: "cve", value: cves.shown.join(", "), extra: cves.more || null });
+    if (cves.shown.length > 0) facts.push({ key: "cve", value: cves.shown[0], items: cves.shown, extra: cves.more || null });
     if (!restricted && (kase.kev_count ?? 0) > 0) facts.push({ key: "kev", value: kase.kev_count as number });
     const cvss = ctemCaseMaxCvss(kase);
     if (cvss.value != null) facts.push({ key: "cvss", value: cvss.value, extra: kase.max_cvss_version ?? null });
@@ -101,13 +109,17 @@ export function caseWhyFacts(kase: WhyCase): { type: CaseWhyType; facts: CaseWhy
     return { type, facts };
   }
   if (kase.product_label) facts.push({ key: "subject", value: kase.product_label });
-  if (kase.severity) facts.push({ key: "severity", value: kase.severity });
   if (assets != null) facts.push({ key: "assets", value: assets });
   if (primary != null) facts.push({ key: "primary_assets", value: primary });
   return { type, facts };
 }
 
-/** The facts the header draws as tiles: the why line names the subject and the CVEs, never a tile. */
+/** The facts the why line says: the subject and the CVEs, never a tile. */
+export function caseWhyLineFacts(facts: readonly CaseWhyFact[]): CaseWhyFact[] {
+  return facts.filter((fact) => LINE_FACTS.has(fact.key));
+}
+
+/** The facts the header draws as tiles: every figure, never one the why line says. */
 export function caseWhyTiles(facts: readonly CaseWhyFact[]): CaseWhyFact[] {
-  return facts.filter((fact) => fact.key !== "subject" && fact.key !== "cve" && fact.key !== "primary_assets");
+  return facts.filter((fact) => !LINE_FACTS.has(fact.key));
 }

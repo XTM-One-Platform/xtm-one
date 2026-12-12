@@ -7,7 +7,7 @@ import type { CtemCaseDetail } from "@/hooks/api/useCtemCasesApi";
 import { renderWithProviders } from "@/testing/providers";
 import { CaseAttentionNow } from "./CaseAttentionNow";
 import { CaseLoopLine } from "./case-loop";
-import { caseWhyType } from "./case-why";
+import { caseWhyFacts, caseWhyLineFacts, caseWhyTiles, caseWhyType } from "./case-why";
 
 vi.mock("@/hooks/api/useAuthApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useAuthApi")>()),
@@ -113,11 +113,13 @@ describe("CaseAttentionNow: the why of a case by its type (#5128)", () => {
     expect(caseWhyType(kase({ signal_types: [], remediation_kind: "other", kev_count: 0, max_cvss: null, issues: [] }))).toBe("other");
   });
 
-  it("says why a threat case is open: the threat, its relevance over the bar, the exposure verdict; no KEV or CVSS tile", () => {
+  it("says why a threat case is open: the threat in the line, its relevance over the bar and the exposure verdict in tiles; no KEV or CVSS tile", () => {
     render(THREAT);
-    expect(screen.getByTestId("ctem-case-attention-why").textContent).toBe("UNC4899, relevant 57 over a bar of 50, exposure not proven");
+    expect(screen.getByTestId("ctem-case-attention-why").textContent).toBe("UNC4899");
     expect(screen.getByTestId("ctem-case-why-tile-relevance").textContent).toContain("57 / 50");
-    expect(screen.getByTestId("ctem-case-why-tile-exposure").textContent).toContain("Exposure not proven");
+    // The tile's value never repeats its label (UX r4 B1); the exact text is checked in ja below (en renders message ids).
+    expect(screen.getByTestId("ctem-case-why-tile-exposure").textContent).toContain("Not proven");
+    expect(screen.getByTestId("ctem-case-why-tile-exposure").textContent).not.toContain("Exposure not proven");
     expect(screen.queryByTestId("ctem-case-why-tile-kev")).toBeNull();
     expect(screen.queryByTestId("ctem-case-why-tile-cvss")).toBeNull();
     // 0 assets is no fact: no tile, never "-".
@@ -126,12 +128,13 @@ describe("CaseAttentionNow: the why of a case by its type (#5128)", () => {
     expect(screen.getByTestId("ctem-case-attention-now").getAttribute("data-case-type")).toBe("threat");
   });
 
-  it("says why a vulnerability case is open: CVE, KEV, CVSS with its version, assets", () => {
+  it("says why a vulnerability case is open: the CVEs in the line, KEV, CVSS with its version and assets in tiles", () => {
     render(kase({}));
-    expect(screen.getByTestId("ctem-case-attention-why").textContent).toBe("CVE-2026-1234, 1 KEV, CVSS 9.8 (v3), on 12 assets, incl. 2 primary assets");
+    expect(screen.getByTestId("ctem-case-attention-why").textContent).toBe("CVE-2026-1234");
     expect(screen.getByTestId("ctem-case-why-tile-kev").textContent).toContain("1");
     expect(screen.getByTestId("ctem-case-why-tile-cvss").textContent).toContain("9.8 (v3)");
     expect(screen.getByTestId("ctem-case-why-tile-assets").textContent).toContain("12");
+    expect(screen.getByTestId("ctem-case-why-tile-primary_assets").textContent).toContain("2");
     expect(screen.queryByTestId("ctem-case-why-tile-relevance")).toBeNull();
   });
 
@@ -142,11 +145,59 @@ describe("CaseAttentionNow: the why of a case by its type (#5128)", () => {
     expect(screen.getByTestId("ctem-case-why-tile-assets")).toBeTruthy();
   });
 
-  it("says why a misconfiguration case is open: the control, its severity, its assets", () => {
+  it("says why a misconfiguration case is open: the control in the line, its assets in a tile, never the severity the priority chip shows", () => {
     render(MISCONFIG);
-    expect(screen.getByTestId("ctem-case-attention-why").textContent).toBe("Entra ID conditional access, severity P2, on 4 assets");
-    expect(screen.getByTestId("ctem-case-why-tile-severity").textContent).toContain("P2");
+    expect(screen.getByTestId("ctem-case-attention-why").textContent).toBe("Entra ID conditional access");
+    expect(screen.getByTestId("ctem-case-why-tile-assets").textContent).toContain("4");
+    expect(screen.queryByTestId("ctem-case-why-tile-severity")).toBeNull();
+    expect(screen.getByTestId("ctem-case-attention-now").textContent).not.toContain("P2");
     expect(screen.queryByTestId("ctem-case-why-tile-cvss")).toBeNull();
+  });
+
+  it("draws the tiles in the viewer's language: localized CVSS and the product's terms in fr, the locale's list separator in ja (UX r4 B2)", () => {
+    const twoCves = kase({
+      issues: [
+        { source: "opencti", external_id: "v1", open: true, cve: "CVE-2024-1" },
+        { source: "opencti", external_id: "v2", open: true, cve: "CVE-2024-2" },
+      ] as CtemCaseDetail["issues"],
+    });
+    const fr = renderWithProviders(
+      <MemoryRouter>
+        <CaseAttentionNow c={twoCves} now={NOW} onChanged={() => undefined} />
+      </MemoryRouter>,
+      { locale: "fr" },
+    );
+    expect(screen.getByTestId("ctem-case-why-tile-cvss").textContent).toContain("9,8");
+    expect(screen.getByTestId("ctem-case-why-tile-assets").textContent).toContain("Actifs");
+    expect(screen.getByTestId("ctem-case-attention-why").textContent).toBe("CVE-2024-1 et CVE-2024-2");
+    fr.unmount();
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseAttentionNow c={THREAT} now={NOW} onChanged={() => undefined} />
+      </MemoryRouter>,
+      { locale: "ja" },
+    );
+    expect(screen.getByTestId("ctem-case-why-tile-exposure").textContent).toBe("露出未確認");
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseAttentionNow c={twoCves} now={NOW} onChanged={() => undefined} />
+      </MemoryRouter>,
+      { locale: "ja" },
+    );
+    const whys = screen.getAllByTestId("ctem-case-attention-why");
+    const ja = whys[whys.length - 1]?.textContent ?? "";
+    expect(ja).not.toContain(", ");
+    expect(ja).toContain("CVE-2024-1");
+  });
+
+  it("says each fact once: no fact key both in the why line and in the tiles (UX r4 B1)", () => {
+    for (const c of [THREAT, MISCONFIG, kase({}), kase({ issues: [{ source: "opencti", external_id: "v1", open: true, cve: "CVE-1" }, { source: "opencti", external_id: "v2", open: true, cve: "CVE-2" }, { source: "opencti", external_id: "v3", open: true, cve: "CVE-3" }] as CtemCaseDetail["issues"] })]) {
+      const { facts } = caseWhyFacts(c);
+      const line = new Set(caseWhyLineFacts(facts).map((f) => f.key));
+      const tiles = caseWhyTiles(facts).map((f) => f.key);
+      expect(tiles.filter((key) => line.has(key))).toEqual([]);
+      expect(line.size + tiles.length).toBe(facts.length);
+    }
   });
 
   it("draws no tile row when no fact has a value, and no why line when nothing is known", () => {
