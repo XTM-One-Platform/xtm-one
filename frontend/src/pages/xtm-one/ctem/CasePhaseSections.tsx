@@ -16,15 +16,22 @@
  * Each is left out of the page while it holds nothing (#2786).
  */
 import type { ReactNode } from "react";
-import { useLocation } from "react-router-dom";
+import type { IconName } from "@filigran/design-system";
+import { BadgeFocusTrigger } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ProviderLogo } from "@/components/ui/provider-logo";
+import { ToneBadge, type HotTone } from "@/components/ui/tone-badge";
+import { Tip } from "@/components/ui/tooltip";
+import { pivotModuleOf } from "@/lib/module-pivot";
 import type { CtemCaseEvent, CtemCaseGateRecord, CtemCaseScopingRecord, CtemCaseState } from "@/hooks/api/useCtemCasesApi";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { ACCEPT_RISK_GATE, CLOSE_WITHOUT_RETEST_GATE, GATE_LABEL, GATE_SHORT_LABEL, SCOPING_GATE } from "./case-gates";
 import { EVIDENCE_REQUEST_STATUS_LABEL, evidenceRequestStep } from "./case-events";
-import { CASE_SECTION_ICON, CaseCardTitleText } from "./case-icons";
-import { CaseRunLink } from "./CaseRunLink";
+import { CASE_SECTION_ICON, CaseCardTitleText, CaseFactChip, CaseIcon } from "./case-icons";
+import { CaseDetailsDisclosure } from "./CaseDetailsDisclosure";
+import { CaseFoldToggle, useCaseFold } from "./case-fold";
+import { validationProviderKey, validationProviderName } from "./validation-provider";
 import { useHideEmptySection } from "./CaseSectionReason";
 import { CaseWaitingGates, isClosureDecision, isScopingDecision, waitingGateRecords } from "./CaseWaitingGates";
 import { GateDecisionRecord, caseDateOptions, gateAnswererName, gateRecordOf } from "./GateDecisionRecord";
@@ -112,8 +119,8 @@ function labelKey(name: string): string {
 
 /** The catalog label of a factor name of the closed set, else null (the name stays as written). */
 function scopingFactorLabel(name: string | null | undefined): string | null {
-  const key = (name ?? "").trim().toLowerCase().replace(/\s+/g, " ").replace(/^primary asset$/, "primary assets");
-  return key in SCOPING_FACTOR_LABEL ? SCOPING_FACTOR_LABEL[key as keyof typeof SCOPING_FACTOR_LABEL] : null;
+  const key = factorKey(name);
+  return key ? SCOPING_FACTOR_LABEL[key] : null;
 }
 
 /** The catalog label of a profile field key ("sector", "primary_assets", "regions"), else null. */
@@ -123,33 +130,96 @@ function scopingContextLabel(name: string | null | undefined): string | null {
   return field ? SCOPING_CONTEXT_LABEL[field] : null;
 }
 
-/** One row of a scoping list (#4954 UX B2): name, figure, basis, aligned across the rows of the group. */
-const SCOPING_ROW = "grid grid-cols-[minmax(0,10rem)_minmax(0,7rem)_minmax(0,1fr)] items-baseline gap-x-3";
+/** The verdict chip of a scoping record (#5128): the gate record grammar, tone and icon by what the verdict proves. */
+const SCOPING_VERDICT_CHIP: Record<CtemCaseScopingRecord["verdict"], { tone: HotTone; icon: IconName }> = {
+  "proven affected": { tone: "red", icon: "circle-alert" },
+  "proven not affected": { tone: "green", icon: "circle-check" },
+  unproven: { tone: "yellow", icon: "circle-question-mark" },
+};
 
-/** A labelled group of the scoping record (#4954 UX B1), the group label as the case event dialog writes its own. */
-function ScopingGroup({ label, testId, children }: { label: string; testId: string; children: ReactNode }) {
+/** The icon of each relevance factor of the closed set (#5128), keyed as SCOPING_FACTOR_LABEL; design-system names only. */
+const SCOPING_FACTOR_ICON: Record<keyof typeof SCOPING_FACTOR_LABEL, IconName> = {
+  sector: "building-2",
+  region: "earth",
+  software: "monitor",
+  "primary assets": "server",
+  pir: "custom/target",
+  activity: "activity",
+};
+
+/** Hunts a scoping record shows before the shared fold (#5128). */
+const HUNTS_SHOWN = 3;
+
+function factorKey(name: string | null | undefined): keyof typeof SCOPING_FACTOR_LABEL | null {
+  const key = (name ?? "").trim().toLowerCase().replace(/\s+/g, " ").replace(/^primary asset$/, "primary assets");
+  return key in SCOPING_FACTOR_LABEL ? (key as keyof typeof SCOPING_FACTOR_LABEL) : null;
+}
+
+/** The words of a text, lower case, letters and digits only. */
+function wordsOf(text: string | null | undefined): string[] {
+  return (text ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 1);
+}
+
+/**
+ * Whether a scoping summary says something the lines above it do not (#5128): it is hidden when at least
+ * 80% of its words are already in the hunt results or the relevance figures it would restate.
+ */
+export function scopingSummaryAddsValue(summary: string | null | undefined, said: readonly (string | null | undefined)[]): boolean {
+  const words = wordsOf(summary);
+  if (words.length === 0) return false;
+  const known = new Set(said.flatMap((text) => wordsOf(text)));
+  if (known.size === 0) return true;
+  const repeated = words.filter((word) => known.has(word)).length;
+  return repeated / words.length < 0.8;
+}
+
+/** The mark of a hunt source (#5128): the module emblem of OpenCTI, OpenAEV and OpenCRQ, else the catalog logo. */
+function HuntSourceMark({ source }: { source: string }) {
+  const key = validationProviderKey(source);
+  const module = pivotModuleOf(key ?? source);
+  if (module) return <CaseIcon name={`custom/${module}` as IconName} />;
+  return <ProviderLogo provider={key ?? source} decorative className="h-4 w-4 shrink-0" />;
+}
+
+/** One hunt of a scoping record as one line (#5128): its source chip, its result in one sentence; window and query in the tip. */
+function HuntLine({ hunt }: { hunt: CtemCaseScopingRecord["hunts"][number] }) {
+  const { t_i18n } = useFormatter();
+  const source = hunt.source ? validationProviderName(hunt.source) || hunt.source : t_i18n("Hunt");
+  const tip = [hunt.query_summary, hunt.window].filter(Boolean).join(" · ");
+  const chip = (
+    <ToneBadge tone="neutral" icon={hunt.source ? <HuntSourceMark source={hunt.source} /> : <CaseIcon name="search" />} className="max-w-full">
+      <span className="min-w-0 truncate">{source}</span>
+    </ToneBadge>
+  );
   return (
-    <section className="flex min-w-0 flex-col gap-1" aria-label={label}>
-      <h4 className="content-compact text-default-secondary">{label}</h4>
-      <ul className="flex min-w-0 flex-col gap-1" data-testid={testId}>
-        {children}
-      </ul>
-    </section>
+    <li className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1" data-testid="ctem-case-scoping-hunt">
+      {tip ? (
+        <Tip content={tip} side="top">
+          <BadgeFocusTrigger aria-label={`${source}. ${tip}`} className="max-w-full">
+            {chip}
+          </BadgeFocusTrigger>
+        </Tip>
+      ) : (
+        chip
+      )}
+      {hunt.result && <span className="min-w-0 break-words">{hunt.result}</span>}
+    </li>
   );
 }
 
 /**
- * The end-of-scoping record (#4954): the verdict, the relevance score against its bar, the factors,
- * the assets, the hunts and the context the verdict rests on, as the loop wrote them. A case scoped
- * before the record existed shows its verdict note alone, marked as read from a case note; the
- * analyst run the record names opens from the section (#4954 retest b, d).
+ * The end-of-scoping record (#4954, compact since #5128): what the section exists for, is this case ours and is
+ * it proven, on what evidence. One decision line (the verdict chip, the relevance chip, the date), the relevance
+ * factors as one row of chips, one line per hunt; a summary only when it says more than the hunts. What the page
+ * already shows (the assets) is not repeated; the full summary, the hunt queries, the context read and the earlier
+ * verdicts sit behind "Details", closed by default. No run link (#5128).
  */
 function ScopingRecord({ record }: { record: CtemCaseScopingRecord }) {
   const { t_i18n, intl } = useFormatter();
   const { count } = useNumberFormat();
-  const { pathname } = useLocation();
   const relevance = record.relevance;
-  const runId = record.refs?.run_id ?? null;
+  const verdict = SCOPING_VERDICT_CHIP[record.verdict] ?? SCOPING_VERDICT_CHIP.unproven;
+  const hunts = useCaseFold(record.hunts, HUNTS_SHOWN);
   const words = (name: string | null | undefined, label: string | null) => (label ? t_i18n(label) : (name ?? ""));
   const context = record.context_fields
     .map((entry) => {
@@ -160,77 +230,138 @@ function ScopingRecord({ record }: { record: CtemCaseScopingRecord }) {
       return field || (entry.value ?? "");
     })
     .filter(Boolean);
+  const relevanceText =
+    relevance && relevance.score != null
+      ? relevance.bar != null
+        ? t_i18n("Relevance {score} / {bar}", { score: count(relevance.score), bar: count(relevance.bar) })
+        : t_i18n("Relevance {score}", { score: count(relevance.score) })
+      : null;
+  // A not-applicable factor is not drawn (#5128): the chips say why the case is relevant.
+  const factors = record.factors.filter((factor) => factor.applicable !== false && factor.name);
+  const summaryShown =
+    !!record.summary &&
+    scopingSummaryAddsValue(record.summary, [
+      ...record.hunts.map((hunt) => hunt.result),
+      relevanceText,
+      relevance ? `relevant ${relevance.score ?? ""} against a bar of ${relevance.bar ?? ""}` : null,
+    ]);
+  const huntDetails = record.hunts.filter((hunt) => hunt.query_summary || hunt.window);
+  const hasDetails =
+    !!record.summary || huntDetails.length > 0 || context.length > 0 || record.earlier.length > 0 || !!relevance?.override;
+
   return (
-    <div className="flex min-w-0 flex-col gap-3" data-testid="ctem-case-scoping-verdict" data-verdict={record.verdict} data-source={record.source}>
-      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-        <span className="font-medium">{t_i18n(SCOPING_VERDICT_LABEL[record.verdict] ?? "Unproven")}</span>
-        <span className="ml-auto flex flex-col items-end text-default-secondary">
-          <span className="whitespace-nowrap">{intl.formatDate(record.at, caseDateOptions(record.at))}</span>
-          {record.source === "note" && (
-            <span className="content-compact" data-testid="ctem-case-scoping-from-note">
-              {t_i18n("Read from a case note")}
-            </span>
-          )}
+    <div className="flex min-w-0 flex-col gap-1.5" data-testid="ctem-case-scoping-verdict" data-verdict={record.verdict} data-source={record.source}>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1" data-testid="ctem-case-scoping-line">
+        <ToneBadge tone={verdict.tone} icon={<CaseIcon name={verdict.icon} />} data-testid="ctem-case-scoping-verdict-chip" data-icon={verdict.icon}>
+          {t_i18n(SCOPING_VERDICT_LABEL[record.verdict] ?? "Unproven")}
+        </ToneBadge>
+        {relevanceText && (
+          <CaseFactChip icon="thermometer" tone={relevance?.relevant ? "green" : "neutral"} testId="ctem-case-scoping-relevance">
+            {relevanceText}
+          </CaseFactChip>
+        )}
+        {record.source === "note" && (
+          <CaseFactChip icon="sticky-note" testId="ctem-case-scoping-from-note">
+            {t_i18n("Read from a case note")}
+          </CaseFactChip>
+        )}
+        <span className="ml-auto whitespace-nowrap text-default-secondary" data-testid="ctem-case-scoping-at">
+          {intl.formatDate(record.at, caseDateOptions(record.at))}
         </span>
       </div>
-      {relevance && relevance.score != null && (
-        <div className="text-default-secondary" data-testid="ctem-case-scoping-relevance">
-          {relevance.bar != null
-            ? t_i18n("Relevance {score} against a bar of {bar}", { score: count(relevance.score), bar: count(relevance.bar) })
-            : t_i18n("Relevance {score}", { score: count(relevance.score) })}
-          {relevance.override && <span className="block">{t_i18n("Override: {reason}", { reason: relevance.override })}</span>}
+      {factors.length > 0 && (
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5" data-testid="ctem-case-scoping-factors">
+          {factors.map((factor, index) => {
+            const key = factorKey(factor.name);
+            const label = words(factor.name, scopingFactorLabel(factor.name));
+            const text = factor.score != null ? t_i18n("{label}: {value}", { label, value: count(factor.score) }) : label;
+            return (
+              <CaseFactChip
+                key={`${factor.name ?? ""}-${index}`}
+                icon={key ? SCOPING_FACTOR_ICON[key] : "circle"}
+                tip={factor.basis ?? undefined}
+                testId="ctem-case-scoping-factor"
+              >
+                {text}
+              </CaseFactChip>
+            );
+          })}
         </div>
-      )}
-      {record.summary && <p className="min-w-0 whitespace-pre-line break-words" data-testid="ctem-case-scoping-summary">{record.summary}</p>}
-      {record.factors.length > 0 && (
-        <ScopingGroup label={t_i18n("Relevance factors")} testId="ctem-case-scoping-factors">
-          {record.factors.map((factor, index) => (
-            <li key={`${factor.name ?? ""}-${index}`} className={SCOPING_ROW} data-applicable={factor.applicable ?? undefined}>
-              <span className="min-w-0 break-words font-medium">{factor.name ? words(factor.name, scopingFactorLabel(factor.name)) : t_i18n("Factor")}</span>
-              <span className="min-w-0 break-words text-default-secondary">
-                {factor.applicable === false ? t_i18n("Not applicable") : factor.score != null ? t_i18n("Score {score}", { score: count(factor.score) }) : null}
-              </span>
-              <span className="min-w-0 break-words text-default-secondary">{factor.basis}</span>
-            </li>
-          ))}
-        </ScopingGroup>
-      )}
-      {record.assets.length > 0 && (
-        <ScopingGroup label={t_i18n("Assets in scope")} testId="ctem-case-scoping-assets">
-          {record.assets.map((asset, index) => (
-            <li key={`${asset.name ?? ""}-${index}`} className={SCOPING_ROW}>
-              <span className="min-w-0 break-words font-medium">{asset.name ?? t_i18n("Asset")}</span>
-              <span className="min-w-0 break-words text-default-secondary">{asset.primary ? t_i18n("Primary asset") : null}</span>
-              <span className="min-w-0 break-words text-default-secondary">{asset.basis}</span>
-            </li>
-          ))}
-        </ScopingGroup>
       )}
       {record.hunts.length > 0 && (
-        <ScopingGroup label={t_i18n("Hunts")} testId="ctem-case-scoping-hunts">
-          {record.hunts.map((hunt, index) => (
-            <li key={`${hunt.source ?? ""}-${index}`} className={SCOPING_ROW}>
-              <span className="min-w-0 break-words font-medium">{hunt.source ?? t_i18n("Hunt")}</span>
-              <span className="min-w-0 break-words text-default-secondary">{hunt.window}</span>
-              <span className="min-w-0 break-words">
-                {hunt.query_summary}
-                {hunt.result && <span className="block text-default-secondary">{hunt.result}</span>}
-              </span>
-            </li>
-          ))}
-        </ScopingGroup>
+        <>
+          <ul id="ctem-case-scoping-hunts" className="flex min-w-0 flex-col gap-1" aria-label={t_i18n("Evidence")} data-testid="ctem-case-scoping-hunts">
+            {hunts.visible.map((hunt, index) => (
+              <HuntLine key={`${hunt.source ?? ""}-${index}`} hunt={hunt} />
+            ))}
+          </ul>
+          <CaseFoldToggle fold={hunts} controls="ctem-case-scoping-hunts" testId="ctem-case-scoping-hunts-more" />
+        </>
       )}
-      {context.length > 0 && (
-        <div className="text-default-secondary" data-testid="ctem-case-scoping-context">
-          {t_i18n("Context read: {fields}", { fields: intl.formatList(context, { type: "conjunction" }) })}
-        </div>
+      {summaryShown && (
+        <p className="min-w-0 line-clamp-2 break-words" data-testid="ctem-case-scoping-summary">
+          {record.summary}
+        </p>
       )}
-      {record.earlier_count > 0 && (
-        <div className="text-default-secondary" data-testid="ctem-case-scoping-earlier">
-          {t_i18n("{count, plural, one {# earlier verdict in the history} other {# earlier verdicts in the history}}", { count: record.earlier_count })}
-        </div>
+      {hasDetails && (
+        <CaseDetailsDisclosure toggleTestId="ctem-case-scoping-details-toggle" panelTestId="ctem-case-scoping-details">
+          <dl className="flex min-w-0 flex-col gap-1">
+            {record.summary && (
+              <ScopingFact label={t_i18n("Summary")} testId="ctem-case-scoping-details-summary">
+                <span className="min-w-0 whitespace-pre-line break-words">{record.summary}</span>
+              </ScopingFact>
+            )}
+            {relevance?.override && (
+              <ScopingFact label={t_i18n("Relevance override")} testId="ctem-case-scoping-override">
+                {relevance.override}
+              </ScopingFact>
+            )}
+            {huntDetails.length > 0 && (
+              <ScopingFact label={t_i18n("Evidence")} testId="ctem-case-scoping-details-hunts">
+                <ul className="flex min-w-0 flex-col gap-0.5">
+                  {huntDetails.map((hunt, index) => (
+                    <li key={`${hunt.source ?? ""}-${index}`} className="min-w-0 break-words">
+                      {[hunt.source ? validationProviderName(hunt.source) || hunt.source : null, hunt.query_summary, hunt.window].filter(Boolean).join(" · ")}
+                    </li>
+                  ))}
+                </ul>
+              </ScopingFact>
+            )}
+            {context.length > 0 && (
+              <ScopingFact label={t_i18n("Context read")} testId="ctem-case-scoping-context">
+                {intl.formatList(context, { type: "conjunction" })}
+              </ScopingFact>
+            )}
+            {record.earlier.length > 0 && (
+              <ScopingFact label={t_i18n("Earlier verdicts")} testId="ctem-case-scoping-earlier">
+                <ul className="flex min-w-0 flex-col gap-0.5">
+                  {record.earlier.map((earlier, index) => (
+                    <li key={`${earlier.at}-${index}`} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                      <span className="font-medium">
+                        {earlier.verdict && earlier.verdict in SCOPING_VERDICT_LABEL
+                          ? t_i18n(SCOPING_VERDICT_LABEL[earlier.verdict as CtemCaseScopingRecord["verdict"]])
+                          : (earlier.verdict ?? t_i18n("Unproven"))}
+                      </span>
+                      <span className="whitespace-nowrap text-default-secondary">{intl.formatDate(earlier.at, caseDateOptions(earlier.at))}</span>
+                      {earlier.summary && <span className="min-w-0 break-words text-default-secondary">{earlier.summary}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </ScopingFact>
+            )}
+          </dl>
+        </CaseDetailsDisclosure>
       )}
-      <CaseRunLink runId={runId} backTo={pathname} testId="ctem-case-scoping-run-link" className="self-start" />
+    </div>
+  );
+}
+
+/** One fact of the scoping Details: its label, then its value, as the gate record's Details draw theirs. */
+function ScopingFact({ label, testId, children }: { label: string; testId: string; children: ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1" data-testid={testId}>
+      <dt className="text-default-secondary">{label}</dt>
+      <dd className="min-w-0 break-words">{children}</dd>
     </div>
   );
 }

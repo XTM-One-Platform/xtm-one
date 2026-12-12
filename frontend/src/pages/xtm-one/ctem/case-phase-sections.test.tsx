@@ -6,7 +6,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import type { CtemCaseEvent, CtemCaseGateRecord, CtemCaseScopingRecord } from "@/hooks/api/useCtemCasesApi";
@@ -28,7 +28,7 @@ vi.mock("@/components/work-items/WorkItemDecisionCard", () => ({
   WorkItemDecisionCard: ({ item }: { item: { id: string } }) => <div data-testid="unified-decision-card" data-item={item.id} />,
 }));
 
-const { CaseClosure, CaseScoping, evidenceRequests } = await import("./CasePhaseSections");
+const { CaseClosure, CaseScoping, evidenceRequests, scopingSummaryAddsValue } = await import("./CasePhaseSections");
 const { isClosureDecision, isScopingDecision } = await import("./CaseWaitingGates");
 
 const RUN_ID = "b9cb1204-01ae-4b4e-bf7c-880b8b027b92";
@@ -170,7 +170,7 @@ describe("Scoping section (#2798)", () => {
     expect(screen.queryByTestId("ctem-case-waiting-gate")).toBeNull();
   });
 
-  it("shows the scoping record on a relevant case with no gate (#4954)", () => {
+  it("draws the record as one decision line: verdict chip, relevance chip, date (#5128)", () => {
     renderWithProviders(
       <MemoryRouter>
         <CaseScoping state="analyzing" gates={[]} history={[]} scoping={scoping({ earlier_count: 1 })} />
@@ -178,30 +178,50 @@ describe("Scoping section (#2798)", () => {
     );
     const record = screen.getByTestId("ctem-case-scoping-verdict");
     expect(record.getAttribute("data-verdict")).toBe("proven affected");
-    expect(record).toHaveTextContent("Proven affected");
-    expect(screen.getByTestId("ctem-case-scoping-relevance")).toHaveTextContent("Relevance 72 against a bar of 60");
-    expect(screen.getByTestId("ctem-case-scoping-factors")).toHaveTextContent("finance targeted");
-    expect(screen.getByTestId("ctem-case-scoping-factors")).toHaveTextContent("Not applicable");
-    expect(screen.getByTestId("ctem-case-scoping-assets")).toHaveTextContent("Primary asset");
-    expect(screen.getByTestId("ctem-case-scoping-hunts")).toHaveTextContent("no hit");
-    expect(screen.getByTestId("ctem-case-scoping-factors")).toHaveTextContent("Score 0.8");
-    expect(screen.getByTestId("ctem-case-scoping-context")).toHaveTextContent("Context read: Sector and Regions: FR");
-    expect(screen.getByTestId("ctem-case-scoping-earlier")).toHaveTextContent("1 earlier verdict in the history");
+    const chip = screen.getByTestId("ctem-case-scoping-verdict-chip");
+    expect(chip).toHaveTextContent("Proven affected");
+    expect(chip.getAttribute("data-tone")).toBe("red");
+    expect(chip.getAttribute("data-icon")).toBe("circle-alert");
+    const relevance = screen.getByTestId("ctem-case-scoping-relevance");
+    expect(relevance).toHaveTextContent("Relevance 72 / 60");
+    expect(relevance.getAttribute("data-tone")).toBe("green");
+    const line = screen.getByTestId("ctem-case-scoping-line");
+    expect(within(line).getByTestId("ctem-case-scoping-at")).toBeInTheDocument();
+    // No grouped grid, no h4 headings (#5128).
+    expect(within(record).queryByRole("heading")).toBeNull();
   });
 
-  it("labels each list of the record with a visible heading (#4954 UX B1)", () => {
+  it.each([
+    ["proven not affected", "green", "circle-check"],
+    ["unproven", "yellow", "circle-question-mark"],
+  ] as const)("draws a %s verdict in its tone and icon (#5128)", (verdict, tone, icon) => {
     renderWithProviders(
       <MemoryRouter>
-        <CaseScoping state="analyzing" gates={[]} history={[]} scoping={scoping()} />
+        <CaseScoping state="analyzing" gates={[]} history={[]} scoping={scoping({ verdict })} />
       </MemoryRouter>,
     );
-    for (const name of ["Relevance factors", "Assets in scope", "Hunts"]) {
-      expect(screen.getByRole("heading", { name })).toBeInTheDocument();
-      expect(screen.getByRole("region", { name })).toBeInTheDocument();
-    }
+    const chip = screen.getByTestId("ctem-case-scoping-verdict-chip");
+    expect(chip.getAttribute("data-tone")).toBe(tone);
+    expect(chip.getAttribute("data-icon")).toBe(icon);
   });
 
-  it("writes the six factors and the profile fields in words, an unknown name as written (#4954 UX B3)", () => {
+  it("leaves the relevance chip out without a score, neutral when not relevant (#5128)", () => {
+    const { unmount } = renderWithProviders(
+      <MemoryRouter>
+        <CaseScoping state="analyzing" gates={[]} history={[]} scoping={scoping({ relevance: { score: null, bar: null, relevant: null, override: null } })} />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByTestId("ctem-case-scoping-relevance")).toBeNull();
+    unmount();
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseScoping state="analyzing" gates={[]} history={[]} scoping={scoping({ relevance: { score: 40, bar: 60, relevant: false, override: null } })} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("ctem-case-scoping-relevance").getAttribute("data-tone")).toBe("neutral");
+  });
+
+  it("draws the applicable factors as chips with their score, never a not-applicable one (#5128)", () => {
     renderWithProviders(
       <MemoryRouter>
         <CaseScoping
@@ -210,21 +230,93 @@ describe("Scoping section (#2798)", () => {
           history={[]}
           scoping={scoping({
             factors: [
+              { name: "Sector", score: 0.8, applicable: true, basis: "finance targeted" },
+              { name: "Region", score: null, applicable: false, basis: null },
               { name: "primary assets", score: 0.9, applicable: true, basis: null },
               { name: "Supply chain", score: 0.4, applicable: true, basis: null },
             ],
-            context_fields: ["primary_assets", "pir_ids", "custom_field"],
           })}
         />
       </MemoryRouter>,
     );
-    const factors = screen.getByTestId("ctem-case-scoping-factors");
-    expect(factors).toHaveTextContent("Primary assets");
-    expect(factors).toHaveTextContent("Supply chain");
-    expect(screen.getByTestId("ctem-case-scoping-context")).toHaveTextContent("Context read: Primary assets, PIRs, and custom_field");
+    const chips = screen.getAllByTestId("ctem-case-scoping-factor").map((chip) => chip.textContent ?? "");
+    expect(chips).toHaveLength(3);
+    expect(chips[0]).toContain("Sector: 0.8");
+    expect(chips[1]).toContain("Primary assets: 0.9");
+    expect(chips[2]).toContain("Supply chain: 0.4");
+    expect(screen.getByTestId("ctem-case-scoping-factors")).not.toHaveTextContent("Region");
+    // The basis is the chip's tip, focusable from the keyboard.
+    expect(screen.getByLabelText("Sector: 0.8. finance targeted")).toBeInTheDocument();
   });
 
-  it("writes the context line with the locale's colon and list separator (#4954 UX r2 B1, r3 B1)", () => {
+  it("draws one line per hunt, its source and result, three before the fold (#5128)", () => {
+    const hunt = (source: string, result: string) => ({ source, query_summary: "process tree", window: "30d", result });
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseScoping
+          state="analyzing"
+          gates={[]}
+          history={[]}
+          scoping={scoping({
+            hunts: [hunt("defender", "2 hosts run it"), hunt("openaev", "no hit"), hunt("Intune", "no hit"), hunt("opencti", "sighted")],
+          })}
+        />
+      </MemoryRouter>,
+    );
+    const lines = screen.getAllByTestId("ctem-case-scoping-hunt");
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toHaveTextContent("2 hosts run it");
+    // Window and query sit in the tip, never on the line.
+    expect(lines[0]).not.toHaveTextContent("process tree");
+    expect(within(lines[0]).getByLabelText(/process tree · 30d/)).toBeInTheDocument();
+    expect(screen.getByTestId("ctem-case-scoping-hunts-more")).toHaveTextContent("Show all (4)");
+  });
+
+  it("shows the summary only when it adds to the hunts and the relevance (#5128)", () => {
+    expect(scopingSummaryAddsValue("Relevant: 72 against a bar of 60.", ["Relevance 72 / 60", "relevant 72 against a bar of 60"])).toBe(false);
+    expect(scopingSummaryAddsValue("No hit", ["no hit"])).toBe(false);
+    expect(scopingSummaryAddsValue("The vulnerable agent runs on the payment gateway only.", ["no hit"])).toBe(true);
+    expect(scopingSummaryAddsValue(null, [])).toBe(false);
+    // The fixture's summary restates the relevance: not drawn, kept in Details.
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseScoping state="analyzing" gates={[]} history={[]} scoping={scoping()} />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByTestId("ctem-case-scoping-summary")).toBeNull();
+    act(() => screen.getByTestId("ctem-case-scoping-details-toggle").click());
+    expect(screen.getByTestId("ctem-case-scoping-details-summary")).toHaveTextContent("Relevant: 72 against a bar of 60.");
+  });
+
+  it("never draws the assets, keeps context and earlier verdicts in a closed Details (#5128)", () => {
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseScoping
+          state="analyzing"
+          gates={[]}
+          history={[]}
+          scoping={scoping({
+            earlier_count: 1,
+            earlier: [{ verdict: "unproven", at: "2026-12-01T09:00:00Z", source: "note", summary: "No read yet." }],
+          })}
+        />
+      </MemoryRouter>,
+    );
+    const section = screen.getByTestId("ctem-case-scoping");
+    expect(section).not.toHaveTextContent("srv-01");
+    expect(section).not.toHaveTextContent("Assets in scope");
+    expect(screen.queryByTestId("ctem-case-scoping-details")).toBeNull();
+    expect(screen.queryByTestId("ctem-case-scoping-context")).toBeNull();
+    const toggle = screen.getByTestId("ctem-case-scoping-details-toggle");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    act(() => toggle.click());
+    expect(screen.getByTestId("ctem-case-scoping-context")).toHaveTextContent("Sector and Regions: FR");
+    expect(screen.getByTestId("ctem-case-scoping-earlier")).toHaveTextContent("Unproven");
+    expect(screen.getByTestId("ctem-case-scoping-earlier")).toHaveTextContent("No read yet.");
+    expect(screen.getByTestId("ctem-case-scoping-details-hunts")).toHaveTextContent("process tree · 30d");
+  });
+
+  it("writes the context with the locale's colon and list separator (#4954 UX r2 B1, r3 B1)", () => {
     const contextText = (locale: string) => {
       const { unmount } = renderWithProviders(
         <MemoryRouter>
@@ -237,6 +329,7 @@ describe("Scoping section (#2798)", () => {
         </MemoryRouter>,
         { locale },
       );
+      act(() => screen.getByTestId("ctem-case-scoping-details-toggle").click());
       const text = screen.getByTestId("ctem-case-scoping-context").textContent ?? "";
       unmount();
       return text;
@@ -246,13 +339,36 @@ describe("Scoping section (#2798)", () => {
     expect(fr).not.toMatch(/[^\u00a0]: fw-paris-01/);
     const ja = contextText("ja");
     expect(ja).toContain("fw-paris-01");
-    expect(ja).not.toContain(", ");
-    // r3 B1: conjunction, not unit: the ja fields are separated by 、, never run together with spaces.
     expect(ja.match(/、/g)?.length).toBe(2);
     expect(fr).toMatch(/Secteur, Régions et Actifs primaires/);
   });
 
-  it("shows an older case's verdict note alone, no figure invented (#4954)", () => {
+  it("fits case 746ef85e in two visible lines: verdict, one hunt (#5128 DoD 7)", () => {
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseScoping
+          state="analyzing"
+          gates={[]}
+          history={[]}
+          scoping={scoping({
+            relevance: null,
+            factors: [],
+            hunts: [{ source: "defender", query_summary: "device inventory", window: "30d", result: "1 device runs the affected version" }],
+            summary: "1 device runs the affected version",
+          })}
+        />
+      </MemoryRouter>,
+    );
+    const record = screen.getByTestId("ctem-case-scoping-verdict");
+    expect(screen.getByTestId("ctem-case-scoping-line")).toBeInTheDocument();
+    expect(screen.getAllByTestId("ctem-case-scoping-hunt")).toHaveLength(1);
+    expect(screen.queryByTestId("ctem-case-scoping-relevance")).toBeNull();
+    expect(screen.queryByTestId("ctem-case-scoping-factors")).toBeNull();
+    expect(screen.queryByTestId("ctem-case-scoping-summary")).toBeNull();
+    expect(record).not.toHaveTextContent("srv-01");
+  });
+
+  it("marks an older case's verdict read from a note as a chip on its line, no figure invented (#4954)", () => {
     renderWithProviders(
       <MemoryRouter>
         <CaseScoping
@@ -266,57 +382,26 @@ describe("Scoping section (#2798)", () => {
     expect(screen.getByTestId("ctem-case-scoping-verdict").getAttribute("data-source")).toBe("note");
     expect(screen.getByTestId("ctem-case-scoping-summary")).toHaveTextContent("Verdict scoping: unproven. No read.");
     expect(screen.queryByTestId("ctem-case-scoping-relevance")).toBeNull();
-    expect(screen.queryByTestId("ctem-case-scoping-earlier")).toBeNull();
-    // Retest (d): the verdict says in words it was read from a case note, next to its date.
-    expect(screen.getByTestId("ctem-case-scoping-from-note")).toHaveTextContent("Read from a case note");
+    expect(within(screen.getByTestId("ctem-case-scoping-line")).getByTestId("ctem-case-scoping-from-note")).toHaveTextContent("Read from a case note");
   });
 
-  it("opens the analyst run the record names, and no run link without one (#4954 retest b)", () => {
-    const { unmount } = renderWithProviders(
+  it("draws no run link, whatever run the record names (#5128)", () => {
+    renderWithProviders(
       <MemoryRouter initialEntries={["/ctem/cases/case-1"]}>
         <CaseScoping state="analyzing" gates={[]} history={[]} scoping={scoping()} />
       </MemoryRouter>,
     );
-    const section = screen.getByTestId("ctem-case-scoping");
-    const links = within(section).getAllByRole("link", { name: "Open the run" });
-    expect(links).toHaveLength(1);
-    expect(links[0]).toHaveAttribute("href", `/operations/executions/${RUN_ID}`);
-    // A structured record is never marked as read from a note.
+    expect(screen.queryByRole("link", { name: "Open the run" })).toBeNull();
+    expect(screen.getByTestId("ctem-case-scoping")).not.toHaveTextContent("Open the run");
     expect(screen.queryByTestId("ctem-case-scoping-from-note")).toBeNull();
-    unmount();
-
-    renderWithProviders(
-      <MemoryRouter>
-        <CaseScoping state="analyzing" gates={[]} history={[]} scoping={scoping({ refs: { run_id: null, task_id: null, stix_ids: [] } })} />
-      </MemoryRouter>,
-    );
-    expect(screen.queryByRole("link", { name: "Open the run" })).toBeNull();
   });
 
-  it("draws no run link for the short run id a note names (#4954 UX r1 B1)", () => {
-    renderWithProviders(
-      <MemoryRouter>
-        <CaseScoping
-          state="resolved"
-          gates={[]}
-          history={[]}
-          scoping={scoping({ source: "note", refs: { run_id: "1a2b3c4d", task_id: null, stix_ids: [] } })}
-        />
-      </MemoryRouter>,
-    );
-    expect(screen.queryByRole("link", { name: "Open the run" })).toBeNull();
-    expect(screen.queryByTestId("ctem-case-scoping-run-link")).toBeNull();
-  });
-
-  it("writes the case run link in CaseRunLink alone (#4954 UX r1 B3)", () => {
+  it("draws no 'Open the run' anywhere in the CTEM pages (#5128)", () => {
     const dir = join(process.cwd(), "src/pages/xtm-one/ctem");
     const writers = readdirSync(dir)
       .filter((name) => /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name))
-      .filter((name) => {
-        const source = readFileSync(join(dir, name), "utf8");
-        return source.includes("/operations/executions/") && source.includes('backLabel: "Back to Case"');
-      });
-    expect(writers).toEqual(["CaseRunLink.tsx"]);
+      .filter((name) => readFileSync(join(dir, name), "utf8").includes('"Open the run"'));
+    expect(writers).toEqual([]);
   });
 
   it("translates the from-a-note marker in every catalog (#4954 retest d)", () => {
@@ -385,20 +470,15 @@ describe("Re-test and closure section (#2798)", () => {
       "Proven affected",
       "Proven not affected",
       "Unproven",
-      "Relevance {score} against a bar of {bar}",
+      "Relevance {score} / {bar}",
       "Relevance {score}",
-      "Override: {reason}",
-      "Relevance factors",
-      "Factor",
-      "Not applicable",
-      "Assets in scope",
-      "Asset",
-      "Primary asset",
-      "Hunts",
+      "Relevance override",
       "Hunt",
-      "Context read: {fields}",
+      "Evidence",
+      "Summary",
+      "Context read",
+      "Earlier verdicts",
       "{label}: {value}",
-      "{count, plural, one {# earlier verdict in the history} other {# earlier verdicts in the history}}",
     ];
     for (const catalog of [en, fr, es, ja] as Record<string, string>[])
       for (const key of keys) expect(catalog[key], `${key} is in every catalog`).toBeTruthy();

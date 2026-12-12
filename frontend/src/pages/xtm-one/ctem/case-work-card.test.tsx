@@ -70,12 +70,12 @@ describe("CaseWorkCard", () => {
     expect(screen.getByRole("button", { name: "Switch on" })).toBeInTheDocument();
   });
 
-  it("names the agent of a failed run and opens the run", () => {
+  it("names the agent of a failed run, with no link to the run (#5128)", () => {
     const run = { id: "r1", agent_id: "a2", agent_name: "My agent", status: "failed", created_at: "2026-11-22T10:00:00Z", completed_at: "2026-11-22T10:05:00Z", outcome: "failed" };
     renderCard(<CaseWorkCard work={{ kind: "failed", run, automations: [{ ...OFF, enabled: true }] }} loopFleetId={null} />);
     expect(screen.getByText("Worked by My agent (SOC fleet)")).toBeInTheDocument();
-    expect(screen.getByTestId("ctem-case-work-state").textContent).toMatch(/failed/);
-    expect(screen.getByRole("button", { name: "Open the run" })).toBeInTheDocument();
+    expect(screen.getByTestId("ctem-case-work-state")).toHaveTextContent("The last run failed.");
+    expect(screen.queryByRole("button", { name: "Open the run" })).toBeNull();
   });
 
   it("shows the open gate's question and its decision when the loop waits on a person", () => {
@@ -110,7 +110,7 @@ describe("CaseWorkCard", () => {
     const last = screen.getByTestId("ctem-case-work-last-run");
     expect(last).toHaveTextContent("Last run by Triage");
     expect(last).toHaveTextContent(/succeeded/i);
-    expect(screen.getByRole("button", { name: "Open the run" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open the run" })).toBeNull();
   });
 
   it("names the other enabled automations behind and N more", () => {
