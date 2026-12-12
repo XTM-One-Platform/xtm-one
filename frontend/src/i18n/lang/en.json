@@ -24352,7 +24352,6 @@
   "Not affected (exposure)": "Not affected",
   "Not proven (exposure)": "Not proven",
   "Exposure (case fact)": "Exposure",
-  "Exposure (finding kind)": "Exposure",
   "Assets (case fact)": "Assets",
   "Primary assets (case fact)": "Primary assets",
   "Pick a day from {first} to {last}.": "Pick a day from {first} to {last}.",
@@ -24426,13 +24425,8 @@
   "Role added": "Role added",
   "Role removed": "Role removed",
   "The roles could not be updated": "The roles could not be updated",
-  "Code flaw": "Code flaw",
-  "Misconfiguration": "Misconfiguration",
-  "Search cases by title": "Search cases by title",
-  "Search findings": "Search findings",
-  "No case matches this search": "No case matches this search",
-  "No finding matches these filters": "No finding matches these filters",
-  "No finding on this asset.": "No finding on this asset.",
-  "No open case on the assets of this group.": "No open case on the assets of this group.",
-  "No finding on the assets of this group.": "No finding on the assets of this group."
+  "Managed webhooks": "Managed webhooks",
+  "Deleted assignment": "Deleted assignment",
+  "The assignment this webhook fed was deleted: remove the webhook.": "The assignment this webhook fed was deleted: remove the webhook.",
+  "The assignment this webhook fed was deleted: an integration manager can remove the webhook.": "The assignment this webhook fed was deleted: an integration manager can remove the webhook."
 }
