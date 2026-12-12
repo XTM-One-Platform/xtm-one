@@ -169,7 +169,7 @@ async def test_a_run_saves_a_version_with_the_sync_provenance(monkeypatch, stubs
     assert (result["added"], result["version"], result["error"]) == (1, 8, None)
     basis = stubs["saved"][0]["sources"]["assets_exposure"]["basis"]
     assert basis.startswith(f"scheduled sync {sync.id} saved by admin@example.com; import of assets")
-    assert stubs["saved"][0]["source"] == "draft"
+    assert stubs["saved"][0]["source"] == "import"
     assert stubs["audit"][0]["entity_type"] == "organization_context_sync"
     assert sync.last_result["added"] == 1 and sync.last_run_at is not None
     assert stubs["locks"] == set()
