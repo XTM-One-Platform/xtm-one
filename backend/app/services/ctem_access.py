@@ -37,6 +37,7 @@ from typing import Any, Literal
 from sqlalchemy import cast, func, select
 from sqlalchemy.dialects.postgresql import JSONB
 
+from app.core.json_sql import when_json_parseable
 from app.models.group import Group, GroupMember
 from app.models.role import GroupRole, Role
 from app.services.capabilities import (
@@ -161,7 +162,10 @@ async def signal_reader(db: Any, user: object) -> str | None:
 
 def decide_groups_query() -> Any:
     """The groups carrying a role with ``ctem.cases.decide``: ``SELECT groups.id, groups.name``, by name."""
-    carries_decide = cast(Role.capabilities, JSONB).contains(cast(func.to_jsonb(CTEM_CASES_DECIDE), JSONB))
+    carries_decide = when_json_parseable(
+        Role.capabilities,
+        cast(Role.capabilities, JSONB).contains(cast(func.to_jsonb(CTEM_CASES_DECIDE), JSONB)),
+    )
     deciding = (
         select(GroupRole.id)
         .join(Role, Role.id == GroupRole.role_id)
