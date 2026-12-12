@@ -40,6 +40,7 @@ from app.core.config import settings
 from app.core.feature_flags import FeatureFlag
 from app.models.agent_skill import INTERNAL_SKILL_TAG
 from app.models.general_assistant_config import DEFAULT_GA_BUILTIN_TOOL_IDS, DEFAULT_MAX_ITERATIONS
+from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
 
 logger = logging.getLogger(__name__)
 
@@ -1007,7 +1008,9 @@ BUILTIN_AGENTS: list[dict] = [
             "opencti-assistant": "transfer",
             "ctem-assistant": "transfer",
         },
-        "builtin_tool_ids": ["web_fetch"],
+        # The inventory reads the persona cites (search_software), no write (#5222).
+        "builtin_tool_ids": ["web_fetch", "inventory"],
+        "builtin_allowed_tools": {"inventory": list(INVENTORY_QUERY_TOOLS)},
         "integration_template_bindings": ["opencti"],
         # A hunt package is knowledge, staged in a draft for review; a platform
         # setting (vocabulary, entity setting, workflow status, decay, retention,
@@ -1757,7 +1760,9 @@ BUILTIN_AGENTS: list[dict] = [
                 "analysis indicates Splunk SPL queries should be generated"
             ),
         },
-        "builtin_tool_ids": [],
+        # The inventory reads the persona cites (search_software), no write (#5222).
+        "builtin_tool_ids": ["inventory"],
+        "builtin_allowed_tools": {"inventory": list(INVENTORY_QUERY_TOOLS)},
         "integration_template_bindings": [],
     },
     {

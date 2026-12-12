@@ -48,11 +48,11 @@ The organization profile is one shared context for the whole platform. Every imp
 
 This applies to the organization context only. Agent integrations, dashboards and every other feature keep each user's own permissions.
 
-A CSV upload and a row typed by hand read no platform, so they carry the shared-visibility sentence only. The agent tools of the **Organization context** group (`update_organization`, `upsert_inventory_rows`, `run_inventory_import`, `create_inventory_sync`, `run_inventory_sync`, `propose_organization_context_change`) state the same in their description, and their previews and results carry the notice, so the agent tells the person before it applies.
+A CSV upload and a row typed by hand read no platform, so they carry the shared-visibility sentence only. The profile writes of the company context (`update_organization`, `propose_organization_context_change`) and the inventory writes of the **Inventory and findings** tile (`upsert_inventory_rows`, `run_inventory_import`, `create_inventory_sync`, `run_inventory_sync`) state the same in their description, and their previews and results carry the notice, so the agent tells the person before it applies.
 
 ## Let an agent edit the profile
 
-Reading the profile needs nothing. Changing it is the **Organization Profile Editing** built-in tool group (`organization_context`), off by default and marked administrator-only in an agent's built-in tools:
+Reading the profile needs nothing. Changing it rides with the agent's **company context** checkbox: no tool group of its own. Every agent the company context is on for is offered `update_organization`, refused at the call unless the person it acts for is an administrator; an administrator's turn also gets the other profile functions below. The inventory writes (`upsert_inventory_rows`, `remove_inventory_rows`, `run_inventory_import` and the sync tools) belong to the **Inventory and findings** built-in tool tile, with the inventory reads and the exposure findings; anyone can add the tile, and each write is refused at the call unless the acting person is an administrator. The CTEM settings are written by the **Signals** tile (`update_ctem_signals_settings`) and the **CTEM** tile (`update_ctem_cases_settings`); `update_organization` refuses them and names the tool that owns them. The former **Organization Profile Editing** group (`organization_context`) is retired: an agent that held it now holds **Inventory and findings**, and keeps the profile functions through its company context.
 
 - `update_organization` saves field changes at once, on your profile or a tracked organization's: the whole new value of each field with its basis. Each value is validated like this form. The change is a new saved version authored by the administrator the agent acts for, the agent's name and the basis kept per field, so **Saved versions** below can roll it back. Each save writes an audit log entry.
 - `propose_organization_context_change` records a proposal an administrator accepts or rejects here instead.
@@ -67,11 +67,11 @@ Reading the profile needs nothing. Changing it is the **Organization Profile Edi
 
 The row and import tools preview by default: they answer what would be added, updated, left unchanged, removed or refused, with the reasons, and save nothing. With `apply` set to true they save a new version, authored by the administrator the agent acts for, with the agent and the counts kept as the basis.
 
-Only an administrator can add the group to an agent. The tools are offered only on a turn that acts for an administrator: the verified caller in chat, the run's acting user in an assignment. A non-administrator talking to the same agent does not get them, and a direct call is refused ("only an administrator can change the organization profile"); an identity the platform cannot resolve is refused too. The built-in CTEM Assistant and the Platform Health orchestrator keep their proposal tool without the group.
+The profile and inventory writes are applied only on a turn that acts for an administrator: the verified caller in chat, the run's acting user in an assignment. A non-administrator talking to the same agent does not get them, and a direct call is refused ("only an administrator can change the organization profile"); an identity the platform cannot resolve is refused too. The built-in CTEM Assistant and the Platform Health orchestrator keep their proposal tool without the group.
 
 ## Fill the profile with an agent
 
-An agent bound to the integration (read-only is enough) and to **Organization Profile Editing** fills a section from any platform the integration reaches: an endpoint manager, an EDR, a cloud inventory, a CMDB.
+An agent bound to the integration (read-only is enough), with its company context on and the **Inventory and findings** tile, fills a section from any platform the integration reaches: an endpoint manager, an EDR, a cloud inventory, a CMDB.
 
 **Intune.** Bind the agent to the Microsoft Intune integration and ask:
 
@@ -102,7 +102,7 @@ keep it in sync every day at 06:00 Paris time with create_inventory_sync, then
 run it once now with run_inventory_sync and report the counts.
 ```
 
-**In one click.** On **Settings > Organization**, **Draft > From a connected integration** opens a dialog: pick a connected integration, turn on **Keep the assets in sync every day** if you want the scheduled assignment, then **Open the chat**. The chat opens with the agent and its preview instruction ready to send; nothing is saved until you confirm in the chat. The dialog calls `POST /api/v1/organization-context/fill-agent`, which, with an `integration_id`, creates that agent for you: bound to the integration read-only and to **Organization Profile Editing**, its persona and its first prompt written for the platform (Intune devices are mapped on the server, any other platform's devices are mapped by the agent with their own id as `external_id`). With `schedule` true it also creates the assignment **Keep my assets in sync from <integration>** (`cron` `0 6 * * *` by default, `timezone` optional). A second call for the same integration reuses the agent and the assignment. The call creates nothing when AI is off or unlicensed.
+**In one click.** On **Settings > Organization**, **Draft > From a connected integration** opens a dialog: pick a connected integration, turn on **Keep the assets in sync every day** if you want the scheduled assignment, then **Open the chat**. The chat opens with the agent and its preview instruction ready to send; nothing is saved until you confirm in the chat. The dialog calls `POST /api/v1/organization-context/fill-agent`, which, with an `integration_id`, creates that agent for you: bound to the integration read-only and to the **Inventory and findings** tile, its persona and its first prompt written for the platform (Intune devices are mapped on the server, any other platform's devices are mapped by the agent with their own id as `external_id`). With `schedule` true it also creates the assignment **Keep my assets in sync from <integration>** (`cron` `0 6 * * *` by default, `timezone` optional). A second call for the same integration reuses the agent and the assignment. The call creates nothing when AI is off or unlicensed.
 
 ## Sources
 
