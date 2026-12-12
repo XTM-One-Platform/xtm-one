@@ -21353,7 +21353,6 @@
   "{count, plural, one {# synced row kept the values its source sends} other {# synced rows kept the values their source sends}}": "{count, plural, other {# 件の同期された行はソースが送信する値を保持しました}}",
   "Keep as is": "変更しない",
   "{count, plural, one {Applies to # row. A synced row keeps the values its source sends.} other {Applies to # rows. A synced row keeps the values its source sends.}}": "{count, plural, other {# 行に適用されます。同期された行はソースが送信する値を保持します。}}",
-  "Left empty, each row keeps its owner.": "空欄の場合、各行は現在の所有者を保持します。",
   "Your reply suggestion choice was not changed": "返信候補の設定は変更されませんでした",
   "Reply suggestions": "返信候補",
   "Once an agent has answered, the message box proposes what you would likely ask next. Press Tab to use it, then Enter to send.": "エージェントが回答すると、メッセージ欄に次に尋ねそうな内容が表示されます。Tab キーで使用し、Enter キーで送信します。",
@@ -21588,7 +21587,6 @@
   "Where it runs, for example Production.": "稼働場所 (例: 本番)。",
   "Production, staging, development, test or other. CTEM agents read it to tell a production asset from a test one. Left empty, no environment is set.": "本番、ステージング、開発、テスト、その他のいずれかです。CTEM エージェントは本番アセットとテストアセットを区別するために使います。空欄の場合、環境は設定されません。",
   "The team or person who fixes its exposures, for example Payments team.": "露出を修正するチームまたは担当者 (例: 決済チーム)。",
-  "A team name or an email address. CTEM cases on this row name the owner as the one to act. Left empty, the cases name no owner.": "チーム名またはメールアドレス。この行の CTEM ケースは、対応者としてこのオーナーを示します。空欄の場合、ケースにオーナーは示されません。",
   "The group of the business service this asset serves.": "このアセットが支えるビジネスサービスのグループ。",
   "Groups gather the assets of one business service, so cases and briefings can be read per group. Left empty, the asset belongs to no group.": "グループは 1 つのビジネスサービスのアセットをまとめ、ケースやブリーフィングをグループ単位で確認できるようにします。空欄の場合、アセットはどのグループにも属しません。",
   "Announced to the loop by the catch-up pass": "キャッチアップ処理でループに通知しました",
@@ -24391,5 +24389,10 @@
   "Connect OpenCRQ": "OpenCRQを接続",
   "Waiting for AI": "AIの利用待ち",
   "Unify OpenCTI, OpenAEV and OpenCRQ into a single continuous threat exposure management loop: discovery, validation, risk quantification and mobilization.": "OpenCTI、OpenAEV、OpenCRQを単一の継続的脅威エクスポージャー管理ループに統合：ディスカバリー、検証、リスク定量化、モビライゼーション。",
-  "Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ": "Filigran製：OpenCTI、OpenAEV、OpenCRQを開発したチーム"
+  "Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ": "Filigran製：OpenCTI、OpenAEV、OpenCRQを開発したチーム",
+  "Remove the owner set on the rows": "行に設定した所有者を削除",
+  "{count, plural, one {The owner of # row was not saved.} other {The owners of # rows were not saved.}}": "{count, plural, other {# 行の所有者を保存できませんでした。}}",
+  "The owner could not be loaded. The other fields still save.": "所有者を読み込めませんでした。その他の項目は保存できます。",
+  "Kept as is, each row keeps its owner.": "変更しない場合、各行は現在の所有者を保持します。",
+  "A team or a person of this platform. CTEM cases name the owner as the one to act. An asset without an owner of its own takes its group's owner, else the default case owner.": "このプラットフォームのチームまたは人。CTEM ケースは所有者を対応者として示します。所有者が設定されていない資産はグループの所有者を引き継ぎ、なければケースの既定の所有者になります。"
 }
