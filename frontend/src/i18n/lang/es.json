@@ -24438,5 +24438,13 @@
   "Discard your changes?": "¿Descartar los cambios?",
   "Your edit of {filename} is not saved.": "Su edición de {filename} no está guardada.",
   "Saved as a new version": "Guardado como nueva versión",
-  "This version is not stored yet.": "Esta versión aún no está guardada."
+  "This version is not stored yet.": "Esta versión aún no está guardada.",
+  "Share {filename}": "Compartir {filename}",
+  "Access is granted here, to this artifact and every version of it, never to the conversation it came from. Everyone with access can open, copy and export it; editors can also save new versions.": "El acceso se concede aquí, a este artefacto y a todas sus versiones, nunca a la conversación de la que procede. Quien tenga acceso puede abrirlo, copiarlo y exportarlo; los editores también pueden guardar nuevas versiones.",
+  "Company-managed artifact": "Artefacto gestionado por la empresa",
+  "Anyone else who opens it is told the artifact is not available.": "A cualquier otra persona que lo abra se le indica que el artefacto no está disponible.",
+  "Open, copy and export every version": "Abrir, copiar y exportar cada versión",
+  "Also save new versions": "También guardar nuevas versiones",
+  "Artifacts shared with me": "Artefactos compartidos conmigo",
+  "This artifact is not available.": "Este artefacto no está disponible."
 }
