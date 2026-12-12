@@ -102,13 +102,13 @@ ORGANIZATION_RESTORE_TOOL = "restore_organization_version"
 _PROPOSAL_STATUSES = ("pending", "accepted", "rejected")
 _SOURCE = f"builtin:{ORGANIZATION_CONTEXT_WRITE_GROUP}"
 REFUSAL = "Refused: only an administrator can change the organization profile."
-#: The shared-context warning of every organization context import, sync and write (#11994): one text,
-#: the one Settings > Organization shows. The agent tells the person before it applies.
+#: The shared-inventory warning of every inventory import, sync and write (#11994; named for the inventory
+#: since #5222): one text, the one Settings > Organization shows. The agent tells the person before it applies.
 SHARED_CONTEXT_NOTICE = (
-    "Shared organization context: data is read from the source platform with the permissions of the person "
+    "Shared inventory: data is read from the source platform with the permissions of the person "
     "who sets up this import or sync; the source platform's access rules, including organization segregation "
-    "and markings, are not carried over; once saved, the organization context is visible to every user and "
-    "every agent of this platform. This applies to the organization context only: agent integrations, "
+    "and markings, are not carried over; once saved, the inventory is visible to every user and "
+    "every agent of this platform. This applies to the inventory only: agent integrations, "
     "dashboards and every other feature keep each user's own permissions. Tell the person before you apply."
 )
 #: The same three facts, short, at the end of each tool description (the schema budget is shared).
@@ -118,10 +118,10 @@ SHARED_CONTEXT_CLAUSE = (
 
 #: Built-in groups only an administrator may bind to an agent.
 #: ``user_admin`` (``builtin_tools/user_admin.py``) is named here by its id, not
-#: imported, so this module stays the single owner of the set.
-ADMIN_BOUND_BUILTIN_TOOL_IDS: frozenset[str] = frozenset(
-    {ORGANIZATION_CONTEXT_WRITE_GROUP, INVENTORY_WRITE_GROUP, "user_admin"}
-)
+#: imported, so this module stays the single owner of the set. Since #5222 the
+#: ``inventory`` tile is bound by anyone (its writes refuse per call for a
+#: non-administrator) and ``organization_context`` is a retired id renamed to it.
+ADMIN_BOUND_BUILTIN_TOOL_IDS: frozenset[str] = frozenset({"user_admin"})
 
 
 def former_names(name: str) -> tuple[str, ...]:
@@ -213,6 +213,12 @@ def build_organization_context_write_tools(
             author = uuid.UUID(str(user_id))
         except ValueError:
             return REFUSAL
+        from .ctem_settings import owned_field_refusal
+
+        # #5222 S3: a CTEM setting belongs to its tile's write, named in the refusal.
+        owned = owned_field_refusal(list(changes or [])) if not str(organization or "").strip() else None
+        if owned is not None:
+            return f"Not saved: {owned}"
         try:
             async with async_session() as db:
                 # Read again at the call: a role taken away since the turn began refuses.
@@ -628,11 +634,13 @@ def build_organization_context_write_tools(
                 if plan.error or not apply:
                     return json.dumps(answer, default=str)
                 if plan.on_records:
+                    # #5173: the findings layer first, kept even when the asset lock is busy.
+                    await imp.keep_findings_layer(db, plan, user_id=person.id)
                     # Assets and asset groups (#1543): row writes on the records, never a profile version.
                     written = await imp.apply_record_import(
                         db, plan, actor=(f"agent:{agent_name}" if agent_name else f"agent:{person.id}")[:120]
                     )
-                    if plan.software:  # #5219: an inventory write records no finding
+                    if plan.software or plan.findings:  # #5136: findings without a software inventory too
                         written += await imp.store_endpoint_software(db, plan, user_id=person.id)
                     await db.commit()
                     answer.update(applied=bool(written))
@@ -1419,6 +1427,40 @@ def _of_group(
             executor.unregister(former)
     source = f"builtin:{group}"
     return [dataclasses.replace(d, source=source) for d in kept], executor
+
+
+def build_company_context_write_tools(
+    *,
+    user_id: str | None,
+    caller_is_admin: bool,
+    agent_name: str = "",
+    conversation_id: str | None = None,
+    include_proposal: bool = True,
+) -> tuple[list[ToolDefinition], CallableToolExecutor]:
+    """The profile writes the company context checkbox carries (#5222), no tile of their own.
+
+    Every agent the company context is on for offers ``update_organization``; a
+    call is refused unless the person the turn or run acts for is an
+    administrator, read again at the call. An administrator's turn also gets
+    the other profile functions of the retired ``organization_context`` tile,
+    so no binding of it loses a tool.
+    """
+    defs, executor = build_organization_context_write_tools(
+        user_id=user_id,
+        caller_is_admin=caller_is_admin,
+        agent_name=agent_name,
+        conversation_id=conversation_id,
+        include_proposal=include_proposal,
+    )
+    if caller_is_admin and user_id:
+        return defs, executor
+    kept = [d for d in defs if d.name == ORGANIZATION_UPDATE_TOOL]
+    for definition in defs:
+        if definition.name != ORGANIZATION_UPDATE_TOOL:
+            executor.unregister(definition.name)
+            for former in definition.aliases:
+                executor.unregister(former)
+    return kept, executor
 
 
 def build_inventory_write_tools(

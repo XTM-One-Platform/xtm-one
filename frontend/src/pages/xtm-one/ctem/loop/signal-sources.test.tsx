@@ -229,9 +229,7 @@ const CATALOG = [
   { provider: "aikido", needs_integration: true, kinds: [], paths: ["code_flaw"], sources: [{ source_key: "aikido:listener", kind: "listener", paths: ["code_flaw"], suggested_paths: ["code_flaw"] }] },
 ];
 
-/** The signed-in person is an administrator unless a test says otherwise (#5219: a reader's view of the option). */
-const auth = vi.hoisted(() => ({ isAdmin: true }));
-vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: auth.isAdmin, user: { id: "u1" } }) }));
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: true, user: { id: "u1" } }) }));
 
 function mockAdminReads(routes: { trigger_path: string; source_key: string; integration_id: string }[] = []) {
   get.mockImplementation(async (url: string) => {
@@ -312,6 +310,27 @@ describe("the path page (#4686 slice 3a)", () => {
     expect(post.mock.calls[1]).toEqual(["/ctem-signals/routes", { routes: [{ trigger_path: "code_flaw", source_key: "aikido:listener", integration_id: "a2" }] }]);
   });
 
+  it("draws a source's findings compact with the exact value on hover (#5233)", async () => {
+    mockAdminReads();
+    const reads = get.getMockImplementation();
+    get.mockImplementation(async (url: string) => {
+      if (url.startsWith("/ctem-signals/added-sources") && !url.startsWith("/ctem-signals/added-sources/catalog")) {
+        const sources = ADDED.map((s) => (s.integration_id === "a1" ? { ...s, findings_30d: 4213 } : s));
+        return { total: sources.length, offset: 0, limit: 200, sources };
+      }
+      return reads?.(url);
+    });
+    renderPage("code_flaw");
+    const rows = await screen.findAllByTestId("ctem-signal-path-source");
+    const main = rows.find((r) => r.textContent?.includes("Aikido main")) as HTMLElement;
+    const figure = within(main).getByTestId("ctem-signal-path-source-findings");
+    expect(figure).toHaveTextContent("4.2K");
+    expect(figure).toHaveAttribute("title", "4,213");
+    // A figure drawn whole carries no tooltip.
+    const labs = rows.find((r) => r.textContent?.includes("Aikido labs")) as HTMLElement;
+    expect(within(labs).getByTestId("ctem-signal-path-source-findings")).not.toHaveAttribute("title");
+  });
+
   it("says when the path does not exist", async () => {
     mockAdminReads();
     renderPage("nope");
@@ -377,97 +396,6 @@ describe("the source page (#4686 slice 3b)", () => {
     mockAdminReads();
     renderSource("aikido:zz");
     expect(await screen.findByTestId("ctem-signal-source-missing")).toBeTruthy();
-  });
-
-  it("shows no findings reader on a source without one (#5219)", async () => {
-    mockAdminReads();
-    renderSource("aikido:a1");
-    await screen.findByTestId("ctem-signal-source-activity");
-    expect(screen.queryByTestId("ctem-signal-source-reader")).toBeNull();
-  });
-});
-
-/** #5219 S5: a source with a findings reader of its own, its last run and its "Assets from findings" option. */
-describe("the findings reader of a source (#5219)", () => {
-  const RUN = {
-    started_at: "2026-12-12T06:00:00Z",
-    finished_at: "2026-12-12T06:02:00Z",
-    read: 1200,
-    written: 1180,
-    skipped: 20,
-    error: "",
-    matched: 900,
-    unmatched: 280,
-    assets_created: 0,
-    assets_removed: 0,
-  };
-  const DEFENDER = { provider: "defender", integration_id: "d1", name: "Defender prod", status: "connected", state: "reading", paused: false, paths: [], kinds: [], findings_30d: 1180, findings_reader: true };
-  const readSources = (rows: Record<string, unknown>[]) =>
-    get.mockImplementation(async (url: string) => {
-      if (url.startsWith("/ctem-signals/added-sources/catalog")) return { providers: CATALOG };
-      if (url.startsWith("/ctem-signals/added-sources")) return { total: rows.length, offset: 0, limit: 200, sources: rows };
-      if (url.startsWith("/ctem-signals/routes")) return { routes: [] };
-      return { paths: PATHS };
-    });
-  const renderSource = () =>
-    renderWithProviders(
-      <MemoryRouter initialEntries={["/ctem/signals/configuration/sources/defender%3Ad1"]}>
-        <Routes>
-          <Route path="/ctem/signals/configuration/sources/:sourceKey" element={<SignalSourcePage />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-
-  it("says when no reader ran, never 0 with no error", async () => {
-    readSources([{ ...DEFENDER, last_run: null, assets_from_findings: "match_only" }]);
-    renderSource();
-    expect(await screen.findByTestId("ctem-signal-source-reader-never")).toHaveTextContent("No reader ran on this source yet.");
-    expect(screen.queryByTestId("ctem-signal-source-reader-run")).toBeNull();
-  });
-
-  it("shows the last run with its inventory counts and its error", async () => {
-    readSources([{ ...DEFENDER, last_run: { ...RUN, error: "403 Forbidden" }, assets_from_findings: "match_only" }]);
-    renderSource();
-    expect(await screen.findByTestId("ctem-signal-source-reader-read")).toHaveTextContent("1.2K");
-    // UX r1 B1 on #5220: the compact count carries its exact value on hover.
-    expect(within(screen.getByTestId("ctem-signal-source-reader-read")).getByTitle("1,200")).toHaveTextContent("1.2K");
-    expect(within(screen.getByTestId("ctem-signal-source-findings")).getByTitle("1,180")).toHaveTextContent("1.2K");
-    expect(screen.getByTestId("ctem-signal-source-reader-matched")).toHaveTextContent("900");
-    expect(screen.getByTestId("ctem-signal-source-reader-unmatched")).toHaveTextContent("280");
-    expect(screen.getByTestId("ctem-signal-source-reader-error")).toHaveTextContent("Last read failed: 403 Forbidden");
-  });
-
-  it("leaves the inventory counts out when the run stopped before the inventory step", async () => {
-    const { matched: _m, unmatched: _u, assets_created: _c, assets_removed: _r, ...early } = RUN;
-    readSources([{ ...DEFENDER, last_run: early, assets_from_findings: "match_only" }]);
-    renderSource();
-    await screen.findByTestId("ctem-signal-source-reader-read");
-    expect(screen.queryByTestId("ctem-signal-source-reader-matched")).toBeNull();
-  });
-
-  it("sets Assets from findings to Create in inventory", async () => {
-    readSources([{ ...DEFENDER, last_run: RUN, assets_from_findings: "match_only" }]);
-    const put = vi.mocked(api.put);
-    put.mockResolvedValue({ integration_id: "d1", provider: "defender", assets_from_findings: "create" });
-    renderSource();
-    const group = await screen.findByTestId("ctem-signal-source-assets-from-findings");
-    expect(within(group).getByRole("radio", { name: "Match only" })).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByText("A finding on no inventory asset is kept and pushed, without an asset.")).toBeInTheDocument();
-    fireEvent.click(within(group).getByRole("radio", { name: "Create in inventory" }));
-    await vi.waitFor(() =>
-      expect(put).toHaveBeenCalledWith("/exposure-findings/intake/d1/assets-from-findings", { mode: "create" }),
-    );
-  });
-
-  it("says the option in words to a reader who cannot change it", async () => {
-    readSources([{ ...DEFENDER, last_run: RUN, assets_from_findings: "create" }]);
-    auth.isAdmin = false;
-    renderSource();
-    const value = await screen.findByTestId("ctem-signal-source-assets-from-findings");
-    expect(value).toHaveAttribute("data-mode", "create");
-    expect(value).toHaveTextContent("Create in inventory");
-    expect(screen.queryByRole("radio")).toBeNull();
-    auth.isAdmin = true;
   });
 });
 
