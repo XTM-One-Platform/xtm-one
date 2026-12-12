@@ -446,6 +446,9 @@ _ROLE_GATES = {
     # are for an administrator only, as their REST routes (#2830): _admin
     # re-reads the acting person's role at the call.
     ("services/builtin_tools/ctem_admin.py", "_admin"): 1,
+    # update_ctem_signals_settings / update_ctem_cases_settings are for an administrator only, as the
+    # profile save (#5222): _write re-reads the acting person's role at the call.
+    ("services/builtin_tools/ctem_settings.py", "_write"): 1,
     # list_exposure_findings / get_exposure_finding are for an administrator only, as
     # GET /exposure-findings (#5188): _gate re-reads the acting person's role at the call.
     ("services/builtin_tools/ctem_findings.py", "_gate"): 1,

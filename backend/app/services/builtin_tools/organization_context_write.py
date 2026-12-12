@@ -213,6 +213,12 @@ def build_organization_context_write_tools(
             author = uuid.UUID(str(user_id))
         except ValueError:
             return REFUSAL
+        from .ctem_settings import owned_field_refusal
+
+        # #5222 S3: a CTEM setting belongs to its tile's write, named in the refusal.
+        owned = owned_field_refusal(list(changes or [])) if not str(organization or "").strip() else None
+        if owned is not None:
+            return f"Not saved: {owned}"
         try:
             async with async_session() as db:
                 # Read again at the call: a role taken away since the turn began refuses.

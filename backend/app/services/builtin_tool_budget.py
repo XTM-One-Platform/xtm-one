@@ -182,7 +182,9 @@ from app.services.builtin_tool_groups import schema_chars
 #: Raised to 511_400 for the tiles by domain (#5222): the ten inventory reads left the core profile
 #: read for the "Inventory and findings" tile, where they now count, and the signals tile is a new
 #: group entry; the profile write group is retired (total 511,282 on 12 Dec 2026, no new function).
-TOTAL_SCHEMA_CHARS_CEILING = 511_400
+#: Raised to 512_400 for ``update_ctem_signals_settings`` and ``update_ctem_cases_settings`` (#5222 S3: the
+#: CTEM settings writes of the signals and ctem tiles, total 512,278 on 12 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 512_400
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity

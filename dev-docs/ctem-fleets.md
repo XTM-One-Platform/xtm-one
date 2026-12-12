@@ -729,8 +729,9 @@ The #11543 categories ride the same registry: `assets_exposure` and
 is the one object field declared in `_OBJECT_CATEGORIES` and read as one
 row per rule set away from its default, per exclusion and per accepted risk
 (`policy_rows`, the count `exposure_counts` gives). An agent writes a rule
-the way it reads it, one dotted path per rule: `update_organization`
-(administrator) and `propose_organization_context_change` take every scalar
+the way it reads it, one dotted path per rule: `update_ctem_cases_settings`
+of the ctem tile (administrator; `update_organization` refuses a rule and names
+it, #5222) and `propose_organization_context_change` take every scalar
 rule of `POLICY_SETTABLE_PATHS` (`organization_context.py`: the scope
 threshold, `cvss_min`, `epss_min`, `kev_always_in`,
 `internet_exposure_required`, `min_primary_asset_criticality`,

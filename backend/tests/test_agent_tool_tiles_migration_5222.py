@@ -145,7 +145,9 @@ def test_the_migration_lists_match_the_runtime_tiles() -> None:
     from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
     from app.services.builtin_tools.inventory_tile import inventory_tool_names
 
-    assert set(signals_tool_names()) == M.SIGNAL_FUNCTIONS
+    # The settings writes are new in S3: no stored selection held them, so the migration never grants them.
+    new_writes = {"update_ctem_signals_settings", "update_ctem_cases_settings"}
+    assert set(signals_tool_names()) - new_writes == M.SIGNAL_FUNCTIONS
     assert set(inventory_tool_names()) == set(M.INVENTORY_TILE)
     assert tuple(INVENTORY_QUERY_TOOLS) == M.INVENTORY_READS
     assert not set(cases_tool_names()) & (M.SIGNAL_FUNCTIONS | set(M.INVENTORY_TILE))

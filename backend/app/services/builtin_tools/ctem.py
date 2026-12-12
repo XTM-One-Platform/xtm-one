@@ -63,7 +63,7 @@ def signals_tool_names() -> tuple[str, ...]:
     """The functions of the ``signals`` tile (#5222): signals, sources, triage, passes and their settings."""
     from .ctem_admin import CTEM_ADMIN_TOOL_NAMES, TICKET_PRIORITIES_TOOL
     from .ctem_repair import PASSES_TOOL
-    from .ctem_settings import SIGNALS_SETTINGS_TOOL
+    from .ctem_settings import SIGNALS_SETTINGS_TOOL, SIGNALS_SETTINGS_UPDATE_TOOL
     from .ctem_signals import CTEM_SIGNAL_TOOL_NAMES
 
     return (
@@ -72,6 +72,7 @@ def signals_tool_names() -> tuple[str, ...]:
         PASSES_TOOL,
         *(name for name in CTEM_ADMIN_TOOL_NAMES if name != TICKET_PRIORITIES_TOOL),
         SIGNALS_SETTINGS_TOOL,
+        SIGNALS_SETTINGS_UPDATE_TOOL,
     )
 
 
@@ -79,7 +80,7 @@ def cases_tool_names() -> tuple[str, ...]:
     """The functions of the ``ctem`` tile (#5222): cases, stage assessment, ticket priorities, case settings."""
     from .ctem_admin import TICKET_PRIORITIES_TOOL
     from .ctem_cases import CTEM_CASE_TOOL_NAMES
-    from .ctem_settings import CASES_SETTINGS_TOOL
+    from .ctem_settings import CASES_SETTINGS_TOOL, CASES_SETTINGS_UPDATE_TOOL
     from .ctem_stage_assessment import STAGE_ASSESSMENT_TOOL
 
     return (
@@ -87,6 +88,7 @@ def cases_tool_names() -> tuple[str, ...]:
         STAGE_ASSESSMENT_TOOL,
         TICKET_PRIORITIES_TOOL,
         CASES_SETTINGS_TOOL,
+        CASES_SETTINGS_UPDATE_TOOL,
     )
 
 
