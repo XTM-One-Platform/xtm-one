@@ -2667,10 +2667,18 @@ in `ERROR` or `TIMEOUT` is also a fault to fix. The Coverage Gap Analyst
 lists it in `execution_failures` (inject, injector id or inject contract
 id, status, execution trace message), with or without expectations, so a
 recon-only simulation reports it too. **Simulation finished** raises at
-most one `needs_human` item per injector, keyed
-`openaev:detection-desk:execution-failure:` followed by the injector id
-(`EXECUTION_FAILURE_PREFIX`, deduped on the key: a recurring failure adds a
-note to the same item), owned by the orchestrator; its payload names the
+most one `needs_human` item per injector and case, keyed
+`openaev:detection-desk:execution-failure:` followed by the injector id, a
+colon and the case id, or the simulation id when the simulation validates no
+case (`EXECUTION_FAILURE_PREFIX`, deduped on the key: a failure recurring on
+the same case adds a note to the same item), owned by the orchestrator. Keyed
+by injector alone, a second case's fault on the same injector was folded into
+the first case's item as a note, with no card and no link for the second case
+(#5197): `create_work_item` now writes the payload's case into any
+execution-failure key (`scoped_key`), and a dedupe finds an item of the former
+injector-only key only when it is about the same case
+(`_same_case_legacy_fault`); `injector_of` reads both shapes, so `accept`
+records the injector in `excluded_injectors` either way; its payload names the
 simulation and, when the simulation validates a CTEM case, the case
 (`case_id`, `ctem_case_id`), so its card opens the case. **Gate answered**
 hears that prefix and records the decision; it files no re-test. Coverage

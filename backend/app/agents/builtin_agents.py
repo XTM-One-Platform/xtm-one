@@ -3109,9 +3109,9 @@ CTEM_EXECUTION_FAILURE_RULE = (
     "record_ctem_case_validation result pending and conclusive false, its note naming each inject, its "
     "injector and status (not executed, inconclusive), never passed, not_exposed or failed from those "
     "injects. File the re-run gate `ctem:validation:` followed by the case id as usual: while an "
-    "execution-failure item (`openaev:detection-desk:execution-failure:` followed by the injector id) "
-    "names the case, the platform parks the gate behind it with no card of its own, so the person "
-    "answers the injector fault first, and gives it back when the fault is answered fixed or accept. "
+    "execution-failure item (`openaev:detection-desk:execution-failure:` followed by the injector id and "
+    "the case id) names the case, the platform parks the gate behind it with no card of its own, so the "
+    "person answers the injector fault first, and gives it back when the fault is answered fixed or accept. "
     "Its context names the injector fault and that a re-run before the fix fails the same way. A gate "
     "whose payload names excluded_injectors re-runs without the injects of those injectors."
 )
