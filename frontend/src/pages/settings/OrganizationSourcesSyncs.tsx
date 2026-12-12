@@ -63,7 +63,7 @@ import { useScheduleLabel } from "@/lib/organization-sync-schedule";
 import { formatCount } from "@/lib/number-format";
 import { formatTimeAgo } from "@/lib/relative-time";
 import { isRunAsModule } from "@/components/module-run-as/ModuleRunAsField";
-import { OrganizationImportJobLine } from "./OrganizationImportJobLine";
+import { OrganizationImportJobLine, useImportJobSummary } from "./OrganizationImportJobLine";
 import { OrganizationSharedContextNotice } from "./OrganizationSharedContextNotice";
 import { bodyOf, DIRECTION_LABELS, directionOf, stateOf, SYNC_SECTION_LABELS, SyncEditDialog, type SyncState } from "./OrganizationSyncEditDialog";
 import { displayTimeZone } from "@/lib/display-time-zone";
@@ -151,7 +151,29 @@ const isSourcedField = (field: string): field is SourcedSection => field in SOUR
 /** One line of the table: a sync (with the source it reads), or a source no sync feeds. */
 type Row = { id: string; sync: OrganizationSync; source: OrganizationSource | undefined } | { id: string; sync: null; source: OrganizationSource };
 
-const rowStateOf = (row: Row): RowState => {
+/** The import sections the CTEM Inventory lists (the backend's SECTION_SCOPES["inventory"]); every other is the profile's. */
+const INVENTORY_SECTIONS: readonly ImportSectionKey[] = ["assets", "asset_groups", "software", "primary_assets"];
+
+/** Whether an import of *section* belongs to the table of *scope* ("" lists every section). */
+const sectionInScope = (section: ImportSectionKey, scope: OrganizationSyncScope): boolean =>
+  scope === "" || (scope === "inventory") === INVENTORY_SECTIONS.includes(section);
+
+/**
+ * The background import a row shows (#5216; UX r1 B5 on #5221): one queued or running, or one that ended after the
+ * sync's last run, so the Last run and State columns tell the same state as the run the person started.
+ */
+const currentImport = (row: Row, job: OrganizationImportJob | undefined): OrganizationImportJob | undefined => {
+  if (!job) return undefined;
+  if (job.state === "queued" || job.state === "running" || !row.sync?.last_run_at) return job;
+  const ended = job.ended_at ? Date.parse(job.ended_at) : Number.NaN;
+  return ended > Date.parse(row.sync.last_run_at) ? job : undefined;
+};
+
+const rowStateOf = (row: Row, job?: OrganizationImportJob): RowState => {
+  const current = currentImport(row, job);
+  if (current?.state === "running") return "running";
+  if (current?.state === "queued") return "queued";
+  if (current?.state === "failed" && (!row.sync || (row.sync.enabled && !row.sync.paused_reason))) return "failed";
   if (!row.sync) return "source";
   // #5131: a run in progress or waiting for the scheduler says so before the last run's outcome.
   if (row.sync.running_since != null) return "running";
@@ -245,13 +267,17 @@ export function OrganizationSourcesSyncs({
   const retryImport = useRetryOrganizationImport();
 
   const sourceOf = (key: string) => sources.find((source) => source.key === key);
-  /** The newest import of a row's platform: of its section for a sync row, of any section for a source row. */
-  const importOf = (row: Row): OrganizationImportJob | undefined => {
-    if (row.sync?.section === "all") return undefined;
+  /** Whether *job* is the import of a row's platform: of its section for a sync row, of any section for a source row. */
+  const importMatches = (row: Row, job: OrganizationImportJob): boolean => {
+    if (row.sync?.section === "all") return false;
     const key = row.sync?.source ?? (row.source?.kind === "platform" ? row.source.key : "");
-    if (!key) return undefined;
-    return importJobs.find((job) => job.source === key && (!row.sync || job.section === row.sync.section));
+    return !!key && job.source === key && (!row.sync || job.section === row.sync.section);
   };
+  /** The newest import of a row's platform (the API lists them newest first). */
+  const importOf = (row: Row): OrganizationImportJob | undefined => importJobs.find((job) => importMatches(row, job));
+  /** The state of a row with its background import (UX r1 B5 on #5221). */
+  const stateOfRow = (row: Row): RowState => rowStateOf(row, importOf(row));
+  const importSummary = useImportJobSummary();
   const retry = (job: OrganizationImportJob) =>
     retryImport.mutate(
       { section: job.section, source: job.source },
@@ -260,9 +286,26 @@ export function OrganizationSourcesSyncs({
         onError: reportFailure(t_i18n("The import was not started.")),
       },
     );
-  const rows: Row[] = [
+  const listedRows: Row[] = [
     ...syncs.map((sync): Row => ({ id: `sync:${sync.id}`, sync, source: sync.source ? sourceOf(sync.source) : undefined })),
     ...sources.filter((source) => !syncs.some((sync) => sync.source === source.key && sync.section !== "all")).map((source): Row => ({ id: `source:${source.key}`, sync: null, source })),
+  ];
+  // UX r1 B1 on #5221: a platform whose import of the last day wrote no row yet (a first import, running or failed)
+  // still gets its row, so the run the person started is never invisible. One row per platform, sections of this scope.
+  const importOnlySources = [
+    ...new Set(
+      importJobs
+        .filter((job) => sectionInScope(job.section, scope) && !listedRows.some((row) => importMatches(row, job)))
+        .map((job) => job.source),
+    ),
+  ];
+  const rows: Row[] = [
+    ...listedRows,
+    ...importOnlySources.map((key): Row => ({
+      id: `source:${key}`,
+      sync: null,
+      source: { key, kind: "platform", display_name: IMPORT_SOURCE_NAMES[key] ?? key, rows: {}, total: 0, written_by_agent: "", sync_ids: [] },
+    })),
   ];
 
   const reportFailure = (title: string) => (error: unknown) =>
@@ -374,7 +417,20 @@ export function OrganizationSourcesSyncs({
     return first ? { section: FIELD_IMPORT_SECTION[first.field], source: row.source.key as ImportSourceKey } : null;
   };
 
+  /** UX r1 B2 on #5221: Retry of a failed background import, in the row's actions menu as Run now is. */
+  const retryItemOf = (row: Row): OverflowMenuItem | null => {
+    const job = currentImport(row, importOf(row));
+    if (!isAdmin || job?.state !== "failed") return null;
+    return { id: "retry-import", label: t_i18n("Retry the import"), icon: RetryIcon, onSelect: () => retry(job), disabled: disabled || retryImport.isPending };
+  };
+
   const menuOf = (row: Row): OverflowMenuItem[] => {
+    const retryItem = retryItemOf(row);
+    const items = menuItemsOf(row);
+    return retryItem ? [retryItem, ...items] : items;
+  };
+
+  const menuItemsOf = (row: Row): OverflowMenuItem[] => {
     const name = nameOf(row);
     if (row.sync) {
       const sync = row.sync;
@@ -427,11 +483,6 @@ export function OrganizationSourcesSyncs({
                 // One line, ellipsized with the whole text in the tooltip: a wrapped subline made agent rows taller in es and ja.
                 <TruncatedText text={t_i18n("Written by agent {name}", { name: row.source.written_by_agent })} className="max-w-[11rem] content-compact text-default-secondary" />
               )}
-              {(() => {
-                // #5216: the background import of this platform, live; the line follows the run without a reload.
-                const job = importOf(row);
-                return job ? <OrganizationImportJobLine job={job} onRetry={isAdmin && !disabled ? () => retry(job) : undefined} retrying={retryImport.isPending} /> : null;
-              })()}
             </span>
           </span>
         );
@@ -551,6 +602,9 @@ export function OrganizationSourcesSyncs({
       hideable: true,
       hideBelow: "4xl",
       cell: (row) => {
+        // #5216, UX r1 B2 and B5 on #5221: the background import of the row, live, in the column that carries the runs.
+        const job = currentImport(row, importOf(row));
+        if (job) return <OrganizationImportJobLine job={job} />;
         if (!row.sync) return null;
         const sync = row.sync;
         // A running or queued sync says so in the neutral tone, never with the last run's error or warning (UX r1 B1 on
@@ -580,8 +634,11 @@ export function OrganizationSourcesSyncs({
           <TruncatedText text={lastRunLine(sync)} lines={2} className="w-max max-w-[12rem] text-default-secondary" />
         );
       },
-      sortValue: (row) => row.sync?.last_run_at ?? "",
-      csv: (row) => row.sync?.last_run_at ?? "",
+      sortValue: (row) => currentImport(row, importOf(row))?.ended_at ?? row.sync?.last_run_at ?? "",
+      csv: (row) => {
+        const job = currentImport(row, importOf(row));
+        return job ? importSummary(job).text : (row.sync?.last_run_at ?? "");
+      },
     },
     {
       key: "next_run",
@@ -596,7 +653,7 @@ export function OrganizationSourcesSyncs({
       key: "state",
       header: "State",
       cell: (row) => {
-        const state = rowStateOf(row);
+        const state = stateOfRow(row);
         const variant = state === "failed" ? "destructive" : state === "paused" || state === "warning" ? "warning" : "outline";
         // #5131: a running sync turns its icon; a queued one shows the clock it waits on.
         const icon = state === "running" ? "refresh-cw" : state === "queued" ? "clock" : null;
@@ -607,8 +664,8 @@ export function OrganizationSourcesSyncs({
           </Badge>
         );
       },
-      sortValue: (row) => rowStateOf(row),
-      csv: (row) => rowStateOf(row),
+      sortValue: (row) => stateOfRow(row),
+      csv: (row) => stateOfRow(row),
     },
   ];
 
@@ -622,7 +679,7 @@ export function OrganizationSourcesSyncs({
     {
       key: "state",
       label: "State",
-      values: (row) => [rowStateOf(row)],
+      values: (row) => [stateOfRow(row)],
       options: (Object.keys(ROW_STATE_LABELS) as RowState[]).map((state) => ({ value: state, label: t_i18n(ROW_STATE_LABELS[state]) })),
     },
   ];
@@ -652,10 +709,10 @@ export function OrganizationSourcesSyncs({
 
   // The summary line: what feeds the page, when it next runs, what failed.
   const sectionSyncs = syncs.filter((sync) => sync.section !== "all");
-  const failed = rows.filter((row) => rowStateOf(row) === "failed");
-  const warned = rows.filter((row) => rowStateOf(row) === "warning");
-  const running = rows.filter((row) => rowStateOf(row) === "running");
-  const queued = rows.filter((row) => rowStateOf(row) === "queued");
+  const failed = rows.filter((row) => stateOfRow(row) === "failed");
+  const warned = rows.filter((row) => stateOfRow(row) === "warning");
+  const running = rows.filter((row) => stateOfRow(row) === "running");
+  const queued = rows.filter((row) => stateOfRow(row) === "queued");
   const nextRuns = syncs
     .filter((sync) => sync.enabled && !sync.paused_reason && sync.next_run_at)
     .map((sync) => sync.next_run_at as string)
@@ -834,6 +891,7 @@ const PauseIcon = () => <Icon name="circle-stop" size={16} aria-hidden />;
 const HistoryIcon = () => <Icon name="history" size={16} aria-hidden />;
 const TrashIcon = () => <Icon name="trash-2" size={16} aria-hidden />;
 const PlusIcon = () => <Icon name="plus" size={16} aria-hidden />;
+const RetryIcon = () => <Icon name="rotate-ccw" size={16} aria-hidden />;
 
 /** The rows a plan touches, per section, in one line: "1,186 assets, 2 asset groups". */
 function usePlanLine() {

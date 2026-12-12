@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 import uuid
 from dataclasses import dataclass
@@ -56,6 +57,28 @@ ACTIVE_STATES = frozenset({QUEUED, RUNNING})
 
 TIMEOUT_ERROR = f"The import passed its limit of {IMPORT_TIMEOUT_SECONDS // 60} minutes and was stopped."
 INTERRUPTED_ERROR = "The import stopped before its end (the server running it restarted). Start it again."
+
+#: Why a run failed, as a code the UI words in each language (UX r1 B4 on #5221); ``error`` keeps the detail.
+ERROR_TIMEOUT, ERROR_INTERRUPTED, ERROR_UNREACHABLE, ERROR_REFUSED, ERROR_UNEXPECTED = (
+    "timeout",
+    "interrupted",
+    "unreachable",
+    "refused",
+    "unexpected",
+)
+#: Words of a connection failure in an integration's error message (``integrations.http`` and the clients).
+_UNREACHABLE_HINTS = (
+    "could not connect",
+    "unreachable",
+    "timed out",
+    "connection refused",
+    "name or service not known",
+)
+#: The internal parts of an integration's message a person never reads: its prefix and the operation it ran.
+_INTERNAL_PARTS = (
+    re.compile(r"\b(?:error|exception)\s*:\s*", re.IGNORECASE),
+    re.compile(r"\s+while trying to [^\u2014.]*", re.IGNORECASE),
+)
 
 _PREFIX = "copilot:org_import"
 _INDEX = f"{_PREFIX}:index"
@@ -225,6 +248,7 @@ def public(job: dict[str, Any]) -> dict[str, Any]:
     answer = {key: job.get(key) for key in keys}
     answer["result"] = job.get("result") or None
     answer["error"] = job.get("error") or None
+    answer["error_code"] = (job.get("error_code") or ERROR_UNEXPECTED) if job.get("state") == FAILED else None
     answer["started_by_email"] = job.get("started_by_email") or None
     return answer
 
@@ -235,7 +259,13 @@ async def _settled(redis: Any, job: dict[str, Any]) -> dict[str, Any]:
         return job
     if await redis.exists(_lock_key(job["section"], job["source"])):
         return job
-    job = {**job, "state": FAILED, "error": INTERRUPTED_ERROR, "ended_at": job.get("ended_at") or _now()}
+    job = {
+        **job,
+        "state": FAILED,
+        "error": INTERRUPTED_ERROR,
+        "error_code": ERROR_INTERRUPTED,
+        "ended_at": job.get("ended_at") or _now(),
+    }
     await _write(redis, job)
     return job
 
@@ -300,6 +330,7 @@ async def start(
             "progress": None,
             "result": None,
             "error": None,
+            "error_code": None,
         }
         await _write(redis, job)
         await redis.sadd(_INDEX, _slot(section, source))
@@ -414,14 +445,34 @@ async def _run(job: dict[str, Any]) -> dict[str, Any]:
         return outcome.counts()
 
 
-def failure_text(exc: BaseException) -> str:
-    """The reason a person reads for a failed run: the API's own words, else the error's message."""
+def readable_detail(message: str) -> str:
+    """*message* without the parts a person never reads: an ``Error:`` prefix, the operation an integration ran."""
+    text = message.strip()
+    for part in _INTERNAL_PARTS:
+        text = part.sub("", text).strip()
+    return text
+
+
+def failure_code(exc: BaseException) -> str:
+    """The code of a failed run's reason: timeout, refused (the API's own refusal), unreachable, else unexpected."""
+    if isinstance(exc, TimeoutError):
+        return ERROR_TIMEOUT
+    message = (exc.detail if isinstance(exc, ImportRefusedError) else format_exception_message(exc) or "").lower()
+    if isinstance(exc, ConnectionError) or any(hint in message for hint in _UNREACHABLE_HINTS):
+        return ERROR_UNREACHABLE
     if isinstance(exc, ImportRefusedError):
-        return exc.detail[:1000]
+        return ERROR_REFUSED
+    return ERROR_UNEXPECTED
+
+
+def failure_text(exc: BaseException) -> str:
+    """The detail of a failed run, shown in a tooltip: the API's own words, else the error's message (#5221 B4:
+    never the exception's class, never the operation an integration ran)."""
+    if isinstance(exc, ImportRefusedError):
+        return readable_detail(exc.detail)[:1000]
     if isinstance(exc, TimeoutError):
         return TIMEOUT_ERROR
-    message = format_exception_message(exc) or type(exc).__name__
-    return f"{type(exc).__name__}: {message}"[:1000]
+    return readable_detail(format_exception_message(exc) or "")[:1000]
 
 
 async def run_job(job_id: str, section: str, source: str, *, timeout: float = IMPORT_TIMEOUT_SECONDS) -> None:
@@ -446,12 +497,17 @@ async def run_job(job_id: str, section: str, source: str, *, timeout: float = IM
         result["duration_seconds"] = round(time.monotonic() - began)
         job.update(state=DONE, result=result, error=None)
     except asyncio.CancelledError:
-        job.update(state=FAILED, error=INTERRUPTED_ERROR)
+        job.update(state=FAILED, error=INTERRUPTED_ERROR, error_code=ERROR_INTERRUPTED)
         raise
     except Exception as exc:
         if not isinstance(exc, ImportRefusedError):
             logger.error("Organization import %s failed: %s", job_id, format_exception_message(exc), exc_info=True)
-        job.update(state=FAILED, error=failure_text(exc), result={"duration_seconds": round(time.monotonic() - began)})
+        job.update(
+            state=FAILED,
+            error=failure_text(exc),
+            error_code=failure_code(exc),
+            result={"duration_seconds": round(time.monotonic() - began)},
+        )
     finally:
         import_progress.CURRENT.reset(token)
         if beat is not None:

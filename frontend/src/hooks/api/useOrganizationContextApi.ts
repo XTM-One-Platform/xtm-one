@@ -675,7 +675,10 @@ export interface OrganizationImportJob {
     duration_seconds?: number;
     warning?: string;
   } | null;
+  /** The detail of a failed run (the platform's own words, English), shown in the tooltip only. */
   error: string | null;
+  /** Why a failed run failed (#5221 B4), worded in each language; null unless failed. */
+  error_code?: "timeout" | "interrupted" | "unreachable" | "refused" | "unexpected" | null;
   started_by_email: string | null;
   /** False when a run of the same section and source was already in progress: the answer is that run. */
   started?: boolean;

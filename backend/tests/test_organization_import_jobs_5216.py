@@ -154,6 +154,7 @@ async def test_a_refused_import_ends_failed_with_its_reason(
     failed = (await jobs.list_jobs())[0]
     assert failed["state"] == jobs.FAILED
     assert failed["error"] == "microsoft defender for endpoint: HTTP 403 (Machine.Read.All missing)"
+    assert failed["error_code"] == jobs.ERROR_REFUSED
     assert [n["state"] for n in store["notified"]] == [jobs.FAILED]
 
 
@@ -166,7 +167,28 @@ async def test_an_unexpected_error_ends_failed_named(store: dict[str, Any], monk
     await jobs.run_job(job["id"], "assets", "defender")
     failed = (await jobs.list_jobs())[0]
     assert failed["state"] == jobs.FAILED
-    assert failed["error"].startswith("RuntimeError")
+    # #5221 B4: the detail never names the exception's class; the code says what kind of failure it was.
+    assert failed["error"] == "boom"
+    assert failed["error_code"] == jobs.ERROR_UNEXPECTED
+
+
+async def test_an_unreachable_platform_ends_failed_unreachable_without_internal_names(
+    store: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fake_run(job: dict[str, Any]) -> dict[str, Any]:
+        raise jobs.ImportRefusedError(
+            422,
+            "OpenCTI: Error: Could not connect to OpenCTI while trying to execute GraphQL operation "
+            "'XtmOrganizationImportSystemTaxonomy' \u2014 the service may be unreachable.",
+        )
+
+    monkeypatch.setattr(jobs, "_run", fake_run)
+    job, _ = await _start()
+    await jobs.run_job(job["id"], "assets", "defender")
+    failed = (await jobs.list_jobs())[0]
+    assert failed["error_code"] == jobs.ERROR_UNREACHABLE
+    assert "GraphQL" not in failed["error"] and "Error:" not in failed["error"]
+    assert failed["error"].startswith("OpenCTI: Could not connect to OpenCTI")
 
 
 async def test_a_run_past_its_limit_is_stopped_and_failed(
@@ -182,6 +204,7 @@ async def test_a_run_past_its_limit_is_stopped_and_failed(
     failed = (await jobs.list_jobs())[0]
     assert failed["state"] == jobs.FAILED
     assert failed["error"] == jobs.TIMEOUT_ERROR
+    assert failed["error_code"] == jobs.ERROR_TIMEOUT
     assert [n["state"] for n in store["notified"]] == [jobs.FAILED]
 
 
@@ -192,6 +215,7 @@ async def test_a_job_whose_runner_died_reads_failed_and_frees_the_source(store: 
     stale = (await jobs.list_jobs())[0]
     assert stale["state"] == jobs.FAILED
     assert stale["error"] == jobs.INTERRUPTED_ERROR
+    assert stale["error_code"] == jobs.ERROR_INTERRUPTED
     again, started = await _start()
     assert started is True and again["id"] != job["id"]
 

@@ -1,106 +1,124 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { Button } from "@/components/ui/button";
-import { Tip } from "@/components/ui/tooltip";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import type { ImportJobProgress, OrganizationImportJob } from "@/hooks/api/useOrganizationContextApi";
 import { useFormatter } from "@/i18n";
-import { formatTimeAgo } from "@/lib/relative-time";
+import { formatList } from "@/lib/format-list";
+import { formatCount } from "@/lib/number-format";
+import { IMPORT_SOURCE_NAMES } from "@/lib/organization-profile";
+import { formatTimeAgoLine } from "@/lib/relative-time";
+import { cn } from "@/lib/utils";
 import { Spinner } from "@filigran/design-system";
 
-/** What each phase of a platform read is called on the row (#5216); a phase not listed is shown as "Reading". */
-const PHASE_LABELS: Record<string, string> = {
+/** What each phase of a platform read is called on the row (#5216); a phase not listed is shown as "Reading". @i18n-keys */
+const PHASE_LABELS = {
   devices: "Reading devices",
   software: "Reading software",
   vulnerabilities: "Reading vulnerabilities",
   owners: "Reading device owners",
-};
+} as const;
 
-/** How long a run took, in words: "42 seconds", "3 minutes". */
-function useDuration() {
-  const { t_i18n } = useFormatter();
-  return (seconds: number): string =>
-    seconds < 60
-      ? t_i18n("{count, plural, one {# second} other {# seconds}}", { count: Math.max(0, Math.round(seconds)) })
-      : t_i18n("{count, plural, one {# minute} other {# minutes}}", { count: Math.round(seconds / 60) });
-}
+/**
+ * Why a run failed, in each language (UX r1 B4 on #5221): the API answers a code, its detail (English, the platform's
+ * own words) goes to the tooltip only. @i18n-keys
+ */
+const FAILURE_LABELS = {
+  timeout: "Stopped at its time limit",
+  interrupted: "Interrupted by a server restart",
+  unreachable: "{platform} unreachable",
+  refused: "Refused by {platform}",
+  unexpected: "Unexpected error",
+} as const satisfies Record<NonNullable<OrganizationImportJob["error_code"]>, string>;
 
-/** The progress of a running import in one line: "Reading software: 12,400 rows, 3 pages". */
-function useProgressLine() {
-  const { t_i18n } = useFormatter();
-  return (progress: ImportJobProgress | null): string => {
-    if (!progress || (progress.pages === 0 && progress.total_rows === 0)) return t_i18n("Starting");
-    const phase = t_i18n(PHASE_LABELS[progress.phase] ?? "Reading");
-    return t_i18n("{phase}: {rows, plural, one {# row} other {# rows}}, {pages, plural, one {# page} other {# pages}}", {
-      phase,
-      rows: progress.rows,
-      pages: progress.pages,
-    });
-  };
-}
+/** The counts of a finished run, each said only when it is not zero (UX r1 A2 on #5221). @i18n-keys */
+const COUNT_LABELS = {
+  new: "{count} new",
+  updated: "{count} updated",
+  removed: "{count} removed",
+  skipped: "{count} skipped",
+} as const;
 
-interface Props {
-  job: OrganizationImportJob;
-  /** Shown on a failed run when the person may start it again (administrators). */
-  onRetry?: () => void;
-  retrying?: boolean;
+type ImportJobTone = "neutral" | "error" | "warning";
+
+/** A background import in one line (the Last run cell), its whole wording in the tooltip, and the tone it is drawn in. */
+interface ImportJobSummary {
+  text: string;
+  tip?: string;
+  tone: ImportJobTone;
+  busy: boolean;
 }
 
 /**
- * The background import of a source row (#5216): running with its progress, done with its counts and duration,
- * failed with its reason and Retry. A run that ended more than a day ago is no longer listed by the API.
+ * The background import of a row in words (#5216; UX r1 B2 to B4 on #5221): running with its progress, done with its
+ * non-zero counts, failed with its reason; numbers compact and grouped by locale, relative times as the neighbour rows.
  */
-export function OrganizationImportJobLine({ job, onRetry, retrying = false }: Props) {
-  const { t_i18n, intl } = useFormatter();
-  const progressLine = useProgressLine();
-  const duration = useDuration();
+export function useImportJobSummary() {
+  const { t_i18n, locale, intl } = useFormatter();
 
-  if (job.state === "queued" || job.state === "running") {
-    return (
-      <span className="flex items-center gap-1.5 content-compact text-default-secondary" aria-live="polite" data-testid="organization-sources.import-running">
-        <Spinner size="sm" tone="inherit" label={t_i18n("Import running")} />
-        <span className="min-w-0">
-          {job.state === "queued" ? t_i18n("Import queued") : t_i18n("Importing")}
-          {job.state === "running" && <span className="block">{progressLine(job.progress)}</span>}
-        </span>
-      </span>
-    );
-  }
+  const duration = (seconds: number): string =>
+    seconds < 60
+      ? t_i18n("{count, plural, one {# second} other {# seconds}}", { count: Math.max(0, Math.round(seconds)) })
+      : t_i18n("{count, plural, one {# minute} other {# minutes}}", { count: Math.round(seconds / 60) });
 
-  const when = job.ended_at ? formatTimeAgo(intl, job.ended_at) : "";
-  if (job.state === "failed") {
-    return (
-      <span className="flex flex-wrap items-center gap-x-2 gap-y-1 content-compact" data-testid="organization-sources.import-failed">
-        <Tip content={job.error ?? t_i18n("The import failed.")}>
-          <span className="line-clamp-2 max-w-[16rem] text-feedback-error-primary" tabIndex={0}>
-            {t_i18n("Import failed {when}: {reason}", { when, reason: job.error ?? t_i18n("no reason given") })}
-          </span>
-        </Tip>
-        {onRetry && (
-          <Button variant="secondary" size="sm" onClick={onRetry} disabled={retrying} data-testid="organization-sources.import-retry">
-            {t_i18n("Retry")}
-          </Button>
-        )}
-      </span>
-    );
-  }
+  const progressLine = (progress: ImportJobProgress | null): string => {
+    if (!progress || (progress.pages === 0 && progress.total_rows === 0)) return t_i18n("Starting");
+    return t_i18n("{phase}: {rowCount, plural, one {{rows} row} other {{rows} rows}}, {pageCount, plural, one {{pages} page} other {{pages} pages}}", {
+      phase: t_i18n(progress.phase in PHASE_LABELS ? PHASE_LABELS[progress.phase as keyof typeof PHASE_LABELS] : "Reading"),
+      rowCount: progress.rows,
+      rows: formatCount(locale, progress.rows),
+      pageCount: progress.pages,
+      pages: formatCount(locale, progress.pages),
+    });
+  };
 
-  const result = job.result ?? {};
-  const counts = t_i18n("{added} new, {updated} updated, {removed} removed, {skipped} skipped", {
-    added: result.new ?? 0,
-    updated: result.updated ?? 0,
-    removed: result.removed ?? 0,
-    skipped: result.skipped ?? 0,
-  });
-  const line = t_i18n("Imported {when}: {counts} in {duration}", { when, counts, duration: duration(result.duration_seconds ?? 0) });
-  return result.warning ? (
-    <Tip content={result.warning}>
-      <span className="block max-w-[16rem] line-clamp-2 content-compact text-feedback-warning-primary light:text-feedback-warning-tertiary" tabIndex={0} data-testid="organization-sources.import-done">
-        {line}
-      </span>
-    </Tip>
-  ) : (
-    <span className="block max-w-[16rem] line-clamp-2 content-compact text-default-secondary" data-testid="organization-sources.import-done">
-      {line}
+  return (job: OrganizationImportJob): ImportJobSummary => {
+    if (job.state === "queued") return { text: t_i18n("Import queued"), tone: "neutral", busy: true };
+    if (job.state === "running") return { text: progressLine(job.progress), tone: "neutral", busy: true };
+
+    const ended = job.ended_at ? Date.parse(job.ended_at) : Number.NaN;
+    const platform = IMPORT_SOURCE_NAMES[job.source] ?? job.source;
+    if (job.state === "failed") {
+      const reason = t_i18n(FAILURE_LABELS[job.error_code ?? "unexpected"], { platform });
+      const text = formatTimeAgoLine(intl, ended, {
+        line: (when) => t_i18n("Import failed {when}: {reason}", { when, reason }),
+        justNow: () => t_i18n("Import failed just now: {reason}", { reason }),
+        fallback: "",
+      });
+      return { text, tip: job.error ?? undefined, tone: "error", busy: false };
+    }
+
+    const result = job.result ?? {};
+    const parts = (Object.keys(COUNT_LABELS) as (keyof typeof COUNT_LABELS)[])
+      .filter((key) => (result[key] ?? 0) > 0)
+      .map((key) => t_i18n(COUNT_LABELS[key], { count: formatCount(locale, result[key] ?? 0) }));
+    const counts = parts.length > 0 ? formatList(parts, locale) : t_i18n("no change");
+    const took = duration(result.duration_seconds ?? 0);
+    const text = formatTimeAgoLine(intl, ended, {
+      line: (when) => t_i18n("Imported {when}: {counts} in {duration}", { when, counts, duration: took }),
+      justNow: () => t_i18n("Imported just now: {counts} in {duration}", { counts, duration: took }),
+      fallback: "",
+    });
+    return { text, tip: result.warning || undefined, tone: result.warning ? "warning" : "neutral", busy: false };
+  };
+}
+
+const TONE_CLASSES: Record<ImportJobTone, string> = {
+  neutral: "text-default-secondary",
+  error: "text-feedback-error-primary",
+  warning: "text-feedback-warning-primary light:text-feedback-warning-tertiary",
+};
+
+/**
+ * The background import of a row in the Last run column (#5216; UX r1 B2 on #5221): ONE line, cut with its whole
+ * wording and the platform's detail in the tooltip, a spinner while it runs. Retry is in the row's actions menu.
+ */
+export function OrganizationImportJobLine({ job }: { job: OrganizationImportJob }) {
+  const { t_i18n } = useFormatter();
+  const summary = useImportJobSummary()(job);
+  return (
+    <span className="flex w-max max-w-[12rem] items-center gap-1.5" aria-live={summary.busy ? "polite" : undefined} data-testid={`organization-sources.import-${job.state}`}>
+      {summary.busy && <Spinner size="sm" tone="inherit" label={t_i18n("Import running")} />}
+      <TruncatedText text={summary.text} tip={summary.tip} className={cn("min-w-0", TONE_CLASSES[summary.tone])} />
     </span>
   );
 }
