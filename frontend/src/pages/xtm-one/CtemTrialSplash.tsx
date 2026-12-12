@@ -22,6 +22,7 @@ import { usePlatformRegistrations } from "@/hooks/api/usePlatformApi";
 import { PlatformSplash } from "@/components/ui/platform-splash";
 import { FILIGRAN_CONTACT_URL, XTM_ONE_TRIAL_URL } from "@/lib/constants";
 import { withBasePath } from "@/lib/base-path";
+import { formatList } from "@/lib/format-list";
 
 const VALUE_PROPS = [
   {
@@ -32,7 +33,7 @@ const VALUE_PROPS = [
   {
     icon: Workflow,
     title: "End-to-End CTEM Pipeline",
-    desc: "Unify OpenCTI and OpenAEV into a single continuous threat exposure management loop: discovery to validation to mobilization.",
+    desc: "Unify OpenCTI, OpenAEV and OpenCRQ into a single continuous threat exposure management loop: discovery, validation, risk quantification and mobilization.",
   },
   {
     icon: BrainCircuit,
@@ -109,7 +110,7 @@ export function CtemTrialSplash() {
         connectedNames.length > 0
           ? intl.formatMessage(
               { id: "Unlock the AI brain for your {names} deployment" },
-              { names: <span className="text-gradient-accent">{connectedNames.join(" & ")}</span> },
+              { names: <span className="text-gradient-accent">{formatList(connectedNames, intl.locale)}</span> },
             )
           : intl.formatMessage(
               { id: "Activate {product} to power your CTEM with Agentic AI" },
@@ -129,7 +130,7 @@ export function CtemTrialSplash() {
             disabled={updateProfile.isPending}
           >
             <ArrowRight className="h-4 w-4" />
-            {t_i18n("Explore the command center")}
+            {t_i18n("Go to the command center")}
           </Button>
           <Button
             size="lg"

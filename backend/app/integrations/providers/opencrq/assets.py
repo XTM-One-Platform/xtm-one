@@ -10,6 +10,7 @@
 * ``create/update_opencrq_supporting_asset``,
   ``delete_opencrq_supporting_assets``,
   ``reset_opencrq_supporting_asset_to_connectors`` - back to the connectors' values.
+* ``dedupe_opencrq_supporting_assets`` - fold the duplicate supporting assets (dry run first).
 * ``list/create/delete_opencrq_asset_dependencies`` - dependency links.
 * ``update_opencrq_asset_dependency_roles`` - roles of support-to-primary links.
 * ``list/preview/create/update_opencrq_dependency_rule(s)``,
@@ -617,6 +618,65 @@ def _latest_history_entry(history: list[dict]) -> dict:
     )
 
 
+#: Duplicate groups the dedupe answer shows whole; the rest are counted by category only.
+_DEDUPE_SAMPLE = 15
+#: Duplicates listed under one sampled survivor.
+_DEDUPE_SAMPLE_DUPLICATES = 5
+
+
+def _dedupe_entry(entry: Any) -> str:
+    """``name (id)`` of one asset of a dedupe report; an unnamed asset by its id."""
+    if not isinstance(entry, dict):
+        return "unknown asset"
+    name = _one_line(str(entry.get("name") or "")) or "unnamed"
+    return f"{name} ({entry.get('id') or 'no id'})"
+
+
+def _fmt_dedupe(result: Any, dry_run: bool) -> str:
+    """What ``supportingAssets.dedupeAssets`` answered: counts, groups per category and a bounded sample.
+
+    The report can name thousands of assets, so only ``_DEDUPE_SAMPLE`` groups are written out; every
+    group is counted under its survivor's category.
+    """
+    if not isinstance(result, dict):
+        return "OpenCRQ answered the dedupe with no report."
+    report = [g for g in result.get("report") or [] if isinstance(g, dict)]
+    groups = int(result.get("groups") or len(report))
+    merged = int(result.get("assetsMerged") or 0)
+    read = int(result.get("assetsRead") or 0)
+    head = (
+        f"Dry run, nothing changed: {groups} duplicate group(s) among {read} supporting asset(s) read; "
+        f"applying would merge {merged} duplicate(s) into their survivors."
+        if dry_run
+        else f"Merged {merged} duplicate supporting asset(s) into {groups} survivor(s) among {read} read. "
+        "Findings and posture are rescored on the survivors."
+    )
+    if not report:
+        return head + (" No duplicate found." if groups == 0 else "")
+    by_category: dict[str, list[int]] = {}
+    for group in report:
+        raw = group.get("survivor")
+        survivor: dict[str, Any] = raw if isinstance(raw, dict) else {}
+        counts = by_category.setdefault(str(survivor.get("categoryId") or "uncategorised"), [0, 0])
+        counts[0] += 1
+        counts[1] += len(group.get("duplicates") or [])
+    counted = ["By category (groups / duplicates):"]
+    counted += [f"- {cat}: {g} / {d}" for cat, (g, d) in sorted(by_category.items(), key=lambda kv: -kv[1][1])]
+    shown = sorted(report, key=lambda g: -len(g.get("duplicates") or []))[:_DEDUPE_SAMPLE]
+    counted.append(f"Sample, largest groups first ({len(shown)} of {len(report)}):")
+    lines: list[str] = []
+    for group in shown:
+        duplicates = [d for d in group.get("duplicates") or []]
+        listed = ", ".join(_dedupe_entry(d) for d in duplicates[:_DEDUPE_SAMPLE_DUPLICATES])
+        more = len(duplicates) - _DEDUPE_SAMPLE_DUPLICATES
+        lines.append(
+            f"- keeps {_dedupe_entry(group.get('survivor'))}, folds {listed}"
+            + (f" and {more} more" if more > 0 else "")
+        )
+    note = "Check the sample with the user, then call again with dry_run false to merge." if dry_run else ""
+    return _quarantined(head + "\n" + "\n".join(counted), "\n".join(lines), "supporting asset names", note)
+
+
 def _evidence_reset_refusal(evidence_id: str, detail: dict) -> str | None:
     """Why OpenCRQ would answer an unmapped 500 to this reset, or None when it would accept it."""
     nothing_changed = " Nothing was changed."
@@ -1216,6 +1276,28 @@ def register(
         if err:
             return err
         return f"Deleted {len(ids)} supporting asset(s)."
+
+    async def dedupe_opencrq_supporting_assets(dry_run: Any = None, tenant_id: str = "") -> str:
+        if not isinstance(dry_run, bool):
+            return "dry_run is required: true to read the plan, false to merge (run true first)."
+        tenant, err = await _resolve_tenant(base_url, headers, tenant_id)
+        if err:
+            return err
+        # Every observation of the tenant is re-resolved server-side: a large estate takes minutes.
+        async with _client(headers, timeout=600) as client:
+            result, err = await _trpc(
+                base_url,
+                headers,
+                "supportingAssets.dedupeAssets",
+                "dedupe supporting assets",
+                input={"dryRun": dry_run},
+                mutation=True,
+                tenant_id=tenant,
+                client=client,
+            )
+        if err:
+            return err
+        return _fmt_dedupe(result, dry_run)
 
     async def list_opencrq_asset_dependencies(
         supporting_asset_id: str = "",
@@ -2081,6 +2163,9 @@ def register(
         "delete_opencrq_supporting_assets", delete_opencrq_supporting_assets
     )
     executor.register(
+        "dedupe_opencrq_supporting_assets", dedupe_opencrq_supporting_assets
+    )
+    executor.register(
         "list_opencrq_asset_dependencies", list_opencrq_asset_dependencies
     )
     executor.register(
@@ -2572,6 +2657,28 @@ def register(
                     **_tenant_prop,
                 },
                 "required": ["supporting_asset_ids"],
+            },
+            source=_SOURCE,
+        ),
+        ToolDefinition(
+            name="dedupe_opencrq_supporting_assets",
+            description=(
+                "Fold the OpenCRQ tenant's duplicate supporting assets: OpenCRQ re-runs its identity "
+                "matching over every observation and merges each group into its oldest "
+                "connector-observed asset (findings, evidences and links move to it). Run with "
+                "dry_run true first: it answers the groups per category and a sample, nothing "
+                "changed. dry_run false merges and cannot be undone: confirm the plan with the user first."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "dry_run": {
+                        "type": "boolean",
+                        "description": "true: the plan only. false: merge.",
+                    },
+                    **_tenant_prop,
+                },
+                "required": ["dry_run"],
             },
             source=_SOURCE,
         ),

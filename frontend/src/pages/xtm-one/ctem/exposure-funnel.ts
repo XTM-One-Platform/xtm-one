@@ -168,7 +168,7 @@ export function caseBranch(counts: Partial<Record<string, number>> | undefined):
 /** Fixed height of the flow, reserved before data arrives (no layout shift). */
 export const EXPOSURE_FLOW_HEIGHT = 236;
 /** Top of the band: room above it for each stage's figure and name. */
-const EXPOSURE_FLOW_TOP = 60;
+export const EXPOSURE_FLOW_TOP = 60;
 /** Height of the band where it starts (every signal): thin, as the prioritization funnel's band. */
 export const EXPOSURE_FLOW_BAND = 64;
 /** Thinnest strand drawn when a stage dropped something. */

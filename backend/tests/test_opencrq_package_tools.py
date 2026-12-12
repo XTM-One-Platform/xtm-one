@@ -105,6 +105,7 @@ EXPECTED_TOOLS = {
     "update_opencrq_supporting_asset",
     "delete_opencrq_supporting_assets",
     "reset_opencrq_supporting_asset_to_connectors",
+    "dedupe_opencrq_supporting_assets",
     "list_opencrq_asset_dependencies",
     "list_opencrq_dependency_rules",
     "preview_opencrq_dependency_rule",
@@ -2073,3 +2074,89 @@ def test_a_compliance_write_asks_for_approval(name):
     # The derivation does exempt the provider's reads: the absence above is the classification's.
     assert "get_opencrq_compliance_assessment" in platform_reads
     assert "get_opencrq_compliance_assessment" in integration_reads
+
+
+# ── Dedupe of supporting assets (opencrq#768) ──
+
+
+def _dedupe_report(groups: int) -> dict:
+    return {
+        "dryRun": True,
+        "assetsRead": 120,
+        "groups": groups,
+        "assetsMerged": groups * 2,
+        "report": [
+            {
+                "survivor": {
+                    "id": f"s-{i}",
+                    "name": f"host-{i}.example.org",
+                    "categoryId": "dns" if i % 2 else "server",
+                },
+                "duplicates": [{"id": f"d-{i}-{j}", "name": f"host-{i}.example.org"} for j in range(2 + (i == 0) * 6)],
+            }
+            for i in range(groups)
+        ],
+    }
+
+
+@pytest.mark.asyncio
+async def test_dedupe_dry_run_sends_dry_run_and_answers_counts_per_category_and_a_bounded_sample():
+    procedure = "supportingAssets.dedupeAssets"
+    with _recorded_trpc(opencrq_assets, {procedure: _dedupe_report(20)}) as calls:
+        out = await _run("dedupe_opencrq_supporting_assets", dry_run=True)
+    assert calls == [{"procedure": procedure, "input": {"dryRun": True}, "mutation": True}]
+    assert out.startswith("Dry run, nothing changed: 20 duplicate group(s) among 120 supporting asset(s) read")
+    assert "- dns: 10 / 20" in out and "- server: 10 / " in out
+    # The largest group leads the sample; only 15 groups and 5 duplicates per group are written out.
+    assert "Sample, largest groups first (15 of 20):" in out
+    assert "keeps host-0.example.org (s-0)" in out and "and 3 more" in out
+    assert out.count("- keeps ") == 15
+    assert "call again with dry_run false" in out
+
+
+@pytest.mark.asyncio
+async def test_dedupe_apply_says_what_was_merged():
+    report = {**_dedupe_report(2), "dryRun": False}
+    with _recorded_trpc(opencrq_assets, {"supportingAssets.dedupeAssets": report}) as calls:
+        out = await _run("dedupe_opencrq_supporting_assets", dry_run=False)
+    assert calls[0]["input"] == {"dryRun": False}
+    assert out.startswith("Merged 4 duplicate supporting asset(s) into 2 survivor(s) among 120 read.")
+    assert "dry_run false" not in out
+
+
+@pytest.mark.asyncio
+async def test_dedupe_without_duplicates_says_so():
+    empty = {"dryRun": True, "assetsRead": 9, "groups": 0, "assetsMerged": 0, "report": []}
+    with _recorded_trpc(opencrq_assets, {"supportingAssets.dedupeAssets": empty}):
+        out = await _run("dedupe_opencrq_supporting_assets", dry_run=True)
+    assert out.endswith("No duplicate found.")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("arguments", [{}, {"dry_run": "false"}, {"dry_run": None}])
+async def test_dedupe_refuses_without_an_explicit_boolean_dry_run(arguments):
+    with _recorded_trpc(opencrq_assets) as calls:
+        result = await _execute("dedupe_opencrq_supporting_assets", **arguments)
+    assert "dry_run is required" in result.content
+    assert calls == []
+
+
+def test_dedupe_is_a_write_tool_whose_dry_run_is_required():
+    from app.services.integration_read_only import integration_tool_access
+
+    _, tools = _build()
+    tool = next(t for t in tools if t.name == "dedupe_opencrq_supporting_assets")
+    assert tool.input_schema["required"] == ["dry_run"]
+    assert "default" not in tool.input_schema["properties"]["dry_run"]
+    # A read-only binding withholds every write tool: the dedupe merges for good.
+    assert integration_tool_access(tool.name) == "write"
+
+
+def test_a_withheld_dedupe_names_the_opencrq_release_it_needs():
+    from app.integrations.providers.opencrq.procedure_manifest import hidden_refusal
+
+    refusal = hidden_refusal(
+        "dedupe_opencrq_supporting_assets", "this OpenCRQ instance", ["supportingAssets.dedupeAssets"]
+    )
+    assert "needs OpenCRQ >= c86f0ae0" in refusal
+    assert "ask the OpenCRQ administrator to upgrade" not in refusal
