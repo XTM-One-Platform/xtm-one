@@ -10,6 +10,7 @@ from app.services.organization_asset_owners import (
     FROM_GROUP,
     GroupOwner,
     OwnerRef,
+    labelled,
     live_refs,
     match_text,
     pick_owner,
@@ -102,3 +103,26 @@ def test_an_owner_that_no_longer_resolves_reads_as_unset() -> None:
     # The asset whose own owner is gone falls through to its owned group.
     picked = pick_owner(live[("asset", "b")], [_group("Servers", 4, live[("asset_group", "g1")])], DEFAULT)
     assert picked.owner == INFRA and picked.origin == FROM_GROUP
+
+
+def test_an_owner_is_answered_with_its_name_for_every_reader() -> None:
+    """#5152: the inventory reader sees the owner's name without the directory or the groups list."""
+    labels = {
+        ("user", str(ALICE.user_id)): {"name": "Alice Martin", "email": "alice@example.com"},
+        ("group", str(INFRA.group_id)): {"name": "Infra", "members": 4},
+    }
+    assert labelled(ALICE.as_dict(), labels) == {
+        "kind": "user",
+        "id": str(ALICE.user_id),
+        "name": "Alice Martin",
+        "email": "alice@example.com",
+    }
+    assert labelled(INFRA.as_dict(), labels) == {
+        "kind": "group",
+        "id": str(INFRA.group_id),
+        "name": "Infra",
+        "members": 4,
+    }
+    # A ref with no label (deleted since) keeps its kind and id; no owner stays none.
+    assert labelled(IT.as_dict(), labels) == IT.as_dict()
+    assert labelled(None, labels) is None
