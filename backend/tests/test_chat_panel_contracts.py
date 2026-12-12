@@ -233,6 +233,7 @@ def test_the_sampled_fields_are_the_backends():
     from app.services.builtin_tools.page_actions import PAGE_ACTION_REQUIRED_EVENT
     from app.services.mention_dispatch import ANSWERED_BY_KEY, MENTION_FAILED_KEY, MentionTarget
     from app.tools.approval import build_action_proposal
+    from app.tools.artifact_stream import ARTIFACT_PROGRESS_EVENT
     from app.tools.tool_events import TOOL_PROGRESS_STATUS
 
     proposal_keys = set(build_action_proposal(tool_call_id="c", tool_name="t", arguments={}))
@@ -257,5 +258,6 @@ def test_the_sampled_fields_are_the_backends():
         assert f'"status": "{status}"' in loop_source, status
     assert TOOL_PROGRESS_STATUS in statuses
     assert {f.get("event") for f in _samples_of("status") if f["status"] == TOOL_PROGRESS_STATUS} == {
-        PAGE_ACTION_REQUIRED_EVENT
+        PAGE_ACTION_REQUIRED_EVENT,
+        ARTIFACT_PROGRESS_EVENT,
     }

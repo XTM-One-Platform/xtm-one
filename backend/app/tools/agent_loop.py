@@ -194,6 +194,11 @@ from app.services.tracing.prompt_chain import AGENT_LOOP_CHAIN
 from app.services.tracing.turn_stages import mark_current as _turn_stage_mark
 from app.tools import read_back as write_read_back
 from app.tools import send_guard
+from app.tools.artifact_stream import (
+    ArtifactStreamTracker,
+    bind_tool_call_delta_sink,
+    reset_tool_call_delta_sink,
+)
 from app.tools.base import (
     TOOL_NOT_AVAILABLE_SENTINEL,
     CompositeToolExecutor,
@@ -14887,6 +14892,16 @@ async def run_agent_loop(
                     )
                     # Cap to the remaining wall-clock budget (P1.1).
                     _iter_llm_timeout = _remaining_llm_timeout()
+                    # A text file the model starts writing is shown live in
+                    # the chat's artifact panel while its input streams (#5194).
+                    _artifacts = (
+                        ArtifactStreamTracker(
+                            lambda payload: _emit(on_event, {"status": TOOL_PROGRESS_STATUS, **payload})
+                        )
+                        if on_event is not None
+                        else None
+                    )
+                    _artifact_tok = bind_tool_call_delta_sink(_artifacts.on_delta if _artifacts is not None else None)
                     try:
                         response = await _race_cancellation(
                             llm.chat_stream_with_tools(
@@ -14905,7 +14920,10 @@ async def run_agent_loop(
                             timeout=_iter_llm_timeout,
                             answer_cut=_answer_stream,
                         )
+                        if _artifacts is not None:
+                            await _artifacts.finish()
                     finally:
+                        reset_tool_call_delta_sink(_artifact_tok)
                         _lf_reset_retry_observer(_retry_tok)
                     _usage_sink.settle()
                     _used_stream_tools = True
