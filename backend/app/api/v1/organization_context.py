@@ -3,30 +3,34 @@
 """Organization profile API (#8987): read for every signed-in user, save for administrators.
 
 ``GET /api/v1/organization-context`` answers the current profile, its
-revision and the contract fields not filled; ``PUT`` and ``PATCH`` save it in
-place (administrators only), refused with 409 when the ``revision`` sent is
-not the stored one; each save is audited with the fields it changed
-(#5187: the version history, the drafts, the chat proposals and the
-first-login setup prompt were removed). ``GET /pirs`` lists the connected
-OpenCTI's PIRs for the PIR picker (administrators). The rules are
-``services/organization_context.py``'s; agents read the same profile
-through ``get_organization_context``.
+version and the contract fields not filled; ``GET /versions`` lists the
+saved versions; ``PUT`` saves a new version (administrators only);
+``POST /draft`` proposes a profile from the connected platforms without
+saving it; ``POST /ai-draft`` proposes field values with a model from the
+inputs the administrator gives (#9484, nothing saved); ``GET /pirs`` lists
+the connected OpenCTI's PIRs for the PIR picker (administrators);
+``GET /proposals`` and ``POST /proposals/{id}/decide`` review the changes
+proposed from chat (#9484, S-a2); ``GET /setup-prompt`` and
+``POST /setup-prompt`` carry the first-login setup proposal, shown once per
+instance (#9173, S3); ``DELETE /setup-prompt`` forgets its answer so it is
+proposed again (Settings > Platform, Reset onboarding). The
+rules are ``services/organization_context.py``'s; agents read the same
+profile through ``get_organization_context``.
 """
 
 from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from fastapi import APIRouter, Body, Depends, File, Form, Header, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, require_admin
-from app.core.database import get_db
-from app.models.organization_context import OrganizationProfileRecord
+from app.api.deps import get_current_user, get_db, require_admin, require_agentic_ai
+from app.models.organization_context import OrganizationContextVersion
 from app.models.user import User
 from app.services import organization_context as org_context
 from app.services.organizations import get_primary as get_primary_organization
@@ -35,24 +39,21 @@ router = APIRouter()
 
 
 class OrganizationContextResponse(BaseModel):
-    #: Rises by one on every save; send it back with a save to be refused (409) if someone saved since.
-    revision: int | None
-    #: Who wrote the last save: ``form``, ``api`` or ``import``.
+    version: int | None
     source: str | None
-    #: When the last save was written.
-    updated_at: datetime | None
+    created_at: datetime | None
     author_user_id: str | None
     profile: dict[str, Any]
     missing_fields: list[str]
-    #: On a save: list field -> the names of the rows the profile held before and no longer holds (#1473).
+    #: On a save: list field -> the names of the rows it held in the version before and no longer holds (#1473).
     removed_rows: dict[str, list[str]] = {}
-    #: Who set each field and why: field -> ``{source, basis}`` (#1773).
+    #: The provenance a version keeps (a restore names the version it restored from, #1473).
     sources: dict[str, Any] | None = None
-    #: On a save: the row fields the request carried and the profile API ignored (#1752):
+    #: On a save or a restore: the row fields the request carried and the profile API ignored (#1752):
     #: the asset and group rows are written through their own row API only.
     ignored_row_fields: list[str] = Field(
         default_factory=list,
-        description="Row fields the save carried and ignored: rows are written through /assets and /asset-groups.",
+        description="Row fields the save or restore carried and ignored: rows are written through /assets and /asset-groups.",
     )
     #: How many asset rows and groups the records hold (#1752); ``None`` before their import.
     row_counts: dict[str, int] | None = Field(
@@ -67,20 +68,41 @@ class OrganizationContextResponse(BaseModel):
     )
 
 
+class OrganizationContextVersionSummary(BaseModel):
+    version: int
+    source: str
+    created_at: datetime
+    author_user_id: str | None
+    missing_fields: list[str]
+    #: The primary assets the version holds (#1558): the restore picker shows which version still has them.
+    primary_assets: int = 0
+    #: An ``ai_draft`` version's accepted proposals: field -> ``{source, basis}``.
+    sources: dict[str, Any] | None = None
+
+
 class SaveOrganizationContextRequest(BaseModel):
     profile: dict[str, Any]
-    source: Literal["form", "api"] = "form"
-    #: The revision the profile was edited from: another save since answers 409, nothing saved (#5187).
-    #: Omitted: no check (a script that read nothing).
-    revision: int | None = None
+    source: Literal["form", "draft", "api", "ai_draft"] = "form"
+    #: With ``ai_draft``: the accepted proposals' provenance, field -> ``{source, basis}``.
+    sources: dict[str, dict[str, str]] | None = None
+    #: The version the profile was edited from: another version saved since answers 409, nothing saved (#1473).
+    #: Omitted: no check (a client written before it).
+    based_on_version: int | None = None
 
 
 class PatchOrganizationContextRequest(BaseModel):
     #: Top-level profile fields to set (#1738), every other field kept as stored. The asset rows
     #: (``assets_exposure``, ``asset_groups``) are never sent: the row API owns them.
     fields: dict[str, Any]
-    #: The revision the fields were edited from: another save since answers 409, nothing saved.
-    revision: int | None = None
+    #: The version the fields were edited from: another version saved since answers 409, nothing saved.
+    based_on_version: int | None = None
+
+
+class RestoreOrganizationContextRequest(BaseModel):
+    #: The profile fields to take from the past version (e.g. ``primary_assets``); empty: every field.
+    fields: list[str] = []
+    #: The current version the restore starts from: another version saved since answers 409.
+    based_on_version: int | None = None
 
 
 class OpenCrqSyncRequest(BaseModel):
@@ -99,6 +121,11 @@ class OpenCrqSyncResponse(BaseModel):
     version: int | None
 
 
+class DraftOrganizationContextRequest(BaseModel):
+    #: OpenCRQ tenant, when the administrator belongs to several.
+    tenant_id: str = ""
+
+
 class OrganizationPir(BaseModel):
     id: str
     name: str
@@ -112,8 +139,20 @@ class OrganizationPirsResponse(BaseModel):
     opencti_url: str = ""
 
 
+class DraftOrganizationContextResponse(BaseModel):
+    #: The version the draft starts from (``None`` before the first save).
+    based_on_version: int | None
+    #: The proposed profile: the current one with its empty fields filled.
+    profile: dict[str, Any]
+    #: One entry per field the draft filled: ``field``, ``source`` platform, ``detail``.
+    filled: list[dict[str, str]]
+    #: The platforms that could not be read, and why.
+    unavailable: list[str]
+    missing_fields: list[str]
+
+
 def _response(
-    row: OrganizationProfileRecord | None,
+    row: OrganizationContextVersion | None,
     removed_rows: dict[str, list[str]] | None = None,
     *,
     profile: org_context.OrganizationProfile | None = None,
@@ -128,9 +167,9 @@ def _response(
     return OrganizationContextResponse(
         ignored_row_fields=ignored_row_fields or [],
         row_counts=row_counts,
-        revision=row.revision if row else None,
+        version=row.version if row else None,
         source=row.source if row else None,
-        updated_at=row.updated_at if row else None,
+        created_at=row.created_at if row else None,
         author_user_id=str(row.author_user_id) if row and row.author_user_id else None,
         profile=profile.model_dump(mode="json", exclude=set(_ROW_FIELDS)),
         missing_fields=org_context.missing_fields(profile),
@@ -141,17 +180,17 @@ def _response(
 
 async def _write_answer(
     db: AsyncSession,
-    row: OrganizationProfileRecord,
+    row: OrganizationContextVersion,
     removed_rows: dict[str, list[str]],
     ignored: list[str],
 ) -> OrganizationContextResponse:
-    """The answer of a PUT: the rows read from the records, as GET and PATCH answer them (#1752)."""
+    """The answer of a PUT or a restore: the rows read from the records, as GET and PATCH answer them (#1752)."""
     profile = await org_context.hydrated_profile(db, row) if getattr(row, "organization_id", None) else None
     return _response(row, removed_rows, profile=profile, ignored_row_fields=ignored)
 
 
 async def _with_threshold_rescope(
-    answer: OrganizationContextResponse, row: OrganizationProfileRecord, before: dict[str, Any] | None
+    answer: OrganizationContextResponse, row: OrganizationContextVersion, before: dict[str, Any] | None
 ) -> OrganizationContextResponse:
     """#4283 point 3: *answer* with the re-scope dry run a ``stale_after_days`` change calls for."""
     from app.core.config import settings
@@ -165,12 +204,19 @@ async def _with_threshold_rescope(
     return answer
 
 
-def _stale_base(revision: int | None, current: OrganizationProfileRecord | None) -> None:
-    """409 when *revision* is given and another save came in since it was read (#1473; #5187)."""
-    try:
-        org_context.check_revision(revision, current)
-    except org_context.StaleRevisionError as exc:
-        raise HTTPException(status_code=409, detail=f"{exc} Nothing was saved.") from None
+def _stale_base(based_on_version: int | None, current: OrganizationContextVersion | None) -> None:
+    """409 when *based_on_version* is given and another version was saved since (#1473)."""
+    if based_on_version is None:
+        return
+    latest = current.version if current is not None else None
+    if latest != based_on_version:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"The profile changed since version {based_on_version} "
+                f"(now version {latest}). Reload and apply your change again: nothing was saved."
+            ),
+        )
 
 
 @router.get("", response_model=OrganizationContextResponse)
@@ -328,6 +374,28 @@ async def get_ticketing_sync_options(
     return TicketingSyncOptions(**await sync_field_options(db, edited, q))
 
 
+@router.get("/versions", response_model=list[OrganizationContextVersionSummary])
+async def list_organization_context_versions(
+    limit: int = Query(default=20, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> list[OrganizationContextVersionSummary]:
+    """The saved versions, newest first (administrators)."""
+    rows = await org_context.list_versions(db, limit=limit)
+    return [
+        OrganizationContextVersionSummary(
+            version=row.version,
+            source=row.source,
+            created_at=row.created_at,
+            author_user_id=str(row.author_user_id) if row.author_user_id else None,
+            missing_fields=org_context.missing_fields(org_context.parse_profile(row.profile)),
+            primary_assets=len((row.profile or {}).get("primary_assets") or []),
+            sources=row.sources,
+        )
+        for row in rows
+    ]
+
+
 async def _checked_profile(
     db: AsyncSession,
     admin: User,
@@ -336,7 +404,7 @@ async def _checked_profile(
     *,
     links_against: org_context.OrganizationProfile | None = None,
 ) -> org_context.OrganizationProfile:
-    """The checks every hand save runs (form PUT, #1473): 422 on the first problem.
+    """The checks every hand save runs (form PUT and restore, #1473): 422 on the first problem.
 
     Links between lists (``check_links``), the #1367 lock on synced rows, the
     ticketing target; then each PIR is stored with its OpenCTI name (#11589).
@@ -345,8 +413,8 @@ async def _checked_profile(
     """
     from app.services.ctem_ticketing import target_problem
     from app.services.organization_assets_import import check_links
+    from app.services.organization_context_draft import name_saved_pirs
     from app.services.organization_context_locks import synced_edit_problems
-    from app.services.organization_opencti_pirs import name_saved_pirs
 
     problems = check_links(profile if links_against is None else _with_rows(profile, links_against))
     if problems:
@@ -404,7 +472,7 @@ async def _evidence_health_run_as_problem(
     return f"evidence_health.run_as_user_id: {refusal}" if refusal else None
 
 
-async def _lock_base(db: AsyncSession, current: OrganizationProfileRecord | None) -> dict[str, Any] | None:
+async def _lock_base(db: AsyncSession, current: OrganizationContextVersion | None) -> dict[str, Any] | None:
     """The profile a hand save is judged against: the one ``GET`` answered (#1738), ``None`` before the first save.
 
     Once the asset records are imported (#1543) the asset and group rows come
@@ -421,7 +489,7 @@ async def _lock_base(db: AsyncSession, current: OrganizationProfileRecord | None
 
 #: The fields a ``PATCH`` never sets: the asset and group rows have their own API since #1543.
 _ROW_FIELDS: frozenset[str] = frozenset({"assets_exposure", "asset_groups"})
-#: The row fields a ``PUT`` ignores once the records own the rows (#1752).
+#: The row fields a ``PUT`` or a restore ignores once the records own the rows (#1752).
 _IGNORED_ROW_FIELDS: tuple[str, ...] = ("assets_exposure", "asset_groups")
 
 
@@ -434,7 +502,7 @@ def _with_rows(
     )
 
 
-async def _rows_owned_by_records(db: AsyncSession, current: OrganizationProfileRecord | None) -> bool:
+async def _rows_owned_by_records(db: AsyncSession, current: OrganizationContextVersion | None) -> bool:
     """Whether the asset records own the rows (#1543): then a profile save never writes them (#1752)."""
     from app.services import organization_asset_records as records
 
@@ -486,12 +554,12 @@ async def patch_organization_context(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ) -> OrganizationContextResponse:
-    """Save *body.fields*, every other field as stored (administrators, #1738).
+    """Save the next version with *body.fields* set, every other field as stored (administrators, #1738).
 
     A settings card that edits the owned domains, the outside lens or the
     policy sends its fields alone: no asset row travels, so a synced row a
-    sync moved since the last save never blocks it. 422 names an unknown
-    field, a row field or a bad value; 409 a stale ``revision``.
+    sync moved since the last version never blocks it. 422 names an unknown
+    field, a row field or a bad value; 409 a stale ``based_on_version``.
     """
     known = set(org_context.OrganizationProfile.model_fields)
     rows = sorted(_ROW_FIELDS & set(body.fields))
@@ -504,7 +572,7 @@ async def patch_organization_context(
     if unknown:
         raise HTTPException(status_code=422, detail=f"not a field of the organization profile: {', '.join(unknown)}")
     current = await org_context.current_version(db)
-    _stale_base(body.revision, current)
+    _stale_base(body.based_on_version, current)
     stored = org_context.parse_profile(current.profile if current else {}).model_dump(mode="json")
     try:
         profile = org_context.parse_profile({**stored, **body.fields})
@@ -513,18 +581,13 @@ async def patch_organization_context(
     # The asset lists are the stored ones, unchanged: the lock judges the patched sections only.
     profile = await _checked_profile(db, admin, stored if current is not None else None, profile)
     try:
-        row = await org_context.save_version(
-            db, profile, source="form", author_user_id=admin.id, expected_revision=body.revision
-        )
+        row = await org_context.save_version(db, profile, source="form", author_user_id=admin.id)
         await _audit_default_owner(db, admin, stored, profile)
         await db.commit()
-    except org_context.StaleRevisionError as exc:
-        await db.rollback()
-        raise HTTPException(status_code=409, detail=f"{exc} Nothing was saved.") from None
     except IntegrityError:
         await db.rollback()
         raise HTTPException(
-            status_code=409, detail="Another save came in at the same time. Reload and save again."
+            status_code=409, detail="Another version was saved at the same time. Reload and save again."
         ) from None
     await db.refresh(row)
     answer = _response(
@@ -541,7 +604,7 @@ async def save_organization_context(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ) -> OrganizationContextResponse:
-    """Save *body.profile* in place (administrators); 422 names the bad field, 409 a stale ``revision``."""
+    """Save *body.profile* as the next version (administrators); 422 names the bad field."""
     submitted = dict(body.profile or {})
     # #1383: the reference exchange rates are set by API or by an agent, not by the
     # settings form; #1432: the form sends the shipped products (an empty list clears
@@ -561,7 +624,7 @@ async def save_organization_context(
             if current is not None and (current.profile or {}).get(key):
                 submitted[key] = current.profile[key]
     current = await org_context.current_version(db)
-    _stale_base(body.revision, current)
+    _stale_base(body.based_on_version, current)
     ignored: list[str] = []
     rows_from: org_context.OrganizationProfile | None = None
     stored: dict[str, Any] | None
@@ -584,22 +647,96 @@ async def save_organization_context(
     profile = await _checked_profile(db, admin, stored, profile, links_against=rows_from)
     try:
         row = await org_context.save_version(
-            db, profile, source=body.source, author_user_id=admin.id, expected_revision=body.revision
+            db,
+            profile,
+            source=body.source,
+            author_user_id=admin.id,
+            sources=org_context.accepted_sources(body.sources) if body.source == "ai_draft" else None,
         )
         await _audit_default_owner(db, admin, current.profile if current is not None else None, profile)
         await db.commit()
-    except org_context.StaleRevisionError as exc:
-        await db.rollback()
-        raise HTTPException(status_code=409, detail=f"{exc} Nothing was saved.") from None
     except IntegrityError:
         await db.rollback()
         raise HTTPException(
-            status_code=409, detail="Another save came in at the same time. Reload and save again."
+            status_code=409, detail="Another version was saved at the same time. Reload and save again."
         ) from None
     await db.refresh(row)
     answer = await _write_answer(db, row, org_context.removed_rows(stored, profile.model_dump(mode="json")), ignored)
     return await _with_threshold_rescope(answer, row, current.profile if current is not None else None)
 
+
+@router.get("/versions/{version}", response_model=OrganizationContextResponse)
+async def get_organization_context_version(
+    version: int,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> OrganizationContextResponse:
+    """One saved version's full profile (administrators, #1473); 404 when it does not exist."""
+    row = await org_context.get_version(db, version)
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"Version {version} of the organization profile does not exist.")
+    return _response(row)
+
+
+@router.post("/versions/{version}/restore", response_model=OrganizationContextResponse)
+async def restore_organization_context_version(
+    version: int,
+    body: RestoreOrganizationContextRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> OrganizationContextResponse:
+    """Save the next version with *body.fields* taken from version *version* (administrators, #1473).
+
+    The current profile keeps every other field; the saved version's
+    provenance names each restored field ``restored from v<version>``. 404
+    for an unknown version, 422 for an unknown field, 409 when
+    ``based_on_version`` is not the current version.
+    """
+    past = await org_context.get_version(db, version)
+    if past is None:
+        raise HTTPException(status_code=404, detail=f"Version {version} of the organization profile does not exist.")
+    current = await org_context.current_version(db)
+    _stale_base(body.based_on_version, current)
+    owned = await _rows_owned_by_records(db, current)
+    if owned:
+        # #1752: a restore brings back profile fields only; the rows keep their own history.
+        stored = org_context.parse_profile(current.profile if current else {}).model_dump(mode="json")
+    else:
+        stored = await _lock_base(db, current) or org_context.parse_profile({}).model_dump(mode="json")
+    old = org_context.parse_profile(past.profile).model_dump(mode="json")
+    ignored: list[str] = []
+    rows_from: org_context.OrganizationProfile | None = None
+    try:
+        merged, fields = org_context.restored_profile(stored, old, body.fields)
+        if owned:
+            ignored = [name for name in fields if name in _IGNORED_ROW_FIELDS] if body.fields else []
+            fields = [name for name in fields if name not in _IGNORED_ROW_FIELDS]
+            merged, _ = _stored_rows(merged, stored)
+            if not fields:
+                raise ValueError(
+                    f"{', '.join(ignored)}: the asset rows keep their own history; restore them from the Inventory"
+                )
+        profile = org_context.parse_profile(merged)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    if owned:
+        rows_from = await org_context.hydrated_profile(db, current)
+    # A restore is a hand save: the same checks as PUT (links, synced-row lock, ticketing, PIR names).
+    profile = await _checked_profile(
+        db, admin, stored if current is not None else None, profile, links_against=rows_from
+    )
+    basis = f"restored from v{version} by an administrator"
+    sources = {name: {"source": f"restored from v{version}", "basis": basis} for name in fields}
+    try:
+        row = await org_context.save_version(db, profile, source="api", author_user_id=admin.id, sources=sources)
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=409, detail="Another version was saved at the same time. Reload and restore again."
+        ) from None
+    await db.refresh(row)
+    return await _write_answer(db, row, org_context.removed_rows(stored, profile.model_dump(mode="json")), ignored)
 
 
 class EnterpriseKnowledgeLink(BaseModel):
@@ -698,7 +835,7 @@ async def import_organization_assets(
     except IntegrityError:
         await db.rollback()
         raise HTTPException(
-            status_code=409, detail="Another save came in at the same time. Reload and import again."
+            status_code=409, detail="Another version was saved at the same time. Reload and import again."
         ) from None
     response.applied = True
     response.version = saved.version
@@ -1989,7 +2126,9 @@ async def effective_asset_owners(
 ) -> dict[str, Any]:
     """The effective owner of each asset (#5150): set on it, else its smallest owned group's, else the default.
 
-    Every inventory reader reads it, administrator or not.
+    Every inventory reader reads it, administrator or not; each owner and contributor carries its name
+    (a person's full name and email, a team's name and member count, #5152) so a reader without the
+    user directory or the groups list still sees who owns the asset.
     """
     from app.services import organization_asset_owners as owners
 
@@ -1997,7 +2136,25 @@ async def effective_asset_owners(
     if org is None:
         return {"items": {}}
     found = await owners.effective_owners(db, org, asset_ids)
-    return {"items": {str(k): v.as_dict() for k, v in found.items()}}
+    return {"items": await owners.labelled_owners(db, found)}
+
+
+@router.get("/asset-groups/{group_id}/owner")
+async def asset_group_owner(
+    group_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """The owner set on one asset group (#5152), with its name; ``owner`` is ``null`` when none is set.
+
+    Every inventory reader reads it, administrator or not.
+    """
+    from app.services import organization_asset_owners as owners
+
+    org = await _built_store(db)
+    if org is None:
+        return {"owner": None}
+    return {"owner": await owners.group_owner(db, org, group_id)}
 
 
 @router.get("/assets/owners/unresolved")
@@ -2010,6 +2167,35 @@ async def unresolved_asset_owners(
 
     org = await _built_store(db)
     return {"items": await owners.unresolved_owners(db, org) if org is not None else []}
+
+
+@router.put("/assets/{asset_id}/owner")
+async def set_canonical_asset_owner(
+    asset_id: uuid.UUID,
+    body: OwnerRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Set or clear the owner of one canonical asset by its id (#5152; administrators).
+
+    The inventory knows an asset by its id, the owner row by its canonical key: this resolves one to the
+    other and writes through the same path as ``PUT /owners/asset/{key}``.
+    """
+    from sqlalchemy import select
+
+    from app.models.organization_asset import OrganizationAsset
+
+    org = await _write_org(db)
+    key = (
+        await db.execute(
+            select(OrganizationAsset.canonical_key).where(
+                OrganizationAsset.organization_id == org, OrganizationAsset.id == asset_id
+            )
+        )
+    ).scalar_one_or_none()
+    if key is None:
+        raise HTTPException(status_code=404, detail="Asset not found")
+    return await set_asset_owner("asset", str(key), body, db, admin)
 
 
 @router.put("/owners/{subject_kind}/{subject_key}")
@@ -2125,7 +2311,7 @@ async def sync_organization_context_with_opencrq(
     except IntegrityError:
         await db.rollback()
         raise HTTPException(
-            status_code=409, detail="Another save came in at the same time. Run the sync again."
+            status_code=409, detail="Another version was saved at the same time. Run the sync again."
         ) from None
     current = await org_context.current_version(db)
     return OpenCrqSyncResponse(
@@ -2147,7 +2333,7 @@ async def list_organization_pirs(
     not connected or without PIRs answers an empty list and the reason, and
     the form keeps the ids typed by hand.
     """
-    from app.services.organization_opencti_pirs import backfill_pir_names, list_pirs
+    from app.services.organization_context_draft import backfill_pir_names, list_pirs
 
     pirs, unavailable, opencti_url = await list_pirs(db, user_id=admin.id)
     if pirs:
@@ -2302,6 +2488,213 @@ async def refresh_intelligence_policy(
     return IntelligencePolicyResponse(pirs=[_policy_pir(r) for r in rows[:25]], total=len(rows), errors=errors)
 
 
+class AiDraftProposal(BaseModel):
+    field: str
+    value: Any
+    source: str
+    confidence: Literal["high", "medium", "low"]
+    basis: str
+    #: An inferred amount: shown "Check this", never pre-accepted.
+    check: bool
+    #: The current value; equal to ``value`` for an unchanged field (shown under "Unchanged (n)", never offered).
+    current: Any
+    #: The current version already holds a different value: never pre-accepted.
+    conflict: bool
+
+
+class AiDraftOrganizationContextResponse(BaseModel):
+    based_on_version: int | None
+    proposals: list[AiDraftProposal]
+    #: Contract fields the profile misses and no input supports (never guessed).
+    not_supported: list[str]
+    #: PIRs the model suggests creating: suggestions only, never created.
+    suggested_pirs: list[str]
+    unavailable: list[str]
+    notes: list[str]
+    usage: dict[str, int]
+
+
+@router.post("/ai-draft", response_model=AiDraftOrganizationContextResponse)
+async def ai_draft_organization_context(
+    description: str = Form(default=""),
+    website: str = Form(default=""),
+    use_platforms: bool = Form(default=True),
+    tenant_id: str = Form(default=""),
+    documents: list[UploadFile] | None = File(default=None),
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+    # A model call on the administrator's click: refused when AI is off or unlicensed.
+    _gate: None = Depends(require_agentic_ai),
+) -> AiDraftOrganizationContextResponse:
+    """Per-field proposals from a model over the inputs given (administrators); nothing is saved.
+
+    One metered agentic request on the administrator's quota, refused (429)
+    before anything is read. Documents are read in memory for this request
+    only; the website is fetched only when given. 422 names a bad input or an
+    unusable model answer. Save the accepted fields with ``PUT`` and source
+    ``ai_draft``.
+    """
+    from app.services import organization_context_ai_draft as ai
+    from app.services.agent_chat import enforce_agentic_quota
+    from app.services.agentic_executions import SOURCE_ORGANIZATION_AI_DRAFT
+
+    documents = documents or []
+    if len(documents) > ai.MAX_DOCUMENTS:
+        raise HTTPException(status_code=422, detail=f"At most {ai.MAX_DOCUMENTS} documents can be read by one draft.")
+    held: list[ai.DraftDocument] = []
+    for upload in documents:
+        content = await upload.read(ai.DOCUMENT_MAX_BYTES + 1)
+        held.append(ai.DraftDocument(name=(upload.filename or "document")[:200], content=content))
+    inputs = ai.AiDraftInputs(
+        description=description, documents=held, website=website, use_platforms=use_platforms, tenant_id=tenant_id
+    )
+    try:
+        inputs.validate()
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    refusal = await enforce_agentic_quota(db, str(admin.id), source=SOURCE_ORGANIZATION_AI_DRAFT)
+    if refusal:
+        raise HTTPException(status_code=429, detail=refusal)
+    current = await org_context.current_version(db)
+    try:
+        draft = await ai.draft_with_ai(
+            db,
+            user_id=admin.id,
+            inputs=inputs,
+            current=org_context.parse_profile(current.profile if current else {}),
+            based_on_version=current.version if current else None,
+        )
+    except (ai.AiDraftError, ValueError) as exc:
+        await db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    await db.rollback()
+    return AiDraftOrganizationContextResponse(
+        based_on_version=draft.based_on_version,
+        proposals=[AiDraftProposal(**p.as_dict()) for p in draft.proposals],
+        not_supported=draft.not_supported,
+        suggested_pirs=draft.suggested_pirs,
+        unavailable=draft.unavailable,
+        notes=draft.notes,
+        usage=draft.usage,
+    )
+
+
+class OrganizationContextProposalResponse(BaseModel):
+    id: str
+    organization_id: str | None
+    kind: Literal["fields", "new_tracked"]
+    #: ``fields``: ``{field, value, basis, current, conflict}``; ``new_tracked``: ``{name, relationship, criticality, basis}``.
+    proposals: list[dict[str, Any]]
+    based_on_version: int | None
+    status: str
+    author_user_id: str | None
+    conversation_id: str | None
+    created_at: datetime
+
+
+class DecideOrganizationContextProposalRequest(BaseModel):
+    #: The fields (or organization names) accepted; empty rejects the proposal.
+    accept: list[str] = []
+    #: ``new_tracked``: accepted name -> the OpenCTI Organization picked (over the draft's own match).
+    opencti_ids: dict[str, str] = {}
+
+
+class DecideOrganizationContextProposalResponse(BaseModel):
+    status: Literal["accepted", "rejected"]
+    #: The profile version an accepted ``fields`` proposal saved.
+    version: int | None
+    #: The tracked organizations an accepted ``new_tracked`` proposal created (monitoring off).
+    created: list[str]
+
+
+@router.get("/proposals", response_model=list[OrganizationContextProposalResponse])
+async def list_organization_context_proposals(
+    status: Literal["pending", "accepted", "rejected"] = Query(default="pending"),
+    limit: int = Query(default=50, ge=1, le=200),
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> list[OrganizationContextProposalResponse]:
+    """The changes proposed from chat, newest first (administrators; #9484, S-a2)."""
+    from app.services.organization_context_proposals import list_proposals
+
+    return [
+        OrganizationContextProposalResponse(
+            id=str(row.id),
+            organization_id=str(row.organization_id) if row.organization_id else None,
+            kind=row.kind,  # type: ignore[arg-type]
+            proposals=list(row.proposals or []),
+            based_on_version=row.based_on_version,
+            status=row.status,
+            author_user_id=str(row.author_user_id) if row.author_user_id else None,
+            conversation_id=str(row.conversation_id) if row.conversation_id else None,
+            created_at=row.created_at,
+        )
+        for row in await list_proposals(db, status=status, limit=limit)
+    ]
+
+
+@router.post("/proposals/{proposal_id}/decide", response_model=DecideOrganizationContextProposalResponse)
+async def decide_organization_context_proposal(
+    proposal_id: uuid.UUID,
+    body: DecideOrganizationContextProposalRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> DecideOrganizationContextProposalResponse:
+    """Accept the named entries of a pending proposal, or reject it with none (administrators).
+
+    Accepting fields saves the next profile version with source ``ai_draft``;
+    accepting organizations creates them tracked, monitoring off. 404 for an
+    unknown proposal, 409 for one already decided or a version saved at the
+    same time, 422 naming an entry that is not in the proposal.
+    """
+    from app.models.organization_context import OrganizationContextProposal
+    from app.services import organization_context_proposals as proposals
+
+    row = await db.get(OrganizationContextProposal, proposal_id, with_for_update=True)
+    if row is None:
+        raise HTTPException(status_code=404, detail="No such proposal.")
+    if row.status != "pending":
+        raise HTTPException(status_code=409, detail=f"This proposal is already {row.status}.")
+    try:
+        outcome = await proposals.decide(
+            db, row, admin_user_id=admin.id, accept=body.accept, opencti_ids=body.opencti_ids
+        )
+        await db.commit()
+    except proposals.ProposalError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=409, detail="Another version was saved at the same time. Reload and decide again."
+        ) from None
+    return DecideOrganizationContextProposalResponse(**outcome)
+
+
+@router.post("/draft", response_model=DraftOrganizationContextResponse)
+async def draft_organization_context(
+    body: DraftOrganizationContextRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> DraftOrganizationContextResponse:
+    """Propose a profile from what OpenCTI, OpenAEV and OpenCRQ hold (administrators).
+
+    Only the empty fields of the current profile are filled; nothing is
+    saved: the administrator reviews the draft and saves it with ``PUT``
+    and source ``draft``.
+    """
+    from app.services.organization_context_draft import draft_profile
+
+    draft, version = await draft_profile(db, user_id=admin.id, tenant_id=body.tenant_id)
+    return DraftOrganizationContextResponse(
+        based_on_version=version,
+        profile=draft.profile.model_dump(mode="json"),
+        filled=draft.filled,
+        unavailable=draft.unavailable,
+        missing_fields=org_context.missing_fields(draft.profile),
+    )
+
+
 class ImportSourceStatus(BaseModel):
     source: str
     available: bool
@@ -2355,15 +2748,14 @@ class ImportRequest(BaseModel):
     filters: dict[str, Any] = {}
     #: The asset type of the batch, for a source without a type taxonomy (OpenCTI Systems).
     batch_type: str = ""
-    #: Optional: the profile revision the dialog opened on; another save since is 409.
-    revision: int | None = None
+    #: Optional: the profile version the dialog opened on; another save since is 409.
+    based_on_version: int | None = None
     #: Remove the rows this source wrote before that it no longer returns (default: kept).
     remove_gone: bool = False
 
 
 class ImportPreviewResponse(BaseModel):
-    #: The profile revision the import read.
-    based_on_revision: int | None
+    based_on_version: int | None
     plan: dict[str, Any]
     applied: bool = False
     version: int | None = None
@@ -2462,11 +2854,11 @@ async def apply_organization_import(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ) -> ImportPreviewResponse:
-    """Import one section from one platform and save it into the profile (#11780).
+    """Import one section from one platform and save the next profile version (#11780).
 
     The source is read whole, page by page, whatever its size (#3923: no preview
     step, no run cap). A platform that cannot be read is 422 with its reason,
-    nothing saved; another save since *revision* (when given) is 409.
+    nothing saved; another save since *based_on_version* (when given) is 409.
     """
     from app.services import organization_context_import as imp
 
@@ -2483,9 +2875,9 @@ async def apply_organization_import(
     await db.commit()
     if plan.error:
         raise HTTPException(status_code=422, detail=plan.error)
-    if body.revision is not None and body.revision != (version or 0):
+    if body.based_on_version is not None and body.based_on_version != version:
         raise HTTPException(status_code=409, detail="The profile changed while importing. Import again.")
-    response = ImportPreviewResponse(based_on_revision=version, plan=plan.as_dict())
+    response = ImportPreviewResponse(based_on_version=version, plan=plan.as_dict())
     if plan.on_records:
         # Assets and asset groups (#1543): row writes on the records, no profile version, no 5,000 cap.
         from app.services.audit import log_audit
@@ -2516,7 +2908,7 @@ async def apply_organization_import(
         return response
     try:
         saved = await org_context.save_version(
-            db, plan.profile, source="import", author_user_id=admin.id, sources=imp.provenance(plan, body.filters)
+            db, plan.profile, source="draft", author_user_id=admin.id, sources=imp.provenance(plan, body.filters)
         )
         if not plan.error and plan.software:
             await imp.store_endpoint_software(db, plan, user_id=admin.id)
@@ -2524,7 +2916,7 @@ async def apply_organization_import(
     except IntegrityError:
         await db.rollback()
         raise HTTPException(
-            status_code=409, detail="Another save came in at the same time. Reload and import again."
+            status_code=409, detail="Another version was saved at the same time. Reload and import again."
         ) from None
     response.applied = True
     response.version = saved.version
@@ -2852,7 +3244,7 @@ async def delete_organization_sync(
     except IntegrityError:
         await db.rollback()
         raise HTTPException(
-            status_code=409, detail="Another save came in at the same time. Delete it again."
+            status_code=409, detail="Another version was saved at the same time. Delete it again."
         ) from None
 
 
@@ -2885,7 +3277,7 @@ async def _save_rows_plan(
         attr: {"source": plan.source, "basis": osources.plan_basis(plan, who=admin.email, sync_label=label)}
         for attr in plan.touched
     }
-    saved = await org_context.save_version(db, plan.profile, source="import", author_user_id=admin.id, sources=sources)
+    saved = await org_context.save_version(db, plan.profile, source="draft", author_user_id=admin.id, sources=sources)
     return {**plan.as_dict(), "version": saved.version}
 
 
@@ -3028,7 +3420,7 @@ async def apply_organization_source_rows(
         await db.commit()
     except IntegrityError:
         await db.rollback()
-        raise HTTPException(status_code=409, detail="Another save came in at the same time. Try again.") from None
+        raise HTTPException(status_code=409, detail="Another version was saved at the same time. Try again.") from None
     return RowsPlanResponse(**outcome)
 
 
@@ -3067,3 +3459,160 @@ async def run_organization_sync(
         )
         await db.commit()
     return await _sync_response(db, row)
+
+
+class SetupPromptResponse(BaseModel):
+    #: True when the caller must be shown the proposal now.
+    propose: bool
+    #: The instance's recorded answer to the current version (``started``, ``later``,
+    #: ``dismissed``), ``None`` while unanswered.
+    outcome: str | None
+    answered_at: datetime | None
+    #: The setup version this build carries (``ctem-loop-1``).
+    version: str
+    #: The version the instance last answered (``legacy`` for the unversioned #9173 answer).
+    answered_version: str | None = None
+    #: Whether an organization profile was ever saved (the flow opens on that step when not).
+    has_profile: bool = False
+    #: Step key -> ``done`` or ``skipped`` for the current version (the flow resumes past them).
+    steps: dict[str, str] = {}
+
+
+class AnswerSetupPromptRequest(BaseModel):
+    outcome: Literal["started", "later", "dismissed"]
+
+
+if TYPE_CHECKING:
+    from app.services.organization_setup_prompt import SetupPromptState
+
+
+class SetupStepRequest(BaseModel):
+    step: Literal["organization", "modules", "ecosystem", "gates", "preview", "enable"]
+    state: Literal["done", "skipped"]
+
+
+def _setup_response(state: SetupPromptState, *, has_profile: bool) -> SetupPromptResponse:
+    return SetupPromptResponse(
+        propose=state.propose,
+        outcome=state.outcome,
+        answered_at=state.answered_at,
+        version=state.version,
+        answered_version=state.answered_version,
+        has_profile=has_profile,
+        steps=dict(state.steps),
+    )
+
+
+@router.get("/setup-prompt", response_model=SetupPromptResponse)
+async def get_setup_prompt(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> SetupPromptResponse:
+    """Whether the first-connection setup is proposed to the caller (#9173 S3, versioned by #1087).
+
+    Every signed-in user may ask; only an administrator of an XTM One
+    platform on an instance that never answered the current setup version
+    gets ``propose: true`` (at install, and once after an upgrade carrying a
+    new version). A non-administrator reads ``propose: false`` and no step.
+    A row read, no write.
+    """
+    from app.api.v1.platform_settings_helpers import get_platform_settings
+    from app.core.config import settings
+    from app.services import organization_setup_prompt as prompt
+
+    row = await get_platform_settings(db)
+    is_admin = bool(user.is_admin)
+    propose = prompt.should_propose(is_admin=is_admin, is_xtm_one=settings.is_xtm_one, row=row)
+    state = prompt.state_of(propose=propose, row=row)
+    if not (is_admin and settings.is_xtm_one):
+        return SetupPromptResponse(propose=False, outcome=None, answered_at=None, version=state.version)
+    return _setup_response(state, has_profile=await prompt.has_saved_profile(db))
+
+
+@router.post("/setup-prompt", response_model=SetupPromptResponse)
+async def answer_setup_prompt(
+    body: AnswerSetupPromptRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> SetupPromptResponse:
+    """Record the instance's answer to the current setup version, once (administrators, audited).
+
+    The first answer to a version wins; a later call answers the recorded state unchanged.
+    """
+    from app.api.v1.platform_settings_helpers import get_platform_settings
+    from app.services import organization_setup_prompt as prompt
+    from app.services.audit import log_audit
+
+    row = await get_platform_settings(db)
+    if prompt.record_answer(row, outcome=body.outcome, user_id=admin.id):
+        await log_audit(
+            db,
+            user=admin,
+            action="configure",
+            entity_type="organization_context",
+            entity_name="setup_prompt",
+            summary=f"Answered the setup proposal {prompt.SETUP_VERSION}: {body.outcome}",
+            details={"outcome": body.outcome, "version": prompt.SETUP_VERSION},
+        )
+    await db.commit()
+    state = prompt.state_of(propose=False, row=row)
+    return _setup_response(state, has_profile=await prompt.has_saved_profile(db))
+
+
+@router.put("/setup-prompt/steps", response_model=SetupPromptResponse)
+async def record_setup_step(
+    body: SetupStepRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> SetupPromptResponse:
+    """Record one step of the guided setup as done or skipped (administrators, #1087).
+
+    Each step saves on its own so leaving the flow midway loses nothing; the
+    next opening resumes past the recorded steps. A progress record only: the
+    step's own change (profile, slot binding, autonomy, enable) goes through
+    its own endpoint and its own audit.
+    """
+    from app.api.v1.platform_settings_helpers import get_platform_settings
+    from app.services import organization_setup_prompt as prompt
+
+    row = await get_platform_settings(db)
+    prompt.record_step(row, step=body.step, state=body.state)
+    await db.commit()
+    state = prompt.state_of(propose=prompt.should_propose(is_admin=True, is_xtm_one=True, row=row), row=row)
+    return _setup_response(state, has_profile=await prompt.has_saved_profile(db))
+
+
+@router.delete("/setup-prompt", response_model=SetupPromptResponse)
+async def reset_setup_prompt(
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> SetupPromptResponse:
+    """Forget the answer and step progress of the setup proposal (administrators, audited).
+
+    Settings > Platform "Reset onboarding": the guided setup is proposed again
+    to administrators from its first step, as after a fresh install. Only the
+    proposal state is cleared; the organization profile, integrations, fleets,
+    automations and slot bindings are not changed. XTM One mode only: in
+    Copilot mode there is no setup to propose, so the call is refused (409).
+    """
+    from app.api.v1.platform_settings_helpers import get_platform_settings
+    from app.core.config import settings
+    from app.services import organization_setup_prompt as prompt
+    from app.services.audit import log_audit
+
+    if settings.is_copilot_like:
+        raise HTTPException(status_code=409, detail="The guided setup exists in XTM One mode only.")
+    row = await get_platform_settings(db)
+    if prompt.reset_answer(row):
+        await log_audit(
+            db,
+            user=admin,
+            action="configure",
+            entity_type="organization_context",
+            entity_name="setup_prompt",
+            summary=f"Reset the setup proposal {prompt.SETUP_VERSION}",
+            details={"version": prompt.SETUP_VERSION},
+        )
+    await db.commit()
+    state = prompt.state_of(propose=prompt.should_propose(is_admin=True, is_xtm_one=True, row=row), row=row)
+    return _setup_response(state, has_profile=await prompt.has_saved_profile(db))

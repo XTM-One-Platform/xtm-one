@@ -144,7 +144,21 @@ default case owner, else none. Primary assets never give an owner. The `owner` a
 (`suggest_owner`): applied when its text is an active user's email or a platform group's name, else kept as an
 unresolved text for an administrator to map, and never over an owner a person set. Migration `o5150assetown01`
 converts the text owners of before as suggestions (unmatched ones listed as unresolved); the text columns stay until
-the readers move to the references (#5148, #5152).
+the readers move to the references.
+
+Reading and setting it: `POST /organization-context/assets/owners/effective` `{asset_ids}` (at most 500, any
+inventory reader) answers each asset's effective owner with its origin (`asset`, `asset_group` with `via_group`,
+`default`) and its contributors, each named (a person's full name and email, a team's name and member count);
+`GET /organization-context/asset-groups/{id}/owner` answers the owner set on a group. An administrator sets or clears
+one with `PUT /organization-context/assets/{id}/owner` (the asset by its id) or
+`PUT /organization-context/owners/{asset|asset_group}/{key}`, body `{user_id}` or `{group_id}` (empty clears). CTEM >
+Inventory shows the effective owner and its origin in the Owner column and on the asset and asset group pages for
+every reader; the administrator's Change opens a picker of teams then people, never free text. An owner set on the
+asset also answers `fallback`, what the asset resolves to once it is removed (the inherited group owner, else the
+default): the picker names that choice ("Use the inherited owner"), "No owner" only when nothing remains.
+`GET /organization-context/assets/owners/unresolved` (administrators) lists the suggested texts no account or team
+matched, each with the asset or group it names (`subject_id`, `subject_name`); the inventory sources page lists them
+with a Set owner picker per row. The device user a source reports stays its own field (Device user) on the asset page.
 
 ## 5. Groups
 
@@ -251,11 +265,13 @@ the merged records hold (hostname, FQDN, cloud resource id, directory device id,
 endpoint URL). A merged asset whose only source is `opencrq` (the inbound side, #4193) is never pushed back.
 
 Deduplication: the write goes through `supportingAssets.upsertPushedAssets` (OpenCRQ #669), which resolves each
-asset with OpenCRQ's identity matcher and answers the canonical id; a run on an OpenCRQ that does not serve it (or
-its withdrawal `supportingAssets.withdrawPushedAssets`) is refused and writes nothing, never falling back to
-`createSupportingAsset`. Before any create the planner also links a new asset to an existing OpenCRQ asset when a
-strong identity key (hostname / FQDN, cloud resource id, device id, hardware UUID, normalised URL) names exactly
-one of them; a name alone never links. An asset leaving XTM One or the filters withdraws XTM One's observation only.
+asset with OpenCRQ's identity matcher and answers the canonical id. Each pushed asset names in `sameAs` the connector
+records behind it (`source`, `external_id` of every non-OpenCRQ record): XTM One reads the same OpenAEV assets OpenCRQ's
+connector reads, so OpenCRQ joins the asset holding that record before any matcher tier (OpenCRQ #767). A run on an
+OpenCRQ that does not serve the push taking `sameAs` (or its withdrawal `supportingAssets.withdrawPushedAssets`) is
+refused and writes nothing, never falling back to `createSupportingAsset`. Before any create the planner also links a
+new asset to the OpenCRQ asset holding one of its connector records, else to the one a strong identity key (hostname
+/ FQDN, cloud resource id, device id, hardware UUID, normalised URL) names exactly; a name alone never links. An asset leaving XTM One or the filters withdraws XTM One's observation only.
 
 ### Outbound to OpenCTI (#1982 S3)
 
@@ -509,12 +525,12 @@ and `asset_groups` into row writes (`apply_profile_lists`). Row API, administrat
 - `GET /api/v1/organization-context/changes?entity_id=&since=&before_id=&limit=`: the change log, newest first;
   `POST /api/v1/organization-context/changes/restore` `{change_ids}`: a delete comes back, an update gets its
   `before` fields, a create goes.
-- `PATCH /api/v1/organization-context` `{fields, revision}` (administrators, #1738; `revision` since #5187): the
-  profile with those top-level fields set, every other field as stored, saved in place at the next revision; 422
-  for `assets_exposure`, `asset_groups` or an unknown field, 409 on a stale revision. The settings cards that edit
-  non-row fields (owned domains, address ranges, outside lens) use it, so no asset row travels with them. `PUT`
-  judges the synced-row lock (#1367) against the profile `GET` answered (rows from the records), never the stored
-  profile JSON: a sync that moved `last_seen` since no longer refuses a save that did not touch it.
+- `PATCH /api/v1/organization-context` `{fields, based_on_version}` (administrators, #1738): the next profile
+  version with those top-level fields set, every other field as stored; 422 for `assets_exposure`,
+  `asset_groups` or an unknown field, 409 on a stale base. The settings cards that edit non-row fields (owned
+  domains, address ranges, outside lens) use it, so no asset row travels with them. `PUT` and the version
+  restore judge the synced-row lock (#1367) against the profile `GET` answered (rows from the records), never
+  the stored version JSON: a sync that moved `last_seen` since no longer refuses a save that did not touch it.
 
 Group memberships kept in sync (#1556): a group source answers each group's members (OpenAEV: static and
 dynamic, a dynamic group stored as its resolved members), and `organization_asset_records.sync_group_members`

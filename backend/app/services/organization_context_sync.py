@@ -902,6 +902,10 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
             + len(plan.superseded)
         )
         result["excluded"] = len(plan.excluded)
+        if not plan.error and getattr(plan, "findings", None):
+            # #5173: the findings layer before the asset writes, so a busy asset lock (another writer) never
+            # loses the read's findings; the busy retry then only routes them.
+            await imp.keep_findings_layer(db, plan, user_id=owner.id)
         if plan.error:
             result["error"] = plan.error[:500]
             if _pausing(plan.error):
@@ -914,7 +918,7 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
                 )
         elif (plan.new or plan.updated or result["removed"]) and plan.profile is not None:
             saved = await org_context.save_version(
-                db, plan.profile, source="import", author_user_id=owner.id, sources=sync_provenance(plan, sync, owner)
+                db, plan.profile, source="draft", author_user_id=owner.id, sources=sync_provenance(plan, sync, owner)
             )
             result["version"] = saved.version
         if (

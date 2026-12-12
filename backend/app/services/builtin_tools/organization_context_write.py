@@ -17,9 +17,11 @@ Every agent reads the profile with ``get_organization_context`` (core). This
 group is the write side, opt-in per agent like any other built-in group and
 off by default:
 
-- ``update_organization_context`` applies field changes at once, in place,
-  for the person the turn acts for, the agent and the basis kept per field
-  and the change audited (``organization_profile_changes.apply_changes``);
+- ``update_organization_context`` applies field changes at once, as a new
+  profile version authored by the person the turn acts for, the agent and
+  the basis kept per field (``organization_context_proposals.apply_changes``);
+- ``propose_organization_context_change`` stores a proposal an administrator
+  reviews in Settings > Organization (the review path of #9484);
 - ``upsert_organization_rows`` and ``remove_organization_rows`` change rows of
   one section keyed on source + external_id, hand rows never touched
   (``organization_context_rows``, #11888), preview first;
@@ -30,10 +32,15 @@ off by default:
   ``update_organization_sync`` changes one, only the fields passed
   of Settings > Organization > Syncs (``organization_context_sync``, #11913),
   saved by the administrator the turn acts for (#11888);
-- ``update_organization_context`` takes ``revision`` (#5187: the proposals,
-  the version list and the restore were removed); the tools the profile's
-  platform services declare (``organization_context_agent_tools``) join the
-  group, named there, never here (invariant 18).
+- ``list_organization_proposals`` and ``decide_organization_proposal`` read
+  and accept or reject the pending proposals, the review of Settings >
+  Organization (``organization_context_proposals.decide``, #475);
+- ``list_organization_versions`` and ``restore_organization_version`` read
+  the saved versions and restore fields from one, through the handlers of
+  the Settings > Organization routes so every check is the same (#1676);
+  ``update_organization_context`` takes ``based_on_version``; the tools the
+  profile's platform services declare (``organization_context_agent_tools``)
+  join the group, named there, never here (invariant 18).
 
 Authorization is enforced twice, as Settings > Organization is admin-only:
 the turn wires the group only when the person it acts for is a platform
@@ -62,6 +69,11 @@ ORGANIZATION_LIST_SYNCS_TOOL = "list_organization_syncs"
 ORGANIZATION_CREATE_SYNC_TOOL = "create_organization_sync"
 ORGANIZATION_RUN_SYNC_TOOL = "run_organization_sync"
 ORGANIZATION_UPDATE_SYNC_TOOL = "update_organization_sync"
+ORGANIZATION_LIST_PROPOSALS_TOOL = "list_organization_proposals"
+ORGANIZATION_DECIDE_PROPOSAL_TOOL = "decide_organization_proposal"
+ORGANIZATION_VERSIONS_TOOL = "list_organization_versions"
+ORGANIZATION_RESTORE_TOOL = "restore_organization_version"
+_PROPOSAL_STATUSES = ("pending", "accepted", "rejected")
 _SOURCE = f"builtin:{ORGANIZATION_CONTEXT_WRITE_GROUP}"
 REFUSAL = "Refused: only an administrator can change the organization profile."
 #: The shared-context warning of every organization context import, sync and write (#11994): one text,
@@ -139,15 +151,19 @@ def build_organization_context_write_tools(
     caller_is_admin: bool,
     agent_name: str = "",
     conversation_id: str | None = None,
+    include_proposal: bool = True,
 ) -> tuple[list[ToolDefinition], CallableToolExecutor]:
     """The write tools of the profile, acting for *user_id* (an administrator)."""
 
-    async def _update(organization: str = "", changes: list[Any] | None = None, revision: int | None = None) -> str:
+    async def _update(
+        organization: str = "", changes: list[Any] | None = None, based_on_version: int | None = None
+    ) -> str:
         if not caller_is_admin or not user_id:
             return REFUSAL
         from app.core.database import async_session
         from app.models.user import User
-        from app.services import organization_profile_changes as profile_changes
+        from app.services import organization_context_proposals as proposals
+        from app.services.audit import log_audit
 
         try:
             author = uuid.UUID(str(user_id))
@@ -159,23 +175,37 @@ def build_organization_context_write_tools(
                 person = await db.get(User, author)
                 if person is None or not getattr(person, "is_admin", False):
                     return REFUSAL
-                outcome = await profile_changes.apply_changes(
+                outcome = await proposals.apply_changes(
                     db,
                     author_user_id=author,
                     organization=str(organization or ""),
                     changes=list(changes or []),
                     agent_name=agent_name,
-                    revision=revision,
+                    based_on_version=based_on_version,
+                )
+                await log_audit(
+                    db,
+                    user=person,
+                    action="update",
+                    entity_type="organization_context",
+                    entity_id=outcome["organization_id"],
+                    entity_name=outcome["organization"],
+                    summary=(
+                        f"Organization profile version {outcome['version']} saved by agent "
+                        f"{agent_name or 'unknown'}: {', '.join(outcome['fields'])}"
+                    ),
+                    details={"agent": agent_name, "version": outcome["version"], "fields": outcome["fields"]},
                 )
                 await db.commit()
-        except profile_changes.ProfileChangeError as exc:
+        except proposals.ProposalError as exc:
             return f"Not saved: {exc}"
         except Exception:
             logger.warning("Organization profile update failed", exc_info=True)
             return "Error: the profile could not be saved right now. Say so; nothing was changed."
         return (
-            f"Saved the profile of {outcome['organization']} (revision {outcome['revision']}): "
-            f"{', '.join(outcome['fields'])}. The audit log records the change. "
+            f"Saved version {outcome['version']} of the profile of {outcome['organization']}: "
+            f"{', '.join(outcome['fields'])}. Settings > Organization shows it in the history; "
+            "an administrator can restore a field from an earlier version. "
             f"{SHARED_CONTEXT_NOTICE}"
         )
 
@@ -196,18 +226,24 @@ def build_organization_context_write_tools(
         db: Any, person: Any, profile: Any, field: str, source: str, basis: str, version_label: str
     ) -> int:
         from app.services import organization_context as org_context
+        from app.services.audit import log_audit
 
         sources = {field: {"source": f"agent:{agent_name}"[:300] if agent_name else source, "basis": basis[:500]}}
-        row = await org_context.save_version(
+        row = await org_context.save_version(db, profile, source="draft", author_user_id=person.id, sources=sources)
+        await log_audit(
             db,
-            profile,
-            source="api",
-            author_user_id=person.id,
-            sources=sources,
-            audit_summary=f"Organization profile {version_label} by agent {agent_name or 'unknown'}: {basis}",
+            user=person,
+            action="update",
+            entity_type="organization_context",
+            entity_id=str(row.organization_id),
+            entity_name=getattr(profile, "name", "") or "organization",
+            summary=f"Organization profile version {row.version} saved by agent {agent_name or 'unknown'}: {basis}"[
+                :500
+            ],
+            details={"agent": agent_name, "version": row.version, "fields": [field], "tool": version_label},
         )
         await db.commit()
-        return row.revision
+        return row.version
 
     async def _rows(
         mode: str,
@@ -264,13 +300,13 @@ def build_organization_context_write_tools(
                 else:
                     plan = org_rows.plan_remove(base, section, source, [str(i) for i in (external_ids or [])])
                 answer = plan.as_dict()
-                answer["based_on_revision"] = current.revision if current else None
+                answer["based_on_version"] = current.version if current else None
                 if not apply or not plan.changed or plan.profile is None:
                     answer["applied"] = False
                     answer["notice"] = SHARED_CONTEXT_NOTICE
                     return json.dumps(answer)
                 field = org_rows.ROW_SECTIONS[section][0]
-                answer["revision"] = await _save_rows(
+                answer["version"] = await _save_rows(
                     db, person, plan.profile, field, plan.source, org_rows.basis(plan, agent_name), mode
                 )
                 answer["applied"] = True
@@ -540,7 +576,7 @@ def build_organization_context_write_tools(
                     db, user_id=person.id, section=section, source=source, filters=used, batch_type=batch_type
                 )
                 answer = {
-                    "based_on_revision": version,
+                    "based_on_version": version,
                     "plan": plan.as_dict(),
                     "applied": False,
                     "notice": SHARED_CONTEXT_NOTICE,
@@ -548,7 +584,9 @@ def build_organization_context_write_tools(
                 if plan.error or not apply:
                     return json.dumps(answer, default=str)
                 if plan.on_records:
-                    # Assets and asset groups (#1543): row writes on the records, never a profile save.
+                    # #5173: the findings layer first, kept even when the asset lock is busy.
+                    await imp.keep_findings_layer(db, plan, user_id=person.id)
+                    # Assets and asset groups (#1543): row writes on the records, never a profile version.
                     written = await imp.apply_record_import(
                         db, plan, actor=(f"agent:{agent_name}" if agent_name else f"agent:{person.id}")[:120]
                     )
@@ -565,12 +603,12 @@ def build_organization_context_write_tools(
                     return json.dumps(answer, default=str)
                 sources = imp.provenance(plan, used)
                 row = await org_context.save_version(
-                    db, plan.profile, source="import", author_user_id=person.id, sources=sources
+                    db, plan.profile, source="draft", author_user_id=person.id, sources=sources
                 )
                 if plan.software:
                     await imp.store_endpoint_software(db, plan, user_id=person.id)
                 await db.commit()
-                answer.update(applied=True, revision=row.revision)
+                answer.update(applied=True, version=row.version)
                 return json.dumps(answer, default=str)
         except Exception:
             logger.warning("Organization import failed", exc_info=True)
@@ -866,6 +904,156 @@ def build_organization_context_write_tools(
         except Exception as exc:
             return _run_sync_failure(exc)
 
+    def _proposal_dict(row: Any) -> dict[str, Any]:
+        return {
+            "id": str(row.id),
+            "kind": row.kind,
+            "organization_id": str(row.organization_id) if row.organization_id else None,
+            "status": row.status,
+            "entries": list(row.proposals or []),
+            "based_on_version": row.based_on_version,
+            "author_user_id": str(row.author_user_id) if row.author_user_id else None,
+            "created_at": row.created_at,
+        }
+
+    async def _list_proposals(status: str = "pending", limit: int = 50) -> str:
+        import json
+
+        from app.core.database import async_session
+        from app.services import organization_context_proposals as proposals
+
+        if status not in _PROPOSAL_STATUSES:
+            return f"Not read: status is one of {', '.join(_PROPOSAL_STATUSES)}."
+        try:
+            async with async_session() as db:
+                if await _admin(db) is None:
+                    return REFUSAL
+                rows = await proposals.list_proposals(db, status=status, limit=int(limit or 50))
+                return json.dumps({"status": status, "proposals": [_proposal_dict(r) for r in rows]}, default=str)
+        except Exception:
+            logger.warning("Organization proposals listing failed", exc_info=True)
+            return "Error: the proposals could not be read right now. Say so."
+
+    async def _decide_proposal(proposal_id: str = "", accept: list[Any] | None = None) -> str:
+        import json
+
+        from app.core.database import async_session
+        from app.models.organization_context import OrganizationContextProposal
+        from app.services import organization_context_proposals as proposals
+        from app.services.audit import log_audit
+
+        try:
+            wanted = uuid.UUID(str(proposal_id))
+        except ValueError:
+            return "Not decided: proposal_id must be an id list_organization_proposals gives."
+        accepted = [str(a) for a in (accept or [])]
+        try:
+            async with async_session() as db:
+                person = await _admin(db)
+                if person is None:
+                    return REFUSAL
+                row = await db.get(OrganizationContextProposal, wanted, with_for_update=True)
+                if row is None:
+                    return "Not decided: no proposal with that id. Read list_organization_proposals."
+                # A tracked organization keeps the platform link its draft pre-set; another one is picked in Settings.
+                outcome = await proposals.decide(db, row, admin_user_id=person.id, accept=accepted)
+                await log_audit(
+                    db,
+                    user=person,
+                    action="update",
+                    entity_type="organization_context_proposal",
+                    entity_id=str(row.id),
+                    entity_name=f"{row.kind} proposal",
+                    summary=f"Organization proposal {outcome['status']} by agent {agent_name or 'unknown'}"[:500],
+                    details={"agent": agent_name, "accept": accepted, **outcome},
+                )
+                await db.commit()
+        except proposals.ProposalError as exc:
+            return f"Not decided: {exc}"
+        except Exception:
+            logger.warning("Organization proposal decision failed", exc_info=True)
+            return "Error: the proposal could not be decided right now. Say so; nothing was changed."
+        return json.dumps({"proposal_id": str(wanted), **outcome}, default=str)
+
+    def _http_refusal(prefix: str, exc: Any) -> str:
+        """The route's refusal (404, 409, 422) as the tool's answer: nothing was saved."""
+        return f"{prefix}: {getattr(exc, 'detail', exc)}"
+
+    async def _versions(version: int | None = None, limit: int = 20) -> str:
+        import json
+
+        from fastapi import HTTPException
+
+        from app.api.v1 import organization_context as routes
+        from app.core.database import async_session
+
+        try:
+            async with async_session() as db:
+                person = await _admin(db)
+                if person is None:
+                    return REFUSAL
+                if version is not None:
+                    one = await routes.get_organization_context_version(int(version), db=db, _admin=person)
+                    return json.dumps(one.model_dump(mode="json"), default=str)
+                rows = await routes.list_organization_context_versions(
+                    limit=max(1, min(int(limit or 20), 100)), db=db, _admin=person
+                )
+                return json.dumps({"versions": [r.model_dump(mode="json") for r in rows]}, default=str)
+        except HTTPException as exc:
+            return _http_refusal("Not read", exc)
+        except Exception:
+            logger.warning("Organization profile versions read failed", exc_info=True)
+            return "Error: the profile versions could not be read right now. Say so."
+
+    async def _restore(version: int = 0, fields: list[Any] | None = None, based_on_version: int | None = None) -> str:
+        import json
+
+        from fastapi import HTTPException
+
+        from app.api.v1 import organization_context as routes
+        from app.core.database import async_session
+        from app.services.audit import log_audit
+
+        try:
+            async with async_session() as db:
+                person = await _admin(db)
+                if person is None:
+                    return REFUSAL
+                body = routes.RestoreOrganizationContextRequest(
+                    fields=[str(f) for f in (fields or [])], based_on_version=based_on_version
+                )
+                # The route's own handler: the 409 stale base and every check of a hand save (#1473).
+                saved = await routes.restore_organization_context_version(int(version), body, db=db, admin=person)
+                await log_audit(
+                    db,
+                    user=person,
+                    action="update",
+                    entity_type="organization_context",
+                    entity_id=str(saved.version),
+                    entity_name="organization",
+                    summary=(
+                        f"Organization profile version {saved.version} restored from v{version} by agent "
+                        f"{agent_name or 'unknown'}: {', '.join(body.fields) or 'every field'}"
+                    )[:500],
+                    details={"agent": agent_name, "version": saved.version, "restored_from": int(version)},
+                )
+                await db.commit()
+                return json.dumps(
+                    {
+                        "version": saved.version,
+                        "restored_from": int(version),
+                        "fields": body.fields or "every field",
+                        "removed_rows": saved.removed_rows,
+                        "missing_fields": saved.missing_fields,
+                    },
+                    default=str,
+                )
+        except HTTPException as exc:
+            return _http_refusal("Not restored", exc)
+        except Exception:
+            logger.warning("Organization profile restore failed", exc_info=True)
+            return "Error: the version could not be restored right now. Say so; nothing was changed."
+
     executor = CallableToolExecutor()
     executor.register(ORGANIZATION_UPDATE_TOOL, _update)
     executor.register(ORGANIZATION_UPSERT_ROWS_TOOL, _upsert_rows)
@@ -875,7 +1063,11 @@ def build_organization_context_write_tools(
     executor.register(ORGANIZATION_CREATE_SYNC_TOOL, _create_sync)
     executor.register(ORGANIZATION_RUN_SYNC_TOOL, _run_sync)
     executor.register(ORGANIZATION_UPDATE_SYNC_TOOL, _update_sync)
-    _apply = {"type": "boolean", "description": "false (default): preview only. true: save the change."}
+    executor.register(ORGANIZATION_LIST_PROPOSALS_TOOL, _list_proposals)
+    executor.register(ORGANIZATION_DECIDE_PROPOSAL_TOOL, _decide_proposal)
+    executor.register(ORGANIZATION_VERSIONS_TOOL, _versions)
+    executor.register(ORGANIZATION_RESTORE_TOOL, _restore)
+    _apply = {"type": "boolean", "description": "false (default): preview only. true: save a new version."}
     # The platforms and formats are declared by the services, never named here (invariant 18).
     from app.services.organization_context_import import SECTION_SOURCES
     from app.services.organization_context_rows import ROW_FORMATS, ROW_SECTIONS
@@ -888,9 +1080,10 @@ def build_organization_context_write_tools(
         ToolDefinition(
             name=ORGANIZATION_UPDATE_TOOL,
             description=(
-                "Change the profile of your own or a tracked organization now, for the admin you act for (audited). "
-                "Read get_organization_context first; send each field's whole new value (a list replaces "
-                "the list) with its basis, validated as Settings > Organization does."
+                "Change the profile of your own or a tracked organization now, as a new version by the admin you "
+                "act for. Read get_organization_context first; send each field's whole new value (a list replaces "
+                "the list) with its basis, validated as Settings > Organization does. To leave the decision to an "
+                "admin, use propose_organization_context_change."
                 + SHARED_CONTEXT_CLAUSE
             ),
             input_schema={
@@ -908,9 +1101,9 @@ def build_organization_context_write_tools(
                         ),
                         "items": {"type": "object"},
                     },
-                    "revision": {
+                    "based_on_version": {
                         "type": "integer",
-                        "description": "The profile revision you read: another save since refuses, nothing saved.",
+                        "description": "The version you read: another saved since refuses, nothing saved.",
                     },
                 },
                 "required": ["changes"],
@@ -1065,6 +1258,74 @@ def build_organization_context_write_tools(
             source=_SOURCE,
             priority=0,
         ),
+        ToolDefinition(
+            name=ORGANIZATION_LIST_PROPOSALS_TOOL,
+            description=(
+                "The organization profile proposals of Settings > Organization, newest first: id, kind, "
+                "organization, entries, based_on_version."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "status": {"type": "string", "enum": list(_PROPOSAL_STATUSES)},
+                    "limit": {"type": "integer", "description": "1 to 200 (default 50)."},
+                },
+            },
+            source=_SOURCE,
+            priority=0,
+        ),
+        ToolDefinition(
+            name=ORGANIZATION_DECIDE_PROPOSAL_TOOL,
+            description=(
+                "Accept or reject a pending proposal, as the administrator you act for (the Settings > Organization "
+                "review). accept names the fields or organizations kept; empty rejects it."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "proposal_id": {"type": "string"},
+                    "accept": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Field paths or organization names to accept; empty rejects.",
+                    },
+                },
+                "required": ["proposal_id", "accept"],
+            },
+            source=_SOURCE,
+            priority=0,
+        ),
+        ToolDefinition(
+            name=ORGANIZATION_VERSIONS_TOOL,
+            description=(
+                "The saved versions of your organization's profile, newest first (version, source, author, "
+                "primary asset count, provenance); with version, that version's whole profile."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {"version": {"type": "integer"}, "limit": {"type": "integer"}},
+            },
+            source=_SOURCE,
+            priority=0,
+        ),
+        ToolDefinition(
+            name=ORGANIZATION_RESTORE_TOOL,
+            description=(
+                "Save the next profile version with fields taken from a past version (Settings > Organization "
+                "restore, same checks). Answers the rows the restore drops." + SHARED_CONTEXT_CLAUSE
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "version": {"type": "integer"},
+                    "fields": {"type": "array", "items": {"type": "string"}, "description": "Empty: every field."},
+                    "based_on_version": {"type": "integer", "description": "The current version you read."},
+                },
+                "required": ["version"],
+            },
+            source=_SOURCE,
+            priority=0,
+        ),
     ]
     # The tools a platform service of the profile declares (#1676): named and run there, wired here generically.
     from app.services.organization_context_agent_tools import declared_organization_tools
@@ -1074,4 +1335,15 @@ def build_organization_context_write_tools(
     ):
         executor.register(definition.name, handler)
         definitions.append(dataclasses.replace(definition, source=_SOURCE, priority=0))
+    if include_proposal:
+        from .organization_proposals import build_organization_proposal_tool
+
+        proposal_defs, proposal_exec = build_organization_proposal_tool(
+            user_id=str(user_id or ""), caller_is_admin=caller_is_admin and bool(user_id), conversation_id=conversation_id
+        )
+        for definition in proposal_defs:
+            handler = proposal_exec.handler(definition.name)
+            if handler is not None:
+                executor.register(definition.name, handler)
+                definitions.append(dataclasses.replace(definition, source=_SOURCE))
     return definitions, executor

@@ -504,14 +504,26 @@ _EXEMPT_PLATFORM_ADMINISTRATION = {
     "delete_asset_group",
     "set_primary_asset_asset_links",
     "restore_asset_changes",
-    # The owner of an asset or an asset group, a user or a group (#5150).
+    # The owner of an asset or an asset group, a user or a group (#5150), and
+    # the same write addressed by the inventory's asset id (#5152).
     "set_asset_owner",
-    # The guided CTEM loop setup's step progress (#1087, CTEM-33; under /fleets since #5187): a done or
-    # skipped mark per step, stored on the settings row; it reaches no model and enables nothing (the
+    "set_canonical_asset_owner",
+    # A change proposed from chat for that profile (#9484 S-a2): an
+    # administrator accepting or rejecting a stored proposal. Accepted fields are
+    # saved as the next version, accepted organizations created with monitoring
+    # off; no model involved, so it stays decidable with AI off.
+    "decide_organization_context_proposal",
+    # The first-login organization setup proposal (#9173, S3): an administrator
+    # answering it once (set up now, later, dismiss). A stored flag reaching no
+    # model; with AI off the profile form it opens stays editable.
+    "answer_setup_prompt",
+    # The guided setup's step progress (#1087, CTEM-33): a done or skipped mark per
+    # step, stored on the settings row; it reaches no model and enables nothing (the
     # fleet enable step goes through enable_fleet_automations, which is gated).
-    "record_ctem_loop_setup_step",
-    # Settings > Platform "Reset onboarding": an administrator clearing that stored progress; no model.
-    "reset_ctem_loop_setup",
+    "record_setup_step",
+    # Settings > Platform "Reset onboarding": an administrator clearing that stored
+    # answer and progress so the setup is proposed again; it reaches no model.
+    "reset_setup_prompt",
     # Settings > Organization, tracked organizations (#9157): an administrator
     # adding, editing, archiving an organization or saving its profile. Stored
     # company data reaching no model; monitoring stays off.
