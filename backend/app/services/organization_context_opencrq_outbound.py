@@ -26,11 +26,12 @@ The plan is pure (no I/O) and tested; :func:`run_opencrq_assets_outbound` reads 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -56,6 +57,9 @@ SAME_AS_MAX = 32
 OPENCRQ_SOURCE = "opencrq"
 #: Assets per push call, supporting assets per list page, list pages read at most (#3923).
 PUSH_BATCH = 200
+#: Most characters of the encoded ``input`` query string one :data:`RESOLVE_PROCEDURE` call sends (#5223):
+#: a tRPC query is a GET, and 200 ids overran the 8 KB request line of OpenCRQ's ingress (HTTP 414).
+RESOLVE_QUERY_BUDGET = 4000
 PAGE_SIZE = 500
 MAX_PAGES = 200
 #: Supporting asset details read at once, for the identity pre-check.
@@ -447,20 +451,55 @@ async def _read_supporting_assets(base_url: str, headers: Any, tenant: str) -> t
     return list(await asyncio.gather(*(one(i) for i in items if i.get("id")))), None
 
 
+def _resolve_input(asset_ids: Sequence[str]) -> dict[str, Any]:
+    return {"origin": "xtm_one", "sourceAssetIds": list(asset_ids)}
+
+
+def resolve_query_length(asset_ids: Sequence[str]) -> int:
+    """Characters of the ``input`` query parameter a :data:`RESOLVE_PROCEDURE` call for *asset_ids* sends.
+
+    Every character outside the unreserved set counts percent-encoded (a space as ``%20``), the longest
+    form any client sends, so the measure never undercounts.
+    """
+    return len(quote(json.dumps(_resolve_input(asset_ids), default=str), safe=""))
+
+
+def resolve_batches(asset_ids: Sequence[str], budget: int = RESOLVE_QUERY_BUDGET) -> list[list[str]]:
+    """*asset_ids* cut so each call's encoded query stays within *budget* and :data:`PUSH_BATCH` (#5223).
+
+    Pure. Every id lands in exactly one batch, in order; an id too long for the budget alone still
+    goes, alone, so nothing is silently skipped.
+    """
+    batches: list[list[str]] = []
+    current: list[str] = []
+    for asset_id in asset_ids:
+        # Measured on the exact input _trpc encodes; a batch holds at most PUSH_BATCH ids, so this stays cheap.
+        if current and (len(current) >= PUSH_BATCH or resolve_query_length([*current, asset_id]) > budget):
+            batches.append(current)
+            current = []
+        current.append(asset_id)
+    if current:
+        batches.append(current)
+    return batches
+
+
 async def _resolve_pushed(
     base_url: str, headers: Any, tenant: str, asset_ids: Sequence[str]
 ) -> tuple[dict[str, str], str | None]:
-    """``{XTM One asset id: supporting asset id}`` OpenCRQ answers for *asset_ids* (:data:`RESOLVE_PROCEDURE`)."""
+    """``{XTM One asset id: supporting asset id}`` OpenCRQ answers for *asset_ids* (:data:`RESOLVE_PROCEDURE`).
+
+    The procedure is a tRPC query (a GET), so the ids go in batches sized by :func:`resolve_batches`.
+    """
     from app.integrations.providers.opencrq._common import _trpc
 
     out: dict[str, str] = {}
-    for start in range(0, len(asset_ids), PUSH_BATCH):
+    for batch in resolve_batches(asset_ids):
         result, err = await _trpc(
             base_url,
             headers,
             RESOLVE_PROCEDURE,
             "resolve pushed supporting assets",
-            input={"origin": "xtm_one", "sourceAssetIds": list(asset_ids[start : start + PUSH_BATCH])},
+            input=_resolve_input(batch),
             tenant_id=tenant,
         )
         if err:
