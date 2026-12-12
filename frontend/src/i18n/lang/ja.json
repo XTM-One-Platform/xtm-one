@@ -24413,5 +24413,11 @@
   "The person or team that decides a case card when its owner cannot decide and no member of the owning team can.": "オーナーが判断できず、オーナーチームのどのメンバーも判断できないときに、ケースのカードを判断する人またはチーム。",
   "Example: a security leads team that decides.": "例: 判断するセキュリティリーダーのチーム。",
   "Read by the decision routing of every case card.": "すべてのケースカードの判断ルーティングが読み取ります。",
-  "Empty: the CTEM Operators decide.": "空の場合: CTEM Operators が判断します。"
+  "Empty: the CTEM Operators decide.": "空の場合: CTEM Operators が判断します。",
+  "This source has produced no finding yet.": "このソースはまだ検出事項を生成していません。",
+  "Search findings by title, key or asset": "タイトル、キー、アセットで検出事項を検索",
+  "No finding matches this search": "この検索に一致する検出事項はありません",
+  "Open (finding)": "未対応",
+  "Fixed (finding)": "修正済み",
+  "CVE or indicator": "CVE またはインジケーター"
 }
