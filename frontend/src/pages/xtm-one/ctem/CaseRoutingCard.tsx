@@ -22,6 +22,8 @@ import { useOrganizationContext, usePatchOrganizationContext } from "@/hooks/api
 import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
 
+import { RoutingSteps, routingStepLabelId } from "./RoutingSteps";
+
 /** The value of the "no default owner" choice: the decider takes the case. */
 const NO_DEFAULT = "";
 
@@ -215,44 +217,36 @@ export function CaseRoutingCard({ id }: { id?: string }) {
         )
       ) : (
         <div className="space-y-4">
-          <ol className="grid divide-y divide-[var(--border-elevation-subtle)] rounded-sm border border-elevation-subtle sm:grid-cols-[2rem_14rem_1fr_auto] sm:gap-x-2" data-testid="ctem-case-routing.steps">
-            {ROUTING_STEPS.map((step, index) => {
-              const labelId = `ctem-case-routing-${step}`;
-              return (
-                <li key={step} className="grid items-start gap-2 px-3 py-2 sm:col-span-4 sm:grid-cols-subgrid" data-testid={`ctem-case-routing.step-${step}`}>
-                  <span className="text-default-secondary" aria-hidden>
-                    {index + 1}.
-                  </span>
-                  <span id={labelId} className="font-medium">
-                    {stepLabel(step, t_i18n)}
-                  </span>
-                  <span className="min-w-0 space-y-2">
-                    <span className="block text-default-secondary">{stepSource(step, routing, t_i18n, (names) => intl.formatList(names, { type: "conjunction" }))}</span>
-                    {step === "default" &&
-                      (draft !== null ? (
-                        <SearchableSelect
-                          aria-labelledby={labelId}
-                          className="w-full"
-                          options={[...kept, ...groupOptions, ...peopleOptions]}
-                          pinned={[{ value: NO_DEFAULT, label: t_i18n("None: the CTEM decider takes the case") }]}
-                          onSearchChange={setQuery}
-                          placeholder={t_i18n("Search a team or a person")}
-                          value={draft}
-                          onValueChange={setDraft}
-                        />
-                      ) : (
-                        <span className="block" data-testid="ctem-case-routing.default-owner-value">
-                          {defaultLine()}
-                        </span>
-                      ))}
-                  </span>
-                  <span className="whitespace-nowrap tabular-nums sm:text-right" data-testid={`ctem-case-routing.count-${step}`}>
-                    {t_i18n("{count, plural, =0 {no open case} one {# open case} other {# open cases}}", { count: routing.counts[step] ?? 0 })}
-                  </span>
-                </li>
-              );
-            })}
-          </ol>
+          <RoutingSteps
+            testId="ctem-case-routing"
+            steps={ROUTING_STEPS.map((step) => ({
+              key: step,
+              name: stepLabel(step, t_i18n),
+              source: (
+                <>
+                  <span className="block text-default-secondary">{stepSource(step, routing, t_i18n, (names) => intl.formatList(names, { type: "conjunction" }))}</span>
+                  {step === "default" &&
+                    (draft !== null ? (
+                      <SearchableSelect
+                        aria-labelledby={routingStepLabelId("ctem-case-routing", step)}
+                        className="w-full"
+                        options={[...kept, ...groupOptions, ...peopleOptions]}
+                        pinned={[{ value: NO_DEFAULT, label: t_i18n("None: the CTEM decider takes the case") }]}
+                        onSearchChange={setQuery}
+                        placeholder={t_i18n("Search a team or a person")}
+                        value={draft}
+                        onValueChange={setDraft}
+                      />
+                    ) : (
+                      <span className="block" data-testid="ctem-case-routing.default-owner-value">
+                        {defaultLine()}
+                      </span>
+                    ))}
+                </>
+              ),
+              trailing: t_i18n("{count, plural, =0 {no open case} one {# open case} other {# open cases}}", { count: routing.counts[step] ?? 0 }),
+            }))}
+          />
           <p className="text-default-secondary" data-testid="ctem-case-routing.rest">
             {t_i18n(
               "{person, plural, =0 {No open case was assigned by a person.} one {# open case was assigned by a person.} other {# open cases were assigned by a person.}} {other, plural, =0 {Every other open case has a routed owner.} one {# open case has no routed owner.} other {# open cases have no routed owner.}}",

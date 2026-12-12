@@ -76,6 +76,8 @@ export interface OrganizationProfile {
   validation_sample_groups?: ValidationSampleGroup[];
   /** The default case owner (#4963): an account email or a platform group name, set in CTEM > Cases routing. */
   case_default_owner?: string;
+  /** The Decision fallback of the Response tab (#5151): `user:<id>` or `group:<id>`; empty: the CTEM Operators. */
+  case_decision_fallback?: string;
   /** Parts edited elsewhere (CTEM-28, #1216), carried whole by every profile save. */
   evidence_health?: Record<string, unknown>;
   cases_recompute?: Record<string, unknown>;

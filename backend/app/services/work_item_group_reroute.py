@@ -207,6 +207,15 @@ def _sync_open_decision(db: Any, item: Any, to: str) -> Any:
     )
 
 
+async def sync_open_decision(db: Any, item: Any, to: str) -> None:
+    """Public form of :func:`_sync_open_decision`: the open ``decisions`` row of *item* follows its re-address.
+
+    Any module that changes ``waits_for_user_id`` / ``waits_for_group_ids`` of an open ``needs_human`` item
+    calls it after the change, so the decisions inbox reads the same recipient as the work item (#5151).
+    """
+    await _sync_open_decision(db, item, to)
+
+
 async def reroute_off_groups(
     db: Any, group_ids: Iterable[Any], *, why: str, now: datetime | None = None, notify: bool = True
 ) -> list[Reroute]:
