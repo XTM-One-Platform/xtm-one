@@ -97,7 +97,7 @@ async def test_a_synced_group_passes_the_inventory_check():
 async def test_a_group_absent_from_the_inventory_is_refused_naming_the_import():
     db = _Inventory(set())
     entries = [{"field": "validation_sample_groups", "value": SAMPLE}]
-    with pytest.raises(proposals.ProposalError, match="run_organization_import") as refused:
+    with pytest.raises(proposals.ProposalError, match="run_inventory_import") as refused:
         await proposals.check_sample_groups(db, uuid.uuid4(), entries)  # type: ignore[arg-type]
     assert SYNCED in str(refused.value)
     assert "asset_groups" in str(refused.value)
@@ -165,7 +165,7 @@ async def test_update_with_an_unsynced_group_saves_nothing(monkeypatch):
         raise AssertionError("nothing is saved")
 
     monkeypatch.setattr(org_context, "save_version", save_version)
-    with pytest.raises(proposals.ProposalError, match="run_organization_import"):
+    with pytest.raises(proposals.ProposalError, match="run_inventory_import"):
         await proposals.apply_changes(
             _Session(set()),  # type: ignore[arg-type]
             author_user_id=uuid.uuid4(),
@@ -190,7 +190,7 @@ async def test_a_proposal_stores_the_sample_group_for_an_administrator(monkeypat
 async def test_a_proposal_with_an_unsynced_group_is_refused(monkeypatch):
     _patch_target(monkeypatch, profile={})
     db = _Session(set())
-    with pytest.raises(proposals.ProposalError, match="run_organization_import"):
+    with pytest.raises(proposals.ProposalError, match="run_inventory_import"):
         await proposals.propose(
             db,  # type: ignore[arg-type]
             author_user_id=uuid.uuid4(),

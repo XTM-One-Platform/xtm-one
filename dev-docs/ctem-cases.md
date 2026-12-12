@@ -48,12 +48,14 @@ progress, resolved, accepted risk).
    from the viewer's OWN source read (their JWT, the same reads recompute
    makes; `services/ctem_cases_view.py`), cached per user and vertical for
    5 minutes. XTM One mirrors no group, role, marking, organization or scope.
-   Reaching cases at all needs a CTEM right (#2441, `services/ctem_access.py`):
-   an administrator, or a member of a group granting `view` (read) or
-   `decide` (read and change); anyone else gets 403 and no CTEM menu, tool or
-   trigger. The seeded "CTEM Viewers" group (Auto join on, #2478) holds every account, "CTEM
-   Operators" starts empty. A case gate waits for the `decide` groups that
-   have an active member (`ctem_access.gate_recipient`); with none, the
+   Reaching cases at all needs a CTEM right (#2441, #5157, `services/ctem_access.py`):
+   an administrator, or a member of a group carrying a role with
+   `ctem.cases.view` (read) or `ctem.cases.decide` (read and change); anyone
+   else gets 403 and no CTEM menu, tool or trigger. The built-in "CTEM Viewers"
+   group (role "CTEM Viewer", Auto join on, #2478) holds every account, "CTEM
+   Operators" (role "CTEM Operator") starts empty. A case gate waits for the
+   groups carrying `ctem.cases.decide` that have an active member
+   (`ctem_access.gate_recipient`); with none, the
    routing of the person the run acts for, never every administrator.
    - A case with no issue the viewer sees is absent from their list and their
      counts (a count is data) and answers 404 (`No case` for a tool).

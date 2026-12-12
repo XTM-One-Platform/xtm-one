@@ -446,6 +446,9 @@ _ROLE_GATES = {
     # are for an administrator only, as their REST routes (#2830): _admin
     # re-reads the acting person's role at the call.
     ("services/builtin_tools/ctem_admin.py", "_admin"): 1,
+    # list_exposure_findings / get_exposure_finding are for an administrator only, as
+    # GET /exposure-findings (#5188): _gate re-reads the acting person's role at the call.
+    ("services/builtin_tools/ctem_findings.py", "_gate"): 1,
     # The organization proposal review of Settings > Organization over /mcp/xtm is for an
     # administrator only, as its REST routes (#3946): _admin re-reads the role at the call.
     ("services/builtin_tools/organization_proposal_review.py", "_admin"): 1,
