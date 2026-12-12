@@ -147,7 +147,9 @@ _MOVED_OUT_OF_THE_MODELS = {"persona_improvements"}
 #: or that it never has to: ``improvement_proposals``,
 #: ``health_dataset_entry_sources``, ``health_cycle_runs`` (formerly ``concierge_*``) and
 #: ``platform_settings.organization_setup_prompted_by_user_id`` (#9173, who answered
-#: the once-per-instance setup proposal) were created after it.
+#: the once-per-instance setup proposal) and
+#: ``organization_asset_owners.owner_user_id`` (#5150, a dangling owner is skipped by
+#: the reader) were created after it.
 _HANDLED_ELSEWHERE = {
     ("llm_daily_stats", "user_id"),
     ("improvement_proposals", "requested_by_user_id"),
@@ -155,6 +157,7 @@ _HANDLED_ELSEWHERE = {
     ("health_dataset_entry_sources", "source_user_id"),
     ("health_cycle_runs", "requested_by_user_id"),
     ("platform_settings", "organization_setup_prompted_by_user_id"),
+    ("organization_asset_owners", "owner_user_id"),
 }
 
 
