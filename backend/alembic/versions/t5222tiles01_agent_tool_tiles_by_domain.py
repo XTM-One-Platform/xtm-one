@@ -33,7 +33,7 @@ second pass changes nothing (every gained id is already there). Downgrade is a
 no-op: the former ids are read as their current ids (``RENAMED_BUILTIN_GROUPS``).
 
 Revision ID: t5222tiles01
-Revises: e5204findasset1
+Revises: a5194artshare1
 Create Date: 2026-12-12 18:50:00.000000
 """
 
@@ -49,7 +49,7 @@ from alembic import op
 revision: str = "t5222tiles01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "e5204findasset1"
+down_revision: str | Sequence[str] | None = "a5194artshare1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

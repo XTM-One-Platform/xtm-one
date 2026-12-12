@@ -154,4 +154,4 @@ def test_the_migration_lists_match_the_runtime_tiles() -> None:
 
 
 def test_one_alembic_head() -> None:
-    assert M.down_revision == "e5204findasset1"
+    assert M.down_revision == "a5194artshare1"
