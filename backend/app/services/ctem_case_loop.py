@@ -1869,6 +1869,71 @@ def running_version_rows(raw: Any) -> list[dict[str, str]]:
     return rows[:MAX_VALIDATION_RUNNING_VERSIONS]
 
 
+#: The longest note a validation entry keeps (#5154): the caller's verdict first, generated parts after it.
+VALIDATION_NOTE_MAX = 500
+#: The untested ids a validation entry keeps in its own fields (#5154), each at most 40 characters.
+VALIDATION_UNTESTED_MAX = 100
+
+
+def cut_whole(text: str, limit: int) -> str:
+    """*text* within *limit* characters, cut at a whitespace and never inside a token (pure, #5154)."""
+    text = (text or "").strip()
+    if len(text) <= limit:
+        return text
+    head = text[: limit + 1]
+    space = max(head.rfind(" "), head.rfind("\n"))
+    cut = head[:space] if space > 0 else text[:limit]
+    return cut.rstrip(" ,;:-\n")
+
+
+def _part_within(prefix: str, ids: list[str], budget: int) -> str:
+    """``prefix: ids`` within *budget*, the ids that fit then "and N more"; empty when nothing fits (pure, #5154)."""
+    if not ids:
+        return prefix if len(prefix) <= budget else ""
+    for shown in range(len(ids), -1, -1):
+        more = len(ids) - shown
+        listed = ", ".join(ids[:shown])
+        tail = f" and {more} more" if more and shown else (f" {more} techniques" if more else "")
+        text = f"{prefix}: {listed}{tail}" if shown else f"{prefix}:{tail}"
+        if len(text) <= budget:
+            return text
+    return ""
+
+
+def compose_validation_note(
+    caller: str | None, generated: list[tuple[str, list[str]]], limit: int = VALIDATION_NOTE_MAX
+) -> dict[str, Any]:
+    """The note a validation entry stores: the caller's text whole and first, generated parts after (pure, #5154).
+
+    *generated* holds ``(prefix, ids)`` parts in priority order; each becomes one ``- `` bullet after the
+    caller's text, its ids shortened to those that fit plus "and N more", a part that cannot fit at all
+    left out (the entry keeps the ids in their own fields). Only a caller text longer than *limit* is cut,
+    at a whitespace: ``{note, truncated, kept, total}`` says so, so the tool answer can report it.
+    """
+    own = (caller or "").strip()
+    kept = cut_whole(own, limit)
+    lines = [kept] if kept else []
+    for prefix, ids in generated:
+        used = len("\n".join(lines))
+        budget = limit - used - (len("\n- ") if lines else len("- "))
+        if budget <= 0:
+            break
+        part = _part_within(prefix, ids, budget - 1)
+        if part:
+            lines.append(f"- {part}.")
+    return {"note": "\n".join(lines), "truncated": len(kept) < len(own), "kept": len(kept), "total": len(own)}
+
+
+def _untested_ids(ids: list[Any] | None) -> list[str]:
+    """The untested ids kept on a validation entry (#5154): stripped, deduplicated, bounded (pure)."""
+    seen: list[str] = []
+    for raw in ids or []:
+        value = str(raw).strip()[:40]
+        if value and value not in seen:
+            seen.append(value)
+    return seen[:VALIDATION_UNTESTED_MAX]
+
+
 async def record_validation(
     db: AsyncSession,
     case: CtemCase,
@@ -1890,6 +1955,8 @@ async def record_validation(
     observed_at: datetime | str | None = None,
     weakness: bool | None = None,
     control: dict[str, Any] | None = None,
+    not_tested: list[Any] | None = None,
+    partial_scenario: dict[str, Any] | None = None,
     actor: str = rules.SYSTEM_ACTOR,
     actor_kind: str = "system",
     events: PendingEvents | None = None,
@@ -1951,7 +2018,10 @@ async def record_validation(
     else as validation, recorded and never resolving. ``scope`` (#3023): where it ran,
     ``case_assets``, ``default``, ``sample`` or ``custom``, with ``asset_count`` and
     ``scope_label`` (the group or sample named), kept on the entry so the case reads
-    "Validated on 1 asset (sample: Windows sample)". The caller commits.
+    "Validated on 1 asset (sample: Windows sample)". ``not_tested`` and ``partial_scenario`` (#5154):
+    the requested ids with no template and the scenario's played part (``played``, ``total``, its
+    untested ids and summary), kept in their own fields so the note keeps the caller's verdict whole;
+    the note is cut at ``VALIDATION_NOTE_MAX`` at a whitespace, never inside a token. The caller commits.
     """
     if result not in VALIDATION_RESULTS:
         raise rules.CaseRuleError(f"unknown validation result {result!r}")
@@ -1966,8 +2036,18 @@ async def record_validation(
         "result": result,
         "at": at,
         "mitigation_only": bool(mitigation_only),
-        "note": (note or "").strip()[:500] or None,
+        "note": cut_whole(note or "", VALIDATION_NOTE_MAX) or None,
     }
+    untested_ids = _untested_ids(not_tested)
+    if untested_ids:
+        entry["not_tested"] = untested_ids
+    if isinstance(partial_scenario, dict):
+        entry["partial_scenario"] = {
+            "played": partial_scenario.get("played"),
+            "total": partial_scenario.get("total"),
+            "not_tested": _untested_ids(partial_scenario.get("not_tested")),
+            "summary": cut_whole(str(partial_scenario.get("summary") or ""), VALIDATION_NOTE_MAX) or None,
+        }
     versions = running_version_rows(running_versions)
     if versions:
         entry["running_versions"] = versions
