@@ -24413,5 +24413,8 @@
   "The person or team that decides a case card when its owner cannot decide and no member of the owning team can.": "La personne ou l'équipe qui décide une carte d'un cas quand son propriétaire ne peut pas décider et qu'aucun membre de l'équipe propriétaire ne le peut.",
   "Example: a security leads team that decides.": "Exemple : une équipe de responsables sécurité qui décide.",
   "Read by the decision routing of every case card.": "Lu par le routage des décisions de chaque carte de cas.",
-  "Empty: the CTEM Operators decide.": "Vide : les CTEM Operators décident."
+  "Empty: the CTEM Operators decide.": "Vide : les CTEM Operators décident.",
+  "Managed webhooks": "Webhooks gérés",
+  "Deleted assignment": "Assignation supprimée",
+  "GitHub hook {id}": "Hook GitHub {id}"
 }
