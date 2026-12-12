@@ -314,6 +314,7 @@ OPENCRQ_MCP_TOOLS: frozenset[str] = frozenset(
         "update_opencrq_supporting_asset",
         "delete_opencrq_supporting_assets",
         "reset_opencrq_supporting_asset_to_connectors",
+        "dedupe_opencrq_supporting_assets",
         "list_opencrq_asset_dependencies",
         "list_opencrq_dependency_rules",
         "preview_opencrq_dependency_rule",

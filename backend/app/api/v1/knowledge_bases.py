@@ -1841,7 +1841,7 @@ async def list_global_documents(
             where_clauses.append(KnowledgeBase.id.in_(parsed_kb_ids))
 
     if status:
-        allowed = {"ready", "pending", "processing", "error"}
+        allowed = {"ready", "pending", "processing", "deferred", "error"}
         statuses = [s.strip().lower() for s in status.split(",") if s.strip()]
         invalid = [s for s in statuses if s not in allowed]
         if invalid:
@@ -2510,7 +2510,7 @@ async def reprocess_documents(
     kb = await get_user_knowledge_base(db, user.id, kb_id, is_admin=user.is_admin)
     await assert_knowledge_base_not_package_origin(db, kb.id)
 
-    target_statuses = ["pending", "processing", "error"]
+    target_statuses = ["pending", "processing", "deferred", "error"]
     if include_ready:
         target_statuses.append("ready")
 

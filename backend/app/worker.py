@@ -699,7 +699,7 @@ async def _skip_because_ai_is_disabled(job: str, subject: str) -> bool:
         return False
 
     logger.info(
-        "%s: skipping %s for %s. It stays pending and runs once AI is "
+        "%s: skipping %s for %s. It waits and runs once AI is "
         "available again.",
         "AI is disabled on this deployment"
         if refusal == AI_DISABLED_CODE
@@ -815,6 +815,13 @@ async def process_document_job(ctx: dict, *, document_id: str, on_behalf_of: str
     from app.services.document_processor import process_document
 
     if await _skip_because_ai_is_disabled("document processing", document_id):
+        # No embedding while AI is not usable: the document waits as
+        # ``deferred`` instead of staying ``pending`` and counted as work in
+        # progress forever; the autonomous tick re-queues it once AI is
+        # usable again (#5185).
+        from app.services.kb_helpers import defer_document
+
+        await defer_document(document_id)
         return
 
     logger.info("Processing document: %s", document_id)
