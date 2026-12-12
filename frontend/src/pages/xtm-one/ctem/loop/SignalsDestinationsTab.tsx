@@ -13,7 +13,7 @@
  */
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Checkbox, Icon, Spinner } from "@filigran/design-system";
+import { Checkbox, Icon, Radio, RadioGroup, Spinner } from "@filigran/design-system";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -42,6 +42,7 @@ import {
   type DestinationModuleState,
   type DestinationModuleView,
   type DestinationPreview,
+  type DestinationZero,
 } from "@/hooks/api/useCtemSignalsApi";
 import { useCtemRights } from "@/hooks/useCtemRights";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
@@ -60,7 +61,34 @@ const STATE_VARIANT: Record<DestinationModuleState, "outline" | "secondary" | "s
   paused: "warning",
 };
 /** The finding kinds by name. @i18n-keys */
-const KIND_LABEL = { vulnerability: "Vulnerabilities", code_flaw: "Code flaws" } as const;
+const KIND_LABEL = {
+  vulnerability: "Vulnerabilities",
+  code_flaw: "Code flaws",
+  misconfiguration: "Misconfigurations",
+  exposure: "Exposures",
+} as const;
+/**
+ * The asset scope of a findings push (#5136, Sam 12 Dec 2026): three nested levels, each a subset of the one above.
+ * The default is the inventory level, the findings on the assets of the inventory whether or not they opened a case.
+ */
+const FINDING_SCOPES = ["all", "inventory", "cases"] as const;
+type FindingScope = (typeof FINDING_SCOPES)[number];
+/** @i18n-keys */
+const SCOPE_LABEL = {
+  all: "All findings",
+  inventory: "Findings on the assets of the inventory",
+  cases: "Findings on the assets of the inventory that opened a case",
+} as const satisfies Record<FindingScope, string>;
+/** @i18n-keys */
+const SCOPE_DESCRIPTION = {
+  all: "Every finding the filters select, with its asset when it has one, and the findings with no asset in the inventory.",
+  inventory: "Only the findings on an asset of the inventory, whether or not they opened a case.",
+  cases: "Only the findings on an asset of the inventory that passed the gates and opened a case.",
+} as const satisfies Record<FindingScope, string>;
+
+function findingScope(raw: string | undefined): FindingScope {
+  return (FINDING_SCOPES as readonly string[]).includes(raw ?? "") ? (raw as FindingScope) : "inventory";
+}
 const SEVERITIES = ["critical", "high", "medium", "low"] as const;
 /** @i18n-keys */
 const SEVERITY_LABEL = {
@@ -75,7 +103,8 @@ const SEVERITY_LABEL = {
  * @i18n-keys
  */
 const SKIP_REASON_LABEL = {
-  not_a_case: "Not in a case (gate filter on)",
+  not_on_inventory: "Not on an asset of the inventory",
+  not_a_case: "Did not open a case",
   asset_not_pushed: "Asset not pushed by this sync",
   asset_unresolved: "Asset not found in the module",
   asset_ambiguous: "Asset matches several in the module",
@@ -83,6 +112,36 @@ const SKIP_REASON_LABEL = {
   no_cve: "No CVE, not accepted by the module",
   kind_not_supported: "Kind of finding not supported",
 } as const;
+
+/** The filters a zero names, in the order the run applied them (#5136, `zero.removed_by` of the last run). @i18n-keys */
+const ZERO_STEP_LABEL = {
+  provider: "Sources",
+  kind: "Kinds of finding",
+  severity: "Severity",
+  kev: "CISA KEV list",
+  cvss: "Minimum CVSS score",
+  epss: "Minimum EPSS score",
+} as const;
+
+/**
+ * Why a run found nothing (#5136): an empty findings layer says no source wrote a finding yet; else the filter that
+ * removed the most is named with its count, so the fix is in reach.
+ */
+function zeroText(
+  zero: DestinationZero | null | undefined,
+  t_i18n: (key: string, values?: Record<string, string | number>) => string,
+  count: (value: number) => string,
+): string {
+  if (!zero || typeof zero.layer_open !== "number") return t_i18n("Nothing found: no open finding matches the filters on the pushed assets.");
+  if (zero.layer_open === 0) return t_i18n("Nothing found: no source has written an open finding yet. Check the source syncs in Inventory sources.");
+  const step = zero.biggest && zero.biggest in ZERO_STEP_LABEL ? (zero.biggest as keyof typeof ZERO_STEP_LABEL) : null;
+  if (!step) return t_i18n("Nothing found: no open finding matches the filters on the pushed assets.");
+  return t_i18n("Nothing found: {count, plural, one {# open finding} other {# open findings}}, the filter {filter} removed {removed} of them.", {
+    count: zero.layer_open,
+    filter: t_i18n(ZERO_STEP_LABEL[step]),
+    removed: count(zero.removed_by?.[step] ?? 0),
+  });
+}
 
 function skipReasonLabel(reason: string): string {
   return reason in SKIP_REASON_LABEL ? SKIP_REASON_LABEL[reason as keyof typeof SKIP_REASON_LABEL] : "Other reason";
@@ -156,7 +215,7 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
   const [kinds, setKinds] = useState<string[]>(view.filters.finding_kinds ?? view.kinds);
   const [severities, setSeverities] = useState<string[]>(view.filters.finding_severities ?? []);
   const [kev, setKev] = useState(view.filters.finding_kev === true);
-  const [casesOnly, setCasesOnly] = useState(view.filters.finding_cases_only === true);
+  const [scope, setScope] = useState<FindingScope>(findingScope(view.filters.finding_scope));
   const [minCvss, setMinCvss] = useState(view.filters.finding_min_cvss?.toString() ?? "");
   const [markings, setMarkings] = useState<string[]>(view.filters.markings ?? []);
   const markingChoices = useOpenCtiDestinationMarkings(runAs, view.markings_choosable === true);
@@ -177,7 +236,7 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
         ...(providers.length ? { finding_providers: providers } : {}),
         ...(severities.length ? { finding_severities: severities } : {}),
         ...(kev ? { finding_kev: true } : {}),
-        ...(casesOnly ? { finding_cases_only: true } : {}),
+        finding_scope: scope,
         ...(cvss !== undefined && !cvssInvalid ? { finding_min_cvss: cvss } : {}),
         // Not edited here yet: kept as saved so a Save never wipes it (#5007).
         ...(view.filters.finding_min_epss !== undefined ? { finding_min_epss: view.filters.finding_min_epss } : {}),
@@ -297,16 +356,22 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
                   changed();
                 }}
               />
-              {/* #5062 gate filter (Sam, 11 Dec 2026): off by default, every finding the filters select is pushed. */}
-              <Checkbox
-                id="ctem-destination-cases-only"
-                label={t_i18n("Only the findings that passed the gates and became cases")}
-                checked={casesOnly}
-                onCheckedChange={(on) => {
-                  setCasesOnly(on === true);
-                  changed();
-                }}
-              />
+              {/* #5136 asset scope (Sam, 12 Dec 2026): one choice of three nested levels, replacing the cases-only box. */}
+              <SettingsField id="ctem-destination-scope" label={t_i18n("Which findings")}>
+                <RadioGroup
+                  aria-labelledby={settingsFieldLabelId("ctem-destination-scope")}
+                  value={scope}
+                  onValueChange={(next) => {
+                    setScope(findingScope(next));
+                    changed();
+                  }}
+                  data-testid="ctem-destination-scope"
+                >
+                  {FINDING_SCOPES.map((s) => (
+                    <Radio key={s} value={s} label={t_i18n(SCOPE_LABEL[s])} description={t_i18n(SCOPE_DESCRIPTION[s])} />
+                  ))}
+                </RadioGroup>
+              </SettingsField>
               {view.markings_choosable && (
                 <SettingsField
                   id="ctem-destination-markings"
@@ -561,6 +626,10 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
                 </dd>
               </div>
             )}
+            <div className="col-span-2" data-testid="ctem-destination-scope-level">
+              <dt className="content-compact text-default-secondary">{t_i18n("Which findings")}</dt>
+              <dd className="break-words">{t_i18n(SCOPE_LABEL[findingScope(view?.filters.finding_scope)])}</dd>
+            </div>
             {(view?.filters.finding_providers?.length ?? 0) > 0 && (
               <div className="col-span-2" data-testid="ctem-destination-sources">
                 <dt className="content-compact text-default-secondary">{t_i18n("Sources")}</dt>
@@ -573,7 +642,7 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
                   ? t_i18n("Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.", { count: run.matched, module: name })
                   : skippedTotal > 0
                     ? t_i18n("Nothing pushed: every finding in scope was skipped, see the reasons above.")
-                    : t_i18n("Nothing found: no open finding matches the filters on the pushed assets.")}
+                    : zeroText(run.zero, t_i18n, n.count)}
               </p>
             )}
             {run.partial && (

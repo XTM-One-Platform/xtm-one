@@ -155,6 +155,8 @@ def finding_filter(filters: Mapping[str, Any] | None) -> Any:
         kev=True if _truthy(f.get("finding_kev")) else None,
         min_cvss=_number(f, "finding_min_cvss"),
         min_epss=_number(f, "finding_min_epss"),
+        # #5136: a dependency alert named by a CVE is a vulnerability for every destination.
+        cve_code_flaws_as_vulnerabilities=True,
     )
 
 
@@ -372,15 +374,15 @@ async def run_evidence(
         return EvidencePlan(error=NEEDS_OPENCRQ_EVIDENCE), out
     if organization_id is None:
         return EvidencePlan(), out
-    from app.services.exposure_distribution import NOT_A_CASE, gate_filter
+    from app.services.exposure_distribution import gate_filter
 
     findings, complete = await read_findings(db, organization_id, filters)
-    # #5062 gate filter: with the box on, only the case-backed findings leave; the rest is a counted skip.
-    kept, not_cases = await gate_filter(db, organization_id, findings, filters)
+    # #5136 asset scope (all / on inventory assets / opened a case): what it keeps home is a counted skip.
+    kept, scope_skips = await gate_filter(db, organization_id, findings, filters, assets=assets)
     plan = plan_evidence(kept, asset_key_index(assets), pushed_assets, previous, complete=complete, weakness=weakness)
     plan.in_scope = len(findings)
-    if not_cases:
-        plan.skipped[NOT_A_CASE] = not_cases
+    for reason, count in scope_skips.items():
+        plan.skipped[reason] = plan.skipped.get(reason, 0) + count
     if plan.skipped:
         # #5062: every skip is logged with its reason, the counts the destination card shows.
         logger.info("OpenCRQ findings push: %d in scope, skipped %s", len(findings), dict(sorted(plan.skipped.items())))

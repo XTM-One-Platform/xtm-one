@@ -54,8 +54,13 @@ PATH_KINDS: dict[str, str] = {
     "mitigation_regression": "misconfiguration",
 }
 _MAX = {"key": 300, "title": 300, "version": 200, "link": 1000}
-#: A cap on one read's writes: a finding past it is skipped and counted, never a partial close.
-MAX_FINDINGS_PER_READ = 50_000
+#: A cap on one read's writes: a finding past it is skipped and counted, never a partial close. #5136: a Defender
+#: tenant of 240 devices answers about 200,000 vulnerability rows; the writes are batched per asset, so the cap
+#: only bounds memory.
+MAX_FINDINGS_PER_READ = 500_000
+#: Rows one upsert statement carries (#5136): one statement per row held the sync for minutes and a rollout
+#: cut it before its commit, so nothing of the read was ever kept.
+UPSERT_BATCH = 500
 
 
 def _now() -> datetime:
@@ -325,10 +330,22 @@ class RecordResult:
     written: int = 0
     fixed: int = 0
     skipped: int = 0
+    #: Assets whose write failed (#5136): rolled back alone, counted, never the whole read.
+    errors: int = 0
+    #: The first reason an asset's write failed, "" when none did.
+    error: str = ""
     keys: dict[str, str] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, int]:
-        return {"written": self.written, "fixed": self.fixed, "skipped": self.skipped}
+        return {"written": self.written, "fixed": self.fixed, "skipped": self.skipped, "errors": self.errors}
+
+
+def _unique_rows(items: list[FindingRow]) -> list[FindingRow]:
+    """One row per finding key of one asset, the last read winning (pure): an upsert never meets a key twice."""
+    by_key: dict[str, FindingRow] = {}
+    for row in items:
+        by_key[row.finding_key] = row
+    return list(by_key.values())
 
 
 async def record(
@@ -347,6 +364,9 @@ async def record(
 
     *complete* false (a cut or partial read): nothing is written and nothing closed. *close_gone* false (a
     webhook delivery carries one finding, never a whole asset): nothing is closed. The caller commits.
+
+    #5136: each asset is written in a savepoint of its own, its rows by batches of :data:`UPSERT_BATCH` per
+    statement; an asset whose write fails is rolled back alone and counted in ``errors``, never the whole read.
     """
     result = RecordResult()
     if not complete or not rows:
@@ -357,37 +377,42 @@ async def record(
 
     at = now or _now()
     iid = str(integration_id or "").lower()[:64]
-    try:
-        async with db.begin_nested():
-            for asset, items in rows.items():
-                seen: set[str] = set()
-                for row in items:
-                    if result.written >= MAX_FINDINGS_PER_READ:
-                        result.skipped += 1
-                        continue
-                    values = {
-                        **row.values(),
-                        "organization_id": organization_id,
-                        "source_provider": provider[:40],
-                        "source_kind": source_kind[:20],
-                        "integration_id": iid,
-                        "state": "open",
-                        "first_seen_at": at,
-                        "last_seen_at": at,
-                        "fixed_at": None,
-                        "created_at": at,
-                        "updated_at": at,
-                    }
-                    stmt = pg_insert(ExposureFinding).values(id=uuid.uuid4(), **values)
-                    keep = {"first_seen_at", "created_at", "organization_id", "source_provider", "integration_id"}
+    keep = {"first_seen_at", "created_at", "organization_id", "source_provider", "integration_id"}
+    common = {
+        "organization_id": organization_id,
+        "source_provider": provider[:40],
+        "source_kind": source_kind[:20],
+        "integration_id": iid,
+        "state": "open",
+        "first_seen_at": at,
+        "last_seen_at": at,
+        "fixed_at": None,
+        "created_at": at,
+        "updated_at": at,
+    }
+    written_assets: list[str] = []
+    for asset, items in rows.items():
+        unique = _unique_rows(items)
+        room = max(0, MAX_FINDINGS_PER_READ - result.written)
+        if len(unique) > room:
+            result.skipped += len(unique) - room
+            unique = unique[:room]
+        try:
+            async with db.begin_nested():
+                for start in range(0, len(unique), UPSERT_BATCH):
+                    batch = [
+                        {"id": uuid.uuid4(), **row.values(), **common} for row in unique[start : start + UPSERT_BATCH]
+                    ]
+                    stmt = pg_insert(ExposureFinding).values(batch)
                     stmt = stmt.on_conflict_do_update(
                         constraint="uq_exposure_findings_source_asset_finding",
-                        set_={k: stmt.excluded[k] for k in values if k not in keep | {"asset_key", "finding_key"}},
+                        set_={
+                            k: stmt.excluded[k] for k in batch[0] if k not in keep | {"id", "asset_key", "finding_key"}
+                        },
                     )
                     await db.execute(stmt)
-                    seen.add(row.finding_key)
-                    result.written += 1
                 if close_gone and result.skipped == 0:
+                    seen = [row.finding_key for row in unique]
                     gone = await db.execute(
                         update(ExposureFinding)
                         .where(
@@ -401,25 +426,59 @@ async def record(
                         .values(state="fixed", fixed_at=at, updated_at=at)
                     )
                     result.fixed += int(getattr(gone, "rowcount", 0) or 0)
-            if iid and close_gone and result.skipped == 0:
-                # #5062: a complete read that names its integration replaces the rows of the same assets an older
-                # build wrote without one, so a finding is never held twice nor pushed twice.
+        except Exception as exc:  # one asset never discards the read (#5136)
+            result.errors += 1
+            result.error = result.error or f"{type(exc).__name__}: {str(exc)[:200]}"
+            logger.warning("exposure findings of %s asset %s not written", provider, asset, exc_info=True)
+            continue
+        result.written += len(unique)
+        written_assets.append(asset)
+        for row in items:
+            if row.external_id:
+                result.keys[row.external_id] = row.finding_key
+    if iid and close_gone and result.skipped == 0 and written_assets:
+        # #5062: a complete read that names its integration replaces the rows of the same assets an older
+        # build wrote without one, so a finding is never held twice nor pushed twice.
+        try:
+            async with db.begin_nested():
                 await db.execute(
                     delete(ExposureFinding).where(
                         ExposureFinding.organization_id == organization_id,
                         ExposureFinding.source_provider == provider[:40],
                         ExposureFinding.integration_id == "",
-                        ExposureFinding.asset_key.in_(list(rows)),
+                        ExposureFinding.asset_key.in_(written_assets),
                     )
                 )
-            for items in rows.values():
-                for row in items:
-                    if row.external_id:
-                        result.keys[row.external_id] = row.finding_key
-    except Exception:
-        logger.warning("exposure findings of a %s read not written", provider, exc_info=True)
-        return RecordResult()
+        except Exception:
+            logger.warning("exposure findings of a %s read: legacy rows not replaced", provider, exc_info=True)
+    logger.info(
+        "exposure findings of a %s read: %d written, %d fixed, %d skipped, %d asset(s) in error",
+        provider,
+        result.written,
+        result.fixed,
+        result.skipped,
+        result.errors,
+    )
     return result
+
+
+async def record_committed(**kwargs: Any) -> RecordResult:
+    """:func:`record` in a session and a transaction of its own, committed (#5136).
+
+    The findings layer is an intake apart from the CTEM routing (#4642): a sync's read is kept once read, even
+    when the routing that follows (one signal per finding) is cut by a rollout before the sync's own commit.
+    """
+    from app.core.database import async_session
+
+    async with async_session() as own:
+        done = await record(own, **kwargs)
+        try:
+            await own.commit()
+        except Exception as exc:
+            await own.rollback()
+            logger.warning("exposure findings of a %s read not committed", kwargs.get("provider"), exc_info=True)
+            return RecordResult(errors=len(kwargs.get("rows") or {}), error=f"{type(exc).__name__}: {str(exc)[:200]}")
+    return done
 
 
 async def mark_used(
@@ -531,6 +590,9 @@ class FindingFilter:
     stable_assets_only: bool = False
     seen_since: datetime | None = None
     query: str = ""
+    #: #5136 (decision recorded on the PR): a ``code_flaw`` whose finding key is a CVE (a Dependabot or GitLab
+    #: dependency alert) is read as a vulnerability when ``kinds`` names ``vulnerability``.
+    cve_code_flaws_as_vulnerabilities: bool = False
 
 
 def filter_clauses(organization_id: uuid.UUID, flt: FindingFilter) -> list[Any]:
@@ -545,7 +607,10 @@ def filter_clauses(organization_id: uuid.UUID, flt: FindingFilter) -> list[Any]:
     if flt.integration_ids:
         clauses.append(F.integration_id.in_([i.lower() for i in flt.integration_ids]))
     if flt.kinds:
-        clauses.append(F.kind.in_(flt.kinds))
+        if flt.cve_code_flaws_as_vulnerabilities and "vulnerability" in flt.kinds and "code_flaw" not in flt.kinds:
+            clauses.append(or_(F.kind.in_(flt.kinds), and_(F.kind == "code_flaw", F.finding_key.like("CVE-%"))))
+        else:
+            clauses.append(F.kind.in_(flt.kinds))
     if flt.states:
         clauses.append(F.state.in_(flt.states))
     if flt.severities:

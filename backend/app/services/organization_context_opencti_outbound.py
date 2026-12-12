@@ -495,7 +495,8 @@ def plan_opencti_findings(
             # A vulnerability named by a CVE is a Vulnerability with a ``has``; any other finding (a code flaw,
             # a misconfiguration, a scanner check) is a Note on the System, never a Vulnerability named by a
             # check id, which would pollute the CVE knowledge (#5062 slice 3).
-            is_cve = finding.get("kind") == "vulnerability" and bool(_CVE.match(cve))
+            # #5136: a code flaw named by a CVE (a dependency alert) is that CVE on the repository's System.
+            is_cve = finding.get("kind") in ("vulnerability", "code_flaw") and bool(_CVE.match(cve))
             key = finding_key(name, cve) if is_cve else note_key(name, raw_key)
             if key in wanted:
                 continue

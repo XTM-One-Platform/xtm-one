@@ -151,7 +151,7 @@ async def test_a_cut_read_writes_and_closes_nothing() -> None:
         rows=_rows(),
         complete=False,
     )
-    assert done.as_dict() == {"written": 0, "fixed": 0, "skipped": 0} and db.statements == []
+    assert done.as_dict() == {"written": 0, "fixed": 0, "skipped": 0, "errors": 0} and db.statements == []
 
 
 async def test_a_complete_read_upserts_and_closes_the_gone_ones_of_its_asset() -> None:
