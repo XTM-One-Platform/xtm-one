@@ -95,11 +95,14 @@ def test_copilot_lists_no_category(copilot):
     assert cats.available() == ()
     assert "No organization context category" in cats.render_categories({})
     # A stored selection is kept as it is: switching the mode never loses it.
-    assert cats.normalize_categories(["software"]) == ["software"]
+    assert cats.normalize_categories(["pirs"]) == ["pirs"]
+    # The inventory and CTEM categories left the profile (#5188): dropped in every mode.
+    assert cats.normalize_categories(["software"]) == []
 
 
 def test_xtm_one_lists_every_category(xtm_one):
-    assert cats.available_names() == cats.CATEGORY_NAMES
+    assert cats.available_names() == cats.SELECTABLE_NAMES
+    assert not set(cats.available_names()) & cats.DOMAIN_CATEGORIES
 
 
 def test_copilot_onboarding_completes_on_identity(copilot):
