@@ -8,7 +8,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import { api } from "@/lib/api";
-import { renderWithProviders } from "@/testing/providers";
+import { renderWithProviders, testQueryClient } from "@/testing/providers";
 
 import { InventoryEntryDialog, type EntryDialogMode } from "./InventoryEntryDialog";
 import { ownerSubjects, recordRefs } from "./inventory-entries";
@@ -72,6 +72,19 @@ describe("InventoryEntryDialog owner (#5205)", () => {
     fireEvent.click(screen.getByTestId("ctem-entry-save"));
     await waitFor(() => expect(put).toHaveBeenCalledWith("/organization-context/assets/a-1/owner", { group_id: "g-1" }));
     for (const [, body] of patch.mock.calls) expect(body).not.toHaveProperty("owner");
+  });
+
+  it("a refused owner write is said once, by the dialog, never by a second global toast (UX r2 B1 on #5208)", async () => {
+    const detail = "403 Forbidden: owner refused by the server";
+    put.mockRejectedValue(new Error(detail));
+    renderWithProviders(<InventoryEntryDialog section="assets_exposure" mode={{ kind: "update", id: "r-1" }} onOpenChange={vi.fn()} />, {
+      client: testQueryClient({ appMutationCache: true }),
+    });
+    await pickTeam();
+    fireEvent.click(screen.getByTestId("ctem-entry-save"));
+    await waitFor(() => expect(put).toHaveBeenCalled());
+    expect((await screen.findAllByText("The owner was not saved")).length).toBe(1);
+    expect(screen.queryByText(detail)).toBeNull();
   });
 
   it("a bulk form keeps each row's owner by default and writes no owner", async () => {
