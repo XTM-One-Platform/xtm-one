@@ -24372,6 +24372,7 @@
   "Ticket behaviour": "チケットの動作",
   "Decision routing": "判断のルーティング",
   "Decision fallback": "判断のフォールバック",
+  "Case owner": "ケースのオーナー",
   "The case owner. A group owner: every member gets the card, the first answer decides.": "ケースのオーナー。グループがオーナーの場合: 全メンバーがカードを受け取り、最初の回答で決定します。",
   "An owner who cannot decide: the members of the owning group who decide.": "判断できないオーナーの場合: オーナーグループ内で判断できるメンバー。",
   "Else the decision fallback below.": "それ以外は、下の判断のフォールバック。",
@@ -24383,5 +24384,11 @@
   "Decision fallback saved. The next decision card follows it.": "判断のフォールバックを保存しました。次の判断カードから適用されます。",
   "Decision fallback was not saved": "判断のフォールバックを保存できませんでした",
   "A team you cannot see": "表示できないチーム",
-  "Owner can't decide": "オーナーは判断不可"
+  "Owner can't decide": "オーナーは判断不可",
+  "Owning team deciders": "オーナーチームの判断者",
+  "CTEM Operators": "CTEM Operators",
+  "The person or team that decides a case card when its owner cannot decide and no member of the owning team can.": "オーナーが判断できず、オーナーチームのどのメンバーも判断できないときに、ケースのカードを判断する人またはチーム。",
+  "Example: a security leads team that decides.": "例: 判断するセキュリティリーダーのチーム。",
+  "Read by the decision routing of every case card.": "すべてのケースカードの判断ルーティングが読み取ります。",
+  "Empty: the CTEM Operators decide.": "空の場合: CTEM Operators が判断します。"
 }
