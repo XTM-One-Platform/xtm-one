@@ -227,7 +227,9 @@ async def test_the_retired_tech_stack_category_is_unknown(with_stack: None, tool
 
 async def test_an_unknown_category_names_the_accepted_ones(with_stack, tool):
     text = await tool(category="vendors")
-    assert "No category 'vendors'" in text and "software" in text
+    assert "No category 'vendors'" in text and "primary_assets" in text
+    # #5188: the inventory and CTEM categories are read with their domain tools, never offered here.
+    assert "software" not in text
 
 
 async def test_the_saved_attack_surface_pass_is_read_back_as_a_category(
@@ -245,6 +247,10 @@ async def test_the_saved_attack_surface_pass_is_read_back_as_a_category(
     monkeypatch.setattr(oc, "current_version", _current)
     monkeypatch.setattr(orgs, "list_organizations", _list)
     page = await tool(category="attack_surface")
+    # #5188: answered for one release under the line naming its domain tool.
+    deprecated, _, page = page.partition("\n")
+    assert deprecated.startswith("[DEPRECATED] category attack_surface moved")
+    assert "get_ctem_signals_settings" in deprecated
     assert page.startswith("Category attack_surface (")
     assert '"shodan-1"' in page and '"gti-1"' in page and '"cadence_hours": 12' in page
     assert "- attack_surface (" in await tool(category="*")
