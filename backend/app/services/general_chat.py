@@ -678,14 +678,10 @@ async def run_general_chat(
         fleet_defs, fleet_exec = build_fleet_tools(user_id, conversation_id=conversation_id)
         composite.add_tools(fleet_defs, fleet_exec)
 
-    # --- The organization profile: read for everyone, the onboarding interview for an administrator (#11224) ---
+    # --- The organization profile: read for everyone ---
     from app.services.builtin_tools import build_organization_context_tool
 
     composite.add_tools(*build_organization_context_tool(user_id=user_id, is_admin=bool(is_admin)))
-    if is_admin and user_id:
-        from app.services.builtin_tools import build_organization_onboarding_tool
-
-        composite.add_tools(*build_organization_onboarding_tool(user_id=user_id, caller_is_admin=True))
 
     # --- ROI and outcomes (#10006 S2): the person's own reports and declarations ---
     if "roi" in ga_builtin_tool_ids:

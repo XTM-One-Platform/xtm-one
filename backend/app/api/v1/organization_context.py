@@ -3,19 +3,14 @@
 """Organization profile API (#8987): read for every signed-in user, save for administrators.
 
 ``GET /api/v1/organization-context`` answers the current profile, its
-version and the contract fields not filled; ``GET /versions`` lists the
-saved versions; ``PUT`` saves a new version (administrators only);
-``POST /draft`` proposes a profile from the connected platforms without
-saving it; ``POST /ai-draft`` proposes field values with a model from the
-inputs the administrator gives (#9484, nothing saved); ``GET /pirs`` lists
-the connected OpenCTI's PIRs for the PIR picker (administrators);
-``GET /proposals`` and ``POST /proposals/{id}/decide`` review the changes
-proposed from chat (#9484, S-a2); ``GET /setup-prompt`` and
-``POST /setup-prompt`` carry the first-login setup proposal, shown once per
-instance (#9173, S3); ``DELETE /setup-prompt`` forgets its answer so it is
-proposed again (Settings > Platform, Reset onboarding). The
-rules are ``services/organization_context.py``'s; agents read the same
-profile through ``get_organization_context``.
+revision and the contract fields not filled; ``PUT`` and ``PATCH`` save it in
+place (administrators only), refused with 409 when the ``revision`` sent is
+not the stored one; each save is audited with the fields it changed
+(#5187: the version history, the drafts, the chat proposals and the
+first-login setup prompt were removed). ``GET /pirs`` lists the connected
+OpenCTI's PIRs for the PIR picker (administrators). The rules are
+``services/organization_context.py``'s; agents read the same profile
+through ``get_organization_context``.
 """
 
 from __future__ import annotations
@@ -39,21 +34,24 @@ router = APIRouter()
 
 
 class OrganizationContextResponse(BaseModel):
-    version: int | None
+    #: Rises by one on every save; send it back with a save to be refused (409) if someone saved since.
+    revision: int | None
+    #: Who wrote the last save: ``form``, ``api`` or ``import``.
     source: str | None
-    created_at: datetime | None
+    #: When the last save was written.
+    updated_at: datetime | None
     author_user_id: str | None
     profile: dict[str, Any]
     missing_fields: list[str]
-    #: On a save: list field -> the names of the rows it held in the version before and no longer holds (#1473).
+    #: On a save: list field -> the names of the rows the profile held before and no longer holds (#1473).
     removed_rows: dict[str, list[str]] = {}
-    #: The provenance a version keeps (a restore names the version it restored from, #1473).
+    #: Who set each field and why: field -> ``{source, basis}`` (#1773).
     sources: dict[str, Any] | None = None
-    #: On a save or a restore: the row fields the request carried and the profile API ignored (#1752):
+    #: On a save: the row fields the request carried and the profile API ignored (#1752):
     #: the asset and group rows are written through their own row API only.
     ignored_row_fields: list[str] = Field(
         default_factory=list,
-        description="Row fields the save or restore carried and ignored: rows are written through /assets and /asset-groups.",
+        description="Row fields the save carried and ignored: rows are written through /assets and /asset-groups.",
     )
     #: How many asset rows and groups the records hold (#1752); ``None`` before their import.
     row_counts: dict[str, int] | None = Field(
@@ -68,41 +66,20 @@ class OrganizationContextResponse(BaseModel):
     )
 
 
-class OrganizationContextVersionSummary(BaseModel):
-    version: int
-    source: str
-    created_at: datetime
-    author_user_id: str | None
-    missing_fields: list[str]
-    #: The primary assets the version holds (#1558): the restore picker shows which version still has them.
-    primary_assets: int = 0
-    #: An ``ai_draft`` version's accepted proposals: field -> ``{source, basis}``.
-    sources: dict[str, Any] | None = None
-
-
 class SaveOrganizationContextRequest(BaseModel):
     profile: dict[str, Any]
-    source: Literal["form", "draft", "api", "ai_draft"] = "form"
-    #: With ``ai_draft``: the accepted proposals' provenance, field -> ``{source, basis}``.
-    sources: dict[str, dict[str, str]] | None = None
-    #: The version the profile was edited from: another version saved since answers 409, nothing saved (#1473).
-    #: Omitted: no check (a client written before it).
-    based_on_version: int | None = None
+    source: Literal["form", "api"] = "form"
+    #: The revision the profile was edited from: another save since answers 409, nothing saved (#5187).
+    #: Omitted: no check (a script that read nothing).
+    revision: int | None = None
 
 
 class PatchOrganizationContextRequest(BaseModel):
     #: Top-level profile fields to set (#1738), every other field kept as stored. The asset rows
     #: (``assets_exposure``, ``asset_groups``) are never sent: the row API owns them.
     fields: dict[str, Any]
-    #: The version the fields were edited from: another version saved since answers 409, nothing saved.
-    based_on_version: int | None = None
-
-
-class RestoreOrganizationContextRequest(BaseModel):
-    #: The profile fields to take from the past version (e.g. ``primary_assets``); empty: every field.
-    fields: list[str] = []
-    #: The current version the restore starts from: another version saved since answers 409.
-    based_on_version: int | None = None
+    #: The revision the fields were edited from: another save since answers 409, nothing saved.
+    revision: int | None = None
 
 
 class OpenCrqSyncRequest(BaseModel):
@@ -150,9 +127,9 @@ def _response(
     return OrganizationContextResponse(
         ignored_row_fields=ignored_row_fields or [],
         row_counts=row_counts,
-        version=row.version if row else None,
+        revision=row.revision if row else None,
         source=row.source if row else None,
-        created_at=row.created_at if row else None,
+        updated_at=row.updated_at if row else None,
         author_user_id=str(row.author_user_id) if row and row.author_user_id else None,
         profile=profile.model_dump(mode="json", exclude=set(_ROW_FIELDS)),
         missing_fields=org_context.missing_fields(profile),
@@ -167,7 +144,7 @@ async def _write_answer(
     removed_rows: dict[str, list[str]],
     ignored: list[str],
 ) -> OrganizationContextResponse:
-    """The answer of a PUT or a restore: the rows read from the records, as GET and PATCH answer them (#1752)."""
+    """The answer of a PUT: the rows read from the records, as GET and PATCH answer them (#1752)."""
     profile = await org_context.hydrated_profile(db, row) if getattr(row, "organization_id", None) else None
     return _response(row, removed_rows, profile=profile, ignored_row_fields=ignored)
 
@@ -187,19 +164,12 @@ async def _with_threshold_rescope(
     return answer
 
 
-def _stale_base(based_on_version: int | None, current: OrganizationProfileRecord | None) -> None:
-    """409 when *based_on_version* is given and another version was saved since (#1473)."""
-    if based_on_version is None:
-        return
-    latest = current.version if current is not None else None
-    if latest != based_on_version:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"The profile changed since version {based_on_version} "
-                f"(now version {latest}). Reload and apply your change again: nothing was saved."
-            ),
-        )
+def _stale_base(revision: int | None, current: OrganizationProfileRecord | None) -> None:
+    """409 when *revision* is given and another save came in since it was read (#1473; #5187)."""
+    try:
+        org_context.check_revision(revision, current)
+    except org_context.StaleRevisionError as exc:
+        raise HTTPException(status_code=409, detail=f"{exc} Nothing was saved.") from None
 
 
 @router.get("", response_model=OrganizationContextResponse)
@@ -357,28 +327,6 @@ async def get_ticketing_sync_options(
     return TicketingSyncOptions(**await sync_field_options(db, edited, q))
 
 
-@router.get("/versions", response_model=list[OrganizationContextVersionSummary])
-async def list_organization_context_versions(
-    limit: int = Query(default=20, ge=1, le=100),
-    db: AsyncSession = Depends(get_db),
-    _admin: User = Depends(require_admin),
-) -> list[OrganizationContextVersionSummary]:
-    """The saved versions, newest first (administrators)."""
-    rows = await org_context.list_versions(db, limit=limit)
-    return [
-        OrganizationContextVersionSummary(
-            version=row.version,
-            source=row.source,
-            created_at=row.created_at,
-            author_user_id=str(row.author_user_id) if row.author_user_id else None,
-            missing_fields=org_context.missing_fields(org_context.parse_profile(row.profile)),
-            primary_assets=len((row.profile or {}).get("primary_assets") or []),
-            sources=row.sources,
-        )
-        for row in rows
-    ]
-
-
 async def _checked_profile(
     db: AsyncSession,
     admin: User,
@@ -387,7 +335,7 @@ async def _checked_profile(
     *,
     links_against: org_context.OrganizationProfile | None = None,
 ) -> org_context.OrganizationProfile:
-    """The checks every hand save runs (form PUT and restore, #1473): 422 on the first problem.
+    """The checks every hand save runs (form PUT, #1473): 422 on the first problem.
 
     Links between lists (``check_links``), the #1367 lock on synced rows, the
     ticketing target; then each PIR is stored with its OpenCTI name (#11589).
@@ -472,7 +420,7 @@ async def _lock_base(db: AsyncSession, current: OrganizationProfileRecord | None
 
 #: The fields a ``PATCH`` never sets: the asset and group rows have their own API since #1543.
 _ROW_FIELDS: frozenset[str] = frozenset({"assets_exposure", "asset_groups"})
-#: The row fields a ``PUT`` or a restore ignores once the records own the rows (#1752).
+#: The row fields a ``PUT`` ignores once the records own the rows (#1752).
 _IGNORED_ROW_FIELDS: tuple[str, ...] = ("assets_exposure", "asset_groups")
 
 
@@ -537,12 +485,12 @@ async def patch_organization_context(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ) -> OrganizationContextResponse:
-    """Save the next version with *body.fields* set, every other field as stored (administrators, #1738).
+    """Save *body.fields*, every other field as stored (administrators, #1738).
 
     A settings card that edits the owned domains, the outside lens or the
     policy sends its fields alone: no asset row travels, so a synced row a
-    sync moved since the last version never blocks it. 422 names an unknown
-    field, a row field or a bad value; 409 a stale ``based_on_version``.
+    sync moved since the last save never blocks it. 422 names an unknown
+    field, a row field or a bad value; 409 a stale ``revision``.
     """
     known = set(org_context.OrganizationProfile.model_fields)
     rows = sorted(_ROW_FIELDS & set(body.fields))
@@ -555,7 +503,7 @@ async def patch_organization_context(
     if unknown:
         raise HTTPException(status_code=422, detail=f"not a field of the organization profile: {', '.join(unknown)}")
     current = await org_context.current_version(db)
-    _stale_base(body.based_on_version, current)
+    _stale_base(body.revision, current)
     stored = org_context.parse_profile(current.profile if current else {}).model_dump(mode="json")
     try:
         profile = org_context.parse_profile({**stored, **body.fields})
@@ -564,13 +512,18 @@ async def patch_organization_context(
     # The asset lists are the stored ones, unchanged: the lock judges the patched sections only.
     profile = await _checked_profile(db, admin, stored if current is not None else None, profile)
     try:
-        row = await org_context.save_version(db, profile, source="form", author_user_id=admin.id)
+        row = await org_context.save_version(
+            db, profile, source="form", author_user_id=admin.id, expected_revision=body.revision
+        )
         await _audit_default_owner(db, admin, stored, profile)
         await db.commit()
+    except org_context.StaleRevisionError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail=f"{exc} Nothing was saved.") from None
     except IntegrityError:
         await db.rollback()
         raise HTTPException(
-            status_code=409, detail="Another version was saved at the same time. Reload and save again."
+            status_code=409, detail="Another save came in at the same time. Reload and save again."
         ) from None
     await db.refresh(row)
     answer = _response(
@@ -587,7 +540,7 @@ async def save_organization_context(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ) -> OrganizationContextResponse:
-    """Save *body.profile* as the next version (administrators); 422 names the bad field."""
+    """Save *body.profile* in place (administrators); 422 names the bad field, 409 a stale ``revision``."""
     submitted = dict(body.profile or {})
     # #1383: the reference exchange rates are set by API or by an agent, not by the
     # settings form; #1432: the form sends the shipped products (an empty list clears
@@ -607,7 +560,7 @@ async def save_organization_context(
             if current is not None and (current.profile or {}).get(key):
                 submitted[key] = current.profile[key]
     current = await org_context.current_version(db)
-    _stale_base(body.based_on_version, current)
+    _stale_base(body.revision, current)
     ignored: list[str] = []
     rows_from: org_context.OrganizationProfile | None = None
     stored: dict[str, Any] | None
@@ -630,96 +583,22 @@ async def save_organization_context(
     profile = await _checked_profile(db, admin, stored, profile, links_against=rows_from)
     try:
         row = await org_context.save_version(
-            db,
-            profile,
-            source=body.source,
-            author_user_id=admin.id,
-            sources=org_context.accepted_sources(body.sources) if body.source == "ai_draft" else None,
+            db, profile, source=body.source, author_user_id=admin.id, expected_revision=body.revision
         )
         await _audit_default_owner(db, admin, current.profile if current is not None else None, profile)
         await db.commit()
+    except org_context.StaleRevisionError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail=f"{exc} Nothing was saved.") from None
     except IntegrityError:
         await db.rollback()
         raise HTTPException(
-            status_code=409, detail="Another version was saved at the same time. Reload and save again."
+            status_code=409, detail="Another save came in at the same time. Reload and save again."
         ) from None
     await db.refresh(row)
     answer = await _write_answer(db, row, org_context.removed_rows(stored, profile.model_dump(mode="json")), ignored)
     return await _with_threshold_rescope(answer, row, current.profile if current is not None else None)
 
-
-@router.get("/versions/{version}", response_model=OrganizationContextResponse)
-async def get_organization_context_version(
-    version: int,
-    db: AsyncSession = Depends(get_db),
-    _admin: User = Depends(require_admin),
-) -> OrganizationContextResponse:
-    """One saved version's full profile (administrators, #1473); 404 when it does not exist."""
-    row = await org_context.get_version(db, version)
-    if row is None:
-        raise HTTPException(status_code=404, detail=f"Version {version} of the organization profile does not exist.")
-    return _response(row)
-
-
-@router.post("/versions/{version}/restore", response_model=OrganizationContextResponse)
-async def restore_organization_context_version(
-    version: int,
-    body: RestoreOrganizationContextRequest,
-    db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_admin),
-) -> OrganizationContextResponse:
-    """Save the next version with *body.fields* taken from version *version* (administrators, #1473).
-
-    The current profile keeps every other field; the saved version's
-    provenance names each restored field ``restored from v<version>``. 404
-    for an unknown version, 422 for an unknown field, 409 when
-    ``based_on_version`` is not the current version.
-    """
-    past = await org_context.get_version(db, version)
-    if past is None:
-        raise HTTPException(status_code=404, detail=f"Version {version} of the organization profile does not exist.")
-    current = await org_context.current_version(db)
-    _stale_base(body.based_on_version, current)
-    owned = await _rows_owned_by_records(db, current)
-    if owned:
-        # #1752: a restore brings back profile fields only; the rows keep their own history.
-        stored = org_context.parse_profile(current.profile if current else {}).model_dump(mode="json")
-    else:
-        stored = await _lock_base(db, current) or org_context.parse_profile({}).model_dump(mode="json")
-    old = org_context.parse_profile(past.profile).model_dump(mode="json")
-    ignored: list[str] = []
-    rows_from: org_context.OrganizationProfile | None = None
-    try:
-        merged, fields = org_context.restored_profile(stored, old, body.fields)
-        if owned:
-            ignored = [name for name in fields if name in _IGNORED_ROW_FIELDS] if body.fields else []
-            fields = [name for name in fields if name not in _IGNORED_ROW_FIELDS]
-            merged, _ = _stored_rows(merged, stored)
-            if not fields:
-                raise ValueError(
-                    f"{', '.join(ignored)}: the asset rows keep their own history; restore them from the Inventory"
-                )
-        profile = org_context.parse_profile(merged)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
-    if owned:
-        rows_from = await org_context.hydrated_profile(db, current)
-    # A restore is a hand save: the same checks as PUT (links, synced-row lock, ticketing, PIR names).
-    profile = await _checked_profile(
-        db, admin, stored if current is not None else None, profile, links_against=rows_from
-    )
-    basis = f"restored from v{version} by an administrator"
-    sources = {name: {"source": f"restored from v{version}", "basis": basis} for name in fields}
-    try:
-        row = await org_context.save_version(db, profile, source="api", author_user_id=admin.id, sources=sources)
-        await db.commit()
-    except IntegrityError:
-        await db.rollback()
-        raise HTTPException(
-            status_code=409, detail="Another version was saved at the same time. Reload and restore again."
-        ) from None
-    await db.refresh(row)
-    return await _write_answer(db, row, org_context.removed_rows(stored, profile.model_dump(mode="json")), ignored)
 
 
 class EnterpriseKnowledgeLink(BaseModel):
@@ -818,7 +697,7 @@ async def import_organization_assets(
     except IntegrityError:
         await db.rollback()
         raise HTTPException(
-            status_code=409, detail="Another version was saved at the same time. Reload and import again."
+            status_code=409, detail="Another save came in at the same time. Reload and import again."
         ) from None
     response.applied = True
     response.version = saved.version
@@ -2245,7 +2124,7 @@ async def sync_organization_context_with_opencrq(
     except IntegrityError:
         await db.rollback()
         raise HTTPException(
-            status_code=409, detail="Another version was saved at the same time. Run the sync again."
+            status_code=409, detail="Another save came in at the same time. Run the sync again."
         ) from None
     current = await org_context.current_version(db)
     return OpenCrqSyncResponse(
@@ -2475,14 +2354,15 @@ class ImportRequest(BaseModel):
     filters: dict[str, Any] = {}
     #: The asset type of the batch, for a source without a type taxonomy (OpenCTI Systems).
     batch_type: str = ""
-    #: Optional: the profile version the dialog opened on; another save since is 409.
-    based_on_version: int | None = None
+    #: Optional: the profile revision the dialog opened on; another save since is 409.
+    revision: int | None = None
     #: Remove the rows this source wrote before that it no longer returns (default: kept).
     remove_gone: bool = False
 
 
 class ImportPreviewResponse(BaseModel):
-    based_on_version: int | None
+    #: The profile revision the import read.
+    based_on_revision: int | None
     plan: dict[str, Any]
     applied: bool = False
     version: int | None = None
@@ -2581,11 +2461,11 @@ async def apply_organization_import(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ) -> ImportPreviewResponse:
-    """Import one section from one platform and save the next profile version (#11780).
+    """Import one section from one platform and save it into the profile (#11780).
 
     The source is read whole, page by page, whatever its size (#3923: no preview
     step, no run cap). A platform that cannot be read is 422 with its reason,
-    nothing saved; another save since *based_on_version* (when given) is 409.
+    nothing saved; another save since *revision* (when given) is 409.
     """
     from app.services import organization_context_import as imp
 
@@ -2602,9 +2482,9 @@ async def apply_organization_import(
     await db.commit()
     if plan.error:
         raise HTTPException(status_code=422, detail=plan.error)
-    if body.based_on_version is not None and body.based_on_version != version:
+    if body.revision is not None and body.revision != (version or 0):
         raise HTTPException(status_code=409, detail="The profile changed while importing. Import again.")
-    response = ImportPreviewResponse(based_on_version=version, plan=plan.as_dict())
+    response = ImportPreviewResponse(based_on_revision=version, plan=plan.as_dict())
     if plan.on_records:
         # Assets and asset groups (#1543): row writes on the records, no profile version, no 5,000 cap.
         from app.services.audit import log_audit
@@ -2643,7 +2523,7 @@ async def apply_organization_import(
     except IntegrityError:
         await db.rollback()
         raise HTTPException(
-            status_code=409, detail="Another version was saved at the same time. Reload and import again."
+            status_code=409, detail="Another save came in at the same time. Reload and import again."
         ) from None
     response.applied = True
     response.version = saved.version
@@ -2971,7 +2851,7 @@ async def delete_organization_sync(
     except IntegrityError:
         await db.rollback()
         raise HTTPException(
-            status_code=409, detail="Another version was saved at the same time. Delete it again."
+            status_code=409, detail="Another save came in at the same time. Delete it again."
         ) from None
 
 
@@ -3147,7 +3027,7 @@ async def apply_organization_source_rows(
         await db.commit()
     except IntegrityError:
         await db.rollback()
-        raise HTTPException(status_code=409, detail="Another version was saved at the same time. Try again.") from None
+        raise HTTPException(status_code=409, detail="Another save came in at the same time. Try again.") from None
     return RowsPlanResponse(**outcome)
 
 

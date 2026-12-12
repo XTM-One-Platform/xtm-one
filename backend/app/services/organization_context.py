@@ -1248,10 +1248,6 @@ class OrganizationProfile(BaseModel):
     #: target line of the CTEM Governance & Risk page (#11547 S2e). Empty: no target,
     #: the page asks for one. Not a contract field and never preloaded.
     posture_target: int | None = Field(default=None, ge=0, le=100)
-    #: The contract fields the person chose to skip in the chat onboarding
-    #: (``services/organization_onboarding.py``, #11224). Not a contract field:
-    #: ``missing_fields`` still reports them; the onboarding no longer asks.
-    onboarding_skipped: list[str] = Field(default_factory=list, max_length=20)
 
     @model_validator(mode="before")
     @classmethod
@@ -1272,12 +1268,6 @@ class OrganizationProfile(BaseModel):
         data["assets_exposure"] = [row for row in rows if not _is_legacy_group(row)]
         data["asset_groups"] = groups
         return data
-
-    @field_validator("onboarding_skipped")
-    @classmethod
-    def _skipped_paths(cls, value: list[str]) -> list[str]:
-        paths = {path for path, _label in CONTRACT_FIELDS}
-        return [path for path in dict.fromkeys(str(v).strip() for v in value) if path in paths]
 
     @field_validator("validation_sample_groups")
     @classmethod
@@ -2347,14 +2337,13 @@ def render_for_agent(
         for key, value in legacy_dump(profile).items()
         if value not in ("", [], None)
         and not (isinstance(value, dict) and not any(value.values()))
-        and key != "onboarding_skipped"
         # Copilot mode: the identity alone reaches an agent (#1690).
         and (not identity or key in IDENTITY_FIELDS)
     }
     labels = dict(CONTRACT_FIELDS)
     exposure = "" if identity else exposure_line(profile, asset_counts)
     lines = [
-        f"Organization profile, version {row.version} (saved {row.created_at:%Y-%m-%d %H:%M} UTC, source {row.source}).",
+        f"Organization profile (saved {row.updated_at:%Y-%m-%d %H:%M} UTC, source {row.source}).",
         "Cite the fields you used. Fields not filled: "
         + (", ".join(labels[path] for path in missing) if missing else "none")
         + "."

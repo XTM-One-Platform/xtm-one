@@ -310,7 +310,7 @@ def render_tracked_for_agent(organization: Organization, row: OrganizationProfil
     return "\n".join(
         [
             header,
-            f"Profile version {row.version} (saved {row.created_at:%Y-%m-%d %H:%M} UTC, source {row.source}). "
+            f"Profile saved {row.updated_at:%Y-%m-%d %H:%M} UTC (source {row.source}). "
             "Fields not filled: "
             + (", ".join(labels[p] for p in missing) if missing else "none")
             + ". The loss of any exposure is the primary organization's: read its profile too.",

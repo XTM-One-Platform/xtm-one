@@ -433,12 +433,8 @@ async def _build_xtm_tools(
     composite.add_tools(*build_integration_connection_test_tool(user_id=user_id))
 
     # Administration of this instance by an administrator's agent of another one (#3946):
-    # the organization proposal review of Settings > Organization, and, in XTM One mode,
-    # the CTEM passes. Each executor re-reads the administrator check at the call and
-    # refuses anyone else, as the Platform Health sandbox tools above do.
-    from app.services.builtin_tools.organization_proposal_review import build_organization_proposal_review_tools
-
-    composite.add_tools(*build_organization_proposal_review_tools(user_id=user_id))
+    # in XTM One mode, the CTEM passes. Each executor re-reads the administrator check at
+    # the call and refuses anyone else, as the Platform Health sandbox tools above do.
     from app.services.builtin_tools.ctem import ctem_mcp_admin_tools
 
     ctem_admin = ctem_mcp_admin_tools(user_id)

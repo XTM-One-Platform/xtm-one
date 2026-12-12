@@ -2297,10 +2297,10 @@ async def recheck_parked(
     seen_within_days: int = 0,
     deadline: float | None = None,
 ) -> dict[str, int]:
-    """#1505: the unmatched signals decided before the organization's newest profile version, decided again.
+    """#1505: the unmatched signals decided before the organization's last profile save, decided again.
 
     A change to assets, groups, primary assets, owned domains, software or
-    shipped products writes a new profile version; every ``to_validate``
+    shipped products saves the profile (``updated_at``); every ``to_validate``
     signal last decided before it is decided again, *batch* per call, oldest
     first. Each is read with its recorder's OpenCRQ read. A signal the gate
     confirms waits for the case sweep, which groups it by case key, so a
@@ -2320,7 +2320,7 @@ async def recheck_parked(
     latest = (
         select(
             OrganizationProfileRecord.organization_id,
-            func.max(OrganizationProfileRecord.created_at).label("changed_at"),
+            func.max(OrganizationProfileRecord.updated_at).label("changed_at"),
         )
         .group_by(OrganizationProfileRecord.organization_id)
         .subquery()

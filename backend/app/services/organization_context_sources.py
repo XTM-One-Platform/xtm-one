@@ -180,7 +180,7 @@ def summarize(
 
 
 async def writer_agents(db: AsyncSession, *, limit: int = VERSIONS_READ) -> dict[str, str]:
-    """Source key -> the agent that last wrote its rows, read from the recent saved versions' basis."""
+    """Source key -> the agent that last wrote its rows, read from the profiles' per-field basis (#5187)."""
     from app.models.organization_context import OrganizationProfileRecord
 
     found: dict[str, str] = {}
@@ -188,7 +188,7 @@ async def writer_agents(db: AsyncSession, *, limit: int = VERSIONS_READ) -> dict
         await db.execute(
             select(OrganizationProfileRecord.sources)
             .where(OrganizationProfileRecord.sources.is_not(None))
-            .order_by(OrganizationProfileRecord.created_at.desc())
+            .order_by(OrganizationProfileRecord.updated_at.desc())
             .limit(limit)
         )
     ).scalars()

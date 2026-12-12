@@ -76,9 +76,6 @@ SOURCE_EXTENSION = "extension"
 #: fetches plus persisted state), and leaving it unmetered made the mode a way
 #: around the per-user quota entirely.
 SOURCE_DEEP_INVESTIGATION = "deep_investigation"
-#: An administrator's "Draft with AI" of an organization profile (#9484):
-#: one model call per click, metered like a chat turn.
-SOURCE_ORGANIZATION_AI_DRAFT = "organization_ai_draft"
 
 KNOWN_SOURCES: frozenset[str] = frozenset(
     {
@@ -87,7 +84,6 @@ KNOWN_SOURCES: frozenset[str] = frozenset(
         SOURCE_ASSIGNMENT,
         SOURCE_EXTENSION,
         SOURCE_DEEP_INVESTIGATION,
-        SOURCE_ORGANIZATION_AI_DRAFT,
     }
 )
 

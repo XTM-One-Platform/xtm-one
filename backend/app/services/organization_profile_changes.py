@@ -235,21 +235,20 @@ async def apply_changes(
     organization: str = "",
     changes: list[dict[str, Any]] | None = None,
     agent_name: str = "",
-    based_on_version: int | None = None,
+    revision: int | None = None,
 ) -> dict[str, Any]:
-    """Apply *changes* to *organization*'s profile at once, as a new version (the caller commits).
+    """Apply *changes* to *organization*'s profile at once, in place (the caller commits).
 
     The direct path of ``update_organization_context`` (#11594): the caller
     already checked the acting person is an administrator. Every change is
-    validated as a proposal is (the contract of the organization, one field
-    once, a value that changes something); a field a person filled is
-    replaced, the administrator having asked for it. The version is saved
-    with source ``ai_draft``, authored by *author_user_id*, the agent and
-    the basis kept per field in ``sources``, so Settings > Organization
-    shows who changed what and can roll it back. Answers
-    ``{organization_id, organization, version, fields}``. *based_on_version*
-    given and another version saved since refuses, nothing saved (#1676, the
-    guard of the Settings > Organization PUT, #1473).
+    validated against the contract of the organization, one field once, a
+    value that changes something; a field a person filled is replaced, the
+    administrator having asked for it. The profile is saved with source
+    ``api``, authored by *author_user_id*, the agent and the basis kept per
+    field in ``sources``; the audit log names the fields changed. Answers
+    ``{organization_id, organization, revision, fields}``. *revision* given
+    and another save since refuses, nothing saved (#5187, the guard of the
+    Settings > Organization PUT).
     """
     from app.services import organizations as orgs
 
@@ -259,12 +258,10 @@ async def apply_changes(
             raise ProfileChangeError(f"No active organization is named {organization!r} (or several are).")
         target = await orgs.ensure_primary(db)
     current = await org_context.current_version(db, target.id)
-    latest = current.version if current is not None else None
-    if based_on_version is not None and latest != based_on_version:
-        raise ProfileChangeError(
-            f"the profile changed since version {based_on_version} (now version {latest}). "
-            "Read get_organization_context again and apply your change on the new version."
-        )
+    try:
+        org_context.check_revision(revision, current)
+    except org_context.StaleRevisionError as exc:
+        raise ProfileChangeError(f"{exc} Read get_organization_context again.") from None
     data = orgs.parse_for(target, current.profile if current else {}).model_dump(mode="json")
     kept = validate_field_changes(target, data, list(changes or []))
     await check_sample_groups(db, target.id, kept)
@@ -276,25 +273,31 @@ async def apply_changes(
         data = _set(data, entry["field"], entry["value"])
         sources[entry["field"]] = {"source": source, "basis": entry.get("basis") or ""}
         if entry.get("confirmed"):
-            # #1773: the value is unchanged; the version records who confirmed it and when.
+            # #1773: the value is unchanged; the profile records who confirmed it and when.
             sources[entry["field"]]["confirmed_at"] = datetime.now(UTC).isoformat(timespec="seconds")
     try:
         profile = orgs.parse_for(target, data)
     except ValueError as exc:
         raise ProfileChangeError(str(exc)) from None
-    row = await org_context.save_version(
-        db,
-        profile,
-        source="ai_draft",
-        author_user_id=author_user_id,
-        organization_id=target.id,
-        sources=org_context.accepted_sources(sources) if target.role == "primary" else sources,
-    )
+    fields = [entry["field"] + (" (confirmed)" if entry.get("confirmed") else "") for entry in kept]
+    try:
+        row = await org_context.save_version(
+            db,
+            profile,
+            source="api",
+            author_user_id=author_user_id,
+            organization_id=target.id,
+            sources=org_context.accepted_sources(sources) if target.role == "primary" else sources,
+            expected_revision=revision,
+            audit_summary=f"Organization profile changed by agent {agent_name or 'unknown'}: {', '.join(fields)}",
+        )
+    except org_context.StaleRevisionError as exc:
+        raise ProfileChangeError(f"{exc} Read get_organization_context again.") from None
     return {
         "organization_id": str(target.id),
         "organization": target.name,
-        "version": row.version,
-        "fields": [entry["field"] + (" (confirmed)" if entry.get("confirmed") else "") for entry in kept],
+        "revision": row.revision,
+        "fields": fields,
     }
 
 
