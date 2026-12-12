@@ -789,8 +789,8 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
   // The batch's type on OpenAEV's taxonomy (#11781): the fallback of a row the source gives no category.
   const [batchType, setBatchType] = useState("generic_asset");
   const [removeGone, setRemoveGone] = useState(false);
-  // "Import once" (off) or "Import and keep in sync" (on, #11913) with its schedule.
-  const [keepSync, setKeepSync] = useState(false);
+  // "Import once" (off) or "Import and keep in sync" (on, #11913) with its schedule; on by default.
+  const [keepSync, setKeepSync] = useState(true);
   const [schedule, setSchedule] = useState<SyncSchedule>(defaultSchedule);
   // #2650: who a sync of OpenCTI, OpenAEV or OpenCRQ acts as in the module; the caller by default.
   const [runAs, setRunAs] = useState("");
@@ -828,7 +828,7 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
       setSource(null);
       setFilters({});
       setRemoveGone(false);
-      setKeepSync(false);
+      setKeepSync(true);
       setSchedule(defaultSchedule());
       setRunAs("");
       apply.reset();
