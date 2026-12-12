@@ -638,6 +638,64 @@ export function useSaveArtifactRevision() {
   });
 }
 
+/** Who may open a chat artifact, in the shape the Share dialog reads; `can_edit`: the caller saves versions. */
+export interface ArtifactSharing {
+  conversation_id: string;
+  filename: string;
+  is_company_managed: boolean;
+  access_restricted: boolean;
+  shared_group_ids: string[];
+  shared_group_permissions: Record<string, string> | null;
+  shared_user_ids: string[] | null;
+  shared_user_permissions: Record<string, string> | null;
+  can_manage: boolean;
+  can_edit: boolean;
+}
+
+/** Reads the sharing of an artifact once, outside a query (a deep link opening it by file id). */
+export function fetchArtifactSharing(fileId: string): Promise<ArtifactSharing> {
+  return api.get<ArtifactSharing>(`/chat/files/${encodeURIComponent(fileId)}/sharing`);
+}
+
+/** The sharing of the artifact the stored file *fileId* is a version of; off without a stored version. */
+export function useArtifactSharing(fileId: string | null | undefined, enabled = true) {
+  return useQuery<ArtifactSharing>({
+    queryKey: ["artifact-sharing", fileId],
+    queryFn: () => fetchArtifactSharing(fileId ?? ""),
+    enabled: enabled && !!fileId,
+  });
+}
+
+/** Shares an artifact (every version of it) with people, groups or the company; never its conversation. */
+export function useUpdateArtifactSharing() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ fileId, ...payload }: { fileId: string } & Record<string, unknown>) =>
+      api.patch<ArtifactSharing>(`/chat/files/${encodeURIComponent(fileId)}/sharing`, payload),
+    onSuccess: (data, { fileId }) => {
+      queryClient.setQueryData(["artifact-sharing", fileId], data);
+    },
+  });
+}
+
+/** An artifact shared with the caller by someone else: its latest version opens by `file_id`. */
+export interface SharedArtifact {
+  file_id: string;
+  filename: string;
+  conversation_id: string;
+  owner_id: string | null;
+  shared_at: string | null;
+  permission: string;
+}
+
+/** The artifacts shared with the caller, for the sidebar's Shared with me. */
+export function useSharedArtifacts() {
+  return useQuery<SharedArtifact[]>({
+    queryKey: ["artifacts", "shared"],
+    queryFn: () => api.get("/chat/artifacts/shared"),
+  });
+}
+
 /**
  * The sharing state of a conversation: who has access, and the link tier.
  *

@@ -2534,6 +2534,21 @@ export const VIDEO_SHARE_PERMISSION_DESCRIPTIONS = {
   config: "Also edit, render and share it, here or through their own assistant",
 } as const;
 /**
+ * The two tiers of a chat artifact grant (#5194): `read_only` opens, copies and
+ * exports every version; `config` also saves new versions. Mirrors
+ * `file_access.shared_artifact_permission` and `chat_artifacts.may_edit_artifact`.
+ * @i18n-keys
+ */
+export const ARTIFACT_SHARE_PERMISSION_LABELS = {
+  read_only: "Can view",
+  config: "Can edit",
+} as const;
+/** What each tier lets an artifact's grantee do, translated where the picker renders it. @i18n-keys */
+export const ARTIFACT_SHARE_PERMISSION_DESCRIPTIONS = {
+  read_only: "Open, copy and export every version",
+  config: "Also save new versions",
+} as const;
+/**
  * The same two tiers, said for a workspace: a `config` grantee may
  * FILE conversations into it - their agents then write its work items and
  * shared state - which a `read_only` one may not.

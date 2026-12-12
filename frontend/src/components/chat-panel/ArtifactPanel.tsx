@@ -86,6 +86,11 @@ interface ArtifactPanelProps {
    * hides the Edit action.
    */
   onSaveVersion?: (version: ArtifactVersion, content: string) => Promise<void>;
+  /**
+   * Opens the Share dialog of *version*'s artifact; absent where the reader may
+   * not share it (only the conversation's owner or an admin shares).
+   */
+  onShare?: (version: ArtifactVersion) => void;
 }
 
 /* ---------- Rendering ---------- */
@@ -257,6 +262,7 @@ function ArtifactHeader({
   onSelectVersion,
   onClose,
   onExportRendered,
+  onShare,
   editing,
 }: {
   artifact: Artifact;
@@ -399,6 +405,22 @@ function ArtifactHeader({
             label={t_i18n("Export {filename}", { filename: artifact.filename })}
             trigger={<DsIcon name="download" size={16} aria-hidden />}
           />
+          {onShare && !editing?.active && (
+            <Tip content={t_i18n("Share")}>
+              <IconButton
+                type="button"
+                variant="default"
+                priority="tertiary"
+                size="sm"
+                data-testid="artifact-share"
+                aria-label={t_i18n("Share {filename}", { filename: artifact.filename })}
+                onClick={() => onShare(version)}
+                // The share names the stored artifact: a version still streaming has none yet.
+                disabled={!version.complete || !version.fileId}
+                icon={<DsIcon name="share-2" size={16} aria-hidden />}
+              />
+            </Tip>
+          )}
           {onPlacementChange && (
           <Tip content={placement === "drawer" ? t_i18n("Open in a dialog") : t_i18n("Open beside the chat")}>
             <IconButton

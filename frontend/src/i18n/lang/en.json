@@ -24438,5 +24438,13 @@
   "Discard your changes?": "Discard your changes?",
   "Your edit of {filename} is not saved.": "Your edit of {filename} is not saved.",
   "Saved as a new version": "Saved as a new version",
-  "This version is not stored yet.": "This version is not stored yet."
+  "This version is not stored yet.": "This version is not stored yet.",
+  "Share {filename}": "Share {filename}",
+  "Access is granted here, to this artifact and every version of it, never to the conversation it came from. Everyone with access can open, copy and export it; editors can also save new versions.": "Access is granted here, to this artifact and every version of it, never to the conversation it came from. Everyone with access can open, copy and export it; editors can also save new versions.",
+  "Company-managed artifact": "Company-managed artifact",
+  "Anyone else who opens it is told the artifact is not available.": "Anyone else who opens it is told the artifact is not available.",
+  "Open, copy and export every version": "Open, copy and export every version",
+  "Also save new versions": "Also save new versions",
+  "Artifacts shared with me": "Artifacts shared with me",
+  "This artifact is not available.": "This artifact is not available."
 }
