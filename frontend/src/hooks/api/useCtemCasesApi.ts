@@ -758,7 +758,7 @@ export interface CtemCaseDetail extends CtemCaseSummary {
 }
 
 /** An agent that wrote to a case (#5355), with how many events it wrote and when last. */
-export interface CtemCaseWorker {
+interface CtemCaseWorker {
   agent_id: string;
   name: string;
   events: number;
