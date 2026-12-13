@@ -25,6 +25,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * Preview / Source tabs where a rendered view exists.
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { RUNNABLE_FRAME_SANDBOX, runnablePage } from "@/components/chat-panel/artifact-runnable-page";
 import { ArtifactEditor } from "@/components/chat-panel/ArtifactEditor";
 import {
   PANEL_MAX_FRACTION,
@@ -173,25 +174,22 @@ function CsvTable({ text }: { text: string }) {
   );
 }
 
-// A document is drawn as a page in both themes: the browser's own light canvas
-// colours, set first so the document's own styles still win.
-const PAGE_BASE_STYLE = "<style>html{color-scheme:light;background:Canvas;color:CanvasText}</style>";
-
-function withPageBase(html: string): string {
-  const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
-  if (!doctype) return PAGE_BASE_STYLE + html;
-  return doctype[0] + PAGE_BASE_STYLE + html.slice(doctype[0].length);
-}
-
 function HtmlPreview({ html, title }: { html: string; title: string }) {
-  // No script, no same origin, no form, no top navigation: the agent's HTML is
-  // shown, never run with the reader's session.
+  // Runnable and isolated: the reasoning is in artifact-runnable-page.ts (#5248).
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    const blobUrl = URL.createObjectURL(new Blob([runnablePage(html)], { type: "text/html" }));
+    setUrl(blobUrl);
+    return () => URL.revokeObjectURL(blobUrl);
+  }, [html]);
+  if (!url) return null;
   return (
     <iframe
       data-testid="artifact-html"
       title={title}
-      sandbox=""
-      srcDoc={withPageBase(html)}
+      sandbox={RUNNABLE_FRAME_SANDBOX}
+      src={url}
+      referrerPolicy="no-referrer"
       className="h-full w-full border-0"
     />
   );

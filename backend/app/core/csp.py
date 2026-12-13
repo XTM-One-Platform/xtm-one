@@ -95,8 +95,12 @@ BASE_DIRECTIVES: Mapping[str, tuple[str, ...]] = {
     "worker-src": ("'self'", "blob:"),
     # A deck's ``video`` block plays a YouTube (privacy-enhanced mode) or Vimeo
     # link in the provider's own player; no other origin is framed
-    # (``presentation_spec.VIDEO_EMBED_ORIGINS``).
-    "frame-src": ("'self'", "https://www.youtube-nocookie.com", "https://player.vimeo.com"),
+    # (``presentation_spec.VIDEO_EMBED_ORIGINS``). ``blob:`` is the runnable
+    # preview of a chat HTML artifact: a page the panel builds itself, framed
+    # with ``sandbox="allow-scripts"`` and never ``allow-same-origin`` (an
+    # opaque origin: no cookie, storage, DOM or API access of the app) and
+    # carrying its own no-network policy (``ArtifactPanel.tsx``, #5248).
+    "frame-src": ("'self'", "blob:", "https://www.youtube-nocookie.com", "https://player.vimeo.com"),
     "object-src": ("'none'",),
     "base-uri": ("'self'",),
     # Every SPA form is submitted by script; SSO sign-in is a navigation to a
