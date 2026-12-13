@@ -484,3 +484,50 @@ def test_the_loop_routes_a_relevant_unconfirmed_threat_to_a_version_check():
     assert "`exposure_confirmed` false" in relevance
     assert "identify the running version" in relevance
     assert "deferral" in relevance
+
+
+# #5252: the finalize step states its corrections in the verdict, so the fields and `reason` never contradict.
+def test_a_known_exploited_threat_claimed_settled_states_the_correction_in_its_reason() -> None:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+
+    threat = json.loads(_untargeted(19, _DEV_DEP_FACTORS, known_exploited=True))["threats"][0]
+    threat["score"] = 28
+    threat["below_bar_settled"] = True
+    threat["reason"] = "No unread fact could plausibly lift the score to the bar, so below_bar_settled is true."
+    out = json.loads(correct_relevance_answer(json.dumps({"threats": [threat]}), 50))["threats"][0]
+    assert out["below_bar_settled"] is False and out["relevant"] is False
+    assert out["reason"].startswith("No unread fact could plausibly lift the score")
+    assert "Platform correction: below_bar_settled set to false: a known-exploited threat" in out["reason"]
+
+
+def test_a_settled_claim_in_the_reason_alone_is_corrected_too() -> None:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+
+    threat = json.loads(_untargeted(19, _DEV_DEP_FACTORS, known_exploited=True))["threats"][0]
+    threat["reason"] = "Under the bar, settled: nothing unread could lift it."
+    out = json.loads(correct_relevance_answer(json.dumps({"threats": [threat]}), 50))["threats"][0]
+    assert out["below_bar_settled"] is False
+    assert "Platform correction: below_bar_settled set to false" in out["reason"]
+
+
+def test_the_exploitation_floor_states_the_flip_to_relevant() -> None:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+
+    threat = json.loads(_kev_answer(known_exploited=True, exposure_confirmed=True))["threats"][0]
+    threat["reason"] = "Not relevant, score 44 against a bar of 50."
+    out = json.loads(correct_relevance_answer(json.dumps({"threats": [threat]}), 50))["threats"][0]
+    assert out["relevant"] is True
+    assert out["reason"] == (
+        "Not relevant, score 44 against a bar of 50. Platform correction: relevant set to true: "
+        "known exploited with a confirmed exposure, the exploitation floor."
+    )
+
+
+def test_a_platform_written_settled_flag_alone_leaves_the_reason_as_written() -> None:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+
+    out = json.loads(correct_relevance_answer(_untargeted(13, _DEV_DEP_FACTORS), 50))["threats"][0]
+    # The normal finalize writes below_bar_settled over a null: nothing contradicts it, nothing is appended.
+    assert out["below_bar_settled"] is True and out["reason"] == "r"
+    # A score fixed alone is not stated either: the persona never quotes a total in `reason`.
+    assert json.loads(correct_relevance_answer(_answer(56, True, _OBSERVED)))["threats"][0]["reason"] == "r"
