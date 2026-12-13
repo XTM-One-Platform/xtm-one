@@ -4002,7 +4002,7 @@ CTEM_RELEVANCE_WEIGHTS: dict[str, int] = {
 #: the threat signal run (event field pir_floor_met, services/ctem_trigger_rules.pir_floor_met).
 CTEM_RELEVANCE_RULE = (
     "A threat is relevant when its relevance score reaches the prioritization policy's "
-    "relevance_min_score_threat (read live in the organization context, never a remembered value), or when an "
+    "relevance_min_score_threat (read live with `get_ctem_cases_settings`, never a remembered value), or when an "
     "organization PIR flags it with a PIR score at or above the prioritization policy's "
     "pir_min_score_threat; a PIR flag below that threshold is one factor of the score, never "
     "relevance by itself. A vulnerability known to be exploited (in CISA KEV or reported exploited in "
