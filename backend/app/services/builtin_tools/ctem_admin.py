@@ -65,6 +65,9 @@ an administrator, else nothing is read or changed.
   group, accepted and settled per minute, the estimated drain time, the
   deferral reason, and the first deliveries of the claim order (``head``, no
   payload). Without it the answer carries ``signal_inbox``, the short reading.
+- ``run_ctem_findings_reader`` (#5342): ``POST /exposure-findings/intake/{integration_id}/read-now``,
+  the findings read of one code findings source integration started now (``ctem_code_findings_sync.start_read_now``);
+  a write; refused with the running job while a read of that provider runs.
 
 XTM One mode only (the group is). Design: ``dev-docs/ctem-signals.md``.
 """
@@ -89,6 +92,7 @@ COUNT_TOOL = "count_ctem_signals"
 PASS_OUTCOMES_TOOL = "get_ctem_pass_outcomes"  # noqa: S105 - a tool name, not a password
 TICKET_PRIORITIES_TOOL = "ctem_ticket_priorities"
 REPAIR_TOOL = "repair_ctem_signals"
+FINDINGS_READER_TOOL = "run_ctem_findings_reader"
 #: The time each filter and bucket of ``count_ctem_signals`` reads (#4500), echoed in the answer.
 COUNT_TIME_BASIS: dict[str, str] = {
     "since": "last_seen_at: the latest sighting, moves forward on every re-sighting",
@@ -107,6 +111,7 @@ CTEM_ADMIN_TOOL_NAMES: tuple[str, ...] = (
     RESUME_RESYNC_TOOL,
     TICKET_PRIORITIES_TOOL,
     REPAIR_TOOL,
+    FINDINGS_READER_TOOL,
 )
 _SOURCE = "builtin:ctem"
 #: The passes ``run_ctem_pass`` runs: the resync's names, then the words a person uses for them.
@@ -285,15 +290,15 @@ async def named_pass_outcome(db: Any, organization_id: uuid.UUID, name: str) -> 
     return answer
 
 
-async def ticket_priority_view(db: Any, target: Any) -> dict[str, Any]:
-    """The priority map of one ticket behaviour an agent reads (#3079, #5258): the stored map, the program
-    defaults of the provider, and the priority names its project offers (``None``: not read); the provider
+async def ticket_priority_view(db: Any, profile: Any) -> dict[str, Any]:
+    """The ticketing priority map an agent reads (#3079): the stored map, the program defaults of
+    the provider, and the priority names the declared project offers (``None``: not read); the provider
     specifics live in ``ctem_ticketing.priority_options`` (invariant 18)."""
     from app.services import ctem_ticketing as ticketing
 
+    target = getattr(profile, "ticketing", None)
     sync = getattr(target, "sync", None)
     answer: dict[str, Any] = {
-        "behavior": getattr(target, "id", "") or "default",
         "integration": (getattr(target, "integration", "") or "").strip(),
         "project": (getattr(target, "project", "") or "").strip(),
         "priority_map": dict(getattr(sync, "priority_map", {}) or {}),
@@ -302,7 +307,7 @@ async def ticket_priority_view(db: Any, target: Any) -> dict[str, Any]:
         answer["connected"] = False
         answer["reason"] = ticketing.NOT_CONNECTED
         return answer
-    adapter = await ticketing.adapter_for(db, target=target)
+    adapter = await ticketing.adapter_for(db, profile)
     if isinstance(adapter, str):
         answer["reason"] = adapter
         return answer
@@ -564,11 +569,39 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             await case_loop.publish_pending(pending)
         return _dump({"pass": RERAISE, **result})
 
-    async def _ticket_priorities(priority_map: dict[str, Any] | None = None, behavior: str = "default") -> str:
-        """Read one ticket behaviour's priority map, its defaults and the project's priorities; set it when given."""
+    async def _findings_reader(integration_id: str = "") -> str:
+        """``POST /exposure-findings/intake/{integration_id}/read-now`` for an agent (#5342)."""
         from app.core.database import async_session
-        from app.services import ctem_ticket_behaviors as tb
+        from app.services import ctem_code_findings_sync as code_sync
+
+        wanted = _uuid(str(integration_id or "").strip())
+        if wanted is None:
+            return "Refused: integration_id is the id of a code findings source integration. Nothing ran."
+        try:
+            async with async_session() as db:
+                user, _org, fact = await _admin(db)
+                if fact:
+                    return fact
+                job = await code_sync.start_read_now(
+                    db, wanted, trigger=FINDINGS_READER_TOOL, actor=str(getattr(user, "id", ""))
+                )
+        except code_sync.ReadNowRefusedError as exc:
+            return _dump({"refused": exc.message, "running_job": exc.job, "ran": False})
+        except Exception:
+            logger.warning("CTEM findings read-now could not start", exc_info=True)
+            return "Error: the findings read could not start right now. Say so; nothing ran."
+        return _dump(
+            {
+                "job": job,
+                "follow": "The run lands on the integration's Sources row (last read) when the read ends.",
+            }
+        )
+
+    async def _ticket_priorities(priority_map: dict[str, Any] | None = None) -> str:
+        """Read the ticketing priority map, its defaults and the project's priorities; set it when given (#3079)."""
+        from app.core.database import async_session
         from app.services import ctem_ticketing as ticketing
+        from app.services.organization import profile as org_context
 
         wanted: dict[str, str] | None = None
         if priority_map is not None:
@@ -580,40 +613,34 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             wanted = {k: str(v or "").strip() for k, v in priority_map.items() if str(v or "").strip()}
         try:
             async with async_session() as db:
-                user, org_id, fact = await _admin(db)
-                if fact or org_id is None:
-                    return fact or "Refused: no organization yet. Nothing changed."
-                behaviors = tb.of_rows(await tb.rows(db, org_id))
-                target = behaviors.by_id(str(behavior or "default").strip()) or next(
-                    (b for b in behaviors.all() if str(b.row_id) == str(behavior).strip()), None
-                )
-                if target is None:
-                    known = ", ".join(b.id for b in behaviors.all()) or "none"
-                    return f"Refused: no ticket behavior {behavior!r} (one of {known}). Nothing changed."
-                saved_revision = None
+                user, _org, fact = await _admin(db)
+                if fact:
+                    return fact
+                current = await org_context.current_version(db)
+                stored = org_context.parse_profile(org_context.profile_json(current)).model_dump(mode="json")
+                target = dict(stored.get("ticketing") or {})
+                saved_version = None
                 if wanted is not None:
-                    if not target.configured or target.row_id is None:
+                    if not (target.get("integration") or "").strip():
                         return f"Refused: {ticketing.NOT_CONNECTED}. Nothing changed."
-                    row = await tb.get(db, org_id, target.row_id)
-                    fields = tb.fields_of(row)
-                    fields.sync = fields.sync.model_copy(update={"priority_map": wanted})
-                    problem = await ticketing.target_problem(db, fields)
+                    target["sync"] = {**(target.get("sync") or {}), "priority_map": wanted}
+                    profile = org_context.parse_profile({**stored, "ticketing": target})
+                    problem = await ticketing.target_problem(db, profile)
                     if problem:
                         return f"Refused: {problem.get('message') or problem}. Nothing changed."
-                    row = await tb.update(db, org_id, target.row_id, fields, author_user_id=user.id)
+                    row = await org_context.save_version(db, profile, source="api", author_user_id=user.id)
                     await db.commit()
-                    saved_revision = row.revision
-                    target = tb.of_rows(await tb.rows(db, org_id)).by_id(target.id) or target
-                answer = await ticket_priority_view(db, target)
-        except tb.BehaviorError as exc:
-            return f"Refused: {exc.message} Nothing changed."
+                    saved_version = row.version
+                else:
+                    profile = org_context.parse_profile(stored)
+                answer = await ticket_priority_view(db, profile)
         except ValueError as exc:
             return f"Refused: {exc}. Nothing changed."
         except Exception:
             logger.warning("CTEM ticket priorities failed", exc_info=True)
             return "Error: the ticket priorities could not be read or saved right now. Say so; do not guess them."
-        if saved_revision is not None:
-            answer["saved_revision"] = saved_revision
+        if saved_version is not None:
+            answer["saved_version"] = saved_version
         return _dump(answer)
 
     async def _evaluate(signal_id: str = "", state: str = "", limit: int = 0, cursor: str = "") -> str:
@@ -851,11 +878,12 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
     executor.register(RESUME_RESYNC_TOOL, _resume_resync)
     executor.register(TICKET_PRIORITIES_TOOL, _ticket_priorities)
     executor.register(REPAIR_TOOL, _repair)
+    executor.register(FINDINGS_READER_TOOL, _findings_reader)
     definitions = [
         ToolDefinition(
             name=PURGE_READ_TOOL,
             description=("Admin: CTEM purge counts, resync routes/windows, last job."),
-            input_schema={"type": "object", "properties": {}, "required": []},
+            input_schema={"type": "object", "properties": {}},
             source=_SOURCE,
             read_only=True,
         ),
@@ -906,7 +934,6 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                     "limit": {"type": "integer"},
                     "cursor": {"type": "string"},
                 },
-                "required": [],
             },
             source=_SOURCE,
         ),
@@ -926,7 +953,6 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                     "decided_since": {"type": "string"},
                     "recorded_since": {"type": "string"},
                 },
-                "required": [],
             },
             source=_SOURCE,
             read_only=True,
@@ -943,7 +969,6 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                     "limit": {"type": "integer"},
                     "inbox": {"type": "string"},
                 },
-                "required": [],
             },
             source=_SOURCE,
             read_only=True,
@@ -966,14 +991,10 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=TICKET_PRIORITIES_TOOL,
-            description="Admin: CTEM ticket priorities of one ticket behavior; priority_map sets.",
+            description="Admin: CTEM ticket priorities; priority_map sets.",
             input_schema={
                 "type": "object",
-                "properties": {
-                    "priority_map": {"type": "object", "description": "{P1|P2|P3: name}"},
-                    "behavior": {"type": "string", "description": "default, or a behavior key or id"},
-                },
-                "required": [],
+                "properties": {"priority_map": {"type": "object", "description": "{P1|P2|P3: name}"}},
             },
             source=_SOURCE,
         ),
@@ -990,6 +1011,16 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             },
             source=_SOURCE,
         ),
+        ToolDefinition(
+            name=FINDINGS_READER_TOOL,
+            description="Admin: code findings read now.",
+            input_schema={
+                "type": "object",
+                "properties": {"integration_id": {"type": "string"}},
+                "required": ["integration_id"],
+            },
+            source=_SOURCE,
+        ),
     ]
     return definitions, executor
 
@@ -998,6 +1029,7 @@ __all__ = [
     "COUNT_TOOL",
     "CTEM_ADMIN_TOOL_NAMES",
     "EVALUATE_TOOL",
+    "FINDINGS_READER_TOOL",
     "PASS_OUTCOMES_TOOL",
     "PURGE_READ_TOOL",
     "PURGE_TOOL",
