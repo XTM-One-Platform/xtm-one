@@ -212,6 +212,10 @@ async def with_next_check(db: AsyncSession, rows: list[dict[str, Any]]) -> None:
             continue
         check = next_check_of(armed[0], armed[1], row.get("sla_due_at"))
         if check is not None:
+            from app.services.ctem_case_header_text import header_text
+
+            # The header draws the step in plain words (#5284): no id, no internal step of the loop.
+            check["action"] = header_text(check.get("action"))
             row["next_check"] = check
 
 

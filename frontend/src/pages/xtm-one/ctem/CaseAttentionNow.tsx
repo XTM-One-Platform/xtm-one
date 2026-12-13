@@ -63,7 +63,7 @@ const FACT_ICON: Record<CaseWhyFact["key"], IconName> = {
 type Translate = (key: string, values?: Record<string, string | number>) => string;
 
 /** Each why-now reason in plain words (#5284). @i18n-keys */
-const WHY_NOW_REASON: Record<CaseWhyNowReason, string> = {
+const WHY_NOW_REASON = {
   exploited: "exploited in the wild (why now)",
   likely_exploited: "likely to be exploited soon (why now)",
   exposure_proven: "our exposure is proven (why now)",
@@ -71,18 +71,18 @@ const WHY_NOW_REASON: Record<CaseWhyNowReason, string> = {
   primary_assets: "it reaches primary assets (why now)",
   sla_breached: "its SLA is past (why now)",
   sla_soon: "its SLA is close (why now)",
-};
+} as const satisfies Record<CaseWhyNowReason, string>;
 
 /** The why-now of a case whose facts carry no reason yet: what its type stands for (#5284). @i18n-keys */
-const WHY_NOW_FALLBACK: Record<CaseWhyType, string> = {
+const WHY_NOW_FALLBACK = {
   threat: "A threat targeting organizations like ours: the loop checks whether we are exposed.",
   vulnerability: "A vulnerability on software we run: the loop checks which assets are exposed.",
   misconfiguration: "A security control drifted on our assets: the loop checks the impact.",
   other: "A new exposure signal: the loop checks whether it matters to us.",
-};
+} as const satisfies Record<CaseWhyType, string>;
 
 /** One sentence: "Why now: a, b and c.", else the fallback of the case type. Never empty. */
-export function caseWhyNowSentence(type: CaseWhyType, reasons: readonly CaseWhyNowReason[], t: Translate, locale: string): string {
+function caseWhyNowSentence(type: CaseWhyType, reasons: readonly CaseWhyNowReason[], t: Translate, locale: string): string {
   if (reasons.length === 0) return t(WHY_NOW_FALLBACK[type]);
   return t("Why now: {reasons}.", { reasons: formatList(reasons.map((reason) => t(WHY_NOW_REASON[reason])), locale) });
 }
