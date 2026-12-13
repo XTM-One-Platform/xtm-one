@@ -4327,7 +4327,6 @@
   "Open in OpenAEV": "Abrir en OpenAEV",
   "Open {name} in OpenAEV": "Abrir {name} en OpenAEV",
   "Open in OpenCTI": "Abrir en OpenCTI",
-  "Threat package": "Paquete de amenaza",
   "Open threat package": "Abrir el paquete de amenaza",
   "Open in a new tab": "Abrir en una pestaña nueva",
   "Open in builder": "Abrir en el editor",
@@ -20562,6 +20561,7 @@
   "waiting for a person": "esperando a una persona",
   "with no dependency, in the list view": "sin dependencia, en la vista de lista",
   "a person": "una persona",
+  "a team": "un equipo",
   "Pre-approved runbook {runbook}": "Procedimiento preaprobado {runbook}",
   "Within the approval threshold": "Dentro del umbral de aprobación",
   "Above the approval threshold": "Por encima del umbral de aprobación",
@@ -22176,7 +22176,6 @@
   "{count, plural, one {# unread notification} other {# unread notifications}}": "{count, plural, one {# notificación sin leer} other {# notificaciones sin leer}}",
   "{count, plural, one {See the # decision waiting for you} other {See all # decisions waiting for you}}": "{count, plural, one {Ver la # decisión que le espera} other {Ver las # decisiones que le esperan}}",
   "Open scenario": "Abrir escenario",
-  "{total, plural, one {Not playable: {missing} of # technique has no payload} other {Not playable: {missing} of # techniques have no payload}}": "{total, plural, one {No ejecutable: {missing} de # técnica no tiene carga útil} other {No ejecutable: {missing} de # técnicas no tienen carga útil}}",
   "Recorded the validation scenario": "Registró el escenario de validación",
   "Indicator sighting": "Avistamiento de indicador",
   "Code scanning": "Análisis de código",
@@ -24707,8 +24706,8 @@
   "Disable or delete rules {ids} in {system}": "Desactivar o eliminar las reglas {ids} en {system}",
   "To undo: {revert}": "Para deshacer: {revert}",
   "Deployed rules": "Reglas desplegadas",
-  "Routed by the case routing (version {version}), as a fallback": "Asignado por el enrutamiento de casos (versión {version}), como alternativa",
-  "Routed by the case routing (version {version})": "Asignado por el enrutamiento de casos (versión {version})",
-  "Routed by the case routing, as a fallback": "Asignado por el enrutamiento de casos, como alternativa",
-  "Routed by the case routing": "Asignado por el enrutamiento de casos"
+  "{total, plural, one {Not playable: {playable} of # technique can run} other {Not playable: {playable} of # techniques can run}}": "{total, plural, one {No ejecutable: {playable} de # técnica puede ejecutarse} other {No ejecutable: {playable} de # técnicas pueden ejecutarse}}",
+  "{count, plural, one {# without a payload} other {# without a payload}}": "{count, plural, one {# sin carga útil} other {# sin carga útil}}",
+  "{count, plural, one {# disabled for safety} other {# disabled for safety}}": "{count, plural, one {# desactivada por seguridad} other {# desactivadas por seguridad}}",
+  "{count, plural, one {# no scoped platform can run} other {# no scoped platform can run}}": "{count, plural, one {# que ninguna plataforma del alcance puede ejecutar} other {# que ninguna plataforma del alcance puede ejecutar}}"
 }
