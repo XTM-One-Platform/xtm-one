@@ -67,7 +67,7 @@ def rename_in_batches(conn: sa.engine.Connection, batch_size: int = _BATCH) -> t
         return 0, 0
     head = "SELECT id, subject_ref, evidence FROM ctem_signals WHERE subject_ref LIKE :stix"
     update = sa.text(
-        "UPDATE ctem_signals SET subject_ref = :cve, subject_label = :cve, evidence = CAST(:evidence AS json) "
+        "UPDATE ctem_signals SET subject_ref = CAST(:cve AS text), subject_label = CAST(:cve AS text), evidence = CAST(:evidence AS json) "
         "WHERE id = :id"
     )
     renamed = left = 0

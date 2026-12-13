@@ -43,6 +43,7 @@ The platform auto-migrates on startup across several replicas, so a bad migratio
 4. **Lock-light**: no table rewrite, no `SET NOT NULL` on a large table, no unbounded backfill, never `CREATE/DROP INDEX CONCURRENTLY` (use `create_index_in_place()`).
 5. **Lock-safe**: every lock-taking DDL (FK-bearing `CREATE TABLE` included) follows the recipe - idempotency probe + early return, `terminate_lock_holders(conn, "<table>")`, `set_lock_timeout(conn)` (`app.core.migration_ddl`), then the guarded DDL; enforced by `test_lock_taking_ddl_sets_lock_timeout`.
 6. **Reversible, no exceptions**: a working `downgrade()` for every migration (CI walks the last 5).
+7. **Typed binds**: a bind used twice or in a select list is `CAST(:p AS <type>)` (asyncpg); `test_raw_sql_binds_are_typed`.
 
 ## Configuration
 

@@ -133,7 +133,7 @@ def upgrade() -> None:
             conn.execute(
                 sa.text(
                     "INSERT INTO group_roles (id, group_id, role_id, created_at) "
-                    "SELECT gen_random_uuid(), g.id, :role, now() FROM groups g WHERE g.ctem_access = :right "
+                    "SELECT gen_random_uuid(), g.id, CAST(:role AS uuid), now() FROM groups g WHERE g.ctem_access = :right "
                     "ON CONFLICT ON CONSTRAINT uq_group_roles_group_role DO NOTHING"
                 ),
                 {"role": _role_id(conn, key), "right": right},
@@ -165,12 +165,12 @@ def downgrade() -> None:
         conn.execute(
             sa.text(
                 "UPDATE groups SET ctem_access = :right "
-                "WHERE id IN (SELECT group_id FROM group_roles WHERE role_id = :role)"
+                "WHERE id IN (SELECT group_id FROM group_roles WHERE role_id = CAST(:role AS uuid))"
             ),
             {"right": right, "role": role},
         )
-        conn.execute(sa.text("DELETE FROM group_roles WHERE role_id = :role"), {"role": role})
-        conn.execute(sa.text("DELETE FROM roles WHERE id = :role"), {"role": role})
+        conn.execute(sa.text("DELETE FROM group_roles WHERE role_id = CAST(:role AS uuid)"), {"role": role})
+        conn.execute(sa.text("DELETE FROM roles WHERE id = CAST(:role AS uuid)"), {"role": role})
 
     admin = conn.execute(sa.text("SELECT id, capabilities FROM roles WHERE builtin_key = 'administrator'")).first()
     if admin is not None:

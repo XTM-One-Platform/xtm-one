@@ -2,7 +2,7 @@
 
 Every operation of the Wordsmith public API (https://wordsmithai.mintlify.app/llms.txt, read 18 Nov 2026) and the XTM One tool that reaches it. `backend/tests/test_wordsmith_provider.py` checks these rows against `backend/app/integrations/providers/wordsmith/operations.py`: a row without a tool, or a tool route without a row, fails CI.
 
-152 operations: the 142 of the published index, 9 documented pages the index omits (artifacts, audit events, OData) and `GET /me`. The legacy aliases (`/assistants`, `/templates`) reach the agents and blueprints tools and are not separate tools. A route Wordsmith adds later is reachable through `get_wordsmith_api_request` (GET) and `wordsmith_api_request` (any method, a write).
+148 operations: the 138 current routes of the published index, 9 documented pages the index omits (artifacts, audit events, OData) and `GET /me`. The deprecated `/assistants` and `/templates` routes are not reached: use the agents and blueprints operations. A route Wordsmith adds later is reachable through `get_wordsmith_api_request` (GET) and `wordsmith_api_request` (any method, a write).
 
 Tool-side options of `get_wordsmith_repositories` (read from `query`, never sent to Wordsmith): `name_contains` keeps the documents or passages whose `file_name` holds the text, case insensitive (on `list_documents` the tool walks up to 20 pages of 100 and hands back the cursor when more remain); `metadata_only` drops each search passage's `snippet`. Wordsmith filters documents by folder only and returns every passage whole, so a filing check otherwise lists whole folders or reads every snippet.
 
@@ -16,12 +16,8 @@ Wordsmith's public API does not expose these, so no tool exists for them: creati
 | agents | GET | `/api/v1/agents/{agent_id}` | Get agent | `get_wordsmith_agents operation=get_agent` | covered | https://wordsmithai.mintlify.app/api-reference/agents/get-agent |
 | agents | GET | `/api/v1/agents/{agent_id}/questions/{question_id}` | Get question status | `get_wordsmith_agents operation=get_question` | covered | https://wordsmithai.mintlify.app/api-reference/agents/get-question-status |
 | agents | POST | `/api/v1/agents/{agent_id}/questions` | Create agent question | `send_wordsmith_agent_question` | covered | https://wordsmithai.mintlify.app/api-reference/agents/create-question |
-| agents (legacy alias) | GET | `/api/v1/assistants` | List assistants | `get_wordsmith_agents operation=list_agents (legacy alias)` | covered | https://wordsmithai.mintlify.app/api-reference/assistants/list-assistants |
-| agents (legacy alias) | GET | `/api/v1/assistants/{assistant_id}/questions/{question_id}` | Get question status | `get_wordsmith_agents operation=get_question (legacy alias)` | covered | https://wordsmithai.mintlify.app/api-reference/assistants/get-question-status |
-| agents (legacy alias) | POST | `/api/v1/assistants/{assistant_id}/questions` | Create assistant question | `send_wordsmith_agent_question (legacy alias)` | covered | https://wordsmithai.mintlify.app/api-reference/assistants/create-question |
 | blueprints | GET | `/api/v1/blueprints` | List blueprints | `get_wordsmith_blueprints operation=list_blueprints` | covered | https://wordsmithai.mintlify.app/api-reference/blueprints/list-blueprints |
 | blueprints | GET | `/api/v1/blueprints/{blueprint_id}` | Get blueprint | `get_wordsmith_blueprints operation=get_blueprint` | covered | https://wordsmithai.mintlify.app/api-reference/blueprints/get-blueprint |
-| blueprints (legacy alias) | GET | `/api/v1/templates` | List templates | `get_wordsmith_blueprints operation=list_blueprints (legacy alias)` | covered | https://wordsmithai.mintlify.app/api-reference/templates/list-templates |
 | directory/organisation | DELETE | `/api/v1/teams/{team_id}` | Delete team | `manage_wordsmith_directory operation=delete_team` | covered | https://wordsmithai.mintlify.app/api-reference/organisation/delete-team |
 | directory/organisation | DELETE | `/api/v1/teams/{team_id}/members/{user_id}` | Remove team member | `manage_wordsmith_directory operation=remove_team_member` | covered | https://wordsmithai.mintlify.app/api-reference/organisation/remove-team-member |
 | directory/organisation | GET | `/api/v1/teams` | List Teams | `get_wordsmith_directory operation=list_teams` | covered | https://wordsmithai.mintlify.app/api-reference/directory/list-teams |
