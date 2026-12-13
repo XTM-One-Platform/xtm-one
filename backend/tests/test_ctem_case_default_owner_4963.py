@@ -21,7 +21,7 @@ from app.services import organization_context as oc
 
 LEAD = uuid.uuid4()
 MEMBER = uuid.uuid4()
-SOC = owner_of.Team(uuid.uuid4(), "SOC team", LEAD)
+SOC = owner_of.Team(uuid.uuid4(), "SOC team")
 
 
 class _Savepoint:
@@ -60,10 +60,11 @@ class Session:
 
 
 @pytest.mark.asyncio
-async def test_a_group_as_the_default_owner_routes_to_that_team_and_its_lead() -> None:
+async def test_a_group_as_the_default_owner_routes_to_that_team_alone() -> None:
     db = Session([(SOC.id, "SOC team")], [(SOC.id, "SOC team", LEAD)], [])
     route = await owner_of._default_route(cast("Any", db), "SOC  Team")
-    assert route.owner == LEAD and route.team == SOC and route.reason == owner_of.FROM_DEFAULT
+    # One owner (#5271): the team, no person next to it.
+    assert route.owner is None and route.team == SOC and route.reason == owner_of.FROM_DEFAULT
     assert route.fallback is True
     basis = json.loads(route.evidence())["basis"]
     assert basis["kind"] == "default" and basis["team"] == {"id": str(SOC.id), "name": "SOC team"}
@@ -110,7 +111,7 @@ async def test_route_case_reads_the_default_team(monkeypatch: pytest.MonkeyPatch
         [(gid, "SOC team", MEMBER)],  # members
     )
     route = await owner_of.route_case(cast("Any", db), None, [], default="soc team")
-    assert route.owner == MEMBER and route.team == owner_of.Team(gid, "SOC team", MEMBER)
+    assert route.owner is None and route.team == owner_of.Team(gid, "SOC team")
     assert route.reason == owner_of.FROM_DEFAULT
 
 
@@ -128,8 +129,8 @@ def test_one_decide_group_is_a_team_and_several_are_not() -> None:
 async def test_route_case_routes_to_the_decide_team(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CTEM_CASE_DEFAULT_OWNER", raising=False)
     how = "fallback: CTEM decider (decide group member, first of 2 by account creation)"
-    route = await owner_of.route_case(cast("Any", Session()), None, [], decider=(LEAD, how, SOC))
-    assert route == owner_of.Route(LEAD, how, team=SOC) and route.team_id == SOC.id
+    route = await owner_of.route_case(cast("Any", Session()), None, [], decider=(None, how, SOC))
+    assert route == owner_of.Route(None, how, team=SOC) and route.team_id == SOC.id
     # A decider read of before #4963 (two values) still routes to the person.
     legacy = await owner_of.route_case(cast("Any", Session()), None, [], decider=(LEAD, how))
     assert legacy == owner_of.Route(LEAD, how)
