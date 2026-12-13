@@ -914,7 +914,7 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
                 )
         elif (plan.new or plan.updated or result["removed"]) and plan.profile is not None:
             saved = await org_context.save_version(
-                db, plan.profile, source="draft", author_user_id=owner.id, sources=sync_provenance(plan, sync, owner)
+                db, plan.profile, source="import", author_user_id=owner.id, sources=sync_provenance(plan, sync, owner)
             )
             result["version"] = saved.version
         if (
