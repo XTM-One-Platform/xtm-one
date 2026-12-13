@@ -549,11 +549,16 @@ def run_status(
     error: str = "",
     finished: str = "",
     reconciled: Mapping[str, Any] | None = None,
+    running: bool = False,
+    routed: int | None = None,
 ) -> dict[str, Any]:
     """The last run of a findings reader on one integration, as the Sources row shows it (#5219, pure).
 
     *reconciled* (S4): the findings matched on an inventory asset, those on none, and the assets the source's
     "Assets from findings" option created and removed; absent when the run did not reach the inventory step.
+    #5314: *running* marks a run still routing (written before the routing, then once per batch with *routed*);
+    its ``finished_at`` is then the time of its last batch, and :func:`last_runs` shows a running run that
+    stopped moving past :data:`RUN_STALE_SECONDS` as an error, never as a healthy read.
     """
     out: dict[str, Any] = {
         "started_at": started,
@@ -563,6 +568,10 @@ def run_status(
         "skipped": max(0, int(skipped)),
         "error": _text(error, 300),
     }
+    if running:
+        out["running"] = True
+    if routed is not None:
+        out["routed"] = max(0, int(routed))
     if reconciled is not None:
         out.update({k: max(0, int(reconciled.get(k) or 0)) for k in RECONCILE_COUNTS})
     return out
@@ -594,8 +603,33 @@ async def record_run(db: AsyncSession, integration_id: Any, provider: str, run: 
             logger.debug("rollback after a lost reader run failed", exc_info=True)
 
 
+#: #5314: a run still marked running whose last batch is older than this was cut (a worker killed for memory, a
+#: rollout): the Sources row says "reader interrupted". The scanner reader renews its slot on the same lease.
+RUN_STALE_SECONDS = 3600
+INTERRUPTED_ERROR = "reader interrupted: the run stopped before it finished; it is read again after the backoff"
+
+
+def shown_run(run: Mapping[str, Any], *, now: datetime | None = None) -> dict[str, Any]:
+    """The run as the Sources row shows it (#5314, pure): a running run gone quiet is an interrupted read."""
+    out = dict(run)
+    if not out.get("running") or out.get("error"):
+        return out
+    try:
+        last = datetime.fromisoformat(str(out.get("finished_at") or out.get("started_at")))
+    except ValueError:
+        last = None
+    if last is not None and last.tzinfo is None:
+        last = last.replace(tzinfo=UTC)
+    if last is None or (now or _now()) - last > timedelta(seconds=RUN_STALE_SECONDS):
+        out["error"] = INTERRUPTED_ERROR
+    return out
+
+
 async def last_runs(db: AsyncSession) -> dict[str, dict[str, Any]]:
-    """Integration id to the last run its findings reader kept (#5219); an integration never read is absent."""
+    """Integration id to the last run its findings reader kept (#5219); an integration never read is absent.
+
+    #5314: a run left running past :data:`RUN_STALE_SECONDS` comes back with the interrupted error.
+    """
     from app.models.exposure_finding import ExposureIntake
 
     try:
@@ -607,7 +641,7 @@ async def last_runs(db: AsyncSession) -> dict[str, dict[str, Any]]:
     for iid, state in rows:
         run = state.get("last_run") if isinstance(state, dict) else None
         if isinstance(run, dict):
-            out[str(iid).lower()] = run
+            out[str(iid).lower()] = shown_run(run)
     return out
 
 

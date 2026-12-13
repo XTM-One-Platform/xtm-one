@@ -48,7 +48,7 @@ _DEVICE_USER_SOURCES = ("intune", "tanium", "defender", "crowdstrike", "sentinel
 _INSERT = """
     INSERT INTO organization_asset_owners (id, organization_id, subject_kind, subject_key, owner_user_id, owner_group_id,
                           origin, suggested_by, unresolved, set_by)
-    SELECT gen_random_uuid(), :org, src.kind, src.key,
+    SELECT gen_random_uuid(), CAST(:org AS uuid), src.kind, src.key,
            CASE WHEN mu.id IS NOT NULL THEN mu.id END,
            CASE WHEN mu.id IS NULL THEN mg.id END,
            'suggestion', 'text owner',
@@ -58,13 +58,13 @@ _INSERT = """
         SELECT DISTINCT ON (kind, key) kind, key, text FROM (
             SELECT 'asset_group' AS kind, g.id::text AS key, btrim(g.fields->>'owner') AS text, 0 AS rank
             FROM organization_asset_groups g
-            WHERE g.organization_id = :org AND coalesce(btrim(g.fields->>'owner'), '') <> ''
+            WHERE g.organization_id = CAST(:org AS uuid) AND coalesce(btrim(g.fields->>'owner'), '') <> ''
             UNION ALL
             SELECT 'asset', a.canonical_key, btrim(r.owner),
                    CASE WHEN r.source IN ('manual', 'csv', 'api') THEN 0 ELSE 1 END
             FROM organization_asset_records r
             JOIN organization_assets a ON a.id = r.asset_id
-            WHERE r.organization_id = :org AND btrim(r.owner) <> ''
+            WHERE r.organization_id = CAST(:org AS uuid) AND btrim(r.owner) <> ''
               AND r.source <> ALL(:device_sources)
         ) owners
         ORDER BY kind, key, rank, text

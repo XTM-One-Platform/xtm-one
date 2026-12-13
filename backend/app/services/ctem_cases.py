@@ -192,9 +192,12 @@ class SourceIssue:
     cvss: float | None = None
     #: #4442: the CVSS major version ``cvss`` was read in (``"3"``, ``"4"``), else ``None`` (unknown).
     cvss_version: str | None = None
-    #: #4442: where ``cvss`` comes from: ``opencti`` or ``advisory`` (the signal's own), else ``None``.
+    #: #4442: where ``cvss`` comes from: ``opencti`` or ``advisory`` (the signal's own), else ``None``;
+    #: #5323: ``opencrq`` when only the OpenCRQ CVE knowledge base the scope gate read holds it.
     cvss_source: str | None = None
     epss: float | None = None
+    #: #5323: where ``epss`` comes from: ``opencti``, ``advisory`` (the signal's own) or ``opencrq``, else ``None``.
+    epss_source: str | None = None
     #: ``None`` on a signal member whose CVEs were not read from OpenCTI (#2225): unknown, never "not KEV".
     kev: bool | None = False
     #: A signal member (#2041): every CVE it names that OpenCTI marks KEV, upper case, else ``()``.
@@ -909,6 +912,8 @@ def aggregates(members: Iterable[SourceIssue]) -> dict[str, object]:
     # #4442: the member giving the highest CVSS names its version and source (the first such member).
     top = max((m for m in members if m.cvss is not None), key=lambda m: m.cvss or 0.0, default=None)
     epss = [m.epss for m in members if m.epss is not None]
+    # #5323: the member giving the highest EPSS names its source (the first such member).
+    top_epss = max((m for m in members if m.epss is not None), key=lambda m: m.epss or 0.0, default=None)
     # #4362: the highest advisory severity, the case's word when no member carries a numeric score.
     severities = [s for m in members if (s := (m.advisory_severity or "").lower()) in ADVISORY_SEVERITIES]
     seen = [m.first_seen_at for m in members if m.first_seen_at is not None]
@@ -926,6 +931,7 @@ def aggregates(members: Iterable[SourceIssue]) -> dict[str, object]:
         "max_cvss_version": top.cvss_version if top else None,
         "max_cvss_source": top.cvss_source if top else None,
         "max_epss": max(epss) if epss else None,
+        "max_epss_source": top_epss.epss_source if top_epss else None,
         "max_severity": max(severities, key=ADVISORY_SEVERITIES.index) if severities else None,
         # #4362: every member is a development dependency (none runtime or unknown).
         "development_only": bool(members) and all(m.dependency_scope == "development" for m in members),
