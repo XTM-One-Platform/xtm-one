@@ -83,12 +83,27 @@ export function useAssetGroupOwner(groupId: string | undefined) {
   });
 }
 
-/** The owners set on the asset groups of one list page, keyed by group id (`null`: none set; one call, at most 500 ids). */
+/** The most group ids one owners request takes (the route refuses more). */
+const GROUP_OWNERS_BATCH = 500;
+
+type GroupOwners = Record<string, (OwnerLabel & { origin?: string }) | null>;
+
+/**
+ * The owners set on the listed asset groups, keyed by group id (`null`: none set). The groups list is not paginated,
+ * so the ids are sent in requests of at most 500 and every group is answered, past the 500th included.
+ */
 export function useAssetGroupOwners(groupIds: readonly string[]) {
   const ids = [...groupIds].sort();
-  return useQuery<{ items: Record<string, (OwnerLabel & { origin?: string }) | null> }>({
+  return useQuery<{ items: GroupOwners }>({
     queryKey: [...OWNERS_KEY, "groups", ids],
-    queryFn: () => api.post("/inventory/asset-groups/owners", { group_ids: ids.slice(0, 500) }),
+    queryFn: async () => {
+      const batches: string[][] = [];
+      for (let start = 0; start < ids.length; start += GROUP_OWNERS_BATCH) batches.push(ids.slice(start, start + GROUP_OWNERS_BATCH));
+      const pages = await Promise.all(
+        batches.map((group_ids) => api.post<{ items: GroupOwners }>("/inventory/asset-groups/owners", { group_ids })),
+      );
+      return { items: Object.assign({}, ...pages.map((page) => page.items)) as GroupOwners };
+    },
     enabled: ids.length > 0,
     // An optional read beside the table: a failure leaves the page and the cell says the owner is unknown.
     throwOnError: false,

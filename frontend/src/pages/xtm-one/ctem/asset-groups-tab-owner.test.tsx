@@ -78,6 +78,27 @@ describe("AssetGroupsTab owner (#5310)", () => {
     expect(calls[0][1]).toEqual({ group_ids: ["g-none", "g-ovh"] });
   });
 
+  it("answers every group past the 500th, in requests of at most 500 ids", async () => {
+    const many = Array.from({ length: 501 }, (_, i) => group(`g-${String(i).padStart(3, "0")}`, `Group ${i}`));
+    get.mockImplementation(async (path: string) => (path === "/inventory/asset-groups" ? { items: many } : { items: [] }));
+    post.mockImplementation(async (path: string, body?: unknown) => {
+      if (path !== "/inventory/asset-groups/owners") return { items: {} };
+      const ids = (body as { group_ids: string[] }).group_ids;
+      return { items: Object.fromEntries(ids.map((id) => [id, id === "g-500" ? { kind: "group", id: "t-9", name: "Last Team", members: 1 } : null])) };
+    });
+    render();
+    await vi.waitFor(() => {
+      const calls = post.mock.calls.filter(([path]) => path === "/inventory/asset-groups/owners");
+      expect(calls.map(([, body]) => (body as { group_ids: string[] }).group_ids.length)).toEqual([500, 1]);
+      expect((calls[1][1] as { group_ids: string[] }).group_ids).toEqual(["g-500"]);
+    });
+    // The 501st group (on a later table page) carries its owner in the export once both answers have landed.
+    await vi.waitFor(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+      expect(await saved.blobs[saved.blobs.length - 1].text()).toContain("Last Team");
+    });
+  });
+
   it("exports the owner set on the group in the CSV, nothing for a group with none", async () => {
     render();
     await screen.findByText("Platform Team");
