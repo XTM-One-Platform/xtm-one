@@ -798,7 +798,19 @@ repository): an inventory asset, never a primary asset.
   `external_id` = the supporting asset id) merges with the OpenAEV, Intune, Defender or GitHub record of the same
   thing, and `DEFAULT_PRECEDENCE` ranks OpenCRQ first for criticality: `unknown` never wins. The primary-asset
   section is unchanged; `superseded` still applies to it only.
-- Outbound: XTM One no longer pushes primary assets to OpenCRQ supporting assets; OpenCRQ is the source.
+- Multi-source entity (#5263): a primary asset is an inventory entity (`inventory_primary_assets`, one per name
+  within an organization, its `sources`) with one record per source (`inventory_primary_asset_records`: `source`,
+  `external_id`, `sync_id`, `fields`), read and written through `services/inventory/primary_asset_store.py`.
+  A typed row and an OpenCRQ row of the same name are one primary asset with two sources; `opencrq_asset_id`
+  is gone (migration `p5263pasrc01` turns a row that named its OpenCRQ asset only by it into a record of source
+  `opencrq`). Inventory > Business shows a Source column like Assets and filters on Source, Criticality,
+  Business service, Owner and Linked assets; `list_primary_assets` answers each primary asset's `sources`.
+- Outbound (#5263): OpenCRQ is a bidirectional primary-asset source. An outbound `primary_assets` sync pushes
+  the primary assets XTM One holds as OpenCRQ PRIMARY assets (`outbound.plan_outbound`, `createPrimaryAsset`,
+  `updatePrimaryAsset`, `deletePrimaryAssets`), filters Name contains, Tenant, OpenCRQ organization and Business
+  value category; it updates or deletes only the rows it created (`outbound_ids`), never an OpenCRQ-owned row,
+  and the inbound read skips them (`pushed_primary_asset_ids`: no echo loop). Nothing is pushed to OpenCRQ
+  supporting assets.
 - Links (`organization_context_opencrq_links`): the OpenCRQ primary-asset sync, option `link_supporting_assets`
   in its filters (on unless `"false"`), imports the OpenCRQ `support_to_primary` links onto
   `organization_primary_asset_links`: `source` (`manual`, `opencrq`, `rule`), `external_id` (the OpenCRQ link id),
