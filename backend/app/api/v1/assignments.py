@@ -4042,6 +4042,84 @@ async def get_assignment(
     )
 
 
+@router.get("/{assignment_id}/override")
+async def get_assignment_override(
+    assignment_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """The operator overrides of a seeded built-in assignment (#5350).
+
+    Per overridable field: the seeded value, the override when one is set, and the
+    effective value the runs use. ``overridable`` false on any other assignment.
+    """
+    from app.services.builtin_overrides import is_seeded_assignment, load_override, override_view
+
+    user_group_ids = [] if user.is_admin else await get_user_group_ids(db, user.id)
+    assignment = await get_user_assignment(db, user.id, assignment_id, user_group_ids, is_admin=user.is_admin)
+    agent_row = (await db.execute(select(Agent).where(Agent.id == assignment.agent_id))).scalar_one_or_none()
+    if agent_row is None or not is_seeded_assignment(agent_row, assignment):
+        return {"overridable": False, "fields": {}}
+    row = await load_override(db, str(agent_row.slug), assignment.name)
+    return {
+        "overridable": True,
+        "fields": override_view(agent_row, assignment, dict(row.overrides or {}) if row else {}),
+        "updated_at": row.updated_at.isoformat() if row else None,
+    }
+
+
+@router.delete("/{assignment_id}/override/{field}")
+async def reset_assignment_override(
+    assignment_id: str,
+    field: str,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+) -> dict[str, Any]:
+    """Reset one override of a seeded built-in assignment to its seeded value (#5350); ``*`` resets all."""
+    from app.services.builtin_overrides import (
+        OVERRIDE_NAMES,
+        OverrideError,
+        is_seeded_assignment,
+        load_override,
+        override_view,
+        write_override,
+    )
+
+    user_group_ids = await get_user_group_ids(db, user.id)
+    assignment = await get_user_assignment(db, user.id, assignment_id, user_group_ids, is_admin=user.is_admin)
+    agent_row = (await db.execute(select(Agent).where(Agent.id == assignment.agent_id))).scalar_one_or_none()
+    if agent_row is None or not is_seeded_assignment(agent_row, assignment):
+        raise HTTPException(status_code=404, detail="This assignment has no built-in override.")
+    assert_writable_assignment(assignment, agent_row, user, user_group_ids, action="edit", allow_builtin=True)
+    fields = sorted(OVERRIDE_NAMES) if field == "*" else [field]
+    try:
+        stored = await write_override(
+            db, agent=agent_row, assignment=assignment, values={}, reset=fields, user_id=user.id
+        )
+    except OverrideError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    await log_audit(
+        db,
+        user=user,
+        action="override_reset",
+        entity_type="assignment",
+        entity_id=assignment.id,
+        entity_name=assignment.name,
+        summary=f"Reset built-in assignment '{assignment.name}' to its seeded value: {', '.join(fields)}",
+        details={"agent_slug": agent_row.slug, "reset": fields, "stored": stored},
+        request=request,
+    )
+    await db.commit()
+    row = await load_override(db, str(agent_row.slug), assignment.name)
+    return {
+        "overridable": True,
+        "fields": override_view(agent_row, assignment, dict(row.overrides or {}) if row else {}),
+        "updated_at": row.updated_at.isoformat() if row else None,
+    }
+
+
 def _builtin_allowed_or_422(value):
     """``builtin_allowed_tools`` normalised, or a 422 naming the valid functions."""
     from app.services.builtin_allowed_tools import (
@@ -4062,6 +4140,32 @@ async def _gate_fleet_or_422(db: AsyncSession, check: object) -> None:
     refusal = await gate_fleet_refusal(db, check)
     if refusal is not None:
         raise HTTPException(status_code=422, detail=refusal)
+
+
+async def _builtin_override_values(
+    agent_row: Agent, assignment: Assignment, body: UpdateAssignmentRequest
+) -> dict[str, Any]:
+    """The operator overrides an update of a seeded built-in assignment writes (#5350), canonical.
+
+    Empty for any other assignment. A refused value is a 422 before any write.
+    """
+    from app.services.builtin_overrides import (
+        ASSIGNMENT_OVERRIDE_FIELDS,
+        OverrideError,
+        is_seeded_assignment,
+        normalize_overrides,
+        override_only_trigger_change,
+    )
+
+    if not is_seeded_assignment(agent_row, assignment):
+        return {}
+    raw = {f: getattr(body, f) for f in ASSIGNMENT_OVERRIDE_FIELDS if f in body.model_fields_set}
+    if "trigger_config" in body.model_fields_set and body.trigger_config is not None:
+        raw.update(override_only_trigger_change(assignment.trigger_config, body.trigger_config) or {})
+    try:
+        return normalize_overrides(raw, trigger_type=assignment.trigger_type)
+    except OverrideError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 #: Fields ``update_assignment`` copies verbatim when the body sets them.
@@ -4154,8 +4258,21 @@ async def update_assignment(
         user,
         user_group_ids,
         action="edit",
-        allow_builtin=builtin_assignment_write_allowed(agent_row, assignment, body.model_fields_set),
+        allow_builtin=builtin_assignment_write_allowed(
+            agent_row, assignment, body.model_fields_set, trigger_config=body.trigger_config
+        ),
     )
+    # A seeded assignment of a built-in agent keeps the operator's execution
+    # settings apart from its seeded row, so a boot never reverts them (#5350).
+    override_values = await _builtin_override_values(agent_row, assignment, body)
+    if (
+        override_values
+        and "trigger_config" in body.model_fields_set
+        and isinstance(body.trigger_config, dict)
+        and isinstance(assignment.trigger_config, dict)
+    ):
+        # The seeded trigger is kept whole: only the override keys sent change.
+        body.trigger_config = {**assignment.trigger_config, **body.trigger_config}
     if "tool_sources" in body.model_fields_set:
         await assert_tool_source_additions_allowed(
             db,
@@ -4457,6 +4574,24 @@ async def update_assignment(
         # Clears the stamp and audits the resume — ``enabled`` is already True.
         await resume_assignment(
             db, assignment=assignment, user=user, request=request
+        )
+
+    if override_values:
+        from app.services.builtin_overrides import write_override
+
+        stored_override = await write_override(
+            db, agent=agent_row, assignment=assignment, values=override_values, user_id=user.id
+        )
+        await log_audit(
+            db,
+            user=user,
+            action="override",
+            entity_type="assignment",
+            entity_id=assignment.id,
+            entity_name=assignment.name,
+            summary=f"Overrode built-in assignment '{assignment.name}': {', '.join(sorted(override_values))}",
+            details={"agent_slug": agent_row.slug, "set": override_values, "stored": stored_override},
+            request=request,
         )
 
     await db.flush()

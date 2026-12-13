@@ -829,6 +829,7 @@ async def _load_writable_assignment_for_builder(
     *,
     action: str = "modify",
     written: frozenset[str] = frozenset(),
+    trigger_config: object = None,
 ):
     """Load an assignment + parent agent and verify the caller can mutate it.
 
@@ -893,7 +894,9 @@ async def _load_writable_assignment_for_builder(
         user,
         group_ids,
         action=action,
-        allow_builtin=builtin_assignment_write_allowed(agent_row, assignment_row, written),
+        allow_builtin=builtin_assignment_write_allowed(
+            agent_row, assignment_row, written, trigger_config=trigger_config
+        ),
     )
     if err is not None:
         return None, None, err
@@ -8347,14 +8350,23 @@ def build_agent_builder_tool(
             ) | (frozenset({"mode"}) if text_mode != "replace" else frozenset())
             if assignment_uuid is None:  # _id_arg answered no error
                 return f"Assignment `{assignment_id}` not found or you don't have permission to edit it."
+            # The trigger as sent, for the built-in override gate (#5350): a config
+            # that changes only an override key is an operator setting.
+            _gate_config = _parse_trigger_config_arg(trigger_config)[0] if trigger_config else None
             assignment, _agent, perm_err = await _load_writable_assignment_for_builder(
-                _db, uid, assignment_uuid, action="edit", written=_written
+                _db, uid, assignment_uuid, action="edit", written=_written, trigger_config=_gate_config
             )
             if perm_err is not None or assignment is None:
                 return perm_err or (
                     f"Assignment `{assignment_id}` not found or you don't have "
                     "permission to edit it."
                 )
+            from app.services.builtin_overrides import is_seeded_assignment as _is_seeded_assignment
+
+            _override_target = _agent is not None and _is_seeded_assignment(_agent, assignment)
+            _stored_trigger_before = (
+                dict(assignment.trigger_config) if isinstance(assignment.trigger_config, dict) else {}
+            )
 
             updated: list[str] = []
             text_read_back = ""
@@ -8518,7 +8530,11 @@ def build_agent_builder_tool(
                     if "work_items" not in _bt_ids:
                         _agent.builtin_tool_ids = [*_bt_ids, "work_items"]
             if parsed_config is not None:
-                assignment.trigger_config = parsed_config
+                # A seeded built-in assignment keeps its seeded trigger whole: the
+                # gate let through only override keys, merged over it (#5350).
+                assignment.trigger_config = (
+                    {**_stored_trigger_before, **parsed_config} if _override_target else parsed_config
+                )
                 updated.append("trigger_config")
             # Mirror the REST API's ``update_assignment``: a trigger edit that
             # leaves a webhook assignment without a secret gets one generated
@@ -8672,6 +8688,56 @@ def build_agent_builder_tool(
 
             if not updated:
                 return "No fields to update. Provide at least one field."
+
+            # A seeded assignment of a built-in agent: the execution settings just
+            # written are the operator's overrides, stored apart so a boot keeps them (#5350).
+            if _override_target:
+                from app.services.builtin_overrides import (
+                    ASSIGNMENT_OVERRIDE_FIELDS as _OVR_FIELDS,
+                )
+                from app.services.builtin_overrides import (
+                    OverrideError as _OverrideError,
+                )
+                from app.services.builtin_overrides import (
+                    normalize_overrides as _normalize_overrides,
+                )
+                from app.services.builtin_overrides import (
+                    override_only_trigger_change as _override_only_trigger_change,
+                )
+                from app.services.builtin_overrides import (
+                    write_override as _write_override,
+                )
+
+                _raw_ovr = {f: getattr(assignment, f) for f in _OVR_FIELDS if f in updated}
+                if "trigger_config" in updated:
+                    _raw_ovr.update(_override_only_trigger_change(_stored_trigger_before, parsed_config) or {})
+                if _raw_ovr:
+                    try:
+                        _ovr_values = _normalize_overrides(_raw_ovr, trigger_type=assignment.trigger_type)
+                    except _OverrideError as exc:
+                        await _db.rollback()
+                        return f"Invalid override: {exc} Nothing was saved."
+                    _stored_ovr = await _write_override(
+                        _db, agent=_agent, assignment=assignment, values=_ovr_values, user_id=uid
+                    )
+                    from app.models.user import User as _OvrUser
+                    from app.services.audit import log_audit as _ovr_log_audit
+
+                    _ovr_user = (await _db.execute(sa_select(_OvrUser).where(_OvrUser.id == uid))).scalar_one_or_none()
+                    if _ovr_user is not None:
+                        await _ovr_log_audit(
+                            _db,
+                            user=_ovr_user,
+                            action="override",
+                            entity_type="assignment",
+                            entity_id=assignment.id,
+                            entity_name=assignment.name,
+                            summary=(
+                                f"Overrode built-in assignment '{assignment.name}': {', '.join(sorted(_ovr_values))}"
+                            ),
+                            details={"agent_slug": _agent.slug, "set": _ovr_values, "stored": _stored_ovr},
+                        )
+                    updated.append("built-in override kept across boots: " + ", ".join(sorted(_ovr_values)))
 
             # Pause provenance. Stamp WHO/WHEN/WHY on a pause performed
             # by an agent, and audit it as the user the agent is acting as —
