@@ -22174,7 +22174,6 @@
   "{count, plural, one {# unread notification} other {# unread notifications}}": "{count, plural, other {未読の通知 # 件}}",
   "{count, plural, one {See the # decision waiting for you} other {See all # decisions waiting for you}}": "{count, plural, other {あなたを待っている判断 # 件をすべて表示}}",
   "Open scenario": "シナリオを開く",
-  "{total, plural, one {Not playable: {missing} of # technique has no payload} other {Not playable: {missing} of # techniques have no payload}}": "{total, plural, other {実行不可: # 件のテクニックのうち {missing} 件にペイロードがありません}}",
   "Recorded the validation scenario": "検証シナリオを記録しました",
   "Indicator sighting": "インジケーターの検知",
   "Code scanning": "コードスキャン",
@@ -24697,5 +24696,9 @@
   "A new exposure signal: the loop checks whether it matters to us.": "新しい露出シグナルです。ループが当社に関係するか確認します。",
   "{count, plural, one {# attack technique ran undetected in a simulation} other {# attack techniques ran undetected in a simulation}} (why now)": "{count, plural, other {シミュレーションで # 件の攻撃手法が検知されなかった}}",
   "a simulated attack was not stopped (why now)": "シミュレーション攻撃が阻止されなかった",
-  "Nothing matched on our assets yet and its relevance is not scored: opened on intelligence alone, the loop is still checking.": "まだ当社の資産に一致するものがなく、関連性も未評価です。インテリジェンスのみで起票され、ループが確認を続けています。"
+  "Nothing matched on our assets yet and its relevance is not scored: opened on intelligence alone, the loop is still checking.": "まだ当社の資産に一致するものがなく、関連性も未評価です。インテリジェンスのみで起票され、ループが確認を続けています。",
+  "{total, plural, one {Not playable: {playable} of # technique can run; {reasons}} other {Not playable: {playable} of # techniques can run; {reasons}}}": "{total, plural, other {実行不可: # 件のテクニックのうち実行できるのは {playable} 件; {reasons}}}",
+  "{count, plural, one {# without a payload} other {# without a payload}}": "{count, plural, other {ペイロードなし # 件}}",
+  "{count, plural, one {# disabled for safety} other {# disabled for safety}}": "{count, plural, other {安全のため無効化 # 件}}",
+  "{count, plural, one {# no scoped platform can run} other {# no scoped platform can run}}": "{count, plural, other {対象プラットフォームで実行不可 # 件}}"
 }
