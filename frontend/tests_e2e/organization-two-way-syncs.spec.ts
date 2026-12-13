@@ -9,7 +9,7 @@ import { test, expect, type Page, type Route } from '@playwright/test';
 // - Edit on a saved sync shows its filters; a changed filter set is saved as
 //   it is (no preview, #3923).
 //
-// The organization-context sync routes are answered here, so the spec needs no
+// The inventory sync routes are answered here, so the spec needs no
 // connected OpenCTI or OpenAEV and writes nothing; every other call reaches the
 // stack.
 // ---------------------------------------------------------------------------
@@ -77,10 +77,10 @@ async function serveSyncs(page: Page): Promise<Sent[]> {
     (route: Route) => route.fulfill({ json: RUN_AS }),
   );
   await page.route(
-    (url) => url.pathname.startsWith('/api/v1/organization-context/'),
+    (url) => url.pathname.startsWith('/api/v1/inventory/'),
     async (route: Route) => {
       const request = route.request();
-      const path = new URL(request.url()).pathname.replace('/api/v1/organization-context', '');
+      const path = new URL(request.url()).pathname.replace('/api/v1/inventory', '');
       const method = request.method();
       if (method !== 'GET') sent.push({ method, path, body: request.postDataJSON() });
       if (method === 'GET' && path === '/syncs') return route.fulfill({ json: [SYNC] });

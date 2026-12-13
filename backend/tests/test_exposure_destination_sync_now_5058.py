@@ -20,7 +20,7 @@ from fastapi import HTTPException
 
 from app.api.v1 import exposure_findings as route
 from app.services import exposure_destinations as dest
-from app.services import organization_context_sync as osync
+from app.services.inventory import sync as osync
 
 NOW = datetime(2026, 12, 11, 18, 0, tzinfo=UTC)
 

@@ -8,12 +8,12 @@ from typing import Any
 
 import pytest
 
-from app.services import organization_context_import as imp
-from app.services import organization_context_sentinelone as s1
-from app.services.organization_asset_identity import BUILTIN_SOURCE_CLASSES
-from app.services.organization_asset_store import ENDPOINT_SOFTWARE_FORMATS
-from app.services.organization_context import AssetEntry
-from app.services.organization_context_sources import DISPLAY_NAMES
+from app.services.inventory import platform_import as imp
+from app.services.inventory.asset_identity import BUILTIN_SOURCE_CLASSES
+from app.services.inventory.asset_store import ENDPOINT_SOFTWARE_FORMATS
+from app.services.inventory.connectors import sentinelone as s1
+from app.services.inventory.sources import DISPLAY_NAMES
+from app.services.organization.profile import AssetEntry
 
 TOKEN = "https://usea1.sentinelone.net||s1-api-token"
 AGENTS = [

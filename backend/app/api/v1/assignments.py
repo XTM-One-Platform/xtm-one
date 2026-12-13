@@ -153,7 +153,7 @@ from app.services.audit import log_audit
 from app.services.capabilities import require_capability
 from app.services.chat_approval_resume import record_approval_decision, record_refused_decision
 from app.services.element_scope import normalize_scope_enforcement
-from app.services.organization_context_categories import checked_for_api as _checked_org_categories
+from app.services.organization.categories import checked_for_api as _checked_org_categories
 from app.services.visibility import SegmentCounts, Visibility, segment_counts
 from app.services.wait_settings import checked_wait_policy_override
 

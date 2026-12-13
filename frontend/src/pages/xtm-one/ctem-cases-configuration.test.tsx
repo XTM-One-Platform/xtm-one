@@ -35,10 +35,10 @@ const get = vi.mocked(api.get);
 
 /** The routes this page never reads for a reader: administrators-only, and the inventory's syncs and sources. */
 const ADMIN_ONLY = [
-  "/organization-context/syncs",
-  "/organization-context/sources",
-  "/organization-context/pirs",
-  "/organization-context/ticketing/sync-options",
+  "/inventory/syncs",
+  "/inventory/sources",
+  "/organization/pirs",
+  "/cases/ticketing/sync-options",
 ];
 /** The administrators' user list (#5130): a reader resolves one name through the person directory. */
 const USER_LIST = /^\/users(\?|$)/;
@@ -74,15 +74,15 @@ beforeEach(() => {
     if (!auth.isAdmin && (ADMIN_ONLY.some((route) => path.startsWith(route)) || USER_LIST.test(path))) {
       throw Object.assign(new Error("Admin privileges required"), { status: 403 });
     }
-    if (path === "/organization-context") return PROFILE;
+    if (path === "/organization") return PROFILE;
     if (path.startsWith("/ctem-cases/routing")) return ROUTING;
     if (path.startsWith("/users/directory?ids=")) return [{ id: "u-run-as", full_name: "Risk lead", email: "risk@acme.example" }];
-    if (path === "/organization-context/attack-surface/providers") return { providers: ["shodan"] };
-    if (path === "/organization-context/pirs") return { pirs: [], unavailable: null };
-    if (path.startsWith("/organization-context/syncs") || path.startsWith("/organization-context/sources")) return [];
+    if (path === "/signals/attack-surface/providers") return { providers: ["shodan"] };
+    if (path === "/organization/pirs") return { pirs: [], unavailable: null };
+    if (path.startsWith("/inventory/syncs") || path.startsWith("/inventory/sources")) return [];
     // An object route answers an object, never the list default: the routing card reads its counts.
     if (path === "/ctem-cases/routing") return { default_owner: "", decide_groups: [], open: 0, counts: { asset_group: 0, primary_asset: 0, default: 0, decider: 0 } };
-    if (path === "/organization-context/asset-groups") return { items: [] };
+    if (path === "/inventory/asset-groups") return { items: [] };
     return [];
   });
 });

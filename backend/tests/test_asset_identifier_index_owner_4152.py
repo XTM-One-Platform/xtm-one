@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects import postgresql
 
 from app.models.organization_asset import OrganizationAsset
-from app.services import organization_asset_store as asset_store
+from app.services.inventory import asset_store
 
 
 def _sql(statement) -> str:

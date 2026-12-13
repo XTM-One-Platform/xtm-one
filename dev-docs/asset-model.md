@@ -7,7 +7,7 @@ Status: reference, #11781 (14 Nov 2026). Read from the live code of each product
 | OpenAEV (the reference) | `openaev-model/.../database/model/Asset.java`, `AssetCategory.java`, `AssetSubCategory.java`, `AssetCriticality.java`, `AssetGroup.java`, `Endpoint.java`; migration `V5_31__Add_asset_categorization` (#6452) |
 | OpenCRQ | `module/src/modules/supporting-assets/schema.ts` (`supporting_assets`, `supporting_asset_sources`, endpoint facts) and `constants.ts` |
 | OpenCTI | `opencti-graphql/src/modules/attributes/stixDomainObject-registrationAttributes.ts` (`System`, an Identity) |
-| XTM One | `backend/app/services/organization_context.py` (`AssetEntry`, `AssetGroupEntry`, `AiSystem`) |
+| XTM One | `backend/app/services/organization/profile.py` (`AssetEntry`, `AssetGroupEntry`, `AiSystem`) |
 
 XTM One keeps its organization profile in OpenAEV's vocabulary, lower-cased as OpenCRQ already stores it, so an
 asset moves between the three without a lookup table beyond the case.
@@ -44,7 +44,7 @@ OpenAEV that refuses or drops it is answered as such, never as applied), and `ge
 criticality, internet-facing, URL, external reference), so a write can be read back.
 OpenCTI to XTM One: a `System` is `generic_asset` until a person classifies it.
 
-`ASSET_TAXONOMY` in `organization_context.py` is the one copy in XTM One; the backend validates every row against it.
+`ASSET_TAXONOMY` in `services/organization/profile.py` is the one copy in XTM One; the backend validates every row against it.
 
 ## 2. Exposure
 
@@ -137,7 +137,7 @@ replaced, and the text is kept in `linked_person`. The create and update tools s
 **Owner references (#5150, epic #5147).** In XTM One an owner is a user or a group of the platform, never text:
 `organization_asset_owners` holds one row per owned asset (by its `canonical_key`) or asset group (by its id), with
 `owner_user_id` or `owner_group_id` (a group is a team). The effective owner of an asset
-(`services/organization_asset_owners.effective_owners`) is the owner set on the asset, else the owner of its smallest
+(`services/inventory/asset_owners.effective_owners`) is the owner set on the asset, else the owner of its smallest
 owned asset group (fewest assets, then the name; the owners of its other groups are contributors), else the instance
 default case owner, else none. Primary assets never give an owner. The `owner` an endpoint manager or an EDR reports
 (Intune's primary user, the account Defender saw) is the device user, never an owner. A source only suggests an owner
@@ -233,7 +233,7 @@ OpenAEV taxonomy: `x_opencti_system_category` (vocabulary `system_category_ov`),
 `x_opencti_internet_facing` (yes, no, unknown), `x_opencti_environment`, `x_opencti_owner` and
 `x_opencti_platform`. It still has no group, no network or cloud facts and no endpoint facts.
 
-The import of Settings > Organization (`backend/app/services/organization_context_import.py`,
+The import of Settings > Organization (`backend/app/services/inventory/platform_import.py`,
 `opencti_system`) maps a System as follows:
 
 | Profile field | OpenCTI attribute | Fallback |
@@ -258,7 +258,7 @@ is reported as gone, kept unless the administrator removes it. A truncated or fa
 ### The import runs in the background
 
 The import dialog starts a job (`POST /organization-context/import/jobs`,
-`backend/app/services/organization_import_jobs.py`) and closes at once. The job holds one Redis record per
+`backend/app/services/inventory/import_jobs.py`) and closes at once. The job holds one Redis record per
 section and source (a second start answers the running one), runs `apply_import` (the save
 `POST /import/apply` still runs inline for short reads) on the worker, or in the web process when it holds the
 background work, under a hard timeout of 30 minutes, and writes its progress (`import_progress`: the phase,
@@ -270,7 +270,7 @@ page link repeats a page already read, instead of reading it forever.
 
 ### Outbound to OpenCRQ (#4230)
 
-An outbound `assets` sync to `opencrq` (`backend/app/services/organization_context_opencrq_outbound.py`)
+An outbound `assets` sync to `opencrq` (`backend/app/services/inventory/outbound_opencrq.py`)
 pushes one OpenCRQ supporting asset per merged XTM One asset, keyed in `outbound_ids` on the XTM One asset id
 (a rename updates the same OpenCRQ asset). Mapping: name, category / subcategory (the taxonomy is OpenCRQ's),
 criticality and exposure (`unknown` never sent), owner, URL, tags, group, and `properties` with every identity key
@@ -297,7 +297,7 @@ updated on the id gone. `run_organization_sync` with `preview` and `page` 1 and 
 
 ### Outbound to OpenCTI (#1982 S3)
 
-An outbound `assets` sync to `opencti` (`backend/app/services/organization_context_opencti_outbound.py`)
+An outbound `assets` sync to `opencti` (`backend/app/services/inventory/outbound_opencti.py`)
 writes the STIX model OpenCTI's own rule `vulnerability_software_to_system` reads, so a vulnerability OpenCTI
 knows on a software reaches the systems that run it:
 
@@ -351,7 +351,7 @@ delete operation; the Vulnerability is shared and never deleted; a deleted Syste
 
 ## 9. One thing across sources (#1178)
 
-`backend/app/services/organization_asset_identity.py` is the pure rule (no I/O, no model call) that turns the
+`backend/app/services/inventory/asset_identity.py` is the pure rule (no I/O, no model call) that turns the
 records several sources hold on one thing into one canonical thing; the store of the next slices persists it.
 
 - Identity: strong keys in a configurable order (`DEFAULT_KEY_ORDER`: serial, cloud resource id, repository,
@@ -436,7 +436,7 @@ Read API (any signed-in user, primary organization, every list paginated, `limit
 - `GET /api/v1/organization-context/assets/{id}?software_offset=&software_limit=&software_q=`: one asset, each field with the
   source that set it and every source's value, the merge explanation, its records and a page of its software;
   `software_q` (#4040) keeps the software whose vendor, product, version or purl holds it (case-insensitive) and
-  `software.total` counts the matches. Each record carries `url` (#4299, `services/organization_asset_links.py`): its
+  `software.total` counts the matches. Each record carries `url` (#4299, `services/inventory/asset_links.py`): its
   page in the product it came from, the URL the source sent (`fields.url`, a repository's web URL) first, else the
   product's route from the module's registered `platform_url` (OpenCTI `/dashboard/id/{id}`, OpenAEV
   `/admin/assets/{id}`, OpenCRQ `/{tenantId}/assets/{id}` #4659) or the portal device page (Intune admin center,
@@ -498,7 +498,7 @@ Read API (any signed-in user, primary organization, every list paginated, `limit
 `organization_asset_records` (one row per record per source, unique `(organization, source, external_id)`),
 `organization_asset_identifiers`, `organization_asset_groups`, `organization_asset_group_members`,
 `organization_primary_asset_assets` and `organization_asset_changes` (migration `r1543assetrecords01`) hold
-the assets and groups; `services/organization_asset_records.py` is their only writer. A write re-matches the
+the assets and groups; `services/inventory/asset_records.py` is their only writer. A write re-matches the
 identity cluster of the rows it touches (`identity_closure`, `refresh_clusters`), never the whole store, and
 appends one row per changed record to the change log. `save_version` turns an old client's `assets_exposure`
 and `asset_groups` into row writes (`apply_profile_lists`). Row API, administrators, audited
@@ -545,14 +545,20 @@ and `asset_groups` into row writes (`apply_profile_lists`). Row API, administrat
   The page `/ctem/inventory/primary-assets/:name` reads it, opened from a row of the Business tab's primary assets
   table, from an asset page's "Primary assets it supports" and from a case's "Primary assets reached"; its open cases
   come from `GET /ctem-cases?primary_asset=<name>` (the cases one of whose visible issues reaches it).
-- The profile API never writes a row once the records are imported (#1752): `PUT /api/v1/organization-context`
+- The profile API never writes a row once the records are imported (#1752): `PUT /api/v1/organization`
   and `POST .../versions/{v}/restore` ignore `assets_exposure`, `asset_groups` and `ai_systems` (the stored
-  version's lists are kept, so `save_version` applies no row write and the synced-row lock never judges a
-  profile save), and name what they ignored in `ignored_row_fields`; a restore naming only row fields is a 422
+  lists are kept, so `save_version` applies no row write and the synced-row lock never judges a
+  profile save); a restore naming only row fields is a 422
   (the rows keep their own history, restored from `/changes/restore`). Links of primary assets and asset groups
   are judged against the records. `GET`, `PATCH`, `PUT` and the restore answer profile fields only, never the
-  `assets_exposure` or `asset_groups` list: `row_counts` (`{assets_exposure, asset_groups}`) names how many
-  there are, and a `PUT` that leaves a row list out keeps the stored one (before the import too). The payload
+  `assets_exposure` or `asset_groups` list nor their count (#5251 S4a: `row_counts` and `ignored_row_fields`
+  are gone; the counts are the Inventory API's), and a `PUT` that leaves a row list out keeps the stored one
+  (before the import too). Once the records are imported, the stored profile JSON holds no copy of the two
+  lists (#5251 S4a: `save_version` leaves them out, migration `s5251domset01` strips them, and the records'
+  catch-up never applies a stored profile that lacks them). The primary assets, the typed software rows and
+  the shipped products are stored in `inventory_entries` (#5251 S4b, `services/inventory/entries.py`: one
+  row per entry, in list order); the profile JSON holds none of them, the profile readers get them laid over
+  it and a save writes back only the lists that changed. The payload
   size does not grow with the inventory. Ignore, not 422: an older client or agent keeps saving its profile
   fields during a rollout. A sync holding the organization's row lock never blocks or refuses a profile save
   (`test_organization_context_save_during_sync_postgres.py`).

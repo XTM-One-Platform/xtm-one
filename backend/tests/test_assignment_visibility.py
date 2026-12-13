@@ -517,15 +517,15 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
         "user's own) for a tool-suffix uniqueness count, never a caller tier; the "
         "route already checked the caller may edit it"
     ),
-    ("services/organization_context_opencrq.py", "_opencrq_connection"): (
+    ("services/inventory/opencrq_primary_assets.py", "_opencrq_connection"): (
         "the company-wide OpenCRQ an administrator's sync writes the profile against, "
         "on top of integration_visible_filter for that signed-in administrator; never a caller tier"
     ),
-    ("services/organization_opencti.py", "opencti_gql"): (
+    ("services/organization/opencti.py", "opencti_gql"): (
         "the company-wide OpenCTI an administrator's identity link and PIR sync write against, "
         "on top of integration_visible_filter for that signed-in administrator; never a caller tier"
     ),
-    ("services/organization_pirs.py", "_opencti_integrations"): (
+    ("services/organization/pirs.py", "_opencti_integrations"): (
         "the company-wide OpenCTIs the scheduled Intelligence policy refresh reads PIRs from, "
         "with no acting user; lists nothing to a caller, never a caller tier (#2435)"
     ),

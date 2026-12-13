@@ -30,7 +30,7 @@ import {
   useRecordAssetDecision,
   type AssetSoftware,
   type AssetSourceRecord,
-} from "@/hooks/api/useOrganizationAssetsApi";
+} from "@/hooks/api/useInventoryApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
 import { EntityPageHeader } from "@/components/ui/entity-page-header";

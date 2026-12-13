@@ -20,7 +20,7 @@ import pytest
 from app.services import ctem_cve_software
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 NOW = datetime(2026, 11, 26, 14, 0, tzinfo=UTC)
 

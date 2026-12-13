@@ -32,7 +32,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
-from app.services.organization_context import NamedTicketingTarget, TicketingTarget
+from app.services.organization.profile import NamedTicketingTarget, TicketingTarget
 
 #: A per-target correlation suffix keeps one ticket per (case, target): ``xtm-ctem-<case16>`` + ``-<target>``.
 TARGET_SEPARATOR = "-"
@@ -233,7 +233,7 @@ async def _with_inventory(db: Any, organization_id: Any, assets: list[AssetFacts
     from app.models.organization_asset import OrganizationAsset
     from app.models.organization_asset_record import OrganizationAssetGroupMember, OrganizationAssetRecord
     from app.models.user import User
-    from app.services.organization_asset_owners import effective_owners
+    from app.services.inventory.asset_owners import effective_owners
 
     if organization_id is None:
         return assets

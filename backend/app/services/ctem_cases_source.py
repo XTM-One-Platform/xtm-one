@@ -766,7 +766,7 @@ async def warm_matcher_stack() -> bool:
     refresh of :func:`_refresh_stack_later` whenever the stack is not fresh, so a build always
     finds one. A fresh stack costs one marker read. Answers whether a refresh was started.
     """
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     try:
         async with _open_session() as db:
@@ -815,7 +815,7 @@ async def _matcher_stack(db: AsyncSession) -> list[dict[str, Any]]:
     up to :data:`MATCHER_STACK_WAIT_SECONDS`, then computes its own. Without Redis, or with no
     organization profile, it is computed as before.
     """
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     started = time.perf_counter()
     try:
@@ -885,7 +885,7 @@ async def _compute_matcher_stack(db: AsyncSession) -> list[dict[str, Any]]:
     if not stack:
         return stack
     from app.services import ctem_case_versions as case_versions
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     try:
         row = await org_context.current_version(db)
@@ -2554,7 +2554,7 @@ async def _primary_asset_reach(db: AsyncSession, organization_id: uuid.UUID | No
     or profile reaches nothing: the members stay as they are, never a failure.
     """
     from app.services import ctem_primary_assets as pa
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
     from app.services.organizations import get_primary
 
     try:
@@ -2690,7 +2690,7 @@ async def keep_primary_asset_reach_warm() -> None:
 
 def _asset_lookup_cap() -> int:
     """The name count above which the asset identity fold reads the whole identifier index (#4152)."""
-    from app.services import organization_asset_store as asset_store
+    from app.services.inventory import asset_store
 
     return int(asset_store.MAX_LOOKUP_KEYS)
 
@@ -2698,7 +2698,7 @@ def _asset_lookup_cap() -> int:
 async def _identifier_index_apart(organization_id: uuid.UUID) -> Any:
     """The inventory's identifier index in a database session of its own, read beside the product reads
     of a view build (#4152). ``None`` when it cannot be read: the fold then reads it itself, or not."""
-    from app.services import organization_asset_store as asset_store
+    from app.services.inventory import asset_store
 
     try:
         async with _open_session() as own:

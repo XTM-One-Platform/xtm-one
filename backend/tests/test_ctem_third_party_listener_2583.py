@@ -18,7 +18,7 @@ from app.services import ctem_platform_sources as sources
 from app.services import ctem_signal_inbox as inbox
 from app.services import ctem_signal_sources as catalog
 from app.services import opencti_trigger_provisioning as prov
-from app.services.organization_context import SignalSourcesSettings
+from app.services.organization.profile import SignalSourcesSettings
 
 from .test_ctem_platform_sources import INTEGRATION, NOW, RUN_AS, FakeDb
 from .test_opencti_trigger_provisioning import FakeOpenCTI

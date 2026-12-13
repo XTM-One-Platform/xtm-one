@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_code_findings_sync as sync
-from app.services import organization_context_code as code
+from app.services.inventory.connectors import code
 
 REPO = {"id": 4242, "name": "api", "full_name": "acme/api", "owner": {"login": "acme"}, "archived": False}
 CVE_ALERT = {

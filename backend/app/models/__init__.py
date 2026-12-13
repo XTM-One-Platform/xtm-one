@@ -65,6 +65,7 @@ import app.models.dataset_version
 import app.models.decision
 import app.models.decision_delegation
 import app.models.department
+import app.models.domain_settings
 import app.models.embedding
 import app.models.evaluation
 import app.models.evaluation_metric
@@ -93,6 +94,7 @@ import app.models.integration
 import app.models.integration_openapi_spec
 import app.models.integration_user_credential
 import app.models.intent
+import app.models.inventory_entries
 import app.models.investigation
 import app.models.investigation_pack
 import app.models.knowledge_base
@@ -116,8 +118,8 @@ import app.models.organization
 import app.models.organization_asset
 import app.models.organization_asset_owner
 import app.models.organization_asset_record
-import app.models.organization_context
 import app.models.organization_pir
+import app.models.organization_profile
 import app.models.platform_build
 import app.models.platform_event_task_watch
 import app.models.platform_health_snapshot

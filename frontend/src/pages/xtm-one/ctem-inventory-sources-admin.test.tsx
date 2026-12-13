@@ -16,8 +16,8 @@ vi.mock("@/lib/commands/CommandsProvider", async (importOriginal) => ({
   useCommandSections: () => {},
 }));
 
-vi.mock("@/hooks/api/useOrganizationAssetsApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/hooks/api/useOrganizationAssetsApi")>()),
+vi.mock("@/hooks/api/useInventoryApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/api/useInventoryApi")>()),
   useCanonicalAssets: () => ({ data: { items: [], total: 0 }, isLoading: false, isError: false, refetch: () => undefined }),
   useAssetFacets: () => ({ data: undefined }),
   useRecordAssetDecision: () => ({ isPending: false, mutate: () => undefined, mutateAsync: async () => undefined }),

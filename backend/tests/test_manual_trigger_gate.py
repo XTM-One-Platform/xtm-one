@@ -487,9 +487,9 @@ _ROLE_GATES = {
     # else only their own personal override: a permission gate on the role.
     ("services/builtin_tools/intent_bindings.py", "_unbind_agent_from_intent"): 1,
     # update_organization_context re-reads the acting person's role at the call (#11594).
-    ("services/builtin_tools/organization_context_write.py", "_update"): 1,
+    ("services/builtin_tools/organization_write.py", "_update"): 1,
     # The row and import tools of the same group read the role again through one helper (#11888).
-    ("services/builtin_tools/organization_context_write.py", "_admin"): 1,
+    ("services/builtin_tools/organization_write.py", "_admin"): 1,
     # The platform AI settings tools are administrators only: a
     # permission gate on the caller's role, not a visibility bypass.
     ("services/builtin_tools/platform_admin.py", "_admin"): 1,

@@ -14,12 +14,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import organization_context_categories as cats
-from app.services import organization_opencti
 from app.services import organizations as orgs
 from app.services.builtin_tools import build_organization_context_write_tools
-from app.services.builtin_tools import organization_context_write as module
-from app.services.organization_context_agent_tools import OPENCTI_LINK_TOOL
+from app.services.builtin_tools import organization_write as module
+from app.services.organization import categories as cats
+from app.services.organization import opencti as organization_opencti
+from app.services.organization.agent_tools import OPENCTI_LINK_TOOL
 
 _ADMIN_ID = "00000000-0000-4000-8000-000000001801"
 

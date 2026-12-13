@@ -29,7 +29,7 @@ from app.models.organization_asset import OrganizationAsset
 from app.models.organization_asset_owner import OrganizationAssetOwner
 from app.models.organization_asset_record import OrganizationAssetGroup, OrganizationAssetRecord
 from app.models.user import User
-from app.services import organization_asset_owners as owners
+from app.services.inventory import asset_owners as owners
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

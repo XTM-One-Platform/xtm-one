@@ -25,7 +25,7 @@ from app.services import ctem_remediation_decision as remediation
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_sources as sources
 from app.services import ctem_signals as signals
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 TODAY = date(2026, 12, 11)
 NOW = datetime(2026, 12, 11, 6, 0, tzinfo=UTC)

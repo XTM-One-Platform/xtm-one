@@ -1973,7 +1973,7 @@ async def _run_autonomous_tick_inner() -> int:
         # --- 3a-quater. Tracked organizations' digests of held events (#9157 M6) ---
         try:
             if _ai_on:
-                from app.services.organization_run_cap import dispatch_due_digests
+                from app.services.organization.run_cap import dispatch_due_digests
 
                 triggered += await dispatch_due_digests(db)
         except Exception as e:
@@ -3143,7 +3143,7 @@ async def _run_autonomous_tick_inner() -> int:
         # #4191: a live worker runs them (background_role); the web process only without one.
         try:
             from app.services.background_role import web_runs_background_work
-            from app.services.organization_context_sync import run_due_syncs
+            from app.services.inventory.sync import run_due_syncs
 
             synced = await run_due_syncs(db) if await web_runs_background_work() else 0
             if synced:
@@ -3156,7 +3156,7 @@ async def _run_autonomous_tick_inner() -> int:
         # --- 9a'. The Intelligence policy's PIRs, read from every connected OpenCTI (#2435) ---
         # No model call, no configuration: at most once an hour per process.
         try:
-            from app.services.organization_pirs import refresh_if_due
+            from app.services.organization.pirs import refresh_if_due
 
             await refresh_if_due(db)
         except Exception as e:

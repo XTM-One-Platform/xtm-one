@@ -12,9 +12,9 @@ from typing import Any
 from app.services import exposure_destinations as dest
 from app.services import exposure_distribution as dist
 from app.services import exposure_findings_push as push
-from app.services import organization_context_opencti_outbound as cti
-from app.services import organization_context_outbound as outbound
-from app.services.organization_context import parse_profile
+from app.services.inventory import outbound
+from app.services.inventory import outbound_opencti as cti
+from app.services.organization.profile import parse_profile
 
 ON = {"push_findings": True}
 
@@ -188,7 +188,7 @@ def test_the_opencrq_finding_asset_names_its_connector_records() -> None:
 
 
 def test_an_outbound_refusal_keeps_the_field_it_names() -> None:
-    from app.services import organization_context_sync as sync_mod
+    from app.services.inventory import sync as sync_mod
 
     assert push.ERROR_CAP >= 2000
     assert sync_mod.OUTBOUND_ERROR_CAP >= push.ERROR_CAP

@@ -14,7 +14,7 @@ from app.models.organization_asset import OrganizationAsset, OrganizationAssetSo
 from app.services import ctem_case_versions as versions
 from app.services import ctem_metrics_collector as collector
 from app.services import ctem_product_identity as identity
-from app.services import organization_software_store as sw
+from app.services.inventory import software_store as sw
 
 MINIO_SERVER = {"name": "minio", "vendor": "minio", "cpe": "cpe:2.3:a:minio:minio:*:*:*:*:*:*:*:*"}
 ES_SERVER = {

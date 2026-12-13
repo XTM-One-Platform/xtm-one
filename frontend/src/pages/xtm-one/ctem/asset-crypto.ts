@@ -2,7 +2,7 @@
 
 /** Labels and helpers of an asset's cryptographic components (#3976 slice 5), shared by the section and its tests. */
 import type { HotTone } from "@/components/ui/tone-badge";
-import type { AssetCryptoComponent, QuantumVerdict } from "@/hooks/api/useOrganizationAssetsApi";
+import type { AssetCryptoComponent, QuantumVerdict } from "@/hooks/api/useInventoryApi";
 
 /** The label of each quantum verdict. @i18n-keys */
 export const QUANTUM_VERDICT_LABEL = {

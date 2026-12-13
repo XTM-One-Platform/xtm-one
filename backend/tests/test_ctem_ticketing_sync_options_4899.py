@@ -12,10 +12,10 @@ from typing import Any
 
 import pytest
 
-from app.api.v1 import organization_context as api
+from app.api.v1 import organization_profile as api
 from app.services import ctem_ticketing as tk
-from app.services import organization_context as org_context
-from app.services.organization_context import OrganizationProfile, TicketingSync, TicketingTarget
+from app.services.organization import profile as org_context
+from app.services.organization.profile import OrganizationProfile, TicketingSync, TicketingTarget
 
 SEVERITY = "customfield_10049"
 LEVELS = ["0 - Urgent impact", "1 - Major impact", "2 - Medium impact", "3 - Low impact"]

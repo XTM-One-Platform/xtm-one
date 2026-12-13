@@ -19,7 +19,7 @@ const patch = hook.slice(start, start + hook.slice(start).search(/\r?\n\}\r?\n/)
 
 test("the patch hook sends PATCH and leaves the error toast to the card", () => {
   assert.notEqual(start, -1);
-  assert.match(patch, /api\.patch\("\/organization-context", body\)/);
+  assert.match(patch, /api\.patch\("\/organization", body\)/);
   assert.match(patch, /suppressGlobalErrorToast: true/);
 });
 

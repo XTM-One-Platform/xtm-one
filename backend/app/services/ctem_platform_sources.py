@@ -371,11 +371,11 @@ async def _spec(
         spec = {**spec, "pir_subset": sorted(pir_ids)}
     if spec.get("organization_context"):
         from app.services import opencti_trigger_provisioning as prov
-        from app.services import organization_context as org_context
-        from app.services.organization_pirs import overlay_profile
+        from app.services.organization import profile as org_context
+        from app.services.organization.pirs import overlay_profile
 
         row = await org_context.current_version(db)
-        profile = org_context.parse_profile(row.profile) if row is not None else None
+        profile = org_context.parse_profile(org_context.profile_json(row)) if row is not None else None
         if profile is not None and path:
             # The enabled PIRs and their minimum scores come from the Intelligence policy (#2435).
             profile = await overlay_profile(db, profile)
@@ -393,11 +393,11 @@ async def pir_path_selections(db: Any) -> dict[str, list[str]]:
     from sqlalchemy import select
 
     from app.models.organization_pir import OrganizationPir
-    from app.services import organization_context as org_context
     from app.services.ctem_signal_sources import PIR_PATHS, pir_selection
+    from app.services.organization import profile as org_context
 
     row = await org_context.current_version(db)
-    profile = org_context.parse_profile(row.profile if row is not None else {})
+    profile = await org_context.settings_profile(db, row)
     rows = (await db.execute(select(OrganizationPir).where(OrganizationPir.enabled.is_(True)))).scalars().all()
     # Before the Intelligence policy stores PIRs, the profile's own ids, of no known type.
     enabled = {r.pir_id: r.pir_type or "" for r in rows} if rows else dict.fromkeys(profile.pir_ids or [], "")

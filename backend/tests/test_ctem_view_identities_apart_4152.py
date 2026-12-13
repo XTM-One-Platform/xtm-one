@@ -22,7 +22,7 @@ import pytest
 from app.services import ctem_case_assets, ctem_cases_store
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
-from app.services import organization_asset_store as asset_store
+from app.services.inventory import asset_store
 
 ORG = uuid.uuid4()
 NO_DB = cast(Any, SimpleNamespace(name="request session"))

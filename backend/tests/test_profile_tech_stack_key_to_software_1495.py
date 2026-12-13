@@ -3,7 +3,7 @@
 import importlib.util
 from pathlib import Path
 
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 _PATH = Path(__file__).resolve().parents[1] / "alembic/versions/s1495swfield01_profile_tech_stack_key_to_software.py"
 _SPEC = importlib.util.spec_from_file_location("s1495swfield01", _PATH)

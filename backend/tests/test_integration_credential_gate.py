@@ -332,42 +332,42 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         "services/ctem_signal_resync.py",
         "services/openaev_trigger_provisioning.py",
         "services/opencti_trigger_provisioning.py",
-        "services/organization_context_opencrq.py",
+        "services/inventory/opencrq_primary_assets.py",
         # The scanner inventory sources (#3928 S2): the scanner integration visible to the administrator
         # who runs the sync (organization_context_microsoft._integration), a token minted for that
         # administrator; it only reads the asset export (read_assets, read_groups).
-        "services/organization_context_scanners.py",
+        "services/inventory/connectors/scanners.py",
         # The Kubernetes inventory source (#3928 S3): the Kubernetes integration visible to the
         # administrator who runs the sync (organization_context_microsoft._integration), a token minted
         # for that administrator; it only lists nodes, namespaces, services and workloads (read_cluster).
-        "services/organization_context_kubernetes.py",
+        "services/inventory/connectors/kubernetes.py",
         # The Entra ID inventory source (#3928 S4): the Entra ID integration visible to the
         # administrator who runs the sync (organization_context_microsoft._integration), a token minted
         # for that administrator; it only lists users, service principals, apps, groups and roles (read_directory).
-        "services/organization_context_entra.py",
+        "services/inventory/connectors/entra.py",
         # The Okta inventory source (#3929): the Okta integration visible to the administrator who runs
         # the sync (organization_context_microsoft._integration), a token minted for that administrator;
         # it only lists admin role holders, users, groups and applications (read_directory).
-        "services/organization_context_okta.py",
+        "services/inventory/connectors/okta.py",
         # The Prisma Cloud inventory source (#3929): the Prisma Cloud integration visible to the
         # administrator who runs the sync (organization_context_microsoft._integration), a token minted
         # for that administrator; it only logs in and reads the Asset Explorer (read_assets).
-        "services/organization_context_prisma.py",
+        "services/inventory/connectors/prisma.py",
         # The Snyk inventory source (#3929): the Snyk integration visible to the administrator who
         # runs the sync (organization_context_microsoft._integration), a token minted for that
         # administrator; it only lists orgs and projects and reads project SBOMs (read_assets).
-        "services/organization_context_snyk.py",
+        "services/inventory/connectors/snyk.py",
         # The SentinelOne inventory source (#3928 S5): the SentinelOne integration visible to the
         # administrator who runs the sync (organization_context_microsoft._integration), a token minted
         # for that administrator; it only lists agents, installed applications, sites and groups.
-        "services/organization_context_sentinelone.py",
+        "services/inventory/connectors/sentinelone.py",
         # The data context of a post-quantum case (#3879): the Purview integrations visible
         # to the caller (integration_visible_filter), a token minted for that caller, read only.
         "services/ctem_data_context_loop.py",
         # The OpenCTI identity link and PIR sync of tracked organizations (#9157
         # M3): the company-managed OpenCTI visible to the administrator who runs
         # it (integration_visible_filter), a token minted for that administrator.
-        "services/organization_opencti.py",
+        "services/organization/opencti.py",
         "services/platform_access.py",
         # Wordsmith webhook endpoints (#160): the same rule as jira_webhooks, the
         # token only creates, checks or deletes the assignment's own endpoint and

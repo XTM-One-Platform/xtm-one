@@ -14,7 +14,7 @@ import pytest
 from app.services import background_role
 from app.services import ctem_case_versions as cv
 from app.services import ctem_cases_source as source
-from app.services import organization_context as org_context
+from app.services.organization import profile as org_context
 
 
 def _sql_rule(stored: list[str], labels: list[str]) -> list[str]:

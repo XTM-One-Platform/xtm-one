@@ -14,9 +14,9 @@ import pytest
 
 from app.services import ctem_evidence_health as health
 from app.services import ctem_signal_listeners as listeners
-from app.services import organization_context_import as imp
 from app.services import xtm_one_authorship as authorship
-from app.services.organization_context_opencti_outbound import SYSTEM_DESCRIPTION
+from app.services.inventory import platform_import as imp
+from app.services.inventory.outbound_opencti import SYSTEM_DESCRIPTION
 
 XTM_REF = {"source_name": "xtm-one", "external_id": "finding-1"}
 

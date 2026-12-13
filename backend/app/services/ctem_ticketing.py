@@ -5,7 +5,7 @@
 A CTEM case lives in the organization's own case management system without
 leaving XTM One. The system is the one the organization context declares
 (``OrganizationProfile.ticketing``: integration id, project, and the sync
-settings :class:`~app.services.organization_context.TicketingSync`).
+settings :class:`~app.services.organization.profile.TicketingSync`).
 
 - :class:`TicketingAdapter` is the contract every provider implements:
   ``find`` (by correlation), ``create``, ``update``, ``comment``,
@@ -838,7 +838,7 @@ async def declared_integration_key(db: AsyncSession, case: CtemCase, given: str)
     """The integration key ``record_ctem_case_ticket`` stores (#3112): the declared ticketing integration's id when
     *given* names it (its id or its provider key, any case), else *given* unchanged. Never raises."""
     from app.models.integration import Integration
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     value = (given or "").strip()
     if not value:
@@ -847,7 +847,7 @@ async def declared_integration_key(db: AsyncSession, case: CtemCase, given: str)
         row = await oc.current_version(db)
         if row is None or row.organization_id != case.organization_id:
             return value
-        declared = (getattr(oc.parse_profile(row.profile).ticketing, "integration", "") or "").strip()
+        declared = (getattr((await oc.settings_profile(db, row)).ticketing, "integration", "") or "").strip()
         if not declared or value == declared:
             return value
         found = await db.get(Integration, uuid.UUID(declared))
@@ -2141,7 +2141,7 @@ async def sync_cases(
     """
     from sqlalchemy import select
 
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     now = now or datetime.now(UTC)
     counts = {"created": 0, "pulled": 0, "pushed": 0, "retest": 0, "errors": 0, "not_connected": 0}
@@ -2149,7 +2149,7 @@ async def sync_cases(
     if row is None:
         counts["not_connected"] = 1
         return counts
-    profile = oc.parse_profile(row.profile)
+    profile = await oc.settings_profile(db, row)
     from app.services.ctem_ticketing_targets import uses_named_targets
 
     routed = uses_named_targets(profile.ticketing)
@@ -2482,14 +2482,14 @@ async def sync_one(
     ticket and link that ticket, or open a new one (:func:`relink_ticket`). A ticket
     the call opens carries the approved *steps* (#4801); a plain sync never writes them.
     """
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     if bool(getattr(case, "demo", False)):
         return {"connected": False, "reason": DEMO_CASE, "settings": SETTINGS_PATH}
     row = await oc.current_version(db)
     if row is None or row.organization_id != case.organization_id:
         return {"connected": False, "reason": NOT_CONNECTED, "settings": SETTINGS_PATH}
-    profile = oc.parse_profile(row.profile)
+    profile = await oc.settings_profile(db, row)
     from app.services.ctem_ticketing_targets import uses_named_targets
 
     routed = uses_named_targets(profile.ticketing) and not (detach or relink_key.strip() or recreate)
@@ -2932,7 +2932,7 @@ async def apply_inbound_status(
     """
     from sqlalchemy import select
 
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     now = now or datetime.now(UTC)
     key = (key or "").strip()
@@ -2941,7 +2941,7 @@ async def apply_inbound_status(
     row = await oc.current_version(db)
     if row is None:
         return None
-    profile = oc.parse_profile(row.profile)
+    profile = await oc.settings_profile(db, row)
     # #5153: a named target's integration counts too; its own sync settings map the status.
     named = next((t for t in profile.ticketing.targets if (t.integration or "").strip() == str(integration_id)), None)
     legacy = (profile.ticketing.integration or "").strip() == str(integration_id)
@@ -3063,12 +3063,12 @@ async def ticketing_target(db: AsyncSession) -> dict[str, Any]:
     Reads the profile only (no credential, no remote call): ``connected`` false
     carries the reason and the settings link the screens show, never an error.
     """
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     row = await oc.current_version(db)
     integration = ""
     if row is not None:
-        target = getattr(oc.cached_profile(row), "ticketing", None)
+        target = getattr(await oc.settings_profile(db, row), "ticketing", None)
         integration = (getattr(target, "integration", "") or "").strip()
     if not integration:
         return {"connected": False, "reason": NOT_CONNECTED, "settings": SETTINGS_PATH}

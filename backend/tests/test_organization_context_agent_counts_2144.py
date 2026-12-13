@@ -15,8 +15,8 @@ from typing import Any
 import pytest
 
 from app.models.organization_asset import OrganizationAsset, OrganizationSoftware
-from app.services import organization_context as oc
-from app.services.organization_context_injection import category_counts
+from app.services.organization import profile as oc
+from app.services.organization.injection import category_counts
 
 _ORG = uuid.uuid4()
 

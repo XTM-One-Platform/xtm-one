@@ -44,7 +44,7 @@ const pir = (pir_id: string, name: string) => ({
 describe("PIR selection of a path (#2436)", () => {
   it("saves the empty pick once when Clear is pressed on a default of 3 PIRs", () => {
     const client = testQueryClient();
-    client.setQueryData(["organization-context", "intelligence-policy"], {
+    client.setQueryData(["organization", "intelligence-policy"], {
       pirs: [pir("p1", "Ransomware"), pir("p2", "State actors"), pir("p3", "Supply chain")],
       total: 3,
     });
@@ -62,7 +62,7 @@ describe("PIR selection of a path (#2436)", () => {
 
   it("lists the thresholds in the chips' name order, never the id order (A1 of #2436, #2506)", () => {
     const client = testQueryClient();
-    client.setQueryData(["organization-context", "intelligence-policy"], {
+    client.setQueryData(["organization", "intelligence-policy"], {
       pirs: [pir("p1", "Zeta campaign"), pir("p2", "Alpha actors"), pir("p3", "Mid supply chain")],
       total: 3,
     });

@@ -16,10 +16,10 @@ from datetime import date
 import pytest
 
 from app.services import ctem_scope_gate as gate
-from app.services import organization_context as oc
-from app.services import organization_context_categories as cats
-from app.services import organization_context_code as code
-from app.services import organization_context_import as imp
+from app.services.inventory import platform_import as imp
+from app.services.inventory.connectors import code
+from app.services.organization import categories as cats
+from app.services.organization import profile as oc
 
 TODAY = date(2026, 11, 24)
 

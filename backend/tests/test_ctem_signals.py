@@ -1092,7 +1092,7 @@ async def test_every_source_names_the_integrations_it_reads(client: Any, store: 
 
 
 def test_the_scope_threshold_is_a_settable_field_of_the_primary_profile_only():
-    from app.services import organization_profile_changes as changes
+    from app.services.organization import profile_changes as changes
 
     assert "prioritization_policy.scope_min_criticality" in changes._contract_paths("primary")
     assert "prioritization_policy.scope_min_criticality" not in changes._contract_paths("tracked")

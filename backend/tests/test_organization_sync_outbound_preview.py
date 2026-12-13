@@ -8,9 +8,9 @@ from unittest.mock import patch
 
 import pytest
 
-from app.services import organization_context_outbound as outbound
-from app.services import organization_context_sync as osync
-from app.services.organization_context_outbound import OutboundPlan
+from app.services.inventory import outbound
+from app.services.inventory import sync as osync
+from app.services.inventory.outbound import OutboundPlan
 
 
 def _sync(direction: str = "outbound", **extra) -> SimpleNamespace:

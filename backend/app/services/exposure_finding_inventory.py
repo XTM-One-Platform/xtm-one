@@ -122,7 +122,7 @@ def asset_row(provider: str, integration_id: Any, finding: Mapping[str, Any]) ->
     repository makes a ``source_code`` / ``code_repository`` record with its URL; a host key or an address a
     ``host``; anything else a ``generic_asset``. Only identity the finding carries is written.
     """
-    from app.services import organization_asset_identity as identity
+    from app.services.inventory import asset_identity as identity
 
     asset_key = str(finding.get("asset_key") or "").strip()
     if not asset_key:
@@ -253,8 +253,8 @@ async def reconcile(
     Called by a findings reader after a complete read only. A busy inventory (another writer holds the lock)
     leaves the findings as they are and says so in ``error``: the next run reconciles.
     """
-    from app.services import organization_asset_records as records
-    from app.services.organization_context_opencrq_outbound import asset_rows_by_asset
+    from app.services.inventory import asset_records as records
+    from app.services.inventory.outbound_opencrq import asset_rows_by_asset
 
     iid = str(integration_id or "").lower()
     own = sync_id(iid)

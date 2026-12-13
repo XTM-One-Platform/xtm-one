@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from app.services import module_run_as
-from app.services import organization_context_sync as osync
+from app.services.inventory import sync as osync
 
 
 def _user(*, admin: bool = False, active: bool = True, name: str = "Ada"):

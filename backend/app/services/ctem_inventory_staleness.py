@@ -131,7 +131,7 @@ def _reason(detail: str, evidence: dict[str, Any], stale_days: int) -> str:
 
 
 async def _read_syncs(db: AsyncSession) -> list[Any]:
-    from app.models.organization_context import OrganizationContextSync
+    from app.models.organization_profile import OrganizationContextSync
 
     return list((await db.execute(select(OrganizationContextSync))).scalars())
 
@@ -425,7 +425,7 @@ async def scheduled_pass(db: AsyncSession, *, deadline: float | None = None) -> 
     *deadline* (``time.monotonic()``) is the background pass budget: the evaluation stops there and the
     next tick resumes it (#3578).
     """
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
     from app.services.organizations import get_primary
 
     primary = await get_primary(db)

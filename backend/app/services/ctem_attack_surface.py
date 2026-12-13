@@ -411,7 +411,7 @@ class _Declared(dict[str, Any]):
 
 
 def _ip_keys(value: object) -> list[str]:
-    from app.services.organization_asset_identity import normalize_identifier
+    from app.services.inventory.asset_identity import normalize_identifier
 
     keys = [host_key(value), normalize_identifier("ip", value)]
     return [k for i, k in enumerate(keys) if k and k not in keys[:i]]
@@ -422,7 +422,7 @@ def _declared(profile: Any) -> _Declared:
 
     The first asset holding a key keeps it. A bare ``hostname`` is kept apart (see :class:`_Declared`).
     """
-    from app.services.organization_asset_identity import normalize_identifier
+    from app.services.inventory.asset_identity import normalize_identifier
 
     out = _Declared(getattr(profile, "owned_domains", []) or [])
     for asset in getattr(profile, "assets_exposure", []) or []:
@@ -1491,8 +1491,8 @@ async def reraise_held(db: AsyncSession, *, now: datetime | None = None) -> dict
     the last pass saw still exist. Each re-raised key replaces its mark, so the next pass that
     sees the host dedupes on it. ``None`` when the pass is off.
     """
-    from app.services import organization_context as org_context
     from app.services.ctem_signal_sources import excluded_for
+    from app.services.organization import profile as org_context
     from app.services.organizations import get_primary
 
     primary = await get_primary(db)
@@ -1704,8 +1704,8 @@ async def reraise_baseline(
     known baseline. A host matching ``attack_surface.excluded_hosts`` is excluded with its pattern.
     The answer pages the whole decision list by *offset* (``RERAISE_PAGE`` per page).
     """
-    from app.services import organization_context as org_context
     from app.services.ctem_signal_sources import excluded_for
+    from app.services.organization import profile as org_context
 
     _profile_row, profile = await org_context.current_profile(db, organization_id)
     surface = getattr(profile, "attack_surface", None)
@@ -1898,7 +1898,7 @@ async def why_no_pass(db: AsyncSession, organization_id: uuid.UUID) -> str:
 async def no_pass_reason(db: AsyncSession, organization_id: uuid.UUID) -> tuple[str, str]:
     """``why_no_pass`` as a code the screen words (pass_off, no_scope, no_provider,
     provider_unreadable, no_pass_completed) and the sentence agents and the API read (#2634)."""
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     _row, profile = await org_context.current_profile(db, organization_id)
     surface = profile.attack_surface
@@ -3018,7 +3018,7 @@ async def _clear_failures() -> None:
 
 async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
     """The tick's pass on the primary organization when its profile turned it on; ``None`` when off."""
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
     from app.services.organizations import get_primary
 
     primary = await get_primary(db)

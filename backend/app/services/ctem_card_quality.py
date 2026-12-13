@@ -249,8 +249,15 @@ def _check_duplicates(ask: Mapping[str, Any]) -> None:
                     )
 
 
-def _check_recommendation(ask: Mapping[str, Any]) -> None:
+def _check_recommendation(ask: Mapping[str, Any], dropped: str | None = None) -> None:
     if len(_options(ask)) >= 2 and not str(ask.get("recommendation") or "").strip():
+        if dropped:
+            # #5306: the platform left the recommended option off the card; the refusal says so.
+            _refuse(
+                "recommendation",
+                f"names an option the platform left off the card ({dropped})",
+                "Reword that option so its text names no step, tool or key, or recommend another option",
+            )
         _refuse(
             "recommendation",
             "is missing",
@@ -301,8 +308,12 @@ def _check_acronyms(ask: Mapping[str, Any]) -> None:
             )
 
 
-def refuse_low_quality(correlation_key: object, ask: object) -> None:
-    """``ValueError`` naming the field and the fix when a CTEM gate card would lower the decision's quality. Pure."""
+def refuse_low_quality(correlation_key: object, ask: object, *, dropped_recommendation: str | None = None) -> None:
+    """``ValueError`` naming the field and the fix when a CTEM gate card would lower the decision's quality. Pure.
+
+    *dropped_recommendation*: why the platform left the recommended option off a composed card (#5306), so a
+    card with no recommendation left names that cause instead of a missing recommendation.
+    """
     from app.services.ctem_gate_order import gate_of
 
     if gate_of(correlation_key) is None or not isinstance(ask, Mapping):
@@ -311,7 +322,7 @@ def refuse_low_quality(correlation_key: object, ask: object) -> None:
     _check_internal_names(ask)
     _check_effects(ask)
     _check_duplicates(ask)
-    _check_recommendation(ask)
+    _check_recommendation(ask, dropped_recommendation)
     _check_context(ask)
     _check_filler(ask)
     _check_acronyms(ask)

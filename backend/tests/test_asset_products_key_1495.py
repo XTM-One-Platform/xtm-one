@@ -3,7 +3,7 @@
 import importlib.util
 from pathlib import Path
 
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 _PATH = next((Path(__file__).resolve().parents[1] / "alembic/versions").glob("s1495products01_*.py"))
 _spec = importlib.util.spec_from_file_location("s1495products01", _PATH)

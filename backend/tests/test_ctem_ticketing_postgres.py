@@ -29,7 +29,7 @@ from app.services import ctem_case_loop as case_loop
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import ctem_ticketing as tk
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_ctem_ticketing import FakeAdapter
 

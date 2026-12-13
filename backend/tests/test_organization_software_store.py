@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from app.services import organization_software_store as sw
 from app.services import sbom_parser
-from app.services.organization_asset_store import sbom_components
+from app.services.inventory import software_store as sw
+from app.services.inventory.asset_store import sbom_components
 
 T1 = datetime(2026, 11, 1, tzinfo=UTC)
 T2 = datetime(2026, 11, 20, tzinfo=UTC)
