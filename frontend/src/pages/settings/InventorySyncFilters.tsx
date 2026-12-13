@@ -25,7 +25,7 @@ import {
 } from "@/hooks/api/useOrganizationContextApi";
 import { useFormatter } from "@/i18n";
 import { FILTER_LABELS, MIN_CRITICALITY_LABELS, filterValueLabel, keepsSourceOrder, linkOptionOn, type FilterKey } from "@/lib/organization-import-filters";
-import { outboundFilterKeys, outboundFilterValues } from "@/lib/organization-outbound-filters";
+import { outboundFilterKeys, outboundFilterValues, outboundReadsPlatform } from "@/lib/organization-outbound-filters";
 import { IMPORT_SOURCE_NAMES } from "@/lib/organization-profile";
 
 /** A sync's filters as the API takes them: filter key -> one value or a list. */
@@ -49,6 +49,15 @@ const FILTER_HELP = {
   created_after: { helper: "Only Systems created on or after this day. Empty: any date.", info: "OpenCTI's creation date of the System." },
   min_criticality: { helper: "This level and every level above it.", info: "OpenCRQ's criticality of the supporting asset. Default: High, so High and Very high are imported." },
   tenant_id: { helper: "Empty: your default OpenCRQ tenant.", info: "The OpenCRQ tenant to read, when you have several." },
+  // #5263: where OpenCRQ files the primary assets a push creates (outbound only).
+  organization_id: {
+    helper: "Empty: the tenant's only organization.",
+    info: "The OpenCRQ organization a primary asset created by this sync belongs to. Required when the tenant holds several.",
+  },
+  business_value_category_id: {
+    helper: "Empty: the tenant's only category.",
+    info: "The OpenCRQ business value category a primary asset created by this sync gets. Required when the tenant holds several.",
+  },
   link_supporting_assets: {
     helper: "On by default. Off: primary assets are imported without their supporting assets.",
     info: "Links each primary asset to the supporting assets OpenCRQ attaches to it, matched by OpenCRQ id or name. A link you add or remove by hand always wins.",
@@ -111,6 +120,8 @@ const OUTBOUND_FILTER_HELP = {
   internet_facing: { helper: "Only XTM One rows with this exposure. Empty: any exposure.", info: "Whether the row in XTM One is marked reachable from the internet." },
   environment: { helper: "Only XTM One rows of these environments. Empty: every environment.", info: "The environment of the row in XTM One, such as Production." },
   search: { helper: "Only names holding this text. Empty: every name.", info: "Matched on the name of the XTM One row, ignoring case." },
+  // #5263: the OpenCRQ tenant a primary-asset push writes to.
+  tenant_id: { helper: "Empty: your default OpenCRQ tenant.", info: "The OpenCRQ tenant the primary assets are written to, when you have several." },
 } as const;
 
 const OUTBOUND_HELP_BY_KEY: Partial<Record<FilterKey, { helper: string; info: string }>> = OUTBOUND_FILTER_HELP;
@@ -289,13 +300,16 @@ export function SyncFilterFields({ section, source, direction, filters, onChange
   const { t_i18n } = useFormatter();
   const outbound = direction === "outbound";
   const sources = useOrganizationImportSources(active && !outbound);
-  // Outbound filters read the profile's own values: the platform is not read for them.
-  const options = useOrganizationImportOptions(section, source, active && !outbound);
+  // Outbound filters read the profile's own values; only the targets of a primary-asset push (#5263) read the platform.
+  const readsPlatform = outbound && outboundFilterKeys(section).some(outboundReadsPlatform);
+  const options = useOrganizationImportOptions(section, source, active && (!outbound || readsPlatform));
   const pirs = useOrganizationPirs(active && section === "pirs");
   const platform = IMPORT_SOURCE_NAMES[source ?? ""] ?? source ?? "";
   const sourceEntry = sources.data?.sections.find((entry) => entry.section === section)?.sources.find((entry) => entry.source === source);
   // Outbound values are the profile's own: a cached inbound read of the same platform never disables them.
-  const unavailable = outbound ? {} : (options.data?.unavailable ?? {});
+  const unavailable = outbound
+    ? Object.fromEntries(Object.entries(options.data?.unavailable ?? {}).filter(([key]) => key in FILTER_LABELS && outboundReadsPlatform(key as FilterKey)))
+    : (options.data?.unavailable ?? {});
   const noTaxonomy = !outbound && source === "opencti" && TAXONOMY_FILTERS.some((key) => unavailable[key] === "no_system_taxonomy");
   const shownFilters = outbound
     ? outboundFilterKeys(section)
@@ -418,7 +432,7 @@ export function SyncFilterFields({ section, source, direction, filters, onChange
             placeholder={t_i18n("Add a value")}
           />
         );
-      if (key === "min_criticality" || key === "tenant_id" || key === "last_seen_days" || key === "ci_class") {
+      if (key === "min_criticality" || key === "tenant_id" || key === "organization_id" || key === "business_value_category_id" || key === "last_seen_days" || key === "ci_class") {
         const choices =
           key === "min_criticality"
             ? [
@@ -429,7 +443,7 @@ export function SyncFilterFields({ section, source, direction, filters, onChange
               ? [{ value: "", label: t_i18n("Any time") }, ...(options.data?.options.last_seen_days ?? []).map((o) => ({ value: o.value, label: filterValueLabel(t_i18n, key, o.value) }))]
               : key === "ci_class"
                 ? (options.data?.options.ci_class ?? []).map((o) => ({ value: o.value, label: filterValueLabel(t_i18n, key, o.value) }))
-                : (options.data?.options.tenant_id ?? []).map((o) => ({ value: o.value, label: o.label }));
+                : (options.data?.options[key] ?? []).map((o) => ({ value: o.value, label: o.label }));
         const current = typeof filters[key] === "string" ? (filters[key] as string) : "";
         return (
           <SearchableSelect
@@ -441,7 +455,7 @@ export function SyncFilterFields({ section, source, direction, filters, onChange
             options={choices}
             value={current || (key === "min_criticality" ? (everyLevel ? EVERY_LEVEL : "high") : key === "ci_class" ? "cmdb_ci_computer" : "")}
             onValueChange={(value) => setFilter(key, value === EVERY_LEVEL ? "" : value)}
-            placeholder={key === "tenant_id" ? t_i18n("Default tenant") : undefined}
+            placeholder={key === "tenant_id" ? t_i18n("Default tenant") : key === "organization_id" || key === "business_value_category_id" ? t_i18n("The tenant's only one") : undefined}
             className="w-full"
           />
         );
