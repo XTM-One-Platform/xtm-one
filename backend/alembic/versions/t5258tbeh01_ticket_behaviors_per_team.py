@@ -28,7 +28,7 @@ settings (the Default as the single target, the team behaviours as named targets
 then drops the table.
 
 Revision ID: t5258tbeh01
-Revises: r5251toolnames01
+Revises: u5251orggrp01
 Create Date: 2026-12-13 09:05:00.000000
 """
 
@@ -47,7 +47,7 @@ from app.core.migration_ddl import DEFAULT_LOCK_TIMEOUT, set_lock_timeout, termi
 revision: str = "t5258tbeh01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "r5251toolnames01"
+down_revision: str | Sequence[str] | None = "u5251orggrp01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
