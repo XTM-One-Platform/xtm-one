@@ -181,5 +181,5 @@ def test_both_paths_have_a_listener_now() -> None:
 
 def test_owned_domains_stay_out_of_the_always_on_block() -> None:
     profile = _profile(owned_domains=["corp.example"])
-    assert "owned_domains" not in oc.legacy_dump(profile)
+    assert "owned_domains" not in oc.agent_dump(profile)
     assert "owned_domains" not in dict(oc.CONTRACT_FIELDS)

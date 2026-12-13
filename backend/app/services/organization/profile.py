@@ -2414,8 +2414,8 @@ def _drop_typed_provenance(row: dict[str, Any]) -> None:
             row.pop(key, None)
 
 
-def legacy_dump(profile: OrganizationProfile) -> dict[str, Any]:
-    """The profile as dumped before #11543: the parts it added left out, an empty primary asset link too.
+def agent_dump(profile: OrganizationProfile) -> dict[str, Any]:
+    """The profile as the always-on agent block dumps it: the #11543 parts left out, an empty primary asset link too.
 
     An empty software version (CTEM-11) is left out the same way, and so are
     empty reference exchange rates (#1383), and
@@ -2532,7 +2532,7 @@ def render_for_agent(
     missing = missing_for_run(missing_fields(profile), ctem_work=ctem_work)
     filled = {
         key: value
-        for key, value in legacy_dump(profile).items()
+        for key, value in agent_dump(profile).items()
         if value not in ("", [], None)
         and not (isinstance(value, dict) and not any(value.values()))
         # Copilot mode: the identity alone reaches an agent (#1690).

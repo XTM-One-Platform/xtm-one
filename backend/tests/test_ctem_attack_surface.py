@@ -74,7 +74,7 @@ def test_the_pass_is_off_by_default_and_stays_out_of_the_always_on_block() -> No
     profile = _profile()
     assert profile.attack_surface.enabled is False
     assert profile.attack_surface.cadence_hours == 24
-    dumped = oc.legacy_dump(profile)
+    dumped = oc.agent_dump(profile)
     assert "address_ranges" not in dumped and "attack_surface" not in dumped
     assert "address_ranges" not in dict(oc.CONTRACT_FIELDS)
 

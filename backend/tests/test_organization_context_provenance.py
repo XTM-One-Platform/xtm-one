@@ -39,7 +39,7 @@ def test_a_primary_asset_saved_with_its_opencrq_id_reads_as_an_opencrq_row() -> 
 def test_a_typed_row_stays_manual_and_its_provenance_stays_out_of_the_legacy_dump() -> None:
     profile = oc.parse_profile({"primary_assets": [{"name": "Payments"}], "software": [{"product": "Splunk"}]})
     assert (profile.primary_assets[0].source, profile.software[0].source) == ("manual", "manual")
-    dumped = oc.legacy_dump(profile)
+    dumped = oc.agent_dump(profile)
     assert "source" not in dumped["primary_assets"][0] and "sync_id" not in dumped["software"][0]
 
 

@@ -151,7 +151,7 @@ def test_the_setting_is_a_profile_field_kept_out_of_the_agent_block() -> None:
     assert oc.OrganizationProfile().case_default_owner == ""
     assert "case_default_owner" in oc.EXPOSURE_FIELDS
     assert "case_default_owner" not in dict(oc.CONTRACT_FIELDS)
-    assert "case_default_owner" not in oc.legacy_dump(profile)
+    assert "case_default_owner" not in oc.agent_dump(profile)
 
 
 @pytest.mark.asyncio
