@@ -24562,6 +24562,7 @@
   "Download formatted JSON": "整形済み JSON をダウンロード",
   "Switch artifact": "アーティファクトを切り替え",
   "Writing…": "作成中…",
+  "Updating…": "更新中…",
   "Copy {filename}": "{filename} をコピー",
   "Export {filename}": "{filename} をエクスポート",
   "Open in a dialog": "ダイアログで開く",
