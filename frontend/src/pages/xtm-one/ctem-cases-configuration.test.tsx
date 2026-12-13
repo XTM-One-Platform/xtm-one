@@ -194,6 +194,13 @@ describe("CTEM > Cases > Configuration (#5131, #5151)", () => {
     await waitFor(() => expect(document.activeElement).toBe(card));
   });
 
+  it("keeps the Tickets behaviors table inside its card: fixed layout, a long cell ends with an ellipsis (lab 1080 fr/es/ja on #5262)", async () => {
+    auth.isAdmin = false;
+    page("/ctem/cases/configuration/response");
+    const card = await screen.findByTestId("ctem-ticket-behaviors");
+    await waitFor(() => expect(card.querySelector("table")?.getAttribute("data-layout")).toBe("fixed"));
+  });
+
   it("shows a reader the Risk values read-only, never an administrators-only read", async () => {
     auth.isAdmin = false;
     page("/ctem/cases/configuration/risk");

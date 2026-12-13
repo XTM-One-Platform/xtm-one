@@ -106,6 +106,8 @@ export function TicketBehaviorsSection() {
         </span>
       ),
       csv: (b) => nameOf(b),
+      // Room for the name and its "Not configured" chip in the widest language (es): the other columns share the rest.
+      width: 248,
       // The Default first, then the teams by name.
       sortValue: (b) => (b.is_default ? "" : `~${nameOf(b).toLowerCase()}`),
     },
@@ -136,6 +138,9 @@ export function TicketBehaviorsSection() {
       <DataTable<TicketBehavior>
         rows={behaviors}
         columns={columns}
+        // Fixed: a long cell ("None: cases stay in XTM One", a long project key) ends with an ellipsis and its tooltip
+        // instead of widening the table past its card at 1080 in fr, es and ja.
+        layout="fixed"
         rowKey={(b) => b.id}
         isLoading={isLoading}
         isError={isError}
