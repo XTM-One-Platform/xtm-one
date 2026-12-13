@@ -39,6 +39,9 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 Gql = Callable[[str, dict[str, Any] | None], Awaitable[tuple[dict[str, Any], str | None]]]
+#: Seconds a GraphQL call of :func:`opencti_gql` may take; a ``stixBundlePush`` gets :data:`PUSH_TIMEOUT` (#5270).
+READ_TIMEOUT = 30
+PUSH_TIMEOUT = 120
 
 #: XTM One relationship -> OpenCTI ``x_opencti_organization_type`` (set only when empty).
 ORGANIZATION_TYPE_BY_RELATIONSHIP: dict[str, str] = {
@@ -417,7 +420,9 @@ async def opencti_gql(db: AsyncSession, user_id: str) -> Gql | str:
     headers = run_as_headers(integration, user_id, api_token)
 
     async def gql(query: str, variables: dict[str, Any] | None = None) -> tuple[dict[str, Any], str | None]:
-        async with _client(headers, timeout=30) as client:
+        # #5270: a bundle push uploads and waits for its enqueue; it gets more time than a read.
+        timeout = PUSH_TIMEOUT if "stixBundlePush" in query else READ_TIMEOUT
+        async with _client(headers, timeout=timeout) as client:
             return await _graphql(client, base_url, headers, query, variables)
 
     return gql

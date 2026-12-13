@@ -328,6 +328,18 @@ OpenCTI's extension `opencti_operation: delete`, sent after the upserts. `outbou
 internal id an earlier run stored is replaced by its object's `standard_id` at the next read. An OpenCTI without
 the connector API answers "not supported".
 
+**Bundles (#5270).** A bundle holds at most 300 objects and 512 KB, and is self-contained: a relationship or a
+Note travels with the System, Vulnerability, Software and author it points at, copied into each bundle that needs
+them (an upsert on the standard id, never a duplicate). Measured on 1,000 Systems with 19 CVEs each (19,000
+findings, about 580 bytes each): 72 bundles of at most 160 KB instead of 5 of 2.8 MB. A `stixBundlePush` gets a
+120 s timeout (reads keep 30 s) and is sent once more after 5 s on a timeout or a 5xx. A bundle that still fails
+never stops the others: the keys of the objects it alone carried go back to their value before the run, so the
+next run plans them again, and the destination counts the findings of the failed bundles as rejected, the others
+as pushed. The destination's last run carries `error_kind` (`timeout`, `overload`, `auth`, `connection`,
+`other`), `bundles_total`, `bundles_failed`, `bundle_errors` (`{bundle, error, at}`, the first 20) and `volume`
+(objects, bytes, findings by source and by kind); only `auth` and `connection` point at the integration's Base URL
+and token.
+
 **Findings (#4648).** With the sync filter `push_findings: true` the same run sends the open
 vulnerability findings (`exposure_findings`, kind `vulnerability`, a CVE key) of the Systems it pushes: a
 Vulnerability (standard id from the CVE name) and a `has` from the System, both with `created_by_ref` the
