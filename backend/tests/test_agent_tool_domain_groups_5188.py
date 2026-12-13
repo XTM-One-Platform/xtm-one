@@ -61,17 +61,17 @@ def test_neither_group_answers_a_former_name() -> None:
 
 @pytest.mark.parametrize("name", sorted(cats.DOMAIN_CATEGORIES))
 def test_a_selection_naming_a_moved_category_is_refused_and_a_stored_one_dropped(name: str) -> None:
-    assert name in cats.CATEGORY_NAMES  # still read for one release, under a pointer
     with pytest.raises(ValueError, match="moved to the inventory and CTEM tools"):
         cats.check_categories([name])
     assert cats.normalize_categories([name, "pirs"]) == ["pirs"]
     assert name not in cats.available_names()
 
 
-def test_the_moved_categories_each_name_their_tool() -> None:
-    from app.services.builtin_tools.ctem_settings import MOVED_CATEGORIES
-
-    assert set(MOVED_CATEGORIES) == cats.DOMAIN_CATEGORIES
+def test_no_category_index_lists_a_moved_category() -> None:
+    # #5331: the index get_organization(category="*") answers never names an inventory or CTEM category.
+    text = cats.render_categories({name: 3 for name in cats.CATEGORY_NAMES})
+    for name in cats.DOMAIN_CATEGORIES:
+        assert f"- {name} (" not in text
 
 
 def test_the_migration_drops_exactly_the_moved_categories() -> None:
