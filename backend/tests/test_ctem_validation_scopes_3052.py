@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_validation_scopes as scopes
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 _SAMPLES = [
     {"platform": "Windows", "asset_group_id": "g-win", "name": "Windows sample"},

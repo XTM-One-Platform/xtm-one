@@ -133,6 +133,14 @@ def api(monkeypatch):
 
     monkeypatch.setattr(ctem_case_routing, "owner_view", _owner_view)
 
+    async def _teams_of_person(_db, _user_id):
+        # The caller's teams (#5271, "Mine"): none in this fake session.
+        return []
+
+    from app.services import ctem_case_owner as case_owner
+
+    monkeypatch.setattr(case_owner, "teams_of_person", _teams_of_person)
+
     async def _gate_records(
         _db: object, _case_id: str, _history: object, *, viewer_id: object, open_keys: object = None
     ) -> list[dict[str, object]]:

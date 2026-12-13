@@ -335,7 +335,7 @@ def _opencrq_answering(monkeypatch: pytest.MonkeyPatch, procedures: list[dict]) 
     import httpx
 
     from app.integrations.providers.opencrq import procedure_manifest as pm
-    from app.services import organization_context_opencrq as crq_context
+    from app.services.inventory import opencrq_primary_assets as crq_context
 
     async def connection(_db: object, _user_id: str) -> tuple[str, dict[str, str]]:
         return "https://crq.example.com", {}

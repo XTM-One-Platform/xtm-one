@@ -10,8 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import organization_context as org_context
-from app.services import organization_profile_changes as proposals
+from app.services.organization import profile as org_context
+from app.services.organization import profile_changes as proposals
 
 
 def _primary() -> SimpleNamespace:

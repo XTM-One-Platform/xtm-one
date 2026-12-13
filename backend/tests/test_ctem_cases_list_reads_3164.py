@@ -11,7 +11,7 @@ import pytest
 
 from app.models.ctem_signal import CtemSignal
 from app.services import ctem_cases_view as view_of
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 NOW = datetime.now(UTC)
 

@@ -19,12 +19,12 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
-from app.api.v1 import organization_context as api
+from app.api.v1 import organization_profile as api
 from app.models.organization import Organization
-from app.models.organization_context import OrganizationProfileRecord
+from app.models.organization_profile import OrganizationProfileRecord
 from app.models.user import User
-from app.services import organization_asset_records as records
-from app.services import organization_context as org_context
+from app.services.inventory import asset_records as records
+from app.services.organization import profile as org_context
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -98,9 +98,11 @@ async def test_a_profile_save_passes_while_a_sync_holds_the_row_lock(stale_rows:
         async with sessions() as session:
             row, profile = await org_context.current_profile(session, org)
     assert answer.revision == 2
-    assert answer.ignored_row_fields == (["assets_exposure"] if stale_rows else [])
+    assert "ignored_row_fields" not in answer.model_dump(mode="json")
     assert "assets_exposure" not in answer.profile
     assert row is not None and row.revision == 2
+    # #5251 S4a: once the records own the rows, the stored profile JSON keeps no copy of them.
+    assert "assets_exposure" not in row.profile and "asset_groups" not in row.profile
     assert profile.owned_domains == ["example.com"]
     # The sync's write is kept: the save neither reverted nor refused it.
     assert [a.name for a in profile.assets_exposure] == ["laptop-01 renamed by intune"]

@@ -17,7 +17,7 @@ import pytest
 
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 TODAY = date(2026, 11, 28)
 WORKSTATIONS = "Employee workstations"

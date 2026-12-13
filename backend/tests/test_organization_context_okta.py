@@ -8,11 +8,11 @@ from typing import Any
 
 import pytest
 
-from app.services import organization_context_import as imp
-from app.services import organization_context_okta as okta
-from app.services.organization_asset_identity import BUILTIN_SOURCE_CLASSES
-from app.services.organization_context import AssetEntry
-from app.services.organization_context_sources import DISPLAY_NAMES
+from app.services.inventory import platform_import as imp
+from app.services.inventory.asset_identity import BUILTIN_SOURCE_CLASSES
+from app.services.inventory.connectors import okta
+from app.services.inventory.sources import DISPLAY_NAMES
+from app.services.organization.profile import AssetEntry
 
 TOKEN = "https://acme.okta.com||00token"
 

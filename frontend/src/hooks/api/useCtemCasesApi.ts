@@ -11,7 +11,7 @@ import { api, notFoundIsOrdinary } from "@/lib/api";
 import { REFETCH_INTERVAL_SLOW, type CtemStageKey } from "@/lib/constants";
 import { isNetworkError, retryQuery } from "@/lib/query-outage-policy";
 import { saveBlobAs } from "@/lib/utils";
-import type { AssetCrypto } from "./useOrganizationAssetsApi";
+import type { AssetCrypto } from "./useInventoryApi";
 
 /**
  * The statuses of a case in lifecycle order (backend models/ctem_case.CASE_STATES, #1503): the
@@ -84,7 +84,7 @@ export interface CtemCaseSummary {
   state: CtemCaseState;
   state_since: string | null;
   owner_user_id: string | null;
-  /** The platform group owning the case as a team (#2577, by hand since #5246), the owner being its lead; null when a person owns it. */
+  /** The platform group owning the case as a team (#2577, by hand since #5246); `owner_user_id` is then null (#5271: one owner). */
   owner_group_id?: string | null;
   due_at: string | null;
   accepted_reason: string | null;
@@ -767,9 +767,10 @@ export type CtemCaseOwnerBasis =
   | { kind: "kept" }
   | { kind: "person"; team?: CtemCaseOwnerTeam };
 
-/** Another asset group owner of a case (#2560). */
+/** Another asset group owner of a case (#2560): a person (`user_id`) or a team (`group_id`, #5271). */
 export interface CtemCaseOwnerContributor {
-  user_id: string;
+  user_id?: string | null;
+  group_id?: string | null;
   group?: string | null;
 }
 
@@ -869,12 +870,14 @@ export interface CtemCaseList {
   freshness?: CtemCasesFreshness;
   /** The English label of each trigger path, in the trigger model's order (#2556): translated by its key. */
   signal_types?: Record<string, string>;
+  /** The teams the caller manages or belongs to (#5271): a case one of them owns is "Mine". */
+  my_team_ids?: string[];
 }
 
 export interface CtemCaseUpdate {
   state?: CtemCaseState;
   owner_user_id?: string;
-  /** A team (#5246): the case goes to that platform group, led by its first active manager, else first active member. */
+  /** A team (#5246): the case goes to that platform group alone, no person owner kept (#5271). */
   owner_group_id?: string;
   clear_owner?: boolean;
   due_at?: string;

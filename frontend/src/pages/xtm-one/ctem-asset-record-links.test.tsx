@@ -6,7 +6,7 @@ import { screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
-import type { AssetSourceRecord } from "@/hooks/api/useOrganizationAssetsApi";
+import type { AssetSourceRecord } from "@/hooks/api/useInventoryApi";
 import CtemAssetDetail from "./CtemAssetDetail";
 
 const OPENAEV_URL = "https://aev.example/admin/assets/69ffa9e0-31a2-4bf2-a3c2-03e6349e123d";
@@ -21,8 +21,8 @@ const RECORDS: AssetSourceRecord[] = [
   { source: "manual", external_id: "row-2", identifiers: {}, fields: {}, last_seen: null, url: "javascript:alert(1)" },
 ];
 
-vi.mock("@/hooks/api/useOrganizationAssetsApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/hooks/api/useOrganizationAssetsApi")>()),
+vi.mock("@/hooks/api/useInventoryApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/api/useInventoryApi")>()),
   useCanonicalAsset: () => ({
     isLoading: false,
     isError: false,

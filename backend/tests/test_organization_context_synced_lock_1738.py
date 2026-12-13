@@ -16,8 +16,8 @@ from typing import Any
 import pytest
 from fastapi import HTTPException
 
-from app.api.v1 import organization_context as api
-from app.services import organization_context as oc
+from app.api.v1 import organization_profile as api
+from app.services.organization import profile as oc
 
 _ORG = uuid.uuid4()
 _SYNCED = {"name": "Laptop-1", "source": "intune", "external_id": "dev-1", "last_seen": "2026-11-20T00:00:00Z"}
@@ -89,12 +89,12 @@ def _store(
     async def is_imported(_db: Any, _org: Any) -> bool:
         return imported
 
-    monkeypatch.setattr("app.services.organization_asset_records.is_imported", is_imported)
+    monkeypatch.setattr("app.services.inventory.asset_records.is_imported", is_imported)
     monkeypatch.setattr(oc, "current_version", current_version)
     monkeypatch.setattr(oc, "hydrated_profile", hydrated_profile)
     monkeypatch.setattr(oc, "save_version", save_version)
     monkeypatch.setattr("app.services.ctem_ticketing.target_problem", no_problem)
-    monkeypatch.setattr("app.services.organization_opencti_pirs.name_saved_pirs", named)
+    monkeypatch.setattr("app.services.organization.opencti_pirs.name_saved_pirs", named)
     return saved
 
 
@@ -173,7 +173,7 @@ async def test_a_put_ignores_the_rows_once_the_records_own_them(monkeypatch: pyt
         db=db,
         admin=SimpleNamespace(id=uuid.uuid4()),
     )
-    assert db.committed and answer.ignored_row_fields == ["assets_exposure", "asset_groups"]
+    assert db.committed and "ignored_row_fields" not in answer.model_dump(mode="json")
     assert saved[-1].profile["owned_domains"] == ["example.com"]
     # The stored lists go back untouched, so save_version finds no list change to apply to the records.
     assert saved[-1].profile["assets_exposure"] == oc.parse_profile(stored).model_dump(mode="json")["assets_exposure"]
@@ -192,11 +192,11 @@ async def test_a_put_without_rows_saves_while_a_sync_rewrites_them(monkeypatch: 
         db=db,
         admin=SimpleNamespace(id=uuid.uuid4()),
     )
-    assert db.committed and answer.ignored_row_fields == []
+    assert db.committed
     assert saved[-1].profile["owned_domains"] == ["example.com"]
-    # #1752 slice 3b: the answer carries no row list, only the count read from the records, as GET does.
+    # #1752 slice 3b: the answer carries no row list; #5251 S4a: and no row count.
     assert "assets_exposure" not in answer.profile and "asset_groups" not in answer.profile
-    assert answer.row_counts == {"asset_groups": 0, "assets_exposure": 1}
+    assert "row_counts" not in answer.model_dump(mode="json")
 
 
 @pytest.mark.asyncio
@@ -214,6 +214,44 @@ async def test_a_put_without_rows_keeps_the_stored_lists_before_the_import(monke
     assert [a["name"] for a in saved[-1].profile["assets_exposure"]] == ["Laptop-1"]
     assert [g["name"] for g in saved[-1].profile["asset_groups"]] == ["dmz"]
     assert "assets_exposure" not in answer.profile
+
+
+@pytest.mark.asyncio
+async def test_a_patch_judges_links_on_the_records_once_they_own_the_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#5251: the stored JSON carries no asset row once imported; a primary asset's link is judged on the records."""
+    stored = {"primary_assets": [{"name": "Payments", "asset_names": ["Laptop-1"]}], "owned_domains": []}
+    saved = _store(monkeypatch, stored, [_SYNCED], imported=True)
+    db: Any = _Db()
+    admin: Any = SimpleNamespace(id=uuid.uuid4())
+    await api.patch_organization_context(
+        api.PatchOrganizationContextRequest(fields={"owned_domains": ["example.com"]}, revision=1),
+        db=db,
+        admin=admin,
+    )
+    assert db.committed and saved[-1].profile["owned_domains"] == ["example.com"]
+
+
+@pytest.mark.asyncio
+async def test_a_domain_settings_save_judges_links_on_the_records(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#5251: PUT /signals/settings never answers 422 on a link the records hold and the stored JSON does not."""
+    from app.api.v1 import domain_settings as domain_api
+
+    stored = {"primary_assets": [{"name": "Payments", "asset_names": ["Laptop-1"]}], "owned_domains": []}
+    saved = _store(monkeypatch, stored, [_SYNCED], imported=True)
+
+    async def no_primary(_db: Any) -> None:
+        return None
+
+    monkeypatch.setattr(domain_api, "get_primary_organization", no_primary)
+    db: Any = _Db()
+    admin: Any = SimpleNamespace(id=uuid.uuid4())
+    await domain_api._save(
+        db,
+        admin,
+        "signals",
+        domain_api.SaveDomainSettingsRequest(settings={"owned_domains": ["example.com"]}),
+    )
+    assert db.committed and saved[-1].profile["owned_domains"] == ["example.com"]
 
 
 @pytest.mark.asyncio

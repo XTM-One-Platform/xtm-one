@@ -14,7 +14,7 @@ import pytest
 
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
-from app.services import organization_context_sync as osync
+from app.services.inventory import sync as osync
 
 
 class _Nested:

@@ -11,8 +11,8 @@ from typing import Any
 from app.services import exposure_destinations as dest
 from app.services import exposure_distribution as distribution
 from app.services import exposure_distribution_opencrq as crq
-from app.services import organization_context as oc
-from app.services import organization_context_opencti_outbound as cti
+from app.services.inventory import outbound_opencti as cti
+from app.services.organization import profile as oc
 
 ON = {cti.PUSH_FINDINGS_FILTER: True}
 NOW = datetime(2026, 12, 11, 18, 0, tzinfo=UTC)

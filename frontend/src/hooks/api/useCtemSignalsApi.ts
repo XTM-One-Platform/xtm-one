@@ -954,6 +954,8 @@ export interface ExposureFindingRow {
   kev: boolean | null;
   /** `open` or `fixed`. */
   state: string;
+  /** When its source stopped reporting it (#5287); null while open. */
+  fixed_at: string | null;
   title: string | null;
   source_link: string | null;
   trigger_path: string | null;
@@ -1397,7 +1399,7 @@ export function useAddCtemSignalsToInventory() {
     mutationFn: (body) => api.post("/ctem-signals/add-to-inventory", body),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["ctem-signals"] });
-      void qc.invalidateQueries({ queryKey: ["organization-context"] });
+      void qc.invalidateQueries({ queryKey: ["organization"] });
     },
     meta: { suppressGlobalErrorToast: true },
   });

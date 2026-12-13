@@ -30,7 +30,7 @@ from app.services import ctem_signal_route_store as store
 from app.services import ctem_signal_routes as routes_mod
 from app.services import ctem_signal_routes_upgrade as upgrade
 from app.services import ctem_signal_sources as sources
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 _A = "11111111-1111-4111-8111-111111111111"

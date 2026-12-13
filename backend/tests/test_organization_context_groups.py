@@ -7,9 +7,9 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import organization_context_groups as groups
-from app.services import organization_context_import as imp
-from app.services.organization_context import AssetGroupEntry
+from app.services.inventory import platform_import as imp
+from app.services.inventory.connectors import groups
+from app.services.organization.profile import AssetGroupEntry
 
 
 class _Resp:

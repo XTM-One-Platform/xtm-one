@@ -303,7 +303,7 @@ async def _opencrq_write(
     run leaves the case unpriced (``{}``), never priced on the old figure.
     """
     from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
-    from app.services.organization_context_opencrq import _opencrq_connection
+    from app.services.inventory.opencrq_primary_assets import _opencrq_connection
 
     connection = await _opencrq_connection(db, user_id)
     if isinstance(connection, str):
@@ -372,10 +372,10 @@ def expected_loss(run: dict[str, Any]) -> float | None:
 
 async def _currency(db: AsyncSession, organization_id: uuid.UUID) -> str:
     """The organization profile's currency, the one OpenCRQ figures are read in (empty: none named)."""
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     row = await org_context.current_version(db, organization_id)
-    return (org_context.parse_profile(row.profile if row else {}).currency or "").upper()
+    return (org_context.parse_profile(org_context.profile_json(row)).currency or "").upper()
 
 
 async def confirm(

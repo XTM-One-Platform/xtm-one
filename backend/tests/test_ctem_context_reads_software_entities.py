@@ -15,8 +15,8 @@ import uuid
 from types import SimpleNamespace
 
 from app.api.v1 import ctem_metrics
-from app.services import organization_context as oc
-from app.services import organization_pirs
+from app.services.organization import pirs as organization_pirs
+from app.services.organization import profile as oc
 
 ORG = uuid.uuid4()
 

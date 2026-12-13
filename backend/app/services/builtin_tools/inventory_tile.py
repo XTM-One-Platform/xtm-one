@@ -42,7 +42,7 @@ def inventory_tool_names() -> tuple[str, ...]:
     from .ctem_findings import CTEM_FINDING_TOOL_NAMES
     from .ctem_settings import INVENTORY_SUMMARY_TOOL
     from .inventory_query import INVENTORY_QUERY_TOOLS
-    from .organization_context_write import INVENTORY_WRITE_TOOL_NAMES
+    from .organization_write import INVENTORY_WRITE_TOOL_NAMES
 
     return (
         *INVENTORY_QUERY_TOOLS,
@@ -72,7 +72,7 @@ def build_inventory_tile_tools(
     from .ctem_findings import build_ctem_finding_tools
     from .ctem_settings import INVENTORY_SUMMARY_TOOL, build_ctem_settings_tools
     from .inventory_query import build_inventory_query_tools
-    from .organization_context_write import build_inventory_write_tools
+    from .organization_write import build_inventory_write_tools
 
     executor = CallableToolExecutor()
     definitions: list[ToolDefinition] = []

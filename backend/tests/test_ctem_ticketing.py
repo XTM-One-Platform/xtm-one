@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
 from app.services import ctem_ticketing as tk
-from app.services.organization_context import TicketingSync, TicketingTarget
+from app.services.organization.profile import TicketingSync, TicketingTarget
 
 NOW = datetime(2026, 11, 21, 16, 0, tzinfo=UTC)
 
@@ -215,7 +215,7 @@ class _IntegrationSession:
 
 
 def _profile(record_type: str):
-    from app.services.organization_context import OrganizationProfile
+    from app.services.organization.profile import OrganizationProfile
 
     return OrganizationProfile(
         ticketing=TicketingTarget(integration=str(uuid.uuid4()), sync=TicketingSync(record_type=record_type))
@@ -348,7 +348,7 @@ async def test_a_failed_jira_create_records_the_field_fix_code():
 
 
 def _jira_profile(priority_map: dict[str, str]):
-    from app.services.organization_context import OrganizationProfile
+    from app.services.organization.profile import OrganizationProfile
 
     return OrganizationProfile(
         ticketing=TicketingTarget(
@@ -500,7 +500,7 @@ def test_the_retry_back_off_doubles_and_is_capped_2888():
 @pytest.mark.asyncio
 async def test_the_scheduled_pass_retries_a_failed_creation_to_exactly_one_ticket_2888(monkeypatch):
     from app.services import ctem_case_loop as case_loop
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     org = uuid.uuid4()
     decided = _case(organization_id=org, severity="P1")
@@ -573,7 +573,7 @@ class _SyncSession(FakeSession):
 @pytest.mark.asyncio
 async def test_scheduled_pass_never_creates_then_pulls_pushes_and_raises_the_retest_once(monkeypatch):
     from app.services import ctem_case_loop as case_loop
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     org = uuid.uuid4()
     mobilized = _case(organization_id=org, severity="P1")
@@ -697,7 +697,7 @@ def test_a_done_ticket_waiting_for_its_retest_is_not_reopened():
 
 @pytest.mark.asyncio
 async def test_scheduled_pass_with_no_ticketing_does_nothing(monkeypatch):
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     async def _none(db, organization_id=None):
         return None
@@ -710,7 +710,7 @@ async def test_scheduled_pass_with_no_ticketing_does_nothing(monkeypatch):
 @pytest.mark.asyncio
 async def test_the_mobilization_tool_path_opens_one_ticket_on_create_and_needs_ticketing(monkeypatch):
     """#917 slice 4: sync_one is the only way the Mobilization role touches a ticket."""
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     org = uuid.uuid4()
     case = _case(organization_id=org, severity="P3", state="new")
@@ -740,7 +740,7 @@ async def test_the_mobilization_tool_path_opens_one_ticket_on_create_and_needs_t
 
 @pytest.mark.asyncio
 async def test_the_mobilization_tool_path_without_ticketing_is_a_reason(monkeypatch):
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     async def _none(db, organization_id=None):
         return None
@@ -768,7 +768,7 @@ def test_the_ticket_creation_is_never_paused_by_the_mobilize_gate() -> None:
 @pytest.mark.asyncio
 async def test_a_jira_status_event_moves_its_case_at_once_and_asks_the_retest_once(monkeypatch):
     from app.services import ctem_case_loop as case_loop
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     org = uuid.uuid4()
     case = _case(organization_id=org)
@@ -811,7 +811,7 @@ async def test_a_jira_status_event_moves_its_case_at_once_and_asks_the_retest_on
 @pytest.mark.asyncio
 async def test_the_case_screens_read_whether_ticketing_is_declared(monkeypatch: pytest.MonkeyPatch) -> None:
     """CTEM-19-UI (#1032): the profile alone answers, no credential and no remote call."""
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     profile: dict[str, Any] = {"ticketing": {"integration": "", "project": ""}}
     row = type("V", (), {"organization_id": uuid.uuid4(), "profile": profile})()
@@ -837,7 +837,7 @@ async def test_the_case_screens_read_whether_ticketing_is_declared(monkeypatch: 
 
 @pytest.mark.asyncio
 async def test_an_event_from_another_integration_or_an_unknown_key_moves_nothing(monkeypatch):
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     org = uuid.uuid4()
     case = _case(organization_id=org)
@@ -1008,7 +1008,7 @@ async def test_the_jira_target_check_reads_the_project_and_the_create_permission
 
 
 async def test_the_save_refuses_a_missing_jira_project_and_keeps_a_valid_one(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services.organization_context import OrganizationProfile
+    from app.services.organization.profile import OrganizationProfile
 
     profile = OrganizationProfile(ticketing=TicketingTarget(integration=str(uuid.uuid4()), project="NOPE"))
 

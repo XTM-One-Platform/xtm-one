@@ -16,8 +16,8 @@ from typing import Any
 import pytest
 
 from app.services import exposure_distribution as distribution
-from app.services import organization_context as oc
-from app.services import organization_context_opencti_outbound as cti
+from app.services.inventory import outbound_opencti as cti
+from app.services.organization import profile as oc
 
 ON = {cti.PUSH_FINDINGS_FILTER: True}
 TIMEOUT = (
@@ -225,6 +225,6 @@ def test_error_kinds(error: str, kind: str) -> None:
 
 
 def test_a_bundle_push_gets_a_longer_timeout_than_a_read() -> None:
-    from app.services import organization_opencti
+    from app.services.organization import opencti as organization_opencti
 
     assert organization_opencti.PUSH_TIMEOUT > organization_opencti.READ_TIMEOUT

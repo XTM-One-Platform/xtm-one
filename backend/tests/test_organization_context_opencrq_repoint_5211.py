@@ -12,10 +12,10 @@ from unittest.mock import patch
 
 import pytest
 
-from app.services import organization_context_opencrq_outbound as crq
-from app.services import organization_context_outbound as outbound
-from app.services import organization_context_sync as osync
-from app.services.organization_context_outbound import OutboundPlan
+from app.services.inventory import outbound
+from app.services.inventory import outbound_opencrq as crq
+from app.services.inventory import sync as osync
+from app.services.inventory.outbound import OutboundPlan
 
 # The ctem pair: the pushed copy merged into the OpenAEV host it duplicated.
 MERGED = "01a26620-f144-7ac2-9273-7b458735a125"

@@ -7,7 +7,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
-from app.services import organization_context_opencrq_outbound as crq
+from app.services.inventory import outbound_opencrq as crq
 
 KIBANA_AEV: dict[str, Any] = {
     "name": "kibana.acme.io",

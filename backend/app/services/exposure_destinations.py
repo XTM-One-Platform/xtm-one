@@ -178,7 +178,7 @@ def card_state(*, connected: bool, supported: bool, sync: Any | None, module: st
 
 async def module_sync(db: AsyncSession, module: str) -> Any | None:
     """The findings push to *module* (the oldest when several were saved), or ``None`` (#5082: never its inventory sync)."""
-    from app.models.organization_context import OrganizationContextSync as S
+    from app.models.organization_profile import OrganizationContextSync as S
 
     return (
         (
@@ -201,14 +201,14 @@ async def readiness(db: AsyncSession, module: str, user_id: uuid.UUID) -> tuple[
     *supported* is meaningful only when it is empty.
     """
     if module == "opencti":
-        from app.services.organization_opencti import opencti_gql
+        from app.services.organization.opencti import opencti_gql
 
         return not isinstance(await opencti_gql(db, str(user_id)), str), True, ""
     if module == "opencrq":
         from app.integrations.providers.opencrq.procedure_manifest import read_manifest_or_error
         from app.services.exposure_distribution_opencrq import EVIDENCE_PROCEDURE, EVIDENCE_WITHDRAW_PROCEDURE
-        from app.services.organization_context_opencrq import _opencrq_connection
-        from app.services.organization_context_opencrq_outbound import (
+        from app.services.inventory.opencrq_primary_assets import _opencrq_connection
+        from app.services.inventory.outbound_opencrq import (
             PUSH_PROCEDURE,
             WITHDRAW_PROCEDURE,
             accepts_same_as,
@@ -294,7 +294,7 @@ async def module_view(db: AsyncSession, module: str, user_id: uuid.UUID) -> dict
 
 async def run_status(sync: Any) -> str | None:
     """``running`` while a run of *sync* holds its lock, ``queued`` while it is due, else ``None`` (#5058)."""
-    from app.services import organization_context_sync as syncs
+    from app.services.inventory import sync as syncs
 
     if getattr(sync, "id", None) is not None and await syncs.lock_seconds_left(sync.id) is not None:
         return "running"
@@ -311,7 +311,7 @@ async def sync_now(sync: Any, module: str) -> bool:
     inside the request. A destination off or paused is refused (409); one already queued or running is left as it is
     (``False``), so a second click never runs it twice.
     """
-    from app.services import organization_context_sync as syncs
+    from app.services.inventory import sync as syncs
 
     if not (sync.filters or {}).get(SWITCH[module]):
         raise DestinationRefusedError(409, f"The findings push to {PLATFORM_NAMES[module]} is off: enable it first")
@@ -329,7 +329,7 @@ async def opencti_markings(db: AsyncSession, user_id: uuid.UUID) -> list[dict[st
     Each is ``{id, label, type}``: ``id`` is the STIX id the push writes in ``object_marking_refs``.
     """
     from app.integrations.providers.opencti.markings import fetch_markings, marking_label, marking_type
-    from app.services.organization_opencti import opencti_gql
+    from app.services.organization.opencti import opencti_gql
 
     gql = await opencti_gql(db, str(user_id))
     if isinstance(gql, str):
@@ -347,7 +347,7 @@ async def opencti_markings(db: AsyncSession, user_id: uuid.UUID) -> list[dict[st
 
 async def preview(db: AsyncSession, module: str, *, run_as: uuid.UUID, finding: Mapping[str, Any]) -> dict[str, Any]:
     """What the next run would push and withdraw with *finding* filters, planned with ``apply=False``."""
-    from app.services.organization_context_outbound import run_outbound
+    from app.services.inventory.outbound import run_outbound
 
     sync = await module_sync(db, module)
     probe = SimpleNamespace(
@@ -387,8 +387,8 @@ async def enable(db: AsyncSession, module: str, *, run_as: uuid.UUID, finding: M
     findings it now selects, the ones it no longer does) reaches the module within minutes; a paused
     destination keeps its pause and schedule (Resume is the control that resumes it).
     """
-    from app.models.organization_context import OrganizationContextSync
-    from app.services import organization_context_sync as syncs
+    from app.models.organization_profile import OrganizationContextSync
+    from app.services.inventory import sync as syncs
 
     sync = await module_sync(db, module)
     if sync is None:
@@ -424,7 +424,7 @@ async def enable(db: AsyncSession, module: str, *, run_as: uuid.UUID, finding: M
 
 
 def set_paused(sync: Any, *, paused: bool) -> None:
-    from app.services import organization_context_sync as syncs
+    from app.services.inventory import sync as syncs
 
     sync.enabled = not paused
     sync.paused_reason = ""

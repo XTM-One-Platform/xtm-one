@@ -1,7 +1,7 @@
 """The field changes an agent writes to the organization profile (update_organization, #5187).
 
 The proposals flow of #9484 was removed with #5187; the validation it used
-stays in ``services/organization_profile_changes.py``: every value is
+stays in ``services/organization/profile_changes.py``: every value is
 checked against the organization's contract and normalised, a value already
 set is a conflict, a row field names the row tool. No database: the pure
 functions.
@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import organization_profile_changes as proposals
+from app.services.organization import profile_changes as proposals
 
 PRIMARY = SimpleNamespace(role="primary")
 TRACKED = SimpleNamespace(role="tracked")

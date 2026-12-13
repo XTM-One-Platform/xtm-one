@@ -147,7 +147,7 @@ def type_drop_reason(trigger_config: object, payload: object) -> str | None:
 
 def threshold_for(policy: Any, kind: str) -> int:
     """The policy's minimum PIR score for *kind* (the policy defaults when no profile is saved)."""
-    from app.services.organization_context import PrioritizationPolicy
+    from app.services.organization.profile import PrioritizationPolicy
 
     policy = policy if policy is not None else PrioritizationPolicy()
     if kind == "vulnerability":
@@ -250,7 +250,7 @@ async def live_pir_scores(gql: Any, entity_id: str, pir_ids: list[str]) -> dict[
 
 
 async def _primary_profile(db: Any) -> Any:
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
     from app.services.organizations import get_primary
 
     primary = await get_primary(db)

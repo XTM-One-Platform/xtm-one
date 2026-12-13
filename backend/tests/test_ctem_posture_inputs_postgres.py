@@ -13,9 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.organization import Organization
-from app.models.organization_context import OrganizationProfileRecord
+from app.models.organization_profile import OrganizationProfileRecord
 from app.services import ctem_posture_inputs as inputs
-from app.services import organization_asset_records as records
+from app.services.inventory import asset_records as records
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -68,7 +68,7 @@ async def test_a_save_outside_the_inputs_keeps_the_stamp_and_an_asset_change_mov
 
 
 async def test_the_stamp_reads_only_the_capped_page_the_build_reads(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     async with _database() as sessions, sessions() as session:
         org = Organization(id=uuid.uuid4(), name="A", role="primary", relationship=None)

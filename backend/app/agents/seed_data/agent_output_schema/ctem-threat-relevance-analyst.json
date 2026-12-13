@@ -29,6 +29,21 @@
           "known_exploited": {"type": "boolean", "description": "True when the vulnerability is in CISA KEV or reported exploited in the wild."},
           "relevance_override": {"type": ["string", "null"], "description": "Why the threat is relevant under the bar (the exploitation floor), else null."},
           "below_bar_settled": {"type": ["boolean", "null"], "description": "Null; the platform writes it on a threat not relevant: true when no unread fact can lift it to the bar."},
+          "exposure_reads": {
+            "type": "array",
+            "description": "Known exploited only: the exposure reads run, one inventory read per exploited product and the discovery read. No list, a failed or missing read: the threat is never settled below the bar.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "product": {"type": "string"},
+                "source": {"type": "string", "enum": ["inventory", "discovery"]},
+                "result": {"type": "string", "enum": ["none", "candidate", "failed", "not_run", "unreadable"]},
+                "pointer": {"type": ["string", "null"], "description": "An unreadable class: what read points at it being present, else null."}
+              },
+              "required": ["product", "source", "result"],
+              "additionalProperties": false
+            }
+          },
           "context_fields": {"type": "array", "items": {"type": "string"}, "description": "Organization profile fields used."},
           "missing_context": {"type": "array", "items": {"type": "string"}, "description": "Organization profile fields that were empty."},
           "reason": {"type": "string", "description": "One sentence: why relevant or not."}

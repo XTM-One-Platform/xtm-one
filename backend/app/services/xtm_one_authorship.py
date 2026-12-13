@@ -137,14 +137,14 @@ def _opencti_author_ref(obj: Mapping[str, Any]) -> bool:
     Its standard id is derived from its name, so a stream event's ``created_by_ref`` names it
     without the caller knowing any id: a Vulnerability XTM One pushes is skipped on its ``create``.
     """
-    from app.services.organization_context_opencti_outbound import author_stix_id
+    from app.services.inventory.outbound_opencti import author_stix_id
 
     return _fold(author_stix_id()) in _authors(obj, _AUTHOR_ID_FIELDS[OPENCTI])
 
 
 def _outbound_system(obj: Mapping[str, Any]) -> bool:
     """An OpenCTI System the outbound inventory sync wrote (its description, #1982 S3)."""
-    from app.services.organization_context_opencti_outbound import SYSTEM_DESCRIPTION
+    from app.services.inventory.outbound_opencti import SYSTEM_DESCRIPTION
 
     return _fold(obj.get("description")) == _fold(SYSTEM_DESCRIPTION)
 

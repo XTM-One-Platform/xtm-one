@@ -25,9 +25,9 @@ NAMES = (
 def _api(state: str, calls: list):
     def api(method, path, token=None, body=None):
         calls.append((method, path, body))
-        if path == "/organization-context" and method == "GET":
+        if path == "/organization" and method == "GET":
             return {"revision": None}
-        if path == "/organization-context" and method == "PUT":
+        if path == "/organization" and method == "PUT":
             return {"revision": 1}
         if path.startswith("/ctem-metrics/posture"):
             return {"context": {"state": state, "missing_fields": [] if state == "complete" else ["software"]}}
@@ -45,8 +45,8 @@ def test_missing_saves_no_profile():
 
 
 def test_complete_saves_every_field_a_ctem_stage_reads():
-    from app.services import organization_context as org_context
     from app.services.ctem_context_scoring import CONTEXT_FIELDS
+    from app.services.organization import profile as org_context
 
     calls: list = []
     ns = _lab_namespace(*NAMES, api=_api("complete", calls), env={"LAB_ORG_CONTEXT": "complete"})
