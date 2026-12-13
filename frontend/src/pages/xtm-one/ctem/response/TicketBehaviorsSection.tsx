@@ -76,11 +76,13 @@ export function TicketBehaviorsSection({ id = TICKET_BEHAVIORS_ANCHOR }: { id?: 
         </span>
       ),
       csv: (b) => nameOf(b),
+      // The Default first, then the teams by name.
+      sortValue: (b) => (b.is_default ? "" : `~${nameOf(b).toLowerCase()}`),
     },
-    { key: "integration", header: "Integration", cell: (b) => integrationName(b) || <span className="text-default-secondary">{t_i18n("None: cases stay in XTM One")}</span>, csv: integrationName },
-    { key: "project", header: "Project", cell: (b) => whereOf(b), csv: whereOf },
-    { key: "assignee", header: "Default assignee", hideBelow: "4xl", cell: (b) => ticketingSyncOf(b.sync).assignee, csv: (b) => ticketingSyncOf(b.sync).assignee },
-    { key: "record_type", header: "Record type", hideBelow: "3xl", cell: recordTypeOf, csv: recordTypeOf },
+    { key: "integration", header: "Integration", hideable: true, sortValue: integrationName, cell: (b) => integrationName(b) || <span className="text-default-secondary">{t_i18n("None: cases stay in XTM One")}</span>, csv: integrationName },
+    { key: "project", header: "Project", hideable: true, sortValue: whereOf, cell: (b) => whereOf(b), csv: whereOf },
+    { key: "assignee", header: "Default assignee", hideable: true, hideBelow: "4xl", sortValue: (b) => ticketingSyncOf(b.sync).assignee, cell: (b) => ticketingSyncOf(b.sync).assignee, csv: (b) => ticketingSyncOf(b.sync).assignee },
+    { key: "record_type", header: "Record type", hideable: true, hideBelow: "3xl", sortValue: recordTypeOf, cell: recordTypeOf, csv: recordTypeOf },
   ];
 
   return (
@@ -109,6 +111,8 @@ export function TicketBehaviorsSection({ id = TICKET_BEHAVIORS_ANCHOR }: { id?: 
         isError={isError}
         onRetry={() => void refetch()}
         exportName="ticket-behaviors"
+        searchFields={(b) => [nameOf(b), integrationName(b), whereOf(b), ticketingSyncOf(b.sync).assignee]}
+        noFilters="One Default plus at most one row per team: the search is the only narrowing it needs."
         emptyLabel={t_i18n("No ticket behaviour yet.")}
         noResultsLabel={t_i18n("No ticket behaviour matches your search.")}
         rowTestId="ctem-ticket-behaviors-row"
