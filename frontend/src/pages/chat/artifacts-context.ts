@@ -108,6 +108,17 @@ export interface ChatArtifacts {
   open: ArtifactOpener;
 }
 
+/**
+ * A new turn of the conversation lets the panel open again: a close holds only
+ * for the turn it was made in, so a later turn's `download_file` opens and
+ * streams in the panel (#5260). Each start of `working` is a new turn.
+ */
+export function useArtifactsTurnStart(working: boolean, dispatch: (action: ArtifactsAction) => void): void {
+  useEffect(() => {
+    if (working) dispatch({ type: "turn-start" });
+  }, [working, dispatch]);
+}
+
 /** The artifacts of the conversation on screen; reset when it changes. */
 export function useChatArtifacts(conversationId: string | null): ChatArtifacts {
   const [state, dispatch] = useReducer(artifactsReducer, EMPTY_ARTIFACTS);

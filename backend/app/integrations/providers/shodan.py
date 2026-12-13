@@ -48,6 +48,9 @@ _SOURCE = "integration:shodan"
 # host with dozens of services can't flood the agent context.
 _MAX_ITEMS = 50
 _MAX_BANNER_CHARS = 600
+# /dns/domain returns the domain's whole subdomain list in one array; print it
+# in windows this wide, each window naming the offset of the next one.
+_MAX_SUBDOMAINS = 1000
 
 
 # ---------------------------------------------------------------------------
@@ -120,6 +123,22 @@ def _format_match(match: dict[str, Any]) -> str:
     if match.get("timestamp"):
         parts.append(f"    seen: {match['timestamp']}")
     return "\n".join(parts)
+
+
+def _format_subdomains(subdomains: list[Any], offset: int) -> str:
+    """One window of a domain's subdomains; a cut names the offset of the next window."""
+    total = len(subdomains)
+    window = subdomains[offset : offset + _MAX_SUBDOMAINS]
+    names = ", ".join(str(s) for s in window)
+    if offset == 0 and len(window) == total:
+        return f"Subdomains ({total}): {names}"
+    if not window:
+        return f"Subdomains ({total}): none at subdomain_offset={offset}"
+    end = offset + len(window)
+    line = f"Subdomains ({total}), showing {offset + 1}-{end}: {names}"
+    if end < total:
+        line += f"\n[Subdomains {end + 1}-{total} not shown - pass subdomain_offset={end}]"
+    return line
 
 
 def _format_facets(facets: dict[str, Any]) -> str:
@@ -305,15 +324,15 @@ def build_tools(
         Uses query credits for filtered searches and pages past the first.
         """
         page = max(page, 1)
-        params: dict[str, Any] = {
-            "query": query,
-            "page": page,
-            "minify": "true" if minify else "false",
-        }
-        if facets:
-            params["facets"] = facets
+        params: dict[str, Any] = {"query": query, "page": page}
+        # Shodan refuses fields with minify=true (400 "Fields and minify are
+        # mutually exclusive"): fields wins and minify is not sent with it.
         if fields:
             params["fields"] = fields
+        else:
+            params["minify"] = "true" if minify else "false"
+        if facets:
+            params["facets"] = facets
         data, err = await _request(
             "get", "/shodan/host/search", f"search hosts for '{query}'", params=params
         )
@@ -777,10 +796,15 @@ def build_tools(
         return "Reverse DNS:\n" + "\n".join(lines)
 
     async def get_shodan_domain_info(
-        domain: str, history: bool = False, type: str = "", page: int = 1
+        domain: str,
+        history: bool = False,
+        type: str = "",
+        page: int = 1,
+        subdomain_offset: int = 0,
     ) -> str:
         """Get subdomains and DNS records for a domain (uses 1 query credit per lookup)."""
         page = max(page, 1)
+        subdomain_offset = max(subdomain_offset, 0)
         params: dict[str, Any] = {"page": page}
         if history:
             params["history"] = "true"
@@ -796,17 +820,17 @@ def build_tools(
             return err
         subdomains = data.get("subdomains") or []
         records = data.get("data") or []
-        out = [
-            f"Domain {data.get('domain', domain)}",
-            f"Subdomains ({len(subdomains)}): {', '.join(subdomains[:40])}",
-        ]
+        out = [f"Domain {data.get('domain', domain)}"]
+        out.append(_format_subdomains(subdomains, subdomain_offset))
         if data.get("tags"):
             out.append(f"Tags: {', '.join(data['tags'][:10])}")
         if records:
-            out.append("\nDNS records:")
+            # Every record of the page is printed: Shodan pages /dns/domain by
+            # 100, and a record cut here would be reachable by no page.
+            out.append(f"\nDNS records ({len(records)} on page {page}):")
             out.extend(
                 f"- {r.get('subdomain') or '@'} {r.get('type')} -> {r.get('value')}"
-                for r in records[:_MAX_ITEMS]
+                for r in records
             )
         if data.get("more"):
             out.append(f"\n[More records available - pass page={page + 1}]")
@@ -975,8 +999,15 @@ def build_tools(
                     "query": {**_str, "description": "Shodan search query with optional filter:value terms"},
                     "facets": {**_str, "description": "Comma-separated facet properties for a summary breakdown, e.g. 'country,org'"},
                     "page": {**_int, "description": "Result page, 100 per page (default 1)", "default": 1},
-                    "minify": {**_bool, "description": "Truncate large banner fields (default true)", "default": True},
-                    "fields": {**_str, "description": "Comma-separated fields to return, e.g. 'ip_str,port,http.title'"},
+                    "minify": {
+                        **_bool,
+                        "description": "Truncate large banner fields (default true); not sent when fields is set",
+                        "default": True,
+                    },
+                    "fields": {
+                        **_str,
+                        "description": "Comma-separated fields to return, e.g. 'ip_str,port,http.title'; excludes minify, fields wins",
+                    },
                 },
                 ["query"],
             ),
@@ -1100,7 +1131,12 @@ def build_tools(
                     "domain": {**_str, "description": "Domain name, e.g. 'cnn.com'"},
                     "history": {**_bool, "description": "Include historical DNS data (default false)", "default": False},
                     "type": {**_str, "description": "Filter by DNS record type", "enum": ["A", "AAAA", "CNAME", "NS", "SOA", "MX", "TXT"]},
-                    "page": {**_int, "description": "Result page, 100 per page (default 1)", "default": 1},
+                    "page": {**_int, "description": "DNS record page, 100 per page (default 1)", "default": 1},
+                    "subdomain_offset": {
+                        **_int,
+                        "description": "First subdomain to list, 1000 per call; the output names the next offset (default 0)",
+                        "default": 0,
+                    },
                 },
                 ["domain"],
             ),
