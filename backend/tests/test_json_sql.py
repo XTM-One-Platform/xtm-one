@@ -189,6 +189,7 @@ def test_the_migrations_spell_the_same_test():
         "o1crq2opencrq1_rename_opengrc_to_opencrq",
         "a2a2intmodel1_a2a_partner_relationship_on_integrations",
         "a2ah2runctx01_repair_unreadable_run_trigger_context",
+        "f5292nodr01_purge_decision_reminders",
     ):
         module = ast.parse(source(BACKEND_DIR / "alembic" / "versions" / f"{stem}.py"))
         [params] = [
