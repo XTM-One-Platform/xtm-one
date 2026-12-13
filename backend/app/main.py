@@ -85,6 +85,7 @@ from app.api.v1 import (
     decision_model,
     decisions,
     desktop_login,
+    domain_settings,
     email_signatures,
     evaluation_training,
     evaluations,
@@ -4950,6 +4951,12 @@ application.include_router(
     prefix="/api/v1/organization-context",
     tags=["organization-context"],
 )
+# #5251: the signals, exposure policy and cases settings, each on its own path.
+application.include_router(domain_settings.signals_router, prefix="/api/v1/signals", tags=["signals"])
+application.include_router(
+    domain_settings.exposure_policy_router, prefix="/api/v1/exposure-policy", tags=["exposure-policy"]
+)
+application.include_router(domain_settings.cases_router, prefix="/api/v1/cases", tags=["cases"])
 application.include_router(
     organizations.router,
     prefix="/api/v1/organizations",

@@ -130,3 +130,27 @@ async def test_a_stale_revision_is_refused(session: _Session):
 def test_an_unknown_domain_is_refused():
     with pytest.raises(ValueError):
         ds._model("organization")
+
+
+def test_each_domain_has_its_own_settings_path():
+    """#5251 slice 2: GET and PUT per domain, off the organization context path."""
+    from app.main import application
+
+    routes = {
+        (method, route.path) for route in application.routes for method in getattr(route, "methods", set()) or set()
+    }
+    for path in ("/api/v1/signals/settings", "/api/v1/exposure-policy", "/api/v1/cases/settings"):
+        assert ("GET", path) in routes, path
+        assert ("PUT", path) in routes, path
+
+
+async def test_a_save_naming_a_field_of_another_domain_is_refused():
+    from fastapi import HTTPException
+
+    from app.api.v1 import domain_settings as api
+
+    body = api.SaveDomainSettingsRequest(settings={"owned_domains": ["acme.io"], "posture_target": 80})
+    with pytest.raises(HTTPException) as refused:
+        await api._save(None, SimpleNamespace(id=uuid.uuid4()), "signals", body)  # type: ignore[arg-type]
+    assert refused.value.status_code == 422
+    assert "posture_target" in refused.value.detail
