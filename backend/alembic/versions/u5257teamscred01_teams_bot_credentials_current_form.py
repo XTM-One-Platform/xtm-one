@@ -19,7 +19,7 @@ Downgrade moves a credential whose tenant is empty back to the two-part form,
 the one the previous release read.
 
 Revision ID: u5257teamscred01
-Revises: u5251orggrp01
+Revises: u5257dashviews01
 Create Date: 2026-12-13 16:00:00.000000
 """
 
@@ -36,7 +36,7 @@ from app.core.migration_ddl import DEFAULT_LOCK_TIMEOUT
 revision: str = "u5257teamscred01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "u5251orggrp01"
+down_revision: str | Sequence[str] | None = "u5257dashviews01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
