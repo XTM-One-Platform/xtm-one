@@ -221,7 +221,7 @@ identified like any asset; the profile has no AI list, no field, category, impor
 - **Sync with OpenAEV**: the assets import reads `/api/ai_targets/search` beside the endpoints; the outbound
   assets sync creates and updates XTM One-owned AI target assets through `/api/ai_targets`, deletes only what it
   created, and never writes a row an OpenAEV inbound sync owns.
-- **Agents** read them with `get_organization(category="assets_exposure", query="category:ai_target")`;
+- **Agents** read them with `search_assets(category=["ai_target"])`;
   the fleet prerequisite is `profile:ai_targets`.
 - **CTEM > Inventory**: no AI tab; the Assets tab filtered on category `ai_target`.
 
@@ -621,8 +621,8 @@ override, kept across syncs; then a CPE a source reported; else `unresolved`). T
 (`derive_tech_stack`, `tech_stack_inventory`, `GET /organization-context/inventory/tech-stack`) is retired:
 the Software tab and `GET /organization-context/software` replace it, and `GET /assets/by-software` lists the
 assets running a product.
-- `get_organization(category="software")` answers the organization's Software entities (synced and
-  hand-typed, with versions, CPE and asset count) once the store holds one, and the profile rows before.
+- `search_software` answers the organization's Software entities (synced and hand-typed, with
+  versions, CPE and asset count); `get_organization` refuses the former `software` category.
   The name `tech_stack` is retired with no alias (Sam, 24 Nov 2026): the category, the rows section, the
   import and sync section and the outbound pairing are all `software`. `s1495swprofile01` turned each profile
   tech stack row into a hand-typed Software (a hand CPE kept as the override) and renamed stored category

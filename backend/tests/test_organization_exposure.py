@@ -483,13 +483,11 @@ def test_the_basic_block_indexes_the_new_categories_by_one_line_and_keeps_its_ca
     from app.services.organization import injection as inj
 
     text = inj.render_summary(_row(FILLED), tracked_count=0)
-    assert "- assets_exposure (assets and exposure): 120 rows;" in text
-    assert "- prioritization_policy (prioritization policy): 3 rows;" in text
     assert "- enterprise_knowledge (procedures and reference documents, read by query): 1 row;" in text
+    # #5331: the inventory and CTEM categories are read with their domain tools, never indexed here.
+    assert "- assets_exposure (" not in text and "- prioritization_policy (" not in text
     assert "web-7" not in text and "CVE-2024-0001" not in text, "rows never in the basic block"
     assert len(text) <= inj.SUMMARY_MAX_CHARS
-    legacy = inj.render_summary(_row(LEGACY), tracked_count=0)
-    assert "- assets_exposure (assets and exposure): not filled" in legacy
 
 
 def test_the_policy_rows_are_its_explicit_rules_only() -> None:
@@ -516,9 +514,7 @@ def test_the_agent_reads_the_ctem_bars_at_their_default_without_filling_the_poli
         {"rule": "pir_min_score_vulnerability", "value": 70, "default": True},
     ]
     assert cats.rows_of(profile, category) == []
-    assert "- prioritization_policy (prioritization policy): not filled" in inj.render_summary(
-        _row(LEGACY), tracked_count=0
-    )
+    assert "- prioritization_policy (" not in inj.render_summary(_row(LEGACY), tracked_count=0)
 
 
 def test_a_bar_set_away_from_its_default_is_read_as_set_and_counted_once() -> None:

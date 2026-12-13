@@ -191,7 +191,7 @@ def with_stack(monkeypatch):
     monkeypatch.setattr(orgs, "list_organizations", _list)
 
 
-async def test_category_star_lists_every_selectable_category_with_its_size(with_stack, tool):
+async def test_category_star_lists_every_selectable_category_with_its_size(with_stack: None, tool: Any) -> None:
     from app.services.organization.categories import DOMAIN_CATEGORIES, SELECTABLE_NAMES
 
     text = await tool(category="*")
@@ -211,7 +211,7 @@ async def test_a_moved_category_is_refused_like_an_unknown_one(with_stack: None,
     assert "DEPRECATED" not in page and '"Product' not in page
 
 
-async def test_a_query_narrows_a_category_and_the_limit_is_bounded(with_stack, tool):
+async def test_a_query_narrows_a_category_and_the_limit_is_bounded(with_stack: None, tool: Any) -> None:
     page = await tool(category="primary_assets", query="erp", limit=1000)
     assert "of 1 matching 'erp'" in page
     assert "End of the category." in page
