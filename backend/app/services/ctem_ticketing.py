@@ -3335,7 +3335,7 @@ async def target_problem(db: AsyncSession, target: Any) -> dict[str, str] | None
         field_name, where = "repository", (getattr(target, "repository", "") or "").strip()
     else:
         field_name, where = "project", project
-    if not where or integration.provider not in ADAPTERS:
+    if not where:
         return None
     checked = await check_target(db, target)
     if checked.ok is False:

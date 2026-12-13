@@ -70,6 +70,13 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         return []
 
     monkeypatch.setattr(organization_pirs, "list_rows", _pirs)
+
+    from app.services import ctem_ticket_behaviors as tb
+
+    async def _behaviors(_db: Any, _org: Any) -> list[Any]:
+        return []
+
+    monkeypatch.setattr(tb, "rows", _behaviors)
     return state
 
 
@@ -87,7 +94,8 @@ async def test_the_signals_settings_answer_their_fields_and_the_intelligence_pol
 
 async def test_the_cases_settings_answer_their_fields(world: SimpleNamespace) -> None:
     out = json.loads(await _handler(CASES_SETTINGS_TOOL)())
-    assert set(out) == set(CASES_FIELDS)
+    # #5258: the ticket behaviours ride along, the Default first (none stored here).
+    assert set(out) == {*CASES_FIELDS, "ticket_behaviors"} and out["ticket_behaviors"] == []
     assert out["case_default_owner"] == "a@example.org"
 
 
