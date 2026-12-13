@@ -32,9 +32,23 @@ interface CasesKanbanProps {
   now: number;
   meId: string | null;
   ownerName: (id: string | null) => string | null;
+  /** The name of a team owning a case alone (#5271). */
+  teamName: (id: string | null | undefined) => string | null;
 }
 
-function KanbanCard({ c, by, now, ownerName }: { c: CtemCaseSummary; by: KanbanColumnsBy; now: number; ownerName: (id: string | null) => string | null }) {
+function KanbanCard({
+  c,
+  by,
+  now,
+  ownerName,
+  teamName,
+}: {
+  c: CtemCaseSummary;
+  by: KanbanColumnsBy;
+  now: number;
+  ownerName: (id: string | null) => string | null;
+  teamName: (id: string | null | undefined) => string | null;
+}) {
   const { t_i18n, intl } = useFormatter();
   const overdue = c.due_at && Date.parse(c.due_at) < now;
   const wait = c.state === "waiting_decision" ? c.waiting_on : null;
@@ -58,7 +72,7 @@ function KanbanCard({ c, by, now, ownerName }: { c: CtemCaseSummary; by: KanbanC
         )}
       </span>
       <span className="min-w-0 content-caption">
-        <CaseOwner name={ownerName(c.owner_user_id)} />
+        <CaseOwner name={ownerName(c.owner_user_id)} team={teamName(c.owner_group_id)} />
       </span>
       {wait && (
         <span className="flex min-w-0 items-center gap-1 content-caption text-feedback-warning-primary" data-testid="ctem-cases-kanban-waits">
@@ -89,7 +103,7 @@ function KanbanCard({ c, by, now, ownerName }: { c: CtemCaseSummary; by: KanbanC
   );
 }
 
-export function CasesKanban({ cases, by, now, meId, ownerName }: CasesKanbanProps) {
+export function CasesKanban({ cases, by, now, meId, ownerName, teamName }: CasesKanbanProps) {
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
   const move = useMoveCtemCase();
@@ -127,7 +141,7 @@ export function CasesKanban({ cases, by, now, meId, ownerName }: CasesKanbanProp
           items: list,
         };
       })}
-      renderCard={(c) => <KanbanCard c={c} by={by} now={now} ownerName={ownerName} />}
+      renderCard={(c) => <KanbanCard c={c} by={by} now={now} ownerName={ownerName} teamName={teamName} />}
     />
   );
 }
