@@ -173,7 +173,7 @@ async def test_a_put_ignores_the_rows_once_the_records_own_them(monkeypatch: pyt
         db=db,
         admin=SimpleNamespace(id=uuid.uuid4()),
     )
-    assert db.committed and answer.ignored_row_fields == ["assets_exposure", "asset_groups"]
+    assert db.committed and "ignored_row_fields" not in answer.model_dump(mode="json")
     assert saved[-1].profile["owned_domains"] == ["example.com"]
     # The stored lists go back untouched, so save_version finds no list change to apply to the records.
     assert saved[-1].profile["assets_exposure"] == oc.parse_profile(stored).model_dump(mode="json")["assets_exposure"]
@@ -192,11 +192,11 @@ async def test_a_put_without_rows_saves_while_a_sync_rewrites_them(monkeypatch: 
         db=db,
         admin=SimpleNamespace(id=uuid.uuid4()),
     )
-    assert db.committed and answer.ignored_row_fields == []
+    assert db.committed
     assert saved[-1].profile["owned_domains"] == ["example.com"]
-    # #1752 slice 3b: the answer carries no row list, only the count read from the records, as GET does.
+    # #1752 slice 3b: the answer carries no row list; #5251 S4a: and no row count.
     assert "assets_exposure" not in answer.profile and "asset_groups" not in answer.profile
-    assert answer.row_counts == {"asset_groups": 0, "assets_exposure": 1}
+    assert "row_counts" not in answer.model_dump(mode="json")
 
 
 @pytest.mark.asyncio

@@ -252,3 +252,41 @@ def test_the_migration_strips_the_copied_keys_only_where_the_row_exists():
     module = _migration()
     assert "EXISTS (SELECT 1 FROM {table}" in module._STRIP
     assert callable(module.strip_profile_settings)
+
+
+def test_the_migration_strips_the_asset_lists_only_once_the_records_are_imported():
+    """#5251 S4a: the records own the asset and group rows; before their import the JSON lists stay."""
+    module = _migration()
+    assert set(module.RECORD_LIST_FIELDS) == oc.RECORD_LIST_FIELDS
+    assert "organization_asset_imports" in module._STRIP_LISTS
+    assert callable(module.strip_record_lists)
+
+
+class _Version(SimpleNamespace):
+    pass
+
+
+async def test_a_profile_without_the_lists_is_never_applied_to_the_records(monkeypatch):
+    """#5251 S4a: a stored profile JSON that no longer carries the lists removes no record on catch-up."""
+    from app.services import organization_asset_records as records
+
+    applied: list[Any] = []
+
+    async def imported_version(_db: Any, _org: Any) -> int:
+        return 1
+
+    async def nothing(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    async def apply(*args: Any, **kwargs: Any) -> None:
+        applied.append(args)
+
+    monkeypatch.setattr(records, "imported_version", imported_version)
+    monkeypatch.setattr(records, "_lock", nothing)
+    monkeypatch.setattr(records, "mark_version", nothing)
+    monkeypatch.setattr(records, "apply_profile_lists", apply)
+    org = uuid.uuid4()
+    await records._catch_up(None, org, _Version(version=2, profile={"name": "Acme"}))  # type: ignore[arg-type]
+    assert applied == []
+    await records._catch_up(None, org, _Version(version=3, profile={"name": "Acme", "assets_exposure": []}))  # type: ignore[arg-type]
+    assert len(applied) == 1

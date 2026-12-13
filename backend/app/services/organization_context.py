@@ -182,6 +182,8 @@ PAGE_ONLY_FIELDS: tuple[str, ...] = ("posture_target",)
 _Strict = ConfigDict(extra="forbid", str_strip_whitespace=True)
 #: The most assets the profile model holds; the records hold more (#1543), the readers get this many.
 PROFILE_ASSET_CAP = 5000
+#: The profile lists the asset records own once imported (#1543): never stored in the profile JSON after (#5251 S4a).
+RECORD_LIST_FIELDS: frozenset[str] = frozenset({"assets_exposure", "asset_groups"})
 
 
 def normalize_regions(value: list[str]) -> list[str]:
@@ -2141,11 +2143,16 @@ async def save_version(
     elif await records.is_imported(db, organization_id):
         if await records.imported_version(db, organization_id) >= next_revision - 1:
             await records.mark_version(db, organization_id, next_revision)
+    # #5251 S4a: once the records hold the asset and group rows, the profile JSON no longer stores a copy.
+    rows_in_records = getattr(profile, "assets_exposure", None) is not None and await records.is_imported(
+        db, organization_id
+    )
     # #2583 point 7: the signal recorders cache the source exclusions; a new profile drops them.
     from app.services.ctem_signal_sources import forget_exclusions
 
     forget_exclusions()
     dumped = profile.model_dump(mode="json")
+    stored_dump = {k: v for k, v in dumped.items() if k not in RECORD_LIST_FIELDS} if rows_in_records else dumped
     merged_sources = {**dict((row.sources or {}) if row is not None else {}), **(sources or {})} or None
     if row is None:
         row = OrganizationProfileRecord(organization_id=organization_id, revision=1)
@@ -2154,13 +2161,16 @@ async def save_version(
         row.revision = next_revision
     # #5251 S2c: the signals, exposure policy and cases settings are stored in their own tables alone;
     # the profile JSON keeps the organization's own fields.
-    row.profile = without_settings(dumped)
+    row.profile = without_settings(stored_dump)
     row.source = source
     row.sources = merged_sources
     row.author_user_id = author_user_id
     await db.flush()
     await write_from_profile(db, organization_id, profile, author_user_id=author_user_id)
-    remember(row, {key: value for key, value in dumped.items() if key not in row.profile})
+    remember(
+        row,
+        {key: value for key, value in dumped.items() if key not in row.profile and key not in RECORD_LIST_FIELDS},
+    )
     await _audit_save(db, row, stored, author_user_id=author_user_id, source=source, summary=audit_summary)
     return row
 

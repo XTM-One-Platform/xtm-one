@@ -3194,8 +3194,9 @@ async def add_to_inventory(
     """
     from app.services import organization_context as org_context
 
-    current = await org_context.current_version(db, organization_id)
-    profile = org_context.parse_profile(org_context.profile_json(current))
+    # The asset lists from the records (#1543): the stored profile JSON no longer holds them (#5251 S4a),
+    # and a save based on an empty list would read every record as removed.
+    _current, profile = await org_context.current_profile(db, organization_id)
     added = inventory_additions(profile, rows)
     version: int | None = None
     if any(added.values()):

@@ -471,7 +471,11 @@ async def _catch_up(db: AsyncSession, organization_id: uuid.UUID, version: Any) 
     if int(version.version) <= await imported_version(db, organization_id):
         return
     await mark_version(db, organization_id, int(version.version))
-    await apply_profile_lists(db, organization_id, _ProfileLists(version.profile), origin="profile", actor="import")
+    stored = version.profile if isinstance(version.profile, Mapping) else {}
+    if "assets_exposure" not in stored and "asset_groups" not in stored:
+        # #5251 S4a: a profile JSON without the lists holds no rows to apply; the records stay as they are.
+        return
+    await apply_profile_lists(db, organization_id, _ProfileLists(stored), origin="profile", actor="import")
 
 
 async def _insert_records(

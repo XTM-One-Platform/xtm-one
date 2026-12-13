@@ -14,6 +14,13 @@ its own (rule 4). Lock profile: every lock-taking DDL runs under
 Once copied, the keys leave the profile JSON (only where the settings row
 exists), so each setting has one home.
 
+The asset and group lists (``assets_exposure``, ``asset_groups``) leave the
+profile JSON of every organization whose asset records are imported
+(``organization_asset_imports``, #1543): the records are their only home and
+the JSON copy was stale since the import. Before the import the lists stay (the
+import reads them). Downgrade leaves them out: the former code reads the
+records once imported and never the JSON copy.
+
 Downgrade writes each settings row back into its organization's profile JSON
 (the settings win over a key the profile still holds), then drops the three
 tables.
@@ -84,6 +91,16 @@ _STRIP = """
       AND EXISTS (SELECT 1 FROM {table} s WHERE s.organization_id = p.organization_id)
 """
 
+# The asset and group lists leave the profile JSON once the asset records own them (#5251 S4a).
+_STRIP_LISTS = """
+    UPDATE organization_profiles p SET profile = p.profile - CAST(:keys AS text[])
+    WHERE p.organization_id = :org AND jsonb_exists_any(p.profile, CAST(:keys AS text[]))
+      AND EXISTS (SELECT 1 FROM organization_asset_imports i WHERE i.organization_id = p.organization_id)
+"""
+
+#: The profile lists the asset records own (``services/organization_context.RECORD_LIST_FIELDS``).
+RECORD_LIST_FIELDS: tuple[str, ...] = ("assets_exposure", "asset_groups")
+
 # Downgrade: the settings row merged back over its organization's profile.
 _COPY_BACK = """
     UPDATE organization_profiles p SET profile = p.profile || s.settings
@@ -142,6 +159,13 @@ def strip_profile_settings(conn: sa.engine.Connection) -> dict[str, int]:
     }
 
 
+def strip_record_lists(conn: sa.engine.Connection) -> int:
+    """The asset and group lists removed from each profile whose asset records are imported; profiles written."""
+    if not _has_table(conn, _PROFILES) or not _has_table(conn, "organization_asset_imports"):
+        return 0
+    return _per_organization(conn, _STRIP_LISTS, _PROFILES, keys=list(RECORD_LIST_FIELDS))
+
+
 def copy_settings_back(conn: sa.engine.Connection) -> dict[str, int]:
     """Each settings row merged back into its organization's profile JSON; rows written per table."""
     if not _has_table(conn, _PROFILES):
@@ -185,6 +209,7 @@ def upgrade() -> None:
     with op.get_context().autocommit_block():
         copy_profile_settings(op.get_bind())
         strip_profile_settings(op.get_bind())
+        strip_record_lists(op.get_bind())
 
 
 def downgrade() -> None:

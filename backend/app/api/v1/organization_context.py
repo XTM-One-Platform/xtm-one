@@ -48,17 +48,6 @@ class OrganizationContextResponse(BaseModel):
     removed_rows: dict[str, list[str]] = {}
     #: Who set each field and why: field -> ``{source, basis}`` (#1773).
     sources: dict[str, Any] | None = None
-    #: On a save: the row fields the request carried and the profile API ignored (#1752):
-    #: the asset and group rows are written through their own row API only.
-    ignored_row_fields: list[str] = Field(
-        default_factory=list,
-        description="Row fields the save carried and ignored: rows are written through /assets and /asset-groups.",
-    )
-    #: How many asset rows and groups the records hold (#1752); ``None`` before their import.
-    row_counts: dict[str, int] | None = Field(
-        default=None,
-        description="Asset rows and groups held, keyed assets_exposure and asset_groups; the rows are read from /assets and /asset-groups.",
-    )
     #: #4283: on a save that changed ``attack_surface.stale_after_days``, the dry run of the CTEM re-scope
     #: against the new threshold (stale_asset signals to withdraw, cases to close); nothing is written.
     stale_threshold_rescope: dict[str, Any] | None = Field(
@@ -117,22 +106,16 @@ def _response(
     removed_rows: dict[str, list[str]] | None = None,
     *,
     profile: org_context.OrganizationProfile | None = None,
-    ignored_row_fields: list[str] | None = None,
-    row_counts: dict[str, int] | None = None,
 ) -> OrganizationContextResponse:
     profile = profile if profile is not None else org_context.parse_profile(org_context.profile_json(row))
-    # #1752 slice 3b: the profile API carries profile fields only. The asset and group rows are read
-    # through their own paged APIs (/assets, /asset-groups); the answer names how many there are.
-    if row_counts is None:
-        row_counts = {name: len(getattr(profile, name)) for name in sorted(_ROW_FIELDS)}
+    # #1752 slice 3b: the profile API carries profile fields only. The asset and group rows are the
+    # Inventory's (/api/v1/inventory/assets, /api/v1/inventory/asset-groups; #5251 S4a: no count here).
     return OrganizationContextResponse(
-        ignored_row_fields=ignored_row_fields or [],
-        row_counts=row_counts,
         revision=row.revision if row else None,
         source=row.source if row else None,
         updated_at=row.updated_at if row else None,
         author_user_id=str(row.author_user_id) if row and row.author_user_id else None,
-        profile=profile.model_dump(mode="json", exclude=set(_ROW_FIELDS)),
+        profile=profile.model_dump(mode="json", exclude=set(org_context.RECORD_LIST_FIELDS)),
         missing_fields=org_context.missing_fields(profile),
         removed_rows=removed_rows or {},
         sources=row.sources if row else None,
@@ -143,11 +126,10 @@ async def _write_answer(
     db: AsyncSession,
     row: OrganizationProfileRecord,
     removed_rows: dict[str, list[str]],
-    ignored: list[str],
 ) -> OrganizationContextResponse:
     """The answer of a PUT: the rows read from the records, as GET and PATCH answer them (#1752)."""
     profile = await org_context.hydrated_profile(db, row) if getattr(row, "organization_id", None) else None
-    return _response(row, removed_rows, profile=profile, ignored_row_fields=ignored)
+    return _response(row, removed_rows, profile=profile)
 
 
 async def _with_threshold_rescope(
@@ -181,17 +163,16 @@ async def get_organization_context(
     """The current profile (empty with every field missing before the first save).
 
     Profile fields only (#1752): no asset or group row, whatever the inventory
-    size; ``row_counts`` names how many there are. The rows are read and written
-    through ``/assets`` and ``/asset-groups``, never through a profile version.
+    size. The rows are read and written through the Inventory API, never through
+    the profile.
     """
     row, profile = await org_context.current_profile(db)
-    counts = await org_context.asset_list_counts(db, row.organization_id if row is not None else None)
     # #5043: the name field shows the primary organization's name (created at startup) until one is saved.
     if not profile.name.strip():
         primary = await get_primary_organization(db)
         if primary is not None and primary.name.strip():
             profile = profile.model_copy(update={"name": primary.name})
-    return _response(row, profile=profile, row_counts=counts)
+    return _response(row, profile=profile)
 
 
 class OrganizationContextInjection(BaseModel):
@@ -419,10 +400,8 @@ async def _lock_base(db: AsyncSession, current: OrganizationProfileRecord | None
     return (await org_context.hydrated_profile(db, current)).model_dump(mode="json")
 
 
-#: The fields a ``PATCH`` never sets: the asset and group rows have their own API since #1543.
-_ROW_FIELDS: frozenset[str] = frozenset({"assets_exposure", "asset_groups"})
-#: The row fields a ``PUT`` ignores once the records own the rows (#1752).
-_IGNORED_ROW_FIELDS: tuple[str, ...] = ("assets_exposure", "asset_groups")
+#: The fields a ``PATCH`` never sets and a ``PUT`` ignores once the records own the rows (#1543, #1752).
+_ROW_FIELDS: frozenset[str] = org_context.RECORD_LIST_FIELDS
 
 
 def _with_rows(
@@ -442,19 +421,18 @@ async def _rows_owned_by_records(db: AsyncSession, current: OrganizationProfileR
     return organization_id is not None and await records.is_imported(db, organization_id)
 
 
-def _stored_rows(submitted: dict[str, Any], stored: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
-    """*submitted* with the row fields of *stored* in place of its own; ``(profile, the row fields it carried)``.
+def _stored_rows(submitted: dict[str, Any], stored: dict[str, Any]) -> dict[str, Any]:
+    """*submitted* with the row fields of *stored* in place of its own (a client's row lists are ignored).
 
     The stored version's lists go back unchanged, so ``save_version`` sees no
     list change and never rewrites a record: a sync running during the save
     cannot turn it into a conflict or a lock refusal (#1752).
     """
-    ignored = [name for name in _IGNORED_ROW_FIELDS if name in submitted]
-    kept = {k: v for k, v in submitted.items() if k not in _IGNORED_ROW_FIELDS}
+    kept = {k: v for k, v in submitted.items() if k not in _ROW_FIELDS}
     for name in _ROW_FIELDS:
         if name in stored:
             kept[name] = stored[name]
-    return kept, ignored
+    return kept
 
 
 async def _rebind_ticketing(db: AsyncSession, before: Any, profile: Any) -> None:
@@ -581,14 +559,13 @@ async def save_organization_context(
                 submitted[key] = stored_json[key]
     current = await org_context.current_version(db)
     _stale_base(body.revision, current)
-    ignored: list[str] = []
     rows_from: org_context.OrganizationProfile | None = None
     stored: dict[str, Any] | None
     if await _rows_owned_by_records(db, current):
         # #1752: the rows are the row API's alone. The request's row lists are ignored and the stored
         # ones kept, so the save never rewrites a record and a sync running meanwhile never refuses it.
         stored = org_context.parse_profile(org_context.profile_json(current)).model_dump(mode="json")
-        submitted, ignored = _stored_rows(submitted, stored)
+        submitted = _stored_rows(submitted, stored)
         rows_from = await org_context.hydrated_profile(db, current)
     else:
         stored = await _lock_base(db, current)
@@ -619,7 +596,7 @@ async def save_organization_context(
             status_code=409, detail="Another save came in at the same time. Reload and save again."
         ) from None
     await db.refresh(row)
-    answer = await _write_answer(db, row, org_context.removed_rows(stored, profile.model_dump(mode="json")), ignored)
+    answer = await _write_answer(db, row, org_context.removed_rows(stored, profile.model_dump(mode="json")))
     return await _with_threshold_rescope(answer, row, before)
 
 

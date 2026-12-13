@@ -98,9 +98,11 @@ async def test_a_profile_save_passes_while_a_sync_holds_the_row_lock(stale_rows:
         async with sessions() as session:
             row, profile = await org_context.current_profile(session, org)
     assert answer.revision == 2
-    assert answer.ignored_row_fields == (["assets_exposure"] if stale_rows else [])
+    assert "ignored_row_fields" not in answer.model_dump(mode="json")
     assert "assets_exposure" not in answer.profile
     assert row is not None and row.revision == 2
+    # #5251 S4a: once the records own the rows, the stored profile JSON keeps no copy of them.
+    assert "assets_exposure" not in row.profile and "asset_groups" not in row.profile
     assert profile.owned_domains == ["example.com"]
     # The sync's write is kept: the save neither reverted nor refused it.
     assert [a.name for a in profile.assets_exposure] == ["laptop-01 renamed by intune"]
