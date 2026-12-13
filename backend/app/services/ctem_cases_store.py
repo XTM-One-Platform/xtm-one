@@ -647,6 +647,8 @@ async def update_case(
     resolution_kind: str | None = None,
     owner_user_id: uuid.UUID | None = None,
     clear_owner: bool = False,
+    team: Any = None,
+    set_team: bool = False,
     due_at: datetime | None = None,
     reason: str | None = None,
     evidence: str | None = None,
@@ -662,6 +664,10 @@ async def update_case(
     written unchanged queues nothing. A move from a closed state back into an open one queues
     ``ctem_case.reopened`` the same way (#4231), one event per reopen.
 
+    *set_team* (#5246) writes the owning team a person chose: *team* (a ``ctem_case_owner.Team``, the
+    case then owned by that team and *owner_user_id* its lead) or ``None`` (no team). Without it, an
+    owner given or cleared drops the team, as before. A team change with the same lead is a change too.
+
     The caller has checked that the actor sees the case and, for a new owner,
     that the owner sees it too (``ctem_cases_view.owner_sees``). Raises
     :class:`ctem_cases.CaseRuleError` when the state rules refuse it; nothing
@@ -671,6 +677,12 @@ async def update_case(
     due_at = rules.as_utc(due_at)
     accepted_until = rules.as_utc(accepted_until)
     new_owner = None if clear_owner else (owner_user_id or case.owner_user_id)
+    previous_team = getattr(case, "owner_group_id", None)
+    if set_team:
+        new_team = team.id if team is not None and new_owner is not None else None
+    else:
+        # A person given or cleared by hand owns the case alone: the routed team no longer does (#2577).
+        new_team = previous_team if new_owner == case.owner_user_id else None
     dismissal: CtemCaseEvent | None = None
     if resolution_kind is not None and state is None:
         raise rules.CaseRuleError("resolution_kind goes with a state change")
@@ -719,7 +731,9 @@ async def update_case(
                 raise rules.CaseRuleError(side.held_close_message(failed))
             side.merge_pending(events, outcomes)
     previous_owner = case.owner_user_id
-    if new_owner != case.owner_user_id:
+    if new_owner != case.owner_user_id or new_team != previous_team:
+        from app.services.ctem_case_owner import manual_evidence
+
         db.add(
             _event(
                 case.id,
@@ -727,12 +741,13 @@ async def update_case(
                 "owner",
                 from_value=str(case.owner_user_id) if case.owner_user_id else None,
                 to_value=str(new_owner) if new_owner else None,
+                # The team a person gave the case to, or kept it in (#5246), read as the basis.
+                evidence=manual_evidence(team if set_team and new_team is not None else None),
                 at=now,
             )
         )
         case.owner_user_id = new_owner
-        # A person given or cleared by hand owns the case alone: the routed team no longer does (#2577).
-        case.owner_group_id = None
+        case.owner_group_id = new_team
         # #5151: the pending decision cards follow the new owner (damped), else its fallback chain.
         from app.services import ctem_decision_routing as decision_routing
 
@@ -813,7 +828,7 @@ async def update_case(
             # is raised after the caller's commit, its id stamped with this reopen, so the owner's
             # "Case opened or reopened" automation runs the case again and files fresh gates.
             _state_event(case, events, now)
-    if new_owner != previous_owner:
+    if new_owner != previous_owner or new_team != previous_team:
         from app.services import ctem_case_loop as loop
 
         # Queued last, so the payload carries the state this same write set (Start: remediating).
@@ -824,6 +839,8 @@ async def update_case(
             to_owner=str(new_owner) if new_owner else None,
             owner_kind=loop.OWNER_KIND_PERSON,
             at=now,
+            from_team=str(previous_team) if previous_team else None,
+            to_team=str(new_team) if new_team else None,
         )
     return case
 

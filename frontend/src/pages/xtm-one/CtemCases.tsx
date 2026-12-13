@@ -54,6 +54,7 @@ import { CaseNextCheckCell, caseNextCheck } from "./ctem/case-next-check";
 import { CaseEvidenceReadCell, caseEvidenceRead } from "./ctem/case-evidence-read";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useMe, useUserDirectoryByIds } from "@/hooks/api/useAuthApi";
+import { useGroups } from "@/hooks/api/useGroupApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useCtemRights } from "@/hooks/useCtemRights";
 import { CTEM_CASE_STATES, useCtemCaseOpening, useCtemCases, type CtemCaseOpenedBy, type CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
@@ -74,6 +75,7 @@ import {
   CASE_STATE_LABEL,
   CasePriorityChip,
   CaseOwner,
+  CaseOwnerTeamLine,
   CaseStateChip,
   CaseToValidateChip,
   useCasesEmptyLabel,
@@ -158,6 +160,9 @@ export default function CtemCases() {
   );
   const { data: owners } = useUserDirectoryByIds(ownerIds);
   const ownerName = (id: string | null) => (id ? (owners?.find((o) => o.id === id)?.full_name ?? null) : null);
+  // The team owning a case (#2577, by hand since #5246), named under its lead in the Owner column.
+  const { data: groups } = useGroups();
+  const teamName = (id: string | null | undefined) => (id ? (groups?.find((g) => g.id === id)?.name ?? null) : null);
 
   // A product that could not be read never yields the all-clear sentence (#12139).
   const empty = useCasesEmptyLabel(data?.details_unavailable, data?.details_unavailable_reasons);
@@ -292,9 +297,14 @@ export default function CtemCases() {
     {
       key: "owner",
       header: "Owner",
-      cell: (c) => <span className="block max-w-[10rem]"><CaseOwner name={ownerName(c.owner_user_id)} /></span>,
+      cell: (c) => (
+        <span className="flex max-w-[10rem] min-w-0 flex-col gap-0.5">
+          <CaseOwner name={ownerName(c.owner_user_id)} />
+          <CaseOwnerTeamLine name={teamName(c.owner_group_id)} />
+        </span>
+      ),
       sortValue: (c) => (ownerName(c.owner_user_id) ?? "").toLowerCase(),
-      csv: (c) => ownerName(c.owner_user_id) ?? "",
+      csv: (c) => [ownerName(c.owner_user_id), teamName(c.owner_group_id)].filter(Boolean).join(" / "),
       hideBelow: "6xl",
       hideable: true,
     },
