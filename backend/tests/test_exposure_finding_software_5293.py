@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""#5293: a vulnerability finding names the software it hits.
+
+The Finding column read ``CVE-2026-74985 151.0.0.0``: the reader's evidence named the software
+(Defender's vendor and software, a dependency's package) and the finding dropped it. The finding
+keeps ``software_vendor`` and ``software_product``; its main value reads the CVE, the software and the
+installed version, and a search on the software name finds it.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from app.services import ctem_code_findings as code
+from app.services import exposure_findings as ef
+
+
+def _defender_row(**over: Any) -> ef.FindingRow:
+    finding = {
+        "external_id": "dev-1:CVE-2026-74985:google/chrome",
+        "cve_id": "CVE-2026-74985",
+        "vendor": "google",
+        "product": "chrome",
+        "version": "151.0.0.0",
+        "severity": "High",
+        "recommended_update": "Update Chrome to 152",
+        "device_id": "dev-1",
+        "device_name": "LAPT-1",
+        "identity_keys": ["dev-1"],
+    } | over
+    fields = code.defender_signal_fields(finding)
+    assert fields is not None
+    row = ef.from_signal_fields(fields, asset_key="dev-1", trigger_path="new_vulnerability")
+    assert row is not None
+    return row
+
+
+def test_a_defender_finding_keeps_the_vendor_and_software_it_hits() -> None:
+    row = _defender_row()
+    assert row.software_vendor == "google"
+    assert row.software_product == "chrome"
+    values = row.values()
+    assert values["software_vendor"] == "google"
+    assert values["software_product"] == "chrome"
+
+
+def test_the_main_value_names_the_cve_the_software_and_its_version() -> None:
+    row = _defender_row()
+    assert row.stored_main_value() == "CVE-2026-74985 chrome 151.0.0.0"
+    assert row.values()["main_value"] == "CVE-2026-74985 chrome 151.0.0.0"
+
+
+def test_a_cve_without_software_or_version_keeps_what_it_has() -> None:
+    assert ef.main_value({"finding_key": "CVE-2024-0001"}) == "CVE-2024-0001"
+    assert ef.main_value({"finding_key": "CVE-2024-0001", "installed_version": "1.2"}) == "CVE-2024-0001 1.2"
+    assert ef.main_value({"finding_key": "CVE-2024-0001", "software_product": "openssl"}) == "CVE-2024-0001 openssl"
+
+
+def test_a_dependency_finding_names_its_package() -> None:
+    assert ef.software_product({"affected_package": "lodash"}) == "lodash"
+    assert ef.software_product({"software": ["Microsoft Edge"], "affected_package": "x"}) == "Microsoft Edge"
+    assert ef.software_product({"software": [" "], "affected_package": "lodash"}) == "lodash"
+    assert ef.software_product({}) == ""
+
+
+def test_the_api_row_carries_the_software() -> None:
+    row = _defender_row()
+    stored = type("Row", (), {})()
+    for key, value in row.values().items():
+        setattr(stored, key, value)
+    for key in ("id", "source_provider", "source_kind", "integration_id", "state", "external_id"):
+        setattr(stored, key, getattr(stored, key, None) or "x")
+    for key in ("first_seen_at", "last_seen_at", "fixed_at", "last_used_at"):
+        setattr(stored, key, None)
+    out = ef.to_dict(stored)
+    assert out["software_vendor"] == "google"
+    assert out["software_product"] == "chrome"
+    assert out["main_value"] == "CVE-2026-74985 chrome 151.0.0.0"
+
+
+def test_a_search_on_the_software_name_matches_the_finding() -> None:
+    clauses = ef.filter_clauses(uuid.uuid4(), ef.FindingFilter(query="Chrome"))
+    sql = " ".join(str(c) for c in clauses)
+    assert "software_product" in sql
+    assert "software_vendor" in sql

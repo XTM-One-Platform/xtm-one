@@ -103,6 +103,9 @@ class ExposureFinding(Base):
     fix_available: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     installed_version: Mapped[str | None] = mapped_column(String(200), nullable=True)
     fixed_version: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    #: #5293: the affected software as its source names it (Defender's vendor and software, a package name).
+    software_vendor: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    software_product: Mapped[str | None] = mapped_column(String(300), nullable=True)
     #: #5230: the CWE ids the source names (``CWE-89``), at most ``exposure_findings.CWES_MAX``; null: none read yet.
     cwes: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     state: Mapped[str] = mapped_column(String(10), nullable=False, default="open")
