@@ -95,7 +95,7 @@ class AssetIndex:
 
 async def asset_index(db: AsyncSession, organization_id: uuid.UUID) -> AssetIndex:
     """The inventory of *organization_id* for :meth:`AssetIndex.resolve`, read once."""
-    from app.services import organization_asset_store as store
+    from app.services.inventory import asset_store as store
 
     index = await store.identifier_index(db, organization_id)
     refs: dict[tuple[str, str], set[uuid.UUID]] = {}
@@ -310,8 +310,6 @@ async def list_for_assets(
                 func.lower(F.finding_key).like(like),
                 func.lower(func.coalesce(F.title, "")).like(like),
                 func.lower(func.coalesce(F.main_value, "")).like(like),
-                func.lower(func.coalesce(F.software_vendor, "")).like(like),
-                func.lower(func.coalesce(F.software_product, "")).like(like),
                 func.lower(F.source_provider).like(like),
             )
         )
