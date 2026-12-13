@@ -432,6 +432,8 @@ export interface AssetFinding {
   kind: string;
   severity: string | null;
   state: "open" | "fixed";
+  /** When its source stopped reporting it (#5287); null while open. */
+  fixed_at: string | null;
   title: string | null;
   source_link: string | null;
   first_seen_at: string | null;
