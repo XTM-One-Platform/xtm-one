@@ -28,7 +28,8 @@ const CONTAINERS: Record<string, number> = {
 
 /** A hand-made tile: a 1 px edge, an inline padding and a radius wider than the DS tile. */
 function isWideTile(classes: string): boolean {
-  if (!/(?:^|\s)rounded-(?:md|lg|xl|2xl|3xl)(?=\s|$)/.test(classes)) return false;
+  // rounded-md is the only wider radius of the migrated scale (count-legacy fails any other).
+  if (!/(?:^|\s)rounded-md(?=\s|$)/.test(classes)) return false;
   if (!/(?:^|\s)border(?=\s|$)/.test(classes)) return false;
   return /(?:^|\s)(?:p|px|py)-[\d.]+(?=\s|$)/.test(classes);
 }
@@ -47,7 +48,7 @@ test("the shared CTEM tile is the design-system tile", () => {
   expect(isWideTile(`${FACT_TILE_CLASS} px-3 py-2`)).toBe(false);
 });
 
-test("no hand-made CTEM tile is drawn on rounded-md or wider", () => {
+test("no hand-made CTEM tile is drawn on rounded-md", () => {
   const counts: Record<string, number> = {};
   for (const path of sourceFiles(CTEM)) {
     const hits = [...readFileSync(path, "utf8").matchAll(CLASS_STRING)].filter((m) => isWideTile(m[1])).length;
@@ -59,7 +60,7 @@ test("no hand-made CTEM tile is drawn on rounded-md or wider", () => {
 test("the wide-tile pattern catches tiles and leaves round shapes and DS tiles alone", () => {
   for (const tile of [
     "flex min-w-0 flex-col gap-1 rounded-md border border-elevation-subtle px-2.5 py-2",
-    "rounded-lg border p-3",
+    "rounded-md border py-1 text-left",
   ]) {
     expect(isWideTile(tile), tile).toBe(true);
   }
