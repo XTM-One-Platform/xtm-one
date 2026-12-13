@@ -1,0 +1,176 @@
+"""signals, exposure policy and cases settings out of the organization profile (#5251)
+
+Adds ``signals_settings``, ``exposure_policy_settings`` and ``cases_settings``
+(``models/domain_settings.py``): one row per organization each, with a
+``revision`` lock. Each organization's profile row (``organization_profiles``)
+gives each table the fields of its domain, copied as they are stored (no
+validation, nothing dropped): the copy is lossless and a row already there is
+kept, so a re-run copies nothing twice.
+
+The copy is bounded: one statement per organization and table, each committed on
+its own (rule 4). Lock profile: every lock-taking DDL runs under
+``terminate_lock_holders`` and ``set_lock_timeout`` (rule 5).
+
+Downgrade writes each settings row back into its organization's profile JSON
+(the settings win over a key the profile still holds), then drops the three
+tables.
+
+Revision ID: s5251domset01
+Revises: p5187orgprof01
+Create Date: 2026-12-13 01:55:00.000000
+"""
+
+from collections.abc import Sequence
+
+import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
+
+from alembic import op
+from app.core.migration_ddl import DEFAULT_LOCK_TIMEOUT, set_lock_timeout, terminate_lock_holders
+
+revision: str = "s5251domset01"
+# NOT a constant: must always be main's CURRENT head, re-pointed whenever main
+# gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
+down_revision: str | Sequence[str] | None = "p5187orgprof01"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
+
+_PROFILES = "organization_profiles"
+
+#: The profile keys each settings table takes, by table (``services/domain_settings.py`` names the same).
+DOMAIN_FIELDS: dict[str, tuple[str, ...]] = {
+    "signals_settings": (
+        "signal_sources",
+        "attack_surface",
+        "evidence_health",
+        "owned_domains",
+        "address_ranges",
+        "asset_identity",
+    ),
+    "exposure_policy_settings": (
+        "prioritization_policy",
+        "validation_sample_groups",
+        "validation_reachability_controls",
+        "posture_target",
+    ),
+    "cases_settings": (
+        "case_attention",
+        "cases_recompute",
+        "case_default_owner",
+        "case_decision_fallback",
+        "ticketing",
+    ),
+}
+
+# The keys of one domain present in one organization's profile become its settings row.
+_COPY = """
+    INSERT INTO {table} (id, organization_id, revision, settings, author_user_id, created_at, updated_at)
+    SELECT gen_random_uuid(), p.organization_id, 1,
+           COALESCE((SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(p.profile) e
+                     WHERE e.key = ANY(:keys)), '{{}}'::jsonb),
+           p.author_user_id, p.created_at, p.updated_at
+    FROM organization_profiles p
+    WHERE p.organization_id = :org
+    ON CONFLICT (organization_id) DO NOTHING
+"""
+
+# Downgrade: the settings row merged back over its organization's profile.
+_COPY_BACK = """
+    UPDATE organization_profiles p SET profile = p.profile || s.settings
+    FROM {table} s
+    WHERE s.organization_id = p.organization_id AND p.organization_id = :org
+"""
+
+
+def _has_table(conn: sa.engine.Connection, name: str) -> bool:
+    return bool(
+        conn.execute(
+            sa.text(
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :n"
+            ),
+            {"n": name},
+        ).scalar()
+    )
+
+
+def _per_organization(conn: sa.engine.Connection, statement: str, table: str, **params: object) -> int:
+    """Run *statement* once per organization holding a profile, each its own committed statement.
+
+    Meant for an autocommit connection: ``lock_timeout`` is set for the session and put back afterwards.
+    """
+    previous = conn.execute(sa.text("SELECT current_setting('lock_timeout')")).scalar()
+    conn.execute(sa.text("SELECT set_config('lock_timeout', :t, false)"), {"t": DEFAULT_LOCK_TIMEOUT})
+    written = 0
+    try:
+        orgs = conn.execute(sa.text("SELECT organization_id FROM organization_profiles ORDER BY 1")).all()
+        for (org,) in orgs:
+            written += conn.execute(sa.text(statement.format(table=table)), {"org": org, **params}).rowcount or 0
+    finally:
+        conn.execute(sa.text("SELECT set_config('lock_timeout', :t, false)"), {"t": previous})
+    return written
+
+
+def copy_profile_settings(conn: sa.engine.Connection) -> dict[str, int]:
+    """Each organization's profile fields of each domain into that domain's table; rows written per table."""
+    if not _has_table(conn, _PROFILES):
+        return {}
+    return {
+        table: _per_organization(conn, _COPY, table, keys=list(keys))
+        for table, keys in DOMAIN_FIELDS.items()
+        if _has_table(conn, table)
+    }
+
+
+def copy_settings_back(conn: sa.engine.Connection) -> dict[str, int]:
+    """Each settings row merged back into its organization's profile JSON; rows written per table."""
+    if not _has_table(conn, _PROFILES):
+        return {}
+    return {table: _per_organization(conn, _COPY_BACK, table) for table in DOMAIN_FIELDS if _has_table(conn, table)}
+
+
+def _create(table: str) -> None:
+    op.create_table(
+        table,
+        sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
+        sa.Column(
+            "organization_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("organizations.id", ondelete="CASCADE", name=f"fk_{table}_organization_id"),
+            nullable=False,
+        ),
+        sa.Column("revision", sa.Integer(), nullable=False, server_default=sa.text("1")),
+        sa.Column("settings", postgresql.JSONB(), nullable=False, server_default=sa.text("'{}'::jsonb")),
+        sa.Column(
+            "author_user_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("users.id", ondelete="SET NULL"),
+            nullable=True,
+        ),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
+        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
+    )
+    op.create_index(f"uq_{table}_organization_id", table, ["organization_id"], unique=True)
+
+
+def upgrade() -> None:
+    conn = op.get_bind()
+    missing = [table for table in DOMAIN_FIELDS if not _has_table(conn, table)]
+    if missing:
+        terminate_lock_holders(conn, "organizations")
+        set_lock_timeout(conn)
+        for table in missing:
+            _create(table)
+    # Commits the CREATE TABLEs first: each organization's copy is its own short transaction.
+    with op.get_context().autocommit_block():
+        copy_profile_settings(op.get_bind())
+
+
+def downgrade() -> None:
+    with op.get_context().autocommit_block():
+        copy_settings_back(op.get_bind())
+    conn = op.get_bind()
+    for table in DOMAIN_FIELDS:
+        if _has_table(conn, table):
+            terminate_lock_holders(conn, table)
+            set_lock_timeout(conn)
+            op.execute(f"DROP TABLE IF EXISTS {table}")

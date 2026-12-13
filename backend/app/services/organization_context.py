@@ -2101,6 +2101,10 @@ async def save_version(
     row.sources = merged_sources
     row.author_user_id = author_user_id
     await db.flush()
+    # #5251: the signals, exposure policy and cases settings are written to their own tables too.
+    from app.services.domain_settings import write_from_profile
+
+    await write_from_profile(db, organization_id, profile, author_user_id=author_user_id)
     await _audit_save(db, row, stored, author_user_id=author_user_id, source=source, summary=audit_summary)
     return row
 
