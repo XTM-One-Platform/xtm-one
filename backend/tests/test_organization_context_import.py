@@ -449,7 +449,7 @@ def test_pirs_merge_adds_and_names():
     assert plan.profile.pir_names == {"p1": "Ransomware", "p2": "Espionage"}
 
 
-def test_software_import_plans_software_entities_never_a_profile_row():
+def test_software_import_plans_software_entities_never_a_profile_row() -> None:
     org = uuid.uuid4()
     rows = [
         oc.SoftwareEntry(product="splunk", source="openaev", external_id="splunk"),
@@ -466,7 +466,7 @@ def test_software_import_plans_software_entities_never_a_profile_row():
     assert "software" not in imp.SOURCED_FIELDS
 
 
-def test_software_import_of_a_failed_read_writes_nothing():
+def test_software_import_of_a_failed_read_writes_nothing() -> None:
     plan = imp.plan_software_import(
         "openaev",
         imp.ReadResult(rows=[oc.SoftwareEntry(product="Splunk")], error="boom"),

@@ -321,6 +321,27 @@ async def test_a_filter_with_several_values_answers_any_of_them() -> None:
     assert none.total == 0
 
 
+async def test_the_facets_count_each_value_given_the_other_filters_5261() -> None:
+    async with _database() as sessions, sessions() as session:
+        org = await _setup(session, [HOST])
+        await sw.create_software(session, org, vendor="Acme", product="Portal", software_type="saas", cpe=PORTAL_CPE)
+        await sw.create_software(session, org, vendor="Splunk", product="Enterprise", source="openaev")
+        await session.commit()
+        every = await sw.software_facets(session, org)
+        hand = await sw.software_facets(session, org, filters={"origin": ["manual"]})
+        from_openaev = await sw.list_software(session, org, source=["openaev"])
+    counts = {name: {f["value"]: f["count"] for f in values} for name, values in every.items()}
+    assert list(every) == list(sw.FACET_FIELDS)
+    assert counts["origin"]["manual"] == 2 and counts["origin"]["synced"] >= 1
+    assert counts["source"]["manual"] == 1 and counts["source"]["openaev"] == 1
+    # A facet ignores its own pick (OR within), the others apply it (AND across).
+    hand_counts = {name: {f["value"]: f["count"] for f in values} for name, values in hand.items()}
+    assert hand_counts["origin"] == counts["origin"]
+    assert sum(hand_counts["type"].values()) == 2
+    assert [s["product"] for s in from_openaev.items] == ["Enterprise"]
+    assert from_openaev.items[0]["origin"] == "manual" and from_openaev.items[0]["sources"] == ["openaev"]
+
+
 async def test_a_synced_software_is_read_only_but_for_its_cpe_override() -> None:
     async with _database() as sessions, sessions() as session:
         org = await _setup(session, [HOST])

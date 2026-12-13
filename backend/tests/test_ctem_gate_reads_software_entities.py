@@ -51,7 +51,7 @@ def stored(monkeypatch):
     return software
 
 
-async def test_a_profile_row_is_never_read_as_software(stored):
+async def test_a_profile_row_is_never_read_as_software(stored: list[dict[str, Any]]) -> None:
     _row, profile = await oc.software_profile(None, ORG)
     assert profile.software == []
 

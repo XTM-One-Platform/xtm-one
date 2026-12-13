@@ -42,7 +42,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import and_, case, delete, distinct, func, or_, select, tuple_, update
+from sqlalchemy import and_, case, delete, distinct, func, or_, select, true, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization_asset import (
@@ -781,6 +781,87 @@ def search_rank(q: str) -> list[Any]:
     return [tier, assets.desc()]
 
 
+#: The facets of the Software tab's filter panel (#5261), as :func:`list_software` filters them.
+FACET_FIELDS: tuple[str, ...] = ("type", "origin", "source", "cpe_state")
+
+
+def _software_where(
+    organization_id: uuid.UUID,
+    *,
+    q: str = "",
+    filters: Mapping[str, str | Sequence[str]] | None = None,
+    vendor: str = "",
+    unknown_version: bool | None = None,
+    skip: str = "",
+) -> list[Any]:
+    """The clauses of a software list: the search, each picked facet (any of its values) but *skip*."""
+    soft = OrganizationSoftware
+    ver = OrganizationSoftwareVersion
+    picked = {name: _values(value) for name, value in (filters or {}).items() if name != skip}
+    where: list[Any] = [soft.organization_id == organization_id]
+    if q.strip():
+        needle = f"%{_key(q)}%"
+        where.append(or_(soft.name_key.like(needle), soft.vendor_key.like(needle), soft.product_key.like(needle)))
+    if types := picked.get("type"):
+        where.append(soft.software_type.in_(types))
+    if vendor.strip():
+        where.append(soft.vendor_key == _key(vendor))
+    if origins := picked.get("origin"):
+        where.append(soft.origin.in_(origins))
+    if states := picked.get("cpe_state"):
+        where.append(soft.cpe_state.in_(states))
+    if sources := picked.get("source"):
+        where.append(or_(*(soft.sources.contains([s]) for s in sources)))
+    unknown_ids = select(ver.software_id).where(
+        ver.organization_id == organization_id, ver.version == identity.UNKNOWN_VERSION
+    )
+    if unknown_version is True:
+        where.append(soft.id.in_(unknown_ids))
+    elif unknown_version is False:
+        where.append(soft.id.not_in(unknown_ids))
+    return where
+
+
+async def software_facets(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    *,
+    q: str = "",
+    filters: Mapping[str, str | Sequence[str]] | None = None,
+) -> dict[str, list[dict[str, Any]]]:
+    """Each value the Software tab filters on with its software count (#5261), as :func:`asset_facets` does.
+
+    A facet's counts apply the search and every OTHER facet's picked values (OR within a
+    facet, AND across), so a count says how many software picking that value would add.
+    """
+    soft = OrganizationSoftware
+    columns = {"type": soft.software_type, "origin": soft.origin, "cpe_state": soft.cpe_state}
+    facets: dict[str, list[dict[str, Any]]] = {}
+    for name, column in columns.items():
+        where = [*_software_where(organization_id, q=q, filters=filters, skip=name), column != ""]
+        rows = (
+            await db.execute(
+                select(column, func.count()).where(*where).group_by(column).order_by(column).limit(MAX_PAGE)
+            )
+        ).all()
+        facets[name] = [{"value": str(value), "count": int(count)} for value, count in rows]
+    # A software lists several sources: one row per source it carries, each software counted once per source.
+    element = func.jsonb_array_elements_text(soft.sources).table_valued("value").render_derived(name="src")
+    rows = (
+        await db.execute(
+            select(element.c.value, func.count(distinct(soft.id)))
+            .select_from(soft)
+            .join(element, true())
+            .where(*_software_where(organization_id, q=q, filters=filters, skip="source"))
+            .group_by(element.c.value)
+            .order_by(element.c.value)
+            .limit(MAX_PAGE)
+        )
+    ).all()
+    facets["source"] = [{"value": str(value), "count": int(count)} for value, count in rows if value]
+    return {name: facets[name] for name in FACET_FIELDS}
+
+
 async def list_software(
     db: AsyncSession,
     organization_id: uuid.UUID,
@@ -788,7 +869,7 @@ async def list_software(
     q: str = "",
     software_type: str | Sequence[str] = "",
     vendor: str = "",
-    source: str = "",
+    source: str | Sequence[str] = "",
     origin: str | Sequence[str] = "",
     cpe_state: str | Sequence[str] = "",
     unknown_version: bool | None = None,
@@ -799,33 +880,20 @@ async def list_software(
 
     A search *q* is ranked by relevance (:func:`search_rank`, #4119), never alphabetically alone.
 
-    *software_type*, *origin* and *cpe_state* take one value or several (any of them, the Software tab's filters).
+    *software_type*, *origin*, *cpe_state* and *source* take one value or several (any of them, the
+    Software tab's filter panel, :func:`software_facets`).
     """
     limit, offset = _limit(limit), max(0, int(offset or 0))
     soft = OrganizationSoftware
     ver = OrganizationSoftwareVersion
     inst = OrganizationAssetSoftware
-    where: list[Any] = [soft.organization_id == organization_id]
-    if q.strip():
-        needle = f"%{_key(q)}%"
-        where.append(or_(soft.name_key.like(needle), soft.vendor_key.like(needle), soft.product_key.like(needle)))
-    if types := _values(software_type):
-        where.append(soft.software_type.in_(types))
-    if vendor.strip():
-        where.append(soft.vendor_key == _key(vendor))
-    if origins := _values(origin):
-        where.append(soft.origin.in_(origins))
-    if states := _values(cpe_state):
-        where.append(soft.cpe_state.in_(states))
-    if source.strip():
-        where.append(soft.sources.contains([source.strip()]))
-    unknown_ids = select(ver.software_id).where(
-        ver.organization_id == organization_id, ver.version == identity.UNKNOWN_VERSION
+    where = _software_where(
+        organization_id,
+        q=q,
+        filters={"type": software_type, "origin": origin, "cpe_state": cpe_state, "source": source},
+        vendor=vendor,
+        unknown_version=unknown_version,
     )
-    if unknown_version is True:
-        where.append(soft.id.in_(unknown_ids))
-    elif unknown_version is False:
-        where.append(soft.id.not_in(unknown_ids))
     total = (await db.execute(select(func.count()).select_from(soft).where(*where))).scalar() or 0
     order: list[Any] = [soft.name_key, soft.id]
     if q.strip():
