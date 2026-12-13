@@ -132,16 +132,20 @@ export function useChatArtifacts(conversationId: string | null): ChatArtifacts {
   }, []);
   const onProgress = useCallback((frame: ArtifactProgressFrame) => {
     if (frame.event === ARTIFACT_SAVED_EVENT) {
-      // A tool stored a text file (an edit's revision, a file the code wrote): it opens
-      // as the artifact's next version now, not when the reply ends (#5248).
+      // An edit's revision: the artifact on screen shows it now, not when the reply
+      // ends (#5248); any other file stays a card the reader opens (#5260).
       const fileId = typeof frame.file_id === "string" ? frame.file_id : null;
       const filename = typeof frame.filename === "string" ? frame.filename : null;
       if (!fileId || !filename) return;
-      void open({ file_id: fileId, filename, download_url: savedFileUrl(fileId) }).catch(() => undefined);
+      void fetchArtifactText(savedFileUrl(fileId))
+        .then((content) => {
+          if (content !== null) dispatch({ type: "saved", fileId, filename, content });
+        })
+        .catch(() => undefined);
       return;
     }
     dispatch({ type: "progress", frame });
-  }, [open]);
+  }, []);
   return useMemo(
     () => ({ state, dispatch, placement, setPlacement, onProgress, open }),
     [state, placement, onProgress, open],
