@@ -15,8 +15,8 @@ from pathlib import Path
 import pytest
 
 from app.services.builtin_tool_aliases import RENAMED_BUILTIN_FUNCTIONS, current_function_name
-from app.services.builtin_tools import organization_context as read_mod
-from app.services.builtin_tools import organization_context_write as write_mod
+from app.services.builtin_tools import organization as read_mod
+from app.services.builtin_tools import organization_write as write_mod
 
 _FORMER_TO_CURRENT = {
     "get_organization_context": "get_organization",

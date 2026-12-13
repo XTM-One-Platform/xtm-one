@@ -148,7 +148,7 @@ def test_the_import_endpoint_is_for_administrators_only() -> None:
     from fastapi.routing import APIRoute
 
     from app.api.deps import require_admin
-    from app.api.v1.organization_context import router
+    from app.api.v1.organization_profile import router
 
     route = next(r for r in router.routes if isinstance(r, APIRoute) and r.path.endswith("/assets/{asset_id}/sbom"))
     assert route.methods == {"POST"}

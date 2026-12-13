@@ -664,7 +664,7 @@ def build_organization_context_write_tools(
         import json
 
         from app.core.database import async_session
-        from app.models.organization_context import OrganizationContextSync
+        from app.models.organization_profile import OrganizationContextSync
         from app.services import module_run_as
         from app.services.audit import log_audit
         from app.services.inventory import sync as osync
@@ -743,7 +743,7 @@ def build_organization_context_write_tools(
         import json
 
         from app.core.database import async_session
-        from app.models.organization_context import OrganizationContextSync
+        from app.models.organization_profile import OrganizationContextSync
         from app.services.audit import log_audit
         from app.services.inventory import sync as osync
 
@@ -837,7 +837,7 @@ def build_organization_context_write_tools(
         import json
 
         from app.core.database import async_session
-        from app.models.organization_context import OrganizationContextSync
+        from app.models.organization_profile import OrganizationContextSync
         from app.services.audit import log_audit
         from app.services.inventory import sync as osync
 

@@ -22,7 +22,7 @@ from app.models.organization_asset import (
     OrganizationAsset,
     OrganizationAssetSource,
 )
-from app.models.organization_context import OrganizationProfileRecord
+from app.models.organization_profile import OrganizationProfileRecord
 from app.services.inventory import asset_records as records
 from app.services.inventory import asset_store as store
 from tests.scratch_database import ALL_TABLES, scratch_database

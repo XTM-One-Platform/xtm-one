@@ -63,10 +63,10 @@ def _manifest(with_weakness: bool) -> Any:
 
 
 def test_the_manifest_says_whether_opencrq_takes_a_weakness() -> None:
-    assert ev.accepts_weakness(_manifest(True))
-    assert not ev.accepts_weakness(_manifest(False))
-    assert not ev.accepts_weakness(None)
-    assert not ev.accepts_weakness(type("M", (), {"procedures": MappingProxyType({})})())
+    assert ev.WEAKNESS_INPUT in ev.evidence_inputs(_manifest(True))
+    assert ev.WEAKNESS_INPUT not in ev.evidence_inputs(_manifest(False))
+    assert ev.evidence_inputs(None) == frozenset()
+    assert ev.evidence_inputs(type("M", (), {"procedures": MappingProxyType({})})()) == frozenset()
 
 
 def test_a_code_flaw_is_pushed_as_a_weakness_and_a_cve_keeps_its_cve() -> None:
@@ -75,7 +75,9 @@ def test_a_code_flaw_is_pushed_as_a_weakness_and_a_cve_keeps_its_cve() -> None:
         finding("f2", "check:tenable-1234"),
         finding("f3", "CVE-2026-1001"),
     ]
-    plan = ev.plan_evidence(findings, ev.asset_key_index(ASSETS), {"a-repo": SA}, {}, weakness=True)
+    plan = ev.plan_evidence(
+        findings, ev.asset_key_index(ASSETS), {"a-repo": SA}, {}, inputs=frozenset({ev.WEAKNESS_INPUT})
+    )
     bodies = {b["externalId"]: b for _, _, b in plan.push}
     assert plan.skipped == {}
     assert bodies["f1"]["weakness"] == "github: js/sql-injection@src/db.ts" and "cveId" not in bodies["f1"]
@@ -91,7 +93,7 @@ def test_a_code_flaw_is_pushed_as_a_weakness_and_a_cve_keeps_its_cve() -> None:
 
 def test_an_opencrq_without_weakness_still_counts_the_non_cve_finding_as_no_cve() -> None:
     plan = ev.plan_evidence(
-        [finding("f1", "code:js/sql-injection")], ev.asset_key_index(ASSETS), {"a-repo": SA}, {}, weakness=False
+        [finding("f1", "code:js/sql-injection")], ev.asset_key_index(ASSETS), {"a-repo": SA}, {}, inputs=frozenset()
     )
     assert plan.push == [] and plan.skipped == {"no_cve": 1}
 
@@ -115,5 +117,6 @@ async def test_served_features_reads_the_weakness_from_the_manifest(monkeypatch:
             return _manifest(_w)
 
         monkeypatch.setattr(pm, "read_manifest", read)
-        assert await out.served_features("https://crq.example", {}) == (True, True, with_weakness)
+        inputs = frozenset({ev.WEAKNESS_INPUT}) if with_weakness else frozenset()
+        assert await out.served_features("https://crq.example", {}) == (True, True, inputs)
         assert await out._served("https://crq.example", {}) == (True, True)

@@ -90,8 +90,8 @@ def test_a_bad_rate_is_refused(bad: dict[str, Any]) -> None:
 
 def test_the_rates_are_not_a_contract_field_and_an_empty_list_dumps_as_before() -> None:
     assert "fx_rates" not in dict(oc.CONTRACT_FIELDS)
-    assert "fx_rates" not in oc.legacy_dump(oc.parse_profile({"currency": "EUR"}))
-    assert oc.legacy_dump(oc.parse_profile({"currency": "EUR", "fx_rates": [_RATE]}))["fx_rates"][0]["rate"] == 0.9
+    assert "fx_rates" not in oc.agent_dump(oc.parse_profile({"currency": "EUR"}))
+    assert oc.agent_dump(oc.parse_profile({"currency": "EUR", "fx_rates": [_RATE]}))["fx_rates"][0]["rate"] == 0.9
 
 
 def test_an_agent_may_set_the_rates_on_the_primary_profile() -> None:

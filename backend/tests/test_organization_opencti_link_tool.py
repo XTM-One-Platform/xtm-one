@@ -16,7 +16,7 @@ import pytest
 
 from app.services import organizations as orgs
 from app.services.builtin_tools import build_organization_context_write_tools
-from app.services.builtin_tools import organization_context_write as module
+from app.services.builtin_tools import organization_write as module
 from app.services.organization import categories as cats
 from app.services.organization import opencti as organization_opencti
 from app.services.organization.agent_tools import OPENCTI_LINK_TOOL

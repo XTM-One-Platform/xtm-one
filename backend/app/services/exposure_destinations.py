@@ -178,7 +178,7 @@ def card_state(*, connected: bool, supported: bool, sync: Any | None, module: st
 
 async def module_sync(db: AsyncSession, module: str) -> Any | None:
     """The findings push to *module* (the oldest when several were saved), or ``None`` (#5082: never its inventory sync)."""
-    from app.models.organization_context import OrganizationContextSync as S
+    from app.models.organization_profile import OrganizationContextSync as S
 
     return (
         (
@@ -387,7 +387,7 @@ async def enable(db: AsyncSession, module: str, *, run_as: uuid.UUID, finding: M
     findings it now selects, the ones it no longer does) reaches the module within minutes; a paused
     destination keeps its pause and schedule (Resume is the control that resumes it).
     """
-    from app.models.organization_context import OrganizationContextSync
+    from app.models.organization_profile import OrganizationContextSync
     from app.services.inventory import sync as syncs
 
     sync = await module_sync(db, module)

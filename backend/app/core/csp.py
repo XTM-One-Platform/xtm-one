@@ -95,7 +95,10 @@ BASE_DIRECTIVES: Mapping[str, tuple[str, ...]] = {
     "worker-src": ("'self'", "blob:"),
     # A deck's ``video`` block plays a YouTube (privacy-enhanced mode) or Vimeo
     # link in the provider's own player; no other origin is framed
-    # (``presentation_spec.VIDEO_EMBED_ORIGINS``).
+    # (``presentation_spec.VIDEO_EMBED_ORIGINS``). The runnable preview of a
+    # chat HTML artifact is ``'self'``: ``/api/v1/chat/artifacts/frame``, a
+    # shell with its own policy (``chat_artifacts.ARTIFACT_FRAME_POLICY``,
+    # #5248); a blob: frame would inherit this policy and run no script.
     "frame-src": ("'self'", "https://www.youtube-nocookie.com", "https://player.vimeo.com"),
     "object-src": ("'none'",),
     "base-uri": ("'self'",),

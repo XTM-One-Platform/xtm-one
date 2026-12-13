@@ -130,7 +130,7 @@ def test_update_organization_refuses_a_ctem_setting_and_names_its_write() -> Non
 
 
 async def test_update_organization_refuses_before_any_write(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services.builtin_tools import organization_context_write as module
+    from app.services.builtin_tools import organization_write as module
 
     async def _must_not_run(*_args: Any, **_kwargs: Any) -> Any:  # pragma: no cover - refused first
         raise AssertionError("apply_changes reached for a CTEM setting")

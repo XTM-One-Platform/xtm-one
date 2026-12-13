@@ -62,7 +62,7 @@ def test_the_setting_is_never_in_the_always_on_block() -> None:
     profile = oc.parse_profile(
         {"name": "Acme", "validation_sample_groups": [{"platform": "Windows", "asset_group_id": "g"}]}
     )
-    assert "validation_sample_groups" not in oc.legacy_dump(profile)
+    assert "validation_sample_groups" not in oc.agent_dump(profile)
 
 
 def test_the_index_names_the_sample_groups_only_once_set() -> None:

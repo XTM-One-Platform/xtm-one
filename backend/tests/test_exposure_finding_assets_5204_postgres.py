@@ -27,7 +27,7 @@ from app.models.exposure_finding import ExposureFinding
 from app.models.organization import Organization
 from app.models.organization_asset import OrganizationAsset
 from app.models.organization_asset_record import OrganizationAssetGroupMember, OrganizationAssetRecord
-from app.models.organization_context import OrganizationProfileRecord
+from app.models.organization_profile import OrganizationProfileRecord
 from app.services import exposure_finding_assets as links
 from app.services import exposure_findings as ef
 from app.services.inventory import asset_records as records

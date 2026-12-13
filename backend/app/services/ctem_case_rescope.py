@@ -1277,7 +1277,7 @@ async def _refile_for_executor(
 
 
 async def _sync_ids(db: AsyncSession) -> set[str]:
-    from app.models.organization_context import OrganizationContextSync
+    from app.models.organization_profile import OrganizationContextSync
 
     return {str(i) for i in (await db.execute(select(OrganizationContextSync.id))).scalars()}
 

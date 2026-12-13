@@ -219,7 +219,7 @@ def test_the_stored_profile_json_keeps_no_settings_field():
 
 
 def test_full_profile_lays_the_attached_settings_over_the_stored_json():
-    from app.models.organization_context import OrganizationProfileRecord
+    from app.models.organization_profile import OrganizationProfileRecord
 
     row = OrganizationProfileRecord(organization_id=uuid.uuid4(), revision=3, profile={"name": "Acme"})
     assert row.full_profile == {"name": "Acme"}  # never attached: the JSON as stored
@@ -232,7 +232,7 @@ def test_full_profile_lays_the_attached_settings_over_the_stored_json():
 
 
 async def test_an_attached_row_is_read_without_another_query(monkeypatch):
-    from app.models.organization_context import OrganizationProfileRecord
+    from app.models.organization_profile import OrganizationProfileRecord
 
     async def no_read(_db: Any, _org: object) -> dict[str, Any]:
         raise AssertionError("the attached row is read again")

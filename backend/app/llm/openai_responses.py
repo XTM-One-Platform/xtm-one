@@ -30,6 +30,7 @@ from app.llm.model_capabilities import (
     refuses_effort_none,
 )
 from app.llm.openai_compat import create_without_refused_temperature
+from app.tools.artifact_stream import report_tool_call_delta, tool_call_deltas_wanted
 from app.tools.base import ToolCall, ToolDefinition
 
 logger = logging.getLogger(__name__)
@@ -275,7 +276,9 @@ async def responses_chat(
     """One chat call through ``client.responses.create``.
 
     With *stream*, text deltas reach *on_token* while no function call has
-    started and reasoning summary deltas reach ``on_thinking``; the answer is
+    started, reasoning summary deltas reach ``on_thinking`` and function call
+    argument deltas reach the tool-call delta sink (the live document view of
+    ``app.tools.artifact_stream``); the answer is
     read off the final ``response.completed`` (or ``response.incomplete``)
     event. Transient errors are retried only while nothing has been emitted.
     """
@@ -310,6 +313,8 @@ async def responses_chat(
         final: object = None
         text: list[str] = []
         calling = False
+        # A function_call item's id -> (call id, name): the argument deltas name the item only.
+        calls: dict[str, tuple[str, str]] = {}
         async for event in events:
             kind = _field(event, "type")
             if kind == "response.output_text.delta":
@@ -324,8 +329,17 @@ async def responses_chat(
                     emitted = True
                     await on_thinking(delta)
             elif kind == "response.output_item.added":
-                if _field(_field(event, "item"), "type") == "function_call":
+                item = _field(event, "item")
+                if _field(item, "type") == "function_call":
                     calling = True
+                    call_id = str(_field(item, "call_id") or _field(item, "id") or "")
+                    calls[str(_field(item, "id") or call_id)] = (call_id, str(_field(item, "name") or ""))
+            elif kind == "response.function_call_arguments.delta":
+                fragment = str(_field(event, "delta") or "")
+                if fragment and tool_call_deltas_wanted():
+                    item_id = str(_field(event, "item_id") or "")
+                    call_id, name = calls.get(item_id, (item_id, ""))
+                    await report_tool_call_delta(call_id, name, fragment)
             elif kind in ("response.completed", "response.incomplete"):
                 final = _field(event, "response")
             elif kind in ("response.failed", "error"):

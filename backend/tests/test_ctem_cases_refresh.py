@@ -289,4 +289,4 @@ def test_the_interval_stays_out_of_the_legacy_dump_and_the_agent_block():
     assert "cases_recompute" in oc.EXPOSURE_FIELDS
     profile = oc.parse_profile({"name": "Acme", "cases_recompute": {"interval_minutes": 30}})
     assert profile.cases_recompute.interval_minutes == 30
-    assert "cases_recompute" not in oc.legacy_dump(profile)
+    assert "cases_recompute" not in oc.agent_dump(profile)
