@@ -27,11 +27,11 @@ from app.models.exposure_finding import ExposureFinding
 from app.models.organization import Organization
 from app.models.organization_asset import OrganizationAsset
 from app.models.organization_asset_record import OrganizationAssetGroupMember, OrganizationAssetRecord
-from app.models.organization_context import OrganizationProfileRecord
+from app.models.organization_profile import OrganizationProfileRecord
 from app.services import exposure_finding_assets as links
 from app.services import exposure_findings as ef
-from app.services import organization_asset_records as records
-from app.services import organization_asset_store as store
+from app.services.inventory import asset_records as records
+from app.services.inventory import asset_store as store
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -231,14 +231,6 @@ async def test_the_asset_and_group_reads_page_sort_count_and_stay_in_the_organiz
         assert [f["severity"] for f in by_severity["items"]] == ["critical", "high", "low"]
         only_open = await links.list_for_assets(session, org, srv1, states=["open"])
         assert only_open["total"] == 2 and only_open["counts"] == {"open": 2, "fixed": 1}
-        # #5284: the Kind and Severity filters narrow the page, its total and the state counts alike.
-        critical = await links.list_for_assets(session, org, srv1, severities=["critical"])
-        assert [f["finding_key"] for f in critical["items"]] == ["CVE-2026-0001"]
-        assert critical["total"] == 1 and critical["counts"] == {"open": 1, "fixed": 0}
-        no_secret = await links.list_for_assets(session, org, srv1, kinds=["secret"])
-        assert no_secret["total"] == 0 and no_secret["items"] == []
-        vulns = await links.list_for_assets(session, org, srv1, kinds=["vulnerability"], severities=["high", "low"])
-        assert vulns["total"] == 2
 
         await records.write_rows(
             session,

@@ -34,6 +34,10 @@ Rules here, no model call, run by the scheduled case sweep
   running assignment run ordered by the case id or by one of its ``ctem:`` gate
   keys, or a pending background task such a run spawned, keeps it out of both
   branches. Once the run ends with nothing filed, the next sweep raises it.
+- An open case no loop run worked for :func:`stall_hours`, in its state for as long,
+  that waits on neither, is stalled whatever its activity, once per window (#5306):
+  a loop run that ended on a refused gate card leaves the case waiting on nobody
+  while its signals keep joining it.
 - A ``ctem_case.stalled`` event delivered after the stall stopped holding (the
   case gained a gate, a reminder, a re-test item, another loop run, a newer case
   event, or closed) is dropped at run start at zero tokens (:func:`stale_stall`).
@@ -44,7 +48,7 @@ from __future__ import annotations
 import logging
 import os
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -118,23 +122,15 @@ def waiting_on(case_id: str, gate_keys: Iterable[str], timer_keys: Iterable[str]
     return NOBODY
 
 
-def reminder_action(payload: object, clean: Callable[[str], str | None] | None = None) -> str | None:
-    """The step a loop reminder defers, from its payload's ``action`` (else ``note``, ``reason``), capped; ``None`` when none.
-
-    *clean* runs on the whole text BEFORE the cap (#5284): a cap first can cut an id in two and leave a
-    fragment no cleaner recognises ("(case -cf50-4999-a896-e789201...").
-    """
+def reminder_action(payload: object) -> str | None:
+    """The step a loop reminder defers, from its payload's ``action`` (else ``note``, ``reason``), capped; ``None`` when none."""
     if not isinstance(payload, dict):
         return None
     for field in NEXT_CHECK_ACTION_FIELDS:
         value = payload.get(field)
         if isinstance(value, str) and value.strip():
-            text: str | None = " ".join(value.split())
-            if clean is not None:
-                text = clean(text or "")
-                if not text:
-                    return None
-            if text and len(text) > NEXT_CHECK_ACTION_MAX:
+            text = " ".join(value.split())
+            if len(text) > NEXT_CHECK_ACTION_MAX:
                 text = text[: NEXT_CHECK_ACTION_MAX - 3].rstrip() + "..."
             return text
     return None
@@ -146,12 +142,7 @@ def _iso(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def next_check_of(
-    due_at: object,
-    payload: object,
-    sla_due_at: object = None,
-    clean: Callable[[str], str | None] | None = None,
-) -> dict[str, Any] | None:
+def next_check_of(due_at: object, payload: object, sla_due_at: object = None) -> dict[str, Any] | None:
     """``{kind: "time", due_at, action, after_sla}`` for one armed reminder (#4309); ``None`` without a due time.
 
     ``after_sla``: the reminder falls after the case's SLA due date, so the deferral lands past the breach.
@@ -166,7 +157,7 @@ def next_check_of(
             after = datetime.fromisoformat(due) > datetime.fromisoformat(sla)
         except ValueError:
             after = False
-    return {"kind": TIME, "due_at": due, "action": reminder_action(payload, clean), "after_sla": after}
+    return {"kind": TIME, "due_at": due, "action": reminder_action(payload), "after_sla": after}
 
 
 async def armed_reminders(db: AsyncSession, case_ids: Iterable[object]) -> dict[str, tuple[datetime, dict[str, Any]]]:
@@ -223,11 +214,7 @@ async def with_next_check(db: AsyncSession, rows: list[dict[str, Any]]) -> None:
         armed = reminders.get(str(row.get("id")))
         if armed is None:
             continue
-        from app.services.ctem_case_header_text import header_text
-
-        # The header draws the step in plain words (#5284): no id, no internal step of the loop, cleaned
-        # on the whole text before the cap so no id is cut in two.
-        check = next_check_of(armed[0], armed[1], row.get("sla_due_at"), header_text)
+        check = next_check_of(armed[0], armed[1], row.get("sla_due_at"))
         if check is not None:
             row["next_check"] = check
 
@@ -393,6 +380,25 @@ def _validating_without_retest(case_id_text: ColumnElement[str], cutoff: datetim
     return and_(CtemCase.state == VALIDATING, CtemCase.state_since <= cutoff, ~retest, ~raised)
 
 
+def _unworked_since(case_id_text: ColumnElement[str], cutoff: datetime) -> ColumnElement[bool]:
+    """SQL: an open case in its state since *cutoff* or earlier, no loop run of it created since *cutoff*, not raised since (#5306).
+
+    A loop run that ends filing nothing (a gate card refused, no reminder armed) leaves the case waiting on
+    nobody, but the signals, members and notes that keep joining it are case activity: the idle branch never
+    selects it, and nothing wakes it. This branch raises it once per stall window whatever its activity, the
+    way a validating case without its re-test item is raised (#4802). A case a run worked in the window, or
+    one that entered its state less than one window ago, is never raised by it.
+    """
+    from app.models.assignment import AssignmentRun
+
+    run = aliased(AssignmentRun)
+    worked = exists().where(run.created_at > cutoff, _run_of_case(run, case_id_text))
+    raised = exists().where(
+        CtemCaseEvent.case_id == CtemCase.id, CtemCaseEvent.kind == STALLED, CtemCaseEvent.at > cutoff
+    )
+    return and_(CtemCase.state_since <= cutoff, ~worked, ~raised)
+
+
 def _cancel_holds(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     """SQL: a person cancelled the case's remediation decision and no fact changed since (#4312)."""
     from app.models.work_item import WorkItem
@@ -460,6 +466,8 @@ async def sweep_stalled(
                         # A validating case with no open re-test item is raised whatever its activity
                         # once it has been validating for one window (#4802, #4853).
                         _validating_without_retest(case_id_text, cutoff),
+                        # A case no loop run worked for one window is raised whatever its activity (#5306).
+                        _unworked_since(case_id_text, cutoff),
                     ),
                     ~_waits_on_someone(case_id_text),
                     # A loop run (or its background task) still working the case is no stall (#4885).

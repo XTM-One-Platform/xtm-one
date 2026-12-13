@@ -64,8 +64,6 @@ CTEM_CASE_TOOL_NAMES: tuple[str, ...] = (
     "clone_ctem_case",
     "record_ctem_case_detection_gap",
     "rescope_ctem_cases",
-    "list_ctem_case_header_texts",
-    "rewrite_ctem_case_header_texts",
 )
 _SOURCE = "builtin:ctem_cases"
 #: Seconds one ``bulk_update_ctem_cases`` call spends on cases (#4579), below the agent tool limit:
@@ -191,7 +189,7 @@ CASE_ID_HINT = "case_id is the id list_ctem_cases answers, or its first 8+ chara
 
 def case_id_shape_error(value: object, name: str = "case_id") -> str:
     """``""`` when *value* is a full case id or an 8+ hex prefix, else the refusal (#4245); reads nothing."""
-    from app.services.organization_asset_store import id_prefix
+    from app.services.inventory.asset_store import id_prefix
 
     text = str(value or "").strip()
     if _uuid(text) is not None or id_prefix(text) is not None:
@@ -895,6 +893,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         offset: int = 0,
         asset: str = "",
         signal_type: list[str] | str | None = None,
+        owner_group_id: str = "",
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_cases_store as store
@@ -929,6 +928,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     state=state or None,
                     priority=priority or None,
                     owner_user_id=str(owner) if owner else None,
+                    # A team owns a case alone (#5271): the cases of one team.
+                    owner_group_id=str(team) if (team := _uuid(owner_group_id)) else None,
                     # The cases on one asset (#2103): a duplicate check reads them all in one call.
                     asset=str(asset or "").strip() or None,
                     signal_type=signal_types or None,
@@ -1371,6 +1372,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             "title": case.title,
                             "state": case.state,
                             "owner_user_id": str(case.owner_user_id) if case.owner_user_id else None,
+                            # A team owns a case alone (#5271): its group id, the person then null.
+                            "owner_group_id": str(gid) if (gid := getattr(case, "owner_group_id", None)) else None,
                             "due_at": case.due_at,
                             "changed": sorted(
                                 name
@@ -1914,7 +1917,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
 
     async def _opencrq_readable(db: AsyncSession) -> bool:
         """Whether the acting user may read OpenCRQ figures (the option figures are left out otherwise)."""
-        from app.services.organization_context_opencrq import _opencrq_connection
+        from app.services.inventory.opencrq_primary_assets import _opencrq_connection
 
         try:
             return not isinstance(await _opencrq_connection(db, str(scope)), str)
@@ -1961,18 +1964,18 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         return gate_waits(level, gate), f"{by}, {source}", effective_level(level)
 
     async def _approval_threshold(db: AsyncSession, org_id: uuid.UUID | None) -> float | None:
-        from app.services import organization_context as org_context
+        from app.services.organization import profile as org_context
 
         row = await org_context.current_version(db, org_id)
-        return org_context.parse_profile(row.profile if row else {}).risk_appetite.approval_threshold
+        return org_context.parse_profile(org_context.profile_json(row)).risk_appetite.approval_threshold
 
     async def _currency(db: AsyncSession, org_id: uuid.UUID | None) -> str:
         """The organization profile's currency the option figures read in (#1598); empty when it names none."""
-        from app.services import organization_context as org_context
+        from app.services.organization import profile as org_context
 
         try:
             row = await org_context.current_version(db, org_id)
-            return org_context.parse_profile(row.profile if row else {}).currency or ""
+            return org_context.parse_profile(org_context.profile_json(row)).currency or ""
         except Exception:  # the card is written whatever the profile answers
             logger.info("Organization currency unavailable for the remediation ask", exc_info=True)
             return ""
@@ -1980,14 +1983,14 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
     async def _figure_currency(db: AsyncSession, org_id: uuid.UUID | None, given: str) -> Any:
         """The figures' currency (*given*, else the profile's) and its reference rate into the profile's (#3068)."""
         from app.services import ctem_remediation_decision as decision_rules
-        from app.services import organization_context as org_context
+        from app.services.organization import profile as org_context
 
         profile = await _currency(db, org_id)
         rate = None
         if given and profile and given.strip().upper() != profile:
             try:
                 row = await org_context.current_version(db, org_id)
-                rate = org_context.reference_rate(org_context.parse_profile(row.profile if row else {}), given)
+                rate = org_context.reference_rate(org_context.parse_profile(org_context.profile_json(row)), given)
             except Exception:  # no rate read: the threshold comparison is unknown, never made
                 logger.info("Reference rate unavailable for the remediation decision", exc_info=True)
         return decision_rules.figure_currency(given, profile, rate)
@@ -3055,89 +3058,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         )
         return dict(item or {})
 
-    async def _header_texts(only_needing: bool = True, limit: int = 20, offset: int = 0) -> str:
-        """The header texts of the cases the acting person sees, open and closed (#5284)."""
-        from app.core.database import async_session
-        from app.services import ctem_case_header_rewrite as header
-        from app.services import ctem_cases_store as store
-        from app.services import ctem_cases_view as view_of
-
-        page_size = max(1, min(int(limit or 20), 50))
-        start = max(0, int(offset or 0))
-        try:
-            async with async_session() as db:
-                org_id, vertical = await _context(db)
-                if org_id is None or scope is None:
-                    return "No organization is set up yet: there are no cases."
-                cases = await store.list_cases(db, organization_id=org_id, vertical=vertical)
-                try:
-                    view = await view_of.viewer_view(db, str(scope), vertical, stale_ok=True)
-                except view_of.ViewRebuildingError as exc:
-                    return f"Not available yet: {exc} Nothing is wrong with the cases; do not guess them."
-                seen = {row["id"] for row in view_of.list_for_viewer(cases, view, limit=len(cases) + 1, offset=0)[0]}
-                visible = [c for c, _members in cases if str(c.id) in seen]
-                history = await store.events_of(db, [c.id for c in visible])
-                rows: list[dict[str, Any]] = []
-                for case in visible:
-                    timer = await header.armed_reminder(db, case.id)
-                    texts = header.header_texts(case, history.get(case.id, []), timer.payload if timer else None)
-                    if only_needing and not texts["needs_rewrite"]:
-                        continue
-                    rows.append({"id": str(case.id), "title": case.title, "state": case.state, **texts})
-                page = rows[start : start + page_size]
-                answer: dict[str, Any] = {"matched": len(rows), "cases": page}
-                if start + page_size < len(rows):
-                    answer["next_offset"] = start + page_size
-                return _dump(answer)
-        except Exception as exc:
-            return case_read_failed(
-                exc,
-                "CTEM case header read failed",
-                "Error: the cases could not be read right now. Say so; do not guess them.",
-            )
-
-    async def _rewrite_header(case_id: str = "", texts: dict[str, Any] | None = None) -> str:
-        """Rewrite the header texts of one case, audited on its history (#5284)."""
-        from app.core.database import async_session
-        from app.services import ctem_case_header_rewrite as header
-        from app.services import ctem_cases_store as store
-
-        if not str(case_id or "").strip():
-            return CASE_ID_HINT
-        changes = {str(k): v for k, v in (texts or {}).items() if v is not None}
-        refused = header.refusals(changes)
-        if refused:
-            return "Refused: " + " ".join(refused) + " Nothing was changed."
-        try:
-            async with async_session() as db:
-                org_id, vertical = await _context(db)
-                wanted = None
-                if org_id and scope:
-                    wanted, why = await write_case_id(db, case_id, org_id)
-                    if wanted is None:
-                        return why
-                shown = await _shown(db, wanted, org_id, vertical, lock=True) if org_id and scope and wanted else None
-                if shown is None:
-                    return await missing_case_answer(db, case_id, wanted, org_id if scope else None)
-                case, rows, _ = shown
-                view_only = await _view_only(db, rows, vertical)
-                if view_only:
-                    return view_only
-                events = (await store.events_of(db, [case.id])).get(case.id, [])
-                outcome = await header.rewrite(db, case, events, changes, actor=agent_id)
-                if outcome["changed"]:
-                    await db.commit()
-                timer = await header.armed_reminder(db, case.id)
-                after = (await store.events_of(db, [case.id])).get(case.id, [])
-                now_texts = header.header_texts(case, after, timer.payload if timer else None)
-                return _dump({"id": str(case.id), "title": case.title, **outcome, **now_texts})
-        except Exception:
-            logger.warning("CTEM case header rewrite failed", exc_info=True)
-            return "Error: the header texts could not be rewritten right now. Say so; nothing was changed."
-
     executor = CallableToolExecutor()
-    executor.register("list_ctem_case_header_texts", _header_texts)
-    executor.register("rewrite_ctem_case_header_texts", _rewrite_header)
     executor.register("record_ctem_case_detection_gap", _detection_gap)
     executor.register("bulk_update_ctem_cases", _bulk_update)
     executor.register("rescope_ctem_cases", _rescope)
@@ -3167,6 +3088,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "state": state_enum,
                     "priority": {"type": "string", "enum": ["critical", "high", "medium", "low"]},
                     "owner_user_id": {"type": "string", "description": "Cases this user owns."},
+                    "owner_group_id": {"type": "string", "description": "Cases this team (group id) owns."},
                     "asset": {"type": "string", "description": "Cases with an issue on this asset."},
                     "signal_type": {
                         "type": "array",
@@ -3646,35 +3568,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "cursor": {"type": "string"},
                     "dry_run": {"type": "boolean"},
                 },
-            },
-            source=_SOURCE,
-        ),
-        ToolDefinition(
-            name="list_ctem_case_header_texts",
-            description="Header texts of every case (open, closed) and needs_rewrite: fields with an id or loop step.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "only_needing": {"type": "boolean"},
-                    "limit": {"type": "integer"},
-                    "offset": {"type": "integer"},
-                },
-            },
-            source=_SOURCE,
-        ),
-        ToolDefinition(
-            name="rewrite_ctem_case_header_texts",
-            description="Rewrite one case's header texts in plain words (no id, tool name, loop step); audited.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "case_id": {"type": "string"},
-                    "texts": {
-                        "type": "object",
-                        "description": "product_label, threat_package_name, evidence_read, next_check_action: 200 chars max.",
-                    },
-                },
-                "required": ["case_id", "texts"],
             },
             source=_SOURCE,
         ),

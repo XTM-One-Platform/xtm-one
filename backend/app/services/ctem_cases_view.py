@@ -1428,7 +1428,7 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "state": case.state,
         "state_since": case.state_since.isoformat() if case.state_since else None,
         "owner_user_id": str(case.owner_user_id) if case.owner_user_id else None,
-        # The platform group owning the case as a team (#2577); the person owner is its lead.
+        # The platform group owning the case as a team (#2577); ``owner_user_id`` is then None (#5271).
         "owner_group_id": str(gid) if (gid := getattr(case, "owner_group_id", None)) else None,
         "due_at": case.due_at.isoformat() if case.due_at else None,
         "accepted_reason": case.accepted_reason,
@@ -1552,15 +1552,6 @@ def _event(row: CtemCaseEvent, view: ViewerView) -> dict[str, Any]:
     }
 
 
-def _clean_read(read: dict[str, Any] | None) -> dict[str, Any] | None:
-    """An agent read as the header draws it (#5284): what and agent with no id or internal step."""
-    if read is None:
-        return None
-    from app.services.ctem_case_header_text import clean_header_text, header_text
-
-    return {**read, "what": header_text(read.get("what")), "agent": clean_header_text(read.get("agent")) or None}
-
-
 def case_position(
     events: Iterable[Any], view: ViewerView, owner: object = None, *, state: str | None = None
 ) -> dict[str, Any]:
@@ -1589,7 +1580,7 @@ def case_position(
     del view  # the position of a case is the same for every viewer who sees the case
     rows = [row for row in events if row.kind != VERSIONS_KIND]
     position = audit.position(rows, owner)
-    position["evidence_read"] = _clean_read(agent_evidence_wait(rows))
+    position["evidence_read"] = agent_evidence_wait(rows)
     if state in CLOSED_STATES:
         position["waiting_on"] = None
         position["evidence_read"] = None
@@ -1919,12 +1910,9 @@ def threat_package_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     newest = max(packages, key=lambda row: row.at) if packages else None
     if newest is None or not newest.to_value:
         return None
-    from app.services.ctem_case_header_text import clean_header_text
-
     return {
         "grouping_id": newest.to_value,
-        # The threat by its name (#5284): never "CTEM threat package - ... (case <id>)".
-        "name": clean_header_text(newest.reason) or None,
+        "name": newest.reason,
         "url": newest.evidence,
         "coverage_id": newest.from_value,
         "at": newest.at.isoformat() if newest.at else None,
@@ -2263,6 +2251,7 @@ def list_for_viewer(
     owner_group_ids: Iterable[str] = (),
     asset_names: Iterable[str] | None = None,
     open_only: bool = False,
+    owner_group_id: str | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """One page of the cases this viewer sees and their counts by state.
 
@@ -2275,6 +2264,7 @@ def list_for_viewer(
     trigger paths, ``none`` the cases with no visible signal (#2556); like *state*,
     it narrows the page, not the counts by state. *owner_user_id* also keeps the
     cases a team owns when *owner_group_ids* (that person's groups) holds the team (#2577).
+    *owner_group_id* keeps the cases that team owns (#5271).
     A demo case (#3475) is on the page when the caller listed it, never in the counts.
     *asset_names* (#5204) keeps the cases one of whose visible issues names one of those assets: the cases of
     an asset group, each case once, the counts included. *open_only* keeps every case not resolved; like
@@ -2302,6 +2292,8 @@ def list_for_viewer(
         rows = [r for r in rows if r["state"] != "resolved"]
     if owner_user_id:
         rows = [r for r in rows if r["owner_user_id"] == owner_user_id or r.get("owner_group_id") in teams]
+    if owner_group_id:
+        rows = [r for r in rows if r.get("owner_group_id") == owner_group_id]
     if priority:
         rows = [r for r in rows if r["priority"] == priority]
     if signal_type:
