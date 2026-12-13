@@ -24677,5 +24677,11 @@
   "CTEM cases": "CTEM cases",
   "CTEM signals": "CTEM signals",
   "Timers": "Timers",
-  "Training jobs": "Training jobs"
+  "Training jobs": "Training jobs",
+  "Fix available": "Fix available",
+  "Weaknesses (CWE)": "Weaknesses (CWE)",
+  "Identity keys": "Identity keys",
+  "Fixed on": "Fixed on",
+  "Security advisory": "Security advisory",
+  "Affected software": "Affected software"
 }

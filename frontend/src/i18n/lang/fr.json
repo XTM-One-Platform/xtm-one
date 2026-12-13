@@ -24677,5 +24677,11 @@
   "CTEM cases": "Cas CTEM",
   "CTEM signals": "Signaux CTEM",
   "Timers": "Minuteurs",
-  "Training jobs": "Jobs d'entraînement"
+  "Training jobs": "Jobs d'entraînement",
+  "Fix available": "Correctif disponible",
+  "Weaknesses (CWE)": "Faiblesses (CWE)",
+  "Identity keys": "Clés d'identité",
+  "Fixed on": "Corrigé le",
+  "Security advisory": "Avis de sécurité",
+  "Affected software": "Logiciel affecté"
 }
