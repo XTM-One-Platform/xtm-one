@@ -40,6 +40,7 @@ from app.core.config import settings
 from app.core.feature_flags import FeatureFlag
 from app.models.agent_skill import INTERNAL_SKILL_TAG
 from app.models.general_assistant_config import DEFAULT_GA_BUILTIN_TOOL_IDS, DEFAULT_MAX_ITERATIONS
+from app.services.builtin_tools.ctem_settings import INVENTORY_SUMMARY_TOOL
 from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
 
 logger = logging.getLogger(__name__)
@@ -283,8 +284,10 @@ _EXPOSURE_BRIEFING_PROMPT = (
     "fraud (phishing, brand abuse, leaked credentials/cards, takedowns). Frame "
     "the entire briefing for THAT vertical.\n\n"
     "Then call `get_organization` once: rank findings and next steps by "
-    "the sector, regions, primary assets, software and PIRs it returns, and say "
-    "which fields you used. When a field is not filled, do not guess it: the "
+    "the sector, regions, primary assets and PIRs it returns, and say "
+    "which fields you used. The software and assets are read with "
+    "search_software, find_assets_running and search_assets when offered. "
+    "When a field is not filled, do not guess it: the "
     "briefing stays generic on that point (an administrator fills the profile in "
     "Settings > Organization).\n\n"
     "Gather the period's exposure signal using your available OpenCTI and/or "
@@ -461,7 +464,7 @@ _STAGE_DEFS: list[dict] = [
         "name": "CTEM Prioritization Analyst",
         "icon": "Target",
         "focus": "whether attention is focused on what matters most",
-        "cyber": "which exposures to fix FIRST: weigh known-exploited (CISA KEV) and high-EPSS CVEs, indicator sightings (threats actually observed vs merely theoretical) and Priority Intelligence Requirements, and judge each against the organization's software inventory (get_organization) - a critical CVE in software they don't run is not a priority",
+        "cyber": "which exposures to fix FIRST: weigh known-exploited (CISA KEV) and high-EPSS CVEs, indicator sightings (threats actually observed vs merely theoretical) and Priority Intelligence Requirements, and judge each against the organization's software inventory (search_software, find_assets_running) - a critical CVE in software they don't run is not a priority",
         "fimi": "attribution focus - the share of channels attributed to a threat actor, narratives targeting imminent high-stakes events, and amplification",
         "fraud": "containment - live phishing infrastructure, leaked card/credential volume, and how much fraud is neutralized vs. still active",
     },
@@ -550,13 +553,17 @@ _STAGE_SIGNALS_TOOLS: dict[str, tuple[str, ...]] = {
 
 
 def _stage_tool_ids(d: dict) -> list[str]:
-    """The tiles bound to the analyst of stage *d*: ``ctem``, plus ``signals`` for discovery."""
-    return ["ctem", "signals"] if d["key"] in _STAGE_SIGNALS_TOOLS else ["ctem"]
+    """The tiles bound to the analyst of stage *d*: ``ctem`` and ``inventory``, plus ``signals`` for discovery."""
+    tiles = ["ctem", "inventory"]
+    return [*tiles, "signals"] if d["key"] in _STAGE_SIGNALS_TOOLS else tiles
 
 
 def _stage_allowed_tools(d: dict) -> dict[str, list[str]]:
-    """The allowlist per tile seeded on the analyst of stage *d* (#5222)."""
-    allowed: dict[str, list[str]] = {"ctem": [_STAGE_ASSESSMENT_READ]}
+    """The allowlist per tile seeded on the analyst of stage *d* (#5222); the inventory reads, no write (#5331)."""
+    allowed: dict[str, list[str]] = {
+        "ctem": [_STAGE_ASSESSMENT_READ],
+        "inventory": [*INVENTORY_QUERY_TOOLS, INVENTORY_SUMMARY_TOOL],
+    }
     if d["key"] in _STAGE_SIGNALS_TOOLS:
         allowed["signals"] = list(_STAGE_SIGNALS_TOOLS[d["key"]])
     return allowed
@@ -634,12 +641,14 @@ def _stage_prompt(d: dict) -> str:
         f"- fimi: {d['fimi']}.\n"
         f"- fraud: {d['fraud']}.\n\n"
         "Ground the analysis in the ORGANIZATION CONTEXT: call "
-        "get_organization (the profile saved in Settings, the only "
-        "source of company context) for the software, primary assets, sector, "
-        "PIRs and risk appetite, and judge what is actually relevant (e.g. "
-        "whether a tracked CVE affects software they run, which assets matter "
-        "most, which narratives/brands are in scope). Name the fields it "
-        "reports as not filled instead of assuming them. Which assets support a "
+        "get_organization (the profile saved in Settings) for the sector, "
+        "regions, primary assets, PIRs and risk appetite, and name the fields it "
+        "reports as not filled instead of assuming them. Read the inventory with "
+        "its own tools: get_inventory_summary for its size, search_software and "
+        "find_assets_running for whether a tracked CVE affects software they "
+        "run and on which assets, search_assets and get_asset for the assets. "
+        "Judge what is actually relevant (which assets matter most, which "
+        "narratives/brands are in scope). Which assets support a "
         "primary asset is read from list_primary_assets, get_asset or the "
         "linked_records of each primary_assets row, never from asset_names alone "
         "(the names a person typed; rules and OpenCRQ link the rest).\n\n"

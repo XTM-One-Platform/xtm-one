@@ -575,24 +575,13 @@ def tool(monkeypatch: pytest.MonkeyPatch) -> Callable[..., _Call]:
     return build
 
 
-def test_the_assets_category_pages_and_filters_by_query(tool: Callable[..., _Call]) -> None:
+def test_the_assets_and_policy_categories_are_refused_their_rows_never_read(tool: Callable[..., _Call]) -> None:
+    # #5331: read with search_assets and get_ctem_cases_settings; get_organization refuses them.
     call = tool()
-    first = asyncio.run(call(category="assets_exposure", limit=50))
-    assert "rows 1-50 of 120" in first and "offset=50" in first
-    last = asyncio.run(call(category="assets_exposure", offset=100, limit=50))
-    assert "rows 101-120 of 120" in last and "End of the category." in last
-    found = asyncio.run(call(category="assets_exposure", query="web-11"))
-    assert "of 11 matching 'web-11'" in found  # web-11 and web-110 to web-119
-
-
-def test_the_policy_category_answers_its_rules_and_a_query_narrows_them(tool: Callable[..., _Call]) -> None:
-    call = tool()
-    page = asyncio.run(call(category="prioritization_policy"))
-    # 3 explicit rules, then the 3 CTEM bars at their default (#2862).
-    assert "rows 1-6 of 6" in page and "cvss_min" in page and "Legacy CRM" in page
-    assert '"rule": "relevance_min_score_threat", "value": 50, "default": true' in page
-    narrowed = asyncio.run(call(category="prioritization_policy", query="ciso"))
-    assert "of 1 matching 'ciso'" in narrowed and "CVE-2024-0001" in narrowed
+    for name in ("assets_exposure", "prioritization_policy"):
+        page = asyncio.run(call(category=name, limit=50))
+        assert page.startswith(f"No category '{name}'.")
+        assert "web-11" not in page and "cvss_min" not in page
 
 
 def test_the_knowledge_category_searches_only_what_the_caller_can_read(
