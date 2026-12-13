@@ -156,7 +156,7 @@ def upgrade() -> None:
         rows = conn.execute(
             sa.text(
                 "SELECT id, profile, sources FROM organization_context_versions "
-                "WHERE profile::text LIKE :needle OR sources::text LIKE :needle"
+                "WHERE profile::text LIKE CAST(:needle AS text) OR sources::text LIKE CAST(:needle AS text)"
             ),
             {"needle": f'%"{_KEY}"%'},
         ).all()
@@ -198,7 +198,7 @@ def upgrade() -> None:
         for row_id, proposals in conn.execute(
             sa.text(
                 "SELECT id, proposals FROM organization_context_proposals "
-                "WHERE status = 'pending' AND proposals::text LIKE :needle"
+                "WHERE status = 'pending' AND proposals::text LIKE CAST(:needle AS text)"
             ),
             {"needle": f'%"{_KEY}"%'},
         ).all():
@@ -215,12 +215,12 @@ def upgrade() -> None:
     if inspector.has_table("assignments") and inspector.has_table("agents"):
         conn.execute(
             sa.text(
-                "UPDATE assignments AS a SET name = :new_name, "
+                "UPDATE assignments AS a SET name = CAST(:new_name AS text), "
                 "trigger_config = CAST(jsonb_set(COALESCE(CAST(a.trigger_config AS jsonb), '{}'::jsonb), "
                 "'{correlation_prefix}', to_jsonb(CAST(:new_prefix AS text))) AS json) "
                 "FROM agents AS g WHERE a.agent_id = g.id AND g.is_builtin = true AND g.slug = :slug "
                 "AND a.name = :old_name AND NOT EXISTS (SELECT 1 FROM assignments AS b "
-                "WHERE b.agent_id = a.agent_id AND b.name = :new_name)"
+                "WHERE b.agent_id = a.agent_id AND b.name = CAST(:new_name AS text))"
             ),
             {"slug": _F3_SLUG, "old_name": _F3_OLD[0], "new_name": _F3_NEW[0], "new_prefix": _F3_NEW[1]},
         )

@@ -165,3 +165,25 @@ def test_an_administrator_sets_an_asset_owner_by_the_asset_id() -> None:
     from app.api.deps import require_admin
 
     assert require_admin in [d.call for d in route.dependant.dependencies]
+
+
+def test_every_reader_reads_the_owners_of_a_page_of_asset_groups_in_one_call() -> None:
+    """#5310: the Asset groups list reads the owner set on each group in one POST, open to every inventory reader."""
+    from fastapi.routing import APIRoute
+
+    from app.api.deps import require_admin
+    from app.api.v1 import organization_profile as api
+
+    route = next(
+        r
+        for r in api.router.routes
+        if isinstance(r, APIRoute) and r.path.endswith("/asset-groups/owners") and "POST" in r.methods
+    )
+    assert require_admin not in [d.call for d in route.dependant.dependencies]
+
+
+async def test_group_owners_answers_every_group_asked_none_when_unset() -> None:
+    """#5310: an empty page reads nothing; the batched read never falls back to a synced text."""
+    from app.services.inventory.asset_owners import group_owners
+
+    assert await group_owners(None, uuid.uuid4(), []) == {}  # type: ignore[arg-type]

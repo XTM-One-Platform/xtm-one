@@ -1108,6 +1108,7 @@ def opencti_issues(
                 course_of_action_name=coa[1] if coa else None,
                 **_opencti_cvss_fields(vuln),
                 epss=_float(vuln.get("x_opencti_epss_score")),
+                epss_source="opencti" if _float(vuln.get("x_opencti_epss_score")) is not None else None,
                 kev=bool(vuln.get("x_opencti_cisa_kev")),
                 first_seen_at=_when(vuln.get("created_at")),
                 fixed_version=fixed,
@@ -1917,6 +1918,7 @@ async def _read_opencti_by_id(
                     cve=name if name.upper().startswith("CVE-") else None,
                     **_opencti_cvss_fields(node),
                     epss=_float(node.get("x_opencti_epss_score")),
+                    epss_source="opencti" if _float(node.get("x_opencti_epss_score")) is not None else None,
                     kev=bool(node.get("x_opencti_cisa_kev")),
                     first_seen_at=_when(node.get("created_at")),
                 )
@@ -3019,7 +3021,8 @@ async def _signal_members(
             installed_version=signal_running_version(s.evidence),
             # #4362: the signal's own scores, severity and dependency scope (a Dependabot alert's
             # advisory), read at each view build; OpenCTI's scores replace them when it holds the CVE.
-            **({} if s.trigger_path in COVERAGE_PATHS else signal_own_facts(s.evidence)),
+            # #5323: then the OpenCRQ scores the scope gate read for it, below the evidence and OpenCTI.
+            **({} if s.trigger_path in COVERAGE_PATHS else signal_own_facts(s.evidence, s.decision)),
         )
         for s in rows
     ]
@@ -3036,17 +3039,44 @@ _SEVERITY_WORDS: dict[str, str] = {
 }
 
 
-def signal_own_facts(evidence: Any) -> dict[str, Any]:
+def decision_opencrq_scores(decision: Any) -> dict[str, Any]:
+    """#5323: the CVSS and EPSS the scope gate read from OpenCRQ for a signal, as case member fields (pure).
+
+    Read from the ``cvss_min`` / ``epss_min`` checks of the recorded decision whose ``source`` is
+    ``opencrq`` (``ctem_scope_gate_store.with_opencrq_scores``, #2966): the gate already took them in
+    its order (evidence, then OpenCTI, then OpenCRQ), so the case never reads OpenCRQ a second time.
+    A check of another source is left out (the case reads the evidence and OpenCTI itself); a field
+    no check holds is left out (#2225: unknown, never 0).
+    """
+    record = decision if isinstance(decision, dict) else {}
+    checks = record.get("policy_checks")
+    out: dict[str, Any] = {}
+    for check in checks if isinstance(checks, list) else []:
+        if not isinstance(check, dict) or check.get("source") != "opencrq":
+            continue
+        value = _float(check.get("value"))
+        if value is None:
+            continue
+        if check.get("rule") == "cvss_min" and 0 < value <= 10:
+            out.update(cvss=value, cvss_source="opencrq")
+        elif check.get("rule") == "epss_min" and 0 <= value <= 1:
+            out.update(epss=value, epss_source="opencrq")
+    return out
+
+
+def signal_own_facts(evidence: Any, decision: Any = None) -> dict[str, Any]:
     """#4362: what a signal's own evidence says of its vulnerability, as case member fields (pure).
 
     ``cvss`` and ``epss`` from the evidence score keys (``ctem_scope_gate.CVSS_EVIDENCE_KEYS`` /
     ``EPSS_EVIDENCE_KEYS``), ``advisory_severity`` from ``severity`` when it is an advisory word
     (``moderate`` read as medium), ``dependency_scope`` from ``scope``; a field it does not hold is left out.
+    #5323: a score the evidence does not hold is taken from the OpenCRQ scores the gate recorded in
+    *decision* (:func:`decision_opencrq_scores`); OpenCTI's score still replaces both at enrichment.
     """
     from app.services.ctem_scope_gate import CVSS_EVIDENCE_KEYS, EPSS_EVIDENCE_KEYS, evidence_score
 
     if not isinstance(evidence, dict):
-        return {}
+        evidence = {}
     out: dict[str, Any] = {}
     cvss = evidence_score(evidence, CVSS_EVIDENCE_KEYS)
     if cvss is not None and 0 < cvss <= 10:
@@ -3059,6 +3089,12 @@ def signal_own_facts(evidence: Any) -> dict[str, Any]:
     epss = evidence_score(evidence, EPSS_EVIDENCE_KEYS)
     if epss is not None and 0 <= epss <= 1:
         out["epss"] = epss
+        out["epss_source"] = "advisory"
+    # The evidence's own score wins over OpenCRQ, as in the gate.
+    held = {name for name in ("cvss", "epss") if name in out}
+    out.update(
+        {key: value for key, value in decision_opencrq_scores(decision).items() if key.split("_")[0] not in held}
+    )
     severity = _SEVERITY_WORDS.get(str(evidence.get("severity") or "").strip().lower())
     if severity:
         out["advisory_severity"] = severity
@@ -3108,7 +3144,8 @@ def enrich_signal_issues(
     facts unknown: kept in ``unknown_cves`` and ``kev`` is ``None`` unless another
     of its CVEs is KEV (#2225), never "not KEV"; the member is kept either way.
     OpenCTI's CVSS and EPSS win when it holds one; else the member keeps the score
-    its own signal carried (``signal_own_facts``, a Dependabot advisory's, #4362).
+    its own signal carried (``signal_own_facts``, a Dependabot advisory's, #4362), else the
+    OpenCRQ score the scope gate recorded (#5323).
     """
     by_name: dict[str, dict[str, Any]] = {}
     for node in vulns:
@@ -3150,6 +3187,7 @@ def enrich_signal_issues(
                 cvss_version=best[1] if best else issue.cvss_version,
                 cvss_source="opencti" if best else issue.cvss_source,
                 epss=max(epss) if epss else issue.epss,
+                epss_source="opencti" if epss else issue.epss_source,
                 fixed_version=_highest(fixes),
             )
         )

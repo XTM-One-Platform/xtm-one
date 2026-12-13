@@ -13,7 +13,9 @@
 
 """Pydantic schemas for dataset endpoints."""
 
-from pydantic import BaseModel, Field
+from typing import Any
+
+from pydantic import BaseModel, Field, model_validator
 
 from app.api.v1.schemas.column_limits import column_length_validator
 from app.models.dataset import Dataset
@@ -52,9 +54,16 @@ class DatasetPackageFile(BaseModel):
     filename: str = "file"
     content_type: str = "application/octet-stream"
     sha256: str | None = None
-    md5: str | None = None
 
     _fit_columns = column_length_validator(FileAttachment, "filename", "content_type")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_md5(cls, data: Any) -> Any:
+        """An MD5 checksum (the former export format) is refused: export the dataset again."""
+        if isinstance(data, dict) and "md5" in data:
+            raise ValueError("md5 is no longer accepted: export the dataset again (SHA-256)")
+        return data
 
 
 class DatasetEntryResponse(BaseModel):

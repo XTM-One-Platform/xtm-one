@@ -55,7 +55,7 @@ def backfill_in_batches(conn, batch_size: int = _BATCH_SIZE) -> int:
                     "INSERT INTO skill_versions (id, skill_id, version_number, content, description, "
                     "compatibility, author_id, commit_message, is_locked, created_at) "
                     "SELECT gen_random_uuid(), s.id, 1, s.content, s.description, s.compatibility, "
-                    "NULL, :message, false, now() "
+                    "NULL, CAST(:message AS text), false, now() "
                     "FROM agent_skills s WHERE s.content IS NOT NULL "
                     "AND NOT EXISTS (SELECT 1 FROM skill_versions v WHERE v.skill_id = s.id) "
                     "ORDER BY s.id LIMIT :n "
@@ -83,7 +83,7 @@ def downgrade() -> None:
     # would take away a number an evaluation run may have pinned.
     op.execute(
         sa.text(
-            "DELETE FROM skill_versions v WHERE v.commit_message = :message AND v.version_number = 1 "
+            "DELETE FROM skill_versions v WHERE v.commit_message = CAST(:message AS text) AND v.version_number = 1 "
             "AND NOT EXISTS (SELECT 1 FROM skill_versions o WHERE o.skill_id = v.skill_id AND o.id <> v.id)"
         ).bindparams(message=BACKFILL_MESSAGE)
     )
