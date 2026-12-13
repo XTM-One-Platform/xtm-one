@@ -12,6 +12,13 @@ describe("formatList", () => {
     expect(formatList(["OpenCTI", "OpenAEV", "OpenCRQ"], "es")).toBe("OpenCTI, OpenAEV y OpenCRQ");
   });
 
+  it("joins with 'or' after a negation when asked for a disjunction (UX #5367 B4)", () => {
+    expect(formatList(["question", "owner", "cadence"], "en", "disjunction")).toBe("question, owner, or cadence");
+    expect(formatList(["question", "responsable"], "fr", "disjunction")).toBe("question ou responsable");
+    expect(formatList(["pregunta", "responsable"], "es", "disjunction")).toBe("pregunta o responsable");
+    expect(formatList(["Alpha", "Beta"], "not a locale!", "disjunction")).toBe("Alpha, Beta");
+  });
+
   it("returns a single name alone and nothing for none", () => {
     expect(formatList(["Alpha"], "en")).toBe("Alpha");
     expect(formatList([], "en")).toBe("");

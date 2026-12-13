@@ -24767,7 +24767,7 @@
   "Decisive": "Decisivo",
   "No reason recorded": "Sin motivo registrado",
   "The analyst recorded this score before factors were kept: re-run scoping to see them.": "El analista registró esta puntuación antes de que se guardaran los factores: vuelva a ejecutar el análisis de alcance para verlos.",
-  "Weighted sum {sum}, rounded half up to {score}. A factor marked not applicable is left out and the others are reweighted.": "Suma ponderada {sum}, redondeada hacia arriba a {score}. Un factor no aplicable se excluye y los demás se reponderan.",
+  "Weighted sum {sum}, rounded half up to {score}. A factor marked not applicable is left out and the others are reweighted.": "Suma ponderada {sum}, redondeada a {score} (mitad hacia arriba). Un factor no aplicable se excluye y los demás se reponderan.",
   "The weighted sum is {sum}, which does not round to the recorded score {score}: re-run scoping.": "La suma ponderada es {sum}, que no se redondea a la puntuación registrada {score}: vuelva a ejecutar el análisis de alcance.",
   "Scored by {agent}": "Puntuada por {agent}",
   "Scoring run (relevance)": "Ejecución de puntuación",

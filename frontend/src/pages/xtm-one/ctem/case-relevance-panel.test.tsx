@@ -10,6 +10,8 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import type { CtemCaseDetail, CtemCaseRelevance } from "@/hooks/api/useCtemCasesApi";
+import es from "@/i18n/lang/es.json";
+import ja from "@/i18n/lang/ja.json";
 import { renderWithProviders } from "@/testing/providers";
 import { CaseAttentionNow } from "./CaseAttentionNow";
 import { caseWhyNowReasons } from "./case-why";
@@ -146,6 +148,28 @@ describe("CaseRelevancePanel (#5355)", () => {
     const caveat = screen.getByTestId("ctem-case-relevance-caveat-pir");
     expect(caveat.textContent).not.toContain("pir--9f3a2c");
     expect(caveat.textContent).toContain("An intelligence requirement has no owner (PIR field)");
+  });
+
+  it("lists the missing PIR fields with 'or' after the negation (UX #5367 B4)", () => {
+    render(threat(RELEVANCE));
+    fireEvent.click(screen.getByTestId("ctem-case-why-tile-relevance"));
+    const caveat = screen.getByTestId("ctem-case-relevance-caveat-pir").textContent ?? "";
+    expect(caveat).toMatch(/has no .+, .+, or .+:/);
+    expect(caveat).not.toMatch(/has no [^:]* and /);
+  });
+
+  it("keeps the catalogs true to the copy: es rounding rule, ja list without spaces and a full-width colon (UX #5367 B4, B5, A3)", () => {
+    const sum = "Weighted sum {sum}, rounded half up to {score}. A factor marked not applicable is left out and the others are reweighted.";
+    expect((es as Record<string, string>)[sum]).not.toContain("hacia arriba a");
+    const ja_ = ja as Record<string, string>;
+    for (const key of [
+      "The intelligence requirement {name} has no {fields}: complete it in Settings so its score can be trusted.",
+      "An intelligence requirement has no {fields}: complete it in Settings so its score can be trusted.",
+    ]) {
+      expect(ja_[key]).not.toMatch(/ \{fields\}|\{fields\} | \{name\}|\{name\} /);
+    }
+    const cves = "{count, plural, one {# CVE is} other {# CVEs are}} linked to this threat by a name match alone: {cves}. Check them before acting on them.";
+    expect(ja_[cves]).not.toContain(": {cves}");
   });
 
   it("draws no caveat section when the inputs are clean", () => {

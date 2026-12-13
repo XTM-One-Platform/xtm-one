@@ -237,12 +237,14 @@ export function CaseRelevancePanel({
                         fields: formatList(
                           missing.map((field) => t_i18n(PIR_FIELD[field])),
                           intl.locale,
+                          "disjunction",
                         ),
                       })
                     : t_i18n("An intelligence requirement has no {fields}: complete it in Settings so its score can be trusted.", {
                         fields: formatList(
                           missing.map((field) => t_i18n(PIR_FIELD[field])),
                           intl.locale,
+                          "disjunction",
                         ),
                       })}
                 </p>
