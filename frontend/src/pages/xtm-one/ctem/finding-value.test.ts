@@ -13,6 +13,13 @@ describe("findingValue (#5242)", () => {
     expect(findingValue({ title: "Weak TLS", finding_key: "check:tls" })).toBe("Weak TLS");
     expect(findingValue({ main_value: " ", title: null, finding_key: "CVE-2024-0001" })).toBe("CVE-2024-0001");
   });
+
+  it("never prints a raw source id key (#5284)", () => {
+    expect(findingValue({ main_value: "id:1418672846", title: null, finding_key: "id:1418672846", asset_key: "filigran/portal" })).toBe(
+      "filigran/portal",
+    );
+    expect(findingValue({ title: null, finding_key: "id:1418672846" })).toBe("");
+  });
 });
 
 describe("findingCaption (#5245)", () => {

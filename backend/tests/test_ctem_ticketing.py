@@ -16,10 +16,32 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
+from app.services import ctem_ticket_behaviors as tb
 from app.services import ctem_ticketing as tk
-from app.services.organization.profile import TicketingSync, TicketingTarget
+from app.services.ctem_ticket_behaviors import TicketBehaviorFields
+from app.services.organization.profile import TicketingSync
 
 NOW = datetime(2026, 11, 21, 16, 0, tzinfo=UTC)
+
+#: The Default behaviour each organization of a test reads (#5258), set by :func:`_row`.
+_DEFAULTS: dict[uuid.UUID, tb.Behavior] = {}
+
+
+def _row(org: uuid.UUID, default: dict[str, str]) -> object:
+    """The organization version of *org*, whose Default behaviour carries *default* (integration, project)."""
+    _DEFAULTS[org] = tb.Behavior(id=tb.DEFAULT_ID, row_id=uuid.uuid4(), name=tb.DEFAULT_NAME, is_default=True, **default)
+    return type("V", (), {"organization_id": org})()
+
+
+@pytest.fixture(autouse=True)
+def _behaviors(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Behaviours are read from :data:`_DEFAULTS`, never from a database."""
+
+    async def _load(db: object, organization_id: object) -> tb.TicketBehaviors:
+        return tb.TicketBehaviors(default_behavior=_DEFAULTS.get(organization_id))  # type: ignore[arg-type]
+
+    monkeypatch.setattr(tb, "load", _load)
+    _DEFAULTS.clear()
 
 
 class FakeSession:
@@ -214,17 +236,13 @@ class _IntegrationSession:
         return type("Integration", (), {"provider": self.provider})()
 
 
-def _profile(record_type: str):
-    from app.services.organization.profile import OrganizationProfile
-
-    return OrganizationProfile(
-        ticketing=TicketingTarget(integration=str(uuid.uuid4()), sync=TicketingSync(record_type=record_type))
-    )
+def _profile(record_type: str) -> TicketBehaviorFields:
+    return TicketBehaviorFields(integration=str(uuid.uuid4()), sync=TicketingSync(record_type=record_type))
 
 
 async def test_settings_save_refuses_an_unknown_servicenow_table_only():
     problem = await tk.target_problem(_IntegrationSession("servicenow"), _profile("sn_vul_vulnerable_item"))
-    assert problem and problem["field"] == "ticketing.sync.record_type" and "record_type" in problem["message"]
+    assert problem and problem["field"] == "sync.record_type" and "record_type" in problem["message"]
     assert await tk.target_problem(_IntegrationSession("servicenow"), _profile("change_request")) is None
     assert await tk.target_problem(_IntegrationSession("servicenow"), _profile("")) is None
     assert await tk.target_problem(_IntegrationSession("jira"), _profile("Bug")) is None
@@ -347,13 +365,9 @@ async def test_a_failed_jira_create_records_the_field_fix_code():
     assert case.tickets[-1]["sync"]["fix_code"] == "fix_ticketing_field"
 
 
-def _jira_profile(priority_map: dict[str, str]):
-    from app.services.organization.profile import OrganizationProfile
-
-    return OrganizationProfile(
-        ticketing=TicketingTarget(
-            integration=str(uuid.uuid4()), project="ITS", sync=TicketingSync(priority_map=priority_map)
-        )
+def _jira_profile(priority_map: dict[str, str]) -> TicketBehaviorFields:
+    return TicketBehaviorFields(
+        integration=str(uuid.uuid4()), project="ITS", sync=TicketingSync(priority_map=priority_map)
     )
 
 
@@ -361,13 +375,13 @@ def _jira_profile(priority_map: dict[str, str]):
 async def test_settings_save_refuses_a_jira_priority_the_project_does_not_offer(monkeypatch):
     adapter, _calls = _jira()
 
-    async def _adapter_for(db, profile):
+    async def _adapter_for(db, *, target, repository=""):
         return adapter
 
     monkeypatch.setattr(tk, "adapter_for", _adapter_for)
     problem = await tk.target_problem(_IntegrationSession("jira"), _jira_profile({"P1": "Highest"}))
-    assert problem and problem["field"] == "ticketing.sync.priority_map.P1"
-    assert problem["message"].startswith("ticketing.sync.priority_map.P1:")
+    assert problem and problem["field"] == "sync.priority_map.P1"
+    assert problem["message"].startswith("sync.priority_map.P1:")
     assert "Blocker, High, Medium, Low" in problem["message"]
     assert await tk.target_problem(_IntegrationSession("jira"), _jira_profile({"P1": "Blocker"})) is None
     assert await tk.target_problem(_IntegrationSession("jira"), _jira_profile({})) is None
@@ -377,7 +391,7 @@ async def test_settings_save_refuses_a_jira_priority_the_project_does_not_offer(
 async def test_settings_save_goes_on_when_the_jira_scheme_cannot_be_read(monkeypatch):
     adapter, _calls = _jira(None)
 
-    async def _adapter_for(db, profile):
+    async def _adapter_for(db, *, target, repository=""):
         return adapter
 
     monkeypatch.setattr(tk, "adapter_for", _adapter_for)
@@ -506,12 +520,12 @@ async def test_the_scheduled_pass_retries_a_failed_creation_to_exactly_one_ticke
     decided = _case(organization_id=org, severity="P1")
     undecided = _case(organization_id=org, severity="P1")
     adapter = _RefusingAdapter()
-    row = type("V", (), {"organization_id": org, "profile": {"ticketing": {"integration": "i", "project": "ITS"}}})()
+    row = _row(org, {"integration": "i", "project": "ITS"})
 
     async def _current(db, organization_id=None):
         return row
 
-    async def _adapter(db, profile):
+    async def _adapter(db, *, target=None, repository=""):
         return adapter
 
     monkeypatch.setattr(oc, "current_version", _current)
@@ -552,8 +566,8 @@ async def test_a_case_that_left_the_open_states_stops_the_retry_2888():
 
 @pytest.mark.asyncio
 async def test_no_ticketing_declared_is_a_reason_not_an_error():
-    profile = type("P", (), {"ticketing": TicketingTarget()})()
-    assert await tk.adapter_for(FakeSession(), profile) == tk.NOT_CONNECTED
+    assert await tk.adapter_for(FakeSession(), target=TicketBehaviorFields()) == tk.NOT_CONNECTED
+    assert await tk.adapter_for(FakeSession(), target=None) == tk.NOT_CONNECTED
 
 
 class _SyncSession(FakeSession):
@@ -580,12 +594,12 @@ async def test_scheduled_pass_never_creates_then_pulls_pushes_and_raises_the_ret
     waiting = _case(organization_id=org, severity="P1", state="new")
     low = _case(organization_id=org, severity="P3")
     adapter = FakeAdapter()
-    row = type("V", (), {"organization_id": org, "profile": {"ticketing": {"integration": "i", "project": "ITS"}}})()
+    row = _row(org, {"integration": "i", "project": "ITS"})
 
     async def _current(db, organization_id=None):
         return row
 
-    async def _adapter(db, profile):
+    async def _adapter(db, *, target=None, repository=""):
         return adapter
 
     monkeypatch.setattr(oc, "current_version", _current)
@@ -715,12 +729,12 @@ async def test_the_mobilization_tool_path_opens_one_ticket_on_create_and_needs_t
     org = uuid.uuid4()
     case = _case(organization_id=org, severity="P3", state="new")
     adapter = FakeAdapter()
-    row = type("V", (), {"organization_id": org, "profile": {"ticketing": {"integration": "i", "project": "ITS"}}})()
+    row = _row(org, {"integration": "i", "project": "ITS"})
 
     async def _current(db, organization_id=None):
         return row
 
-    async def _adapter(db, profile):
+    async def _adapter(db, *, target=None, repository=""):
         return adapter
 
     monkeypatch.setattr(oc, "current_version", _current)
@@ -752,7 +766,7 @@ async def test_the_mobilization_tool_path_without_ticketing_is_a_reason(monkeypa
 
 def test_the_settings_link_opens_the_ticket_behaviour_card_on_the_response_tab() -> None:
     # #5224: the Ticket behaviour card moved to the Response tab with #5151; the Risk tab has no such card.
-    assert tk.SETTINGS_PATH == "/ctem/cases/configuration/response?card=ticketing"
+    assert tk.SETTINGS_PATH == "/ctem/cases/configuration/response?card=ticketing_targets"
 
 
 def test_the_ticket_creation_is_never_paused_by_the_mobilize_gate() -> None:
@@ -775,9 +789,7 @@ async def test_a_jira_status_event_moves_its_case_at_once_and_asks_the_retest_on
     other = _case(organization_id=org)
     adapter = FakeAdapter()
     await tk.ensure_ticket(FakeSession(), case, adapter, SYNC, integration="jira-1", now=NOW)
-    row = type(
-        "V", (), {"organization_id": org, "profile": {"ticketing": {"integration": "jira-1", "project": "ITS"}}}
-    )()
+    row = _row(org, {"integration": "jira-1", "project": "ITS"})
 
     async def _current(db, organization_id=None):
         return row
@@ -810,11 +822,11 @@ async def test_a_jira_status_event_moves_its_case_at_once_and_asks_the_retest_on
 
 @pytest.mark.asyncio
 async def test_the_case_screens_read_whether_ticketing_is_declared(monkeypatch: pytest.MonkeyPatch) -> None:
-    """CTEM-19-UI (#1032): the profile alone answers, no credential and no remote call."""
+    """CTEM-19-UI (#1032, #5258): the behaviours alone answer, no credential and no remote call."""
     from app.services.organization import profile as oc
 
-    profile: dict[str, Any] = {"ticketing": {"integration": "", "project": ""}}
-    row = type("V", (), {"organization_id": uuid.uuid4(), "profile": profile})()
+    org = uuid.uuid4()
+    row = _row(org, {"integration": "", "project": ""})
     db = cast(AsyncSession, FakeSession())
 
     async def _current(db: object, organization_id: object = None) -> object:
@@ -831,7 +843,7 @@ async def test_the_case_screens_read_whether_ticketing_is_declared(monkeypatch: 
     }
     monkeypatch.setattr(oc, "current_version", _current)
     assert (await tk.ticketing_target(db))["connected"] is False
-    profile["ticketing"] = {"integration": "jira-1", "project": "ITS"}
+    _row(org, {"integration": "jira-1", "project": "ITS"})
     assert await tk.ticketing_target(db) == {"connected": True, "settings": tk.SETTINGS_PATH}
 
 
@@ -842,9 +854,7 @@ async def test_an_event_from_another_integration_or_an_unknown_key_moves_nothing
     org = uuid.uuid4()
     case = _case(organization_id=org)
     await tk.ensure_ticket(FakeSession(), case, FakeAdapter(), SYNC, integration="jira-1", now=NOW)
-    row = type(
-        "V", (), {"organization_id": org, "profile": {"ticketing": {"integration": "jira-1", "project": "ITS"}}}
-    )()
+    row = _row(org, {"integration": "jira-1", "project": "ITS"})
 
     async def _current(db, organization_id=None):
         return row
@@ -879,13 +889,15 @@ def test_retest_event_is_declared_platform_wide():
 
 
 def test_sync_settings_default_and_parse_from_a_saved_profile():
-    target = TicketingTarget.model_validate({"integration": "abc", "project": "ITS"})
+    target = TicketBehaviorFields.model_validate({"integration": "abc", "project": "ITS"})
     assert target.sync.done_starts_retest is True
     # #5149: a saved create_on (any value) is dropped on read, never refused.
-    saved = TicketingTarget.model_validate({"integration": "abc", "project": "ITS", "sync": {"create_on": "always"}})
+    saved = TicketBehaviorFields.model_validate(
+        {"integration": "abc", "project": "ITS", "sync": {"create_on": "always"}}
+    )
     assert saved.sync == target.sync
     with pytest.raises(ValueError):
-        TicketingTarget.model_validate({"integration": "abc", "project": "ITS", "sync": {"on_reopen": "always"}})
+        TicketBehaviorFields.model_validate({"integration": "abc", "project": "ITS", "sync": {"on_reopen": "always"}})
 
 
 def test_every_fix_has_a_stable_code_the_ui_words() -> None:
@@ -1008,9 +1020,7 @@ async def test_the_jira_target_check_reads_the_project_and_the_create_permission
 
 
 async def test_the_save_refuses_a_missing_jira_project_and_keeps_a_valid_one(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services.organization.profile import OrganizationProfile
-
-    profile = OrganizationProfile(ticketing=TicketingTarget(integration=str(uuid.uuid4()), project="NOPE"))
+    profile = TicketBehaviorFields(integration=str(uuid.uuid4()), project="NOPE")
 
     async def judged(ok: bool | None, fix_code: str = ""):
         async def check(db, prof):
@@ -1021,8 +1031,8 @@ async def test_the_save_refuses_a_missing_jira_project_and_keeps_a_valid_one(mon
 
     problem = await judged(False, "fix_ticketing_project")
     # The 422 detail names the field and the fix code the form draws on it (UX B1), never only English.
-    assert problem and problem["field"] == "ticketing.project" and problem["code"] == "fix_ticketing_project"
-    assert problem["project"] == "NOPE" and problem["message"].startswith("ticketing.project:")
+    assert problem and problem["field"] == "project" and problem["code"] == "fix_ticketing_project"
+    assert problem["project"] == "NOPE" and problem["message"].startswith("project:")
     denied = await judged(False, "grant_jira_create_permission")
     assert denied and denied["code"] == "grant_jira_create_permission"
     assert await judged(True) is None

@@ -186,7 +186,7 @@ def indexed_categories(counts: dict[str, int]) -> list[tuple[Any, int]]:
     return [
         (category, counts[category.name])
         for category in cats.CATEGORIES
-        if cats.indexed(category, counts[category.name])
+        if category.name not in cats.DOMAIN_CATEGORIES and cats.indexed(category, counts[category.name])
     ]
 
 
@@ -263,7 +263,7 @@ def render_summary(
     head = (
         f"{SUMMARY_HEADER}\nThe organization you work for. "
         "The rest is in the categories below: read only the one your work needs with "
-        'get_organization(category="software", query="cisco") (it pages); category="*" lists them.'
+        'get_organization(category="pirs", query="ransomware") (it pages); category="*" lists them.'
     )
     status = indexed_categories(counts)
     index = "Categories:\n" + "\n".join(cats.index_line(category, count) for category, count in status)

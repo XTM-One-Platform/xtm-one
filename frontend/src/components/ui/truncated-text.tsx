@@ -31,13 +31,30 @@ const FOCUSABLE_ANCESTOR = "a[href],button,[tabindex]:not([tabindex='-1'])";
  * `tip` names more than the text shows (#4148: a software's readable name, and what its
  * source reported): the tooltip then opens whether the text is cut or not, and reads
  * the text followed by `tip` on a second line.
+ *
+ * `full` is the whole text when `text` is already shortened before drawing (#5289: a host
+ * list cut to "a, b and 3 more"): when it differs from `text`, the tooltip opens whether
+ * the box cuts or not, and names `full` alone instead of `text`.
  */
 const LINE_CLAMP = { 2: "line-clamp-2", 3: "line-clamp-3" } as const;
 
-export function TruncatedText({ text, className, lines, tip }: { text: string; className?: string; lines?: 2 | 3; tip?: string }) {
+export function TruncatedText({
+  text,
+  className,
+  lines,
+  tip,
+  full,
+}: {
+  text: string;
+  className?: string;
+  lines?: 2 | 3;
+  tip?: string;
+  full?: string;
+}) {
   const ref = useRef<HTMLSpanElement>(null);
   const [measuredCut, setCut] = useState(false);
-  const cut = measuredCut || Boolean(tip);
+  const whole = full && full !== text ? full : null;
+  const cut = measuredCut || Boolean(tip) || Boolean(whole);
   const [inFocusable, setInFocusable] = useState(false);
   const [open, setOpen] = useState(false);
   const [hostLines, setHostLines] = useState<string[] | null>(null);
@@ -134,7 +151,7 @@ export function TruncatedText({ text, className, lines, tip }: { text: string; c
                     {capTipText(tip)}
                   </>
                 )
-              : capTipText(text)}
+              : capTipText(whole ?? text)}
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>

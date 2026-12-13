@@ -164,6 +164,7 @@ from app.api.v1 import (
     supabase_console,
     tasks,
     template_containers,
+    ticket_behaviors,
     tool_approvals,
     traces,
     users,
@@ -3482,42 +3483,6 @@ class NoIndexMiddleware:
 HEALTH_API_PREFIX = "/api/v1/health"
 
 
-class DeprecatedAliasMiddleware:
-    """Mark the answers of a deprecated API prefix (RFC 9745 ``Deprecation``).
-
-    ``aliases`` maps a former prefix to the one that replaced it; a request
-    under the former prefix is answered by the same handlers, with
-    ``Deprecation: true`` and a ``Link`` to the successor path.
-    """
-
-    def __init__(self, app: ASGIApp, aliases: dict[str, str]) -> None:
-        self.app = app
-        self.aliases = aliases
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":
-            await self.app(scope, receive, send)
-            return
-        path = route_path(scope)
-        successor = next(
-            (new + path[len(old) :] for old, new in self.aliases.items() if path == old or path.startswith(old + "/")),
-            None,
-        )
-        if successor is None:
-            await self.app(scope, receive, send)
-            return
-
-        async def send_with_deprecation(message: Message) -> None:
-            if message["type"] == "http.response.start":
-                headers = list(message.get("headers", []))
-                headers.append((b"deprecation", b"true"))
-                headers.append((b"link", f'<{with_base_path(successor)}>; rel="successor-version"'.encode()))
-                message = {**message, "headers": headers}
-            await send(message)
-
-        await self.app(scope, receive, send_with_deprecation)
-
-
 # ---------------------------------------------------------------------------
 # Concurrency-limit middleware (health-exempt load shedding)
 #
@@ -4952,6 +4917,7 @@ application.include_router(
     domain_settings.exposure_policy_router, prefix="/api/v1/exposure-policy", tags=["exposure-policy"]
 )
 application.include_router(domain_settings.cases_router, prefix="/api/v1/cases", tags=["cases"])
+application.include_router(ticket_behaviors.router, prefix="/api/v1/cases/ticket-behaviors", tags=["cases"])
 application.include_router(
     organizations.router,
     prefix="/api/v1/organizations",

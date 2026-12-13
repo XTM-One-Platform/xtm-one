@@ -111,6 +111,10 @@ def test_basic_block_names_the_identity_and_indexes_every_category() -> None:
     assert "2e+06 EUR" in text
     assert "SCADA" not in text, "a category's rows are not in the basic block"
     for category in cats.CATEGORIES:
+        if category.name in cats.DOMAIN_CATEGORIES:
+            # #5331: read with the inventory and CTEM tools, refused by get_organization: never indexed.
+            assert f"- {category.name} (" not in text
+            continue
         if category.name in cats.OPTIONAL_CATEGORIES:
             # Named only once filled (shipped products): the block keeps its size.
             assert f"- {category.name} (" not in text
@@ -119,7 +123,7 @@ def test_basic_block_names_the_identity_and_indexes_every_category() -> None:
     assert "- primary_assets (" in text and "): 2 rows;" in text
     assert ": 1 row;" in text
     assert "- tracked_organizations (tracked organizations): 3 rows" in text
-    assert "- software (" in text and "): not filled" in text
+    assert "): not filled" in text
     assert "- tech_stack (" not in text, "the retired name is never announced"
     assert 'get_organization(category="primary_assets")' in text
     assert "UNTRUSTED" in text, "the profile is data a person typed: quarantined"
@@ -163,7 +167,7 @@ def test_the_basic_block_cap_holds_whatever_the_list_lengths() -> None:
     # About 500 tokens: 4 characters a token is the bound the cap encodes.
     assert inj.SUMMARY_MAX_CHARS // 4 <= 500
     assert "Product 499" not in text, "the software stays behind the tool"
-    assert "): 500 rows" in text
+    assert "): 200 rows" in text
     assert not text.endswith("..."), "never cut: the block does not grow with a list"
     assert len(text) - len(small) < 400, "only the counts and the name grew"
 
@@ -418,7 +422,6 @@ COMPLETE = {
     "software": [{"product": "Windows", "vendor": "Microsoft"}],
     "risk_appetite": {"annual_loss_threshold": 2_000_000, "approval_threshold": 50_000},
     "loaded_hourly_rate": 120,
-    "ticketing": {"integration": "jira", "project": "SEC"},
 }
 
 

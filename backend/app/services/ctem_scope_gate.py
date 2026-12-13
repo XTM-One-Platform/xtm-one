@@ -238,6 +238,27 @@ def _kept_hops(hops: list[dict[str, Any]]) -> list[dict[str, Any]]:
 IDENTITY_EVIDENCE_KEYS: tuple[str, ...] = ("macs", "external_references")
 
 
+#: #5318: the reason code of an OpenAEV scenario regression (path 8) whose inject targets resolve nowhere.
+REGRESSION_TARGETS_UNRESOLVED_CODE = "regression_targets_unresolved"
+#: #5318: the evidence flag the receiver writes once it tried to read a degraded scenario's injects
+#: (``ctem_signal_listeners.SCENARIO_TARGETS_READ``, the same key).
+SCENARIO_TARGETS_READ = "scenario_targets_read"
+
+
+def regression_targets_unresolved(facts: SignalFacts) -> bool:
+    """#5318: whether *facts* is an OpenAEV scenario's mitigation regression (the subject is a scenario id).
+
+    Its subject never names an asset: the scope gate reaches the inventory through the scenario's inject
+    targets only, so when they resolve nowhere the signal is watched with a stated reason, never left
+    ``subject_unresolved``. A reachability assertion is path 5 and is not concerned.
+    """
+    return (
+        facts.trigger_path == "mitigation_regression"
+        and facts.source_provider == "openaev"
+        and str(facts.subject_ref or "").lower().startswith("openaev scenario ")
+    )
+
+
 def evidence_identity_keys(evidence: dict[str, Any]) -> set[str]:
     """#3509: the identity keys of *evidence*: ``mac:<normalized MAC>`` and the external references."""
     from app.services.inventory.asset_identity import normalize_identifier
@@ -1895,6 +1916,26 @@ def decide(
                 "PIR desk hits on this threat: no asset resolved and no open case of the threat to join; "
                 "hits alone open no case",
                 code=PIR_DESK_HITS_NO_CASE_CODE,
+            )
+        if regression_targets_unresolved(facts):
+            # #5318: an OpenAEV scenario's regression names no asset by construction; its inject targets were
+            # read at delivery (ctem_openaev_events.stamp_scenario_targets) and none is in the inventory.
+            targets = _evidence_list(facts.evidence, *ASSET_EVIDENCE_KEYS, *IDENTITY_EVIDENCE_KEYS)
+            read = facts.evidence.get(SCENARIO_TARGETS_READ) is True
+            return done(
+                "watchlist",
+                f"OpenAEV scenario {facts.source_external_id}: "
+                + (
+                    "its inject targets resolve to no asset of the inventory"
+                    if read
+                    else "its inject targets were not read"
+                ),
+                code=REGRESSION_TARGETS_UNRESOLVED_CODE,
+                params={
+                    "scenario": str(facts.source_external_id or ""),
+                    "targets": len(dict.fromkeys(targets)),
+                    "read": "yes" if read else "no",
+                },
             )
         if facts.subject_kind == "third_party":
             # CTEM-29: a third party no primary asset depends on is watched, never a case.

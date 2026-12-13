@@ -647,6 +647,54 @@ def label_names(ref: str, label: str) -> bool | None:
 #: #2777: a parenthesised aside of an inventory label (``Krita (git bd6e8d0)``): a build note, not the product.
 _ASIDE = re.compile(r"\([^()]*\)")
 
+#: #5321: the OS family words that open an operating system reference (``windows 10``, ``macos sonoma``).
+#: The vendor families (``microsoft``, ``apple``) are left out: ``Microsoft Office`` names no OS.
+_OS_REFERENCE_HEADS: tuple[str, ...] = tuple(
+    sorted((w for w in FAMILY_WORDS if w not in {"microsoft", "apple"}), key=len, reverse=True)
+)
+#: #5321: words of an inventory label that make it a software row built for an OS, never the OS itself
+#: (``Windows Software Development Kit - Windows 10.0.19041``, ``Windows App Runtime``).
+OS_COMPONENT_WORDS: frozenset[str] = frozenset(
+    {"development", "kit", "kits", "redistributable", "runtime", "sdk", "sdks", "symbols", "wdk"}
+)
+
+
+def is_os_reference(product: str) -> bool:
+    """Whether reference *product* names one operating system release (``windows 10``, ``macos sonoma``, #5321).
+
+    An OS family word followed by more words, after an optional vendor word: a bare family
+    (``windows``, :func:`is_family_word`) is handled by its own rules and answers False.
+    """
+    text = " ".join(_TOKEN.findall(_needle(str(product or ""))))
+    for vendor in ("microsoft ", "apple "):
+        if text.startswith(vendor):
+            text = text[len(vendor) :]
+            break
+    return any(text.startswith(head + " ") for head in _OS_REFERENCE_HEADS)
+
+
+def contains_name(p: str, r: str) -> bool:
+    """*p* as a whole word of *r* (:func:`contains_word`); an OS release never closed by a dotted version (#5321).
+
+    An OS reference (:func:`is_os_reference`) ending with a number does not match where *r* continues
+    that number with ``.digit``: ``windows 10`` is not a word of ``windows 10.0.19041`` (Windows 11 also
+    reports ``10.0.x``, and an SDK carries that build in its title), while ``windows 10 22h2`` and
+    ``windows 10`` alone still hold it. A product reference keeps the plain rule: ``Google Chrome 120``
+    names ``Google Chrome 120.0.1``.
+    """
+    if p == r:
+        return True
+    if not p or not p[-1].isdigit() or not is_os_reference(p):
+        return contains_word(p, r)
+    size, start = len(p), r.find(p)
+    while start != -1:
+        end = start + size
+        dotted = end + 1 < len(r) and r[end] == "." and r[end + 1].isdigit()
+        if (start == 0 or not _word_char(r[start - 1])) and (end == len(r) or not _word_char(r[end])) and not dotted:
+            return True
+        start = r.find(p, start + 1)
+    return False
+
 
 def label_names_word(word: str, label: str) -> bool:
     """Whether inventory *label* names product *word* outside an aside or a package path (#2777).
@@ -654,6 +702,10 @@ def label_names_word(word: str, label: str) -> bool:
     ``Krita (git bd6e8d0)`` runs Krita, built from git: ``Git`` is only in its parenthesised aside.
     ``@npmcli/git`` is an npm package of that path: ``Git`` names it only by the whole label.
     A CPE label answers True (its product part is read by the whole-word rule).
+    #5321: a name ending with a number is never closed by a dotted version of the label
+    (:func:`contains_name`), and an OS reference (:func:`is_os_reference`) never names a software
+    row built for that OS (:data:`OS_COMPONENT_WORDS`: an SDK, a runtime, a redistributable): the
+    OS is read from the device's OS family and build, or from an OS product row.
     """
     text = str(label or "").strip().lower()
     if text.startswith("cpe:"):
@@ -661,7 +713,15 @@ def label_names_word(word: str, label: str) -> bool:
     bare = " ".join(_ASIDE.sub(" ", text).split())
     if "/" in bare or bare.startswith("@"):
         return _needle(word) == bare
-    return bool(bare) and contains_word(_needle(word), bare.replace("_", " "))
+    if not bare:
+        return False
+    needle = _needle(word)
+    if needle != bare and is_os_reference(needle):
+        component = OS_COMPONENT_WORDS.intersection(_TOKEN.findall(bare))
+        # ``Windows App Runtime`` names ``Windows App Runtime 1.4``: the reference carries the word itself.
+        if component - set(_TOKEN.findall(needle)):
+            return False
+    return contains_name(needle, bare.replace("_", " "))
 
 
 def tail_word_only(product: str, ref: str) -> bool:
@@ -878,6 +938,65 @@ def match_kind(ref: str, label: str) -> str:
         if tuple(label_words[start : start + size]) == words:
             return "vendor_product"
     return "name"
+
+
+def names_product(ref: str, label: str) -> bool:
+    """Whether *label* carries the product name software *ref* gives, so a version may be compared (#5309).
+
+    A name match opens a case wide; a version verdict (verified below the fix, or proven not affected)
+    compares the label's installed version with the reference's range or the CVE's fix, so it needs the
+    same product on both sides. *label* carries it when every name word of *ref* is one of its words
+    (``Firefox`` in ``Mozilla Firefox``, ``Citrix Analytics`` in ``Citrix Analytics 2.1``), apart from
+    a leading word that is a vendor family (``Microsoft Office`` in ``Office 2019``), an ecosystem
+    prefix (``python3-requests`` in ``requests``) or a vendor before a product of two words or more
+    (``Cisco AnyConnect Secure Mobility Client``). It also carries it when its own words, two or more,
+    open *ref*, alone or after one vendor word: the label that opens a long title (``Microsoft Edge`` for
+    ``Microsoft Edge (Chromium-based)``, ``Windows 10`` for ``Windows 10 Version 1607``), unless the
+    label is a bare vendor or OS family or a generic word (``Microsoft Windows``). A CPE keeps the
+    rules of #4212 (its structured vendor and product already scope the match): it is not narrowed
+    here. One shared word never does: ``Automator`` is not ``Uncanny Automator``, ``ninja`` not
+    ``invoice ninja``, ``http`` not ``mattn http-server``.
+    """
+    text = str(ref or "").strip()
+    if not text or not label:
+        return False
+    if text.lower().startswith("cpe:"):
+        return True
+    words = [w for w in _name_words(text)[0] if not w.isdigit()]
+    if not words:
+        return False
+    label_words = set(_TOKEN.findall(str(label).lower()))
+    if all(w in label_words for w in words):
+        return True
+    if _label_names_reference(text, str(label)):
+        return True
+    lead, rest = words[0], words[1:]
+    if not rest or not all(w in label_words for w in rest):
+        return False
+    return lead in FAMILY_WORDS or lead in PACKAGE_PREFIXES or len(rest) >= 2
+
+
+def _label_names_reference(ref: str, label: str) -> bool:
+    """Whether *label*'s own words, two or more, open *ref* (#5309 review).
+
+    The label keeps its version, as in :func:`reference_names`: ``Windows Server 2022`` never opens
+    ``Windows Server 2019 Standard Edition``, and ``Windows 10`` is two words, never a lone word.
+    The words open the reference, alone or after one vendor word, as :func:`reference_names`
+    opens a long title: ``Microsoft Office`` met after ``for`` in
+    ``Teams Meeting Add-in for Microsoft Office`` never does, nor a vendor or OS family label
+    (``Microsoft Windows``) or a generic word (``Client 2``).
+    """
+    ref_words = tuple(_TOKEN.findall(_name_part(ref).lower()))
+    candidate = tuple(_TOKEN.findall(_name_part(label).lower()))
+    size = len(candidate)
+    if size < 2 or all(w.isdigit() for w in candidate):
+        return False
+    if " ".join(candidate) in FAMILY_WORDS:
+        return False
+    bare = " ".join(w for w in candidate if not w.isdigit())
+    if bare in GENERIC_PRODUCT_WORDS or (bare in FAMILY_WORDS and len(bare.split()) >= 2):
+        return False
+    return ref_words[:size] == candidate or ref_words[1 : 1 + size] == candidate
 
 
 class ProductIndex:
@@ -1469,10 +1588,12 @@ def running_version_basis(reacher: Reacher, ref: str, *, fixed_version: str | Se
         return basis if basis == "below_fix" else ""
     if not ref or is_generic_word(ref):
         return ""
+    # #5309: a version is compared only on a label that carries the reference's product name.
     bases = [
         basis
         for label in reacher.versioned
         if product_matches(label, ref) or product_matches(ref, label, ref_exact=False)
+        if names_product(ref, label)
         if (basis := version_basis(label, reacher.versions.get(label), ref, fixed_version=fixed_version))
     ]
     return min(bases, key=lambda b: _BASIS_RANK.get(b, 9)) if bases else ""
@@ -1499,6 +1620,9 @@ def running_version_not_affected(
     if not labels:
         return False
     for label in labels:
+        if not names_product(ref, label):
+            # #5309: a label named by one shared word proves nothing about the product's version.
+            return False
         installed = reacher.versions.get(label)
         if label not in reacher.versioned or not installed:
             return False
