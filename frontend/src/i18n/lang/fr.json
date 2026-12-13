@@ -24707,12 +24707,14 @@
   "Disable or delete rules {ids} in {system}": "Désactiver ou supprimer les règles {ids} dans {system}",
   "To undo: {revert}": "Pour annuler : {revert}",
   "Deployed rules": "Règles déployées",
+  "Routed by the case routing (version {version}), as a fallback": "Attribué par le routage des cas (version {version}), par défaut",
+  "Routed by the case routing (version {version})": "Attribué par le routage des cas (version {version})",
+  "Routed by the case routing, as a fallback": "Attribué par le routage des cas, par défaut",
+  "Routed by the case routing": "Attribué par le routage des cas",
   "{total, plural, one {Not playable: {playable} of # technique can run} other {Not playable: {playable} of # techniques can run}}": "{total, plural, one {Non jouable : {playable} sur # technique peut s’exécuter} other {Non jouable : {playable} sur # techniques peuvent s’exécuter}}",
   "{count, plural, one {# without a payload} other {# without a payload}}": "{count, plural, one {# sans charge utile} other {# sans charge utile}}",
   "{count, plural, one {# disabled for safety} other {# disabled for safety}}": "{count, plural, one {# désactivée par sécurité} other {# désactivées par sécurité}}",
   "{count, plural, one {# no scoped platform can run} other {# no scoped platform can run}}": "{count, plural, one {# qu’aucune plateforme du périmètre ne peut exécuter} other {# qu’aucune plateforme du périmètre ne peut exécuter}}",
-  "Routed by the case routing (version {version}), as a fallback": "Attribué par le routage des cas (version {version}), par défaut",
-  "Routed by the case routing (version {version})": "Attribué par le routage des cas (version {version})",
-  "Routed by the case routing, as a fallback": "Attribué par le routage des cas, par défaut",
-  "Routed by the case routing": "Attribué par le routage des cas"
+  "Wrote to this case, most active first:": "Ont écrit sur ce cas, du plus actif au moins actif :",
+  "{count, plural, one {(# event)} other {(# events)}}": "{count, plural, one {(# événement)} other {(# événements)}}"
 }
