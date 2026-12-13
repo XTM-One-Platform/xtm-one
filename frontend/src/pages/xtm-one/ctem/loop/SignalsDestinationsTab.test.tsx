@@ -355,6 +355,20 @@ describe("the compact destination card (#5267)", () => {
     expect(within(dialog).queryByTestId("ctem-destination-error-fix")).not.toBeInTheDocument();
   });
 
+  it("keeps the Base URL fix for an unclassified error, as OpenCRQ and OpenAEV report it (review on #5279)", async () => {
+    serve(opencti({ error: "404 Not Found" }));
+    renderWithProviders(
+      <MemoryRouter>
+        <SignalsDestinationsTab />
+      </MemoryRouter>,
+    );
+    await userEvent.setup().click(await screen.findByTestId("ctem-destination-error-button"));
+    const dialog = await screen.findByTestId("ctem-destination-error-dialog");
+    expect(dialog).toHaveTextContent("404 Not Found");
+    expect(within(dialog).getByTestId("ctem-destination-error-fix")).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: "Open Integrations" })).toBeInTheDocument();
+  });
+
   it("purges a source from the menu through a dialog", async () => {
     serve(opencti({ matched: 1, pushed: 1 }));
     api.get.mockImplementation(async (path: string) => {

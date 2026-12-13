@@ -739,8 +739,8 @@ export interface DestinationRun {
   zero?: DestinationZero | null;
   error: string;
   /**
-   * Why the last run failed, by kind (the OpenCTI bundles push classifies it): the card names the fix of an `auth` or
-   * `connection` error only. Absent: not classified.
+   * Why the last run failed, by kind (the OpenCTI bundles push classifies it): the card names the Integrations fix for
+   * every kind but `timeout` and `overload`. Absent: not classified (the fix is named).
    */
   error_kind?: "timeout" | "overload" | "auth" | "connection" | "other" | "" | null;
   /** The bundles of the last run that failed and the bundles it sent, when the module pushes by bundle. */

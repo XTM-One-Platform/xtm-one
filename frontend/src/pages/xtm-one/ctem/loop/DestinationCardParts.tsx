@@ -144,14 +144,15 @@ export function failedRunLabel(run: DestinationRun, t_i18n: (key: string, values
 }
 
 /**
- * The failed run, behind its button: the cause by kind, the fix in Integrations only for an authentication or
- * connection error (an administrator's), then each failed bundle with its time and the module's own answer.
+ * The failed run, behind its button: the cause by kind, the fix in Integrations for an administrator unless the kind
+ * says the module itself failed (timeout, overload), so an unclassified error (OpenCRQ and OpenAEV leave the kind empty)
+ * keeps the fix (review on #5279), then each failed bundle with its time and the module's own answer.
  */
 export function RunErrorDialog({ module, run, admin, onClose }: { module: string; run: DestinationRun; admin: boolean; onClose: () => void }) {
   const { t_i18n } = useFormatter();
   const name = moduleName(module);
   const cause = errorCause(run.error_kind, t_i18n);
-  const fixable = admin && (run.error_kind === "auth" || run.error_kind === "connection");
+  const fixable = admin && run.error_kind !== "timeout" && run.error_kind !== "overload";
   const bundles = run.bundle_errors ?? [];
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
