@@ -17,7 +17,11 @@ readers are gone, so the stored values are rewritten here once:
 
 The upgrader is written out here (never imported from a service that later
 releases may change); only the inline-markup fitting helpers are imported.
-Idempotent: a second pass finds nothing. Downgrade is a no-op.
+Idempotent: a second pass finds nothing. Downgrade is a no-op. No DDL: the
+rewrite runs keyset-paged in batches of ``_BATCH_SIZE`` rows on an autocommit
+connection, each statement committed on its own under ``lock_timeout``, so no
+transaction holds more than one batch of row locks and an interrupted run
+resumes by finding only what is left.
 
 Revision ID: u5257presv101
 Revises: s5329relev01
@@ -35,6 +39,7 @@ from typing import Any
 import sqlalchemy as sa
 
 from alembic import op
+from app.core.migration_ddl import DEFAULT_LOCK_TIMEOUT
 from app.services.presentation_markup import fit_markup, fit_text
 
 revision: str = "u5257presv101"
@@ -457,17 +462,62 @@ def _json(value: object) -> object:
     return value
 
 
-def upgrade() -> None:
-    conn = op.get_bind()
-    conn.execute(
-        sa.text("UPDATE presentations SET theme = 'dark' WHERE lower(trim(theme)) = :retired"),
-        {"retired": RETIRED_THEME},
-    )
-    for table in ("presentations", "presentation_versions"):
+#: Rows read and rewritten per batch: a deck spec is a few KB to a few hundred
+#: KB, so a batch stays bounded in memory and in row locks.
+_BATCH_SIZE = 200
+
+#: The keyset start: below every UUID.
+_FIRST_ID = "00000000-0000-0000-0000-000000000000"
+
+
+def _with_lock_timeout(conn: Any, work: Any) -> int:
+    """Run *work(conn)* with ``lock_timeout`` set for the session, put back after.
+
+    The connection is an autocommit one (every statement is its own
+    transaction), so ``SET LOCAL`` would not outlive the statement.
+    """
+    previous = conn.execute(sa.text("SELECT current_setting('lock_timeout')")).scalar()
+    conn.execute(sa.text("SELECT set_config('lock_timeout', :t, false)"), {"t": DEFAULT_LOCK_TIMEOUT})
+    try:
+        return work(conn)
+    finally:
+        conn.execute(sa.text("SELECT set_config('lock_timeout', :t, false)"), {"t": previous})
+
+
+def rewrite_theme_column(conn: Any, batch_size: int = _BATCH_SIZE) -> int:
+    """``presentations.theme`` ``filigran`` to ``dark``, *batch_size* rows per statement."""
+    total = 0
+    while True:
+        result = conn.execute(
+            sa.text(
+                "UPDATE presentations SET theme = 'dark' WHERE id IN ("
+                "SELECT id FROM presentations WHERE lower(trim(theme)) = :retired ORDER BY id LIMIT :n)"
+            ),
+            {"retired": RETIRED_THEME, "n": batch_size},
+        )
+        if not result.rowcount:
+            return total
+        total += result.rowcount
+
+
+def rewrite_specs(conn: Any, table: str, batch_size: int = _BATCH_SIZE) -> int:
+    """Rewrite the candidate ``spec`` rows of *table*, keyset-paged by ``id``.
+
+    Each page reads at most *batch_size* candidate rows and writes the changed
+    ones; on an autocommit connection every statement commits on its own, so an
+    interrupted run resumes from the start and finds only what is left.
+    """
+    after, total = _FIRST_ID, 0
+    while True:
         rows = conn.execute(
-            sa.text(f"SELECT id, spec FROM {table} WHERE CAST(spec AS TEXT) ~ :pattern"),  # noqa: S608 - fixed names
-            {"pattern": _CANDIDATE_PATTERN},
+            sa.text(
+                f"SELECT id, spec FROM {table} WHERE id > CAST(:after AS uuid) "  # noqa: S608 - fixed names
+                "AND CAST(spec AS TEXT) ~ :pattern ORDER BY id LIMIT :n"
+            ),
+            {"after": str(after), "pattern": _CANDIDATE_PATTERN, "n": batch_size},
         ).fetchall()
+        if not rows:
+            return total
         for row in rows:
             new = migrate_spec(_json(row.spec))
             if new is None:
@@ -476,25 +526,58 @@ def upgrade() -> None:
                 sa.text(f"UPDATE {table} SET spec = CAST(:spec AS JSON) WHERE id = :id"),  # noqa: S608 - fixed names
                 {"id": row.id, "spec": json.dumps(new)},
             )
-    rows = conn.execute(
-        sa.text(
-            "SELECT id, layouts, extra_metadata FROM template_containers WHERE kind = 'presentation' "
-            "AND (CAST(layouts AS TEXT) ~ :layouts OR CAST(extra_metadata AS TEXT) ~ :theme)"
-        ),
-        {"layouts": '"(two_columns|comparison|generic)"', "theme": "[Ff][Ii][Ll][Ii][Gg][Rr][Aa][Nn]"},
-    ).fetchall()
-    for row in rows:
-        new_row = migrate_template_row(_json(row.layouts), _json(row.extra_metadata))
-        if new_row is None:
-            continue
-        layouts, extra_metadata = new_row
-        conn.execute(
+            total += 1
+        after = rows[-1].id
+
+
+def rewrite_templates(conn: Any, batch_size: int = _BATCH_SIZE) -> int:
+    """Rewrite the candidate presentation templates, keyset-paged by ``id``."""
+    after, total = _FIRST_ID, 0
+    while True:
+        rows = conn.execute(
             sa.text(
-                "UPDATE template_containers SET layouts = CAST(:layouts AS JSON), "
-                "extra_metadata = CAST(:extra AS JSON) WHERE id = :id"
+                "SELECT id, layouts, extra_metadata FROM template_containers "
+                "WHERE id > CAST(:after AS uuid) AND kind = 'presentation' "
+                "AND (CAST(layouts AS TEXT) ~ :layouts OR CAST(extra_metadata AS TEXT) ~ :theme) "
+                "ORDER BY id LIMIT :n"
             ),
-            {"id": row.id, "layouts": json.dumps(layouts), "extra": json.dumps(extra_metadata)},
-        )
+            {
+                "after": str(after),
+                "layouts": '"(two_columns|comparison|generic)"',
+                "theme": "[Ff][Ii][Ll][Ii][Gg][Rr][Aa][Nn]",
+                "n": batch_size,
+            },
+        ).fetchall()
+        if not rows:
+            return total
+        for row in rows:
+            new_row = migrate_template_row(_json(row.layouts), _json(row.extra_metadata))
+            if new_row is None:
+                continue
+            layouts, extra_metadata = new_row
+            conn.execute(
+                sa.text(
+                    "UPDATE template_containers SET layouts = CAST(:layouts AS JSON), "
+                    "extra_metadata = CAST(:extra AS JSON) WHERE id = :id"
+                ),
+                {"id": row.id, "layouts": json.dumps(layouts), "extra": json.dumps(extra_metadata)},
+            )
+            total += 1
+        after = rows[-1].id
+
+
+def _rewrite_all(conn: Any) -> int:
+    total = rewrite_theme_column(conn)
+    for table in ("presentations", "presentation_versions"):
+        total += rewrite_specs(conn, table)
+    return total + rewrite_templates(conn)
+
+
+def upgrade() -> None:
+    """Bounded batches on an autocommit connection, ``lock_timeout`` on each
+    statement (backend/AGENTS.md, migrations rule 4: no unbounded backfill)."""
+    with op.get_context().autocommit_block():
+        _with_lock_timeout(op.get_bind(), _rewrite_all)
 
 
 def downgrade() -> None:

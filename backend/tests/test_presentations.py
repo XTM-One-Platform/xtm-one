@@ -274,6 +274,44 @@ def test_the_migration_cleans_presentation_template_rows():
     assert mig.revision == "u5257presv101"
 
 
+class _PagedSpecs:
+    """A connection stand-in: serves the candidate rows of one table by keyset
+    page (``id > :after ... LIMIT :n``) and records the writes."""
+
+    def __init__(self, rows):
+        self.rows = sorted(rows, key=lambda r: r.id)
+        self.selects: list[dict] = []
+        self.updates: list[dict] = []
+
+    def execute(self, statement, params):
+        sql = str(statement)
+        if sql.startswith("SELECT"):
+            assert "LIMIT :n" in sql and "id > CAST(:after AS uuid)" in sql, "every read is one bounded page"
+            self.selects.append(params)
+            page = [r for r in self.rows if str(r.id) > params["after"]][: params["n"]]
+            return SimpleNamespace(fetchall=lambda: page)
+        self.updates.append(params)
+        return SimpleNamespace(rowcount=1)
+
+
+def test_the_migration_rewrites_specs_in_bounded_keyset_pages():
+    """Review of #5338 (migrations rule 4): no unbounded fetchall of every spec."""
+    mig = _migration()
+    v1 = json.dumps({"title": "Deck", "slides": [_V1_SLIDES["generic"]]})
+    v2 = json.dumps({"title": "Deck", "slides": [{"layout": "title", "title": "D"}]})
+    rows = [SimpleNamespace(id=f"00000000-0000-0000-0000-{i:012d}", spec=v1 if i % 2 else v2) for i in range(1, 8)]
+    conn = _PagedSpecs(rows)
+    assert mig.rewrite_specs(conn, "presentations", batch_size=3) == 4
+    assert [s["after"] for s in conn.selects] == [
+        mig._FIRST_ID,
+        "00000000-0000-0000-0000-000000000003",
+        "00000000-0000-0000-0000-000000000006",
+        "00000000-0000-0000-0000-000000000007",
+    ]
+    assert all(s["n"] == 3 for s in conn.selects)
+    assert sorted(u["id"] for u in conn.updates) == [r.id for r in rows if int(r.id[-1]) % 2]
+
+
 def test_the_spec_column_folds_the_stored_forms_only():
     from app.models.presentation import Presentation, PresentationVersion, SpecJSON
 
