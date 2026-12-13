@@ -160,8 +160,9 @@ async def create_ticket_behavior(
         await db.rollback()
         raise _refuse(exc) from None
     await _after_write(db, admin, organization_id, "create", f"Ticket behavior added: {row.name or row.slug}")
+    answer = await _answer(db, organization_id)
     await db.commit()
-    return await _answer(db, organization_id)
+    return answer
 
 
 @router.put("/{behavior_id}", response_model=TicketBehaviorList)
@@ -184,8 +185,9 @@ async def update_ticket_behavior(
         raise _refuse(exc) from None
     label = "Default" if row.is_default else (row.name or row.slug)
     await _after_write(db, admin, organization_id, "update", f"Ticket behavior saved: {label}")
+    answer = await _answer(db, organization_id)
     await db.commit()
-    return await _answer(db, organization_id)
+    return answer
 
 
 @router.delete("/{behavior_id}", response_model=TicketBehaviorList)
@@ -202,8 +204,9 @@ async def delete_ticket_behavior(
         await db.rollback()
         raise _refuse(exc) from None
     await _after_write(db, admin, organization_id, "delete", f"Ticket behavior deleted: {label}")
+    answer = await _answer(db, organization_id)
     await db.commit()
-    return await _answer(db, organization_id)
+    return answer
 
 
 @router.post("/sync-options", response_model=TicketingSyncOptions)
