@@ -10,11 +10,11 @@ import httpx
 import pytest
 
 from app.integrations.providers import prisma_cloud as provider
-from app.services import organization_context_import as imp
-from app.services import organization_context_prisma as prisma
-from app.services.organization_asset_identity import BUILTIN_SOURCE_CLASSES
-from app.services.organization_context import AssetEntry, AssetGroupEntry
-from app.services.organization_context_sources import DISPLAY_NAMES
+from app.services.inventory import platform_import as imp
+from app.services.inventory.asset_identity import BUILTIN_SOURCE_CLASSES
+from app.services.inventory.connectors import prisma
+from app.services.inventory.sources import DISPLAY_NAMES
+from app.services.organization.profile import AssetEntry, AssetGroupEntry
 
 TOKEN = "https://app2.eu.prismacloud.io||ak-id||sk-secret"
 

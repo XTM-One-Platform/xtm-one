@@ -12,7 +12,7 @@ import pytest
 
 from app.services import ctem_sensor_coverage as coverage
 from app.services import ctem_signal_sources as sources
-from app.services.organization_context import SignalSourcesSettings
+from app.services.organization.profile import SignalSourcesSettings
 
 NOW = datetime(2026, 12, 6, 7, 0, tzinfo=UTC)
 

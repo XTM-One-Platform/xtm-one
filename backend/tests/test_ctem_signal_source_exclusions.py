@@ -14,7 +14,7 @@ import pytest
 from app.services import ctem_attack_surface as surface
 from app.services import ctem_signal_sources as sources
 from app.services import ctem_signals
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 
 def _profile(excluded: dict[str, list[str]]) -> oc.OrganizationProfile:

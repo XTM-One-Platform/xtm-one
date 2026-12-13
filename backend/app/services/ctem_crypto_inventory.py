@@ -578,7 +578,7 @@ def from_wiz(entity: Any) -> list[CryptoComponent]:
     gives nothing. A certificate reads its key and signature algorithms; a managed key reads its key
     spec (``RSA_2048``, ``ECC_NIST_P256``, ``SYMMETRIC_DEFAULT``), a symmetric spec being ``no``.
     """
-    from app.services.organization_context_wiz import resource_key
+    from app.services.inventory.connectors.wiz import resource_key
 
     entity = obj(entity)
     entity_type = str(entity.get("type") or "").upper()

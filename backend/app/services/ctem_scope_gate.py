@@ -50,7 +50,7 @@ from app.services.ctem_primary_assets import (
     one_word_in_title,
     reference_names,
 )
-from app.services.organization_context import (
+from app.services.organization.profile import (
     PROFILE_ASSET_CAP,
     AssetEntry,
     OrganizationProfile,
@@ -240,7 +240,7 @@ IDENTITY_EVIDENCE_KEYS: tuple[str, ...] = ("macs", "external_references")
 
 def evidence_identity_keys(evidence: dict[str, Any]) -> set[str]:
     """#3509: the identity keys of *evidence*: ``mac:<normalized MAC>`` and the external references."""
-    from app.services.organization_asset_identity import normalize_identifier
+    from app.services.inventory.asset_identity import normalize_identifier
 
     out = {f"mac:{m}" for m in (normalize_identifier("mac", v) for v in _evidence_list(evidence, "macs")) if m}
     out |= {k for k in (stable_key(v) for v in _evidence_list(evidence, "external_references")) if k}
@@ -249,7 +249,7 @@ def evidence_identity_keys(evidence: dict[str, Any]) -> set[str]:
 
 def asset_identity_keys(asset: AssetEntry) -> set[str]:
     """#3509: the keys an inventory row is matched on by an identity evidence: its MACs and external id."""
-    from app.services.organization_asset_identity import normalize_identifier
+    from app.services.inventory.asset_identity import normalize_identifier
 
     out = {f"mac:{m}" for m in (normalize_identifier("mac", v) for v in asset.mac) if m}
     if stable_key(asset.external_id):

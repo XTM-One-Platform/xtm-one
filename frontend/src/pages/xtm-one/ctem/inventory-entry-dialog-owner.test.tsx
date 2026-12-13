@@ -70,7 +70,7 @@ describe("InventoryEntryDialog owner (#5205)", () => {
     render("assets_exposure", { kind: "update", id: "r-1" });
     await pickTeam();
     fireEvent.click(screen.getByTestId("ctem-entry-save"));
-    await waitFor(() => expect(put).toHaveBeenCalledWith("/organization-context/assets/a-1/owner", { group_id: "g-1" }));
+    await waitFor(() => expect(put).toHaveBeenCalledWith("/inventory/assets/a-1/owner", { group_id: "g-1" }));
     for (const [, body] of patch.mock.calls) expect(body).not.toHaveProperty("owner");
   });
 
@@ -107,16 +107,16 @@ describe("InventoryEntryDialog owner (#5205)", () => {
     await pickTeam();
     fireEvent.click(screen.getByTestId("ctem-entry-save"));
     await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
-    expect(put).toHaveBeenCalledWith("/organization-context/assets/a-1/owner", { group_id: "g-1" });
-    expect(put).toHaveBeenCalledWith("/organization-context/assets/a-2/owner", { group_id: "g-1" });
+    expect(put).toHaveBeenCalledWith("/inventory/assets/a-1/owner", { group_id: "g-1" });
+    expect(put).toHaveBeenCalledWith("/inventory/assets/a-2/owner", { group_id: "g-1" });
   });
 
   it("a bulk pick on asset groups writes through the group owner API", async () => {
     render("asset_groups", { kind: "bulk", rows: [{ id: "grp-1" }, { id: "grp-2" }] });
     await pickTeam();
     fireEvent.click(screen.getByTestId("ctem-entry-save"));
-    await waitFor(() => expect(put).toHaveBeenCalledWith("/organization-context/owners/asset_group/grp-1", { group_id: "g-1" }));
-    expect(put).toHaveBeenCalledWith("/organization-context/owners/asset_group/grp-2", { group_id: "g-1" });
+    await waitFor(() => expect(put).toHaveBeenCalledWith("/inventory/owners/asset_group/grp-1", { group_id: "g-1" }));
+    expect(put).toHaveBeenCalledWith("/inventory/owners/asset_group/grp-2", { group_id: "g-1" });
   });
 
   it("Add sends no owner in the new row and sets the owner picked once the row exists", async () => {
@@ -124,8 +124,8 @@ describe("InventoryEntryDialog owner (#5205)", () => {
     fireEvent.change(await screen.findByRole("textbox", { name: /Name/ }), { target: { value: "new-asset" } });
     await pickTeam();
     fireEvent.click(screen.getByTestId("ctem-entry-save"));
-    await waitFor(() => expect(put).toHaveBeenCalledWith("/organization-context/assets/a-new/owner", { group_id: "g-1" }));
-    const created = post.mock.calls.find(([path]) => path === "/organization-context/assets");
+    await waitFor(() => expect(put).toHaveBeenCalledWith("/inventory/assets/a-new/owner", { group_id: "g-1" }));
+    const created = post.mock.calls.find(([path]) => path === "/inventory/assets");
     expect(created?.[1]).not.toHaveProperty("owner");
   });
 

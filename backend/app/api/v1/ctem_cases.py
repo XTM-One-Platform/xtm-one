@@ -491,7 +491,7 @@ async def _asset_group_names(db: AsyncSession, organization_id: uuid.UUID, group
 
     from app.models.organization_asset import OrganizationAsset
     from app.models.organization_asset_record import OrganizationAssetGroup
-    from app.services.organization_asset_store import assets_in_groups
+    from app.services.inventory.asset_store import assets_in_groups
 
     found = (
         await db.execute(

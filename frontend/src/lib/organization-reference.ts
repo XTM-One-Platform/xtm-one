@@ -4,7 +4,7 @@
  * The reference exchange rates and the PIR details of the organization profile (#1773; the
  * details are edited from each PIR of the Prioritization policy card since #1974):
  * the form rows, their checks and the profile values a save sends. The server's
- * contract is `FxRate` and `PirDetail` in backend/app/services/organization_context.py;
+ * contract is `FxRate` and `PirDetail` in `services/organization/profile.py`;
  * these checks mirror it so the form marks a bad row before the save, never after.
  */
 

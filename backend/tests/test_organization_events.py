@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.services import opencti_trigger_provisioning as prov
-from app.services.organization_events import (
+from app.services.organization.events import (
     PAYLOAD_KEY,
     annotate_payload,
     concerned_organizations,

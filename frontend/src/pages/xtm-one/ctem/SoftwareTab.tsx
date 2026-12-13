@@ -13,7 +13,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
 import { useToast } from "@/components/ui/toast";
 import { TruncatedText } from "@/components/ui/truncated-text";
-import { type SoftwareFilterKey, type SoftwareSummary, useDeleteSoftware, useSoftwareList } from "@/hooks/api/useOrganizationAssetsApi";
+import { type SoftwareFilterKey, type SoftwareSummary, useDeleteSoftware, useSoftwareList } from "@/hooks/api/useInventoryApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
 import { readTableState, storedPageSize } from "@/lib/data-table-state";

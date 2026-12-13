@@ -24,9 +24,9 @@ from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_surface_crypto as crypto
-from app.services import organization_context as oc
 from app.services.builtin_tools import ctem_cases as ctem_tools
 from app.services.ctem_surface_crypto import TlsPosture
+from app.services.organization import profile as oc
 
 NOW = datetime(2026, 12, 11, 6, 0, tzinfo=UTC)
 TODAY = date(2026, 12, 11)

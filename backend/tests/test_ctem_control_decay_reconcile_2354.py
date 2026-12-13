@@ -18,8 +18,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from app.agents import builtin_agents as ba
-from app.services.organization_asset_identity import BUILTIN_SOURCE_CLASSES
-from app.services.organization_context_categories import render_asset_page, split_asset_query
+from app.services.inventory.asset_identity import BUILTIN_SOURCE_CLASSES
+from app.services.organization.categories import render_asset_page, split_asset_query
 
 _PERSONA = Path(ba.__file__).parent / "seed_data" / "agent_persona" / "ctem-threat-response-orchestrator.md"
 

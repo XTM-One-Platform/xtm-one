@@ -13,7 +13,7 @@ import pytest
 from app.services import ctem_control_measurement as measurement
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_sources as sources
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 
 def test_a_connected_github_provider_is_a_measuring_source() -> None:

@@ -50,7 +50,7 @@ list, ``x_opencti_cisa_kev``) and ``min_epss_score`` (0 to 1, gte on
 types (``fromTypes``; a sighting's ``sighting_of_ref``).
 
 ``organization_context`` names the fields of the organization profile
-(``services/organization_context.py``, #8987) the trigger derives its filters
+(``services/organization/profile.py``, #8987) the trigger derives its filters
 from, read again at every check so a profile change repairs the trigger.
 ``pir_ids`` adds OpenCTI's ``pir_score`` filter on the profile's PIRs (an
 entity flagged in one of them with at least ``pir_min_score``); ``pir_ids``
@@ -73,7 +73,7 @@ group: a container holding one of the organizations or their sectors
 entity flagged in their PIRs (``pir_score``). The filter values are the
 union of the organizations' ids, so one trigger serves them all. The state
 keeps each organization's OpenCTI ids (``organizations``) for the receiver
-to resolve which one an event concerns (``services/organization_events.py``).
+to resolve which one an event concerns (``services/organization/events.py``).
 A tracked scope reads no primary profile field: ``organization_context`` is
 refused with it.
 """
@@ -437,8 +437,8 @@ def tracked_refs(spec: dict[str, Any], organizations: list[Any], profiles: dict[
 
 async def with_tracked_organizations(db: Any, spec: dict[str, Any]) -> dict[str, Any]:
     """*spec* with the tracked organizations of its scope, read at every check (a change repairs the trigger)."""
-    from app.services import organization_context as org_context
     from app.services import organizations as orgs
+    from app.services.organization import profile as org_context
 
     rows = await orgs.list_organizations(db)
     profiles: dict[Any, Any] = {}
@@ -1800,7 +1800,7 @@ async def provision_one(
         return new_state
     gql, integration_id, _api_base, secret = conn
     if spec["organization_context"]:
-        from app.services import organization_context as org_context
+        from app.services.organization import profile as org_context
 
         row = await org_context.current_version(db)
         # The hydrated profile: its PIR fields are the PIRs enabled in the Intelligence policy (#2435).

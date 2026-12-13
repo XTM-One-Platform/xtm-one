@@ -108,7 +108,7 @@ def _opencti_answers(monkeypatch: pytest.MonkeyPatch, accepted: set[str], *, exp
 async def test_an_opencti_run_whose_token_expires_mid_run_remints_once_and_pushes_the_rest(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.services.organization_opencti import opencti_gql
+    from app.services.organization.opencti import opencti_gql
 
     minted: list[str] = []
     _platform(monkeypatch, "opencti", "first-token", minted, "fresh-token")
@@ -132,7 +132,7 @@ async def test_an_opencti_run_whose_token_expires_mid_run_remints_once_and_pushe
 
 @pytest.mark.asyncio
 async def test_opencti_gql_headers_carry_the_reminter(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services.organization_opencti import opencti_gql
+    from app.services.organization.opencti import opencti_gql
 
     _platform(monkeypatch, "opencti", "first-token", [], "fresh-token")
     sent = _opencti_answers(monkeypatch, {"Bearer fresh-token"}, expire_after=0)
@@ -144,7 +144,7 @@ async def test_opencti_gql_headers_carry_the_reminter(monkeypatch: pytest.Monkey
 
 @pytest.mark.asyncio
 async def test_opencrq_connection_headers_carry_the_reminter(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services.organization_context_opencrq import _opencrq_connection
+    from app.services.inventory.opencrq_primary_assets import _opencrq_connection
 
     minted: list[str] = []
     _platform(monkeypatch, "opencrq", "first-token", minted, "fresh-token")
@@ -174,7 +174,7 @@ async def test_ctem_user_creds_headers_carry_the_reminter(monkeypatch: pytest.Mo
 @pytest.mark.asyncio
 async def test_a_static_key_integration_keeps_plain_headers(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.services.ctem_metrics_collector import _user_creds
-    from app.services.organization_context_opencrq import _opencrq_connection
+    from app.services.inventory.opencrq_primary_assets import _opencrq_connection
 
     minted: list[str] = []
     _platform(monkeypatch, "openaev", "static-key", minted, "never")
@@ -193,7 +193,7 @@ async def test_a_static_key_integration_keeps_plain_headers(monkeypatch: pytest.
 async def test_an_opencti_token_refused_after_the_remint_names_no_reauthorization(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.services.organization_opencti import opencti_gql
+    from app.services.organization.opencti import opencti_gql
 
     _platform(monkeypatch, "opencti", "first-token", [], "fresh-token")
     _opencti_answers(monkeypatch, set(), expire_after=0)

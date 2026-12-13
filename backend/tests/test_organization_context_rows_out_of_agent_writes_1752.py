@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import organization_profile_changes as proposals
+from app.services.organization import profile_changes as proposals
 
 PRIMARY = SimpleNamespace(role="primary")
 

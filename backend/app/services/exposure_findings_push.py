@@ -27,13 +27,13 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.organization_context_outbound import FINDINGS_SECTION, OutboundPlan
+from app.services.inventory.outbound import FINDINGS_SECTION, OutboundPlan
 
 logger = logging.getLogger(__name__)
 
 #: The ``outbound_ids`` key prefix of an asset the OpenCRQ findings push upserted (its identity only).
 OPENCRQ_ASSET_PREFIX = "asset:"
-#: The fields of a :func:`~app.services.organization_context_opencrq_outbound.push_body` the findings push keeps:
+#: The fields of a :func:`~app.services.inventory.outbound_opencrq.push_body` the findings push keeps:
 #: the key, the name, the classification OpenCRQ requires (``categoryId`` is mandatory in ``upsertPushedAssets``)
 #: the identity properties its matcher resolves on, and the connector records it joins first (``sameAs``, #5186:
 #: without them the findings push creates the asset the inventory push would have joined). Owner, criticality,
@@ -50,7 +50,7 @@ def minimal_asset_body(asset_id: str, rows: Sequence[Mapping[str, Any]]) -> dict
     The same ``sourceAssetId`` (the XTM One asset id) as the inventory push, so OpenCRQ's matcher resolves
     both to one supporting asset; ``None`` when OpenCRQ is the asset's only source.
     """
-    from app.services.organization_context_opencrq_outbound import push_body
+    from app.services.inventory.outbound_opencrq import push_body
 
     body = push_body(asset_id, rows)
     if body is None:
@@ -59,7 +59,7 @@ def minimal_asset_body(asset_id: str, rows: Sequence[Mapping[str, Any]]) -> dict
 
 
 async def _organization_id(db: AsyncSession) -> uuid.UUID | None:
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     row = await org_context.current_version(db)
     return getattr(row, "organization_id", None) if row is not None else None
@@ -85,7 +85,7 @@ def plan_opencti_findings_only(
     on the standard id, so an inventory System already there is enriched, never duplicated.
     """
     from app.services import exposure_distribution_opencrq as crq
-    from app.services import organization_context_opencti_outbound as cti
+    from app.services.inventory import outbound_opencti as cti
 
     systems = cti.canonical_systems(assets)
     index = crq.asset_key_index(assets)
@@ -151,9 +151,9 @@ async def _run_opencti(
     db: AsyncSession, sync: Any, ids: dict[str, str], *, user_id: uuid.UUID, apply: bool
 ) -> tuple[OutboundPlan, dict[str, str]]:
     from app.api.v1.platform_settings_helpers import get_platform_settings
-    from app.services import organization_context_opencti_outbound as cti
-    from app.services.organization_context_opencrq_outbound import _xtm_one_assets
-    from app.services.organization_opencti import opencti_gql
+    from app.services.inventory import outbound_opencti as cti
+    from app.services.inventory.outbound_opencrq import _xtm_one_assets
+    from app.services.organization.opencti import opencti_gql
 
     gql = await opencti_gql(db, str(user_id))
     if isinstance(gql, str):
@@ -212,8 +212,8 @@ async def _run_opencrq(
 ) -> tuple[OutboundPlan, dict[str, str]]:
     from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
     from app.services import exposure_distribution_opencrq as crq
-    from app.services import organization_context_opencrq_outbound as ocrq_out
-    from app.services.organization_context_opencrq import _opencrq_connection
+    from app.services.inventory import outbound_opencrq as ocrq_out
+    from app.services.inventory.opencrq_primary_assets import _opencrq_connection
 
     connection = await _opencrq_connection(db, str(user_id))
     if isinstance(connection, str):
@@ -284,9 +284,9 @@ async def _run_openaev(
     db: AsyncSession, sync: Any, ids: dict[str, str], *, user_id: uuid.UUID, apply: bool
 ) -> tuple[OutboundPlan, dict[str, str]]:
     from app.services import exposure_distribution_openaev as aev
-    from app.services import organization_context as org_context
     from app.services.ctem_metrics_collector import _user_creds
-    from app.services.organization_context_outbound import _run_openaev_findings
+    from app.services.inventory.outbound import _run_openaev_findings
+    from app.services.organization import profile as org_context
 
     creds = await _user_creds(db, str(user_id), "openaev")
     if creds is None:

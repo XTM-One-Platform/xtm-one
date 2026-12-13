@@ -449,7 +449,7 @@ def signal_inbox_settings() -> dict[str, Any]:
 async def pass_settings(db: Any, name: str) -> dict[str, Any]:
     """The settings pass *name* would run with now, read from the primary organization's profile."""
     from app.services import ctem_evidence_health
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
     from app.services.organizations import get_primary
 
     if name == "lookup_retry":
@@ -461,7 +461,7 @@ async def pass_settings(db: Any, name: str) -> dict[str, Any]:
     if name == "case_sweep":
         return case_sweep_settings()
     if name == "inventory_signal_recheck":
-        from app.services import organization_context_sync as osync
+        from app.services.inventory import sync as osync
 
         return {"batch": osync.RECHECK_SYNC_BATCH, "max_rounds": osync.RECHECK_MAX_ROUNDS}
     primary = await get_primary(db)

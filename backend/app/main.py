@@ -85,6 +85,7 @@ from app.api.v1 import (
     decision_model,
     decisions,
     desktop_login,
+    domain_settings,
     email_signatures,
     evaluation_training,
     evaluations,
@@ -131,7 +132,7 @@ from app.api.v1 import (
     nova_rules,
     opencrq,
     openrouter,
-    organization_context,
+    organization_profile,
     organizations,
     ovhcloud_ai_endpoints,
     panic,
@@ -4940,11 +4941,17 @@ application.include_router(
 application.include_router(ctem_cases.router, prefix="/api/v1/ctem-cases", tags=["ctem-cases"])
 application.include_router(ctem_signals.router, prefix="/api/v1/ctem-signals", tags=["ctem-signals"])
 application.include_router(exposure_findings.router, prefix="/api/v1/exposure-findings", tags=["exposure-findings"])
+# #5251 S3: the organization profile under /api/v1/organization, the inventory under
+# /api/v1/inventory, attack surface and ticketing options under their settings domain;
+# the former /api/v1/organization-context prefix is gone, no alias.
+for _org_prefix, _org_router in organization_profile.routers_by_prefix().items():
+    application.include_router(_org_router, prefix=_org_prefix, tags=[_org_prefix.rsplit("/", 1)[-1]])
+# #5251: the signals, exposure policy and cases settings, each on its own path.
+application.include_router(domain_settings.signals_router, prefix="/api/v1/signals", tags=["signals"])
 application.include_router(
-    organization_context.router,
-    prefix="/api/v1/organization-context",
-    tags=["organization-context"],
+    domain_settings.exposure_policy_router, prefix="/api/v1/exposure-policy", tags=["exposure-policy"]
 )
+application.include_router(domain_settings.cases_router, prefix="/api/v1/cases", tags=["cases"])
 application.include_router(
     organizations.router,
     prefix="/api/v1/organizations",

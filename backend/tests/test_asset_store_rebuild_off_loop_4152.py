@@ -14,9 +14,9 @@ from typing import Any
 
 import pytest
 
-from app.services import organization_asset_identity as identity
-from app.services import organization_asset_records as records
-from app.services import organization_asset_store as store
+from app.services.inventory import asset_identity as identity
+from app.services.inventory import asset_records as records
+from app.services.inventory import asset_store as store
 
 
 def _slow_hints(by_value: Any, canon: Any, concerned: Any) -> dict[uuid.UUID, list[dict[str, str]]]:

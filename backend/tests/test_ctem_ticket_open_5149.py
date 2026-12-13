@@ -94,7 +94,7 @@ async def test_no_ticketing_answers_422_not_connected(monkeypatch: pytest.Monkey
 @pytest.mark.asyncio
 async def test_a_person_create_is_never_capped() -> None:
     """The open route's by_person create: the daily cap of #2901 binds an agent only."""
-    from app.services.organization_context import TicketingSync
+    from app.services.organization.profile import TicketingSync
     from tests.test_ctem_ticketing import NOW, FakeAdapter, FakeSession, _case
 
     adapter = FakeAdapter()

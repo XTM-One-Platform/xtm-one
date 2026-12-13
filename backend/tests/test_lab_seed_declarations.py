@@ -123,8 +123,8 @@ def test_the_lab_profile_seed_saves_once_and_names_its_revision():
     """#5187: ``seed_org_profile`` saves ``LAB_ORG_PROFILE`` when none is saved and reads ``revision`` back."""
     calls: list[tuple[str, str]] = []
     answers: dict = {
-        ("GET", "/organization-context"): {"revision": None},
-        ("PUT", "/organization-context"): {"revision": 1},
+        ("GET", "/organization"): {"revision": None},
+        ("PUT", "/organization"): {"revision": 1},
     }
 
     def api(method, path, token=None, body=None):
@@ -142,12 +142,12 @@ def test_the_lab_profile_seed_saves_once_and_names_its_revision():
     )
     base = "http://localhost:3100"
     assert _lab_namespace(*names, api=api)["seed_org_profile"]("t", base)["id"] == "profile revision 1"
-    assert ("PUT", "/organization-context") in calls
+    assert ("PUT", "/organization") in calls
 
     calls.clear()
     missing = _lab_namespace(*names, api=api, env={"LAB_ORG_CONTEXT": "missing"})
     assert missing["seed_org_profile"]("t", base)["id"] == "profile revision None"
-    assert ("PUT", "/organization-context") not in calls
+    assert ("PUT", "/organization") not in calls
 
     seed = _lab_source("seed_entities")
     assert "seed_org_setup_prompt" not in seed and "seed_tracked_ai_draft" not in seed
@@ -2355,7 +2355,7 @@ def test_the_lab_answers_the_opencti_organization_search_from_its_fixture(monkey
     """``acme`` lists fixture rows through the real ``search_identities``, ``zzz`` none, ``lab:error`` the real caller."""
     import asyncio
 
-    from app.services import organization_opencti
+    from app.services.organization import opencti as organization_opencti
 
     original = organization_opencti.opencti_gql
     module, _ = _lab_asgi_module(monkeypatch)
@@ -2443,14 +2443,16 @@ def test_the_lab_pir_stub_answers_the_shape_the_route_unpacks(monkeypatch):
     """The stub's answer has the arity of the real ``list_pirs`` return and passes the route (#9722).
 
     A change of the real signature (#9615 added the OpenCTI base URL) fails here instead of
-    a 500 on ``GET /organization-context/pirs`` in every lab.
+    a 500 on ``GET /organization/pirs`` in every lab.
     """
     import asyncio
     import types
     import typing
 
-    from app.api.v1 import organization_context as route
-    from app.services import ctem_metrics_collector, organization_context, organization_opencti_pirs
+    from app.api.v1 import organization_profile as route
+    from app.services import ctem_metrics_collector
+    from app.services.organization import opencti_pirs as organization_opencti_pirs
+    from app.services.organization import profile as organization_context
 
     original = organization_opencti_pirs.list_pirs
     arity = len(typing.get_args(typing.get_type_hints(original)["return"]))
@@ -2479,7 +2481,9 @@ def test_the_lab_answers_the_pir_picker_from_its_fixture(monkeypatch):
     import asyncio
     import types
 
-    from app.services import ctem_metrics_collector, organization_context, organization_opencti_pirs
+    from app.services import ctem_metrics_collector
+    from app.services.organization import opencti_pirs as organization_opencti_pirs
+    from app.services.organization import profile as organization_context
 
     original = organization_opencti_pirs.list_pirs
     module, _ = _lab_asgi_module(monkeypatch)
@@ -2523,7 +2527,7 @@ def test_the_lab_answers_the_pir_picker_from_its_fixture(monkeypatch):
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     assert "'LAB_OPENCTI_PIRS'" in ast.unparse(functions["backend_env"])
     probe = ast.unparse(functions["seed_opencti_pirs_stub"])
-    assert "/organization-context/pirs" in probe and "/settings/organization" in probe
+    assert "/organization/pirs" in probe and "/settings/organization" in probe
     seed = ast.unparse(functions["seed_entities"])
     assert "seeded['opencti pirs stub'] = seed_opencti_pirs_stub(token, base)" in seed
     assert seed.index("seed_suite_registrations(token, base)") < seed.index("seed_opencti_pirs_stub(")
@@ -2535,8 +2539,9 @@ def test_the_lab_answers_the_opencrq_sync_plan_from_its_fixture(monkeypatch):
     import asyncio
     import types
 
-    from app.api.v1 import organization_context as route
-    from app.services import organization_context, organization_context_opencrq
+    from app.api.v1 import organization_profile as route
+    from app.services.inventory import opencrq_primary_assets as organization_context_opencrq
+    from app.services.organization import profile as organization_context
 
     original = organization_context_opencrq.run_sync
     module, _ = _lab_asgi_module(monkeypatch)
@@ -2587,7 +2592,7 @@ def test_the_lab_answers_the_opencrq_sync_plan_from_its_fixture(monkeypatch):
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     assert "'LAB_OPENCRQ_SYNC'" in ast.unparse(functions["backend_env"])
     probe = ast.unparse(functions["seed_opencrq_sync_stub"])
-    assert "/organization-context/opencrq-sync" in probe and "/settings/organization" in probe
+    assert "/inventory/opencrq-sync" in probe and "/settings/organization" in probe
     seed = ast.unparse(functions["seed_entities"])
     assert "seeded['OpenCRQ sync stub'] = seed_opencrq_sync_stub(token, base)" in seed
     assert seed.index("seed_org_profile(") < seed.index("seed_opencrq_sync_stub(")
@@ -2600,9 +2605,9 @@ def test_the_lab_seeds_a_fleet_run_estimate_with_a_figure_and_a_per_assignment_e
     import importlib.util
     from types import SimpleNamespace
 
-    from app.services import organization_opencti
     from app.services.opencti_trigger_provisioning import read_provision_spec
-    from app.services.organization_run_cap import estimate_runs, serves
+    from app.services.organization import opencti as organization_opencti
+    from app.services.organization.run_cap import estimate_runs, serves
 
     module, _ = _lab_asgi_module(monkeypatch)
     spec = importlib.util.spec_from_file_location("lab_seed_run_estimate", LAB.parent / "seed_run_estimate.py")
@@ -4434,7 +4439,7 @@ def test_the_ctem_actions_are_read_back_ready_after_the_active_runs_are_deleted(
 def test_the_generic_briefing_and_the_tailored_kev_are_read_back_on_their_labs():
     """#11340: each state of the command center's generic-context notices is read back and logged, or raises."""
     answers: dict = {
-        ("GET", "/organization-context"): {"revision": None},
+        ("GET", "/organization"): {"revision": None},
         ("GET", "/ctem-metrics/briefing"): {"status": "ready"},
         ("GET", "/ctem-metrics/posture"): {
             "headline": {"kev_tailored_count": 3, "kev_tailored_products": ["Microsoft Exchange Server", "FortiOS"]},
@@ -4451,7 +4456,7 @@ def test_the_generic_briefing_and_the_tailored_kev_are_read_back_on_their_labs()
         "id": "3 tailored KEVs on Microsoft Exchange Server, FortiOS",
         "url": f"{base}/",
     }
-    answers[("GET", "/organization-context")] = {"revision": 1}
+    answers[("GET", "/organization")] = {"revision": 1}
     with pytest.raises(RuntimeError, match="revision 1"):
         ns["seed_ctem_generic_briefing"]("t", base)
     answers[("GET", "/ctem-metrics/posture")] = {"headline": {"kev_tailored_count": None}}
@@ -4466,7 +4471,7 @@ def test_the_generic_briefing_and_the_tailored_kev_are_read_back_on_their_labs()
 
 
 def test_lab_ctem_kev_tailored_saves_the_tech_stack_with_the_profile_only_when_on():
-    from app.services.organization_context import parse_profile
+    from app.services.organization.profile import parse_profile
 
     saved: list[dict] = []
 

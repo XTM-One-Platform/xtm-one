@@ -4,7 +4,7 @@
 
 One row per PIR of each connected OpenCTI: what OpenCTI says about it (name,
 description, type, a criteria summary), refreshed in the background
-(``services/organization_pirs.py``), and what the organization says about it
+(``services/organization/pirs.py``), and what the organization says about it
 (the question it answers, its owner, review cadence, the primary assets it
 serves, its own minimum score and whether it drives signals). A PIR OpenCTI
 no longer answers keeps its row with ``gone_at`` set: a policy never loses a

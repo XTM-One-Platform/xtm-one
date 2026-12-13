@@ -130,7 +130,7 @@ class _Clock:
 
 @pytest.fixture
 def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     state = SimpleNamespace(signals=[], records={}, stale_days=30, freed=[], locked=[], clock=_Clock())
 
@@ -330,6 +330,6 @@ def test_the_route_answers_the_caseless_walk() -> None:
 
 
 def test_the_save_answer_carries_the_preview_field() -> None:
-    from app.api.v1.organization_context import OrganizationContextResponse
+    from app.api.v1.organization_profile import OrganizationContextResponse
 
     assert "stale_threshold_rescope" in OrganizationContextResponse.model_fields

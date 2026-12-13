@@ -88,7 +88,7 @@ def test_the_threat_signal_run_filters_on_the_floor():
 @pytest.mark.asyncio
 async def test_the_listener_floor_reads_the_policy_threshold(monkeypatch):
     from app.services import ctem_signal_listeners as listeners
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     policy = org_context.PrioritizationPolicy(pir_min_score_threat=60)
 
@@ -134,7 +134,7 @@ def test_no_persona_or_prompt_hard_codes_the_relevance_bar() -> None:
 def test_the_policy_relevance_bar_defaults_to_50_and_is_bounded() -> None:
     from pydantic import ValidationError
 
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     assert org_context.PrioritizationPolicy().relevance_min_score_threat == 50 == ba.CTEM_RELEVANCE_MIN_SCORE
     assert org_context.PrioritizationPolicy(relevance_min_score_threat=40).relevance_min_score_threat == 40
@@ -158,8 +158,8 @@ def test_a_lower_policy_bar_changes_the_outcome_without_a_persona_edit() -> None
 async def test_the_live_bar_reads_the_policy_and_falls_back_to_the_default(monkeypatch) -> None:
     from contextlib import asynccontextmanager
 
-    from app.services import organization_context as org_context
     from app.services.builtin_tools import ctem_relevance
+    from app.services.organization import profile as org_context
 
     @asynccontextmanager
     async def _session():

@@ -47,7 +47,7 @@ import { ISO_3166_NUMERIC } from "@/components/presentation/blocks/chart-map-cou
 import { useIntegrationElements, useIntegrations } from "@/hooks/api/useIntegrationApi";
 import { useToast } from "@/components/ui/toast";
 import { useIsXtmOne } from "@/hooks/usePlatformConfig";
-import { OrganizationAssetsImportDialog } from "./OrganizationAssetsImportDialog";
+import { InventoryAssetsImportDialog } from "./InventoryAssetsImportDialog";
 import { OrganizationIntelligencePolicyCard } from "./OrganizationIntelligencePolicyCard";
 import { EXPOSURE_SECTIONS, type ExposureCard, type ExposureIssue, OrganizationExposureCards, exposureIssueFromRefusal, exposureIssues } from "./OrganizationExposureCards";
 import { type TicketingRefusal, type TicketingSyncRefusal, ticketingRefusalOf, ticketingRefusalText, ticketingSyncRefusalOf } from "./organization-ticketing-refusal";
@@ -61,7 +61,7 @@ import {
   usePatchOrganizationContext,
   useSaveOrganizationContext,
 } from "@/hooks/api/useOrganizationContextApi";
-import { primaryAssetLinkKey, useAssetGroups, useCanonicalAssets, usePrimaryAssetLinkCounts } from "@/hooks/api/useOrganizationAssetsApi";
+import { primaryAssetLinkKey, useAssetGroups, useCanonicalAssets, usePrimaryAssetLinkCounts } from "@/hooks/api/useInventoryApi";
 import { primaryAssetPath } from "@/pages/xtm-one/ctem/inventory";
 import { useTriggerTabIndex } from "@/components/ui/row-target-context";
 import { useFormatter } from "@/i18n";
@@ -81,13 +81,13 @@ import {
   fromForm,
   toForm,
 } from "@/lib/organization-profile";
-import { OrganizationTicketingSync } from "./OrganizationTicketingSync";
+import { CasesTicketingSync } from "./CasesTicketingSync";
 import { type BulkField, type ListEditColumn, ListSaveBar, OrganizationListEditor } from "./OrganizationListEditor";
 import { OrganizationListPasteDialog } from "./OrganizationListPasteDialog";
 import { addRow, addRows, attentionCount, changeCounts, committedValues, type EditRow, fieldSuggestions, isRepository, LIST_ISSUES, LIST_RULES, rowIssues, startRows } from "@/lib/organization-list-edit";
 import type { PasteSpec } from "@/lib/organization-list-paste";
 import { TrackedOrganizations } from "./TrackedOrganizations";
-import { useSyncedRemoval } from "./OrganizationSyncedRemoval";
+import { useSyncedRemoval } from "./InventorySyncedRemoval";
 import { ProviderLogo } from "@/components/ui/provider-logo";
 import { columnEditable, LOCAL_FIELDS, SOURCE_KIND_LABELS, sourceKind, sourcePlatform, type Provenance } from "@/lib/organization-provenance";
 import { OrganizationContextInjectionCard } from "./OrganizationContextInjectionCard";
@@ -1702,7 +1702,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
               </SettingsField>
             </SettingsFieldGrid>
             )}
-              <OrganizationTicketingSync
+              <CasesTicketingSync
                 idPrefix={`${fieldId}-ticketing-sync`}
                 sync={current.ticketing.sync}
                 provider={ticketingIntegration?.provider ?? ""}
@@ -1929,7 +1929,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
         </div>
       )}
 
-      {assetsImportOpen && <OrganizationAssetsImportDialog open={assetsImportOpen} onOpenChange={setAssetsImportOpen} />}
+      {assetsImportOpen && <InventoryAssetsImportDialog open={assetsImportOpen} onOpenChange={setAssetsImportOpen} />}
       {pasteFor && listOpen(pasteFor) && pasteDialog(pasteFor)}
       {synced.element}
     </div>

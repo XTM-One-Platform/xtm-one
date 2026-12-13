@@ -24,7 +24,7 @@ import {
   useRecordAssetDecision,
   type AssetFilterKey,
   type CanonicalAssetSummary,
-} from "@/hooks/api/useOrganizationAssetsApi";
+} from "@/hooks/api/useInventoryApi";
 import { useEffectiveOwners } from "@/hooks/api/useAssetOwnersApi";
 import { useTabParam } from "@/hooks/useTabParam";
 import { useAuth } from "@/hooks/useAuth";

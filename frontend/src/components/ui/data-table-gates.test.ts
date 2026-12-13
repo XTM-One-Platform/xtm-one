@@ -82,7 +82,7 @@ const CONTENT = [
   // Inline per-case score grid inside one case; confirmed or migrated by slice 5.
   "pages/EvaluationRunDetail.tsx",
   // The fixed field mapping of ONE source and section in the import stepper (#11780): source field to profile field, read from a constant, not a list of records.
-  "pages/settings/OrganizationImportDialog.tsx",
+  "pages/settings/InventoryImportDialog.tsx",
   // The fixed retention categories (#396, six rows read from the policy) with their figures: a settings grid, not a list of records (UX r2 on #405, s.3 n/a).
   "pages/settings/FileRetentionSection.tsx",
   // The fixed Platform Health schedules (#735, four specialists read from the settings) with their cron, next and last run: a settings grid, not a list of records.

@@ -16,7 +16,7 @@ from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signal_resync as resync
 from app.services import ctem_signal_sources as sources
 from app.services import ctem_signals
-from app.services.organization_context import SignalSourcesSettings
+from app.services.organization.profile import SignalSourcesSettings
 
 ORG_A = str(uuid.uuid4())
 ORG_B = str(uuid.uuid4())

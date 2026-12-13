@@ -10,8 +10,8 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import organization_context as oc
-from app.services import organization_software_store as software_store
+from app.services.inventory import software_store
+from app.services.organization import profile as oc
 
 ORG = uuid.uuid4()
 TYPED = {"software": [{"product": "Edge", "vendor": "Microsoft"}, {"product": "Nginx", "vendor": "F5"}]}

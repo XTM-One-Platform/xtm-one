@@ -14,14 +14,7 @@ from typing import Any
 import pytest
 
 from app.core import database
-from app.services import (
-    ctem_attack_surface,
-    ctem_case_loop,
-    ctem_signal_purge,
-    ctem_ticketing,
-    organization_context,
-    organizations,
-)
+from app.services import ctem_attack_surface, ctem_case_loop, ctem_signal_purge, ctem_ticketing, organizations
 from app.services import ctem_attack_surface as surface
 from app.services.builtin_tools.ctem_admin import (
     CTEM_ADMIN_TOOL_NAMES,
@@ -32,6 +25,7 @@ from app.services.builtin_tools.ctem_admin import (
     TICKET_PRIORITIES_TOOL,
     build_ctem_admin_tools,
 )
+from app.services.organization import profile as organization_context
 
 NOW = datetime(2026, 11, 29, 6, 0, tzinfo=UTC)
 ORG = uuid.uuid4()

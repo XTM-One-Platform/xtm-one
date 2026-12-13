@@ -162,7 +162,7 @@ class _Clock:
 def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     from app.services import ctem_case_delete, ctem_case_loop, ctem_cases_store
     from app.services import ctem_case_side_findings as side_findings
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     state = SimpleNamespace(cases=[], members={}, signals={}, records={}, cancelled=[], released=[], clock=_Clock())
 

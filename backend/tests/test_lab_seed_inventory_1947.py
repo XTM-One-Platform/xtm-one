@@ -19,7 +19,7 @@ def _rows() -> tuple[tuple[dict, ...], tuple[dict, ...]]:
 
 def test_every_row_passes_the_backend_validators():
     """The rows the seed posts are the ones the row APIs accept: a refused row would skip the whole seed."""
-    from app.services import organization_asset_records as records
+    from app.services.inventory import asset_records as records
 
     groups, assets = _rows()
     for group in groups:
@@ -47,12 +47,12 @@ def _api(calls: list, stored: list[dict] | None = None, counts: dict | None = No
 
     def api(method, path, token=None, body=None):
         calls.append((method, path, body))
-        if path == "/organization-context/asset-groups" and method == "GET":
+        if path == "/inventory/asset-groups" and method == "GET":
             return {"items": [{**g, "member_count": (counts or {}).get(g["name"], 0)} for g in groups]}
-        if path == "/organization-context/asset-groups" and method == "POST":
+        if path == "/inventory/asset-groups" and method == "POST":
             groups.append({"name": body["name"]})
             return {"id": f"g-{len(groups)}", **body}
-        if path == "/organization-context/assets/records/batch":
+        if path == "/inventory/assets/records/batch":
             return {"created": len(body["rows"]), "updated": 0, "unchanged": 0}
         return {}
 
@@ -71,8 +71,8 @@ def test_writes_groups_then_assets_and_reads_the_members_back():
     groups, assets = _rows()
     assert answer == {"id": f"{len(assets)} assets, {len(groups)} groups", "url": f"{BASE}/ctem/inventory"}
     writes = [(m, p) for m, p, _b in calls if m == "POST"]
-    assert writes == [("POST", "/organization-context/asset-groups")] * len(groups) + [
-        ("POST", "/organization-context/assets/records/batch")
+    assert writes == [("POST", "/inventory/asset-groups")] * len(groups) + [
+        ("POST", "/inventory/assets/records/batch")
     ]
     assert any(line.startswith("seeded inventory: ") for line in ns["logged"])
 
@@ -83,7 +83,7 @@ def test_a_restart_creates_no_group_twice():
     stored = [{"name": g["name"]} for g in groups]
     ns = _lab_namespace(*NAMES, api=_api(calls, stored=stored, counts=_member_counts()))
     ns["seed_inventory"]("t", BASE)
-    assert not [p for m, p, _b in calls if m == "POST" and p == "/organization-context/asset-groups"]
+    assert not [p for m, p, _b in calls if m == "POST" and p == "/inventory/asset-groups"]
 
 
 def test_raises_when_a_group_reads_back_without_its_members():

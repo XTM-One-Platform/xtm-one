@@ -379,7 +379,7 @@ async def distribution_destination(db: AsyncSession, now: datetime) -> list[Chec
     One result per outbound sync that carries findings (:func:`exposure_distribution.is_destination`). A
     module that lacks the push is never failing: the admin view says "Module does not support this push yet".
     """
-    from app.models.organization_context import OrganizationContextSync
+    from app.models.organization_profile import OrganizationContextSync
     from app.services import exposure_distribution as distribution
 
     syncs = (
@@ -867,12 +867,12 @@ async def ticketing_target(db: AsyncSession, now: datetime) -> list[CheckResult]
     first Mobilize instead of as a stalled case. No target, no credential or an
     unreachable system records nothing for itself; a target no longer declared closes out.
     """
-    from app.services import organization_context as oc
     from app.services.ctem_ticketing import check_target
+    from app.services.organization import profile as oc
 
     check_id = "xtm_one.ticketing_target"
     row = await oc.current_version(db)
-    profile = oc.parse_profile(row.profile) if row is not None else None
+    profile = await oc.settings_profile(db, row) if row is not None else None
     target = getattr(profile, "ticketing", None)
     integration = (getattr(target, "integration", "") or "").strip()
     project = (getattr(target, "project", "") or "").strip()

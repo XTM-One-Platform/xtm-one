@@ -77,8 +77,8 @@ def drifts(
 
 async def _critical_lookup(db: AsyncSession, organization_id: uuid.UUID) -> Any:
     """A callable: asset ref to whether the declared asset it matches is business-critical."""
-    from app.services import organization_context as org_context
     from app.services.ctem_attack_surface import _declared, declared_match
+    from app.services.organization import profile as org_context
 
     _row, profile = await org_context.current_profile(db, organization_id)
     declared = _declared(profile)

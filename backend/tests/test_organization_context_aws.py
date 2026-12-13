@@ -9,13 +9,12 @@ from typing import Any
 
 import pytest
 
-from app.services import organization_context_aws as aws
-from app.services import organization_context_import as imp
-from app.services import organization_context_wiz as wiz
-from app.services.organization_asset_identity import BUILTIN_SOURCE_CLASSES, dedupe_section
-from app.services.organization_asset_store import ENDPOINT_SOFTWARE_FORMATS
-from app.services.organization_context import AssetEntry, AssetGroupEntry
-from app.services.organization_context_sources import DISPLAY_NAMES
+from app.services.inventory import platform_import as imp
+from app.services.inventory.asset_identity import BUILTIN_SOURCE_CLASSES, dedupe_section
+from app.services.inventory.asset_store import ENDPOINT_SOFTWARE_FORMATS
+from app.services.inventory.connectors import aws, wiz
+from app.services.inventory.sources import DISPLAY_NAMES
+from app.services.organization.profile import AssetEntry, AssetGroupEntry
 
 TOKEN = "eu-west-1||AKIAEXAMPLE||secret"
 ACCOUNT = "123456789012"

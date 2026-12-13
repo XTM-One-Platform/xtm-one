@@ -284,7 +284,7 @@ def tracked_named(source_state: Any, payload: Mapping[str, Any]) -> list[str]:
     Read from the organizations the source's path 11 trigger resolved at provisioning
     (internal and standard ids, ``opencti_trigger_provisioning._organization_scope``).
     """
-    from app.services.organization_events import named_organizations
+    from app.services.organization.events import named_organizations
 
     paths = source_state.get("paths") if isinstance(source_state, dict) else None
     sub = paths.get(_THIRD_PARTY_PATH) if isinstance(paths, dict) else None

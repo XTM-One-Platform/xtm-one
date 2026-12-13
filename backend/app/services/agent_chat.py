@@ -3516,7 +3516,7 @@ async def run_agent_chat(
         # The organization summary opens the prompt when the cascade agent >
         # platform resolves on (#11533): every chat turn, any channel, a
         # sub-agent, handover or background copy alike.
-        from app.services.organization_context_injection import organization_summary_for
+        from app.services.organization.injection import organization_summary_for
 
         _organization_summary = await organization_summary_for(db, agent=agent)
         if _organization_summary:
@@ -4944,7 +4944,7 @@ async def run_agent_chat(
             # and scopes from it and names what is not filled (#8987); an
             # agent whose organization context is explicitly off has none (#11533).
             from app.services.builtin_tools import build_organization_context_tool
-            from app.services.organization_context_injection import tools_enabled_for
+            from app.services.organization.injection import tools_enabled_for
 
             if tools_enabled_for(agent=agent):
                 # The person the turn acts for scopes the enterprise knowledge passages (#11543).

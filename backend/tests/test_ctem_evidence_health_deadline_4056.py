@@ -23,7 +23,7 @@ import pytest
 
 from app.services import ctem_background_passes as passes
 from app.services import ctem_evidence_health as health
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 SIZES = (112, 111, 111, 111, 111, 111, 111, 111, 111)  # 9 scenarios, 1,000 gaps
 

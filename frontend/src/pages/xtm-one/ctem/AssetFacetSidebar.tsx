@@ -16,7 +16,7 @@ import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "@/
 import { FacetBranch, FacetCheckbox, FacetGroup, FacetSidebar } from "@/components/ui/facet-sidebar";
 import { formatCount } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
-import type { AssetFacetValue, AssetFacets, AssetFilterKey } from "@/hooks/api/useOrganizationAssetsApi";
+import type { AssetFacetValue, AssetFacets, AssetFilterKey } from "@/hooks/api/useInventoryApi";
 import { useFormatter } from "@/i18n";
 import { CategoryMark, SourceLogo } from "./inventory-icons";
 import { assetFieldLabel, criticalityShortLabel, orderFacetValues, sourceLabel } from "./inventory";

@@ -16,12 +16,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import organization_context as oc
 from app.services.builtin_tools import (
     ORGANIZATION_CONTEXT_TOOL,
     apply_tool_deny_list,
     build_organization_context_tool,
 )
+from app.services.organization import profile as oc
 from app.tools.base import ToolCall
 
 APP_DIR = Path(__file__).resolve().parents[1] / "app"
@@ -276,11 +276,11 @@ def test_every_assignment_run_appends_the_fleet_block():
         and getattr(node.func, "id", None) == "assignment_run_organization_context"
     ]
     assert calls, "assignment_run_organization_context is not called from services/assignment_engine.py"
-    injection = ast.parse((APP_DIR / "services/organization_context_injection.py").read_text(encoding="utf-8"))
+    injection = ast.parse((APP_DIR / "services/organization/injection.py").read_text(encoding="utf-8"))
     assert any(
         isinstance(node, ast.Call) and getattr(node.func, "id", None) == "fleet_run_context"
         for node in ast.walk(injection)
-    ), "fleet_run_context is not called from services/organization_context_injection.py"
+    ), "fleet_run_context is not called from services/organization/injection.py"
 
 
 @pytest.mark.parametrize("source", ["services/agent_chat.py", "services/assignment_engine.py"])

@@ -15,7 +15,7 @@ from app.services import ctem_code_findings_sync as sync
 from app.services import ctem_signal_sources as sources
 from app.services import exposure_findings as ef
 from app.services import integration_tools as it
-from app.services import organization_context_code as code
+from app.services.inventory.connectors import code
 
 ORG = uuid.uuid4()
 IID = "9f0c0000-0000-4000-8000-000000000001"

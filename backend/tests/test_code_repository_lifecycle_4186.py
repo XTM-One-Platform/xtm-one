@@ -19,9 +19,9 @@ import pytest
 
 from app.services import ctem_case_asset_retire as retire
 from app.services import ctem_inventory_staleness as staleness
-from app.services import organization_context_code as code
-from app.services import organization_context_import as imp
-from app.services.organization_context import AssetEntry
+from app.services.inventory import platform_import as imp
+from app.services.inventory.connectors import code
+from app.services.organization.profile import AssetEntry
 
 NOW = datetime(2026, 12, 8, 9, 0, tzinfo=UTC)
 NAME = "acme/servicenow-app"
@@ -172,7 +172,7 @@ def test_a_deleted_repository_of_the_sync_is_removed_by_remove_gone() -> None:
 
 
 def test_the_profile_merge_updates_the_archived_record_too() -> None:
-    from app.services.organization_context import OrganizationProfile
+    from app.services.organization.profile import OrganizationProfile
 
     profile = OrganizationProfile(
         assets_exposure=[AssetEntry.model_validate({**code.github_repo_row(LIVE), "sync_id": "s1"})]
