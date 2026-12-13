@@ -103,6 +103,8 @@ class ExposureFinding(Base):
     fix_available: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     installed_version: Mapped[str | None] = mapped_column(String(200), nullable=True)
     fixed_version: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    #: #5230: the CWE ids the source names (``CWE-89``), at most ``exposure_findings.CWES_MAX``; null: none read yet.
+    cwes: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     state: Mapped[str] = mapped_column(String(10), nullable=False, default="open")
     title: Mapped[str | None] = mapped_column(String(300), nullable=True)
     #: #5245: what the finding is, its asset aside (``services/exposure_findings.main_value``), written with the

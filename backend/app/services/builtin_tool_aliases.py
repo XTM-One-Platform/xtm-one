@@ -427,11 +427,9 @@ RENAMED_BUILTIN_GROUPS: dict[str, str] = {
     # (migration ``s2443ctemgrp01``).
     "ctem_read": "ctem",
     "ctem_repair": "ctem",
-    # Tiles by domain (#5222): the profile write group is retired. Its profile
-    # functions ride with the company context checkbox (update_organization,
-    # refused per call for a non-administrator); its inventory functions are the
-    # "Inventory and findings" tile's (migration ``t5222tiles01``).
-    "organization_context": "inventory",
+    # The #5222 retired profile write group id has no alias (#5251 S7d): every
+    # stored id was rewritten to ``inventory`` (migrations ``t5222tiles01`` and
+    # ``u5251orggrp01``).
 }
 
 

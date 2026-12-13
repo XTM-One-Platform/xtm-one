@@ -20,11 +20,18 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * Two placements of one view: the right drawer (a resizable split with the
  * transcript, the chat column shrinking as the panel slides in) and the
  * dialog (the same view, full width). Rendering per language: Markdown
- * through the chat's own renderer, HTML in a sandboxed iframe (no script, no
- * same origin), CSV as a table, JSON pretty, code highlighted line by line;
+ * through the chat's own renderer, HTML in a sandboxed runnable iframe (its
+ * scripts run, opaque origin, no network), CSV as a table, JSON pretty, code
+ * highlighted line by line;
  * Preview / Source tabs where a rendered view exists.
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  RUNNABLE_FRAME_SANDBOX,
+  RUNNABLE_FRAME_URL,
+  isFrameReady,
+  runnablePageMessage,
+} from "@/components/chat-panel/artifact-runnable-page";
 import { ArtifactEditor } from "@/components/chat-panel/ArtifactEditor";
 import {
   PANEL_MAX_FRACTION,
@@ -173,25 +180,31 @@ function CsvTable({ text }: { text: string }) {
   );
 }
 
-// A document is drawn as a page in both themes: the browser's own light canvas
-// colours, set first so the document's own styles still win.
-const PAGE_BASE_STYLE = "<style>html{color-scheme:light;background:Canvas;color:CanvasText}</style>";
-
-function withPageBase(html: string): string {
-  const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
-  if (!doctype) return PAGE_BASE_STYLE + html;
-  return doctype[0] + PAGE_BASE_STYLE + html.slice(doctype[0].length);
+function HtmlPreview({ html, title }: { html: string; title: string }) {
+  // Runnable and isolated: the reasoning is in artifact-runnable-page.ts (#5248).
+  // A new frame per text, so a page that navigated its own frame never receives the next one.
+  return <RunnableFrame key={html} html={html} title={title} />;
 }
 
-function HtmlPreview({ html, title }: { html: string; title: string }) {
-  // No script, no same origin, no form, no top navigation: the agent's HTML is
-  // shown, never run with the reader's session.
+function RunnableFrame({ html, title }: { html: string; title: string }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const target = frame.current?.contentWindow;
+      if (!target || event.source !== target || !isFrameReady(event.data)) return;
+      target.postMessage(runnablePageMessage(html), "*");
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [html]);
   return (
     <iframe
+      ref={frame}
       data-testid="artifact-html"
       title={title}
-      sandbox=""
-      srcDoc={withPageBase(html)}
+      sandbox={RUNNABLE_FRAME_SANDBOX}
+      src={RUNNABLE_FRAME_URL}
+      referrerPolicy="no-referrer"
       className="h-full w-full border-0"
     />
   );
@@ -357,11 +370,6 @@ function ArtifactHeader({
             <TruncatedText text={artifact.filename} className="content-base font-medium text-default-primary" />
           </span>
         )}
-        {!version.complete && (
-          <span data-testid="artifact-writing" className="shrink-0 animate-pulse content-compact text-accent">
-            {t_i18n("Writing…")}
-          </span>
-        )}
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {editing?.active ? (
             <>
@@ -503,6 +511,19 @@ function ArtifactHeader({
           </div>
         )}
         <span className="content-compact text-default-secondary">{artifact.language}</span>
+        {/* The state sits on the tab row, so the title keeps the header's width (self-check, fr at 1080). */}
+        {artifact.updating ? (
+          <span data-testid="artifact-updating" className="shrink-0 animate-pulse content-compact text-accent">
+            {t_i18n("Updating…")}
+          </span>
+        ) : (
+          !version.complete && (
+            // Nothing written yet: the model is still preparing the call (#5248).
+            <span data-testid="artifact-writing" className="shrink-0 animate-pulse content-compact text-accent">
+              {version.content.length === 0 ? t_i18n("Preparing…") : t_i18n("Writing…")}
+            </span>
+          )
+        )}
         {count > 1 && !editing?.active && (
           <div className="ml-auto flex items-center gap-1" data-testid="artifact-versions">
             <IconButton

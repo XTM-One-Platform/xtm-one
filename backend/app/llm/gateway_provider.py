@@ -75,6 +75,7 @@ from app.llm.openai_compat import (
     endpoint_of,
     gateway_upstream_refusal,
     marked_not_retryable,
+    stream_document_tool_inputs,
 )
 from app.llm.speech import (
     PronunciationSupport,
@@ -309,6 +310,11 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
     reports_retirements = True
     # That 10 MiB is the base64 body: PDFs keep under it with room for the rest.
     max_native_pdf_bytes = 6 * 1024 * 1024
+    # A tool's ``eager_input_streaming`` (beside ``function``, as ``cache_control``)
+    # is carried to Anthropic's ``tools[]`` (XTM-One-Platform/ai-gateway, #5248),
+    # so a document tool's input streams as the model writes it; a gateway before
+    # that drops the key as it drops any it does not translate.
+    forwards_eager_input_streaming = True
 
     def __init__(self, api_key: str, **kwargs):
         base, target, token = parse_gateway_credential(api_key)
@@ -384,6 +390,8 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
 
     async def _shape_request(self, params: dict, kwargs: dict) -> None:
         if await self._upstream_of(params["model"]) == "anthropic":
+            if tools := params.get("tools"):
+                params["tools"] = stream_document_tool_inputs(tools, params["model"])
             mark_claude_cache_breakpoints(params, build_cache_control(kwargs.get("prompt_cache")))
 
     async def _upstream_of(self, model: str) -> str | None:

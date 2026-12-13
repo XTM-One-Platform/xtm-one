@@ -101,6 +101,11 @@ class ModelParameterRule:
     # before the rest of the failover chain. Bare Anthropic ids: only the
     # Anthropic provider raises a decline.
     decline_fallback_models: tuple[str, ...] = ()
+    # Anthropic refuses ``eager_input_streaming`` on a tool for this model
+    # (HTTP 400 "tools.0.custom.eager_input_streaming: Extra inputs are not
+    # permitted": Claude Sonnet 4.5 on the AWS Bedrock tool-use page, Haiku 4.5
+    # in BerriAI/litellm#23825), so its document tools stream buffered.
+    refuses_eager_input_streaming: bool = False
 
 
 MODEL_PARAMETER_RULES = (
@@ -318,9 +323,12 @@ MODEL_PARAMETER_RULES = (
         prefixes=("claude-opus-4-6", "claude-sonnet-4-6"),
         effort_levels=_EFFORT_LEVELS_WITHOUT_XHIGH,
     ),
+    # Claude 4.5 and older refuse ``eager_input_streaming``; Sonnet / Opus 4.6
+    # and every later model take it (#5248).
     ModelParameterRule(
         prefixes=("claude-opus-4-5",),
         effort_levels=("low", "medium", "high"),
+        refuses_eager_input_streaming=True,
     ),
     ModelParameterRule(
         prefixes=(
@@ -330,6 +338,7 @@ MODEL_PARAMETER_RULES = (
             "claude-3",
         ),
         effort_levels=(),
+        refuses_eager_input_streaming=True,
     ),
 )
 
@@ -484,6 +493,16 @@ def refuses_forced_tool_choice(model: str | None) -> bool:
     """Return True when *model* refuses a ``tool_choice`` that forces a tool call."""
     rule = _find_rule(model, normalize=True)
     return rule.refuses_forced_tool_choice if rule else False
+
+
+def streams_tool_input_eagerly(model: str | None) -> bool:
+    """Return True when a tool sent to *model* may carry ``eager_input_streaming``.
+
+    False only for the Claude models that refuse the field with HTTP 400; an
+    unnamed or unlisted model takes it.
+    """
+    rule = _find_rule(model, normalize=True)
+    return not (rule and rule.refuses_eager_input_streaming)
 
 
 def is_claude_model(model: str | None) -> bool:
