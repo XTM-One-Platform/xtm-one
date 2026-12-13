@@ -3772,6 +3772,7 @@
   "Maximum wall-clock time for the entire evaluation job. The worker will kill the job if exceeded.": "Maximum wall-clock time for the entire evaluation job. The worker will kill the job if exceeded.",
   "Media Assets": "Media Assets",
   "Medium": "Medium",
+  "Medium severity": "Medium",
   "Medium (priority)": "Medium",
   "Medium and up": "Medium and up",
   "Medium-term Memory": "Medium-term Memory",
@@ -22174,6 +22175,7 @@
   "{count, plural, one {# unread notification} other {# unread notifications}}": "{count, plural, one {# unread notification} other {# unread notifications}}",
   "{count, plural, one {See the # decision waiting for you} other {See all # decisions waiting for you}}": "{count, plural, one {See the # decision waiting for you} other {See all # decisions waiting for you}}",
   "Open scenario": "Open scenario",
+  "{total, plural, one {Not playable: {missing} of # technique has no payload} other {Not playable: {missing} of # techniques have no payload}}": "{total, plural, one {Not playable: {missing} of # technique has no payload} other {Not playable: {missing} of # techniques have no payload}}",
   "Recorded the validation scenario": "Recorded the validation scenario",
   "Indicator sighting": "Indicator sighting",
   "Code scanning": "Code scanning",
@@ -24697,8 +24699,11 @@
   "{count, plural, one {# attack technique ran undetected in a simulation} other {# attack techniques ran undetected in a simulation}} (why now)": "{count, plural, one {# attack technique ran undetected in a simulation} other {# attack techniques ran undetected in a simulation}}",
   "a simulated attack was not stopped (why now)": "a simulated attack was not stopped",
   "Nothing matched on our assets yet and its relevance is not scored: opened on intelligence alone, the loop is still checking.": "Nothing matched on our assets yet and its relevance is not scored: opened on intelligence alone, the loop is still checking.",
-  "{total, plural, one {Not playable: {playable} of # technique can run; {reasons}} other {Not playable: {playable} of # techniques can run; {reasons}}}": "{total, plural, one {Not playable: {playable} of # technique can run; {reasons}} other {Not playable: {playable} of # techniques can run; {reasons}}}",
-  "{count, plural, one {# without a payload} other {# without a payload}}": "{count, plural, one {# without a payload} other {# without a payload}}",
-  "{count, plural, one {# disabled for safety} other {# disabled for safety}}": "{count, plural, one {# disabled for safety} other {# disabled for safety}}",
-  "{count, plural, one {# no scoped platform can run} other {# no scoped platform can run}}": "{count, plural, one {# no scoped platform can run} other {# no scoped platform can run}}"
+  "Decision taken": "Decision taken",
+  "Fix chosen": "Fix chosen",
+  "Alert only": "Alert only",
+  "Rule {id}": "Rule {id}",
+  "Disable or delete rules {ids} in {system}": "Disable or delete rules {ids} in {system}",
+  "To undo: {revert}": "To undo: {revert}",
+  "Deployed rules": "Deployed rules"
 }
