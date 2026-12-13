@@ -770,105 +770,27 @@ def _build_openai_provider_with_mock_images() -> tuple[Any, Any]:
 
 
 @pytest.mark.asyncio
-async def test_openai_image_model_deprecation_warning_fires_once_per_process(
-    caplog: pytest.LogCaptureFixture,
-):
-    """Drives the real ``generate_image`` code path with a mocked SDK call.
-
-    Hits the dedup branch on three consecutive calls and asserts the
-    actual logger output: 1 WARNING + 2 DEBUGs. If the dedup logic in
-    ``openai_provider.generate_image`` regresses, this test will fail
-    (unlike the original version that re-implemented the dedup inline).
-    """
+@pytest.mark.parametrize("model", ["dall-e-3", "dall-e-2"])
+async def test_a_retired_openai_image_model_is_refused_never_remapped(model: str) -> None:
+    """The DALL-E ids are refused (#5257): no remap, no SDK call."""
     from app.llm.openai_provider import OpenAIProvider
 
-    OpenAIProvider._logged_deprecated_models.clear()
     provider, mock_generate = _build_openai_provider_with_mock_images()
-    caplog.set_level(logging.DEBUG, logger="app.llm.openai_provider")
-
-    for _ in range(3):
-        out = await provider.generate_image(
-            prompt="ignored", model="dall-e-3", size="1024x1024"
-        )
-        assert isinstance(out, bytes) and out
-
-    assert mock_generate.call_count == 3, "SDK should be hit on every call"
-    # Every SDK invocation must be made with the remapped model — the
-    # deprecated ID must never be sent to OpenAI even once.
-    for kwargs in [c.kwargs for c in mock_generate.call_args_list]:
-        assert kwargs["model"] == OpenAIProvider._DEPRECATED_IMAGE_MODELS["dall-e-3"], (
-            f"Expected remapped model in SDK call, got {kwargs['model']!r}"
-        )
-
-    deprecation_records = [
-        r
-        for r in caplog.records
-        if "deprecated" in r.message and r.name == "app.llm.openai_provider"
-    ]
-    warnings = [r for r in deprecation_records if r.levelno == logging.WARNING]
-    debugs = [r for r in deprecation_records if r.levelno == logging.DEBUG]
-    assert len(warnings) == 1, (
-        f"Expected exactly 1 deprecation WARNING, got {len(warnings)}"
-    )
-    assert len(debugs) == 2, (
-        f"Subsequent dedup hits must log DEBUG, got {len(debugs)}"
-    )
+    with pytest.raises(ValueError, match="retired"):
+        await provider.generate_image(prompt="ignored", model=model, size="1024x1024")
+    mock_generate.assert_not_called()
+    assert not hasattr(OpenAIProvider, "canonical_image_model")
+    assert not hasattr(OpenAIProvider, "_DEPRECATED_IMAGE_MODELS")
 
 
-def test_canonical_image_model_remaps_deprecated_ids():
-    """Single source of truth for the deprecation remap.
-
-    Exercised by both ``settings.update_general_assistant_config`` (save
-    time) and ``OpenAIProvider.generate_image`` (runtime). If this
-    breaks, both code paths break with it.
-    """
+def test_saving_a_retired_image_model_is_refused() -> None:
+    """The settings save path refuses a DALL-E id instead of rewriting it."""
     from app.llm.openai_provider import OpenAIProvider
 
-    assert OpenAIProvider.canonical_image_model("dall-e-3") == "gpt-image-1"
-    assert OpenAIProvider.canonical_image_model("dall-e-2") == "gpt-image-1"
-    # Non-deprecated models pass through untouched.
-    assert OpenAIProvider.canonical_image_model("gpt-image-1") == "gpt-image-1"
-    assert OpenAIProvider.canonical_image_model("dall-e-99-unknown") == (
-        "dall-e-99-unknown"
-    )
-    # ``None`` and empty are no-ops (admin clearing the field).
-    assert OpenAIProvider.canonical_image_model(None) is None
-    assert OpenAIProvider.canonical_image_model("") == ""
-
-
-def test_settings_update_image_model_uses_canonical_remap():
-    """The settings save path must rewrite deprecated IDs at write time.
-
-    Without this, ``PlatformSettings.image_model`` keeps the stale
-    ``"dall-e-3"`` forever and ``generate_image`` re-warns on every
-    process restart. We exercise the inline branch from
-    ``api/v1/settings.update_general_assistant_config`` directly with a
-    minimal stub ``ps`` object so the test stays DB-free (the full
-    handler requires admin auth + GA config + a transaction).
-    """
-    from app.llm.openai_provider import OpenAIProvider
-
-    class _StubPlatformSettings:
-        image_model: str | None = "legacy-placeholder"
-
-    ps = _StubPlatformSettings()
-
-    # Mirror exactly what ``settings.update_general_assistant_config``
-    # does on the ``body.image_model is not None`` branch.
-    incoming_value = "dall-e-3"
-    ps.image_model = OpenAIProvider.canonical_image_model(incoming_value or None)
-
-    assert ps.image_model == "gpt-image-1", (
-        "Saving image_model='dall-e-3' must persist the canonical name "
-        "so the admin UI no longer surfaces the deprecated ID."
-    )
-
-    # And the empty-string-clears case (UI sends ``""`` to clear the field).
-    ps.image_model = OpenAIProvider.canonical_image_model("" or None)
-    assert ps.image_model is None, (
-        "Saving an empty image_model must clear the field, not coerce "
-        "to a fallback model."
-    )
+    with pytest.raises(ValueError, match="retired"):
+        OpenAIProvider.refuse_retired_image_model("dall-e-3")
+    OpenAIProvider.refuse_retired_image_model("gpt-image-1")
+    OpenAIProvider.refuse_retired_image_model(None)
 
 
 # ---------------------------------------------------------------------------

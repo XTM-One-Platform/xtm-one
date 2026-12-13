@@ -165,8 +165,8 @@ sample) on ctem, administrators only, validated and versioned as
 `update_organization` saves; `update_organization` refuses those paths and names
 the write that owns each. A
 `get_organization` read of the former inventory or CTEM categories still
-answers for one release, under a `[DEPRECATED]` line naming the tool
-(`MOVED_CATEGORIES`).
+is refused like an unknown category: no index lists them and the CTEM stage
+analysts bind the inventory tile's reads instead.
 
 ## Configuration page
 

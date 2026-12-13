@@ -957,6 +957,8 @@ _EXEMPT_READ_IN_POST = {
     # The effective owners of up to 500 assets of the inventory page (#5150):
     # a read, the ids do not fit a query string.
     "effective_asset_owners",
+    # The owners set on up to 500 asset groups of the list page (#5310): a read.
+    "asset_group_owners",
     # The secret picker's check of one vault reference: it reads the
     # secret on the server and answers whether it can be read, nothing written.
     "check_reference",

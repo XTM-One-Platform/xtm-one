@@ -1067,6 +1067,11 @@ def spec_of(provider: str) -> FindingSpec:
 
 CADENCE_HOURS = 24
 BACKOFF_SECONDS = 3600
+#: #5314: the slot a run holds while it runs (the read, then each routed batch renews it); only a run that ends
+#: keeps it for the cadence (or the backoff), so a worker killed mid-run frees it and the read runs again.
+RUN_LEASE_SECONDS = 2 * 3600
+#: #5314: findings routed per committed batch: memory bounded by the batch, not by the read (~158,000 Defender rows).
+ROUTE_BATCH = 1000
 _SLOT_KEY = "ctem:scanner-sync:{provider}"
 _RUNNING: set[asyncio.Task[Any]] = set()
 
@@ -1145,6 +1150,31 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
             )
             continue
         findings = read.records or {asset: [f.as_record() for f in items] for asset, items in read.findings.items()}
+        found = sum(len(items) for items in findings.values())
+        # #5314: the run is on the Sources row before the routing, then after each batch; a worker killed
+        # mid-routing leaves it running, and the row shows "reader interrupted" once it stops moving.
+        await exposure_findings.record_run(
+            db,
+            integration_id,
+            provider,
+            exposure_findings.run_status(started, read=read.rows or found, written=0, running=True, routed=0),
+        )
+
+        async def _batch(
+            routed: int,
+            _iid: str = integration_id,
+            _started: str = started,
+            _found: int = found,
+            _rows: int = read.rows,
+        ) -> None:
+            await _keep_slot(provider, RUN_LEASE_SECONDS)
+            await exposure_findings.record_run(
+                db,
+                _iid,
+                provider,
+                exposure_findings.run_status(_started, read=_rows or _found, running=True, routed=routed),
+            )
+
         done = await ctem_code_findings.record_findings(
             db,
             findings,
@@ -1153,12 +1183,19 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
             integration_id=integration_id,
             # #5136, #5219: the layer is kept once read, committed apart from the routing; its counts are the run's.
             layer_committed=True,
+            # #5314: routed and committed by batches; the gone findings close only once all were routed.
+            batch_size=ROUTE_BATCH,
+            on_batch=_batch,
         )
-        await db.commit()
+        if done.get("error"):
+            # #5314: the batches committed are kept; the batch cut by the error is routed again after the backoff.
+            await db.rollback()
+            counts["failed"] += 1
+        else:
+            await db.commit()
         counts["recorded"] += done["recorded"]
         counts["closed"] += done["closed"]
         crypto.extend(read.crypto or [])
-        found = sum(len(items) for items in findings.values())
         # #5219 S4: the findings kept, then matched on the inventory (and assets created per the option).
         reconciled = await exposure_finding_inventory.reconcile(
             db,
@@ -1178,6 +1215,7 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
                 skipped=int(done.get("layer_skipped", 0)),
                 error=str(done.get("error") or done.get("layer_error") or reconciled.error),
                 reconciled=reconciled.as_run(),
+                routed=done.get("routed"),
             ),
         )
     # One store per pass, every integration's components together: with every integration read the
@@ -1238,8 +1276,8 @@ async def _run(provider: str) -> None:
             if primary is None:
                 return
             counts = await sync_provider(db, provider, primary.id)
-        if counts["failed"]:
-            await _keep_slot(provider, BACKOFF_SECONDS)
+        # #5314: the slot was a lease while the run ran; only a run that ended keeps it for the cadence.
+        await _keep_slot(provider, BACKOFF_SECONDS if counts["failed"] else CADENCE_HOURS * 3600)
         logger.info("CTEM %s scanner sync: %s", provider, counts)
     except Exception:
         await _keep_slot(provider, BACKOFF_SECONDS)
@@ -1262,7 +1300,8 @@ async def scheduled_pass(_deadline: float = 0.0) -> list[str]:
             # #4642: demand-driven: a source off path 1 is still read when a destination asks for it.
             if not source_in_demand(f"{provider}:{SOURCE_KIND}", routed=False):
                 continue
-        if not await _take_slot(provider, CADENCE_HOURS * 3600):
+        # #5314: a lease, not the 24 h slot: a run killed before it ends frees it and the provider is read again.
+        if not await _take_slot(provider, RUN_LEASE_SECONDS):
             continue
         task = asyncio.create_task(_run(provider), name=f"ctem-scanner-sync:{provider}")
         _RUNNING.add(task)

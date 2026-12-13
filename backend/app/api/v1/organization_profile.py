@@ -1743,6 +1743,9 @@ async def list_asset_group_members(
 
 
 FindingSort = Literal["finding", "kind", "severity", "state", "source", "first_seen", "last_seen"]
+#: The kind and severity filters of the asset and asset group findings tables (#5284), as the table offers them.
+FindingKindFilter = Literal["vulnerability", "misconfiguration", "code_flaw", "secret", "exposure"]
+FindingSeverityFilter = Literal["critical", "high", "medium", "low"]
 
 
 async def _findings_reader(db: AsyncSession, user: User) -> None:
@@ -1756,6 +1759,8 @@ async def _findings_reader(db: AsyncSession, user: User) -> None:
 async def list_asset_findings(
     asset_id: uuid.UUID,
     state: list[Literal["open", "fixed"]] = Query(default=[]),
+    kind: list[FindingKindFilter] = Query(default=[]),
+    severity: list[FindingSeverityFilter] = Query(default=[]),
     q: str = Query(default="", max_length=100),
     sort: FindingSort | None = Query(default=None),
     order: Literal["asc", "desc"] = Query(default="asc"),
@@ -1788,7 +1793,17 @@ async def list_asset_findings(
     ):
         raise HTTPException(status_code=404, detail="Asset not found")
     return await exposure_finding_assets.list_for_assets(
-        db, org, asset_id, states=state, q=q, sort=sort or "", order=order, limit=limit, offset=offset
+        db,
+        org,
+        asset_id,
+        states=state,
+        kinds=kind,
+        severities=severity,
+        q=q,
+        sort=sort or "",
+        order=order,
+        limit=limit,
+        offset=offset,
     )
 
 
@@ -1796,6 +1811,8 @@ async def list_asset_findings(
 async def list_asset_group_findings(
     group_id: uuid.UUID,
     state: list[Literal["open", "fixed"]] = Query(default=[]),
+    kind: list[FindingKindFilter] = Query(default=[]),
+    severity: list[FindingSeverityFilter] = Query(default=[]),
     q: str = Query(default="", max_length=100),
     sort: FindingSort | None = Query(default=None),
     order: Literal["asc", "desc"] = Query(default="asc"),
@@ -1822,6 +1839,8 @@ async def list_asset_group_findings(
         org,
         assets_in_groups(org, [group.id]),
         states=state,
+        kinds=kind,
+        severities=severity,
         q=q,
         sort=sort or "",
         order=order,
@@ -2092,6 +2111,25 @@ async def effective_asset_owners(
         return {"items": {}}
     found = await owners.effective_owners(db, org, asset_ids)
     return {"items": await owners.labelled_owners(db, found)}
+
+
+@router.post("/asset-groups/owners")
+async def asset_group_owners(
+    group_ids: list[uuid.UUID] = Body(..., embed=True, max_length=500),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """The owner set on each asset group of a list page (#5310), with its name; ``null`` for a group with none.
+
+    The Asset groups list reads it in one call, so its Owner column says what the group page says, never the
+    owner text a source synced (that text is only a suggestion). Every inventory reader reads it.
+    """
+    from app.services.inventory import asset_owners as owners
+
+    org = await _built_store(db)
+    if org is None:
+        return {"items": {}}
+    return {"items": await owners.group_owners(db, org, group_ids)}
 
 
 @router.get("/asset-groups/{group_id}/owner")

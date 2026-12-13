@@ -81,7 +81,8 @@ def test_a_complete_contract_with_empty_categories_covers_them_in_the_tail(xtm_o
     assert oc.missing_fields(profile) == [], "every contract field is filled"
     text = inj.render_summary(_row(COMPLETE))
     empty = _empty_index_names(text)
-    assert {"enterprise_knowledge", "address_ranges"} <= set(empty)
+    assert "enterprise_knowledge" in empty
+    assert not set(empty) & cats.DOMAIN_CATEGORIES, "#5331: the inventory and CTEM categories are never indexed"
     tail = _tail(text)
     assert tail != "none", "the tail never says none while the index marks a category not filled"
     assert tail == inj.EMPTY_CATEGORIES_PHRASE, "the contract is complete: only the empty categories remain"
@@ -115,7 +116,9 @@ def test_the_tail_follows_the_one_status_helper(xtm_one: None) -> None:
     counts = inj.category_counts(oc.parse_profile(COMPLETE))
     status = inj.indexed_categories(counts)
     assert [category.name for category, _count in status] == [
-        category.name for category in cats.CATEGORIES if cats.indexed(category, counts[category.name])
+        category.name
+        for category in cats.CATEGORIES
+        if category.name not in cats.DOMAIN_CATEGORIES and cats.indexed(category, counts[category.name])
     ]
     text = inj.render_summary(_row(COMPLETE))
     assert [category.name for category, count in status if not count] == _empty_index_names(text)

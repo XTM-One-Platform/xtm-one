@@ -657,6 +657,47 @@ def _found_nothing(bodies: list[dict[str, Any]]) -> bool:
     return bool(numbers) and len(numbers) == len(counts) and not any(numbers)
 
 
+#: #5284: the Aikido issue types whose finding is a rule in a file (``rule`` and ``affected_file:start_line``).
+_AIKIDO_RULE_TYPES = frozenset(
+    {"sast", "iac", "leaked_secret", "mobile", "scm_security", "ai_pentest", "agentic_review"}
+)
+#: #5284: where an Aikido issue sits beyond its code repository (an image, a machine, a cloud, a domain).
+_AIKIDO_PLACE_KEYS = ("container_repo_name", "virtual_machine_name", "cloud_name", "domain_name", "domain")
+
+
+def aikido_issue_label(bodies: list[dict[str, Any]], issue_type: str = "") -> str:
+    """#5284: what one Aikido issue is, in the words of its export and webhook fields (pure); ``""`` when none.
+
+    A dependency issue: its CVE, package and installed version; a SAST, IaC or leaked-secret issue: its rule and
+    ``file:line`` (never the secret); a container, machine, cloud or domain issue: its package or rule on that
+    place. Aikido's issue type ends the label in parentheses; the numeric issue id is never part of it
+    (apidocs.aikido.dev ``GET /issues/export``: ``rule``, ``cve_id``, ``affected_package``, ``installed_version``,
+    ``affected_file``, ``start_line``, ``container_repo_name``, ``virtual_machine_name``, ``cloud_name``,
+    ``domain_name``, ``license_type``, ``type``).
+    """
+
+    def first(*keys: str) -> str:
+        return next((_text(b.get(k)) for b in bodies for k in keys if _text(b.get(k))), "")
+
+    kind = (issue_type or first("type")).lower()
+    rule = first("rule")
+    cve = first("cve_id").upper()
+    package = " ".join(p for p in (first("affected_package"), first("installed_version")) if p)
+    file = first("affected_file")
+    line = next((b.get("start_line") for b in bodies if isinstance(b.get("start_line"), int)), None)
+    where = f"{file}:{line}" if file and line and not isinstance(line, bool) else file
+    place = first(*_AIKIDO_PLACE_KEYS)
+    if kind in _AIKIDO_RULE_TYPES:
+        what = rule or package or cve
+        label = f"{what} in {where}" if what and where else what or where
+    else:
+        what = " ".join(p for p in (cve, package) if p) or rule or first("license_type")
+        label = f"{what} in {place}" if what and place else what or where or place
+    if not label:
+        return ""
+    return f"{label} ({kind.replace('_', ' ')})" if kind else label
+
+
 def _aikido_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | None:
     bodies = _aikido_bodies(payload)
     issue_type = next((_text(b.get("type")).lower() for b in bodies if _text(b.get("type"))), "")
@@ -690,10 +731,12 @@ def _aikido_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] 
     if scan:
         # A gate or a scan is about its repository or image, not one issue: one signal per scan.
         ref = next((_text(b.get(k)) for b in bodies for k in _AIKIDO_ASSET_KEYS if _text(b.get(k))), ref)
+    # #5284: an issue reads as what it is (rule, CVE, package, file), never its id or its repository alone.
+    label = ref if scan else aikido_issue_label(bodies, issue_type) or ref
     return {
         "external_id": external_id or None,
         "ref": ref or f"aikido issue {external_id}",
-        "label": ref or None,
+        "label": label or None,
         "evidence": evidence,
     }
 
@@ -898,6 +941,44 @@ def asset_evidence(meta: Mapping[str, Any]) -> dict[str, list[str]]:
     return out
 
 
+#: #5318: the evidence flag saying whether a degraded scenario's injects were read for their targets.
+SCENARIO_TARGETS_READ = "scenario_targets_read"
+#: #5318: the most target keys one scenario signal carries per evidence key.
+SCENARIO_TARGET_KEYS_KEPT = 50
+
+
+def scenario_target_evidence(meta: Mapping[str, Any]) -> dict[str, Any]:
+    """#5318: the scope gate's keys of the assets and asset groups a degraded scenario targets (pure).
+
+    Each targeted asset read (``scenario_target_assets``) gives its keys as :func:`asset_evidence`
+    does; the OpenAEV asset and asset group ids are ``external_references`` (the id an OpenAEV
+    asset sync stores as the row's external id), the group names ``assets``. The IPs are never
+    carried. ``scenario_targets_read`` is kept when the receiver tried the read.
+    """
+    out: dict[str, list[str]] = {}
+
+    def add(key: str, values: list[str]) -> None:
+        merged = list(dict.fromkeys([*out.get(key, []), *(v for v in values if v)]))
+        if merged:
+            out[key] = merged[:SCENARIO_TARGET_KEYS_KEPT]
+
+    targets = meta.get("scenario_target_assets")
+    for facts in targets if isinstance(targets, list) else []:
+        if isinstance(facts, Mapping):
+            for key, values in asset_evidence(facts).items():
+                add(key, values)
+    for name in ("scenario_target_asset_ids", "scenario_target_group_ids"):
+        ids = meta.get(name)
+        add("external_references", [_text(v)[:300] for v in ids] if isinstance(ids, list) else [])
+    names = meta.get("scenario_target_group_names")
+    add("assets", [_text(v)[:300] for v in names] if isinstance(names, list) else [])
+    result: dict[str, Any] = dict(out)
+    read = meta.get(SCENARIO_TARGETS_READ)
+    if isinstance(read, bool):
+        result[SCENARIO_TARGETS_READ] = read
+    return result
+
+
 #: #4307: the OpenAEV categories that are never attack-surface drift when created: code-platform
 #: objects, identities, SaaS tenants, AI targets, security platforms, container workloads, phones.
 ASSET_NOT_SURFACE: frozenset[str] = frozenset(
@@ -1072,6 +1153,10 @@ def _openaev_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
         # ports of one host would otherwise fold into one row keyed on the host.
         evidence["source_finding_id"] = external_id[:280]
         ref = finding_subject(evidence, meta.get("finding_asset_names")) or ref
+    if kind == "scenario" and not assertion:
+        # #5318: a mitigation regression is about the assets the scenario's injects target, written by
+        # ctem_openaev_events.stamp_scenario_targets; the dedupe key stays the scenario id.
+        evidence.update(scenario_target_evidence(meta))
     if kind == "asset":
         # #3509: the asset's name, hostname, MACs and external reference, so the scope gate matches
         # the inventory row another source holds for the same machine; the dedupe key stays the id.
