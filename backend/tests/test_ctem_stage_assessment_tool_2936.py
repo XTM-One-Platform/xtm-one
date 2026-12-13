@@ -215,12 +215,18 @@ def test_every_seeded_agent_whose_persona_names_stage_assessments_holds_the_tool
 
 def test_the_loop_orchestrator_and_the_stage_analysts_hold_it_scoped() -> None:
     from app.agents.builtin_agents import _STAGE_AGENTS, BUILTIN_AGENTS
+    from app.services.builtin_tools.ctem_settings import INVENTORY_SUMMARY_TOOL
+    from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
 
     loop = next(a for a in BUILTIN_AGENTS if a["slug"] == "ctem-threat-response-orchestrator")
     assert _holds_the_tool(loop)
     for analyst in _STAGE_AGENTS:
         assert _holds_the_tool(analyst), analyst["slug"]
-        expected: dict[str, list[str]] = {"ctem": [STAGE_ASSESSMENT_TOOL]}
+        # The inventory reads, no write (#5331).
+        expected: dict[str, list[str]] = {
+            "ctem": [STAGE_ASSESSMENT_TOOL],
+            "inventory": [*INVENTORY_QUERY_TOOLS, INVENTORY_SUMMARY_TOOL],
+        }
         if analyst["slug"] == "ctem-discovery-analyst":  # the outside lens too (#4880), signals tile (#5222)
             expected["signals"] = ["list_ctem_attack_surface_passes"]
         assert analyst["builtin_allowed_tools"] == expected
