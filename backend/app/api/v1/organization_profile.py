@@ -503,7 +503,11 @@ async def patch_organization_context(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     # The asset lists are the stored ones, unchanged: the lock judges the patched sections only.
-    profile = await _checked_profile(db, admin, stored if current is not None else None, profile)
+    # Once the records own the rows the stored JSON carries none: the links are judged on the records (#5251).
+    rows_from = await org_context.hydrated_profile(db, current) if await _rows_owned_by_records(db, current) else None
+    profile = await _checked_profile(
+        db, admin, stored if current is not None else None, profile, links_against=rows_from
+    )
     try:
         row = await org_context.save_version(
             db, profile, source="form", author_user_id=admin.id, expected_revision=body.revision
