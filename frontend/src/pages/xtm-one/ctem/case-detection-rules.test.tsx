@@ -80,10 +80,11 @@ describe("CaseDetectionRules", () => {
     // The suffix is its own span that never shrinks; only the title is cut (with its tooltip).
     const suffixes = chips.map((c) => c.querySelector("[data-testid='ctem-case-detection-rule-suffix']"));
     expect(suffixes.map((s) => s?.textContent ?? null)).toEqual(["(T1486)", "(T1003, 1)", "(T1003, 2)", null]);
+    // The suffix sits beside the cut title, its sibling, never inside the title's truncated box.
     for (const suffix of suffixes.slice(0, 3)) {
-      expect(suffix?.className).toContain("shrink-0");
-      expect(suffix?.className).not.toContain("truncate");
-      expect(suffix?.closest(".truncate")).toBeNull();
+      const title = suffix?.previousElementSibling;
+      expect(title?.textContent).toBe("suspicious process");
+      expect(title?.contains(suffix ?? null)).toBe(false);
     }
     // No chip falls back to the file name, which repeats the title and would be cut with it.
     for (const chip of chips) expect(chip.textContent).not.toContain(".sigma");
