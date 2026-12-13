@@ -3,7 +3,7 @@
 A link set by the reconcile never hands a typed row to the sync; a sync only
 removes the rows it wrote; a primary asset whose criticality the reconcile pushes
 below the sync's threshold stays in the profile; a stale save is refused and
-a save says which rows it dropped; a past version can be read and restored.
+a save says which rows it dropped. The version history and its restore were removed with #5187.
 """
 
 from __future__ import annotations
@@ -134,134 +134,50 @@ class _Db:
         pass
 
 
-def _row(version: int, profile: dict[str, Any], sources: dict[str, Any] | None = None) -> SimpleNamespace:
+def _row(revision: int, profile: dict[str, Any], sources: dict[str, Any] | None = None) -> SimpleNamespace:
     return SimpleNamespace(
-        version=version, profile=profile, source="api", sources=sources, created_at=None, author_user_id=None
+        revision=revision,
+        version=revision,
+        profile=profile,
+        source="api",
+        sources=sources,
+        created_at=None,
+        updated_at=None,
+        author_user_id=None,
     )
 
 
-def _store(monkeypatch: pytest.MonkeyPatch, versions: dict[int, dict[str, Any]]) -> list[SimpleNamespace]:
+def _store(monkeypatch: pytest.MonkeyPatch, revisions: dict[int, dict[str, Any]]) -> list[SimpleNamespace]:
     saved: list[SimpleNamespace] = []
 
     async def current_version(_db: Any, organization_id: Any = None) -> SimpleNamespace:
-        latest = max(versions)
-        return _row(latest, versions[latest])
+        latest = max(revisions)
+        return _row(latest, revisions[latest])
 
-    async def get_version(_db: Any, version: int, organization_id: Any = None) -> SimpleNamespace | None:
-        return _row(version, versions[version]) if version in versions else None
-
-    async def save_version(
-        _db: Any, profile: Any, *, source: str, author_user_id: Any, sources: Any = None
-    ) -> SimpleNamespace:
-        row = _row(max(versions) + 1, profile.model_dump(mode="json"), sources)
-        versions[row.version] = row.profile
+    async def save_version(_db: Any, profile: Any, **kwargs: Any) -> SimpleNamespace:
+        oc.check_revision(kwargs.get("expected_revision"), _row(max(revisions), {}))
+        row = _row(max(revisions) + 1, profile.model_dump(mode="json"), kwargs.get("sources"))
+        revisions[row.revision] = row.profile
         saved.append(row)
         return row
 
     monkeypatch.setattr(oc, "current_version", current_version)
-    monkeypatch.setattr(oc, "get_version", get_version)
     monkeypatch.setattr(oc, "save_version", save_version)
     return saved
 
 
 @pytest.mark.asyncio
-async def test_a_save_based_on_a_stale_version_is_refused_and_nothing_is_lost(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Client A added a primary asset (v2); client B saves its copy based on v1: 409, v2 kept."""
-    versions: dict[int, dict[str, Any]] = {
+async def test_a_save_based_on_a_stale_revision_is_refused_and_nothing_is_lost(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Client A added a primary asset (revision 2); client B saves its copy read at revision 1: 409, A's save kept."""
+    revisions: dict[int, dict[str, Any]] = {
         1: {"primary_assets": [{"name": "A"}]},
         2: {"primary_assets": [{"name": "A"}, {"name": "B"}]},
     }
-    saved = _store(monkeypatch, versions)
-    body = api.SaveOrganizationContextRequest(profile={"primary_assets": [{"name": "A"}]}, based_on_version=1)
+    saved = _store(monkeypatch, revisions)
+    body = api.SaveOrganizationContextRequest(profile={"primary_assets": [{"name": "A"}]}, revision=1)
     admin: Any = SimpleNamespace(id=uuid.uuid4())
     db: Any = _Db()
     with pytest.raises(HTTPException) as exc:
         await api.save_organization_context(body, db=db, admin=admin)
-    assert exc.value.status_code == 409 and "version 1" in exc.value.detail
-    assert saved == [] and max(versions) == 2
-
-
-@pytest.mark.asyncio
-async def test_a_version_reads_whole_and_a_restore_names_its_source(monkeypatch: pytest.MonkeyPatch) -> None:
-    versions: dict[int, dict[str, Any]] = {
-        1: {"name": "Acme", "primary_assets": [{"name": "A", "owner": "CISO"}]},
-        2: {"name": "Acme Corp", "primary_assets": []},
-    }
-    saved = _store(monkeypatch, versions)
-    admin: Any = SimpleNamespace(id=uuid.uuid4())
-    reader: Any = _Db()
-    past = await api.get_organization_context_version(1, db=reader, _admin=admin)
-    assert past.version == 1 and past.profile["primary_assets"][0]["owner"] == "CISO"
-    with pytest.raises(HTTPException) as missing:
-        await api.get_organization_context_version(9, db=reader, _admin=admin)
-    assert missing.value.status_code == 404
-
-    db: Any = _Db()
-    body = api.RestoreOrganizationContextRequest(fields=["primary_assets"], based_on_version=2)
-    restored = await api.restore_organization_context_version(1, body, db=db, admin=admin)
-    assert db.committed and restored.version == 3
-    assert [j["name"] for j in restored.profile["primary_assets"]] == ["A"]
-    assert restored.profile["name"] == "Acme Corp"
-    assert restored.sources == {
-        "primary_assets": {"source": "restored from v1", "basis": "restored from v1 by an administrator"}
-    }
-    assert len(saved) == 1
-
-    with pytest.raises(HTTPException) as stale:
-        await api.restore_organization_context_version(1, body, db=reader, admin=admin)
-    assert stale.value.status_code == 409
-
-
-@pytest.mark.asyncio
-async def test_a_restore_linking_an_asset_gone_since_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A restore runs the checks of a form save: a primary asset linking an asset no longer listed is a 422, nothing saved."""
-    versions: dict[int, dict[str, Any]] = {
-        1: {"assets_exposure": [{"name": "ERP"}], "primary_assets": [{"name": "A", "asset_names": ["ERP"]}]},
-        2: {"assets_exposure": [], "primary_assets": []},
-    }
-    saved = _store(monkeypatch, versions)
-    admin: Any = SimpleNamespace(id=uuid.uuid4())
-    db: Any = _Db()
-    body = api.RestoreOrganizationContextRequest(fields=["primary_assets"], based_on_version=2)
-    with pytest.raises(HTTPException) as exc:
-        await api.restore_organization_context_version(1, body, db=db, admin=admin)
-    assert exc.value.status_code == 422 and "ERP" in exc.value.detail
-    assert saved == [] and not db.committed
-
-
-@pytest.mark.asyncio
-async def test_a_restore_rewriting_a_synced_row_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A restore cannot set a synced row's fields by hand (#1367 lock): 422, nothing saved."""
-    synced = {"name": "S", "source": "opencrq", "external_id": "a-S"}
-    versions: dict[int, dict[str, Any]] = {
-        1: {"primary_assets": [{**synced, "criticality": "medium"}]},
-        2: {"primary_assets": [{**synced, "criticality": "critical"}]},
-    }
-    saved = _store(monkeypatch, versions)
-    admin: Any = SimpleNamespace(id=uuid.uuid4())
-    db: Any = _Db()
-    body = api.RestoreOrganizationContextRequest(fields=["primary_assets"], based_on_version=2)
-    with pytest.raises(HTTPException) as exc:
-        await api.restore_organization_context_version(1, body, db=db, admin=admin)
-    assert exc.value.status_code == 422 and "kept in sync from opencrq" in exc.value.detail
-    assert saved == [] and not db.committed
-
-
-def test_restored_profile_takes_the_named_fields_only() -> None:
-    current = {"name": "Now", "primary_assets": []}
-    past = {"name": "Then", "primary_assets": [{"name": "A"}]}
-    merged, fields = oc.restored_profile(current, past, ["primary_assets"])
-    assert merged == {"name": "Now", "primary_assets": [{"name": "A"}]} and fields == ["primary_assets"]
-    try:
-        oc.restored_profile(current, past, ["nope"])
-    except ValueError as exc:
-        assert "nope" in str(exc)
-    else:  # pragma: no cover
-        raise AssertionError("an unknown field must be refused")
-
-
-def test_ai_systems_is_not_a_restorable_field() -> None:
-    """#1844: no ai_systems alias; a restore naming it is refused like any unknown field."""
-    current = oc.parse_profile({"name": "Now"}).model_dump(mode="json")
-    with pytest.raises(ValueError, match="ai_systems"):
-        oc.restored_profile(current, current, ["ai_systems"])
+    assert exc.value.status_code == 409 and "revision 1" in exc.value.detail
+    assert saved == [] and max(revisions) == 2

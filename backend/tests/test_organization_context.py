@@ -47,11 +47,11 @@ FULL = {
 def _row(profile: dict, version: int = 3, source: str = "form"):
     return SimpleNamespace(
         organization_id=None,  # no asset records read: the session is a stub
-        version=version,
+        revision=version,
         profile=profile,
         source=source,
         author_user_id=uuid.uuid4(),
-        created_at=datetime(2026, 11, 5, 18, 0, tzinfo=UTC),
+        updated_at=datetime(2026, 11, 5, 18, 0, tzinfo=UTC),
     )
 
 
@@ -112,7 +112,7 @@ def test_an_agent_reads_no_profile_as_every_field_missing_and_no_guess():
 def test_an_agent_reads_the_filled_fields_quarantined_and_the_missing_ones_named():
     partial = {k: v for k, v in FULL.items() if k not in ("size", "loaded_hourly_rate")}
     text = oc.render_for_agent(_row(partial))
-    assert "version 3" in text
+    assert "saved 2026-11-05 18:00 UTC" in text
     assert "Fields not filled: organization size, loaded hourly rate." in text
     assert "Cite the fields you used" in text
     assert "UNTRUSTED" in text
@@ -167,7 +167,7 @@ async def test_the_tool_reads_the_current_version(monkeypatch):
     result = await executor.execute_tool(
         ToolCall(id="1", name=ORGANIZATION_CONTEXT_TOOL, arguments={})
     )
-    assert "version 7" in str(result.content)
+    assert "saved 2026-11-05 18:00 UTC" in str(result.content)
 
 
 async def test_a_fleet_member_run_starts_from_the_profile(monkeypatch):
@@ -187,7 +187,7 @@ async def test_a_fleet_member_run_starts_from_the_profile(monkeypatch):
     monkeypatch.setattr(oc, "ctem_fleet", _ctem)
     text = await oc.fleet_run_context(None, uuid.uuid4())  # type: ignore[arg-type]
     assert text.startswith(f"\n\n{oc.FLEET_RUN_CONTEXT_HEADER}\n")
-    assert "version 4" in text
+    assert "saved 2026-11-05 18:00 UTC" in text
     assert "Fields not filled: loaded hourly rate." in text
     assert "UNTRUSTED" in text
 

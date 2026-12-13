@@ -504,21 +504,11 @@ class PlatformSettings(Base):
     # each read is audited (action read, entity roi_by_person).
     roi_by_person_visible: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
 
-    # --- First-login organization setup proposal (#9173, S3) ──────────────
-    # Proposed once per instance to the first administrator who signs in to an
-    # XTM One platform whose organization profile was never saved. Answered
-    # (``started``, ``later`` or ``dismissed``) it is never proposed again; the
-    # setup stays reachable from Settings > Organization. NULL = not answered.
-    # Read and written only by ``services/organization_setup_prompt.py``.
-    organization_setup_prompted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    organization_setup_prompted_by_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
-    organization_setup_prompt_outcome: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    # Versioned since #1087 (CTEM-33): the setup version the answer above belongs to
-    # (``ctem-loop-1``...). NULL with an answer = the unversioned #9173 proposal, so an
-    # upgrade to a build carrying a setup version proposes that version once.
-    setup_prompt_version: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    # --- Guided CTEM loop setup progress (#1087) ──────────────────────────
     # The steps of the guided flow done or skipped, for one version:
     # ``{"version": "ctem-loop-1", "steps": {"organization": "done", ...}}``.
+    # Read and written by ``services/fleet_setup_status.py`` through the fleets API.
+    # The first-login proposal columns beside it were dropped with #5187.
     setup_prompt_progress: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True, default=None)
 
     # --- Timestamps ───────────────────────────────────────────────────────

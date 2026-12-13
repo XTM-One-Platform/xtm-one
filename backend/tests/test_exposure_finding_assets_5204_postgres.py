@@ -27,7 +27,7 @@ from app.models.exposure_finding import ExposureFinding
 from app.models.organization import Organization
 from app.models.organization_asset import OrganizationAsset
 from app.models.organization_asset_record import OrganizationAssetGroupMember, OrganizationAssetRecord
-from app.models.organization_context import OrganizationContextVersion
+from app.models.organization_context import OrganizationProfileRecord
 from app.services import exposure_finding_assets as links
 from app.services import exposure_findings as ef
 from app.services import organization_asset_records as records
@@ -54,7 +54,7 @@ async def _primary(session: AsyncSession, assets: list[dict[str, Any]]) -> uuid.
     session.add(org)
     await session.flush()
     session.add(
-        OrganizationContextVersion(organization_id=org.id, version=1, profile={"assets_exposure": assets}, source="api")
+        OrganizationProfileRecord(organization_id=org.id, revision=1, profile={"assets_exposure": assets}, source="api")
     )
     await session.flush()
     assert await store.ensure_built(session) == org.id

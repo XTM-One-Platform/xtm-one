@@ -17,7 +17,7 @@ import pytest
 from app.core import database
 from app.core.config import settings
 from app.services import audit
-from app.services import organization_context_proposals as proposals
+from app.services import organization_profile_changes as profile_changes
 from app.services.builtin_tools import ctem_settings
 from app.services.builtin_tools.ctem_settings import (
     CASES_SETTINGS_UPDATE_TOOL,
@@ -55,13 +55,13 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     async def _apply(_db: Any, **kwargs: Any) -> dict[str, Any]:
         state.applied = kwargs
         fields = [c["field"] for c in kwargs["changes"]]
-        return {"organization_id": str(uuid.uuid4()), "organization": "Acme", "version": 7, "fields": fields}
+        return {"organization_id": str(uuid.uuid4()), "organization": "Acme", "revision": 7, "fields": fields}
 
     async def _log(_db: Any, **kwargs: Any) -> None:
         state.audit = kwargs
 
     monkeypatch.setattr(database, "async_session", lambda: state.session)
-    monkeypatch.setattr(proposals, "apply_changes", _apply)
+    monkeypatch.setattr(profile_changes, "apply_changes", _apply)
     monkeypatch.setattr(audit, "log_audit", _log)
     monkeypatch.setattr(settings, "platform_mode", "xtm_one")
     return state
@@ -74,7 +74,7 @@ def _handler(name: str) -> Any:
 
 async def test_an_administrator_sets_a_signals_setting(world: SimpleNamespace) -> None:
     answer = await _handler(SIGNALS_SETTINGS_UPDATE_TOOL)(changes=[{"field": "owned_domains", "value": ["a.org"]}])
-    assert answer.startswith("Saved version 7 of the CTEM signals settings: owned_domains.")
+    assert answer.startswith("Saved revision 7 of the CTEM signals settings: owned_domains.")
     assert world.applied["author_user_id"] == uuid.UUID(ADMIN)
     assert world.audit["entity_type"] == "ctem_settings"
     assert world.session.committed
@@ -82,9 +82,9 @@ async def test_an_administrator_sets_a_signals_setting(world: SimpleNamespace) -
 
 async def test_an_administrator_sets_a_cases_rule(world: SimpleNamespace) -> None:
     change = {"field": "prioritization_policy.cvss_min", "value": 7.0}
-    answer = await _handler(CASES_SETTINGS_UPDATE_TOOL)(changes=[change], based_on_version=6)
-    assert answer.startswith("Saved version 7 of the CTEM cases settings")
-    assert world.applied["based_on_version"] == 6
+    answer = await _handler(CASES_SETTINGS_UPDATE_TOOL)(changes=[change], revision=6)
+    assert answer.startswith("Saved revision 7 of the CTEM cases settings")
+    assert world.applied["revision"] == 6
 
 
 async def test_a_path_of_the_other_tile_is_refused_naming_its_write(world: SimpleNamespace) -> None:
@@ -106,9 +106,9 @@ async def test_a_non_administrator_is_refused_and_nothing_is_saved(world: Simple
 
 async def test_a_validation_error_saves_nothing(world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
     async def _bad(_db: Any, **_kwargs: Any) -> Any:
-        raise proposals.ProposalError("'address_ranges': not a CIDR block")
+        raise profile_changes.ProfileChangeError("'address_ranges': not a CIDR block")
 
-    monkeypatch.setattr(proposals, "apply_changes", _bad)
+    monkeypatch.setattr(profile_changes, "apply_changes", _bad)
     answer = await _handler(SIGNALS_SETTINGS_UPDATE_TOOL)(changes=[{"field": "address_ranges", "value": ["x"]}])
     assert answer.startswith("Not saved: 'address_ranges'")
     assert not world.session.committed
@@ -135,7 +135,7 @@ async def test_update_organization_refuses_before_any_write(monkeypatch: pytest.
     async def _must_not_run(*_args: Any, **_kwargs: Any) -> Any:  # pragma: no cover - refused first
         raise AssertionError("apply_changes reached for a CTEM setting")
 
-    monkeypatch.setattr(proposals, "apply_changes", _must_not_run)
+    monkeypatch.setattr(profile_changes, "apply_changes", _must_not_run)
     _defs, executor = module.build_organization_context_write_tools(user_id=ADMIN, caller_is_admin=True)
     handler: Any = executor.handler(module.ORGANIZATION_UPDATE_TOOL)
     answer = str(await handler(changes=[{"field": "prioritization_policy.cvss_min", "value": 7.0}]))

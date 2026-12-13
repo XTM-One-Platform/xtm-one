@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from app.services import fleet_setup_status as s
-from app.services.organization_setup_prompt import STEPS
+from app.services.fleet_setup_status import STEPS
 
 _FULL_PROFILE = s.ProfileFacts(
     saved=True, primary_assets=3, software=5, ticketing_target=True, scope_min_criticality="high"

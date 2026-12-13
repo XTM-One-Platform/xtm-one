@@ -17,7 +17,9 @@ from typing import Any, cast
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import Table, select
+from sqlalchemy import Column, Integer, MetaData, Table, select, text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
@@ -29,7 +31,6 @@ from app.models.organization_asset import (
     OrganizationSoftware,
     OrganizationSoftwareVersion,
 )
-from app.models.organization_context import OrganizationContextVersion
 from app.models.user import User
 from tests.scratch_database import scratch_database, with_referenced_tables
 
@@ -104,7 +105,7 @@ async def _software(engine: AsyncEngine, org: uuid.UUID) -> dict[str, dict[str, 
 @pytest.mark.integration
 async def test_every_tech_stack_row_becomes_a_software_and_the_downgrade_removes_only_what_it_added() -> None:
     models: list[Any] = [
-        OrganizationContextVersion,
+        Organization,
         OrganizationSoftware,
         OrganizationSoftwareVersion,
         OrganizationAsset,
@@ -145,7 +146,22 @@ async def test_every_tech_stack_row_becomes_a_software_and_the_downgrade_removes
                         relationship=None if oid == org else "provider",
                     )
                 )
-            versions = cast(Table, OrganizationContextVersion.__table__)
+            # The table this revision read was dropped by p5187orgprof01 (#5187): the test lays out the
+            # columns the revision reads, as they stood on the day it ran.
+            await conn.execute(
+                text(
+                    "CREATE TABLE organization_context_versions (id uuid PRIMARY KEY, organization_id uuid, "
+                    "version integer NOT NULL, profile jsonb NOT NULL)"
+                )
+            )
+            versions = Table(
+                "organization_context_versions",
+                MetaData(),
+                Column("id", PG_UUID(as_uuid=True), primary_key=True),
+                Column("organization_id", PG_UUID(as_uuid=True)),
+                Column("version", Integer),
+                Column("profile", JSONB),
+            )
             await conn.execute(
                 versions.insert(),
                 [

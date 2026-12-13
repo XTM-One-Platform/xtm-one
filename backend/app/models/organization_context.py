@@ -1,17 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""OrganizationContextVersion model - the organization profile every agent reads.
+"""OrganizationProfileRecord model - the organization profile every agent reads.
 
-One row per saved version of an organization's profile (sector,
-regions, primary assets, software, PIRs, risk appetite, ROI
-rate, ticketing target: the contract of ``dev-docs/ctem-fleets.md`` section 6,
-validated by ``services/organization_context.py``). A save never edits a row:
-it inserts the next ``version`` of that organization (``organization_id``,
-``models/organization.py``; numbers are per organization since #9157), so
-the current profile is its highest version and every earlier one stays
-readable. ``source`` says who wrote it:
-the admin form, a drafting agent, the API, or the accepted proposals of a
-draft with AI (``ai_draft``, #9484).
+One row per organization (sector, regions, primary assets, software, PIRs,
+risk appetite, ROI rate, ticketing target: the contract of
+``dev-docs/ctem-fleets.md`` section 6, validated by
+``services/organization_context.py``), edited in place (#5187). ``revision``
+rises by one on every save; a save that names the revision it read is refused
+(409) when another save came in between. Each save is written to the audit
+log with its author and the fields it changed: the profile keeps no copy of
+its earlier states (the version history and the drafts were removed with
+#5187).
 """
 
 import uuid
@@ -24,98 +23,51 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 
-#: Who wrote a version.
-ORGANIZATION_CONTEXT_SOURCES: tuple[str, ...] = ("form", "draft", "api", "ai_draft")
+#: Who wrote the profile last: the admin form, the API (an agent, a script) or an import from a platform.
+ORGANIZATION_CONTEXT_SOURCES: tuple[str, ...] = ("form", "api", "import")
 
 
-class OrganizationContextVersion(Base):
-    __tablename__ = "organization_context_versions"
+class OrganizationProfileRecord(Base):
+    __tablename__ = "organization_profiles"
     __table_args__ = (
-        CheckConstraint(
-            "source IN ('form', 'draft', 'api', 'ai_draft')",
-            name="ck_organization_context_versions_source_valid",
-        ),
-        Index(
-            "uq_organization_context_versions_org_version",
-            "organization_id",
-            "version",
-            unique=True,
-        ),
+        CheckConstraint("source IN ('form', 'api', 'import')", name="ck_organization_profiles_source_valid"),
+        Index("uq_organization_profiles_organization_id", "organization_id", unique=True),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    #: The organization this profile describes (the primary or a tracked one).
+    #: The organization this profile describes (the primary or a tracked one); one row each.
     organization_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("organizations.id", ondelete="CASCADE", name="fk_organization_context_versions_organization_id"),
+        ForeignKey("organizations.id", ondelete="CASCADE", name="fk_organization_profiles_organization_id"),
         nullable=False,
     )
-    #: 1, 2, 3... per organization: the highest is its current profile.
-    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: 1 at the first save, +1 at each save: the optimistic lock of a hand save (#5187).
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
     #: The validated profile (``services.organization_context.OrganizationProfile``).
     profile: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb"))
+    #: Who wrote the last save.
     source: Mapped[str] = mapped_column(String(16), nullable=False, default="form", server_default=text("'form'"))
-    #: The accepted proposals' provenance of an ``ai_draft`` save: field -> ``{source, basis}`` (#9484).
+    #: Field -> ``{source, basis[, confirmed_at]}``: who set each field and why (#1773), kept across saves.
     sources: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    #: The author of the last save.
     author_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC), server_default=text("now()")
     )
-
-
-#: What a pending proposal asks: field changes of a profile, or a new tracked organization.
-ORGANIZATION_PROPOSAL_KINDS: tuple[str, ...] = ("fields", "new_tracked")
-#: Where a proposal stands; only an administrator's decision moves it out of ``pending``.
-ORGANIZATION_PROPOSAL_STATUSES: tuple[str, ...] = ("pending", "accepted", "rejected")
-
-
-class OrganizationContextProposal(Base):
-    """A change proposed from chat, waiting for an administrator's review (#9484, S-a2).
-
-    ``propose_organization_context_change`` stores it; it never writes the
-    profile. Accepting it in Settings > Organization is the profile ``PUT``
-    with source ``ai_draft`` (or the creation of the tracked organization,
-    monitoring ``off``), then the decision recorded here.
-    """
-
-    __tablename__ = "organization_context_proposals"
-    __table_args__ = (
-        CheckConstraint("kind IN ('fields', 'new_tracked')", name="ck_organization_context_proposals_kind_valid"),
-        CheckConstraint(
-            "status IN ('pending', 'accepted', 'rejected')", name="ck_organization_context_proposals_status_valid"
-        ),
-        Index("ix_organization_context_proposals_status_created", "status", "created_at"),
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
+        server_default=text("now()"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    #: The organization whose profile changes; ``None`` for a new tracked organization.
-    organization_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("organizations.id", ondelete="CASCADE", name="fk_organization_context_proposals_organization_id"),
-        nullable=True,
-    )
-    kind: Mapped[str] = mapped_column(String(16), nullable=False, default="fields")
-    #: ``fields``: ``[{field, value, basis}]``; ``new_tracked``: ``[{name, relationship, criticality, ...}]``.
-    proposals: Mapped[list[dict[str, Any]]] = mapped_column(
-        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
-    )
-    #: The profile version the proposal was made on (re-diffed when it is older than the current one).
-    based_on_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending", server_default=text("'pending'"))
-    author_user_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
-    )
-    #: The chat conversation it came from (a link on the page; no foreign key: a deleted chat keeps the proposal).
-    conversation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC), server_default=text("now()")
-    )
-    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    decided_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
-    )
+    @property
+    def version(self) -> int:
+        """The revision, under the name the readers of the former version rows use (renamed by PR 3 of #5187)."""
+        return self.revision
 
 
 #: How often a sync runs.

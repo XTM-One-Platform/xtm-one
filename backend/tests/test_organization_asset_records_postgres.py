@@ -22,7 +22,7 @@ from app.models.organization_asset import (
     OrganizationAsset,
     OrganizationAssetSource,
 )
-from app.models.organization_context import OrganizationContextVersion
+from app.models.organization_context import OrganizationProfileRecord
 from app.services import organization_asset_records as records
 from app.services import organization_asset_store as store
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -41,7 +41,7 @@ async def _primary(session: AsyncSession, assets: list[dict[str, Any]]) -> uuid.
     session.add(org)
     await session.flush()
     session.add(
-        OrganizationContextVersion(organization_id=org.id, version=1, profile={"assets_exposure": assets}, source="api")
+        OrganizationProfileRecord(organization_id=org.id, revision=1, profile={"assets_exposure": assets}, source="api")
     )
     await session.flush()
     assert await store.ensure_built(session) == org.id
@@ -373,11 +373,11 @@ async def test_a_sync_writes_rows_and_removes_its_gone_rows_without_a_profile_ve
         assert await imp.apply_record_import(session, second, actor="sync:s1") == 1
         await session.commit()
         left = sorted(r.name for r in await records.asset_rows(session, org, source="openaev"))
-        versions = (await session.execute(select(OrganizationContextVersion.version))).scalars().all()
+        versions = (await session.execute(select(OrganizationProfileRecord.revision))).scalars().all()
         names = [a for a, _n in await _assets(session)]
         log = await records.changes(session, org)
     assert left == ["web-01"]
-    assert versions == [1]  # no profile version: rows only
+    assert versions == [1]  # no profile save: rows only
     assert names == ["laptop-01", "web-01"]
     assert {c["origin"] for c in log if c["op"] in ("create", "delete")} >= {"sync:s1"}
 
@@ -422,7 +422,7 @@ async def test_a_profile_save_that_removes_a_row_still_removes_its_record() -> N
 
 
 async def test_a_source_purge_planned_on_the_read_profile_keeps_the_row_writes_of_other_sources() -> None:
-    """The purge and draft paths plan on ``current_profile``: a row API write the JSON never saw survives."""
+    """The purge and import paths plan on ``current_profile``: a row API write the JSON never saw survives."""
     from app.services import organization_context as org_context
     from app.services import organization_context_sources as osources
 
@@ -433,7 +433,7 @@ async def test_a_source_purge_planned_on_the_read_profile_keeps_the_row_writes_o
         _row, base = await org_context.current_profile(session, org)
         plan = osources.plan_rows(base, source="intune", mode="purge")
         assert plan.profile is not None
-        await org_context.save_version(session, plan.profile, source="draft", author_user_id=None, organization_id=org)
+        await org_context.save_version(session, plan.profile, source="import", author_user_id=None, organization_id=org)
         await session.commit()
         _row, after = await org_context.current_profile(session, org)
     assert [a.name for a in after.assets_exposure] == ["db-01"]

@@ -222,7 +222,7 @@ export function TicketingTargetsSection({ id = TICKETING_TARGETS_ANCHOR }: { id?
     }
     const cleaned = cleanDraft(draft);
     save.mutate(
-      { fields: { ticketing: { ...ticketing, ...cleaned } }, based_on_version: context.version ?? null },
+      { fields: { ticketing: { ...ticketing, ...cleaned } }, revision: context.revision ?? null },
       {
         onSuccess: () => {
           setDraft(null);
