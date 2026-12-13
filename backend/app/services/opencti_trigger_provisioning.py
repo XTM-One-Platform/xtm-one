@@ -21,7 +21,7 @@ call it, created under the integration's own identity:
 * a Generic webhook notifier posting to the assignment's receiver
   (``/api/hooks/integrations/{integration_id}/assignments/{assignment_id}``),
   authenticated with the integration's ``webhook_secret`` in
-  ``X-OpenCTI-Token``. No secret, no provisioning: an unauthenticated
+  ``X-Webhook-Token``. No secret, no provisioning: an unauthenticated
   receiver is never wired;
 * a live knowledge trigger carrying the declared filters (entity types,
   labels, minimum score, event types) and that notifier.
@@ -498,7 +498,7 @@ def notifier_configuration(url: str, secret: str, *, template: str = WEBHOOK_TEM
             "params": [],
             "headers": [
                 {"attribute": "Content-Type", "value": "application/json"},
-                {"attribute": "X-OpenCTI-Token", "value": secret},
+                {"attribute": "X-Webhook-Token", "value": secret},
             ],
         },
         sort_keys=True,
@@ -1634,7 +1634,7 @@ async def _connection(db: Any, assignment: Any, agent: Any) -> tuple[Gql, str, s
     integration = await db.get(Integration, uuid.UUID(integration_id))
     if integration is None or integration.provider != "opencti":
         return f"OpenCTI integration {integration_id} not found"
-    # The receiver checks X-OpenCTI-Token against this reading, a vault reference resolved (#6080).
+    # The receiver checks X-Webhook-Token against this reading, a vault reference resolved (#6080).
     try:
         # A platform-managed integration gets its secret generated here (#970).
         secret = await receiver_secret(integration)
