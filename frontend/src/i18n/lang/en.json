@@ -24609,5 +24609,15 @@
   "Optional. A CPE 2.3 name, for example cpe:2.3:a:elastic:kibana:*:*:*:*:*:*:*:*.": "Optional. A CPE 2.3 name, for example cpe:2.3:a:elastic:kibana:*:*:*:*:*:*:*:*.",
   "Enter a CPE 2.3 name: cpe:2.3: then 11 parts separated by colons.": "Enter a CPE 2.3 name: cpe:2.3: then 11 parts separated by colons.",
   "A CPE set by hand wins over every source when vulnerabilities are matched.": "A CPE set by hand wins over every source when vulnerabilities are matched.",
-  "The platforms each sync reads once or on a schedule, the agents and partners writing through the API and CSV imports. Rows entered by hand are filtered on each tab. Asset matching merges the records of several sources into one asset.": "The platforms each sync reads once or on a schedule, the agents and partners writing through the API and CSV imports. Rows entered by hand are filtered on each tab. Asset matching merges the records of several sources into one asset."
+  "The platforms each sync reads once or on a schedule, the agents and partners writing through the API and CSV imports. Rows entered by hand are filtered on each tab. Asset matching merges the records of several sources into one asset.": "The platforms each sync reads once or on a schedule, the agents and partners writing through the API and CSV imports. Rows entered by hand are filtered on each tab. Asset matching merges the records of several sources into one asset.",
+  "A program people or services run, for example Kibana.": "A program people or services run, for example Kibana.",
+  "The system a host runs, for example Ubuntu 22.04.": "The system a host runs, for example Ubuntu 22.04.",
+  "Code other software embeds, for example log4j.": "Code other software embeds, for example log4j.",
+  "Software built into a device, for example a router's firmware.": "Software built into a device, for example a router's firmware.",
+  "An image containers start from, for example nginx:1.27.": "An image containers start from, for example nginx:1.27.",
+  "A service used online, run by its vendor, for example Salesforce.": "A service used online, run by its vendor, for example Salesforce.",
+  "Shown in the Software tab and on the assets that run it. Left empty, the vendor and the product name it.": "Shown in the Software tab and on the assets that run it. Left empty, the vendor and the product name it.",
+  "What kind of software this is, for example Library.": "What kind of software this is, for example Library.",
+  "CTEM agents read the type to match vulnerabilities to the right kind of software, and to tell a library from a host's operating system. Left as Application, the software is matched as an application.": "CTEM agents read the type to match vulnerabilities to the right kind of software, and to tell a library from a host's operating system. Left as Application, the software is matched as an application.",
+  "CTEM agents match vulnerabilities on the version. Left empty, no version is matched: every known vulnerability of the product may apply.": "CTEM agents match vulnerabilities on the version. Left empty, no version is matched: every known vulnerability of the product may apply."
 }

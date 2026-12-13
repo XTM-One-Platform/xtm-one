@@ -11,7 +11,7 @@ import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SettingsField, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { useToast } from "@/components/ui/toast";
 import { type SoftwareType, useCreateSoftware } from "@/hooks/api/useInventoryApi";
@@ -20,6 +20,16 @@ import { SOFTWARE_TYPE_LABELS, softwarePath } from "./inventory";
 
 /** A CPE 2.3 formatted string, the shape the server validates (cpe:2.3:part:vendor:product:...). */
 const CPE_23 = /^cpe:2\.3:[aho*-](:[^:\s]*){10}$/;
+
+/** One short meaning under each Type option (UX r1 B1, #5269). @i18n-keys */
+const SOFTWARE_TYPE_MEANINGS = {
+  application: "A program people or services run, for example Kibana.",
+  operating_system: "The system a host runs, for example Ubuntu 22.04.",
+  library: "Code other software embeds, for example log4j.",
+  firmware: "Software built into a device, for example a router's firmware.",
+  container_image: "An image containers start from, for example nginx:1.27.",
+  saas: "A service used online, run by its vendor, for example Salesforce.",
+} as const satisfies Record<SoftwareType, string>;
 
 export function SoftwareEntryDialog({ onClose }: { onClose: () => void }) {
   const { t_i18n } = useFormatter();
@@ -102,27 +112,35 @@ export function SoftwareEntryDialog({ onClose }: { onClose: () => void }) {
           id="software-entry-name"
           label={t_i18n("Display name")}
           helper={t_i18n("Left empty, the vendor and the product.")}
+          info={t_i18n("Shown in the Software tab and on the assets that run it. Left empty, the vendor and the product name it.")}
         >
           <Input id="software-entry-name" aria-labelledby={settingsFieldLabelId("software-entry-name")} value={name} onChange={(e) => setName(e.target.value)} maxLength={300} />
         </SettingsField>
-        <SettingsField id="software-entry-type" label={t_i18n("Type")}>
-          <Select value={type} onValueChange={(value) => setType(value as SoftwareType)}>
-            <SelectTrigger id="software-entry-type" aria-labelledby={settingsFieldLabelId("software-entry-type")} className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {(Object.keys(SOFTWARE_TYPE_LABELS) as SoftwareType[]).map((value) => (
-                <SelectItem key={value} value={value}>
-                  {t_i18n(SOFTWARE_TYPE_LABELS[value])}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+        <SettingsField
+          id="software-entry-type"
+          label={t_i18n("Type")}
+          helper={t_i18n("What kind of software this is, for example Library.")}
+          info={t_i18n("CTEM agents read the type to match vulnerabilities to the right kind of software, and to tell a library from a host's operating system. Left as Application, the software is matched as an application.")}
+        >
+          <SearchableSelect
+            id="software-entry-type"
+            aria-labelledby={settingsFieldLabelId("software-entry-type")}
+            options={(Object.keys(SOFTWARE_TYPE_LABELS) as SoftwareType[]).map((value) => ({
+              value,
+              label: t_i18n(SOFTWARE_TYPE_LABELS[value]),
+              description: t_i18n(SOFTWARE_TYPE_MEANINGS[value]),
+            }))}
+            sort={false}
+            value={type}
+            onValueChange={(value) => setType(value as SoftwareType)}
+            className="w-full"
+          />
         </SettingsField>
         <SettingsField
           id="software-entry-version"
           label={t_i18n("Version")}
           helper={t_i18n("The version you run, for example 8.15.0. Left empty, none is recorded.")}
+          info={t_i18n("CTEM agents match vulnerabilities on the version. Left empty, no version is matched: every known vulnerability of the product may apply.")}
         >
           <Input id="software-entry-version" aria-labelledby={settingsFieldLabelId("software-entry-version")} value={version} onChange={(e) => setVersion(e.target.value)} maxLength={100} />
         </SettingsField>
