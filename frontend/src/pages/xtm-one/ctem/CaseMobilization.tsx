@@ -148,7 +148,9 @@ export function CaseMobilization({
   const empty = !hasFix && drafted.length === 0 && !mobilize && !hasTicket && !production && changes.length === 0 && !retest;
   if (useHideEmptySection(empty)) return null;
 
-  let index = 0;
+  // Each step's number among the steps shown, in reading order.
+  const shown = [hasFix || drafted.length > 0, !!mobilize || hasTicket, !!production || changes.length > 0, !!retest];
+  const stepNumber = (step: number) => shown.slice(0, step + 1).filter(Boolean).length;
   return (
     <Card data-testid="ctem-case-mobilization">
       <CardHeader>
@@ -159,14 +161,14 @@ export function CaseMobilization({
       <CardContent className="content-base">
         <ol className="flex min-w-0 flex-col gap-4" aria-label={t_i18n("Remediation")}>
           {(hasFix || drafted.length > 0) && (
-            <FlowStep index={++index} title={t_i18n("Fix chosen")} testId="ctem-case-flow-fix">
+            <FlowStep index={stepNumber(0)} title={t_i18n("Fix chosen")} testId="ctem-case-flow-fix">
               <CaseRemediationDecision caseId={caseId} history={history} gates={gates} personName={personName}>
                 <CaseDraftedRules rules={drafted} />
               </CaseRemediationDecision>
             </FlowStep>
           )}
           {(mobilize || hasTicket) && (
-            <FlowStep index={++index} title={t_i18n("Ticket")} testId="ctem-case-flow-ticket">
+            <FlowStep index={stepNumber(1)} title={t_i18n("Ticket")} testId="ctem-case-flow-ticket">
               {mobilize && <CaseGateDecision record={mobilize} history={history} personName={personName} testId="ctem-case-mobilization-gate-mobilize" />}
               {hasTicket && (
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -176,7 +178,7 @@ export function CaseMobilization({
             </FlowStep>
           )}
           {(production || changes.length > 0) && (
-            <FlowStep index={++index} title={t_i18n("Production change")} testId="ctem-case-flow-production">
+            <FlowStep index={stepNumber(2)} title={t_i18n("Production change")} testId="ctem-case-flow-production">
               {production && (
                 <CaseGateDecision record={production} history={history} personName={personName} testId="ctem-case-mobilization-gate-production-change" />
               )}
@@ -190,7 +192,7 @@ export function CaseMobilization({
             </FlowStep>
           )}
           {retest && (
-            <FlowStep index={++index} title={t_i18n("Re-test")} testId="ctem-case-flow-retest">
+            <FlowStep index={stepNumber(3)} title={t_i18n("Re-test")} testId="ctem-case-flow-retest">
               <span className="flex min-w-0 flex-wrap items-center gap-2">
                 <span>{t_i18n("Re-test started: the ticket is done")}</span>
                 {retest.at && <span className="ml-auto whitespace-nowrap text-default-secondary">{intl.formatDate(retest.at, caseDateOptions(retest.at))}</span>}
