@@ -24,6 +24,7 @@ import json
 import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any
 
 from app.core.log_once import fingerprint, log_once_soon
 from app.llm.base import (
@@ -211,7 +212,7 @@ def _apply_structured_output(params: dict, model: str, structured_output: dict |
 _FINE_GRAINED_TOOL_STREAMING = "fine-grained-tool-streaming-2025-05-14"
 
 
-def _apply_tool_input_streaming(params: dict, model: str, tools: list[ToolDefinition] | None) -> None:
+def _apply_tool_input_streaming(params: dict[str, Any], model: str, tools: list[ToolDefinition] | None) -> None:
     """Ask Claude to stream a document tool's input as it writes it (#5248).
 
     Without it ConverseStream buffers each tool parameter, so an 11 KB

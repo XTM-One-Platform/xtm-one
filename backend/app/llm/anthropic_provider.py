@@ -10,6 +10,7 @@ import logging
 import math
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack
+from typing import Any
 
 import anthropic
 
@@ -302,7 +303,7 @@ def _sanitize_input_schema(schema: dict) -> dict:
     }
 
 
-def _wire_tools(tools: list[ToolDefinition] | None, model: str | None = None) -> list[dict] | None:
+def _wire_tools(tools: list[ToolDefinition] | None, model: str | None = None) -> list[dict[str, Any]] | None:
     """The tool definitions as sent: deduplicated by name (last definition
     wins), schemas sanitized. ``None`` when there are none.
 

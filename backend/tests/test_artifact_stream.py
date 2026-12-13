@@ -407,12 +407,16 @@ def test_bedrock_converse_asks_claude_to_stream_document_tool_inputs() -> None:
     flag = "fine-grained-tool-streaming-2025-05-14"
     params = _bedrock_params("us.anthropic.claude-sonnet-4-6", ["generate_file", "search_knowledge"])
     assert params["additionalModelRequestFields"] == {"anthropic_beta": [flag]}
-    assert "additionalModelRequestFields" not in _bedrock_params("global.anthropic.claude-opus-5-5", ["search_knowledge"])
+    assert "additionalModelRequestFields" not in _bedrock_params(
+        "global.anthropic.claude-opus-5-5", ["search_knowledge"]
+    )
     assert "additionalModelRequestFields" not in _bedrock_params(
         "anthropic.claude-haiku-4-5-20251001-v1:0", ["generate_file"]
     )
     assert "additionalModelRequestFields" not in _bedrock_params("amazon.nova-pro-v1:0", ["generate_file"])
-    assert "additionalModelRequestFields" not in _bedrock_params("mistral.mistral-large-2407-v1:0", ["code_interpreter"])
+    assert "additionalModelRequestFields" not in _bedrock_params(
+        "mistral.mistral-large-2407-v1:0", ["code_interpreter"]
+    )
 
     # An existing beta list is kept, the flag added once.
     from app.llm.bedrock_provider import _apply_tool_input_streaming

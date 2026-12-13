@@ -817,7 +817,9 @@ async def _pass_through_tools(
     return stream_document_tool_inputs(tools, model) or tools
 
 
-def _proxy_tools_to_anthropic(tools: list[dict] | None, model: str | None = None) -> list[dict] | None:
+def _proxy_tools_to_anthropic(
+    tools: list[dict[str, Any]] | None, model: str | None = None
+) -> list[dict[str, Any]] | None:
     """OpenAI function tools as the Anthropic Messages API takes them
     (``{name, description, input_schema}``), through the provider's own wire
     form: deduplicated by name, top-level schema combinators stripped."""
