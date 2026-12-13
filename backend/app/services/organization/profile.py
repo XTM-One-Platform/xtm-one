@@ -32,7 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.organization_context import ORGANIZATION_CONTEXT_SOURCES, OrganizationProfileRecord
+from app.models.organization_profile import ORGANIZATION_CONTEXT_SOURCES, OrganizationProfileRecord
 
 _ISO_COUNTRY = re.compile(r"^[A-Z]{2}$")
 _CURRENCY = re.compile(r"^[A-Z]{3}$")

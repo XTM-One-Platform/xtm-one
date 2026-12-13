@@ -156,7 +156,7 @@ def test_the_setting_is_a_profile_field_kept_out_of_the_agent_block() -> None:
 
 @pytest.mark.asyncio
 async def test_a_change_of_the_setting_writes_one_audit_entry(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.api.v1 import organization_context as api
+    from app.api.v1 import organization_profile as api
     from app.services import audit
 
     written: list[dict[str, Any]] = []

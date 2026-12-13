@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.organization import Organization
-from app.models.organization_context import OrganizationProfileRecord
+from app.models.organization_profile import OrganizationProfileRecord
 from app.services import ctem_posture_inputs as inputs
 from app.services.inventory import asset_records as records
 from tests.scratch_database import ALL_TABLES, scratch_database

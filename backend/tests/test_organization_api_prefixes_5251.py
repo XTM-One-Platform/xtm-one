@@ -1,6 +1,6 @@
 """#5251 S3: the organization context API split by domain.
 
-Pinned here: every route of ``api/v1/organization_context.py`` is served under
+Pinned here: every route of ``api/v1/organization_profile.py`` is served under
 its domain's prefix (``/api/v1/organization`` for the profile, ``/api/v1/inventory``
 for assets and syncs, the settings domains for attack surface and ticketing
 options), and nowhere else: the former ``/api/v1/organization-context`` prefix
@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 from fastapi.routing import APIRoute
 
-from app.api.v1 import organization_context as api
+from app.api.v1 import organization_profile as api
 from app.main import application
 
 _FORMER_PREFIX = "/api/v1/organization-context"

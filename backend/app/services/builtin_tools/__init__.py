@@ -286,11 +286,11 @@ from .memory_steward import (
     MEMORY_STEWARD_SUITE_ID,
     build_memory_steward_tools,
 )
-from .organization_context import (
+from .organization import (
     ORGANIZATION_CONTEXT_TOOL,
     build_organization_context_tool,
 )
-from .organization_context_write import (
+from .organization_write import (
     ADMIN_BOUND_BUILTIN_TOOL_IDS,
     INVENTORY_WRITE_GROUP,
     ORGANIZATION_CONTEXT_WRITE_GROUP,

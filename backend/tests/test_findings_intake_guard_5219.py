@@ -23,8 +23,8 @@ INVENTORY_MODULES = (
     "services/inventory/connectors/code.py",
     "services/inventory/connectors/microsoft.py",
     "services/inventory/asset_store.py",
-    "services/builtin_tools/organization_context_write.py",
-    "api/v1/organization_context.py",
+    "services/builtin_tools/organization_write.py",
+    "api/v1/organization_profile.py",
 )
 #: The recorder entry points of the findings layer and the CTEM signals.
 RECORDERS = frozenset({"record_findings", "record_layer", "keep_findings_layer", "record_committed"})

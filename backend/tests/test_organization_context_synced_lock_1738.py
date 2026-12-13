@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 from fastapi import HTTPException
 
-from app.api.v1 import organization_context as api
+from app.api.v1 import organization_profile as api
 from app.services.organization import profile as oc
 
 _ORG = uuid.uuid4()

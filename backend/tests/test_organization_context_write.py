@@ -17,7 +17,7 @@ from app.services.builtin_tools import (
     offers_organization_context_write,
     refused_admin_bound_ids,
 )
-from app.services.builtin_tools import organization_context_write as module
+from app.services.builtin_tools import organization_write as module
 
 # A fixed id: it is a parametrize value, and pytest-xdist workers must collect the same ids.
 _ADMIN_ID = "00000000-0000-4000-8000-000000011594"

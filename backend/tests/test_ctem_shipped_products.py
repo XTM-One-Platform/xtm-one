@@ -84,7 +84,7 @@ def test_shipped_products_is_a_category_a_row_section_and_proposable() -> None:
 def test_a_settings_save_without_shipped_products_keeps_the_stored_ones() -> None:
     import inspect
 
-    from app.api.v1 import organization_context as api
+    from app.api.v1 import organization_profile as api
 
     source = inspect.getsource(api.save_organization_context)
     assert '("fx_rates", "shipped_products", "pir_details")' in source

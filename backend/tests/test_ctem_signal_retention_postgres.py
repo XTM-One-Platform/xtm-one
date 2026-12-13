@@ -194,7 +194,7 @@ async def test_a_parked_signal_45_days_old_is_never_deleted_whatever_the_window(
 async def test_a_profile_change_decides_again_every_parked_signal_whatever_its_age(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.models.organization_context import OrganizationProfileRecord
+    from app.models.organization_profile import OrganizationProfileRecord
     from app.services import ctem_scope_gate_store as store
 
     async with _database() as sessions:

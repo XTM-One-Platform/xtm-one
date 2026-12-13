@@ -13,7 +13,7 @@
 
 """The agent tools the organization profile's platform services declare (#1676).
 
-The ``organization_context`` built-in group (``builtin_tools/organization_context_write``)
+The ``organization_context`` built-in group (``builtin_tools/organization_write``)
 is a generic layer and names no platform (invariant 18). A platform-specific action on
 the profile that an administrator's agent must be able to run, today the OpenCRQ
 primary-asset reconcile of Settings > Organization (``POST /inventory/opencrq-sync``,

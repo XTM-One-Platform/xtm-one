@@ -155,7 +155,7 @@ def test_an_administrator_sets_an_asset_owner_by_the_asset_id() -> None:
     """#5152: the inventory addresses an asset by its id; the write route is admin-only and keyed on it."""
     from fastapi.routing import APIRoute
 
-    from app.api.v1 import organization_context as api
+    from app.api.v1 import organization_profile as api
 
     route = next(
         r

@@ -277,7 +277,7 @@ def test_the_manual_refresh_reads_as_the_clicker_and_answers_the_errors(monkeypa
     import asyncio
     import types
 
-    from app.api.v1 import organization_context as route
+    from app.api.v1 import organization_profile as route
 
     seen: dict = {}
 

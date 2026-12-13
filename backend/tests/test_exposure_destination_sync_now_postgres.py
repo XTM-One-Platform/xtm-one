@@ -18,7 +18,7 @@ from sqlalchemy import Table
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.api.v1 import exposure_findings as route
-from app.models.organization_context import OrganizationContextSync
+from app.models.organization_profile import OrganizationContextSync
 from app.models.user import User
 from app.services import exposure_destinations as dest
 from app.services.inventory import sync as osync
