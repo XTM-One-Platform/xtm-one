@@ -485,6 +485,55 @@ async def test_a_channel_reply_file_goes_to_the_channel_files_folder(monkeypatch
     assert fake.calls[-1][3]["attachments"][0]["contentUrl"] == "https://x/r.pdf"
 
 
+async def test_a_reply_image_is_posted_inline_not_as_a_card(monkeypatch):
+    provider, fake = _provider(monkeypatch, {("POST", f"{GRAPH}/chats/c1/messages"): {"id": "new-1"}})
+    puts = _uploads(monkeypatch, provider)
+    image = providers.ReplyFile(name="shot.png", content_type="image/png", data=b"\x89PNG")
+    sent = await provider.send_reply_files(_session(), {"kind": "chat", "chat_id": "c1"}, "See", [image])
+    assert sent == "new-1" and puts == []
+    message = fake.calls[-1][3]
+    assert message["hostedContents"] == [
+        {"@microsoft.graph.temporaryId": "1", "contentBytes": "iVBORw==", "contentType": "image/png"}
+    ]
+    assert '<img src="../hostedContents/1/$value">' in message["body"]["content"]
+    assert "attachments" not in message
+
+
+async def test_a_reply_image_and_a_document_go_inline_and_as_a_card(monkeypatch):
+    provider, fake = _provider(monkeypatch, _chat_file_routes(["alice-id"]))
+    puts = _uploads(monkeypatch, provider)
+    files = [
+        providers.ReplyFile(name="shot.jpg", content_type="application/octet-stream", data=b"\xff\xd8"),
+        providers.ReplyFile(name="r.pdf", content_type="application/pdf", data=b"%PDF"),
+    ]
+    await provider.send_reply_files(_session(), {"kind": "chat", "chat_id": "c1"}, "Both", files)
+    message = fake.calls[-1][3]
+    assert puts == [f"{GRAPH}/me/drive/root:/Microsoft Teams Chat Files/r.pdf:/content"]
+    assert message["hostedContents"][0]["contentType"] == "image/jpeg"
+    assert message["attachments"][0]["contentType"] == "reference"
+
+
+async def test_images_past_the_inline_budget_go_out_as_cards(monkeypatch):
+    monkeypatch.setattr(teams, "MAX_INLINE_IMAGE_BYTES", 3)
+    provider, fake = _provider(monkeypatch, _chat_file_routes(["alice-id"]))
+    puts = _uploads(monkeypatch, provider)
+    image = providers.ReplyFile(name="big.png", content_type="image/png", data=b"\x89PNG")
+    await provider.send_reply_files(_session(), {"kind": "chat", "chat_id": "c1"}, "Big", [image])
+    message = fake.calls[-1][3]
+    assert "hostedContents" not in message and len(puts) == 1
+
+
+def test_a_markdown_image_of_a_platform_file_is_a_file_of_the_reply():
+    a, b = "aaaaaaaa-0000-0000-0000-000000000001", "bbbbbbbb-0000-0000-0000-000000000002"
+    text, ids = providers.split_file_markers(
+        f"Here:\n\n![Browser page screenshot](/api/v1/chat/files/{a}/download)\n\n"
+        f"![chart](file:{b}) and [[FILE:{a}]] ![x](https://example.com/p.png)"
+    )
+    assert ids == [a, b]
+    assert "Browser page screenshot" not in text and "/api/v1/chat/files" not in text
+    assert "![x](https://example.com/p.png)" in text
+
+
 async def test_the_default_provider_names_each_file_in_a_plain_line(monkeypatch):
     provider, fake = _provider(monkeypatch, {("POST", f"{GRAPH}/chats/c1/messages"): {"id": "new-1"}})
     file = providers.ReplyFile(name="r.pdf", content_type="application/pdf", data=b"%PDF")
