@@ -26,6 +26,8 @@ interface PrimaryAsset {
   source?: string;
   external_id?: string;
   sync_id?: string;
+  /** Every source the primary asset merges (#5263): one record per source, served read-only. */
+  sources?: string[];
 }
 
 interface SoftwareEntry {

@@ -945,6 +945,38 @@ describe("OrganizationSection", () => {
     expect(within(row).getByText("OpenCRQ")).toBeTruthy();
   });
 
+  it("names every source of a merged primary asset in its Source column, as on Assets (#5263)", async () => {
+    get.mockImplementation(async (path: string) =>
+      path === "/organizations" || path === "/integrations"
+        ? []
+        : {
+            ...CONTEXT,
+            profile: { ...CONTEXT.profile, primary_assets: [{ ...CONTEXT.profile.primary_assets[0], source: "manual", sources: ["manual", "opencrq"] }] },
+          },
+    );
+    renderPage("business");
+    const row = await screen.findByTestId("settings.organization.primary-asset-row");
+    expect(within(row).getByText("Entered by hand, OpenCRQ")).toBeTruthy();
+  });
+
+  it("opens a primary asset from a click anywhere on its row, a Not set cell included (Sam, 13 Dec 2026)", async () => {
+    renderPage("business");
+    const row = await screen.findByTestId("settings.organization.primary-asset-row");
+    const blank = within(row).queryAllByText("Not set")[0] ?? within(row).getByText(/^Critical/);
+    fireEvent.click(blank);
+    expect(screen.getByTestId("location-probe").textContent).toMatch(/^\/ctem\/inventory\/primary-assets\/[^/?]+$/);
+  });
+
+  it("filters the primary assets like the assets: Criticality, Source, Business service, Owner and Linked assets (#5263)", async () => {
+    renderPage("business");
+    const card = await screen.findByTestId("settings.organization.primary-assets");
+    await within(card).findByTestId("settings.organization.primary-asset-row");
+    for (const label of ["Criticality", "Source", "Business service", "Owner", "Linked assets"]) {
+      // The filter pill opens a menu (aria-expanded); a column header of the same name only sorts.
+      expect(within(card).getAllByRole("button", { name: label }).some((button) => button.hasAttribute("aria-expanded"))).toBe(true);
+    }
+  });
+
   it("opens in edit mode with the save bar when ?setup=1 asks for it, nothing saved before Save (#5187)", async () => {
     renderWithProviders(
       <MemoryRouter initialEntries={["/settings/organization?setup=1"]}>

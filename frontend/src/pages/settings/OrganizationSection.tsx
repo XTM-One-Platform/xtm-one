@@ -89,7 +89,7 @@ import type { PasteSpec } from "@/lib/organization-list-paste";
 import { TrackedOrganizations } from "./TrackedOrganizations";
 import { useSyncedRemoval } from "./InventorySyncedRemoval";
 import { ProviderLogo } from "@/components/ui/provider-logo";
-import { columnEditable, LOCAL_FIELDS, SOURCE_KIND_LABELS, sourceKind, sourcePlatform, type Provenance } from "@/lib/organization-provenance";
+import { columnEditable, LOCAL_FIELDS, rowSources, SOURCE_KIND_LABELS, sourceKind, sourcePlatform, type Provenance } from "@/lib/organization-provenance";
 import { OrganizationContextInjectionCard } from "./OrganizationContextInjectionCard";
 import { OrganizationEvidenceHealthCard } from "./OrganizationEvidenceHealthCard";
 import { OrganizationOutsideLensCard } from "./OrganizationOutsideLensCard";
@@ -160,6 +160,8 @@ const MISSING_TARGET: Record<string, string> = {
 export const PRIMARY_ASSET_WIDTHS = { select: 32, name: 240, criticality: 120, assets: 200, source: 112, actions: 96 } as const;
 /** The card width below which Assets and Source of the primary assets table go to the Columns pill. */
 const PRIMARY_ASSET_STEP_ASIDE = "6xl" as const;
+/** The Linked assets filter of the primary assets table (#5263): whether a primary asset runs on any asset. @i18n-keys */
+const LINKED_ASSETS_LABELS = { yes: "Runs on linked assets", no: "No linked asset" } as const;
 
 /**
  * An amount field: the room for its unit goes on the inner input element (the
@@ -835,13 +837,31 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   });
   type PrimaryAssetRow = { index: number; value: ProfileForm["primary_assets"][number] };
   type TechRow = { index: number; value: ProfileForm["software"][number] };
+  /** The label of one source key, as the Source column of Assets names it (a platform's name, else the hand kind). */
+  const sourceKeyLabel = (source: string) => sourceLabel({ source });
+  /** Every source of a merged primary asset (#5263), like the Sources column of Assets: each logo, the names joined. */
+  const primaryAssetSourcesCell = (value: Provenance) => {
+    const sources = rowSources(value);
+    return (
+      <span className="flex min-w-0 items-center gap-1.5">
+        {sources.map((source) => {
+          const platform = sourcePlatform(source);
+          return platform ? <ProviderLogo key={source} provider={IMPORT_SOURCE_PROVIDER[platform] ?? platform} decorative className="h-4 w-4 shrink-0" /> : null;
+        })}
+        <TruncatedText text={sources.map(sourceKeyLabel).join(", ")} />
+      </span>
+    );
+  };
+  /** Whether a primary asset runs on at least one asset: a stored link or a typed name (the Linked assets filter). */
+  const primaryAssetLinked = (pa: { name: string; asset_names?: string[] }) =>
+    (linkCounts.data?.items?.[primaryAssetLinkKey(pa.name)]?.total ?? 0) > 0 || (pa.asset_names ?? []).length > 0;
+  // Every cell reads as text: a click anywhere on the row opens the primary asset, as on Assets (Sam, 13 Dec 2026).
   const primaryAssetColumns: DataTableColumn<PrimaryAssetRow>[] = [
     {
       key: "name",
       header: "Primary asset",
       width: readWidth(PRIMARY_ASSET_WIDTHS.name),
       cell: ({ value }) => readCell(value.name),
-      interactive: true,
       sortValue: sortable<PrimaryAssetRow>(({ value }) => value.name.toLowerCase()),
       firstSort: "asc",
       csv: ({ value }) => value.name,
@@ -851,7 +871,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       header: "Business service",
       hideable: true,
       cell: ({ value }) => readCell(value.business_service),
-      interactive: true,
       sortValue: sortable<PrimaryAssetRow>(({ value }) => value.business_service.toLowerCase()),
       firstSort: "asc",
       csv: ({ value }) => value.business_service,
@@ -861,7 +880,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       header: "Owner",
       hideable: true,
       cell: ({ value }) => readCell(value.owner),
-      interactive: true,
       sortValue: sortable<PrimaryAssetRow>(({ value }) => value.owner.toLowerCase()),
       firstSort: "asc",
       csv: ({ value }) => value.owner,
@@ -873,7 +891,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       headerClassName: "w-44",
       width: readWidth(PRIMARY_ASSET_WIDTHS.criticality),
       cell: ({ value }) => readCell(value.criticality ? optionLabel(CRITICALITY_LABELS, value.criticality) : ""),
-      interactive: true,
       sortValue: sortable<PrimaryAssetRow>(({ value }) => Object.keys(CRITICALITY_LABELS).indexOf(value.criticality)),
       firstSort: "desc",
       csv: ({ value }) => value.criticality,
@@ -886,17 +903,30 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       // Steps aside at 1080 so Business service reads whole (UX r2 B2 on #1174); the Columns pill brings it back.
       hideBelow: PRIMARY_ASSET_STEP_ASIDE,
       cell: ({ value }) => primaryAssetLinksCell(value),
-      interactive: true,
       // An export keeps exact data: the stored link count as a number, else the typed names.
       csv: ({ value }) => String(primaryAssetLinkTotal(value) ?? (value.asset_names ?? []).join("; ")),
     },
-    // OpenCRQ is one source among others (#5263): the Source column names it, no column of its own.
-    sourceColumn<PrimaryAssetRow>(),
+    // OpenCRQ is one source among others (#5263): the Source column names every source of the row, as on Assets.
+    {
+      key: "source",
+      header: "Source",
+      hideable: true,
+      hideBelow: PRIMARY_ASSET_STEP_ASIDE,
+      width: SOURCE_WIDTH,
+      cell: ({ value }) => primaryAssetSourcesCell(value),
+      sortValue: ({ value }) => rowSources(value).map(sourceKeyLabel).join(", ").toLowerCase(),
+      firstSort: "asc",
+      csv: ({ value }) => rowSources(value).join(" "),
+    },
   ];
   const primaryAssetFilters: DataTableFilter<PrimaryAssetRow>[] = [
     // Ordinal scale: low to critical, never alphabetical (#12289).
     optionFilter<PrimaryAssetRow>("criticality", "Criticality", CRITICALITY_LABELS, ({ value }) => value.criticality, true),
-    sourceFilter<PrimaryAssetRow>(),
+    // A merged row counts under each of its sources (#5263); the panel counts each value.
+    { key: "source", label: "Source", values: ({ value }) => rowSources(value).map(sourceKeyLabel) },
+    { key: "business_service", label: "Business service", values: ({ value }) => [value.business_service.trim() || t_i18n("Not set")] },
+    { key: "owner", label: "Owner", values: ({ value }) => [value.owner.trim() || t_i18n("Not set")] },
+    optionFilter<PrimaryAssetRow>("linked_assets", "Linked assets", LINKED_ASSETS_LABELS, ({ value }) => (primaryAssetLinked(value) ? "yes" : "no")),
   ];
   const techColumns: DataTableColumn<TechRow>[] = [
     {

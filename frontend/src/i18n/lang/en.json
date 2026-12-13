@@ -24604,5 +24604,8 @@
   "Empty: the tenant's only category.": "Empty: the tenant's only category.",
   "The OpenCRQ tenant the primary assets are written to, when you have several.": "The OpenCRQ tenant the primary assets are written to, when you have several.",
   "The OpenCRQ organization a primary asset created by this sync belongs to. Required when the tenant holds several.": "The OpenCRQ organization a primary asset created by this sync belongs to. Required when the tenant holds several.",
-  "The OpenCRQ business value category a primary asset created by this sync gets. Required when the tenant holds several.": "The OpenCRQ business value category a primary asset created by this sync gets. Required when the tenant holds several."
+  "The OpenCRQ business value category a primary asset created by this sync gets. Required when the tenant holds several.": "The OpenCRQ business value category a primary asset created by this sync gets. Required when the tenant holds several.",
+  "Linked assets": "Linked assets",
+  "Runs on linked assets": "Runs on linked assets",
+  "No linked asset": "No linked asset"
 }
