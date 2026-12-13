@@ -56,6 +56,7 @@ vi.mock("@/hooks/api/useOrganizationAssetsApi", async (importOriginal) => ({
       kind: i === 1 ? "exposure" : "vulnerability",
       severity: "high",
       state: "open",
+      fixed_at: null,
       title: null,
       source_link: null,
       first_seen_at: "2026-12-01T00:00:00Z",
