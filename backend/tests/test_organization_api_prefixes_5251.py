@@ -105,7 +105,8 @@ def test_an_answer_under_the_legacy_prefix_is_marked_deprecated(legacy, successo
 
 
 @pytest.mark.parametrize(
-    "path", ["/api/v1/organization", "/api/v1/inventory/assets", "/api/v1/organizations", "/api/v1/organization-contexts"]
+    "path",
+    ["/api/v1/organization", "/api/v1/inventory/assets", "/api/v1/organizations", "/api/v1/organization-contexts"],
 )
 def test_answers_under_the_domain_prefixes_are_not_marked(path):
     response = _client().get(path)
