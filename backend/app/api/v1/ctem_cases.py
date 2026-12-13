@@ -104,8 +104,8 @@ class CaseUpdate(BaseModel):
 
     state: CaseState | None = None
     owner_user_id: uuid.UUID | None = None
-    #: A platform group owning the case as a team (#5246), led by its first active manager, else its
-    #: first active member (the routing rule); exclusive with ``owner_user_id`` and ``clear_owner``.
+    #: A platform group owning the case as a team (#5246), alone: no person owner is kept (#5271);
+    #: exclusive with ``owner_user_id`` and ``clear_owner``.
     owner_group_id: uuid.UUID | None = None
     clear_owner: bool = False
     due_at: datetime | None = None
@@ -259,12 +259,28 @@ async def require_acts_on(db: AsyncSession, user: User, rows: list[Any], vertica
         raise HTTPException(status_code=403, detail=reason or ctem_access.VIEW_ONLY_MESSAGE)
 
 
+#: The refusal of an owner who sees none of the case's issues.
+OWNER_BLIND_MESSAGE = "the owner must be able to see this case's issues in the source products"
+#: The refusal of a team none of whose active managers or members sees the case's issues (#5271).
+TEAM_BLIND_MESSAGE = "no active member of this team can see this case's issues in the source products"
+
+
 async def check_owner_sees(db: AsyncSession, rows: list[Any], owner_user_id: uuid.UUID | None, vertical: str) -> None:
     """Refuse an owner who sees none of the case's issues in the source products (their own read)."""
     if owner_user_id is None:
         return
     if not view_of.owner_sees(rows, await view_of.viewer_view(db, str(owner_user_id), vertical)):
-        raise rules.CaseRuleError("the owner must be able to see this case's issues in the source products")
+        raise rules.CaseRuleError(OWNER_BLIND_MESSAGE)
+
+
+async def check_team_sees(db: AsyncSession, rows: list[Any], group_id: uuid.UUID, vertical: str) -> None:
+    """Refuse a team owner none of whose active managers or members sees the case's issues (#5271)."""
+    from app.services import ctem_case_owner as owner_of
+
+    for person in await owner_of.team_member_ids(db, group_id):
+        if view_of.owner_sees(rows, await view_of.viewer_view(db, str(person), vertical)):
+            return
+    raise rules.CaseRuleError(TEAM_BLIND_MESSAGE)
 
 
 @router.get("")
@@ -273,6 +289,7 @@ async def list_ctem_cases(
     state: CaseState | None = Query(default=None),
     priority: Literal["critical", "high", "medium", "low"] | None = Query(default=None),
     owner_user_id: uuid.UUID | None = Query(default=None),
+    owner_group_id: uuid.UUID | None = Query(default=None),
     asset: str | None = Query(default=None, max_length=300),
     primary_asset: str | None = Query(default=None, max_length=200),
     signal_type: list[str] | None = Query(default=None, max_length=len(TRIGGER_PATHS) + 1),
@@ -291,6 +308,8 @@ async def list_ctem_cases(
 ) -> dict[str, Any]:
     """One page of the cases the caller sees and their counts by state (the board and the list).
 
+    ``owner_user_id`` keeps the cases that person owns or a team they belong to owns (#2577);
+    ``owner_group_id`` keeps the cases that team owns (#5271).
     ``asset`` keeps the cases on one asset (an issue the caller sees names it): the asset page's cases.
     ``primary_asset`` keeps the cases one of whose issues reaches that primary asset (#1980 S2).
     ``signal_type`` (repeatable) keeps the cases one of whose signals the caller sees has one of
@@ -339,6 +358,7 @@ async def list_ctem_cases(
             include_demo=include_demo,
             state=state,
             owner_user_id=str(owner_user_id) if owner_user_id else None,
+            owner_group_id=str(owner_group_id) if owner_group_id else None,
             priority=priority,
             asset=asset,
             primary_asset=primary_asset,
@@ -430,6 +450,8 @@ class _ListFilters:
     #: #5204: the asset names of an asset group (``None``: no group filter).
     asset_names: tuple[str, ...] | None = None
     open_only: bool = False
+    #: #5271: the team whose cases the read keeps (``None``: no team filter).
+    owner_group_id: str | None = None
 
 
 #: #5204: the priority rank the ``priority`` sort reads, most urgent first.
@@ -604,6 +626,7 @@ async def _list_read(db: AsyncSession, filters: _ListFilters) -> _ListRead:
             view,
             state=filters.state,
             owner_user_id=filters.owner_user_id,
+            owner_group_id=filters.owner_group_id,
             priority=filters.priority,
             asset=filters.asset,
             primary_asset=filters.primary_asset,
@@ -654,10 +677,12 @@ async def _apply_update(
     events: case_loop.PendingEvents | None = None,
 ) -> None:
     """One case change as the caller (the owner check, then the state rules); raises CaseRuleError."""
-    owner, team, set_team = await _owner_choice(db, case, body)
+    owner, team, set_team = await _owner_choice(db, body)
     if owner and owner != case.owner_user_id:
-        # A team is checked on the person who leads it (#5246).
         await check_owner_sees(db, rows, owner, vertical)
+    if team is not None and team.id != case.owner_group_id:
+        # A team owner is checked on its active managers and members (#5271).
+        await check_team_sees(db, rows, team.id, vertical)
     await store.update_case(
         db,
         case,
@@ -679,31 +704,24 @@ async def _apply_update(
 
 
 #: The refusal of a team that cannot take a case (#5246): none of its members or managers is active.
-NO_TEAM_LEAD_MESSAGE = "this team has no active member to lead the case"
+NO_ACTIVE_MEMBER_MESSAGE = "this team has no active member to own the case"
 
 
-async def _owner_choice(db: AsyncSession, case: Any, body: CaseUpdate) -> tuple[uuid.UUID | None, Any, bool]:
-    """The person owner a change writes, the team it gives the case, and whether it sets the team (#5246).
+async def _owner_choice(db: AsyncSession, body: CaseUpdate) -> tuple[uuid.UUID | None, Any, bool]:
+    """The person a change gives the case to, the team it gives it to, and whether it sets a team.
 
-    A team (``owner_group_id``) is led by the person the routing would pick
-    (``ctem_case_owner.team_of``: first active manager, else first active member); a team with no
-    active member is refused. A person keeps the case's team when they are an active manager or
-    member of it, else the case leaves the team. Any other change leaves the team as the store does.
+    One owner (#5271): a team (``owner_group_id``) owns the case alone, no person kept; a team
+    with no active manager or member is refused. A person (``owner_user_id``) owns it alone, the
+    team cleared by the store. Any other change keeps the owner.
     """
     from app.services import ctem_case_owner as owner_of
 
     if body.owner_group_id is not None:
         team = await owner_of.team_of(db, body.owner_group_id)
         if team is None:
-            raise rules.CaseRuleError(NO_TEAM_LEAD_MESSAGE)
-        return team.lead, team, True
-    person = body.owner_user_id
-    current = getattr(case, "owner_group_id", None)
-    if person is None or person == case.owner_user_id or current is None:
-        return person, None, False
-    if await owner_of.in_team(db, current, person):
-        return person, await owner_of.team_of(db, current), True
-    return person, None, False
+            raise rules.CaseRuleError(NO_ACTIVE_MEMBER_MESSAGE)
+        return None, team, True
+    return body.owner_user_id, None, False
 
 
 @router.post("/bulk")
