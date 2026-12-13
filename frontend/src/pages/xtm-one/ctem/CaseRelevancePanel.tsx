@@ -15,6 +15,7 @@
  * Every figure is the case API's own (`scoping.relevance`, backend relevance_explained): nothing
  * is recomputed here.
  */
+import { Fragment, type ReactNode } from "react";
 import { Link as RouterLink } from "react-router-dom";
 import { Link } from "@filigran/design-system";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
@@ -43,6 +44,33 @@ const PIR_FIELD = {
 } as const;
 
 const num = "w-16 pl-3 text-right tabular-nums";
+/** The score column sizes to its widest cell ("Not applicable" in any language) and never wraps (UX #5367 B2). */
+const scoreCol = "whitespace-nowrap pl-3 text-right tabular-nums";
+
+type ListPart = { type: "element" | "literal"; value: string };
+type ListFormatPartsCtor = new (
+  locale: string,
+  options: { style: "long"; type: "conjunction" },
+) => { formatToParts: (items: readonly string[]) => ListPart[] };
+
+/**
+ * Join nodes in the viewer's language like formatList, keeping each node a node so a CVE id can sit
+ * in its own nowrap span (UX #5367 B1). Falls back to ", " where Intl.ListFormat is missing.
+ */
+function listNodes(items: readonly ReactNode[], locale: string): ReactNode {
+  const ListFormat = (Intl as unknown as { ListFormat?: ListFormatPartsCtor }).ListFormat;
+  const slots = items.map((_, index) => `\u0001${index}\u0001`);
+  let parts: ListPart[] | null;
+  try {
+    parts = ListFormat ? new ListFormat(locale, { style: "long", type: "conjunction" }).formatToParts(slots) : null;
+  } catch {
+    parts = null;
+  }
+  const sequence: ReactNode[] = parts
+    ? parts.map((part) => (part.type === "element" ? items[slots.indexOf(part.value)] : part.value))
+    : items.flatMap((item, index) => (index === 0 ? [item] : [", ", item]));
+  return sequence.map((node, index) => <Fragment key={index}>{node}</Fragment>);
+}
 
 export function CaseRelevancePanel({
   open,
@@ -96,7 +124,7 @@ export function CaseRelevancePanel({
                   <tr className="content-caption uppercase tracking-wider text-default-secondary">
                     <th scope="col" className="pb-2 text-left font-normal">{t_i18n("Factor")}</th>
                     <th scope="col" className={cn(num, "pb-2 font-normal")}>{t_i18n("Weight")}</th>
-                    <th scope="col" className={cn(num, "pb-2 font-normal")}>{t_i18n("Score")}</th>
+                    <th scope="col" className={cn(scoreCol, "pb-2 font-normal")}>{t_i18n("Score")}</th>
                     <th scope="col" className="pb-2 pl-4 text-left font-normal">{t_i18n("Reason")}</th>
                   </tr>
                 </thead>
@@ -116,7 +144,13 @@ export function CaseRelevancePanel({
                           </span>
                         </th>
                         <td className={cn(num, "py-1 align-top text-default-secondary")}>{t_i18n("{weight}%", { weight: n(factor.weight) })}</td>
-                        <td className={cn(num, "py-1 align-top font-semibold")}>{factor.applicable ? n(factor.score) : t_i18n("Not applicable")}</td>
+                        <td
+                          className={cn(scoreCol, "py-1 align-top", factor.applicable ? "font-semibold" : "font-normal text-default-secondary")}
+                          data-testid={`ctem-case-relevance-score-${factor.name}`}
+                          data-applicable={factor.applicable}
+                        >
+                          {factor.applicable ? n(factor.score) : t_i18n("Not applicable")}
+                        </td>
                         <td className="py-1 pl-4 align-top break-words text-default-secondary">{factor.reason || t_i18n("No reason recorded")}</td>
                       </tr>
                     );
@@ -168,24 +202,49 @@ export function CaseRelevancePanel({
               <h4 className="content-caption uppercase tracking-wider text-default-secondary">{t_i18n("Input quality")}</h4>
               {cves.length > 0 && (
                 <p className="content-compact" data-testid="ctem-case-relevance-caveat-cves">
-                  {t_i18n("{count, plural, one {# CVE is} other {# CVEs are}} linked to this threat by a name match alone: {cves}. Check them before acting on them.", {
-                    count: cves.length,
-                    cves: formatList(
-                      cves.map((c) => t_i18n("{cve} (confidence {confidence})", { cve: c.cve, confidence: n(c.confidence) })),
-                      intl.locale,
-                    ),
-                  })}
+                  {intl.formatMessage(
+                    {
+                      id: "{count, plural, one {# CVE is} other {# CVEs are}} linked to this threat by a name match alone: {cves}. Check them before acting on them.",
+                      defaultMessage: "{count, plural, one {# CVE is} other {# CVEs are}} linked to this threat by a name match alone: {cves}. Check them before acting on them.",
+                    },
+                    {
+                      count: cves.length,
+                      cves: listNodes(
+                        cves.map((c) =>
+                          intl.formatMessage(
+                            { id: "{cve} (confidence {confidence})", defaultMessage: "{cve} (confidence {confidence})" },
+                            {
+                              cve: (
+                                <span className="whitespace-nowrap" data-testid="ctem-case-relevance-cve">
+                                  {c.cve}
+                                </span>
+                              ),
+                              confidence: n(c.confidence),
+                            },
+                          ),
+                        ),
+                        intl.locale,
+                      ),
+                    },
+                  )}
                 </p>
               )}
               {missing.length > 0 && relevance.pir && (
                 <p className="content-compact" data-testid="ctem-case-relevance-caveat-pir">
-                  {t_i18n("The intelligence requirement {name} has no {fields}: complete it in Settings so its score can be trusted.", {
-                    name: relevance.pir.name || relevance.pir.id,
-                    fields: formatList(
-                      missing.map((field) => t_i18n(PIR_FIELD[field])),
-                      intl.locale,
-                    ),
-                  })}
+                  {relevance.pir.name
+                    ? t_i18n("The intelligence requirement {name} has no {fields}: complete it in Settings so its score can be trusted.", {
+                        name: relevance.pir.name,
+                        fields: formatList(
+                          missing.map((field) => t_i18n(PIR_FIELD[field])),
+                          intl.locale,
+                        ),
+                      })
+                    : t_i18n("An intelligence requirement has no {fields}: complete it in Settings so its score can be trusted.", {
+                        fields: formatList(
+                          missing.map((field) => t_i18n(PIR_FIELD[field])),
+                          intl.locale,
+                        ),
+                      })}
                 </p>
               )}
             </section>

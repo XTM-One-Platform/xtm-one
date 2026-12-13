@@ -24741,6 +24741,7 @@
   "Input quality": "Input quality",
   "{count, plural, one {# CVE is} other {# CVEs are}} linked to this threat by a name match alone: {cves}. Check them before acting on them.": "{count, plural, one {# CVE is} other {# CVEs are}} linked to this threat by a name match alone: {cves}. Check them before acting on them.",
   "{cve} (confidence {confidence})": "{cve} (confidence {confidence})",
+  "An intelligence requirement has no {fields}: complete it in Settings so its score can be trusted.": "An intelligence requirement has no {fields}: complete it in Settings so its score can be trusted.",
   "The intelligence requirement {name} has no {fields}: complete it in Settings so its score can be trusted.": "The intelligence requirement {name} has no {fields}: complete it in Settings so its score can be trusted.",
   "its relevance score reaches the bar, led by {factor} (why now)": "its relevance score reaches the bar, led by {factor}",
   "the intelligence requirement {pir} qualifies it on its own (why now)": "the intelligence requirement {pir} qualifies it on its own",

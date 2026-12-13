@@ -24741,6 +24741,7 @@
   "Input quality": "Calidad de los datos de entrada",
   "{count, plural, one {# CVE is} other {# CVEs are}} linked to this threat by a name match alone: {cves}. Check them before acting on them.": "{count, plural, one {# CVE está vinculada} other {# CVE están vinculadas}} a esta amenaza solo por coincidencia de nombre: {cves}. Revíselas antes de actuar.",
   "{cve} (confidence {confidence})": "{cve} (confianza {confidence})",
+  "An intelligence requirement has no {fields}: complete it in Settings so its score can be trusted.": "Un requisito de inteligencia no tiene {fields}: complételo en Configuración para que su puntuación sea fiable.",
   "The intelligence requirement {name} has no {fields}: complete it in Settings so its score can be trusted.": "El requisito de inteligencia {name} no tiene {fields}: complételo en Configuración para que su puntuación sea fiable.",
   "its relevance score reaches the bar, led by {factor} (why now)": "su puntuación de relevancia alcanza el umbral, impulsada por {factor}",
   "the intelligence requirement {pir} qualifies it on its own (why now)": "el requisito de inteligencia {pir} la califica por sí solo",

@@ -111,6 +111,43 @@ describe("CaseRelevancePanel (#5355)", () => {
     expect(screen.getByTestId("ctem-case-relevance-caveat-pir").textContent).toContain("Ransomware");
   });
 
+  it("keeps every CVE id on one line in the name-match caveat (UX #5367 B1)", () => {
+    const cves = [
+      { cve: "CVE-2024-3400", confidence: 40 },
+      { cve: "CVE-2023-4966", confidence: 55 },
+      { cve: "CVE-2024-21887", confidence: 35 },
+      { cve: "CVE-2023-46805", confidence: 30 },
+    ];
+    render(threat({ ...RELEVANCE, name_match_cves: cves }));
+    fireEvent.click(screen.getByTestId("ctem-case-why-tile-relevance"));
+    const caveat = screen.getByTestId("ctem-case-relevance-caveat-cves");
+    const ids = within(caveat).getAllByTestId("ctem-case-relevance-cve");
+    // Each id is its own element (the nowrap span), never text split across the sentence.
+    expect(ids.map((node) => node.textContent)).toEqual(cves.map((c) => c.cve));
+    for (const node of ids) expect(node.tagName).toBe("SPAN");
+    expect(caveat.textContent).toContain("CVE-2023-4966 (confidence 55)");
+  });
+
+  it("renders a not-applicable factor as a plain, unwrapped label in a column sized to it (UX #5367 B2)", () => {
+    const factors = RELEVANCE.factors!.map((f) => (f.name === "region" ? { ...f, applicable: false, reason: "" } : f));
+    render(threat({ ...RELEVANCE, factors }));
+    fireEvent.click(screen.getByTestId("ctem-case-why-tile-relevance"));
+    const cell = screen.getByTestId("ctem-case-relevance-score-region");
+    expect(cell.textContent).toBe("Not applicable");
+    expect(cell.getAttribute("data-applicable")).toBe("false");
+    const sector = screen.getByTestId("ctem-case-relevance-score-sector");
+    expect(sector.textContent).toBe("70");
+    expect(sector.getAttribute("data-applicable")).toBe("true");
+  });
+
+  it("never names a PIR by its raw id when its name is empty (UX #5367 B3)", () => {
+    render(threat({ ...RELEVANCE, pir: { id: "pir--9f3a2c", name: "", missing: ["owner"] } }));
+    fireEvent.click(screen.getByTestId("ctem-case-why-tile-relevance"));
+    const caveat = screen.getByTestId("ctem-case-relevance-caveat-pir");
+    expect(caveat.textContent).not.toContain("pir--9f3a2c");
+    expect(caveat.textContent).toContain("An intelligence requirement has no owner (PIR field)");
+  });
+
   it("draws no caveat section when the inputs are clean", () => {
     render(threat({ ...RELEVANCE, pir: { id: "pir--1", name: "Ransomware", missing: [] }, name_match_cves: [] }));
     fireEvent.click(screen.getByTestId("ctem-case-why-tile-relevance"));
