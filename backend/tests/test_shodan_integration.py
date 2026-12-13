@@ -261,10 +261,7 @@ async def test_domain_info_prints_every_subdomain_and_record_of_the_page(monkeyp
     # #5282: the header announced 941 subdomains and printed 40; records 51-100
     # of each page were dropped and reachable by no page.
     subdomains = [f"host{i:04d}" for i in range(941)]
-    records = [
-        {"subdomain": f"host{i:04d}", "type": "A", "value": f"10.0.{i // 256}.{i % 256}"}
-        for i in range(100)
-    ]
+    records = [{"subdomain": f"host{i:04d}", "type": "A", "value": f"10.0.{i // 256}.{i % 256}"} for i in range(100)]
     _patch(
         monkeypatch,
         {"domain": "example.com", "subdomains": subdomains, "data": records, "more": True},

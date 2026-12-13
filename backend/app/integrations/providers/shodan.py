@@ -137,10 +137,7 @@ def _format_subdomains(subdomains: list[Any], offset: int) -> str:
     end = offset + len(window)
     line = f"Subdomains ({total}), showing {offset + 1}-{end}: {names}"
     if end < total:
-        line += (
-            f"\n[Subdomains {end + 1}-{total} not shown - pass "
-            f"subdomain_offset={end}]"
-        )
+        line += f"\n[Subdomains {end + 1}-{total} not shown - pass subdomain_offset={end}]"
     return line
 
 
@@ -1002,8 +999,15 @@ def build_tools(
                     "query": {**_str, "description": "Shodan search query with optional filter:value terms"},
                     "facets": {**_str, "description": "Comma-separated facet properties for a summary breakdown, e.g. 'country,org'"},
                     "page": {**_int, "description": "Result page, 100 per page (default 1)", "default": 1},
-                    "minify": {**_bool, "description": "Truncate large banner fields (default true); not sent when fields is set", "default": True},
-                    "fields": {**_str, "description": "Comma-separated fields to return, e.g. 'ip_str,port,http.title'; excludes minify, fields wins"},
+                    "minify": {
+                        **_bool,
+                        "description": "Truncate large banner fields (default true); not sent when fields is set",
+                        "default": True,
+                    },
+                    "fields": {
+                        **_str,
+                        "description": "Comma-separated fields to return, e.g. 'ip_str,port,http.title'; excludes minify, fields wins",
+                    },
                 },
                 ["query"],
             ),
@@ -1128,7 +1132,11 @@ def build_tools(
                     "history": {**_bool, "description": "Include historical DNS data (default false)", "default": False},
                     "type": {**_str, "description": "Filter by DNS record type", "enum": ["A", "AAAA", "CNAME", "NS", "SOA", "MX", "TXT"]},
                     "page": {**_int, "description": "DNS record page, 100 per page (default 1)", "default": 1},
-                    "subdomain_offset": {**_int, "description": "First subdomain to list, 1000 per call; the output names the next offset (default 0)", "default": 0},
+                    "subdomain_offset": {
+                        **_int,
+                        "description": "First subdomain to list, 1000 per call; the output names the next offset (default 0)",
+                        "default": 0,
+                    },
                 },
                 ["domain"],
             ),
