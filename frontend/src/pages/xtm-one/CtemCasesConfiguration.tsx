@@ -82,7 +82,7 @@ export default function CtemCasesConfiguration() {
           {/* Decision routing (#5151): every decision of a case goes to its owner, then the fallback chain. */}
           <DecisionRoutingCard id="ctem-cases-configuration-decision-routing" />
           {/* Tickets behaviors (#5258): the Default, then one behaviour per team, each edited in the same dialog. */}
-          <TicketBehaviorsSection id="ctem-cases-configuration-ticket-behaviors" />
+          <TicketBehaviorsSection />
         </div>
       ) : (
         // Read for everyone; each card's Edit is drawn for administrators only (#1511).

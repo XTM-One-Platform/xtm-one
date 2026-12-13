@@ -24604,7 +24604,6 @@
   "Ticket behaviour added. The next case sync uses it.": "Comportamiento de ticket añadido. La próxima sincronización de casos lo usa.",
   "Edit the Default behaviour": "Editar el comportamiento predeterminado",
   "Edit the behaviour of {team}": "Editar el comportamiento de {team}",
-  "Add a behaviour": "Añadir un comportamiento",
   "Used by every case whose owning team has no behaviour of its own. Without an integration, those cases stay in XTM One.": "Lo usa cada caso cuyo equipo propietario no tiene comportamiento propio. Sin integración, esos casos se quedan en XTM One.",
   "Used by every case this team owns: where its ticket is opened and how the ticket behaves.": "Lo usa cada caso de este equipo: dónde se abre su ticket y cómo se comporta.",
   "Pick the team this behaviour is for.": "Elija el equipo de este comportamiento.",
@@ -24630,5 +24629,10 @@
   "Where a case's ticket is opened and how it behaves. A case takes its owning team's behaviour, else the Default.": "Dónde se abre el ticket de un caso y cómo se comporta. Un caso toma el comportamiento de su equipo, si no, el predeterminado.",
   "Add a behavior": "Añadir un comportamiento",
   "No ticket behaviour yet.": "Aún no hay comportamientos de ticket.",
-  "No ticket behaviour matches your search.": "Ningún comportamiento de ticket coincide con su búsqueda."
+  "No ticket behaviour matches your search.": "Ningún comportamiento de ticket coincide con su búsqueda.",
+  "The Default is never deleted": "El comportamiento predeterminado nunca se elimina",
+  "Delete the behaviour of {team}?": "¿Eliminar el comportamiento de {team}?",
+  "The cases of {team} will take the Default. This cannot be undone.": "Los casos de {team} tomarán el comportamiento predeterminado. Esta acción no se puede deshacer.",
+  "Where the tickets of these cases are opened.": "Dónde se abren los tickets de estos casos.",
+  "How each ticket is filed and followed: its type, labels, priority, assignee and statuses.": "Cómo se crea y sigue cada ticket: su tipo, etiquetas, prioridad, responsable y estados."
 }

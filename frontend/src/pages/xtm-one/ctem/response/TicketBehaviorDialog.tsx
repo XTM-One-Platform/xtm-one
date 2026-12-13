@@ -110,6 +110,13 @@ export function TicketBehaviorDialog({ behavior, takenTeams, open, onClose, onSa
     .filter((g) => !takenTeams.includes(g.id) || g.id === behavior?.owner_group_id)
     .map((g) => ({ value: g.id, label: g.name }));
   const id = "ctem-ticket-behavior";
+  // A group title and its line, the same heading as Ticket eligibility (UX r1 B3).
+  const groupHeading = (title: string, line: string) => (
+    <div className="space-y-1">
+      <p className="content-base font-semibold text-default-primary">{title}</p>
+      <p className="content-compact text-default-secondary">{line}</p>
+    </div>
+  );
 
   const onSave = () => {
     setChecked(true);
@@ -148,7 +155,7 @@ export function TicketBehaviorDialog({ behavior, takenTeams, open, onClose, onSa
       <DialogContent size="lg" data-testid="ctem-ticket-behavior-dialog">
         <DialogHeader>
           <DialogTitle>
-            {isDefault ? t_i18n("Edit the Default behaviour") : behavior ? t_i18n("Edit the behaviour of {team}", { team: behavior.owner_group_name || behavior.name }) : t_i18n("Add a behaviour")}
+            {isDefault ? t_i18n("Edit the Default behaviour") : behavior ? t_i18n("Edit the behaviour of {team}", { team: behavior.owner_group_name || behavior.name }) : t_i18n("Add a behavior")}
           </DialogTitle>
           <DialogDescription>
             {isDefault
@@ -157,11 +164,13 @@ export function TicketBehaviorDialog({ behavior, takenTeams, open, onClose, onSa
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="space-y-4">
+          {groupHeading(t_i18n("Ticketing target"), t_i18n("Where the tickets of these cases are opened."))}
           <SettingsFieldGrid>
             {!isDefault && (
               <SettingsField
                 id={`${id}-team`}
                 label={t_i18n("Owning team")}
+                required
                 helper={t_i18n(FIELD_HELPER.owner_group)}
                 info={t_i18n(FIELD_INFO.owner_group)}
                 error={checked && !draft.owner_group_id ? t_i18n("Pick the team this behaviour is for.") : undefined}
@@ -178,7 +187,7 @@ export function TicketBehaviorDialog({ behavior, takenTeams, open, onClose, onSa
                 />
               </SettingsField>
             )}
-            <SettingsField id={`${id}-integration`} label={t_i18n("Ticketing integration")} helper={t_i18n(FIELD_HELPER.integration)} info={t_i18n(FIELD_INFO.integration)}>
+            <SettingsField id={`${id}-integration`} label={t_i18n("Ticketing integration")} required={!isDefault} helper={t_i18n(FIELD_HELPER.integration)} info={t_i18n(FIELD_INFO.integration)}>
               <SearchableSelect
                 id={`${id}-integration`}
                 aria-labelledby={settingsFieldLabelId(`${id}-integration`)}
@@ -213,6 +222,7 @@ export function TicketBehaviorDialog({ behavior, takenTeams, open, onClose, onSa
                   <SettingsField
                     id={`${id}-repository`}
                     label={t_i18n("Repository")}
+                    required
                     helper={t_i18n(FIELD_HELPER.repository)}
                     info={t_i18n(FIELD_INFO.repository)}
                     error={refusal ? ticketingRefusalText(refusal, t_i18n) : checked && problem && !draft.repository.trim() ? t_i18n(problem) : undefined}
@@ -236,6 +246,7 @@ export function TicketBehaviorDialog({ behavior, takenTeams, open, onClose, onSa
                 <SettingsField
                   id={`${id}-project`}
                   label={t_i18n("Ticketing project")}
+                  required
                   helper={t_i18n(FIELD_HELPER.project)}
                   info={t_i18n(FIELD_INFO.project)}
                   error={refusal ? ticketingRefusalText(refusal, t_i18n) : checked && problem && !draft.project.trim() ? t_i18n(problem) : undefined}
@@ -275,6 +286,7 @@ export function TicketBehaviorDialog({ behavior, takenTeams, open, onClose, onSa
               )
             )}
           </SettingsFieldGrid>
+          {draft.integration && groupHeading(t_i18n("Ticket behaviour"), t_i18n("How each ticket is filed and followed: its type, labels, priority, assignee and statuses."))}
           {draft.integration && (
             <CasesTicketingSync
               idPrefix={`${id}-sync`}

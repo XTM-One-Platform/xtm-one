@@ -24604,7 +24604,6 @@
   "Ticket behaviour added. The next case sync uses it.": "Ticket behaviour added. The next case sync uses it.",
   "Edit the Default behaviour": "Edit the Default behaviour",
   "Edit the behaviour of {team}": "Edit the behaviour of {team}",
-  "Add a behaviour": "Add a behaviour",
   "Used by every case whose owning team has no behaviour of its own. Without an integration, those cases stay in XTM One.": "Used by every case whose owning team has no behaviour of its own. Without an integration, those cases stay in XTM One.",
   "Used by every case this team owns: where its ticket is opened and how the ticket behaves.": "Used by every case this team owns: where its ticket is opened and how the ticket behaves.",
   "Pick the team this behaviour is for.": "Pick the team this behaviour is for.",
@@ -24630,5 +24629,10 @@
   "Where a case's ticket is opened and how it behaves. A case takes its owning team's behaviour, else the Default.": "Where a case's ticket is opened and how it behaves. A case takes its owning team's behaviour, else the Default.",
   "Add a behavior": "Add a behavior",
   "No ticket behaviour yet.": "No ticket behaviour yet.",
-  "No ticket behaviour matches your search.": "No ticket behaviour matches your search."
+  "No ticket behaviour matches your search.": "No ticket behaviour matches your search.",
+  "The Default is never deleted": "The Default is never deleted",
+  "Delete the behaviour of {team}?": "Delete the behaviour of {team}?",
+  "The cases of {team} will take the Default. This cannot be undone.": "The cases of {team} will take the Default. This cannot be undone.",
+  "Where the tickets of these cases are opened.": "Where the tickets of these cases are opened.",
+  "How each ticket is filed and followed: its type, labels, priority, assignee and statuses.": "How each ticket is filed and followed: its type, labels, priority, assignee and statuses."
 }

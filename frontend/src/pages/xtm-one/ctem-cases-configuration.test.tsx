@@ -158,6 +158,42 @@ describe("CTEM > Cases > Configuration (#5131, #5151)", () => {
     expect(called.filter((path) => ADMIN_ONLY.some((route) => path.startsWith(route)))).toEqual([]);
   });
 
+  it("asks before deleting a team behaviour and keeps a disabled Delete on the Default (UX r1 B1, B4 on #5262)", async () => {
+    auth.isAdmin = true;
+    const del = vi.mocked(api.delete);
+    del.mockResolvedValue({ behaviors: [] });
+    get.mockImplementation(async (path: string) => {
+      if (path === "/cases/ticket-behaviors") {
+        return {
+          behaviors: [
+            { id: "d", key: "default", is_default: true, name: "", owner_group_id: null, owner_group_name: null, integration: "", project: "", repository_mode: "fixed", repository: "", sync: {}, configured: false, revision: 1, updated_at: null },
+            { id: "t", key: "team-red", is_default: false, name: "Red team", owner_group_id: "g1", owner_group_name: "Red team", integration: "", project: "", repository_mode: "fixed", repository: "", sync: {}, configured: false, revision: 1, updated_at: null },
+          ],
+        };
+      }
+      if (path.startsWith("/ctem-cases/routing")) return ROUTING;
+      if (path === "/organization") return PROFILE;
+      return [];
+    });
+    page("/ctem/cases/configuration/response");
+    const defaultDelete = await screen.findByTestId("ctem-ticket-behaviors.delete-default");
+    expect((defaultDelete as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(await screen.findByTestId("ctem-ticket-behaviors.delete-team-red"));
+    const dialog = await screen.findByRole("alertdialog").catch(() => screen.findByRole("dialog"));
+    expect(within(dialog).getByText("The cases of Red team will take the Default. This cannot be undone.")).toBeTruthy();
+    expect(del).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(del).toHaveBeenCalledTimes(1));
+    auth.isAdmin = false;
+  });
+
+  it("lands a ticketing link on the Tickets behaviors card and focuses it (UX r1 B6 on #5262)", async () => {
+    auth.isAdmin = false;
+    page("/ctem/cases/configuration/response?card=ticketing_targets");
+    const card = await screen.findByTestId("ctem-ticket-behaviors");
+    await waitFor(() => expect(document.activeElement).toBe(card));
+  });
+
   it("shows a reader the Risk values read-only, never an administrators-only read", async () => {
     auth.isAdmin = false;
     page("/ctem/cases/configuration/risk");
