@@ -236,6 +236,65 @@ async def test_domain_info_normalizes_page_in_more_hint(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_search_hosts_with_fields_never_sends_minify(monkeypatch):
+    # Shodan answers 400 "Fields and minify are mutually exclusive" (#5283).
+    captured = _patch(monkeypatch, {"total": 1, "matches": [{"ip_str": "10.0.0.1", "port": 80}]})
+    handler = _handlers()["search_shodan_hosts"]
+    await handler(query="hostname:example.com", fields="ip_str,port")
+    assert captured["params"]["fields"] == "ip_str,port"
+    assert "minify" not in captured["params"]
+
+
+@pytest.mark.asyncio
+async def test_search_hosts_without_fields_keeps_minify_default(monkeypatch):
+    captured = _patch(monkeypatch, {"total": 1, "matches": [{"ip_str": "10.0.0.1", "port": 80}]})
+    handler = _handlers()["search_shodan_hosts"]
+    await handler(query="port:80")
+    assert captured["params"]["minify"] == "true"
+    assert "fields" not in captured["params"]
+    await handler(query="port:80", minify=False)
+    assert captured["params"]["minify"] == "false"
+
+
+@pytest.mark.asyncio
+async def test_domain_info_prints_every_subdomain_and_record_of_the_page(monkeypatch):
+    # #5282: the header announced 941 subdomains and printed 40; records 51-100
+    # of each page were dropped and reachable by no page.
+    subdomains = [f"host{i:04d}" for i in range(941)]
+    records = [{"subdomain": f"host{i:04d}", "type": "A", "value": f"10.0.{i // 256}.{i % 256}"} for i in range(100)]
+    _patch(
+        monkeypatch,
+        {"domain": "example.com", "subdomains": subdomains, "data": records, "more": True},
+    )
+    handler = _handlers()["get_shodan_domain_info"]
+    result = await handler(domain="example.com")
+    assert "Subdomains (941): " in result
+    for name in subdomains:
+        assert name in result
+    assert "DNS records (100 on page 1):" in result
+    assert result.count(" A -> 10.0.") == 100
+    assert "not shown" not in result
+    assert "[More records available - pass page=2]" in result
+
+
+@pytest.mark.asyncio
+async def test_domain_info_subdomain_window_names_the_next_offset(monkeypatch):
+    total = shodan._MAX_SUBDOMAINS + 150
+    subdomains = [f"s{i:05d}" for i in range(total)]
+    _patch(monkeypatch, {"domain": "example.com", "subdomains": subdomains, "data": []})
+    handler = _handlers()["get_shodan_domain_info"]
+    first = await handler(domain="example.com")
+    end = shodan._MAX_SUBDOMAINS
+    assert f"Subdomains ({total}), showing 1-{end}:" in first
+    assert f"pass subdomain_offset={end}]" in first
+    assert subdomains[end] not in first
+    rest = await handler(domain="example.com", subdomain_offset=end)
+    assert f"showing {end + 1}-{total}:" in rest
+    assert all(name in first or name in rest for name in subdomains)
+    assert "not shown" not in rest
+
+
+@pytest.mark.asyncio
 async def test_non_json_response_surfaces_error_for_json_endpoint(monkeypatch):
     # A 200 with a non-JSON body must become a formatted error, not a raw
     # string that crashes the caller's .get(...) with an AttributeError.
