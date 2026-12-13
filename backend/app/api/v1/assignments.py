@@ -691,7 +691,16 @@ async def create_assignment(
     # company-managed agents require admin, group-shared agents require
     # ``config`` permission. Without this check the API silently bypassed
     # what the UI enforced.
-    assert_writable_agent(agent, user, user_group_ids, action="add an assignment to")
+    # A built-in agent takes the operator's own assignments (#5350, slice 3): marked
+    # ``operator_added`` below, kept by the seed, never under a seeded name.
+    from app.services.builtin_overrides import operator_assignment_name_error
+
+    assert_writable_agent(
+        agent, user, user_group_ids, action="add an assignment to", allow_builtin=bool(agent.is_builtin)
+    )
+    operator_added = bool(agent.is_builtin)
+    if operator_added and (name_err := operator_assignment_name_error(agent, body.name)):
+        raise HTTPException(status_code=409, detail=name_err)
     await assert_tool_source_additions_allowed(
         db,
         user=user,
@@ -788,6 +797,7 @@ async def create_assignment(
         # company-managed); visibility is driven by ``is_company_managed``.
         user_id=agent.user_id,
         is_company_managed=agent.is_company_managed,
+        operator_added=operator_added,
         run_as_user_id=run_as_user_id,
         # Persist the per-user fan-out + run-visibility flags on create too, so the
         # create and update APIs stay consistent (these were previously only
@@ -4262,6 +4272,12 @@ async def update_assignment(
             agent_row, assignment, body.model_fields_set, trigger_config=body.trigger_config
         ),
     )
+    if agent_row.is_builtin and "name" in body.model_fields_set and body.name != assignment.name:
+        # An operator's assignment never takes a seeded name (#5350): the seed would adopt it.
+        from app.services.builtin_overrides import operator_assignment_name_error
+
+        if name_err := operator_assignment_name_error(agent_row, body.name):
+            raise HTTPException(status_code=409, detail=name_err)
     # A seeded assignment of a built-in agent keeps the operator's execution
     # settings apart from its seeded row, so a boot never reverts them (#5350).
     override_values = await _builtin_override_values(agent_row, assignment, body)
@@ -4646,8 +4662,16 @@ async def delete_assignment(
     if not agent_row_del:
         raise HTTPException(status_code=404, detail="Parent agent not found")
     # Consolidated gate (built-in + company-managed admin + group permission).
+    # An operator's own assignment on a built-in agent is theirs to delete (#5350).
+    from app.services.builtin_overrides import is_operator_assignment
+
     assert_writable_assignment(
-        assignment, agent_row_del, user, user_group_ids, action="delete"
+        assignment,
+        agent_row_del,
+        user,
+        user_group_ids,
+        action="delete",
+        allow_builtin=is_operator_assignment(agent_row_del, assignment),
     )
     await log_audit(
         db,

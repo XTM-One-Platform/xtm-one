@@ -268,6 +268,11 @@ class Assignment(Base):
     # per-run ``is_company_managed`` visibility flag at run creation).
     hide_runs: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=None)
 
+    #: An assignment an operator added to a BUILT-IN agent (#5350): not a seed row,
+    #: so the seed's stale pass keeps it across boots, and the operator who may
+    #: manage the agent edits and deletes it like any assignment of their own.
+    operator_added: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+
     # Display
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)

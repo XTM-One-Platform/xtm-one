@@ -887,6 +887,7 @@ async def _load_writable_assignment_for_builder(
         return None, None, f"Assignment `{assignment_uuid}` not found."
 
     from app.agents.builtin_agents import builtin_assignment_write_allowed
+    from app.services.builtin_overrides import is_operator_assignment
 
     err = writable_assignment_error(
         assignment_row,
@@ -894,9 +895,9 @@ async def _load_writable_assignment_for_builder(
         user,
         group_ids,
         action=action,
-        allow_builtin=builtin_assignment_write_allowed(
-            agent_row, assignment_row, written, trigger_config=trigger_config
-        ),
+        # An operator's own assignment on a built-in agent is theirs, its delete included (#5350).
+        allow_builtin=is_operator_assignment(agent_row, assignment_row)
+        or builtin_assignment_write_allowed(agent_row, assignment_row, written, trigger_config=trigger_config),
     )
     if err is not None:
         return None, None, err
@@ -4586,7 +4587,16 @@ def build_agent_builder_tool(
                     agent_uuid,
                     action="add an assignment to",
                     assignment_write=True,
+                    # A built-in agent takes the operator's own assignments (#5350):
+                    # marked ``operator_added`` below, never under a seeded name.
+                    allow_builtin=True,
                 )
+                operator_added = bool(agent is not None and agent.is_builtin)
+                if operator_added:
+                    from app.services.builtin_overrides import operator_assignment_name_error
+
+                    if _name_err := operator_assignment_name_error(agent, name):
+                        return f"{_name_err} Nothing was saved."
                 if check_value is not None:
                     from app.services.fleets import gate_fleet_refusal
 
@@ -4745,6 +4755,7 @@ def build_agent_builder_tool(
                     # ``agent.user_id`` cannot be abused.
                     user_id=agent.user_id,
                     is_company_managed=agent.is_company_managed,
+                    operator_added=operator_added,
                     agent_id=agent.id,
                     name=name,
                     description=(description or "").strip() or None,
@@ -10815,6 +10826,7 @@ def build_agent_builder_tool(
         tags: str = "",
         enabled: str = "",
         hide_from_chat: str = "",
+        customer_notes: str = "",
         mode: str = "replace",
         section: str = "",
         edits: list[dict[str, object]] | None = None,
@@ -10886,8 +10898,58 @@ def build_agent_builder_tool(
             )
             if perm_err is not None or skill is None:
                 return perm_err or f"Skill `{skill_id}` not found."
-            if skill.tags and "builtin" in skill.tags:
-                return "Built-in skills cannot be modified."
+            from app.services.builtin_overrides import (
+                OverrideError,
+                builtin_skill_refusal,
+                is_builtin_skill,
+                normalize_skill_notes,
+            )
+
+            notes_sent = isinstance(customer_notes, str) and bool(customer_notes.strip())
+            if is_builtin_skill(skill):
+                # A built-in skill takes the organization's notes and its switches
+                # (#5350, slice 2); everything else is rewritten by each release.
+                other = {
+                    "name": name,
+                    "content": content,
+                    "url": url,
+                    "description": description,
+                    "compatibility": compatibility,
+                    "tags": tags,
+                    "section": section,
+                    "owner": owner,
+                    "users": users,
+                    "shared_group_ids": shared_group_ids,
+                    "edits": edits,
+                }
+                locked = sorted(k for k, v in other.items() if v not in (None, "", [], {}))
+                if locked:
+                    return builtin_skill_refusal(locked) + " Nothing was changed."
+                changed: list[str] = []
+                if notes_sent:
+                    raw = customer_notes.strip()
+                    try:
+                        skill.customer_notes = normalize_skill_notes(None if raw.lower() in ("none", "clear") else raw)
+                    except OverrideError as exc:
+                        return f"Error: {exc} Nothing was changed."
+                    changed.append("customer_notes")
+                for field, raw_flag in (("enabled", enabled), ("hide_from_chat", hide_from_chat)):
+                    flag = (raw_flag or "").strip().lower() if isinstance(raw_flag, str) else ""
+                    if flag in ("true", "false"):
+                        setattr(skill, field, flag == "true")
+                        changed.append(field)
+                if not changed:
+                    return builtin_skill_refusal([]) + " Nothing was changed."
+                await _db.commit()
+                return (
+                    f"Built-in skill **{skill.name}** updated: {', '.join(changed)}. "
+                    "The seeded body is unchanged; organization notes are appended to it when loaded."
+                )
+            if notes_sent:
+                return (
+                    "Error: customer_notes applies to built-in skills only: edit this skill's "
+                    "content instead. Nothing was changed."
+                )
 
             previous_content = getattr(skill, "content", None)
             detail = ""
@@ -16715,6 +16777,14 @@ def build_agent_builder_tool(
                     "hide_from_chat": {
                         "type": "string",
                         "description": "'true' or 'false'",
+                        "default": "",
+                    },
+                    "customer_notes": {
+                        "type": "string",
+                        "description": (
+                            "Built-in skill only, its one writable text: organization notes "
+                            "appended to the seeded body, kept across releases; 'none' clears."
+                        ),
                         "default": "",
                     },
                     "mode": {

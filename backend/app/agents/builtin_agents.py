@@ -4373,10 +4373,15 @@ def builtin_assignment_write_allowed(agent: Any, assignment: Any, written: Any, 
         return True
     from app.services.builtin_overrides import (
         ASSIGNMENT_OVERRIDE_FIELDS,
+        is_operator_assignment,
         is_seeded_assignment,
         override_only_trigger_change,
     )
 
+    if is_operator_assignment(agent, assignment):
+        # An operator's own assignment on the built-in (#5350, slice 3): theirs to edit
+        # (a rename onto a seeded name is refused by the write path).
+        return True
     if not is_seeded_assignment(agent, assignment):
         return False
     if not fields <= BUILTIN_ASSIGNMENT_SWITCH_FIELDS | ASSIGNMENT_OVERRIDE_FIELDS | {"trigger_config"}:

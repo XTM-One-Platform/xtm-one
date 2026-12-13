@@ -78,6 +78,9 @@ class AgentSkillUpdate(BaseModel):
     tags: list[str] | None = None
     enabled: bool | None = None
     hide_from_chat: bool | None = None
+    #: Organization notes of a BUILT-IN skill (#5350), appended after its seeded body
+    #: when loaded; ``null`` or empty clears them. Refused on any other skill.
+    customer_notes: str | None = None
     is_company_managed: bool | None = None
     # Owner (``user_id``) transfer — admin only. Ignored when omitted/unchanged.
     user_id: str | None = None
@@ -121,6 +124,8 @@ class AgentSkillResponse(BaseModel):
     tags: list[str] = []
     enabled: bool = True
     hide_from_chat: bool = False
+    #: Organization notes of a built-in skill (#5350), else ``None``.
+    customer_notes: str | None = None
     is_company_managed: bool = False
     is_public_catalog: bool = False
     shared_group_ids: list[str] | None = None

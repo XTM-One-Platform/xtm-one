@@ -26,8 +26,16 @@ the row, lost at the next restart. This module is the supported layer:
 - a field reset drops it from the override and the next write or boot restores the seed.
 
 Fields: :data:`ASSIGNMENT_OVERRIDE_FIELDS` (columns) and :data:`TRIGGER_OVERRIDE_KEYS`
-(keys of ``trigger_config``). Organization notes on skills and personas and operator
-assignments on a built-in agent are the next slices of #5350.
+(keys of ``trigger_config``).
+
+Slice 2: organization notes on a built-in skill (``AgentSkill.customer_notes``), appended
+to the seeded body at load (:func:`skill_content_with_notes`); the other fields of a
+built-in skill stay locked (:data:`BUILTIN_SKILL_WRITABLE_FIELDS`). Persona notes already
+exist (``Agent.customer_notes``, ``services.builtin_customer_layer``).
+
+Slice 3: an operator's own assignment on a built-in agent (``Assignment.operator_added``),
+kept by the seed's stale pass and writable by whoever may manage the agent
+(:func:`is_operator_assignment`).
 """
 
 from __future__ import annotations
@@ -297,3 +305,90 @@ def override_view(agent: Any, assignment: Any, overrides: dict[str, Any] | None)
             entry["override"] = stored[name]
         view[name] = entry
     return view
+
+
+# --- Slice 2: organization notes on a built-in skill -------------------------
+
+#: Upper bound of the organization notes appended to a built-in skill (as for an agent).
+SKILL_NOTES_MAX_CHARS = 4000
+#: The heading the notes open with in the loaded skill.
+SKILL_NOTES_HEADING = "## Organization notes (set by this organization's administrators)"
+#: The only fields a write may change on a built-in skill: the seed rewrites the rest.
+BUILTIN_SKILL_WRITABLE_FIELDS: frozenset[str] = frozenset({"customer_notes", "enabled", "hide_from_chat"})
+
+
+def is_builtin_skill(skill: Any) -> bool:
+    """Whether *skill* is a seeded built-in skill."""
+    return "builtin" in (getattr(skill, "tags", None) or [])
+
+
+def normalize_skill_notes(value: object) -> str | None:
+    """The stored form of skill organization notes (``None`` clears them), or :class:`OverrideError`."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise OverrideError("customer_notes must be text.")
+    text = value.strip()
+    if len(text) > SKILL_NOTES_MAX_CHARS:
+        raise OverrideError(f"customer_notes holds at most {SKILL_NOTES_MAX_CHARS} characters.")
+    return text or None
+
+
+def builtin_skill_locked_fields(sent: dict[str, Any], skill: Any) -> list[str]:
+    """Fields *sent* would change on a built-in *skill* outside the writable ones, sorted.
+
+    A client re-sends whole forms, so a field sent with its stored value is not a change.
+    """
+    locked = []
+    for name, value in sent.items():
+        if name in BUILTIN_SKILL_WRITABLE_FIELDS or name == "commit_message":
+            continue
+        if value != getattr(skill, name, None):
+            locked.append(name)
+    return sorted(locked)
+
+
+def builtin_skill_refusal(fields: list[str]) -> str:
+    """The refusal naming the locked fields of a built-in skill and what may be set."""
+    allowed = ", ".join(sorted(BUILTIN_SKILL_WRITABLE_FIELDS))
+    if not fields:
+        return f"Built-in skills cannot be modified, except {allowed}."
+    return (
+        f"Built-in skills cannot be modified: {', '.join(fields)} "
+        f"{'is' if len(fields) == 1 else 'are'} rewritten by each release. Set {allowed} "
+        "instead (organization notes are appended to the seeded body), or fork the skill."
+    )
+
+
+def skill_content_with_notes(content: str, notes: str | None) -> str:
+    """*content* with a built-in skill's organization notes appended after it."""
+    text = (notes or "").strip()
+    if not text:
+        return content
+    return f"{(content or '').rstrip()}\n\n{SKILL_NOTES_HEADING}\n{text[:SKILL_NOTES_MAX_CHARS]}"
+
+
+# --- Slice 3: operator assignments on a built-in agent ----------------------
+
+
+def is_operator_assignment(agent: Any, assignment: Any) -> bool:
+    """Whether *assignment* is an operator's own assignment on the built-in *agent*.
+
+    Marked at creation and never a seed row (a seeded name is refused at creation),
+    so the seed keeps it and its manager edits or deletes it like any assignment.
+    """
+    return (
+        bool(getattr(agent, "is_builtin", False))
+        and bool(getattr(assignment, "operator_added", False))
+        and not is_seeded_assignment(agent, assignment)
+    )
+
+
+def operator_assignment_name_error(agent: Any, name: str | None) -> str | None:
+    """Refusal when an operator assignment on the built-in *agent* would take a seeded name."""
+    if seed_entry_for(getattr(agent, "slug", None), name) is not None:
+        return (
+            f"'{name}' is a built-in assignment of this agent: tune it with its overrides "
+            "instead, or give your assignment another name."
+        )
+    return None
