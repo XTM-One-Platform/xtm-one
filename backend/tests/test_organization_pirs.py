@@ -14,8 +14,8 @@ import pytest
 from app.models.organization_pir import OrganizationPir
 from app.services import ctem_trigger_rules as rules
 from app.services import opencti_trigger_provisioning as prov
-from app.services import organization_pirs as pirs
-from app.services.organization_context import OrganizationProfile
+from app.services.organization import pirs
+from app.services.organization.profile import OrganizationProfile
 
 NOW = datetime(2026, 11, 26, 1, 0, tzinfo=UTC)
 OCTI = uuid.uuid4()

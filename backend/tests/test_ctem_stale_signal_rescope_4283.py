@@ -130,7 +130,7 @@ class _Clock:
 
 @pytest.fixture
 def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     state = SimpleNamespace(signals=[], records={}, stale_days=30, freed=[], locked=[], clock=_Clock())
 

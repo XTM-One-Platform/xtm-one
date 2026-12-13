@@ -84,12 +84,12 @@ EXEMPTIONS: dict[str, tuple[frozenset[str], str]] = {
     ),
     # The rows preview plans on current_profile (#1543): a pydantic copy of the profile, never a row.
     "GET /api/v1/organization-context/syncs/{sync_id}/rows-preview": (
-        frozenset({"app.services.organization_context_sources.plan_rows"}),
+        frozenset({"app.services.inventory.sources.plan_rows"}),
         "plan_rows edits a model_copy of the OrganizationProfile current_profile answers "
         "(a pydantic model, not an ORM row); the preview saves nothing",
     ),
     "GET /api/v1/organization-context/sources/{source}/rows-preview": (
-        frozenset({"app.services.organization_context_sources.plan_rows"}),
+        frozenset({"app.services.inventory.sources.plan_rows"}),
         "plan_rows edits a model_copy of the OrganizationProfile current_profile answers "
         "(a pydantic model, not an ORM row); the preview saves nothing",
     ),
@@ -105,11 +105,11 @@ EXEMPTIONS: dict[str, tuple[frozenset[str], str]] = {
         "same handler as GET /api/v1/organization-context/pirs, served under the organization prefix",
     ),
     "GET /api/v1/inventory/syncs/{sync_id}/rows-preview": (
-        frozenset({"app.services.organization_context_sources.plan_rows"}),
+        frozenset({"app.services.inventory.sources.plan_rows"}),
         "same handler as the organization-context rows preview, served under the inventory prefix",
     ),
     "GET /api/v1/inventory/sources/{source}/rows-preview": (
-        frozenset({"app.services.organization_context_sources.plan_rows"}),
+        frozenset({"app.services.inventory.sources.plan_rows"}),
         "same handler as the organization-context rows preview, served under the inventory prefix",
     ),
     "GET /api/v1/inventory/import/options": (

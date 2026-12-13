@@ -12,7 +12,7 @@ import pytest
 
 from app.models.domain_settings import DOMAIN_SETTINGS_MODELS
 from app.services import domain_settings as ds
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 _MIGRATION = (
     Path(__file__).resolve().parents[1]
@@ -268,7 +268,7 @@ class _Version(SimpleNamespace):
 
 async def test_a_profile_without_the_lists_is_never_applied_to_the_records(monkeypatch):
     """#5251 S4a: a stored profile JSON that no longer carries the lists removes no record on catch-up."""
-    from app.services import organization_asset_records as records
+    from app.services.inventory import asset_records as records
 
     applied: list[Any] = []
 

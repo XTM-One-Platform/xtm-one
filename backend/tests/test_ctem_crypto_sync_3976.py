@@ -18,7 +18,7 @@ from app.integrations import http as http_mod
 from app.integrations.providers import crowdstrike as falcon
 from app.services import ctem_crypto_store, ctem_crypto_sync, integration_tools
 from app.services import ctem_signal_sources as sources
-from app.services.organization_context_wiz import _Graph
+from app.services.inventory.connectors.wiz import _Graph
 
 ORG = uuid.uuid4()
 WIZ_TOKEN = "https://api.us1.app.wiz.io||client-id||client-secret"

@@ -16,7 +16,7 @@ import pytest
 from app.agents import builtin_agents as ba
 from app.services import ctem_signal_sources as sources
 from app.services import ctem_wiz_findings as findings
-from app.services import organization_context_wiz as org_wiz
+from app.services.inventory.connectors import wiz as org_wiz
 
 _TOKEN = "https://api.eu1.app.wiz.io/graphql||client-id||client-secret"
 _ASSET = {

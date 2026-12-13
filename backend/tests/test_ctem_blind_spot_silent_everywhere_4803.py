@@ -265,7 +265,7 @@ def silent_world(world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Sim
     async def _profile(_db: Any, _org: Any) -> Any:
         return SimpleNamespace(version=7), SimpleNamespace(attack_surface=SimpleNamespace(stale_after_days=THRESHOLD))
 
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     monkeypatch.setattr(org_context, "current_profile", _profile)
     monkeypatch.setattr(rescope, "_coverage_context", _coverage)

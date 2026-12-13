@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from app.services import import_progress
-from app.services import organization_import_jobs as jobs
+from app.services.inventory import import_jobs as jobs
 
 StrSet = set[str]
 
@@ -301,7 +301,7 @@ def test_progress_outside_a_job_is_a_no_op() -> None:
 
 
 async def test_the_microsoft_pager_stops_on_a_repeated_next_link(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import organization_context_microsoft as ms
+    from app.services.inventory.connectors import microsoft as ms
 
     calls: list[str] = []
 

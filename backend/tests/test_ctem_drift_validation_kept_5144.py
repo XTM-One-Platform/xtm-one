@@ -33,8 +33,8 @@ from app.services import ctem_attack_surface as surface
 from app.services import ctem_case_asset_retire as retire
 from app.services import ctem_case_drift_declared as drift
 from app.services import ctem_drift_validation_reopen as reopen
-from app.services import organization_asset_identity as identity
-from app.services import organization_asset_store as store
+from app.services.inventory import asset_identity as identity
+from app.services.inventory import asset_store as store
 
 NOW = datetime(2026, 12, 12, 6, 30, tzinfo=UTC)
 SEEN = NOW - timedelta(hours=1)

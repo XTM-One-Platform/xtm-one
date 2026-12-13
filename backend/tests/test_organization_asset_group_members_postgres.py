@@ -25,8 +25,8 @@ from app.models.organization_asset_record import (
     OrganizationAssetRecord,
 )
 from app.models.organization_context import OrganizationProfileRecord
-from app.services import organization_asset_records as records
-from app.services import organization_asset_store as store
+from app.services.inventory import asset_records as records
+from app.services.inventory import asset_store as store
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

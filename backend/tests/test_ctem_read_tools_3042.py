@@ -27,10 +27,10 @@ from sqlalchemy.dialects import postgresql
 from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness
 from app.services import ctem_signal_sources as sources
 from app.services import ctem_signals as signals
-from app.services import organization_inventory_query as q
 from app.services.builtin_tools import ctem_admin
 from app.services.builtin_tools.ctem_admin import CTEM_ADMIN_TOOL_NAMES, PASS_OUTCOMES_TOOL, build_ctem_admin_tools
 from app.services.builtin_tools.ctem_signals import signal_sources_report
+from app.services.inventory import query as q
 
 ORG = uuid.uuid4()
 _DIALECT = postgresql.dialect()  # type: ignore[no-untyped-call]
@@ -227,7 +227,7 @@ async def test_no_redis_keeps_nothing_and_reads_none() -> None:
 
 
 def test_status_is_a_group_and_a_list_filter_and_last_seen_age_a_group() -> None:
-    from app.services import organization_asset_store as store
+    from app.services.inventory import asset_store as store
 
     assert "status" in q.ASSET_GROUP_FIELDS and "last_seen_age" in q.ASSET_GROUP_FIELDS
     assert "status" in store.LIST_ONLY_FILTER_FIELDS

@@ -17,7 +17,7 @@ from pydantic import ValidationError
 
 from app.models.ctem_case import CtemCase
 from app.services import ctem_ticketing as tk
-from app.services.organization_context import OrganizationProfile, TicketingSync, TicketingTarget
+from app.services.organization.profile import OrganizationProfile, TicketingSync, TicketingTarget
 
 NOW = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
 SEVERITY = "customfield_10049"

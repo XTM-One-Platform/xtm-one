@@ -349,7 +349,7 @@ def test_registration_never_touches_a_stored_credential():
 def test_the_organization_context_syncs_check_the_identity():
     """Tripwire: the organization-context syncs go through
     ``service_account_refusal`` before they read a token."""
-    for relative in ("services/organization_opencti.py", "services/organization_context_opencrq.py"):
+    for relative in ("services/organization/opencti.py", "services/inventory/opencrq_primary_assets.py"):
         source = (BACKEND / "app" / relative).read_text(encoding="utf-8")
         assert "service_account_refusal(" in source, relative
         assert source.index("await platform_is_registered(db, ") < source.index("service_account_refusal("), relative

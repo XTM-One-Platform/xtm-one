@@ -324,7 +324,7 @@ def test_the_screens_scope_puts_every_fixable_issue_on_a_critical_asset(monkeypa
     """#1529: each screens issue with a fix resolves to a stack product run by a ``very_high`` asset."""
     from app.services import ctem_cases
     from app.services.ctem_scope_gate import ASSET_TO_SCOPE, CRITICALITY_ORDER
-    from app.services.organization_context import AssetEntry
+    from app.services.organization.profile import AssetEntry
 
     sample = _sample()
     module = _lab_asgi(monkeypatch)
@@ -375,7 +375,9 @@ def test_pir_names_are_unique_unless_the_same_name_switch_is_on(monkeypatch):
 
 
 def test_the_pir_stub_answers_the_same_name_pair_when_asked(monkeypatch):
-    from app.services import ctem_metrics_collector, organization_context, organization_opencti_pirs
+    from app.services import ctem_metrics_collector
+    from app.services.organization import opencti_pirs as organization_opencti_pirs
+    from app.services.organization import profile as organization_context
 
     module = _lab_asgi(monkeypatch)
     original = organization_opencti_pirs.list_pirs

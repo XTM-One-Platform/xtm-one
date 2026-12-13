@@ -16,8 +16,8 @@ from app.services import ctem_openaev_events as events
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
 from app.services import ctem_signal_listeners as listeners
-from app.services import organization_context as oc
-from app.services import organization_context_sync as osync
+from app.services.inventory import sync as osync
+from app.services.organization import profile as oc
 
 TODAY = date(2026, 12, 2)
 ASSET_ID = "85ecc3c5-1e76-4bf2-82d5-7ccef29a4709"

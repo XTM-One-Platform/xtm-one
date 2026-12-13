@@ -17,7 +17,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.v1 import organization_context as api
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 _ORG = uuid.uuid4()
 _SYNCED = {"name": "Laptop-1", "source": "intune", "external_id": "dev-1", "last_seen": "2026-11-20T00:00:00Z"}
@@ -89,12 +89,12 @@ def _store(
     async def is_imported(_db: Any, _org: Any) -> bool:
         return imported
 
-    monkeypatch.setattr("app.services.organization_asset_records.is_imported", is_imported)
+    monkeypatch.setattr("app.services.inventory.asset_records.is_imported", is_imported)
     monkeypatch.setattr(oc, "current_version", current_version)
     monkeypatch.setattr(oc, "hydrated_profile", hydrated_profile)
     monkeypatch.setattr(oc, "save_version", save_version)
     monkeypatch.setattr("app.services.ctem_ticketing.target_problem", no_problem)
-    monkeypatch.setattr("app.services.organization_opencti_pirs.name_saved_pirs", named)
+    monkeypatch.setattr("app.services.organization.opencti_pirs.name_saved_pirs", named)
     return saved
 
 

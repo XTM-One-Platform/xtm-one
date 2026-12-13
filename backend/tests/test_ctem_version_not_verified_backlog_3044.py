@@ -26,7 +26,7 @@ from app.services import ctem_background_passes as passes
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 TODAY = date(2026, 11, 29)
 NOW = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)

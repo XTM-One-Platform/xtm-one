@@ -15,8 +15,8 @@ from typing import Any, cast
 import pytest
 
 from app.services import ctem_case_owner as owner_of
-from app.services import organization_asset_owners as asset_owners
-from app.services.organization_asset_owners import EffectiveOwner, GroupOwner, OwnerRef
+from app.services.inventory import asset_owners
+from app.services.inventory.asset_owners import EffectiveOwner, GroupOwner, OwnerRef
 
 IT = uuid.uuid4()
 CLOUD = uuid.uuid4()

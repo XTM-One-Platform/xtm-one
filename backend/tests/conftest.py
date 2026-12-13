@@ -949,7 +949,7 @@ def _no_inventory_group_reading(monkeypatch: pytest.MonkeyPatch) -> None:
     "not an inventory id" here; the tests OF the mapping call the real one on a scratch
     database or patch their own.
     """
-    from app.services import organization_inventory_query
+    from app.services.inventory import query as organization_inventory_query
 
     async def not_an_inventory_id(*_args: object, **_kwargs: object) -> None:
         return None

@@ -23,7 +23,7 @@ from app.models.organization_asset import (
     OrganizationAssetSoftware,
 )
 from app.models.organization_context import OrganizationProfileRecord
-from app.services import organization_asset_store as store
+from app.services.inventory import asset_store as store
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -358,7 +358,7 @@ async def test_a_merge_joins_records_no_key_links_and_an_unknown_record_is_refus
 
 
 async def test_saving_a_profile_version_refreshes_the_store_in_the_same_transaction() -> None:
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     async with _database() as sessions, sessions() as session:
         org = await _org(session, "A", primary=True)

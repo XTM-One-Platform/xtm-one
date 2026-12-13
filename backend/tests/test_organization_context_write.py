@@ -95,7 +95,7 @@ def test_the_group_is_offered_only_bound_and_to_a_known_administrator(bound, use
 
 @pytest.mark.asyncio
 async def test_a_non_admin_call_is_refused_and_writes_nothing(monkeypatch):
-    from app.services import organization_profile_changes as proposals
+    from app.services.organization import profile_changes as proposals
 
     async def _must_not_run(*_args, **_kwargs):  # pragma: no cover - the refusal comes first
         raise AssertionError("apply_changes reached for a non-administrator")
@@ -117,7 +117,7 @@ async def test_an_unknown_identity_is_refused(monkeypatch):
 async def test_a_role_taken_away_since_the_turn_began_is_refused_at_the_call(monkeypatch):
     """The executor reads the person again: an administrator no more is refused."""
     from app.core import database
-    from app.services import organization_profile_changes as proposals
+    from app.services.organization import profile_changes as proposals
 
     class _Session:
         async def __aenter__(self):
@@ -143,7 +143,7 @@ async def test_a_role_taken_away_since_the_turn_began_is_refused_at_the_call(mon
 async def test_an_administrator_call_saves_the_profile_in_place(monkeypatch):
     # #5187: the audit entry is written by save_version (test_organization_profile_revision_5187).
     from app.core import database
-    from app.services import organization_profile_changes as proposals
+    from app.services.organization import profile_changes as proposals
 
     calls: dict = {}
 
@@ -182,7 +182,7 @@ async def test_an_administrator_call_saves_the_profile_in_place(monkeypatch):
 @pytest.mark.asyncio
 async def test_a_validation_error_is_returned_and_nothing_is_saved(monkeypatch):
     from app.core import database
-    from app.services import organization_profile_changes as proposals
+    from app.services.organization import profile_changes as proposals
 
     class _Session:
         async def __aenter__(self):
@@ -240,8 +240,9 @@ async def test_software_rows_with_an_asset_id_attach_and_detach_by_hand(monkeypa
     import json
 
     from app.core import database
-    from app.services import audit, organization_asset_store
-    from app.services import organization_software_store as software_store
+    from app.services import audit
+    from app.services.inventory import asset_store as organization_asset_store
+    from app.services.inventory import software_store
 
     session = _SyncSession()
     org, asset, soft_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
@@ -433,7 +434,7 @@ async def test_create_sync_saves_the_rest_definition_owned_by_the_administrator(
 
     from app.core import database
     from app.services import audit, module_run_as
-    from app.services import organization_context_sync as osync
+    from app.services.inventory import sync as osync
 
     session = _SyncSession()
     audits: list = []
@@ -535,7 +536,7 @@ def _run_sync_env(monkeypatch, stored, *, lock_left=None, busy=False):
     """The run tool wired to a double session; the import itself must never run in the call (#4190)."""
     from app.core import database
     from app.services import audit
-    from app.services import organization_context_sync as osync
+    from app.services.inventory import sync as osync
 
     session = _SyncSession(stored=stored)
     audits: list = []
@@ -603,7 +604,7 @@ async def test_run_sync_says_skipped_with_the_lock_time_left_when_the_same_sync_
 async def test_run_sync_names_busy_when_another_writer_holds_the_asset_lock(monkeypatch):  # #4190
     import json
 
-    from app.services.organization_asset_records import BUSY_MESSAGE
+    from app.services.inventory.asset_records import BUSY_MESSAGE
 
     stored = _queued_sync()
     session, _audits, run = _run_sync_env(monkeypatch, stored, busy=True)
@@ -630,7 +631,7 @@ async def test_run_sync_refuses_a_paused_sync_with_its_reason(monkeypatch):  # #
     ],
 )
 def test_run_sync_failures_name_their_cause(exc, expected):  # #4190
-    from app.services.organization_asset_records import OrganizationAssetsBusyError
+    from app.services.inventory.asset_records import OrganizationAssetsBusyError
 
     raised = OrganizationAssetsBusyError(uuid.uuid4()) if exc == "busy" else exc
     assert module._run_sync_failure(raised).startswith(expected)
@@ -661,7 +662,7 @@ async def test_the_import_preview_carries_the_shared_context_notice(monkeypatch)
     import json
 
     from app.core import database
-    from app.services import organization_context_import as imp
+    from app.services.inventory import platform_import as imp
 
     plan = SimpleNamespace(error=None, new=[], updated=[], profile=None, as_dict=lambda: {"counts": {"new": 0}})
 
