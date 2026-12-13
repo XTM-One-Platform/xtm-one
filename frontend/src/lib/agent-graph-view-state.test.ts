@@ -63,11 +63,10 @@ describe("URL round trip", () => {
     expect(lr.has("kinds")).toBe(false);
   });
 
-  it("keeps the keys that are not the view's and drops the deprecated aliases", () => {
-    const url = writeViewToUrl(params("view=schedule&agent=a1&ownership=own"), MAP_VIEW_DEFAULTS, MAP_VIEW_DEFAULTS);
+  it("keeps the keys that are not the view's", () => {
+    const url = writeViewToUrl(params("view=schedule&agent=a1"), MAP_VIEW_DEFAULTS, MAP_VIEW_DEFAULTS);
     expect(url.get("view")).toBe("schedule");
     expect(url.get("agent")).toBe("a1");
-    expect(url.has("ownership")).toBe(false);
   });
 
   it("removes a key set back to its default", () => {
@@ -110,9 +109,11 @@ describe("preference", () => {
     expect(parseStoredView('{"visibility":"shared"}', FLEET_VIEW_DEFAULTS)).not.toHaveProperty("visibility");
   });
 
-  it("names the map's segment from ?vis=, a deprecated alias or a focus link only", () => {
+  it("names the map's segment from ?vis= or a focus link only", () => {
     expect(mapSegmentNamed(params("vis=mine"))).toBe(true);
-    expect(mapSegmentNamed(params("ownership=own"))).toBe(true);
+    // The former ?ownership= / ?visibility= / ?scope= are not read (#5257).
+    expect(mapSegmentNamed(params("ownership=own"))).toBe(false);
+    expect(mapSegmentNamed(params("visibility=mine"))).toBe(false);
     expect(mapSegmentNamed(params("focus=a1"))).toBe(true);
     expect(mapSegmentNamed(params(""))).toBe(false);
     expect(mapSegmentNamed(params("layout=radial&vis=nope"))).toBe(false);
@@ -147,8 +148,9 @@ describe("preference", () => {
     expect(view).toEqual({ ...MAP_VIEW_DEFAULTS, layout: "radial", layoutChosen: true });
   });
 
-  it("counts a deprecated segment alias as a view key on the map", () => {
-    expect(urlHasView(params("ownership=own"), MAP_VIEW_DEFAULTS)).toBe(true);
+  it("does not count a former segment parameter as a view key on the map", () => {
+    expect(urlHasView(params("ownership=own"), MAP_VIEW_DEFAULTS)).toBe(false);
+    expect(urlHasView(params("vis=mine"), MAP_VIEW_DEFAULTS)).toBe(true);
   });
 
   it("ignores ?vis= on a fleet, whose other tabs own it", () => {
