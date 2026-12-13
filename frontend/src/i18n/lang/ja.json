@@ -24604,7 +24604,6 @@
   "Ticket behaviour added. The next case sync uses it.": "チケットの動作を追加しました。次回のケース同期で使用されます。",
   "Edit the Default behaviour": "デフォルトの動作を編集",
   "Edit the behaviour of {team}": "{team} の動作を編集",
-  "Add a behaviour": "動作を追加",
   "Used by every case whose owning team has no behaviour of its own. Without an integration, those cases stay in XTM One.": "独自の動作を持たないチームのすべてのケースで使用されます。連携がない場合、それらのケースは XTM One に残ります。",
   "Used by every case this team owns: where its ticket is opened and how the ticket behaves.": "このチームのすべてのケースで使用されます：チケットを開く場所とチケットの動作。",
   "Pick the team this behaviour is for.": "この動作の対象チームを選択してください。",
@@ -24630,5 +24629,10 @@
   "Where a case's ticket is opened and how it behaves. A case takes its owning team's behaviour, else the Default.": "ケースのチケットを開く場所と動作。ケースはチームの動作を使用し、ない場合はデフォルトを使用します。",
   "Add a behavior": "動作を追加",
   "No ticket behaviour yet.": "チケットの動作はまだありません。",
-  "No ticket behaviour matches your search.": "検索に一致するチケットの動作はありません。"
+  "No ticket behaviour matches your search.": "検索に一致するチケットの動作はありません。",
+  "The Default is never deleted": "デフォルトは削除できません",
+  "Delete the behaviour of {team}?": "{team} の動作を削除しますか?",
+  "The cases of {team} will take the Default. This cannot be undone.": "{team} のケースはデフォルトを使用します。この操作は元に戻せません。",
+  "Where the tickets of these cases are opened.": "これらのケースのチケットを作成する場所です。",
+  "How each ticket is filed and followed: its type, labels, priority, assignee and statuses.": "各チケットの作成と追跡の方法: 種類、ラベル、優先度、担当者、ステータス。"
 }
