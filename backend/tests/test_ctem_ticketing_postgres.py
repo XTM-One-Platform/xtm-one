@@ -96,25 +96,20 @@ async def _mobilized_case(session, *, severity: str = "P1", primary: bool = True
 
 
 def _declare(monkeypatch, organization_id: uuid.UUID, adapter: FakeAdapter) -> None:
-    """The organization's Default ticket behaviour (#5258) is answered by *adapter*."""
-    from app.services import ctem_ticket_behaviors as tb
-
-    row = type("V", (), {"organization_id": organization_id})()
-    default = tb.Behavior(
-        id=tb.DEFAULT_ID, row_id=None, name=tb.DEFAULT_NAME, is_default=True, integration="jira-int", project="ITS"
-    )
+    """The organization context declares a ticketing target answered by *adapter*."""
+    row = type(
+        "V",
+        (),
+        {"organization_id": organization_id, "profile": {"ticketing": {"integration": "jira-int", "project": "ITS"}}},
+    )()
 
     async def _current(db, organization_id=None):
         return row
 
-    async def _load(db, org_id):
-        return tb.TicketBehaviors(default_behavior=default if org_id == organization_id else None)
-
-    async def _adapter(db, *, target=None, repository=""):
+    async def _adapter(db, profile):
         return adapter
 
     monkeypatch.setattr(oc, "current_version", _current)
-    monkeypatch.setattr(tb, "load", _load)
     monkeypatch.setattr(tk, "adapter_for", _adapter)
 
 

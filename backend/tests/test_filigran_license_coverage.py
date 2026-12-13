@@ -87,10 +87,8 @@ def test_a_model_2_license_covers_every_module_whatever_its_extensions_say() -> 
     for name in ("opencti", "openaev", "opencrq"):
         assert sub.modules[name].covered is True
         assert sub.modules[name].scope == "global"
-    for identifier in ("opencti", "openaev", "opencrq"):
+    for identifier in ("opencti", "openaev", "openbas", "opencrq", "opengrc"):
         assert _xtm_sublicense_grants_ee(info, identifier, "any-instance")
-    for former in ("openbas", "opengrc"):
-        assert not _xtm_sublicense_grants_ee(info, former, "any-instance")
     assert not _xtm_sublicense_grants_ee(info, "unknown-product", "any-instance")
     # The raw extensions stay on the wire as written.
     assert sub.openaev_ids == ["pf-aev"]
@@ -112,9 +110,7 @@ def test_an_invalid_model_2_license_grants_nothing() -> None:
     assert not _xtm_sublicense_grants_ee(info, "opencti", "any-instance")
 
 
-def test_the_former_opengrc_identifier_no_longer_reads_the_opencrq_module() -> None:
-    """No translation of a former identifier (#5257)."""
+def test_the_legacy_opengrc_identifier_reads_the_opencrq_module() -> None:
     info = _info(opencrq=["global"])
-    assert not _xtm_sublicense_grants_ee(info, "opengrc", "pf-crq")
-    assert _xtm_sublicense_grants_ee(info, "opencrq", "pf-crq")
+    assert _xtm_sublicense_grants_ee(info, "opengrc", "pf-crq")
     assert SubLicenses.from_license(info).modules["opencrq"].covered is True

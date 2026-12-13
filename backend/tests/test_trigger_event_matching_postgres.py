@@ -29,6 +29,7 @@ from app.models.assignment import (
     EVENT_MATCHING_EXACT,
     EVENT_MATCHING_KEY,
     Assignment,
+    event_read_from_legacy_key,
 )
 from app.models.integration import Integration
 from app.models.user import User
@@ -115,14 +116,27 @@ async def test_choosing_the_events_again_or_asking_for_it_switches_to_exact_and_
 
 
 @pytest.mark.asyncio
-async def test_an_edit_naming_event_type_is_refused():
-    """The former key is refused at the API (#5257); the stored row is untouched."""
+async def test_a_legacy_event_type_row_is_read_through_that_key_only_once_switched():
     async with _temp_database("asg_match") as sessionmaker:
-        current = {"provider": "microsoft", "event": "new_email"}
-        user, assignment_id = await _seed(sessionmaker, trigger_type="integration_event", trigger_config=dict(current))
-        with pytest.raises(Exception, match="event_type"):
-            await _put(sessionmaker, user, assignment_id, {"trigger_config": {"provider": "microsoft", "event_type": "new_email"}})
-        assert await _stored_column(sessionmaker, assignment_id) == current
+        legacy = {"provider": "microsoft", "event_type": "new_email"}
+        user, assignment_id = await _seed(sessionmaker, trigger_type="integration_event", trigger_config=dict(legacy))
+
+        row = await _stored(sessionmaker, assignment_id)
+        assert row.trigger_config == legacy and not event_read_from_legacy_key(row)
+
+        # An agent-builder edit that keeps the key keeps the row as it was.
+        edited = {**legacy, "filter": {"from_contains": "billing"}}
+        await _put(sessionmaker, user, assignment_id, {"trigger_config": edited})
+        row = await _stored(sessionmaker, assignment_id)
+        assert row.trigger_config == edited and not event_read_from_legacy_key(row)
+
+        await _put(sessionmaker, user, assignment_id, {"trigger_config": {**row.trigger_config, **EXACT}})
+        row = await _stored(sessionmaker, assignment_id)
+        assert row.trigger_config == {"provider": "microsoft", "event": "new_email", "filter": {"from_contains": "billing"}, **EXACT}
+        # Read through the key, and flagged so its first poll starts from now;
+        # the column keeps the key, which is what the flag is read from.
+        assert event_read_from_legacy_key(row)
+        assert await _stored_column(sessionmaker, assignment_id) == {**edited, **EXACT}
 
 
 @pytest.mark.asyncio

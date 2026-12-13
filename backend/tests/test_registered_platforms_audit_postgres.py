@@ -48,7 +48,7 @@ async def test_the_database_counts_lists_and_cuts_the_unknown_registrations():
     findings = await _findings(
         [
             _registration("opencti", "https://opencti.example.com"),
-            _registration("opencrq", "https://opencrq.example.com"),
+            _registration("opengrc", "https://opengrc.example.com"),
             _registration("rogue-gone", "https://gone.example", status="unregistered"),
             *(_registration(f"rogue-{index:02d}", long_url) for index in range(14)),
         ]
@@ -61,7 +61,7 @@ async def test_the_database_counts_lists_and_cuts_the_unknown_registrations():
     assert f"and {14 - security_audit._LISTED_REGISTRATIONS} more" in finding.description
     assert long_url[: security_audit._LISTED_URL_CHARS - 3] + "..." in finding.description
     assert long_url not in finding.description
-    for listed_elsewhere in ("opencti.example.com", "opencrq.example.com", "rogue-gone"):
+    for listed_elsewhere in ("opencti.example.com", "opengrc.example.com", "rogue-gone"):
         assert listed_elsewhere not in finding.description
 
 
@@ -69,7 +69,7 @@ async def test_the_database_finds_every_active_registration_listed_by_settings()
     findings = await _findings(
         [
             _registration("opencti", "https://opencti.example.com"),
-            _registration("openaev", "https://openaev.example.com"),
+            _registration("openbas", "https://openbas.example.com"),
             _registration("rogue-gone", "https://gone.example", status="unregistered"),
         ]
     )

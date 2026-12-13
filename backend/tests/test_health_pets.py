@@ -248,10 +248,11 @@ def test_butler_is_a_valid_version_1_package() -> None:
     assert pets.DEFAULT_PET == "butler"
 
 
-def test_no_former_pet_slug_is_read() -> None:
-    """#5257: the stored preferences are migrated (``n5257legacy01``); no reader maps a former slug."""
-    assert not hasattr(pets, "RENAMED_BUILTIN_PETS")
-    assert not hasattr(pets, "canonical_slug")
+def test_the_former_alfred_slug_reads_as_the_butler() -> None:
+    assert pets.RENAMED_BUILTIN_PETS == {"alfred": "butler"}
+    assert pets.canonical_slug("alfred") == "butler"
+    assert pets.canonical_slug("owl") == "owl"
+    assert not set(pets.RENAMED_BUILTIN_PETS) & set(pets.BUILTIN_SLUGS)
 
 
 def test_the_pet_rename_migration_rewrites_only_the_former_slug() -> None:
@@ -263,7 +264,7 @@ def test_the_pet_rename_migration_rewrites_only_the_former_slug() -> None:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     renamed = module._RENAMED
-    assert renamed == {"alfred": "butler"}
+    assert renamed == pets.RENAMED_BUILTIN_PETS
     assert module.rewrite_preference({"enabled": True, "pet": "alfred"}, renamed) == {"enabled": True, "pet": "butler"}
     assert module.rewrite_preference({"enabled": True, "pet": "owl"}, renamed) is None
     assert module.rewrite_preference({"enabled": False}, renamed) is None

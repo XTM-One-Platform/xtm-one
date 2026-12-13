@@ -6,9 +6,8 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.config import settings
-from app.services.health import naming
 from app.services.health.cycles import CycleStart
-from app.services.health.naming import default_health_agent_name, health_agent_name
+from app.services.health.naming import DEFAULT_NAMES, default_health_agent_name, health_agent_name
 from app.services.health.settings import MAX_NAME_LENGTH, HealthSettings
 
 
@@ -28,10 +27,9 @@ def test_the_default_name_is_platform_health_in_every_mode(monkeypatch, mode: st
     assert health_agent_name(HealthSettings(name="Jeeves")) == "Jeeves"
 
 
-def test_no_former_default_name_is_kept() -> None:
-    """#5257: the rows seeded under a former default are renamed by ``n5257legacy01``."""
-    assert not hasattr(naming, "DEFAULT_NAMES")
-    assert not hasattr(naming, "_FORMER_DEFAULT_NAMES")
+def test_every_default_name_is_known() -> None:
+    # The former defaults stay known, so a row seeded under one is renamed at the next seed.
+    assert frozenset({"Platform Health", "Alfred", "Concierge"}) == DEFAULT_NAMES
 
 
 @pytest.mark.parametrize(

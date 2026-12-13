@@ -39,17 +39,12 @@ def test_every_moved_field_is_a_profile_field_of_one_domain():
     assert {"name", "sector", "regions", "size", "pir_ids", "risk_appetite", "currency"}.isdisjoint(moved)
 
 
-#: Fields s5251domset01 (applied, never edited) copies that a later migration moves out of
-#: the table: ``ticketing`` leaves cases_settings for ticket_behaviors in t5258tbeh01 (#5258).
-_MOVED_OUT_LATER: dict[str, tuple[str, ...]] = {"cases_settings": ("ticketing",)}
-
-
 def test_the_migration_copies_the_fields_the_service_names():
     migration = _migration()
     tables = {"signals": "signals_settings", "exposure_policy": "exposure_policy_settings", "cases": "cases_settings"}
     assert set(tables) == set(ds.DOMAIN_FIELDS) == set(DOMAIN_SETTINGS_MODELS)
     for domain, table in tables.items():
-        assert migration.DOMAIN_FIELDS[table] == ds.DOMAIN_FIELDS[domain] + _MOVED_OUT_LATER.get(table, ())
+        assert migration.DOMAIN_FIELDS[table] == ds.DOMAIN_FIELDS[domain]
         assert DOMAIN_SETTINGS_MODELS[domain].__tablename__ == table
 
 

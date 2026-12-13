@@ -72,7 +72,7 @@ def test_copilot_contract_is_identity(copilot):
 def test_xtm_one_contract_is_whole(xtm_one):
     assert org_context.contract_fields() == org_context.CONTRACT_FIELDS
     missing = org_context.missing_fields(org_context.parse_profile(FULL_PROFILE))
-    assert "primary_assets" in missing and "pir_ids" in missing
+    assert "primary_assets" in missing and "ticketing" in missing
 
 
 def test_copilot_render_for_agent_names_identity_only(copilot):

@@ -40,6 +40,10 @@ from app.services.health.settings import HealthSettings, load_health_settings
 
 #: The name in every platform mode.
 DEFAULT_NAME: Final = "Platform Health"
+#: The defaults of the former Concierge ("Alfred" was the copilot mode's).
+_FORMER_DEFAULT_NAMES: Final = frozenset({"Concierge", "Alfred"})
+#: Every name the platform gives or gave by itself: a row still carrying one of them was never renamed by hand.
+DEFAULT_NAMES: Final[frozenset[str]] = frozenset({DEFAULT_NAME, *_FORMER_DEFAULT_NAMES})
 
 
 def default_health_agent_name() -> str:

@@ -73,6 +73,8 @@ CASE_STATES: tuple[str, ...] = (
 OPEN_STATES: tuple[str, ...] = ("new", "analyzing", "waiting_decision", "remediating", "validating")
 #: The statuses a case is closed in (a re-test or a source read may reopen it).
 CLOSED_STATES: tuple[str, ...] = ("mitigated_watching", "resolved", "accepted_risk")
+#: The two statuses of the first case model, kept only to read old history events.
+LEGACY_STATES: dict[str, str] = {"needs_attention": "new", "in_progress": "remediating"}
 #: What the fix is. ``close_exposure`` to ``restore_coverage`` are the fixes of the paths that carry no CVE (#857);
 #: ``migrate_cryptography`` moves an asset off quantum-vulnerable cryptography, closed on a retest (#3824).
 REMEDIATION_KINDS: tuple[str, ...] = (

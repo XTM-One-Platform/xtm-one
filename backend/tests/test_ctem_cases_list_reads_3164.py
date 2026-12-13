@@ -30,13 +30,13 @@ def test_a_saved_version_is_parsed_once_and_a_new_version_is_read(monkeypatch: p
 
     monkeypatch.setattr(oc, "parse_profile", _counting)
     monkeypatch.setattr(oc, "_PARSED", {})
-    first = _row(3, {"currency": "EUR"})
-    assert oc.cached_profile(first).currency == "EUR"
-    assert oc.cached_profile(first).currency == "EUR"
+    first = _row(3, {"ticketing": {"integration": "jira-1", "project": "ITS"}})
+    assert oc.cached_profile(first).ticketing.integration == "jira-1"
+    assert oc.cached_profile(first).ticketing.integration == "jira-1"
     assert len(parsed) == 1
     # A save inserts the next version: it is parsed, never answered from the older one.
-    second = _row(4, {"currency": ""}, row_id=uuid.uuid4())
-    assert oc.cached_profile(second).currency == ""
+    second = _row(4, {"ticketing": {"integration": "", "project": ""}}, row_id=uuid.uuid4())
+    assert oc.cached_profile(second).ticketing.integration == ""
     assert len(parsed) == 2
     # The cache stays bounded on a long worker.
     for n in range(20):
@@ -46,11 +46,11 @@ def test_a_saved_version_is_parsed_once_and_a_new_version_is_read(monkeypatch: p
 
 def test_a_row_without_a_version_is_parsed_each_time(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(oc, "_PARSED", {})
-    profile: dict[str, Any] = {"currency": ""}
+    profile: dict[str, Any] = {"ticketing": {"integration": "", "project": ""}}
     double = SimpleNamespace(organization_id=uuid.uuid4(), profile=profile)
-    assert oc.cached_profile(double).currency == ""
-    profile["currency"] = "EUR"
-    assert oc.cached_profile(double).currency == "EUR"
+    assert oc.cached_profile(double).ticketing.integration == ""
+    profile["ticketing"] = {"integration": "jira-1", "project": "ITS"}
+    assert oc.cached_profile(double).ticketing.integration == "jira-1"
     assert oc._PARSED == {}
 
 

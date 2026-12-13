@@ -59,9 +59,9 @@ def test_xtm_sublicense_is_per_platform_type():
     assert _registration_ee_enabled(_reg(identifier="opencti"), xtm)
 
 
-def test_the_former_openbas_identifier_gets_no_openaev_ids():
+def test_openbas_alias_uses_openaev_ids():
     xtm = _xtm(openaev_ids=["global"])
-    assert not _registration_ee_enabled(_reg(identifier="openbas"), xtm)
+    assert _registration_ee_enabled(_reg(identifier="openbas"), xtm)
 
 
 def test_unvalidated_xtm_license_grants_nothing():

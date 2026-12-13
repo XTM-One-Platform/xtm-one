@@ -148,6 +148,14 @@ async def test_the_direct_assignment_route_takes_a_body_that_is_not_an_object(ho
     assert reached.value.payload["_webhook_meta"]["assignment_id"] == str(assignment.id)
 
 
+@pytest.mark.parametrize(("body", "raw"), BODIES)
+async def test_the_legacy_agent_route_takes_a_body_that_is_not_an_object(hooks, body, raw):
+    disabled = SimpleNamespace(id=uuid.uuid4(), enabled=False, name="A")
+    hooks([], disabled)
+    answer = await webhooks.receive_webhook(str(disabled.id), "custom", _request(body))
+    assert answer["status"] == "ignored"
+
+
 async def test_an_object_body_is_unchanged_on_the_direct_route(hooks):
     agent = SimpleNamespace(id=uuid.uuid4(), enabled=True, name="A")
     assignment = SimpleNamespace(
@@ -160,3 +168,63 @@ async def test_an_object_body_is_unchanged_on_the_direct_route(hooks):
     assert reached.value.payload["alert"] == 1
     assert "raw_body" not in reached.value.payload
 
+
+
+async def test_a_busy_assignment_queues_the_legacy_agent_webhook(hooks, monkeypatch):
+    """What the busy-event queue answers is what the receiver reports."""
+    agent = SimpleNamespace(id=uuid.uuid4(), enabled=True, name="A", integration_bindings={})
+    assignment = SimpleNamespace(
+        id=uuid.uuid4(), trigger_type="webhook", enabled=True, name="WF", agent_id=agent.id,
+        trigger_config={"path": "custom"},
+    )
+    queued: list[dict] = []
+
+    async def _busy(**_kwargs):
+        return None
+
+    async def _queue(wf, agent_, payload, *, db, trigger_context):
+        queued.append(payload)
+        return "run-queued"
+
+    monkeypatch.setattr(webhooks, "trigger_assignment", _busy)
+    monkeypatch.setattr(webhooks, "queue_busy_pushed_event", _queue, raising=False)
+    hooks()
+    shared = _Session([[assignment], agent, [assignment]])
+    monkeypatch.setattr(webhooks, "async_session", lambda: shared)
+    answer = await webhooks.receive_webhook(str(agent.id), "custom", _request(b'{"alert": 1}'))
+    assert answer["triggered"] == [{"assignment": "WF", "run_id": "run-queued"}]
+    assert queued and queued[0]["alert"] == 1
+
+
+@pytest.mark.parametrize("event_queue", [False, True])
+async def test_a_busy_assignments_agent_webhook_is_queued_only_with_the_event_queue_on(hooks, monkeypatch, event_queue):
+    """Off (the default), an assignment with every slot taken skips the
+    delivery and nothing is queued (a free slot would still start it)."""
+    from app.services import assignment_engine as ae
+
+    agent = SimpleNamespace(id=uuid.uuid4(), enabled=True, name="A", integration_bindings={})
+    assignment = SimpleNamespace(
+        id=uuid.uuid4(), trigger_type="webhook", enabled=True, name="WF", agent_id=agent.id,
+        trigger_config={"path": "custom"},
+    )
+    calls: list[tuple[str | None, bool]] = []
+
+    async def _busy(**_kwargs):
+        return None
+
+    async def _queue(*_args, overflow=None, queue=True, **_kwargs):
+        calls.append((overflow, queue))
+        if not queue:
+            return ae.QueuedTriggerResult(status="dropped")
+        return ae.QueuedTriggerResult(status="queued", run_id="run-queued", queue_depth=1)
+
+    monkeypatch.setattr(webhooks, "trigger_assignment", _busy)
+    monkeypatch.setattr(ae, "trigger_or_queue_assignment", _queue)
+    monkeypatch.setattr(ae.settings, "integration_event_queue_enabled", event_queue)
+    hooks()
+    shared = _Session([[assignment], agent, [assignment]])
+    monkeypatch.setattr(webhooks, "async_session", lambda: shared)
+    answer = await webhooks.receive_webhook(str(agent.id), "custom", _request(b'{"alert": 1}'))
+    expected = [{"assignment": "WF", "run_id": "run-queued"}] if event_queue else []
+    assert (answer["triggered"], answer["count"]) == (expected, len(expected))
+    assert calls == [("persist", event_queue)]

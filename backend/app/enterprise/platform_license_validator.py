@@ -132,7 +132,17 @@ vrOkSxSKS2UyJWpfmorTMDsCAwEAAQ==
 PRODUCT_CA_CERTS: dict[str, tuple[str, tuple[str, ...]]] = {
     "opencti": (OPENCTI_CA_PEM, ("opencti",)),
     "openaev": (OPENAEV_CA_PEM, ("openaev",)),
-    "opencrq": (OPENCRQ_PRODUCT_PUBLIC_KEY_PEM, ("opencrq",)),
+    # Legacy product name from when OpenAEV was called OpenBAS
+    "openbas": (OPENAEV_CA_PEM, ("openbas",)),
+    # OpenCRQ accepts its own product OID and the ``opengrc`` one it was
+    # issued under before the rename. The signing keypair never changed, so
+    # both are the same trust anchor; a platform that has shipped the new
+    # identifier while its customer still holds a pre-rename licence would
+    # otherwise drop to CE until that licence was reissued.
+    "opencrq": (OPENCRQ_PRODUCT_PUBLIC_KEY_PEM, ("opencrq", "opengrc")),
+    # A platform that has not yet shipped the rename still registers as
+    # ``opengrc``, and its licence can only carry the old OID.
+    "opengrc": (OPENCRQ_PRODUCT_PUBLIC_KEY_PEM, ("opengrc",)),
 }
 
 

@@ -7,9 +7,7 @@ no longer as fields of the organization profile:
 
 - ``GET`` / ``PUT /api/v1/signals/settings``;
 - ``GET`` / ``PUT /api/v1/exposure-policy``;
-- ``GET`` / ``PUT /api/v1/cases/settings``;
-- the ticket behaviours of the cases (#5258): ``/api/v1/cases/ticket-behaviors``, one
-  Default and one per team (``services/ctem_ticket_behaviors.py``).
+- ``GET`` / ``PUT /api/v1/cases/settings``.
 
 ``GET`` (any signed-in user) answers the domain's fields, each field never saved
 at its default, and the domain's ``revision``. ``PUT`` (administrators) sets the
@@ -116,6 +114,7 @@ async def _save(db: AsyncSession, admin: User, domain: str, body: SaveDomainSett
             audit_summary=f"{domain} settings saved: {', '.join(sorted(body.settings)) or 'no field'}",
         )
         await profile_api._audit_default_owner(db, admin, stored, profile)
+        await profile_api._rebind_ticketing(db, stored, profile)
         await db.commit()
     except ds.StaleSettingsError as exc:
         await db.rollback()
@@ -164,7 +163,7 @@ async def save_exposure_policy_settings(
 async def get_cases_settings(
     db: AsyncSession = Depends(get_db), _user: User = Depends(get_current_user)
 ) -> DomainSettingsResponse:
-    """The cases settings: attention weights, recompute, default owner, decision fallback."""
+    """The cases settings: attention weights, recompute, default owner, decision fallback, ticketing."""
     return await _answer(db, "cases")
 
 

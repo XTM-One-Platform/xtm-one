@@ -37,13 +37,11 @@ CASES_SETTINGS_TOOL = "get_ctem_cases_settings"
 INVENTORY_SUMMARY_TOOL = "get_inventory_summary"
 SIGNALS_SETTINGS_UPDATE_TOOL = "update_ctem_signals_settings"
 CASES_SETTINGS_UPDATE_TOOL = "update_ctem_cases_settings"
-TICKET_BEHAVIORS_TOOL = "manage_ctem_ticket_behaviors"
 CTEM_SETTINGS_TOOL_NAMES: tuple[str, ...] = (
     SIGNALS_SETTINGS_TOOL,
     CASES_SETTINGS_TOOL,
     SIGNALS_SETTINGS_UPDATE_TOOL,
     CASES_SETTINGS_UPDATE_TOOL,
-    TICKET_BEHAVIORS_TOOL,
 )
 COPILOT = "The CTEM settings and the inventory exist only in XTM One mode."
 NO_ORGANIZATION = "No organization is set up yet: there is no CTEM setting and no inventory."
@@ -61,6 +59,7 @@ CASES_FIELDS: tuple[str, ...] = (
     "case_attention",
     "case_default_owner",
     "cases_recompute",
+    "ticketing",
     "validation_sample_groups",
     "validation_reachability_controls",
     "posture_target",
@@ -191,12 +190,8 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
                 primary, stop = await _gate(db)
                 if stop:
                     return stop
-                from app.services import ctem_ticket_behaviors as tb
-
                 profile = await _profile(db, primary.id)
                 answer = {name: _dump(getattr(profile, name, None)) for name in CASES_FIELDS}
-                # #5258: the ticket behaviours, the Default first; written with manage_ctem_ticket_behaviors.
-                answer["ticket_behaviors"] = [tb.serialize(r) for r in await _behavior_rows(db, primary.id)]
                 return json.dumps(answer, default=str)
         except Exception:
             logger.warning("CTEM cases settings read failed", exc_info=True)
@@ -292,94 +287,6 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
             "Every user and agent reads them from now on."
         )
 
-    async def _behavior_rows(db: Any, organization_id: uuid.UUID) -> list[Any]:
-        from app.services import ctem_ticket_behaviors as tb
-
-        rows = await tb.rows(db, organization_id)
-        return sorted(rows, key=lambda r: (not r.is_default, (r.name or "").casefold(), str(r.id)))
-
-    async def _ticket_behaviors(
-        action: str = "list", behavior_id: str = "", fields: dict[str, Any] | None = None, revision: int | None = None
-    ) -> str:
-        """List, create, update or delete one ticket behaviour (#5258), as the Response tab does."""
-        from app.core.config import settings
-        from app.core.database import async_session
-        from app.models.user import User
-        from app.services import ctem_ticket_behaviors as tb
-        from app.services.audit import log_audit
-        from app.services.ctem_ticketing import target_problem
-        from app.services.ctem_ticketing_targets import rebind_ticketing_capability
-
-        if settings.is_copilot_like:
-            return COPILOT
-        action = str(action or "list").strip().lower()
-        if action not in ("list", "create", "update", "delete"):
-            return "Refused: action is list, create, update or delete. Nothing was changed."
-        try:
-            async with async_session() as db:
-                primary, stop = await _gate(db)
-                if stop:
-                    return stop
-                if action == "list":
-                    await tb.ensure_default(db, primary.id)
-                    await db.commit()
-                    return json.dumps([tb.serialize(r) for r in await _behavior_rows(db, primary.id)], default=str)
-                person = await db.get(User, scope)
-                if person is None or not getattr(person, "is_admin", False):
-                    return "Refused: only an administrator changes the ticket behaviors. Nothing was changed."
-                target_id = _uuid(behavior_id)
-                given = dict(fields or {})
-                if action == "delete":
-                    if target_id is None:
-                        return "Refused: behavior_id is the id list answers. Nothing was changed."
-                    await tb.delete(db, primary.id, target_id)
-                    summary = "Ticket behavior deleted by an agent"
-                else:
-                    base: tb.TicketBehaviorFields | None = None
-                    if action == "update":
-                        if target_id is None:
-                            return "Refused: behavior_id is the id list answers. Nothing was changed."
-                        base = tb.fields_of(await tb.get(db, primary.id, target_id))
-                    merged = {**(base.model_dump(mode="json") if base else {}), **given}
-                    if base is not None and isinstance(given.get("sync"), dict):
-                        merged["sync"] = {**base.sync.model_dump(mode="json"), **given["sync"]}
-                    try:
-                        parsed = tb.TicketBehaviorFields.model_validate(merged)
-                    except ValueError as exc:
-                        return f"Refused: {exc}. Nothing was changed."
-                    problem = await target_problem(db, parsed)
-                    if problem:
-                        return f"Refused: {problem.get('message') or problem}. Nothing was changed."
-                    if action == "create" or target_id is None:
-                        await tb.create(db, primary.id, parsed, author_user_id=scope)
-                    else:
-                        await tb.update(
-                            db,
-                            primary.id,
-                            target_id,
-                            parsed,
-                            author_user_id=scope,
-                            expected_revision=revision if isinstance(revision, int) else None,
-                        )
-                    summary = f"Ticket behavior {action}d by an agent"
-                await rebind_ticketing_capability(db, tb.of_rows(await tb.rows(db, primary.id)))
-                await log_audit(
-                    db,
-                    user=person,
-                    action=action,
-                    entity_type="ctem_ticket_behavior",
-                    entity_name="Ticket behavior",
-                    summary=summary,
-                    details={"behavior_id": behavior_id or None},
-                )
-                await db.commit()
-                return json.dumps([tb.serialize(r) for r in await _behavior_rows(db, primary.id)], default=str)
-        except tb.BehaviorError as exc:
-            return f"Refused ({exc.code}): {exc.message} Nothing was changed."
-        except Exception:
-            logger.warning("CTEM ticket behaviors %s failed", action, exc_info=True)
-            return "Error: the ticket behaviors could not be read or changed right now. Say so; do not guess them."
-
     async def _update_signals(changes: list[Any] | None = None, revision: int | None = None) -> str:
         return await _write(SIGNALS_WRITABLE, "signals", changes, revision)
 
@@ -414,7 +321,7 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
             name=CASES_SETTINGS_TOOL,
             description=(
                 "The CTEM cases settings: prioritization policy (rules, exclusions, accepted risks), case "
-                "attention weights, default owner, recompute, ticket behaviors, validation groups, reachability "
+                "attention weights, default owner, recompute, ticketing, validation groups, reachability "
                 "controls, posture target."
             ),
             input_schema=empty,
@@ -436,24 +343,6 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
             input_schema=_write_schema("a prioritization_policy.* rule, validation_sample_groups"),
         ),
         ToolDefinition(
-            name=TICKET_BEHAVIORS_TOOL,
-            description=(
-                "CTEM ticket behaviors: one Default (never deleted; empty opens no ticket) and one per team. "
-                "list; create/update/delete (administrators) with fields {name, owner_group_id, integration, "
-                "project, repository_mode, repository, sync}."
-            ),
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "action": {"enum": ["list", "create", "update", "delete"]},
-                    "behavior_id": {"type": "string"},
-                    "fields": {"type": "object"},
-                    "revision": {"type": "integer"},
-                },
-                "required": ["action"],
-            },
-        ),
-        ToolDefinition(
             name=INVENTORY_SUMMARY_TOOL,
             description=(
                 "The inventory in numbers: assets, groups and software, assets by category, criticality "
@@ -468,7 +357,6 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
     executor.register(SIGNALS_SETTINGS_UPDATE_TOOL, _update_signals)
     executor.register(CASES_SETTINGS_UPDATE_TOOL, _update_cases)
     executor.register(INVENTORY_SUMMARY_TOOL, _inventory)
-    executor.register(TICKET_BEHAVIORS_TOOL, _ticket_behaviors)
     return definitions, executor
 
 
@@ -480,7 +368,6 @@ __all__ = [
     "SIGNALS_SETTINGS_TOOL",
     "SIGNALS_SETTINGS_UPDATE_TOOL",
     "SIGNALS_WRITABLE",
-    "TICKET_BEHAVIORS_TOOL",
     "build_ctem_settings_tools",
     "cases_writable",
     "owned_field_refusal",

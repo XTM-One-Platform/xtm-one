@@ -80,7 +80,7 @@ def cases_tool_names() -> tuple[str, ...]:
     """The functions of the ``ctem`` tile (#5222): cases, stage assessment, ticket priorities, case settings."""
     from .ctem_admin import TICKET_PRIORITIES_TOOL
     from .ctem_cases import CTEM_CASE_TOOL_NAMES
-    from .ctem_settings import CASES_SETTINGS_TOOL, CASES_SETTINGS_UPDATE_TOOL, TICKET_BEHAVIORS_TOOL
+    from .ctem_settings import CASES_SETTINGS_TOOL, CASES_SETTINGS_UPDATE_TOOL
     from .ctem_stage_assessment import STAGE_ASSESSMENT_TOOL
 
     return (
@@ -89,7 +89,6 @@ def cases_tool_names() -> tuple[str, ...]:
         TICKET_PRIORITIES_TOOL,
         CASES_SETTINGS_TOOL,
         CASES_SETTINGS_UPDATE_TOOL,
-        TICKET_BEHAVIORS_TOOL,
     )
 
 

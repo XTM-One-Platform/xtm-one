@@ -45,7 +45,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import UTC, datetime
 
-from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent
+from app.models.ctem_case import CLOSED_STATES, LEGACY_STATES, OPEN_STATES, CtemCase, CtemCaseEvent
 
 #: Lifecycle order of the open statuses; a loop move never goes back in it (but see the module doc).
 RANK: dict[str, int] = {state: index for index, state in enumerate(OPEN_STATES)}
@@ -76,6 +76,13 @@ EVIDENCE_PARK_FROM: tuple[str, ...] = ("new", "analyzing")
 #: Ticket statuses that say the change is in flight, and the one that says it landed.
 TICKET_ACTIVE = ("open", "in_progress")
 TICKET_DONE = "done"
+
+
+def normalize(state: str | None) -> str | None:
+    """A status as the case model knows it today: the two first-model states read as their new names."""
+    if state is None:
+        return None
+    return LEGACY_STATES.get(state, state)
 
 
 def move(

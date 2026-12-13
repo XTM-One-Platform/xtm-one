@@ -57,6 +57,7 @@ _ASK = {
 @pytest.fixture(autouse=True)
 def _secret(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "secret_key", "1156-e2e-secret-key-0123456789abcdef")
+    monkeypatch.setattr(settings, "decision_link_previous_secrets", "")
     monkeypatch.setattr(settings, "frontend_url", "https://one.example.test/")
     monkeypatch.setattr(settings, "work_item_notify_test_recipients", "")
 

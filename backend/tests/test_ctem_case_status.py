@@ -73,9 +73,9 @@ def _case(state: str = "new", **over: Any) -> CtemCase:
 def test_status_sets_are_the_lifecycle() -> None:
     lifecycle = (*OPEN_STATES, *CLOSED_STATES)
     assert lifecycle == CASE_STATES
-    # #5257: the first-model statuses are migrated (``n5257legacy01``), never read.
-    assert not hasattr(status, "normalize")
-    assert "needs_attention" not in lifecycle and "in_progress" not in lifecycle
+    assert status.normalize("needs_attention") == "new"
+    assert status.normalize("in_progress") == "remediating"
+    assert status.normalize("validating") == "validating"
 
 
 def test_triage_starts_the_analysis_once() -> None:

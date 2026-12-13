@@ -40,6 +40,7 @@ FULL = {
     "risk_appetite": {"annual_loss_threshold": 2_000_000, "approval_threshold": 50_000},
     "loaded_hourly_rate": 95,
     "currency": "eur",
+    "ticketing": {"integration": "jira", "project": "SEC"},
 }
 
 
@@ -73,11 +74,9 @@ def test_an_empty_profile_misses_every_contract_field_in_order():
     assert oc.missing_fields(oc.parse_profile({})) == [path for path, _ in oc.CONTRACT_FIELDS]
 
 
-def test_ticketing_is_not_an_organization_field():
-    """#5258: the ticket behaviours have their own table; the profile refuses the former key."""
-    assert "ticketing" not in dict(oc.CONTRACT_FIELDS)
-    with pytest.raises(ValueError, match="ticketing"):
-        oc.parse_profile({**FULL, "ticketing": {"integration": "jira", "project": "SEC"}})
+def test_a_half_filled_ticketing_target_is_missing():
+    profile = oc.parse_profile({**FULL, "ticketing": {"integration": "jira", "project": ""}})
+    assert oc.missing_fields(profile) == ["ticketing"]
 
 
 def test_a_zero_threshold_is_a_value_not_a_missing_field():
