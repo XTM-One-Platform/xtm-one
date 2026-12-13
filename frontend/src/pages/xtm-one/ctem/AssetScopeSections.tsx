@@ -138,7 +138,6 @@ export function ScopedFindingsSection({
   const [page, setPage] = useState<TablePage>(FIRST_PAGE);
   // #5293: a click on the whole row opens the finding with every field it carries.
   const [opened, setOpened] = useState<AssetFinding | null>(null);
-  const query = { q: page.search, sort: page.sort, order: page.order, state: page.states };
   const query = { q: page.search, sort: page.sort, order: page.order, state: page.states, kind: page.kinds, severity: page.severities };
   const findings = useAssetFindings(scope, id, { ...query, offset: page.index * page.size, limit: page.size });
   const counts = findings.data?.counts;
