@@ -16,8 +16,8 @@ from typing import Any
 import pytest
 
 from app.api.v1 import organization_context as route
-from app.services import organization_context as org_context
 from app.services import organizations as orgs
+from app.services.organization import profile as org_context
 
 
 async def _counts(_db: Any, _organization_id: Any) -> dict[str, int]:

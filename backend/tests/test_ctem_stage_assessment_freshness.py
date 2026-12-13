@@ -21,7 +21,7 @@ from app.agents.builtin_agents import BUILTIN_ASSIGNMENTS
 from app.agents.fleet_opt_in import ENABLED_BY_DEFAULT_ALLOWLIST
 from app.api.v1 import ctem_metrics
 from app.services.ctem_scoring import STAGE_KEYS
-from app.services.organization_context import BRIEF_NOTICE_LINE
+from app.services.organization.profile import BRIEF_NOTICE_LINE
 
 
 def _weekly_by_stage() -> dict[str, dict]:

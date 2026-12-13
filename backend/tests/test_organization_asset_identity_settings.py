@@ -6,8 +6,8 @@ from typing import Any
 
 import pytest
 
-from app.services import organization_context as oc
-from app.services.organization_asset_store import canonical_rows, identity_settings
+from app.services.inventory.asset_store import canonical_rows, identity_settings
+from app.services.organization import profile as oc
 
 
 def _row(**kw: Any) -> dict[str, Any]:

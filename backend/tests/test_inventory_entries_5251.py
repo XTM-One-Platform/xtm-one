@@ -10,8 +10,8 @@ from typing import Any
 
 from app.models.inventory_entries import InventoryEntry
 from app.services import domain_settings as ds
-from app.services import inventory_entries as entries
-from app.services import organization_context as oc
+from app.services.inventory import entries
+from app.services.organization import profile as oc
 
 _MIGRATION = (
     Path(__file__).resolve().parents[1]

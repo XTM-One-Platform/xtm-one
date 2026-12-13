@@ -11,7 +11,7 @@ import pytest
 from app.services import exposure_destinations as dest
 from app.services import exposure_distribution_opencrq as crq
 from app.services import exposure_findings as ef
-from app.services import organization_context_opencti_outbound as cti
+from app.services.inventory import outbound_opencti as cti
 
 
 @pytest.mark.parametrize("module", ["opencrq", "opencti", "openaev"])

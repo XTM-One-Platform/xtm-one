@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import get_args
 
 from app.api.v1 import organization_context as api
-from app.services.organization_context_import import SECTION_SOURCES
+from app.services.inventory.platform_import import SECTION_SOURCES
 
 ALL_SOURCES = {source for sources in SECTION_SOURCES.values() for source in sources}
 

@@ -4,7 +4,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 
 def test_the_defaults_are_the_shipped_ranking():

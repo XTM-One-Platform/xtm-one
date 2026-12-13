@@ -18,11 +18,11 @@ APP = pathlib.Path(__file__).resolve().parents[1] / "app"
 
 #: The inventory read and write paths: none may reach the findings recorder.
 INVENTORY_MODULES = (
-    "services/organization_context_import.py",
-    "services/organization_context_sync.py",
-    "services/organization_context_code.py",
-    "services/organization_context_microsoft.py",
-    "services/organization_asset_store.py",
+    "services/inventory/platform_import.py",
+    "services/inventory/sync.py",
+    "services/inventory/connectors/code.py",
+    "services/inventory/connectors/microsoft.py",
+    "services/inventory/asset_store.py",
     "services/builtin_tools/organization_context_write.py",
     "api/v1/organization_context.py",
 )
@@ -52,7 +52,7 @@ def test_no_inventory_path_calls_the_findings_recorder(module: str) -> None:
 
 
 def test_the_import_module_has_no_findings_layer_step() -> None:
-    from app.services import organization_context_import as imp
+    from app.services.inventory import platform_import as imp
 
     assert not hasattr(imp, "keep_findings_layer")
     assert not hasattr(imp, "_findings_integration_id")
@@ -81,7 +81,7 @@ FINDINGS_OWNER: dict[str, str | None] = {
 
 def test_every_endpoint_source_is_audited() -> None:
     """A new endpoint source names its findings reader here (or none) before it ships."""
-    from app.services.organization_asset_store import ENDPOINT_SOFTWARE_FORMATS
+    from app.services.inventory.asset_store import ENDPOINT_SOFTWARE_FORMATS
 
     assert set(FINDINGS_OWNER) == set(ENDPOINT_SOFTWARE_FORMATS)
 
@@ -101,8 +101,8 @@ def test_no_inventory_read_or_plan_carries_findings() -> None:
     """The read, the plan and the Defender read have no findings field: nothing can ride an inventory sync."""
     import dataclasses
 
-    from app.services import organization_context_import as imp
-    from app.services import organization_context_microsoft as mde
+    from app.services.inventory import platform_import as imp
+    from app.services.inventory.connectors import microsoft as mde
 
     for cls in (imp.ReadResult, imp.ImportPlan, mde.EndpointRead):
         names = {f.name for f in dataclasses.fields(cls)}

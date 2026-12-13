@@ -29,9 +29,9 @@ from typing import Any, cast
 import pytest
 
 from app.core.config import settings
-from app.services import organization_context as oc
-from app.services import organization_context_categories as cats
-from app.services import organization_context_injection as inj
+from app.services.organization import categories as cats
+from app.services.organization import injection as inj
+from app.services.organization import profile as oc
 
 COMPLETE = {
     "name": "Acme Energy",

@@ -19,7 +19,7 @@ def _rows() -> tuple[tuple[dict, ...], tuple[dict, ...]]:
 
 def test_every_row_passes_the_backend_validators():
     """The rows the seed posts are the ones the row APIs accept: a refused row would skip the whole seed."""
-    from app.services import organization_asset_records as records
+    from app.services.inventory import asset_records as records
 
     groups, assets = _rows()
     for group in groups:

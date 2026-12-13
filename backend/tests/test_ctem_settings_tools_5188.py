@@ -18,7 +18,6 @@ import pytest
 from app.core import database
 from app.core.config import settings
 from app.services import ctem_access, organizations
-from app.services import organization_context as oc
 from app.services.builtin_tools import ctem_settings
 from app.services.builtin_tools.ctem import _names
 from app.services.builtin_tools.ctem_settings import (
@@ -30,7 +29,8 @@ from app.services.builtin_tools.ctem_settings import (
     build_ctem_settings_tools,
     moved_category_line,
 )
-from app.services.organization_context import OrganizationProfile
+from app.services.organization import profile as oc
+from app.services.organization.profile import OrganizationProfile
 
 ORG = uuid.uuid4()
 
@@ -64,7 +64,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(oc, "current_profile", _profile)
     monkeypatch.setattr(settings, "platform_mode", "xtm_one")
 
-    from app.services import organization_pirs
+    from app.services.organization import pirs as organization_pirs
 
     async def _pirs(_db: Any) -> list[Any]:
         return []
@@ -101,8 +101,8 @@ async def test_a_person_without_the_ctem_read_right_is_refused_and_nothing_is_re
 async def test_the_inventory_summary_counts_and_lists_the_syncs(
     world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.services import organization_asset_records as records
-    from app.services import organization_context_sync as osync
+    from app.services.inventory import asset_records as records
+    from app.services.inventory import sync as osync
 
     async def _sizes(_db: Any, _org: Any) -> dict[str, int]:
         return {"assets_exposure": 7, "asset_groups": 2, "software": 3}

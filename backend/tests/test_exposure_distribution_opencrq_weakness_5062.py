@@ -11,7 +11,7 @@ import pytest
 
 from app.integrations.providers.opencrq.procedure_manifest import parse_manifest
 from app.services import exposure_distribution_opencrq as ev
-from app.services import organization_context_opencrq_outbound as out
+from app.services.inventory import outbound_opencrq as out
 
 SA = "0193a8f2-0000-7000-8000-000000000001"
 REPO_KEY = "github.com:repository:42"

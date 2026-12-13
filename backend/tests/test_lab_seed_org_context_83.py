@@ -45,8 +45,8 @@ def test_missing_saves_no_profile():
 
 
 def test_complete_saves_every_field_a_ctem_stage_reads():
-    from app.services import organization_context as org_context
     from app.services.ctem_context_scoring import CONTEXT_FIELDS
+    from app.services.organization import profile as org_context
 
     calls: list = []
     ns = _lab_namespace(*NAMES, api=_api("complete", calls), env={"LAB_ORG_CONTEXT": "complete"})

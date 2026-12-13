@@ -21,7 +21,7 @@ from app.api.v1 import exposure_findings as route
 from app.models.organization_context import OrganizationContextSync
 from app.models.user import User
 from app.services import exposure_destinations as dest
-from app.services import organization_context_sync as osync
+from app.services.inventory import sync as osync
 from tests.scratch_database import scratch_database, with_referenced_tables, with_request_tables
 
 pytestmark = pytest.mark.integration

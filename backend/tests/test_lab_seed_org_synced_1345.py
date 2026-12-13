@@ -33,8 +33,8 @@ def _api(calls: list, existing: list | None = None, store: dict | None = None):
 
 
 def test_saves_one_disabled_sync_per_section_and_synced_rows_with_their_sync_id():
-    from app.services import organization_context as org_context
-    from app.services.organization_context_import import SECTION_SOURCES
+    from app.services.inventory.platform_import import SECTION_SOURCES
+    from app.services.organization import profile as org_context
 
     calls: list = []
     ns = _lab_namespace(*NAMES, api=_api(calls))

@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from app.services import organization_asset_records as records
+from app.services.inventory import asset_records as records
 
 
 class _Rows:

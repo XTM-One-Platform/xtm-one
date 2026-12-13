@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from app.services import organization_context_categories as cats
 from app.services.builtin_tool_catalog import build_builtin_tool_catalog
 from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
 from app.services.builtin_tools import organization_context_write as write_mod
+from app.services.organization import categories as cats
 
 _MIGRATION = (
     Path(__file__).resolve().parents[1] / "alembic/versions/o5188orgcats01_drop_inventory_ctem_org_categories.py"

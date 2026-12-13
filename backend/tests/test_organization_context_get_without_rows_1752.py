@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from app.api.v1 import organization_context as api
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 _ORG = uuid.uuid4()
 

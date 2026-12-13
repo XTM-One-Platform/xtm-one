@@ -22,7 +22,7 @@ import pytest
 
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
-from app.services import organization_software_store as software_store
+from app.services.inventory import software_store
 
 
 def _software(count: int) -> list[dict[str, Any]]:

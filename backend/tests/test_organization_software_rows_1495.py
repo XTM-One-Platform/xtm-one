@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.services import organization_context_rows as rows
+from app.services.inventory import rows
 
 
 def test_software_sections_cover_the_deprecated_alias() -> None:

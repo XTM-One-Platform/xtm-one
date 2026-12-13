@@ -23,8 +23,8 @@ from app.api.v1 import organization_context as api
 from app.models.organization import Organization
 from app.models.organization_context import OrganizationProfileRecord
 from app.models.user import User
-from app.services import organization_asset_records as records
-from app.services import organization_context as org_context
+from app.services.inventory import asset_records as records
+from app.services.organization import profile as org_context
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
