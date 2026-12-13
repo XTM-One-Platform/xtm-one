@@ -343,12 +343,11 @@ async def test_an_orchestrator_on_the_health_tools_alone_gets_the_documentation_
 
 def test_the_documentation_tools_granted_are_platform_fleet_functions():
     """#1631: the regeneration rule line of the seeded orchestrator personas names a granted tool."""
-    from app.services.builtin_tool_aliases import BUILTIN_GROUP_ALIASES
+    from app.services.builtin_tool_wiring import sub_suite_functions, sub_suite_group
     from app.services.fleets import FLEET_DOC_FUNCTIONS
 
-    group, functions = BUILTIN_GROUP_ALIASES["fleets"]
-    assert group == "platform"
-    platform_fleet_tools = set(functions)
+    assert sub_suite_group("fleets") == "platform"
+    platform_fleet_tools = set(sub_suite_functions("fleets"))
     assert set(FLEET_DOC_FUNCTIONS) <= platform_fleet_tools
 
 

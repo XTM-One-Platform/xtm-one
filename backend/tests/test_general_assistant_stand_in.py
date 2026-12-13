@@ -25,7 +25,7 @@ from app.api.v1.settings import update_general_assistant_config
 from app.channels.base import ChannelType, InboundMessage
 from app.models.general_assistant_config import (
     DEFAULT_GA_BUILTIN_TOOL_IDS,
-    GENERAL_ASSISTANT_BUILTIN_TOOL_IDS,
+    GENERAL_ASSISTANT_BUILTIN_GROUP_IDS,
 )
 from app.services import general_assistant_link
 from app.services.general_assistant_link import general_assistant_stand_in, stand_in_refusal
@@ -538,8 +538,8 @@ def _migration():
 
 
 def test_a_new_general_assistant_can_create_agents_and_read_a_link():
-    assert {"agent_builder", "web_fetch"} <= set(DEFAULT_GA_BUILTIN_TOOL_IDS)
-    assert set(DEFAULT_GA_BUILTIN_TOOL_IDS) <= set(GENERAL_ASSISTANT_BUILTIN_TOOL_IDS)
+    assert {"platform", "web"} <= set(DEFAULT_GA_BUILTIN_TOOL_IDS)
+    assert set(DEFAULT_GA_BUILTIN_TOOL_IDS) <= set(GENERAL_ASSISTANT_BUILTIN_GROUP_IDS)
 
 
 def test_the_migration_adds_exactly_what_the_defaults_gained():

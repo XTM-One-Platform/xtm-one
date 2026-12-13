@@ -32,7 +32,6 @@ import { builtinToolIcon } from "@/lib/builtin-tool-icons";
 import type { BuiltinToolGroup } from "@/types";
 import { useBuiltinToolGroups } from "@/hooks/api/useSettingsApi";
 import { listedInAgentConfig, offeredInAgentChat, type ChatAgentTools } from "@/lib/builtin-tool-offers";
-import { aliasIndex, canonicalSuiteIds, carriesSuite, withoutSuite } from "@/lib/builtin-tool-aliases";
 import { useAuth } from "@/hooks/useAuth";
 import { useCodeInterpreterEnabled, usePlatformName } from "@/hooks/usePlatformConfig";
 import { useRunnersEnabled } from "@/hooks/useDesktop";
@@ -78,16 +77,11 @@ export interface BuiltinToolCatalog {
    *  a switched-off one the agent carries, saved or in the draft, so it can be
    *  removed (`listedInAgentConfig`, `lib/builtin-tool-offers.ts`). */
   listedInAgentConfig: (saved: readonly string[], draft: readonly string[]) => BuiltinToolOption[];
-  /** Any id an entity carries, offered or not; a [DEPRECATED] former id
-   *  answers its group's card, one this build does not know
+  /** Any id an entity carries, offered or not; one this build does not know
    *  keeps its raw id as label. */
   describe: (id: string) => BuiltinToolOption;
-  /** Whether stored `ids` carry the suite `suiteId`, directly or through a former id. */
+  /** Whether stored `ids` carry the group `suiteId` (group ids only, #5257). */
   carries: (ids: readonly string[] | null | undefined, suiteId: string) => boolean;
-  /** Stored `ids` with every former id replaced by its group, once, in order. */
-  canonicalIds: (ids: readonly string[] | null | undefined) => string[];
-  /** Stored `ids` without the suite `suiteId` and its former ids. */
-  without: (ids: readonly string[], suiteId: string) => string[];
   /** True until the registry has answered once. */
   isLoading: boolean;
   /** True when the registry read failed and nothing is cached. */
@@ -145,7 +139,6 @@ export function useBuiltinTools(): BuiltinToolCatalog {
     });
     const options = (groups ?? []).map(toOption);
     const byId = new Map(options.map((option) => [option.id, option]));
-    const aliases = aliasIndex(groups ?? []);
     const offered = (surface: BuiltinToolSurface) =>
       options.filter(
         (option) =>
@@ -161,12 +154,9 @@ export function useBuiltinTools(): BuiltinToolCatalog {
           : offered("general_assistant")
         ),
       listedInAgentConfig: (saved, draft) => listedInAgentConfig(options, saved, draft),
-      carries: (ids, suiteId) => carriesSuite(ids, suiteId, aliases),
-      canonicalIds: (ids) => canonicalSuiteIds(ids ?? [], aliases),
-      without: (ids, suiteId) => withoutSuite(ids, suiteId, aliases),
+      carries: (ids, suiteId) => (ids ?? []).includes(suiteId),
       describe: (id) =>
-        byId.get(id) ??
-        byId.get(aliases.get(id) ?? "") ?? {
+        byId.get(id) ?? {
           id,
           label: id,
           description: "",

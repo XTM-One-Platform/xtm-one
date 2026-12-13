@@ -324,9 +324,8 @@ async def run_general_chat(
             and bool(await managed_groups(db, user_record.id))
         ),
     )
-    # A merged group (design, web, cti, files) wires under the former
-    # ids its functions are built from; a row or a session naming either form
-    # gets the same tools.
+    # A group wired function by function (design, web, cti, files, platform)
+    # adds its sub-suite keys, the checks below build from (``builtin_tool_wiring``).
     from app.services.builtin_tool_wiring import builtin_wiring_keys
 
     ga_builtin_tool_ids = builtin_wiring_keys(ga_builtin_tool_ids, None)

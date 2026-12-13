@@ -285,7 +285,6 @@ export function GeneralAssistantSection({
     offered: offeredBuiltinTools,
     describe: describeBuiltinTool,
     carries: carriesBuiltin,
-    canonicalIds: canonicalBuiltinIds,
     isReady: builtinToolsReady,
     isError: builtinToolsFailed,
   } = useBuiltinTools();
@@ -295,7 +294,7 @@ export function GeneralAssistantSection({
   // Until the registry is known nothing can be judged "not offered": an empty
   // list here would offer a remove button on every tool the GA carries.
   const unofferedBuiltinIds = builtinToolsReady
-    ? canonicalBuiltinIds(gaBuiltinToolIds).filter((id) => !offeredBuiltinIds.has(id))
+    ? gaBuiltinToolIds.filter((id) => !offeredBuiltinIds.has(id))
     : [];
 
   // The GA chat model is read-only when pinned via DEFAULT_GENERAL_ASSISTANT_MODEL
@@ -402,7 +401,7 @@ export function GeneralAssistantSection({
 
   const toggleMcp = (id: string) => setGaMcpIds(toggleArrayItem(gaMcpIds, id));
   const toggleTool = (id: string) => setGaToolIds(toggleArrayItem(gaToolIds, id));
-  const toggleBuiltinTool = (id: string) => setGaBuiltinToolIds(toggleArrayItem(canonicalBuiltinIds(gaBuiltinToolIds), id));
+  const toggleBuiltinTool = (id: string) => setGaBuiltinToolIds(toggleArrayItem(gaBuiltinToolIds, id));
   const toggleKb = (id: string) => setGaKbIds(toggleArrayItem(gaKbIds, id));
   const toggleHandover = (id: string) => {
     const next = toggleArrayItem(gaHandoverIds, id);

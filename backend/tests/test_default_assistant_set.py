@@ -10,10 +10,10 @@ from app.agents.builtin_agents import BUILTIN_AGENTS
 from app.models.general_assistant_config import (
     ADMIN_ONLY_GA_BUILTIN_TOOL_IDS,
     DEFAULT_GA_BUILTIN_TOOL_IDS,
-    GENERAL_ASSISTANT_BUILTIN_TOOL_IDS,
+    GENERAL_ASSISTANT_BUILTIN_GROUP_IDS,
     general_assistant_turn_tools,
 )
-from app.services.builtin_tool_wiring import PLATFORM_ADMIN_FUNCTIONS, sub_suite_group, caller_may_run
+from app.services.builtin_tool_wiring import PLATFORM_ADMIN_FUNCTIONS, caller_may_run
 
 #: The default set as groups (the consolidation assessment, section 8, with
 #: Sam's decision 2: the platform group stays on by default).
@@ -32,10 +32,6 @@ PINNED_GROUPS = {
 }
 
 
-def _groups(ids):
-    return {sub_suite_group(tool_id) or tool_id for tool_id in ids}
-
-
 def _ctem():
     return next(agent for agent in BUILTIN_AGENTS if agent["slug"] == "ctem-assistant")
 
@@ -50,29 +46,33 @@ def _migration():
 
 
 def test_the_default_set_is_pinned():
-    assert _groups(DEFAULT_GA_BUILTIN_TOOL_IDS) == PINNED_GROUPS
+    assert set(DEFAULT_GA_BUILTIN_TOOL_IDS) == PINNED_GROUPS
 
 
 def test_the_ctem_assistant_carries_exactly_the_default_set():
-    assert list(_ctem()["builtin_tool_ids"]) == list(DEFAULT_GA_BUILTIN_TOOL_IDS)
+    assert set(_ctem()["builtin_tool_ids"]) == set(DEFAULT_GA_BUILTIN_TOOL_IDS)
 
 
 def test_the_general_assistant_offers_every_default_tool():
-    assert set(DEFAULT_GA_BUILTIN_TOOL_IDS) <= set(GENERAL_ASSISTANT_BUILTIN_TOOL_IDS)
+    assert set(DEFAULT_GA_BUILTIN_TOOL_IDS) <= set(GENERAL_ASSISTANT_BUILTIN_GROUP_IDS)
 
 
 def test_a_non_admin_turn_drops_platform_insights_and_the_admin_platform_functions():
     turn = general_assistant_turn_tools(list(DEFAULT_GA_BUILTIN_TOOL_IDS), is_admin=False)
     assert not set(turn) & ADMIN_ONLY_GA_BUILTIN_TOOL_IDS
     # The platform group stays (decision 2), its admin-only functions are not offered.
-    assert "agent_builder" in turn
+    assert "platform" in turn
     assert not any(caller_may_run(fn, is_admin=False) for fn in PLATFORM_ADMIN_FUNCTIONS)
     assert all(caller_may_run(fn, is_admin=True) for fn in PLATFORM_ADMIN_FUNCTIONS)
 
 
 def test_the_migration_adds_what_the_default_set_gained():
+    # The migration wrote the ids of its day; u5257bltnids01 rewrote them into their groups.
+    from app.core.migration_builtin_fold import canonical_builtin_selection
+
     migration = _migration()
-    assert set(migration.ADDED_TOOL_IDS) <= set(DEFAULT_GA_BUILTIN_TOOL_IDS)
+    added, _allowed = canonical_builtin_selection(list(migration.ADDED_TOOL_IDS), None)
+    assert set(added) <= set(DEFAULT_GA_BUILTIN_TOOL_IDS)
     for tool_id, group in migration.ADDED_TOOL_IDS.items():
         assert (sub_suite_group(tool_id) or tool_id) == group
 

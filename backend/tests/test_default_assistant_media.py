@@ -20,7 +20,7 @@ import pytest
 from app.agents.builtin_agents import (
     BUILTIN_AGENTS,
     BUILTIN_SKILLS,
-    DEFAULT_ASSISTANT_MEDIA_TOOL_IDS,
+    DEFAULT_ASSISTANT_MEDIA_GROUPS,
     DEFAULT_ASSISTANT_SLUGS,
 )
 
@@ -43,15 +43,15 @@ def _skill(slug: str) -> dict:
 @pytest.mark.parametrize("slug", DEFAULT_ASSISTANT_SLUGS)
 def test_every_default_assistant_carries_the_media_tools(slug):
     tools = _agent(slug)["builtin_tool_ids"]
-    missing = [tool for tool in DEFAULT_ASSISTANT_MEDIA_TOOL_IDS if tool not in tools]
+    missing = [tool for tool in (*DEFAULT_ASSISTANT_MEDIA_GROUPS, "design") if tool not in tools]
     assert not missing, f"{slug} lacks {missing!r}"
     assert len(tools) == len(set(tools)), f"{slug} lists a tool twice"
 
 
 def test_the_media_tools_are_the_ones_the_general_assistant_may_carry():
-    from app.models.general_assistant_config import GENERAL_ASSISTANT_BUILTIN_TOOL_IDS
+    from app.models.general_assistant_config import GENERAL_ASSISTANT_BUILTIN_GROUP_IDS
 
-    assert set(DEFAULT_ASSISTANT_MEDIA_TOOL_IDS) <= set(GENERAL_ASSISTANT_BUILTIN_TOOL_IDS)
+    assert set(DEFAULT_ASSISTANT_MEDIA_GROUPS) <= set(GENERAL_ASSISTANT_BUILTIN_GROUP_IDS)
 
 
 def test_every_assistant_a_vertical_routes_to_is_a_default_assistant():
@@ -91,7 +91,7 @@ def test_the_ctem_assistant_carries_every_skill_of_the_general_assistant():
 def test_a_new_general_assistant_writes_reports():
     from app.models.general_assistant_config import DEFAULT_GA_BUILTIN_TOOL_IDS
 
-    assert set(DEFAULT_ASSISTANT_MEDIA_TOOL_IDS) <= set(DEFAULT_GA_BUILTIN_TOOL_IDS)
+    assert set(DEFAULT_ASSISTANT_MEDIA_GROUPS) <= set(DEFAULT_GA_BUILTIN_TOOL_IDS)
 
 
 def _migration():

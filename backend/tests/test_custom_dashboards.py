@@ -516,13 +516,13 @@ def test_every_agentic_entry_point_wires_the_suite():
 def test_the_suite_is_a_known_builtin_tool_id_everywhere():
     from app.models.general_assistant_config import (
         DEFAULT_GA_BUILTIN_TOOL_IDS,
-        GENERAL_ASSISTANT_BUILTIN_TOOL_IDS,
+        GENERAL_ASSISTANT_BUILTIN_GROUP_IDS,
     )
     from app.services.builtin_tool_catalog import build_builtin_tool_catalog
     from app.services.builtin_tools.agent_builder import _VALID_BUILTIN_TOOL_IDS
 
     assert "custom_dashboards" in _VALID_BUILTIN_TOOL_IDS
-    assert "custom_dashboards" in GENERAL_ASSISTANT_BUILTIN_TOOL_IDS
+    assert "custom_dashboards" in GENERAL_ASSISTANT_BUILTIN_GROUP_IDS
     # On by default, as the deck and video tools: the Dashboard Studio needs an assistant out of the box.
     assert "custom_dashboards" in DEFAULT_GA_BUILTIN_TOOL_IDS
     names = [tool["name"] for tool in build_builtin_tool_catalog()["custom_dashboards"]]
