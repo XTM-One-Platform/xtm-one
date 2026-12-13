@@ -101,7 +101,7 @@ class OrganizationContextSync(Base):
     __tablename__ = "organization_context_syncs"
     __table_args__ = (
         CheckConstraint(
-            "frequency IN ('hourly', 'daily', 'weekly')", name="ck_organization_context_syncs_frequency_valid"
+            "frequency IN ('once', 'hourly', 'daily', 'weekly')", name="ck_organization_context_syncs_frequency_valid"
         ),
         CheckConstraint("direction IN ('inbound', 'outbound')", name="ck_organization_context_syncs_direction_valid"),
         Index("ix_organization_context_syncs_due", "enabled", "next_run_at"),
@@ -133,6 +133,7 @@ class OrganizationContextSync(Base):
     outbound_ids: Mapped[dict[str, str]] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
+    #: ``once`` (#5308: runs at save, then stays listed with no next run), ``hourly``, ``daily`` or ``weekly``.
     frequency: Mapped[str] = mapped_column(String(16), nullable=False, default="daily")
     #: Hour and minute of the run in ``timezone`` (the hour is ignored hourly).
     hour: Mapped[int] = mapped_column(Integer, nullable=False, default=6, server_default=text("6"))

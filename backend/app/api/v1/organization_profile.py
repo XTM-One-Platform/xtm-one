@@ -2817,7 +2817,8 @@ class OrganizationSyncRequest(BaseModel):
     #: inbound: the platform is the master; outbound: the XTM One list is (#1134 S3, GET /syncs/directions).
     #: Omitted: the stored direction is kept (inbound for a new sync), so an edit never resets an outbound sync.
     direction: Literal["inbound", "outbound"] | None = None
-    frequency: Literal["hourly", "daily", "weekly"] = "daily"
+    #: ``once`` (#5308): run at save, then listed with no next run; editable to a repeating schedule.
+    frequency: Literal["once", "hourly", "daily", "weekly"] = "daily"
     hour: int = 6
     minute: int = 0
     #: 0 Monday ... 6 Sunday (weekly).

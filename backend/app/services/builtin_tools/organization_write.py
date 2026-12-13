@@ -924,7 +924,7 @@ def build_organization_context_write_tools(
 
     _import_sources = sorted({s for sources in SECTION_SOURCES.values() for s in sources})
     _section = {"type": "string", "enum": list(ROW_SECTIONS)}
-    from app.services.inventory.sync import ALL_SECTIONS, SYNCABLE_SECTIONS
+    from app.services.inventory.sync import ALL_SECTIONS, FREQUENCIES, SYNCABLE_SECTIONS
 
     definitions = [
         ToolDefinition(
@@ -1058,7 +1058,11 @@ def build_organization_context_write_tools(
                     },
                     "direction": {"type": "string", "enum": ["inbound", "outbound"]},
                     "run_as": {"type": "string", "description": "Module source: who to act as, me or a user id."},
-                    "frequency": {"type": "string", "enum": ["hourly", "daily", "weekly"]},
+                    "frequency": {
+                        "type": "string",
+                        "enum": list(FREQUENCIES),
+                        "description": "once: run now, kept and editable.",
+                    },
                     "hour": {"type": "integer"},
                     "minute": {"type": "integer"},
                     "weekday": {"type": "integer", "description": "0 Monday to 6 Sunday."},
@@ -1082,7 +1086,7 @@ def build_organization_context_write_tools(
                     "batch_type": {"type": "string"},
                     "remove_gone": {"type": "boolean"},
                     "excluded_external_ids": {"type": "array", "items": {"type": "string"}},
-                    "frequency": {"type": "string", "enum": ["hourly", "daily", "weekly"]},
+                    "frequency": {"type": "string", "enum": list(FREQUENCIES)},
                     "hour": {"type": "integer"},
                     "minute": {"type": "integer"},
                     "weekday": {"type": "integer"},

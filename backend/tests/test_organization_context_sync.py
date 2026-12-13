@@ -103,6 +103,29 @@ def test_an_unknown_time_zone_reads_utc():
     assert str(osync.zone("Nowhere/Land")) == "UTC"
 
 
+def test_a_one_off_sync_runs_at_save_then_has_no_next_run_and_becomes_scheduled_on_edit():
+    # #5308: an import is a sync with the schedule once: queued at save, no next run after it, editable to daily.
+    owner = uuid.uuid4()
+    sync = SimpleNamespace(direction="inbound", outbound_ids={}, excluded_external_ids=[])
+    before = datetime.now(UTC)
+    osync.define(sync, owner_id=owner, section="assets", source="defender", filters={"os": "windows"}, frequency="once")
+    assert sync.frequency == osync.ONCE and sync.next_run_at is not None and sync.next_run_at >= before
+    assert osync.next_run(sync, datetime(2026, 12, 13, 14, 0, tzinfo=UTC)) is None
+    # A one-off that ran keeps no next run; a transient failure still retries within the hour.
+    now = datetime(2026, 12, 13, 14, 0, tzinfo=UTC)
+    assert osync.schedule_after(sync, {"error": None}, prior_attempts=0, now=now) is None
+    retried = {"error": "timed out", "transient": True}
+    assert osync.schedule_after(sync, retried, prior_attempts=0, now=now) == now + osync.RETRY_DELAYS[0]
+    # The same sync edited to daily: same row, same owner, a scheduled next run.
+    osync.define(
+        sync, owner_id=owner, section="assets", source="defender", filters={"os": "linux"}, frequency="daily", hour=6
+    )
+    assert sync.frequency == "daily" and sync.owner_user_id == owner and sync.filters == {"os": "linux"}
+    assert sync.next_run_at is not None and sync.next_run_at > before
+    with pytest.raises(osync.SyncRefusedError, match="Sync all repeats"):
+        osync.validate(section="all", source="", frequency="once", hour=6, minute=0, weekday=0, timezone="UTC")
+
+
 class _Db:
     """The session a run uses: ``get`` answers the owner."""
 

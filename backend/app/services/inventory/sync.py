@@ -4,7 +4,8 @@
 
 A sync is an import of ``organization_context_import`` (one section, one
 platform, its filters, batch type and removal policy) saved with a schedule:
-hourly, daily or weekly at a time in a time zone. The assignment scheduler tick
+once (#5308: queued at save, run once, then listed with no next run until it
+is run or saved again), hourly, daily or weekly at a time in a time zone. The assignment scheduler tick
 runs the due ones (:func:`run_due_syncs`, no new daemon); section ``all`` is
 the global schedule that runs every other enabled sync in order.
 
@@ -113,6 +114,12 @@ class SyncRefusedError(ValueError):
     """A sync definition the API refuses (an unknown section, source or schedule)."""
 
 
+#: The schedules of a sync (#5308): ``once`` runs at save and stays listed, the others repeat.
+FREQUENCIES: tuple[str, ...] = ("once", "hourly", "daily", "weekly")
+#: The one-off schedule (#5308): an import is a sync with this schedule, editable to a repeating one.
+ONCE = "once"
+
+
 #: Most source ids one sync may exclude.
 MAX_EXCLUSIONS = 1000
 
@@ -160,8 +167,10 @@ def validate(
     ):
         reason = outbound.directions(section, source)[1] if section != ALL_SECTIONS else "Sync all has no direction."
         raise SyncRefusedError(f"{section} to {source or 'no source'} cannot be outbound: {reason}")
-    if frequency not in ("hourly", "daily", "weekly"):
-        raise SyncRefusedError("frequency must be hourly, daily or weekly")
+    if frequency not in FREQUENCIES:
+        raise SyncRefusedError("frequency must be once, hourly, daily or weekly")
+    if frequency == ONCE and section == ALL_SECTIONS:
+        raise SyncRefusedError("Sync all repeats: once is a schedule of one section sync")
     if not (0 <= hour <= 23 and 0 <= minute <= 59 and 0 <= weekday <= 6):
         raise SyncRefusedError("hour 0-23, minute 0-59, weekday 0 (Monday) to 6 (Sunday)")
     try:
@@ -229,7 +238,14 @@ def define(
     sync.enabled = enabled
     sync.owner_user_id = owner_id
     sync.paused_reason = ""
-    sync.next_run_at = next_run(sync, datetime.now(UTC)) if enabled else None
+    now = datetime.now(UTC)
+    if not enabled:
+        sync.next_run_at = None
+    elif frequency == ONCE:
+        # #5308: a one-off runs at save (a new import, or an edit of its filters); it is then listed with no next run.
+        sync.next_run_at = now
+    else:
+        sync.next_run_at = next_run(sync, now)
 
 
 def in_scope(section: str, scope: str) -> bool:
@@ -251,8 +267,10 @@ async def global_sync_exists(db: AsyncSession) -> bool:
     return found.first() is not None
 
 
-def next_run(sync: Any, after: datetime) -> datetime:
-    """The first run time of *sync* strictly after *after* (UTC), in the sync's time zone."""
+def next_run(sync: Any, after: datetime) -> datetime | None:
+    """The first run time of *sync* strictly after *after* (UTC), in the sync's time zone; ``None`` once (#5308)."""
+    if sync.frequency == ONCE:
+        return None
     tz = zone(sync.timezone)
     local = after.astimezone(tz)
     if sync.frequency == "hourly":
@@ -327,19 +345,21 @@ def is_interrupted(error: BaseException | None) -> bool:
     return False
 
 
-def schedule_after(sync: Any, result: dict[str, Any] | None, *, prior_attempts: int, now: datetime) -> datetime:
+def schedule_after(sync: Any, result: dict[str, Any] | None, *, prior_attempts: int, now: datetime) -> datetime | None:
     """The next run of *sync* after a run that answered *result*, a retry first when it failed transiently.
 
     A transient failure (:func:`is_transient`) retries after :data:`RETRY_DELAYS` (attempt
     *prior_attempts* + 1), never later than the next scheduled run; the attempt and the retry
     time are written on *result* so the sync row shows them. Any other outcome, or the retries
-    spent, keeps the schedule.
+    spent, keeps the schedule. A one-off (#5308) has no next run: ``None``, its retries apart.
     """
     scheduled = next_run(sync, now)
     result = result if isinstance(result, dict) else None
     if result is None or not result.get("transient") or prior_attempts >= len(RETRY_DELAYS):
         return scheduled
-    retry_at = min(now + RETRY_DELAYS[prior_attempts], scheduled)
+    retry_at = now + RETRY_DELAYS[prior_attempts]
+    if scheduled is not None:
+        retry_at = min(retry_at, scheduled)
     result["retry_attempt"] = prior_attempts + 1
     result["retry_at"] = retry_at.isoformat()
     return retry_at
