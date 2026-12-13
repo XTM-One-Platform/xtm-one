@@ -64,6 +64,8 @@ export function CaseRemediationDecision({
   const options = remediationOptionLines(history).map(parseRemediationOption);
   // The option the decision chose, by the record (else the case event); a free-text answer chose none.
   const decided = record ? record.status === "answered" || record.status === "passed_automatically" : gate?.to === "answered" || gate?.to === "passed_automatically";
+  // Closed whatever the outcome (answered, passed, expired, cancelled): one line, never an option list.
+  const closed = record ? record.status !== "waiting" : !!gate && gate.to !== "waited";
   const chosenRaw = record?.option?.key ?? (decided ? gate?.evidence : null) ?? null;
   const chosenKey = chosenRaw && !freeTextAnswer(chosenRaw) ? chosenRaw : null;
   // By the option line's key, else (the markdown note writes no key, #4361) the record's label or the note's headline.
@@ -141,9 +143,9 @@ export function CaseRemediationDecision({
             {t_i18n("A person decides it: the decision is in their Waiting for you list.")}
           </p>
         )}
-        {/* Not decided and no decision card to answer it on: the options read as cards. A decided gate never
-            lists them, on the card or behind Details: its line names the option picked. */}
-        {options.length > 0 && !decided && !(waiting && item && !applying.applying) && <RemediationOptionCards options={options} />}
+        {/* Still open and no decision card to answer it on: the options read as cards. A closed gate (answered,
+            passed, expired, cancelled) never lists them, on the card or behind Details: its line says the outcome. */}
+        {options.length > 0 && !closed && !(waiting && item && !applying.applying) && <RemediationOptionCards options={options} />}
       </CardContent>
     </Card>
   );

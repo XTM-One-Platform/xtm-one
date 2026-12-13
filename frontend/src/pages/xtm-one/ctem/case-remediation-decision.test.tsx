@@ -190,6 +190,26 @@ describe("CaseRemediationDecision", () => {
     expect(cards[0].querySelector('[data-fact="time_to_apply"]')?.textContent).toBe("Time to apply2 days");
     expect(cards.every((card) => !card.hasAttribute("data-chosen") && !card.hasAttribute("data-dimmed"))).toBe(true);
   });
+
+  it("lists no option once the decision was cancelled or expired: the line says the outcome", () => {
+    const { unmount } = renderWithProviders(
+      <CaseRemediationDecision caseId="c1" history={[NOTE, ev({ kind: "gate", from: "ctem.remediation.decision", to: "cancelled" })]} />,
+    );
+    expect(screen.getByTestId("ctem-case-remediation-outcome")).toBeTruthy();
+    expect(screen.queryByTestId("ctem-case-remediation-options")).toBeNull();
+    expect(screen.queryByText("Add a WAF rule")).toBeNull();
+    unmount();
+    const expired = {
+      key: "ctem.remediation.decision", title: null, status: "expired" as const, asked_by_agent: null, asked_of: null,
+      asked_at: "2026-11-23T11:56:00Z", deadline: "2026-11-24T11:56:00Z", answered_at: null, answered_by: null, option: null,
+      comment: null, surface: null, wait_seconds: null, decision_id: null, work_item_id: null, next: null, recorded_on_case: true,
+      reason: null, passed_at: null,
+    };
+    renderWithProviders(<CaseRemediationDecision caseId="c1" history={[NOTE]} gates={[expired as never]} />);
+    expect(screen.getByTestId("ctem-case-remediation-record").getAttribute("data-status")).toBe("expired");
+    expect(screen.queryByTestId("ctem-case-remediation-options")).toBeNull();
+    expect(screen.queryByText("Add a WAF rule")).toBeNull();
+  });
 });
 
 describe("case gates", () => {
