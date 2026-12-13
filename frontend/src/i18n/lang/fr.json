@@ -24722,5 +24722,6 @@
   "Confidence medium: reported by two independent views, nothing proves it on your side yet": "Confiance moyenne : signalé par deux vues indépendantes, rien ne le prouve encore chez vous",
   "Confidence low: reported by one view only, nothing proves it on your side yet": "Confiance faible : signalé par une seule vue, rien ne le prouve encore chez vous",
   "In scope with no asset matched: an analyst hunts this threat for a PIR, so the case opened on the threat itself": "Dans le périmètre sans actif correspondant : un analyste chasse cette menace pour un PIR, le dossier s’est donc ouvert sur la menace elle-même",
-  "In scope with no asset matched: it joined an open case already covering the same subject, which was in scope": "Dans le périmètre sans actif correspondant : il a rejoint un dossier ouvert qui couvrait déjà le même sujet et qui était dans le périmètre"
+  "In scope with no asset matched: hits on a threat hunted for a PIR join that threat's open case": "Dans le périmètre sans actif correspondant : les résultats sur une menace chassée pour un PIR rejoignent le dossier ouvert de cette menace",
+  "In scope: it joined the open case already covering the same fix, so its admission threshold was not applied": "Dans le périmètre : il a rejoint le dossier ouvert qui couvrait déjà le même correctif, son seuil d’admission ne s’est donc pas appliqué"
 }
