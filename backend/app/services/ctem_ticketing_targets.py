@@ -1,22 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""Named ticketing targets and their routing (#5153, slice 5 of #5147; ``dev-docs/ctem-ticketing.md`` section 1bis).
+"""The routing of a case's tickets to the ticket behaviours (#5153, #5258; ``dev-docs/ctem-ticketing.md`` 1bis).
 
-An organization declares named targets (``OrganizationProfile.ticketing.targets``):
-an integration and where it files (a Jira project, a ServiceNow assignment group, a
-GitHub repository fixed or the repository the finding is on), each with its own
-sync settings. A case's assets are routed to targets, in order:
+An organization holds one Default ticket behaviour and at most one per team
+(``services/ctem_ticket_behaviors.py``): an integration and where it files (a Jira
+project, a ServiceNow assignment group, a GitHub repository fixed or the repository
+the finding is on), each with its own ticket behaviour and eligibility. A case's
+assets are routed to the behaviour of the asset's owning team (the effective owner
+group of ``organization_asset_owners``), else to the Default.
 
-1. the target of the asset's owning team (``NamedTicketingTarget.owner_group``,
-   the effective owner group of ``organization_asset_owners``);
-2. else the first ordered rule (``TicketingRule``) whose conditions all hold
-   (asset group, asset type, finding source);
-3. else the default target (``TicketingTarget.default``).
-
-One ticket per (case, target), never per asset: the assets routed to a target are
-listed on its one ticket, grouped by owner, and a list too long for the ticket body
-is attached as a CSV (:func:`assets_block`). The legacy single target is the
-default target (the migration: nothing changes until a target or a rule is added).
+One ticket per (case, behaviour), never per asset: the assets routed to a behaviour
+are listed on its one ticket, grouped by owner, and a list too long for the ticket
+body is attached as a CSV (:func:`assets_block`). With no team behaviour the Default
+is the single target and the case syncs as it always did.
 
 :func:`route` and :func:`assets_block` are pure; :class:`GitHubIssuesAdapter` is the
 GitHub provider of the ticketing contract (``ctem_ticketing.TicketingAdapter``).
@@ -32,7 +28,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
-from app.services.organization.profile import NamedTicketingTarget, TicketingTarget
+from app.services.ctem_ticket_behaviors import DEFAULT_ID, Behavior, TicketBehaviors
 
 #: A per-target correlation suffix keeps one ticket per (case, target): ``xtm-ctem-<case16>`` + ``-<target>``.
 TARGET_SEPARATOR = "-"
@@ -60,48 +56,34 @@ class AssetFacts:
 
 @dataclass
 class Routed:
-    """The assets one target takes, and why (``owner``, ``rule:<index>``, ``default``)."""
+    """The assets one behaviour takes, and why (``owner`` or ``default``)."""
 
-    target: NamedTicketingTarget
+    target: Behavior
     reason: str
     assets: list[AssetFacts] = field(default_factory=list)
 
 
-def _rule_holds(rule: Any, asset: AssetFacts) -> bool:
-    if rule.asset_group and rule.asset_group not in asset.groups:
-        return False
-    if rule.asset_type and rule.asset_type.casefold() != asset.asset_type.casefold():
-        return False
-    return not (rule.finding_source and rule.finding_source.casefold() != asset.finding_source.casefold())
-
-
-def target_for(ticketing: TicketingTarget, asset: AssetFacts) -> tuple[NamedTicketingTarget | None, str]:
-    """The one target *asset* routes to and why: owning team's target, else the first rule that holds, else default."""
-    targets = ticketing.all_targets()
+def target_for(behaviors: TicketBehaviors, asset: AssetFacts) -> tuple[Behavior | None, str]:
+    """The one behaviour *asset* routes to and why: its owning team's configured behaviour, else the Default."""
     if asset.owner_group:
-        owned = next((t for t in targets if t.owner_group and t.owner_group == asset.owner_group), None)
-        if owned is not None:
+        owned = behaviors.for_team(asset.owner_group)
+        if owned is not None and owned.configured:
             return owned, "owner"
-    for index, rule in enumerate(ticketing.rules):
-        if _rule_holds(rule, asset):
-            chosen = ticketing.target(rule.target)
-            if chosen is not None:
-                return chosen, f"rule:{index}"
-    return ticketing.default(), "default"
+    return behaviors.default(), "default"
 
 
-def route(ticketing: TicketingTarget, assets: Sequence[AssetFacts]) -> list[Routed]:
-    """The targets a case's *assets* route to, each with its assets, in first-routed order (one ticket each).
+def route(behaviors: TicketBehaviors, assets: Sequence[AssetFacts]) -> list[Routed]:
+    """The behaviours a case's *assets* route to, each with its assets, in first-routed order (one ticket each).
 
-    A case with no asset (an exposure on no listed member) takes the default target
-    alone. An asset no target takes (no default declared) is left out.
+    A case with no asset (an exposure on no listed member) takes the Default alone. An
+    asset no behaviour takes (no team behaviour and an empty Default) is left out.
     """
     if not assets:
-        default = ticketing.default()
+        default = behaviors.default()
         return [Routed(default, "default")] if default is not None else []
     out: dict[str, Routed] = {}
     for asset in assets:
-        chosen, reason = target_for(ticketing, asset)
+        chosen, reason = target_for(behaviors, asset)
         if chosen is None:
             continue
         routed = out.setdefault(chosen.id, Routed(chosen, reason))
@@ -109,13 +91,13 @@ def route(ticketing: TicketingTarget, assets: Sequence[AssetFacts]) -> list[Rout
     return list(out.values())
 
 
-def correlation_for(case_correlation: str, target_id: str, *, legacy: bool) -> str:
-    """The correlation of the (case, target) ticket: the case's own for the legacy default, else suffixed.
+def correlation_for(case_correlation: str, target_id: str) -> str:
+    """The correlation of the (case, behaviour) ticket: the case's own for the Default, else suffixed by its id.
 
-    Keeping the legacy target on the case's own correlation means every ticket opened
-    before #5153 is found again: the migration opens no second ticket.
+    The Default keeps the case's own correlation, so every ticket opened before a team
+    behaviour existed is found again: no second ticket.
     """
-    return case_correlation if legacy else f"{case_correlation}{TARGET_SEPARATOR}{target_id}"
+    return case_correlation if target_id == DEFAULT_ID else f"{case_correlation}{TARGET_SEPARATOR}{target_id}"
 
 
 def grouped_by_owner(assets: Iterable[AssetFacts]) -> list[tuple[str, list[str]]]:
@@ -171,9 +153,9 @@ def assets_block(assets: Sequence[AssetFacts], *, limit: int = INLINE_ASSET_LIMI
     return lines, assets_csv(assets)
 
 
-def uses_named_targets(ticketing: TicketingTarget) -> bool:
-    """Whether routing applies (#5153): a named target or a rule exists; else the legacy single-target sync, as before."""
-    return bool(ticketing.targets or ticketing.rules)
+def uses_team_behaviors(behaviors: TicketBehaviors) -> bool:
+    """Whether routing applies: a team behaviour opens tickets; else the Default is the single target, as before."""
+    return any(b.configured for b in behaviors.teams)
 
 
 def _norm(value: object) -> str:
@@ -314,15 +296,14 @@ class Rebound:
     skipped: list[tuple[str, str]] = field(default_factory=list)
 
 
-async def rebind_ticketing_capability(db: Any, ticketing: TicketingTarget | None) -> Rebound:
-    """Bind the Ticketing slot of every fleet member that has one to the integrations of the targets.
+async def rebind_ticketing_capability(db: Any, ticketing: TicketBehaviors | None) -> Rebound:
+    """Bind the Ticketing slot of every fleet member that has one to the integrations of the ticket behaviours.
 
-    Runs on a save of the organization profile that changes the ticketing (the
-    caller commits). The legacy single target counts as the default target; with no
-    target at all every ticketing-typed binding is removed (the row reads Not
+    Runs on every write of a ticket behaviour (the caller commits). With no
+    configured behaviour every ticketing-typed binding is removed (the row reads Not
     configured, never a free bind). An integration that no longer exists is left
     out; a non-company-managed one is skipped on a company-managed agent (named in
-    ``skipped``). The audit trail is the profile version itself.
+    ``skipped``). The audit trail is the behaviour write's audit entry.
     """
     from sqlalchemy import select
 

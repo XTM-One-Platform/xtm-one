@@ -103,6 +103,21 @@ query); `PUT /intake/{integration_id}` `{"enabled": bool}` switches it. The
 filter (`FindingFilter`, `filter_clauses`) is the one the distributors'
 preview and push use.
 
+`POST /intake/{integration_id}/read-now` (administrators, #5342) starts the
+findings read of one GitHub or GitLab integration now, detached, through the
+daily read's code path (`ctem_code_findings_sync.start_read_now`, then
+`sync_provider(..., only=integration_id)`): 202 with the job, the run recorded
+on the intake row (the Sources row) as the daily read records it. One read of a
+provider runs at a time: the running lock `ctem:code-findings:running:<provider>`
+(Redis, the job as value, released at the end, expiring after 3 hours) is
+taken by the daily read and by a read-now; a read-now while it is held answers
+409 with the running job, a daily read steps aside and comes back an hour
+later. 409 also for an intake off, an integration taken off the code findings
+source (the daily read skips it too) or an integration not connected, 400 for a
+provider no findings reader reads, 404 for an unknown integration, 503 without
+Redis. The agent side is `run_ctem_findings_reader(integration_id)` of the
+signals tile (a write, administrators).
+
 ## Assets from findings (#5219)
 
 A findings reader keeps what it read whatever the inventory holds: no asset
