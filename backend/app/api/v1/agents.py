@@ -875,10 +875,7 @@ async def create_agent(
         disable_chat=body.disable_chat,
         hide_runs=body.hide_runs,
     )
-    # A [DEPRECATED] built-in id is stored as its group.
-    from app.services.builtin_tool_aliases import fold_builtin_selection
-
-    fold_builtin_selection(agent)
+    _builtin_tool_ids_or_422(agent)
     await apply_group_share_fields(db, agent, body, partial=False)
     await apply_user_share_fields(db, agent, body, partial=False)
     db.add(agent)
@@ -1581,22 +1578,25 @@ def _builtin_allowed_enabled_or_422(agent: Any, before_allowed: Any) -> None:
     back unchanged) goes with its group.
     """
     from app.services.builtin_allowed_tools import not_enabled_written_or_pruned
-    from app.services.builtin_tool_aliases import canonical_builtin_selection
 
-    before = canonical_builtin_selection(list(agent.builtin_tool_ids or []), before_allowed)[1]
-    refusal = not_enabled_written_or_pruned(agent, before)
+    refusal = not_enabled_written_or_pruned(agent, before_allowed or None)
     if refusal:
         raise HTTPException(status_code=422, detail=refusal)
 
 
-def _canonical_builtin(agent) -> tuple[list[str], dict[str, list[str]] | None]:
-    """The agent's built-in selection as the builder shows it: a [DEPRECATED]
-    id folded into its group, scoped to what it granted."""
-    from app.services.builtin_tool_aliases import canonical_builtin_selection
+def _builtin_tool_ids_or_422(agent: Any) -> None:
+    """Refuse an id that is no built-in group (#5257: no former id is folded)."""
+    from app.services.builtin_allowed_tools import BuiltinToolIdsError, validate_builtin_tool_ids
 
-    return canonical_builtin_selection(
-        list(agent.builtin_tool_ids or []), getattr(agent, "builtin_allowed_tools", None)
-    )
+    try:
+        agent.builtin_tool_ids = validate_builtin_tool_ids(agent.builtin_tool_ids)
+    except BuiltinToolIdsError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def _canonical_builtin(agent) -> tuple[list[str], dict[str, list[str]] | None]:
+    """The agent's built-in selection as stored."""
+    return list(agent.builtin_tool_ids or []), getattr(agent, "builtin_allowed_tools", None) or None
 
 
 #: The fields an explicit null clears: removing the last Scope(s) entry,
@@ -2215,12 +2215,8 @@ async def update_agent(
                 continue
             setattr(agent, nullable_field, raw)
 
-    # A [DEPRECATED] built-in id is stored as its group, so a save from the
-    # builder never keeps the former id next to it.
     if {"builtin_tool_ids", "builtin_allowed_tools"} & body.model_fields_set:
-        from app.services.builtin_tool_aliases import fold_builtin_selection
-
-        fold_builtin_selection(agent)
+        _builtin_tool_ids_or_422(agent)
         _builtin_allowed_enabled_or_422(agent, allowed_before_write)
 
     # An allow-list under the shared ``openapi`` provider is split per
