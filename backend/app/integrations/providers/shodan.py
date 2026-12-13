@@ -326,9 +326,11 @@ def build_tools(
         page = max(page, 1)
         params: dict[str, Any] = {"query": query, "page": page}
         # Shodan refuses fields with minify=true (400 "Fields and minify are
-        # mutually exclusive"): fields wins and minify is not sent with it.
+        # mutually exclusive"), and a missing minify counts as true: fields
+        # wins and minify=false is sent with it.
         if fields:
             params["fields"] = fields
+            params["minify"] = "false"
         else:
             params["minify"] = "true" if minify else "false"
         if facets:
@@ -1001,7 +1003,7 @@ def build_tools(
                     "page": {**_int, "description": "Result page, 100 per page (default 1)", "default": 1},
                     "minify": {
                         **_bool,
-                        "description": "Truncate large banner fields (default true); not sent when fields is set",
+                        "description": "Truncate large banner fields (default true); false when fields is set",
                         "default": True,
                     },
                     "fields": {

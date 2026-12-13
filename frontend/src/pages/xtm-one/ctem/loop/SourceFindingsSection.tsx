@@ -5,10 +5,11 @@
  * one row per finding, paged, sorted and filtered on the server (`GET /exposure-findings/by-source`), so a source of
  * thousands of findings stays one bounded read. Export reads every match, never the page alone.
  *
- * Shown by default: the finding, its type, its trigger path, its severity, its asset, the case it joined (with the
- * case state) and its last sighting, newest first. Behind Columns: the CVE or indicator key, its state at the source
- * and its first sighting. A column empty on every row of the page is left out (no empty column on screen). A row whose
- * finding joined a case opens that case (the whole row, never a link in a cell, #12070).
+ * Shown by default: the finding, its state at the source (#5287, the shared Finding state column), its type, its
+ * trigger path, its severity, its asset, the case it joined (with the case state, headed "Case (state)") and its last
+ * sighting, newest first. Behind Columns: the CVE or indicator key and its first sighting. A column empty on every
+ * row of the page is left out (no empty column on screen). A row whose finding joined a case opens that case (the
+ * whole row, never a link in a cell, #12070).
  */
 import { useSearchParams } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -28,6 +29,7 @@ import { readTableState, storedPageSize } from "@/lib/data-table-state";
 import { caseDetailPath } from "../cases-kanban";
 import { CASE_STATE_LABEL, CaseStateChip } from "../cases-shared";
 import { severityLabelKey } from "../ctem-viz";
+import { findingStateColumn, findingStateFilter } from "../finding-state";
 import { findingValue } from "../finding-value";
 import { nonEmptyColumns } from "./source-findings";
 import { FINDING_KIND_ONE_LABEL, findingKindOneLabel } from "./signals-sources-model";
@@ -39,8 +41,6 @@ const DEFAULT_SORT = { key: "last_seen", direction: "desc" } as const;
 /** Rows one Export read asks for; Export pages until every match is read. */
 const EXPORT_PAGE = 500;
 
-/** The state of a finding at its source, as the table names it. @i18n-keys */
-const FINDING_STATE_LABEL = { open: "Open (finding)", fixed: "Fixed (finding)" } as const satisfies Record<string, string>;
 /** The severities a finding carries, most severe first (the filter's order). */
 const SEVERITIES = ["critical", "high", "medium", "low"] as const;
 
@@ -114,6 +114,7 @@ export function SourceFindingsSection({
       csv: (f) => findingValue(f),
       cell: (f) => <TruncatedText text={findingValue(f)} className="block" />,
     },
+    findingStateColumn<ExposureFindingRow>(t_i18n),
     {
       key: "kind",
       header: "Type",
@@ -154,7 +155,8 @@ export function SourceFindingsSection({
     },
     {
       key: "case",
-      header: "Case",
+      // The case this finding joined, with the case's own state: never the finding's (#5287).
+      header: "Case (state)",
       csv: (f) => (f.case ? `${f.case.title} (${f.case.state})` : ""),
       cell: (f) =>
         f.case ? (
@@ -182,15 +184,6 @@ export function SourceFindingsSection({
       header: "CVE or indicator",
       csv: (f) => f.finding_key,
       cell: (f) => <TruncatedText text={f.finding_key} className="block max-w-[14rem] font-mono" />,
-      hideable: true,
-      defaultHidden: true,
-    },
-    {
-      key: "state",
-      header: "State",
-      sortValue: (f) => f.state,
-      csv: (f) => f.state,
-      cell: (f) => <span className="whitespace-nowrap">{t_i18n(FINDING_STATE_LABEL[f.state as keyof typeof FINDING_STATE_LABEL] ?? f.state)}</span>,
       hideable: true,
       defaultHidden: true,
     },
@@ -224,7 +217,7 @@ export function SourceFindingsSection({
           defaultPageSize={PAGE_SIZE}
           searchPlaceholder={t_i18n("Search findings by title, key or asset")}
           filters={[
-            { key: "state", label: "State", options: Object.entries(FINDING_STATE_LABEL).map(([value, label]) => ({ value, label: t_i18n(label) })) },
+            findingStateFilter<ExposureFindingRow>(t_i18n),
             { key: "kind", label: "Type", options: Object.entries(FINDING_KIND_ONE_LABEL).map(([value, label]) => ({ value, label: t_i18n(label) })) },
             { key: "severity", label: "Severity", options: SEVERITIES.map((value) => ({ value, label: t_i18n(severityLabelKey(value)) })) },
           ]}
