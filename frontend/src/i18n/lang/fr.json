@@ -22297,7 +22297,6 @@
   "Without a resync, the cases recompute is held for one interval: the list stays empty until you resync or run a recompute.": "Sans resynchronisation, le recalcul des cas est suspendu pendant un intervalle : la liste reste vide jusqu'à une resynchronisation ou un recalcul lancé à la main.",
   "Value (ROI) restarts from now": "La valeur (ROI) repart de maintenant",
   "Measured since {date} (reset)": "Mesurée depuis le {date} (réinitialisation)",
-  "The person shown leads the case for the team, and every member of the team sees it as theirs.": "La personne affichée pilote le cas pour l'équipe, et chaque membre de l'équipe le voit comme le sien.",
   "The team {team} owns the asset group {group}, which holds {assets} of the {affected, plural, one {# affected asset} other {# affected assets}}.": "L'équipe {team} est responsable du groupe d'actifs {group}, qui contient {assets} des {affected, plural, one {# actif concerné} other {# actifs concernés}}.",
   "The team {team} is set as the owner of {assets} of the {affected, plural, one {# affected asset} other {# affected assets}}.": "L'équipe {team} est définie comme responsable de {assets} des {affected, plural, one {# actif concerné} other {# actifs concernés}}.",
   "The team {team} is set as the owner of {assets, plural, one {# affected asset} other {# affected assets}}.": "L'équipe {team} est définie comme responsable de {assets, plural, one {# actif concerné} other {# actifs concernés}}.",

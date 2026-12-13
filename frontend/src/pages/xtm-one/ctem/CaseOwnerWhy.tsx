@@ -19,12 +19,15 @@ export function CaseOwnerWhy({
   basis,
   contributors,
   personName,
+  teamName = () => null,
   team = null,
 }: {
   basis: CtemCaseOwnerBasis | null | undefined;
   contributors: CtemCaseOwnerContributor[] | undefined;
   personName: (id: string) => string | null;
-  /** The owning team (#2586, `owningTeam`): the basis is then worded for the team and its lead. */
+  /** The name of a team contributor (#5271: a team owns some of the case's assets, no person for it). */
+  teamName?: (id: string) => string | null;
+  /** The owning team (#2586, `owningTeam`): the basis is then worded for the team (#5271: no lead). */
   team?: CtemCaseOwnerTeam | null;
 }) {
   const { t_i18n } = useFormatter();
@@ -49,9 +52,12 @@ export function CaseOwnerWhy({
             <p className="font-medium text-default-primary">{t_i18n("Also involved")}</p>
             <ul className="space-y-0.5">
               {others.map((c) => {
-                const name = personName(c.user_id) ?? t_i18n("A person you cannot see");
+                const key = c.group_id ?? c.user_id ?? "";
+                const name = c.group_id
+                  ? (teamName(c.group_id) ?? t_i18n("Deleted team"))
+                  : ((c.user_id ? personName(c.user_id) : null) ?? t_i18n("A person you cannot see"));
                 return (
-                  <li key={c.user_id} data-testid="ctem-case-owner-contributor">
+                  <li key={key} data-testid="ctem-case-owner-contributor">
                     {c.group ? t_i18n("{name}, owner of the asset group {group}", { name, group: c.group }) : name}
                   </li>
                 );
