@@ -5,10 +5,10 @@ import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/re
 import { MemoryRouter, useLocation } from "react-router-dom";
 
 import { api } from "@/lib/api";
-import { renderWithProviders, testQueryClient } from "@/testing/providers";
+import { renderWithProviders } from "@/testing/providers";
 import type { OrganizationContextResponse } from "@/hooks/api/useOrganizationContextApi";
 import { PRIMARY_ASSET_WIDTHS, OrganizationSection } from "./OrganizationSection";
-import { RESPONSE_TAB_CARDS, RISK_TAB_CARDS } from "@/lib/organization-profile-tabs";
+import { RISK_TAB_CARDS } from "@/lib/organization-profile-tabs";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
@@ -82,13 +82,12 @@ const CONTEXT: OrganizationContextResponse = {
     sub_sector: "",
     regions: ["FR"],
     size: "",
-    primary_assets: [{ name: "Payments", business_service: "Cards", owner: "CISO", criticality: "critical" }],
+    primary_assets: [{ name: "Payments", business_service: "Cards", owner: "CISO", criticality: "critical", opencrq_asset_id: "" }],
     software: [],
     pir_ids: [],
     risk_appetite: { annual_loss_threshold: null, approval_threshold: null },
     loaded_hourly_rate: null,
     currency: "EUR",
-    ticketing: { integration: "", project: "" },
   },
   missing_fields: ["size", "pir_ids", "loaded_hourly_rate"],
 };
@@ -115,10 +114,12 @@ describe("OrganizationSection primary asset widths at 1080 (#1174 UX r2 B1 and B
     const fixed = PRIMARY_ASSET_WIDTHS.select + PRIMARY_ASSET_WIDTHS.name + PRIMARY_ASSET_WIDTHS.criticality + PRIMARY_ASSET_WIDTHS.actions;
     expect((TABLE_AT_1080 - fixed) / 2).toBeGreaterThanOrEqual(120);
   });
-  it("leaves Business service room for its header in read mode", () => {
-    const fixed = PRIMARY_ASSET_WIDTHS.select + PRIMARY_ASSET_WIDTHS.name + PRIMARY_ASSET_WIDTHS.criticality;
+  it("leaves Business service room for its header in read mode and keeps OpenCRQ's header whole", () => {
+    const fixed = PRIMARY_ASSET_WIDTHS.select + PRIMARY_ASSET_WIDTHS.name + PRIMARY_ASSET_WIDTHS.criticality + PRIMARY_ASSET_WIDTHS.opencrq;
     // "Business service" is 94 px of text, plus 24 px of padding and the sort mark.
     expect((TABLE_AT_1080 - fixed) / 2).toBeGreaterThanOrEqual(94 + 24 + 16);
+    // "OpenCRQ" is 56 px of text, plus the padding and the sort mark.
+    expect(PRIMARY_ASSET_WIDTHS.opencrq).toBeGreaterThanOrEqual(56 + 24 + 16);
   });
 });
 
@@ -338,9 +339,9 @@ describe("OrganizationSection", () => {
     expect(missing.textContent).toContain("Loaded hourly rate");
   });
 
-  it("counts and lists only the fields of its own cards on the Risk and on the Response tab (#5151, UX r1 B1 on #5195)", async () => {
+  it("counts and lists only the fields of its own cards on the Risk tab (#5151, UX r1 B1 on #5195; #5258: no profile field on Response)", async () => {
     get.mockImplementation(async (path: string) =>
-      path === "/organization" ? { ...CONTEXT, missing_fields: ["size", "loaded_hourly_rate", "currency", "ticketing.project"] } : [],
+      path === "/organization" ? { ...CONTEXT, missing_fields: ["size", "loaded_hourly_rate", "currency"] } : [],
     );
     renderPage("risk");
     const riskOverview = await screen.findByTestId("settings.organization.overview");
@@ -348,21 +349,7 @@ describe("OrganizationSection", () => {
     const riskMissing = screen.getByTestId("settings.organization.missing");
     expect(riskMissing.textContent).toContain("Loaded hourly rate");
     expect(riskMissing.textContent).not.toContain("Ticketing");
-    expect(screen.getByTestId("settings.organization.overview-response").getAttribute("href")).toBe("/ctem/cases/configuration/response");
-    cleanup();
-    renderWithProviders(
-      <MemoryRouter initialEntries={["/ctem/cases/configuration/response"]}>
-        <OrganizationSection embed={{ cards: RESPONSE_TAB_CARDS, header: true }} />
-      </MemoryRouter>,
-    );
-    const responseOverview = await screen.findByTestId("settings.organization.overview");
-    expect(responseOverview.textContent).toContain("1 field not filled on this page");
-    const responseMissing = screen.getByTestId("settings.organization.missing");
-    expect(responseMissing.textContent).not.toContain("Loaded hourly rate");
-    expect(responseMissing.textContent).not.toContain("Currency");
-    expect(screen.getByTestId("settings.organization.overview-risk").textContent).toBe("2 more on Cases > Configuration > Risk");
-    // Two other pages: a separator between the two links, never one run-on sentence.
-    expect(responseOverview.textContent).toContain("Profile · 2 more on Cases");
+    expect(screen.queryByTestId("settings.organization.overview-response")).toBeNull();
   });
 
   it("names the other page's missing count as a link to where it lives, with no tab bar marker (#5131, UX r1 B2 on #5142)", async () => {
@@ -500,7 +487,7 @@ describe("OrganizationSection", () => {
     const base = get.getMockImplementation()!;
     get.mockImplementation(async (path: string) =>
       path === "/organization"
-        ? { ...CONTEXT, profile: { ...CONTEXT.profile, primary_assets: [{ name: long, business_service: "", owner: "", criticality: "critical" }] } }
+        ? { ...CONTEXT, profile: { ...CONTEXT.profile, primary_assets: [{ name: long, business_service: "", owner: "", criticality: "critical", opencrq_asset_id: "" }] } }
         : base(path),
     );
     renderPage("business");
@@ -509,8 +496,7 @@ describe("OrganizationSection", () => {
     expect(table.dataset.layout).toBe("fixed");
     expect(within(table).getByRole("columnheader", { name: /Primary asset/ }).style.width).toBe("240px");
     expect(within(table).getByRole("columnheader", { name: /Criticality/ }).style.width).toBe("120px");
-    // OpenCRQ has no column of its own: the Source column names it (#5263).
-    expect(within(table).queryByRole("columnheader", { name: /OpenCRQ/ })).toBeNull();
+    expect(within(table).getByRole("columnheader", { name: /OpenCRQ/ }).style.width).toBe("112px");
     expect(within(row).getByText(long)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^Edit Primary assets/ }));
     // The editor keeps the read widths, so the Actions column never leaves the card (#12261 UX r1 B2; was: auto).
@@ -531,9 +517,9 @@ describe("OrganizationSection", () => {
           profile: {
             ...CONTEXT.profile,
             primary_assets: [
-              { name: "Employee  Workstations", business_service: "", owner: "", criticality: "high", source: "opencrq", external_id: "pa-1" },
-              { name: "Payments", business_service: "", owner: "", criticality: "critical", asset_names: ["pay-db"] },
-              { name: "Laptops", business_service: "", owner: "", criticality: "high", source: "opencrq", external_id: "pa-2" },
+              { name: "Employee  Workstations", business_service: "", owner: "", criticality: "high", opencrq_asset_id: "pa-1" },
+              { name: "Payments", business_service: "", owner: "", criticality: "critical", opencrq_asset_id: "", asset_names: ["pay-db"] },
+              { name: "Laptops", business_service: "", owner: "", criticality: "high", opencrq_asset_id: "pa-2" },
             ],
           },
         };
@@ -786,43 +772,6 @@ describe("OrganizationSection", () => {
     expect(rate).not.toHaveAttribute("aria-invalid", "true");
   });
 
-  it("draws a refused ticketing project on its field in the reader's words, never a toast with the backend text (#2887 UX B1)", async () => {
-    put.mockRejectedValue(
-      Object.assign(new Error("ticketing.project: the Jira integration's account lacks BROWSE_PROJECTS, CREATE_ISSUES on the project SEC"), {
-        status: 422,
-        detail: {
-          field: "ticketing.project",
-          code: "grant_jira_create_permission",
-          project: "SEC",
-          message: "ticketing.project: the Jira integration's account lacks BROWSE_PROJECTS, CREATE_ISSUES on the project SEC",
-        },
-      }),
-    );
-    // The app MutationCache raises the global error toast: mount it, so a generic toast would show here (UX A1).
-    renderWithProviders(
-      <MemoryRouter initialEntries={["/ctem/cases/configuration/response"]}>
-        {/* The ticket behaviour card lives on the Response tab since #5151. */}
-        <OrganizationSection embed={{ cards: RESPONSE_TAB_CARDS, header: true }} />
-      </MemoryRouter>,
-      { client: testQueryClient({ appMutationCache: true }) },
-    );
-    await screen.findByTestId("settings.organization.panel-risk");
-    fireEvent.click(screen.getByRole("button", { name: /^Edit$/ }));
-    const project = screen.getByRole("textbox", { name: "Ticketing project" });
-    fireEvent.change(project, { target: { value: "SEC" } });
-    fireEvent.click(screen.getByRole("button", { name: /Save/ }));
-    await waitFor(() => expect(project).toHaveAttribute("aria-invalid", "true"));
-    expect(document.activeElement).toBe(project);
-    expect(
-      screen.getByText("The integration's account cannot create issues in SEC. Give it that permission in Jira, or pick another project."),
-    ).toBeTruthy();
-    expect(screen.queryByText(/BROWSE_PROJECTS/)).toBeNull();
-    expect(screen.queryByText("The organization profile was not saved")).toBeNull();
-    // Edited, the field is no longer marked.
-    fireEvent.change(project, { target: { value: "OPS" } });
-    expect(project).not.toHaveAttribute("aria-invalid", "true");
-  });
-
   it("draws the amount's unit inside the field's own box, hidden from assistive tech (UX round 2 B1)", async () => {
     renderPage("risk");
     await screen.findByTestId("settings.organization.panel-risk");
@@ -929,52 +878,17 @@ describe("OrganizationSection", () => {
     expect(screen.getByRole("button", { name: /^Save/ })).toBeTruthy();
   });
 
-  it("names an OpenCRQ primary asset in the Source column, with no OpenCRQ column or icon of its own (#5263)", async () => {
+  it("marks a primary asset linked to OpenCRQ with a named icon", async () => {
     get.mockImplementation(async (path: string) =>
       path === "/organizations" || path === "/integrations"
         ? []
         : {
             ...CONTEXT,
-            profile: { ...CONTEXT.profile, primary_assets: [{ ...CONTEXT.profile.primary_assets[0], source: "opencrq", external_id: "a-1" }] },
+            profile: { ...CONTEXT.profile, primary_assets: [{ ...CONTEXT.profile.primary_assets[0], opencrq_asset_id: "a-1" }] },
           },
     );
     renderPage("business");
-    const row = await screen.findByTestId("settings.organization.primary-asset-row");
-    expect(within(row.closest("table")!).queryByRole("columnheader", { name: /^OpenCRQ/ })).toBeNull();
-    expect(screen.queryByRole("img", { name: "Linked to OpenCRQ" })).toBeNull();
-    expect(within(row).getByText("OpenCRQ")).toBeTruthy();
-  });
-
-  it("names every source of a merged primary asset in its Source column, as on Assets (#5263)", async () => {
-    get.mockImplementation(async (path: string) =>
-      path === "/organizations" || path === "/integrations"
-        ? []
-        : {
-            ...CONTEXT,
-            profile: { ...CONTEXT.profile, primary_assets: [{ ...CONTEXT.profile.primary_assets[0], source: "manual", sources: ["manual", "opencrq"] }] },
-          },
-    );
-    renderPage("business");
-    const row = await screen.findByTestId("settings.organization.primary-asset-row");
-    expect(within(row).getByText("Entered by hand, OpenCRQ")).toBeTruthy();
-  });
-
-  it("opens a primary asset from a click anywhere on its row, a Not set cell included (Sam, 13 Dec 2026)", async () => {
-    renderPage("business");
-    const row = await screen.findByTestId("settings.organization.primary-asset-row");
-    const blank = within(row).queryAllByText("Not set")[0] ?? within(row).getByText(/^Critical/);
-    fireEvent.click(blank);
-    expect(screen.getByTestId("location-probe").textContent).toMatch(/^\/ctem\/inventory\/primary-assets\/[^/?]+$/);
-  });
-
-  it("filters the primary assets like the assets: Criticality, Source, Business service, Owner and Linked assets (#5263)", async () => {
-    renderPage("business");
-    const card = await screen.findByTestId("settings.organization.primary-assets");
-    await within(card).findByTestId("settings.organization.primary-asset-row");
-    for (const label of ["Criticality", "Source", "Business service", "Owner", "Linked assets"]) {
-      // The filter pill opens a menu (aria-expanded); a column header of the same name only sorts.
-      expect(within(card).getAllByRole("button", { name: label }).some((button) => button.hasAttribute("aria-expanded"))).toBe(true);
-    }
+    expect(await screen.findByRole("img", { name: "Linked to OpenCRQ" })).toBeTruthy();
   });
 
   it("opens in edit mode with the save bar when ?setup=1 asks for it, nothing saved before Save (#5187)", async () => {

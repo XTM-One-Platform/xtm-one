@@ -21,6 +21,7 @@ export interface ProfileLike {
     business_service: string;
     owner: string;
     criticality: string;
+    opencrq_asset_id: string;
     /** The assets and asset groups (by name) the primary asset runs on (#11543, groups apart since #11781). */
     asset_names?: string[];
   } & Provenance)[];
@@ -41,11 +42,6 @@ export interface ProfileLike {
   risk_appetite: { annual_loss_threshold: number | null; approval_threshold: number | null };
   loaded_hourly_rate: number | null;
   currency: string;
-  /**
-   * The ticketing target; `sync` is how CTEM cases sync with it (#917), kept whole through the form. Since #5153
-   * also the named targets, their ordered routing rules and the default target, edited on their own card.
-   */
-  ticketing: TicketingProfile;
   /** Assets with their exposure (#11543); kept whole through the form. */
   assets_exposure?: AssetRow[];
   /** Groups the assets join through their `group` (#11781); kept whole through the form. */
@@ -480,56 +476,6 @@ export interface TicketingSync {
   require_steps: boolean;
 }
 
-/**
- * One named ticketing target (#5153, backend NamedTicketingTarget): an integration and where it files (a Jira
- * project, a ServiceNow assignment group in `project`, a GitHub repository fixed or the finding's), its own sync
- * settings, and the platform group (team) whose cases it takes first.
- */
-export interface NamedTicketingTarget {
-  id: string;
-  name: string;
-  integration: string;
-  project: string;
-  repository_mode: "fixed" | "finding";
-  repository: string;
-  owner_group: string;
-  sync?: Partial<TicketingSync>;
-}
-
-/** One ordered routing rule (#5153, backend TicketingRule): every set condition holds, the first rule wins. */
-export interface TicketingRule {
-  target: string;
-  asset_group: string;
-  asset_type: string;
-  finding_source: string;
-}
-
-/** The ticketing of the profile: the legacy single target and, since #5153, named targets and rules. */
-export interface TicketingProfile {
-  integration: string;
-  project: string;
-  sync?: TicketingSync;
-  targets?: NamedTicketingTarget[];
-  rules?: TicketingRule[];
-  default_target?: string;
-}
-
-/** The id of the legacy single target when routing reads it (backend organization_context.LEGACY_TARGET_ID). */
-export const LEGACY_TARGET_ID = "default";
-
-/** A target id as the backend accepts it: lower-case letters, digits and hyphens, from its name. */
-export function targetIdOf(name: string, taken: readonly string[]): string {
-  const base =
-    name
-      .toLowerCase()
-      .normalize("NFKD")
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 40) || "target";
-  let id = base;
-  for (let n = 2; taken.includes(id); n += 1) id = `${base}-${n}`;
-  return id;
-}
 
 /** The program defaults (doc 34 section 5), the backend's TicketingSync defaults. */
 export const DEFAULT_TICKETING_SYNC: TicketingSync = {
@@ -618,8 +564,8 @@ function cleanStatusMap(map: Record<string, string>): Record<string, string> {
   return cleaned;
 }
 
-/** The sync as saved: trimmed, blank priorities and status rows dropped, labels deduplicated. */
-function cleanTicketingSync(sync: TicketingSync): TicketingSync {
+/** The sync as a ticket behaviour saves it (#5258): trimmed, blank priorities and status rows dropped, labels deduplicated. */
+export function cleanTicketingSync(sync: TicketingSync): TicketingSync {
   const priority_map: Record<string, string> = {};
   for (const [severity, value] of Object.entries(sync.priority_map)) if (value.trim()) priority_map[severity] = value.trim();
   // A field whose every severity is blank is dropped, as the backend does (#4899).
@@ -688,7 +634,6 @@ export const FIELD_LABELS = {
   loaded_hourly_rate: "Loaded hourly rate",
   // Its own key: the shared "Currency" key is a number format in charts (fr "Monétaire").
   currency: "Currency of the amounts",
-  ticketing: "Ticketing target",
 } as const;
 
 /**
@@ -738,14 +683,6 @@ export const FIELD_HELP = {
   currency: {
     helper: "The currency of every amount on this page.",
     info: "ISO 4217 code. Used by the risk quantifier and the ROI figures. Empty: amounts have no currency and agents name it as missing.",
-  },
-  ticketing_integration: {
-    helper: "Where the remediation coordinator opens tickets.",
-    info: "One of your connected ticketing integrations. Empty: fixes are drafted as tickets but nowhere to file them.",
-  },
-  ticketing_project: {
-    helper: "The project or queue tickets go to.",
-    info: "Picked from the integration when it lists projects, typed otherwise. Example: SEC. Empty: the remediation coordinator asks where to file.",
   },
 } as const;
 
@@ -962,7 +899,6 @@ export function toForm(profile: ProfileLike): ProfileForm {
     approval_threshold: numberText(profile.risk_appetite.approval_threshold),
     loaded_hourly_rate: numberText(profile.loaded_hourly_rate),
     currency: profile.currency,
-    ticketing: { ...profile.ticketing, ...(profile.ticketing.sync ? { sync: ticketingSyncOf(profile.ticketing.sync) } : {}) },
     // The #11543 parts have their own editors: the form carries them unchanged so a save never drops them.
     ...(profile.assets_exposure ? { assets_exposure: profile.assets_exposure } : {}),
     ...(profile.asset_groups ? { asset_groups: profile.asset_groups } : {}),
@@ -1065,16 +1001,6 @@ export function fromForm(form: ProfileForm): { profile: ProfileLike } | { invali
         },
         loaded_hourly_rate: parseAmount(form.loaded_hourly_rate, FIELD_LABELS.loaded_hourly_rate, "loaded_hourly_rate"),
         currency: form.currency.trim().toUpperCase(),
-        ticketing: {
-          integration: form.ticketing.integration.trim(),
-          project: form.ticketing.project.trim(),
-          // The sync settings travel with the target: a save never resets them to the defaults (#917).
-          ...(form.ticketing.sync ? { sync: cleanTicketingSync(form.ticketing.sync) } : {}),
-          // The named targets and their routing (#5153) have their own card: carried whole so no other save drops them.
-          ...(form.ticketing.targets ? { targets: form.ticketing.targets } : {}),
-          ...(form.ticketing.rules ? { rules: form.ticketing.rules } : {}),
-          ...(form.ticketing.default_target ? { default_target: form.ticketing.default_target } : {}),
-        },
         // Rows left blank in the editors are dropped, as the primary assets' are (#11543 S3).
         ...(form.assets_exposure ? { assets_exposure: form.assets_exposure.filter((asset) => asset.name.trim()) } : {}),
         ...(form.asset_groups ? { asset_groups: form.asset_groups.filter((group) => group.name.trim()) } : {}),

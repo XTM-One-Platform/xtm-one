@@ -28,14 +28,15 @@ LEGACY = {
     "sub_sector": "",
     "regions": ["FR"],
     "size": "1001-5000",
-    "primary_assets": [{"name": "SCADA", "business_service": "Grid", "owner": "OT", "criticality": "critical"}],
+    "primary_assets": [
+        {"name": "SCADA", "business_service": "Grid", "owner": "OT", "criticality": "critical", "opencrq_asset_id": ""}
+    ],
     "software": [{"product": "Windows Server 2019", "vendor": "Microsoft", "cpe": ""}],
     "pir_ids": ["pir-1"],
     "pir_names": {"pir-1": "Ransomware"},
     "risk_appetite": {"annual_loss_threshold": 2000000.0, "approval_threshold": None},
     "loaded_hourly_rate": None,
     "currency": "EUR",
-    "ticketing": {"integration": "", "project": ""},
 }
 
 

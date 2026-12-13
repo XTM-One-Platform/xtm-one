@@ -212,29 +212,34 @@ def is_platform_source(source: str) -> bool:
     return bool(source) and source not in HAND_SOURCES and not source.startswith(AGENT_SOURCE_PREFIX)
 
 
-def _saved_platform_id(data: Any, saved_key: str, platform: str) -> Any:
-    """A row of a profile version saved before #5263 that names its *platform* row by *saved_key*.
+def _legacy_platform_id(data: Any, legacy_key: str, platform: str) -> Any:
+    """A row saved before #1134 with only *legacy_key* reads as a row of *platform* keyed on that id.
 
-    The key is never a field (#5263: a source is ``source`` plus ``external_id``): it is
-    dropped, and a row with no ``source`` and no ``external_id`` reads as the row of
-    *platform* keyed on it, so an old saved version still parses. The store never
-    serves the key.
+    Only a row with no ``source`` at all is such a row: a row a person typed
+    (``manual``, ``csv``, ``api``) or an agent wrote keeps its source and
+    carries *legacy_key* as a link only, so a link set by the OpenCRQ
+    reconcile never hands a typed row to a sync that may remove it (#1473).
     """
-    if not isinstance(data, dict) or saved_key not in data:
+    if not isinstance(data, dict):
+        return data
+    legacy = str(data.get(legacy_key) or "").strip()
+    if not legacy or str(data.get("external_id") or "").strip():
+        return data
+    if str(data.get("source") or "").strip():
         return data
     data = dict(data)
-    saved = str(data.pop(saved_key) or "").strip()
-    if saved and not str(data.get("external_id") or "").strip() and not str(data.get("source") or "").strip():
-        data["external_id"] = saved
-        data["source"] = platform
+    data["external_id"] = legacy
+    data["source"] = platform
     return data
 
 
 class PrimaryAsset(BaseModel):
     """A primary asset; ``source`` / ``external_id`` / ``sync_id`` say where it came from (#1134).
 
-    Every source, OpenCRQ included, is named by ``source`` and ``external_id`` alone (#5263);
-    ``sources`` lists every source holding a record of it.
+    ``opencrq_asset_id`` is the id before #1134, kept readable for one release:
+    a row carrying it with no ``source`` reads as an OpenCRQ row, an OpenCRQ
+    row keeps it equal to ``external_id``, and on a typed row it is the link
+    the OpenCRQ reconcile set, never a change of owner (#1473).
     """
 
     model_config = _Strict
@@ -243,33 +248,18 @@ class PrimaryAsset(BaseModel):
     business_service: str = Field(default="", max_length=200)
     owner: str = Field(default="", max_length=200)
     criticality: Literal["low", "medium", "high", "critical"] = "high"
+    opencrq_asset_id: str = Field(default="", max_length=100)
     #: The ``assets_exposure`` rows (assets or asset groups, by name) this primary asset runs on (#11543).
     asset_names: list[str] = Field(default_factory=list, max_length=200)
     source: str = Field(default="manual", max_length=80)
     external_id: str = Field(default="", max_length=200)
     #: The sync that last wrote the row (empty: typed, a one-off import or an agent).
     sync_id: str = Field(default="", max_length=64)
-    #: Every source holding a record of this primary asset (#5263), served by the store; ignored on a save.
-    sources: list[str] = Field(default_factory=list, max_length=50)
-    #: Each source's id of this primary asset (#5263), ``{source: external_id}``, served by the store so a
-    #: merged row whose lead is a typed record keeps every module id; ignored on a save.
-    external_ids: dict[str, str] = Field(default_factory=dict, max_length=50)
-
-    @property
-    def known_ids(self) -> list[str]:
-        """Every id a source gives this primary asset: its lead record's, then each source's (#5263)."""
-        return [i for i in dict.fromkeys([self.external_id, *self.external_ids.values()]) if i]
-
-    def id_in(self, source: str) -> str:
-        """The id *source* gives this primary asset, or ``""`` when it holds no record of it."""
-        if self.source == source and self.external_id:
-            return self.external_id
-        return self.external_ids.get(source, "")
 
     @model_validator(mode="before")
     @classmethod
-    def _saved_opencrq_id(cls, data: Any) -> Any:
-        return _saved_platform_id(data, "opencrq_asset_id", "opencrq")
+    def _legacy_opencrq(cls, data: Any) -> Any:
+        return _legacy_platform_id(data, "opencrq_asset_id", "opencrq")
 
     @field_validator("asset_names")
     @classmethod
@@ -277,8 +267,10 @@ class PrimaryAsset(BaseModel):
         return [name for name in dict.fromkeys(str(v).strip()[:200] for v in value) if name]
 
     @model_validator(mode="after")
-    def _source_lower(self) -> PrimaryAsset:
+    def _opencrq_id_follows(self) -> PrimaryAsset:
         self.source = self.source.strip().lower() or "manual"
+        if self.source == "opencrq" and self.external_id:
+            self.opencrq_asset_id = self.external_id[:100]
         return self
 
 
@@ -811,10 +803,11 @@ def reference_rate(profile: OrganizationProfile, from_currency: str) -> FxRate |
 
 
 class TicketingSync(BaseModel):
-    """How CTEM cases sync with the ticketing target (#917, ``dev-docs/ctem-ticketing.md``).
+    """The ticket behaviour and eligibility of one ticket behaviour (#917, #5258, ``dev-docs/ctem-ticketing.md``).
 
-    Read by ``services/ctem_ticketing.py`` at every sync, so a change applies
-    to the next sync with no restart. Every field has the program default.
+    Stored on each row of ``ticket_behaviors`` (``models/ticket_behaviors.py``) and read by
+    ``services/ctem_ticketing.py`` at every sync, so a change applies to the next sync with
+    no restart. Every field has the program default.
     """
 
     model_config = _Strict
@@ -1186,117 +1179,6 @@ def normalize_address_ranges(value: list[str]) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-#: The id the legacy single target answers to once named targets exist (#5153): the migration's default.
-LEGACY_TARGET_ID = "default"
-#: Where a GitHub target files its issue: one fixed repository, or the repository the finding is on (#5153).
-REPOSITORY_MODES: tuple[str, ...] = ("fixed", "finding")
-_TARGET_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
-
-
-class NamedTicketingTarget(BaseModel):
-    """One named ticketing target (#5153, ``dev-docs/ctem-ticketing.md`` section 1bis).
-
-    The integration and where it files: a Jira project key, a ServiceNow assignment
-    group (``project``), or a GitHub repository (``repository`` with
-    ``repository_mode`` ``fixed``, or ``finding``: the repository the case's finding
-    is on). ``sync`` carries the per-target issue type, field map, assignee,
-    labels, priority map and status map. ``owner_group`` names the platform group
-    (team) whose cases this target takes first.
-    """
-
-    model_config = _Strict
-
-    id: str = Field(min_length=1, max_length=48)
-    name: str = Field(default="", max_length=120)
-    integration: str = Field(default="", max_length=100)
-    project: str = Field(default="", max_length=200)
-    repository_mode: Literal["fixed", "finding"] = "fixed"
-    #: ``owner/name`` of a GitHub repository (``repository_mode`` ``fixed``).
-    repository: str = Field(default="", max_length=200)
-    #: The platform group (team) whose cases this target takes before any rule.
-    owner_group: str = Field(default="", max_length=100)
-    sync: TicketingSync = Field(default_factory=TicketingSync)
-
-    @field_validator("id")
-    @classmethod
-    def _id_shape(cls, value: str) -> str:
-        if not _TARGET_ID.fullmatch(value):
-            raise ValueError(f"target id {value!r} is lower-case letters, digits and hyphens")
-        return value
-
-
-class TicketingRule(BaseModel):
-    """One ordered routing rule (#5153): every set condition must hold; the first rule that holds wins."""
-
-    model_config = _Strict
-
-    target: str = Field(min_length=1, max_length=48)
-    #: An asset group id one of the case's assets belongs to.
-    asset_group: str = Field(default="", max_length=100)
-    #: An asset type (``host``, ``repository``, ``identity``...) of one of the case's assets.
-    asset_type: str = Field(default="", max_length=60)
-    #: The source that raised the finding (``opencti``, ``github``, ``tenable``...).
-    finding_source: str = Field(default="", max_length=60)
-
-
-class TicketingTarget(BaseModel):
-    """The ticketing of the organization: the legacy single target, and since #5153 named targets and rules.
-
-    With no ``targets`` the legacy fields (``integration``, ``project``, ``sync``)
-    are the one target, read as the default (the migration: nothing changes until a
-    target or a rule is added). ``default_target`` names the target a case takes
-    when no owning team's target and no rule matches.
-    """
-
-    model_config = _Strict
-
-    integration: str = Field(default="", max_length=100)
-    project: str = Field(default="", max_length=200)
-    sync: TicketingSync = Field(default_factory=TicketingSync)
-    targets: list[NamedTicketingTarget] = Field(default_factory=list, max_length=50)
-    rules: list[TicketingRule] = Field(default_factory=list, max_length=100)
-    default_target: str = Field(default="", max_length=48)
-
-    @model_validator(mode="after")
-    def _references(self) -> TicketingTarget:
-        ids = [t.id for t in self.targets]
-        if len(ids) != len(set(ids)):
-            raise ValueError("ticketing.targets ids must be unique")
-        known = set(ids) | ({LEGACY_TARGET_ID} if (self.integration or "").strip() else set())
-        for index, rule in enumerate(self.rules):
-            if rule.target not in known:
-                raise ValueError(f"ticketing.rules.{index}.target {rule.target!r} is not a ticketing target")
-            if not (rule.asset_group or rule.asset_type or rule.finding_source):
-                raise ValueError(f"ticketing.rules.{index} sets no condition")
-        if self.default_target and self.default_target not in known:
-            raise ValueError(f"ticketing.default_target {self.default_target!r} is not a ticketing target")
-        return self
-
-    def all_targets(self) -> list[NamedTicketingTarget]:
-        """The named targets, the legacy one first as ``default`` when it is declared and not named again."""
-        out: list[NamedTicketingTarget] = []
-        if (self.integration or "").strip() and not any(t.id == LEGACY_TARGET_ID for t in self.targets):
-            out.append(
-                NamedTicketingTarget(
-                    id=LEGACY_TARGET_ID,
-                    name="Default",
-                    integration=self.integration,
-                    project=self.project,
-                    sync=self.sync,
-                )
-            )
-        out.extend(self.targets)
-        return out
-
-    def target(self, target_id: str) -> NamedTicketingTarget | None:
-        return next((t for t in self.all_targets() if t.id == target_id), None)
-
-    def default(self) -> NamedTicketingTarget | None:
-        """The target a case takes when nothing routes it: ``default_target``, else the legacy, else the first."""
-        targets = self.all_targets()
-        if self.default_target:
-            return self.target(self.default_target)
-        return targets[0] if targets else None
 
 
 class OrganizationProfile(BaseModel):
@@ -1333,7 +1215,6 @@ class OrganizationProfile(BaseModel):
     #: risk agents to convert OpenCRQ figures. Not a contract field; shown to agents
     #: only when filled.
     fx_rates: list[FxRate] = Field(default_factory=list, max_length=50)
-    ticketing: TicketingTarget = Field(default_factory=TicketingTarget)
     #: Assets of the attack surface, with their exposure (#11543).
     assets_exposure: list[AssetEntry] = Field(default_factory=list, max_length=PROFILE_ASSET_CAP)
     #: Groups the assets join through their ``group`` (#11781; ``asset_group`` rows of #11543 move here).
@@ -1460,7 +1341,6 @@ CONTRACT_FIELDS: tuple[tuple[str, str], ...] = (
     ("risk_appetite.approval_threshold", "risk appetite: approval threshold"),
     ("loaded_hourly_rate", "loaded hourly rate"),
     ("currency", "currency"),
-    ("ticketing", "ticketing target"),
 )
 
 
@@ -1496,11 +1376,7 @@ def missing_fields(profile: OrganizationProfile) -> list[str]:
     missing: list[str] = []
     for path, _label in contract_fields():
         value = _value(profile, path)
-        if path == "ticketing":
-            empty = not (value.integration and value.project)
-        else:
-            empty = value is None or value == "" or value == []
-        if empty:
+        if value is None or value == "" or value == []:
             missing.append(path)
     return missing
 
@@ -1512,7 +1388,7 @@ BRIEF_NOTICE_LINE = "Organization context incomplete: missing {fields}. The anal
 
 
 #: The contract fields only the CTEM loop reads (scope gate, risk quantification,
-#: prioritization, ticketing): a run that is not CTEM work is never pushed to
+#: prioritization): a run that is not CTEM work is never pushed to
 #: report them, and its briefs carry no notice about them (#1384).
 CTEM_ONLY_FIELDS: frozenset[str] = frozenset(
     {
@@ -1520,7 +1396,6 @@ CTEM_ONLY_FIELDS: frozenset[str] = frozenset(
         "risk_appetite.annual_loss_threshold",
         "risk_appetite.approval_threshold",
         "loaded_hourly_rate",
-        "ticketing",
     }
 )
 
@@ -2426,9 +2301,7 @@ def agent_dump(profile: OrganizationProfile) -> dict[str, Any]:
     """The profile as the always-on agent block dumps it: the #11543 parts left out, an empty primary asset link too.
 
     An empty software version (CTEM-11) is left out the same way, and so are
-    empty reference exchange rates (#1383), and
-    ticketing sync settings left at their defaults (#917), empty named ticketing
-    targets, rules and default target (#5153) and the provenance of
+    empty reference exchange rates (#1383), and the provenance of
     a typed row (#1134: ``source`` manual, no ``external_id``, no ``sync_id``).
 
     The always-on block and every reader that dumped the whole profile keep
@@ -2438,12 +2311,6 @@ def agent_dump(profile: OrganizationProfile) -> dict[str, Any]:
     for pa_row in dumped.get("primary_assets") or []:
         if not pa_row.get("asset_names"):
             pa_row.pop("asset_names", None)
-        # #5263: one source that is the row's own says nothing more than its provenance.
-        if pa_row.get("sources") in ([], [pa_row.get("source") or "manual"]):
-            pa_row.pop("sources", None)
-        own = {pa_row.get("source") or "manual": pa_row.get("external_id")} if pa_row.get("external_id") else {}
-        if pa_row.get("external_ids") in ({}, own):
-            pa_row.pop("external_ids", None)
     for entry in dumped.get("software") or []:
         if not entry.get("version"):
             entry.pop("version", None)
@@ -2462,14 +2329,6 @@ def agent_dump(profile: OrganizationProfile) -> dict[str, Any]:
     if not dumped.get("shipped_products"):
         # #1432: a profile that ships nothing dumps as before.
         dumped.pop("shipped_products", None)
-    ticketing = dumped.get("ticketing")
-    if isinstance(ticketing, dict):
-        if ticketing.get("sync") == TicketingSync().model_dump(mode="json"):
-            ticketing.pop("sync", None)
-        # #5153: a profile with no named target, rule or default target dumps as before.
-        for key in ("targets", "rules", "default_target"):
-            if not ticketing.get(key):
-                ticketing.pop(key, None)
     return dumped
 
 

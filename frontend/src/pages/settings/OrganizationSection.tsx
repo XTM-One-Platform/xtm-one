@@ -18,7 +18,7 @@
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { landOnCard } from "@/lib/land-on-card";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { Building2, Coins, Package, Pencil, Plus, RefreshCw, Server, Shield } from "lucide-react";
+import { Building2, Coins, Link2, Package, Pencil, Plus, Server, Shield } from "lucide-react";
 import { TagInput } from "@/components/ui/tag-input";
 
 import { Badge } from "@/components/ui/badge";
@@ -44,13 +44,11 @@ import {
 } from "@/components/ui/settings-form";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { ISO_3166_NUMERIC } from "@/components/presentation/blocks/chart-map-countries";
-import { useIntegrationElements, useIntegrations } from "@/hooks/api/useIntegrationApi";
 import { useToast } from "@/components/ui/toast";
 import { useIsXtmOne } from "@/hooks/usePlatformConfig";
 import { InventoryAssetsImportDialog } from "./InventoryAssetsImportDialog";
 import { OrganizationIntelligencePolicyCard } from "./OrganizationIntelligencePolicyCard";
 import { EXPOSURE_SECTIONS, type ExposureCard, type ExposureIssue, OrganizationExposureCards, exposureIssueFromRefusal, exposureIssues } from "./OrganizationExposureCards";
-import { type TicketingRefusal, type TicketingSyncRefusal, ticketingRefusalOf, ticketingRefusalText, ticketingSyncRefusalOf } from "./organization-ticketing-refusal";
 import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { exactCount, formatCount } from "@/lib/number-format";
@@ -75,13 +73,10 @@ import {
   IMPORT_SOURCE_PROVIDER,
   type ProfileForm,
   SIZE_BANDS,
-  TICKETING_PROJECT_ELEMENT,
   formatAmount,
-  isSupportedRecordType,
   fromForm,
   toForm,
 } from "@/lib/organization-profile";
-import { CasesTicketingSync } from "./CasesTicketingSync";
 import { type BulkField, type ListEditColumn, ListSaveBar, OrganizationListEditor } from "./OrganizationListEditor";
 import { OrganizationListPasteDialog } from "./OrganizationListPasteDialog";
 import { addRow, addRows, attentionCount, changeCounts, committedValues, type EditRow, fieldSuggestions, isRepository, LIST_ISSUES, LIST_RULES, rowIssues, startRows } from "@/lib/organization-list-edit";
@@ -89,12 +84,11 @@ import type { PasteSpec } from "@/lib/organization-list-paste";
 import { TrackedOrganizations } from "./TrackedOrganizations";
 import { useSyncedRemoval } from "./InventorySyncedRemoval";
 import { ProviderLogo } from "@/components/ui/provider-logo";
-import { columnEditable, LOCAL_FIELDS, rowSources, SOURCE_KIND_LABELS, sourceKind, sourcePlatform, type Provenance } from "@/lib/organization-provenance";
+import { columnEditable, LOCAL_FIELDS, SOURCE_KIND_LABELS, sourceKind, sourcePlatform, type Provenance } from "@/lib/organization-provenance";
 import { OrganizationContextInjectionCard } from "./OrganizationContextInjectionCard";
 import { OrganizationEvidenceHealthCard } from "./OrganizationEvidenceHealthCard";
 import { OrganizationOutsideLensCard } from "./OrganizationOutsideLensCard";
 import { OrganizationFxRatesCard } from "./OrganizationFxRatesCard";
-import { TicketingTargetsSection } from "../xtm-one/ctem/response/TicketingTargetsSection";
 import {
   PROFILE_CARD_PARAM,
   PROFILE_CARD_TAB,
@@ -155,14 +149,14 @@ const MISSING_TARGET: Record<string, string> = {
  * The fixed columns of the primary assets table, read and edit (UX r2 B1 and B2 on #1174). Below a
  * 72rem card (1080) Assets and Source step aside, so Business service and Owner keep about 150 px
  * each, their headers whole and their inputs usable on a synced row. Business service and Owner
- * share what is left. Source holds 144 px so a hand row's "Introducido a mano" (es, 108 px) reads whole (#5263).
+ * share what is left; OpenCRQ holds its header and the sort mark.
  */
-export const PRIMARY_ASSET_WIDTHS = { select: 32, name: 240, criticality: 120, assets: 200, source: 144, actions: 96 } as const;
+export const PRIMARY_ASSET_WIDTHS = { select: 32, name: 240, criticality: 120, assets: 200, opencrq: 112, source: 112, actions: 96 } as const;
 /** The card width below which Assets and Source of the primary assets table go to the Columns pill. */
 const PRIMARY_ASSET_STEP_ASIDE = "6xl" as const;
-/** The Linked assets filter of the primary assets table (#5263): whether a primary asset runs on any asset. @i18n-keys */
-const LINKED_ASSETS_LABELS = { yes: "Runs on linked assets", no: "No linked asset" } as const;
 
+/** The values of the primary assets' OpenCRQ filter. @i18n-keys */
+const OPENCRQ_LINK_LABELS = { linked: "Linked to OpenCRQ", not_linked: "Not linked to OpenCRQ" } as const;
 /**
  * An amount field: the room for its unit goes on the inner input element (the
  * library's className lands on the wrapper), so the field keeps the column
@@ -238,10 +232,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   // The exposure rows are checked live once a Save was refused for them (UX B3), and the API's refusal is drawn on its row.
   const [checkExposure, setCheckExposure] = useState(false);
   const [refusedIssue, setRefusedIssue] = useState<ExposureIssue | null>(null);
-  // The ticketing project the API refused (#2887 UX B1): drawn on the field in the reader's words until edited.
-  const [ticketingRefusal, setTicketingRefusal] = useState<TicketingRefusal | null>(null);
-  // The Jira field map or assignee the API refused (#4899): drawn on that control until edited.
-  const [ticketingSyncRefusal, setTicketingSyncRefusal] = useState<TicketingSyncRefusal | null>(null);
   // A score typed out of range blocks Save until fixed (UX B4).
   const [scoreInvalid, setScoreInvalid] = useState(false);
   // The element a missing-field chip asked for, focused once the form has rendered it enabled.
@@ -338,16 +328,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   const countryName = (code: string) => regionNames?.of(code) ?? code;
   // The OpenCTI PIR names, saved with pir_ids on a whole-form Save so the profile names them when OpenCTI cannot (#9615).
   const pirs = useOrganizationPirs(!reader);
-  const { data: integrations = [] } = useIntegrations();
-  const ticketingIntegrations = integrations.filter((integration) => integration.provider in TICKETING_PROJECT_ELEMENT);
-  const ticketingIntegration = ticketingIntegrations.find(
-    (integration) => integration.id === current?.ticketing.integration || integration.provider === current?.ticketing.integration,
-  );
-  const projectElement = ticketingIntegration ? TICKETING_PROJECT_ELEMENT[ticketingIntegration.provider] : "";
-  // Read in view mode too (#9615): a saved project is shown by its name, not its id.
-  // Never for a reader (#5131): the elements read is the integration owner's, the project id is shown as saved.
-  const projects = useIntegrationElements(!reader && ticketingIntegration && (editing || current?.ticketing.project) ? ticketingIntegration.id : "", projectElement);
-  const projectOptions = projects.data?.elements ?? [];
   const currencyOptions = useMemo(
     () => (current?.currency && !(CURRENCIES as readonly string[]).includes(current.currency) ? [current.currency, ...CURRENCIES] : [...CURRENCIES]),
     [current?.currency],
@@ -497,8 +477,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     setListEdits({});
     setExposureEdit(null);
     setInvalidField(null);
-    setTicketingRefusal(null);
-    setTicketingSyncRefusal(null);
     setCheckExposure(false);
     setRefusedIssue(null);
     setScoreInvalid(false);
@@ -602,17 +580,8 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       return;
     }
     setInvalidField(null);
-    setTicketingRefusal(null);
-    setTicketingSyncRefusal(null);
     if (scoreInvalid) return;
     if (refuseBadRepositories()) return;
-    // A ServiceNow table the CTEM case sync cannot write to is shown inline on the Record type
-    // field (#923 UX round 3 B1): nothing is sent, the field is focused, never a toast.
-    if (form.ticketing.sync && !isSupportedRecordType(ticketingIntegration?.provider ?? "", form.ticketing.sync.record_type)) {
-      goToTab(tabOfField("ticketing"));
-      setFocusTarget(`${fieldId}-ticketing-sync-record-type`);
-      return;
-    }
     // The exposure rows the API would refuse are marked on their row, nothing is sent (UX B3).
     if (exposureIssues(form).length > 0) {
       setCheckExposure(true);
@@ -626,25 +595,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       },
       onError: (err) => {
         // A refusal naming an exposure row or field is drawn on it, in the catalog's words; any other stays a toast.
-        const ticketing = ticketingRefusalOf(err);
-        if (ticketing) {
-          setTicketingRefusal(ticketing);
-          goToTab(tabOfField("ticketing"));
-          setFocusTarget(`${fieldId}-ticketing-project`);
-          return;
-        }
-        const syncRefusal = ticketingSyncRefusalOf(err);
-        if (syncRefusal) {
-          setTicketingSyncRefusal(syncRefusal);
-          goToTab(tabOfField("ticketing"));
-          const prefix = `${fieldId}-ticketing-sync`;
-          setFocusTarget(
-            syncRefusal.setting === "assignee"
-              ? `${prefix}-assignee`
-              : `${prefix}-field-${syncRefusal.fieldId}${syncRefusal.severity ? `-${syncRefusal.severity}` : ""}`,
-          );
-          return;
-        }
         const issue = exposureIssueFromRefusal(form, err.message);
         if (issue) {
           setRefusedIssue(issue);
@@ -822,7 +772,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     tip: (value: Provenance) => synced.lockTip(value),
     column: (value: Provenance, column: string) => !columnEditable(value.source, column, LOCAL_FIELDS[key]),
   });
-  // Read mode lays the columns out fixed (names 240, enums 120, the rest share what
+  // Read mode lays the columns out fixed (names 240, enums 120, OpenCRQ 96, the rest share what
   // is left) so a long name is cut with its tooltip inside the card, never scrolled (UX r2 B2 on #10804).
   const readWidth = (px: number) => px;
   const tableLayout = "fixed";
@@ -837,31 +787,13 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   });
   type PrimaryAssetRow = { index: number; value: ProfileForm["primary_assets"][number] };
   type TechRow = { index: number; value: ProfileForm["software"][number] };
-  /** The label of one source key, as the Source column of Assets names it (a platform's name, else the hand kind). */
-  const sourceKeyLabel = (source: string) => sourceLabel({ source });
-  /** Every source of a merged primary asset (#5263), like the Sources column of Assets: each logo, the names joined. */
-  const primaryAssetSourcesCell = (value: Provenance) => {
-    const sources = rowSources(value);
-    return (
-      <span className="flex min-w-0 items-center gap-1.5">
-        {sources.map((source) => {
-          const platform = sourcePlatform(source);
-          return platform ? <ProviderLogo key={source} provider={IMPORT_SOURCE_PROVIDER[platform] ?? platform} decorative className="h-4 w-4 shrink-0" /> : null;
-        })}
-        <TruncatedText text={sources.map(sourceKeyLabel).join(", ")} />
-      </span>
-    );
-  };
-  /** Whether a primary asset runs on at least one asset: a stored link or a typed name (the Linked assets filter). */
-  const primaryAssetLinked = (pa: { name: string; asset_names?: string[] }) =>
-    (linkCounts.data?.items?.[primaryAssetLinkKey(pa.name)]?.total ?? 0) > 0 || (pa.asset_names ?? []).length > 0;
-  // Every cell reads as text: a click anywhere on the row opens the primary asset, as on Assets (Sam, 13 Dec 2026).
   const primaryAssetColumns: DataTableColumn<PrimaryAssetRow>[] = [
     {
       key: "name",
       header: "Primary asset",
       width: readWidth(PRIMARY_ASSET_WIDTHS.name),
       cell: ({ value }) => readCell(value.name),
+      interactive: true,
       sortValue: sortable<PrimaryAssetRow>(({ value }) => value.name.toLowerCase()),
       firstSort: "asc",
       csv: ({ value }) => value.name,
@@ -871,6 +803,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       header: "Business service",
       hideable: true,
       cell: ({ value }) => readCell(value.business_service),
+      interactive: true,
       sortValue: sortable<PrimaryAssetRow>(({ value }) => value.business_service.toLowerCase()),
       firstSort: "asc",
       csv: ({ value }) => value.business_service,
@@ -880,6 +813,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       header: "Owner",
       hideable: true,
       cell: ({ value }) => readCell(value.owner),
+      interactive: true,
       sortValue: sortable<PrimaryAssetRow>(({ value }) => value.owner.toLowerCase()),
       firstSort: "asc",
       csv: ({ value }) => value.owner,
@@ -891,6 +825,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       headerClassName: "w-44",
       width: readWidth(PRIMARY_ASSET_WIDTHS.criticality),
       cell: ({ value }) => readCell(value.criticality ? optionLabel(CRITICALITY_LABELS, value.criticality) : ""),
+      interactive: true,
       sortValue: sortable<PrimaryAssetRow>(({ value }) => Object.keys(CRITICALITY_LABELS).indexOf(value.criticality)),
       firstSort: "desc",
       csv: ({ value }) => value.criticality,
@@ -903,30 +838,36 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       // Steps aside at 1080 so Business service reads whole (UX r2 B2 on #1174); the Columns pill brings it back.
       hideBelow: PRIMARY_ASSET_STEP_ASIDE,
       cell: ({ value }) => primaryAssetLinksCell(value),
+      interactive: true,
       // An export keeps exact data: the stored link count as a number, else the typed names.
       csv: ({ value }) => String(primaryAssetLinkTotal(value) ?? (value.asset_names ?? []).join("; ")),
     },
-    // OpenCRQ is one source among others (#5263): the Source column names every source of the row, as on Assets.
     {
-      key: "source",
-      header: "Source",
+      key: "opencrq",
+      header: "OpenCRQ",
       hideable: true,
-      hideBelow: PRIMARY_ASSET_STEP_ASIDE,
-      width: SOURCE_WIDTH,
-      cell: ({ value }) => primaryAssetSourcesCell(value),
-      sortValue: ({ value }) => rowSources(value).map(sourceKeyLabel).join(", ").toLowerCase(),
-      firstSort: "asc",
-      csv: ({ value }) => rowSources(value).join(" "),
+      // 112 px: the header and its sort mark read whole (96 cut it, UX r2 B2 on #1174).
+      headerClassName: "w-28",
+      width: readWidth(PRIMARY_ASSET_WIDTHS.opencrq),
+      cell: ({ value }) =>
+        value.opencrq_asset_id ? (
+          <Tip content={t_i18n("Linked to OpenCRQ")}>
+            <RowAwareTipTrigger role="img" ariaLabel={t_i18n("Linked to OpenCRQ")} className={`inline-flex ${TIP_WRAP_FOCUS_RING}`}>
+              <Link2 className="h-4 w-4 text-feedback-success-primary" />
+            </RowAwareTipTrigger>
+          </Tip>
+        ) : null,
+      interactive: true,
+      sortValue: sortable<PrimaryAssetRow>(({ value }) => !!value.opencrq_asset_id),
+      csv: ({ value }) => value.opencrq_asset_id,
     },
+    sourceColumn<PrimaryAssetRow>(),
   ];
   const primaryAssetFilters: DataTableFilter<PrimaryAssetRow>[] = [
     // Ordinal scale: low to critical, never alphabetical (#12289).
     optionFilter<PrimaryAssetRow>("criticality", "Criticality", CRITICALITY_LABELS, ({ value }) => value.criticality, true),
-    // A merged row counts under each of its sources (#5263); the panel counts each value.
-    { key: "source", label: "Source", values: ({ value }) => rowSources(value).map(sourceKeyLabel) },
-    { key: "business_service", label: "Business service", values: ({ value }) => [value.business_service.trim() || t_i18n("Not set")] },
-    { key: "owner", label: "Owner", values: ({ value }) => [value.owner.trim() || t_i18n("Not set")] },
-    optionFilter<PrimaryAssetRow>("linked_assets", "Linked assets", LINKED_ASSETS_LABELS, ({ value }) => (primaryAssetLinked(value) ? "yes" : "no")),
+    optionFilter<PrimaryAssetRow>("opencrq", "OpenCRQ", OPENCRQ_LINK_LABELS, ({ value }) => (value.opencrq_asset_id ? "linked" : "not_linked")),
+    sourceFilter<PrimaryAssetRow>(),
   ];
   const techColumns: DataTableColumn<TechRow>[] = [
     {
@@ -1106,9 +1047,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       fieldLabels: { name: "Primary asset", business_service: "Business service", owner: "Owner", criticality: "Criticality" },
       spec: {
         fields: ["name", "business_service", "owner", "criticality"],
-        empty: { name: "", business_service: "", owner: "", criticality: "high" },
+        empty: { name: "", business_service: "", owner: "", criticality: "high", opencrq_asset_id: "" },
         name: "name",
-        headers: { name: header("Primary asset"), business_service: header("Business service"), owner: header("Owner"), criticality: header("Criticality") },
+        headers: { name: header("Primary asset"), business_service: header("Business service"), owner: header("Owner"), criticality: header("Criticality"), opencrq_asset_id: header("OpenCRQ") },
         choices: { criticality: choiceWords(CRITICALITY_LABELS) },
         identity: LIST_RULES.primary_assets.identity,
       } as PasteSpec<PrimaryAsset>,
@@ -1610,123 +1551,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
           </SettingsCard>
           )}
 
-          {/* One section for the ticketing system and how CTEM cases sync with it (#1889, #917): the PIR list
-              moved to the Prioritization policy of CTEM > Inventory. Part of the profile form, read by the next sync. */}
-          {show("ticketing") && (
-          <SettingsCard
-            id={`${fieldId}-ticketing`}
-            className={SECTION_BAR_ANCHOR_CLASS}
-            data-anchor="card"
-            tabIndex={-1}
-            icon={RefreshCw}
-            title={t_i18n("Ticket behaviour")}
-            description={
-              current.ticketing.integration
-                ? t_i18n("How CTEM cases open, update and close their tickets. A change applies to the next sync.")
-                : reader
-                  ? t_i18n("No ticketing connected: cases stay in XTM One.")
-                  : t_i18n("No ticketing connected: cases stay in XTM One. Set the ticketing integration and project to sync them.")
-            }
-            data-testid="settings.organization.ticketing-sync-group"
-          >
-            <div className="space-y-4">
-            {!editing ? (
-              <SettingsReadGrid data-testid="settings.organization.ticketing">
-                <SettingsReadField
-                  label={t_i18n("Ticketing integration")}
-                  info={help("ticketing_integration").info}
-                  value={current.ticketing.integration ? (ticketingIntegration?.name ?? current.ticketing.integration) : ""}
-                />
-                <SettingsReadField
-                  label={t_i18n("Ticketing project")}
-                  info={help("ticketing_project").info}
-                  value={current.ticketing.project ? (projectOptions.find((p) => p.id === current.ticketing.project)?.name ?? current.ticketing.project) : ""}
-                />
-              </SettingsReadGrid>
-            ) : (
-            <SettingsFieldGrid>
-              <SettingsField id={`${fieldId}-ticketing-integration`} label={t_i18n("Ticketing integration")} {...help("ticketing_integration")}>
-                <SearchableSelect
-                  id={`${fieldId}-ticketing-integration`}
-                  aria-labelledby={settingsFieldLabelId(`${fieldId}-ticketing-integration`)}
-                  aria-describedby={settingsFieldHintId(`${fieldId}-ticketing-integration`)}
-                  searchable="auto"
-                  pinned={[{ value: NO_VALUE, label: t_i18n("Not set") }]}
-                  options={[
-                    // A value saved as typed text ("jira") stays shown until another is picked.
-                    ...(current.ticketing.integration && !ticketingIntegrations.some((i) => i.id === current.ticketing.integration)
-                      ? [{ value: current.ticketing.integration, label: ticketingIntegration?.name ?? current.ticketing.integration }]
-                      : []),
-                    ...ticketingIntegrations.map((integration) => ({ value: integration.id, label: integration.name })),
-                  ]}
-                  value={current.ticketing.integration || NO_VALUE}
-                  onValueChange={(value) => {
-                    setTicketingRefusal(null);
-                    // The legacy target's sync starts over; the named targets and their routing (#5153) are kept.
-                    const { targets, rules, default_target } = current.ticketing;
-                    update({ ticketing: { integration: value === NO_VALUE ? "" : value, project: "", targets, rules, default_target } });
-                  }}
-                />
-              </SettingsField>
-              <SettingsField
-                id={`${fieldId}-ticketing-project`}
-                label={t_i18n("Ticketing project")}
-                {...help("ticketing_project")}
-                error={ticketingRefusal ? ticketingRefusalText(ticketingRefusal, t_i18n) : undefined}
-              >
-                {projectOptions.length > 0 ? (
-                  <SearchableSelect
-                    id={`${fieldId}-ticketing-project`}
-                    aria-labelledby={settingsFieldLabelId(`${fieldId}-ticketing-project`)}
-                    aria-describedby={settingsFieldHintId(`${fieldId}-ticketing-project`)}
-                    searchable="auto"
-                    pinned={[{ value: NO_VALUE, label: t_i18n("Not set") }]}
-                    options={[
-                      ...(current.ticketing.project && !projectOptions.some((p) => p.id === current.ticketing.project)
-                        ? [{ value: current.ticketing.project, label: current.ticketing.project }]
-                        : []),
-                      ...projectOptions.map((project) => ({ value: project.id, label: project.name })),
-                    ]}
-                    aria-invalid={ticketingRefusal ? true : undefined}
-                    value={current.ticketing.project || NO_VALUE}
-                    onValueChange={(value) => {
-                      setTicketingRefusal(null);
-                      update({ ticketing: { ...current.ticketing, project: value === NO_VALUE ? "" : value } });
-                    }}
-                  />
-                ) : (
-                  <Input
-                    id={`${fieldId}-ticketing-project`}
-                    aria-labelledby={settingsFieldLabelId(`${fieldId}-ticketing-project`)}
-                    aria-describedby={settingsFieldHintId(`${fieldId}-ticketing-project`)}
-                    placeholder="SEC"
-                    aria-invalid={ticketingRefusal ? true : undefined}
-                    value={current.ticketing.project}
-                    onChange={(e) => {
-                      setTicketingRefusal(null);
-                      update({ ticketing: { ...current.ticketing, project: e.target.value } });
-                    }}
-                  />
-                )}
-              </SettingsField>
-            </SettingsFieldGrid>
-            )}
-              <CasesTicketingSync
-                idPrefix={`${fieldId}-ticketing-sync`}
-                sync={current.ticketing.sync}
-                provider={ticketingIntegration?.provider ?? ""}
-                editing={editing}
-                onChange={(sync) => update({ ticketing: { ...current.ticketing, sync } })}
-                target={{ integration: current.ticketing.integration, project: current.ticketing.project }}
-                syncRefusal={ticketingSyncRefusal}
-                onSyncRefusalClear={() => setTicketingSyncRefusal(null)}
-              />
-            </div>
-          </SettingsCard>
-          )}
-          {/* The named ticketing targets and their routing (#5153): their own card right after the case sync on the
-              Response tab (#5151), saved through PATCH alone, landed on by `?card=ticketing_targets` (UX r1 B2 of #5199). */}
-          {!editing && show("ticketing_targets") && <TicketingTargetsSection id={`${fieldId}-ticketing_targets`} />}
+          {/* The ticket behaviours (#5258) are no profile field: CTEM > Cases > Configuration > Response, one per team. */}
           {/* The reference rates (#1773): their own card, saved through PATCH alone. The PIR details open from each PIR of the Prioritization policy card (#1974). */}
           {!editing && show("risk_appetite") && <OrganizationFxRatesCard id={`${fieldId}-fx_rates`} />}
           </div>
@@ -1754,7 +1579,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
                   <Button
                     variant="secondary"
                     className="gap-1.5"
-                    onClick={() => addListRow("primary_assets", { name: "", business_service: "", owner: "", criticality: "high" })}
+                    onClick={() => addListRow("primary_assets", { name: "", business_service: "", owner: "", criticality: "high", opencrq_asset_id: "" })}
                   >
                     <Plus className="h-3.5 w-3.5" /> {t_i18n("Add a primary asset")}
                   </Button>
