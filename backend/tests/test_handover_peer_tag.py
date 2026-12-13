@@ -14,7 +14,7 @@ import pytest
 
 from app.services import agent_chat, assignment_engine, general_chat
 from app.services.builtin_tools import handover_peer_tag, offered_handover_types
-from app.services.builtin_tools.handover import LEGACY_HANDOVER_TAG
+from app.services.builtin_tools.handover import EVERY_TYPE_TAG
 from app.services.mention_dispatch import MENTIONED_AGENT_HANDOVER_TYPES
 
 DELEGATE_INSTRUCTION = "Use `spawn_background_task` to delegate work that runs asynchronously."
@@ -46,7 +46,7 @@ def test_a_type_no_tool_implements_is_tagged_and_told_as_delegate():
 @pytest.mark.parametrize("empty", [{}, None])
 def test_a_peer_of_a_legacy_map_is_told_every_handover_tool(empty):
     tag, instruction = handover_peer_tag(empty, "a", INSTRUCTIONS)
-    assert tag == LEGACY_HANDOVER_TAG == "ANY"
+    assert tag == EVERY_TYPE_TAG == "ANY"
     assert instruction == "Use `consult_agent`, `spawn_background_task` or `transfer_to_agent`."
 
 
