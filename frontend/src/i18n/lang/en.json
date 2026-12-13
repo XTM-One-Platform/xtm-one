@@ -4331,6 +4331,7 @@
   "Open in OpenAEV": "Open in OpenAEV",
   "Open {name} in OpenAEV": "Open {name} in OpenAEV",
   "Open in OpenCTI": "Open in OpenCTI",
+  "Threat package": "Threat package",
   "Open threat package": "Open threat package",
   "Open in a new tab": "Open in a new tab",
   "Open in builder": "Open in builder",
@@ -24711,6 +24712,10 @@
   "Disable or delete rules {ids} in {system}": "Disable or delete rules {ids} in {system}",
   "To undo: {revert}": "To undo: {revert}",
   "Deployed rules": "Deployed rules",
+  "Routed by the case routing (version {version}), as a fallback": "Routed by the case routing (version {version}), as a fallback",
+  "Routed by the case routing (version {version})": "Routed by the case routing (version {version})",
+  "Routed by the case routing, as a fallback": "Routed by the case routing, as a fallback",
+  "Routed by the case routing": "Routed by the case routing",
   "{total, plural, one {Not playable: {playable} of # technique can run} other {Not playable: {playable} of # techniques can run}}": "{total, plural, one {Not playable: {playable} of # technique can run} other {Not playable: {playable} of # techniques can run}}",
   "{count, plural, one {# without a payload} other {# without a payload}}": "{count, plural, one {# without a payload} other {# without a payload}}",
   "{count, plural, one {# disabled for safety} other {# disabled for safety}}": "{count, plural, one {# disabled for safety} other {# disabled for safety}}",
@@ -24749,5 +24754,7 @@
   "Delete the behaviour of {team}?": "Delete the behaviour of {team}?",
   "The cases of {team} will take the Default. This cannot be undone.": "The cases of {team} will take the Default. This cannot be undone.",
   "Where the tickets of these cases are opened.": "Where the tickets of these cases are opened.",
-  "How each ticket is filed and followed: its type, labels, priority, assignee and statuses.": "How each ticket is filed and followed: its type, labels, priority, assignee and statuses."
+  "How each ticket is filed and followed: its type, labels, priority, assignee and statuses.": "How each ticket is filed and followed: its type, labels, priority, assignee and statuses.",
+  "Wrote to this case, most active first:": "Wrote to this case, most active first:",
+  "{count, plural, one {(# event)} other {(# events)}}": "{count, plural, one {(# event)} other {(# events)}}"
 }
