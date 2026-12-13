@@ -69,6 +69,8 @@ class TicketBehavior(Base):
     )
     #: The ticket correlation suffix of this behaviour's tickets (``xtm-ctem-<case16>-<slug>``); the Default has none.
     slug: Mapped[str] = mapped_column(String(48), nullable=False, default="", server_default="")
+    #: The name a team behaviour is shown with; the Default is shown as "Default".
+    name: Mapped[str] = mapped_column(String(120), nullable=False, default="", server_default="")
     integration: Mapped[str] = mapped_column(String(100), nullable=False, default="", server_default="")
     project: Mapped[str] = mapped_column(String(200), nullable=False, default="", server_default="")
     #: GitHub only: ``fixed`` files on ``repository``; ``finding`` on the repository the case's finding is on.

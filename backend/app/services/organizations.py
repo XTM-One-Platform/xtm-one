@@ -143,6 +143,11 @@ async def ensure_primary(db: AsyncSession, *, name: str = "") -> Organization:
         if primary is None:
             raise
         return primary
+    # #5258: the Default ticket behaviour is seeded with the organization, empty (no ticket until set).
+    from app.services.ctem_ticket_behaviors import ensure_default
+
+    async with db.begin_nested():
+        await ensure_default(db, created.id)
     return created
 
 

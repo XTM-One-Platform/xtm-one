@@ -275,7 +275,9 @@ async def update(
             raise BehaviorError(422, "team_required", "Choose the team this behavior applies to.", "owner_group_id")
         others = [r for r in await rows(db, organization_id) if r.id != row.id]
         if any(r.owner_group_id == fields.owner_group_id for r in others):
-            raise BehaviorError(409, "team_taken", "This team already has a ticket behavior: edit it.", "owner_group_id")
+            raise BehaviorError(
+                409, "team_taken", "This team already has a ticket behavior: edit it.", "owner_group_id"
+            )
         row.owner_group_id = fields.owner_group_id
         row.name = fields.name.strip()
     _validate(fields, is_default=bool(row.is_default))

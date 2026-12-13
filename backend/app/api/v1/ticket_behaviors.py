@@ -97,7 +97,8 @@ async def _answer(db: AsyncSession, organization_id: uuid.UUID) -> TicketBehavio
     group_ids = [r.owner_group_id for r in rows if r.owner_group_id is not None]
     names: dict[Any, str] = {}
     if group_ids:
-        names = dict((await db.execute(select(Group.id, Group.name).where(Group.id.in_(group_ids)))).all())
+        rows_ = (await db.execute(select(Group.id, Group.name).where(Group.id.in_(group_ids)))).all()
+        names = {group_id: str(name) for group_id, name in rows_}
     ordered = sorted(
         rows,
         key=lambda r: (not r.is_default, (names.get(r.owner_group_id) or r.name or "").casefold(), str(r.id)),

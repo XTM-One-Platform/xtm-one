@@ -3,9 +3,10 @@
 """Two-way ticketing sync for CTEM cases (#917): one contract, any case management system.
 
 A CTEM case lives in the organization's own case management system without
-leaving XTM One. The system is the one the organization context declares
-(``OrganizationProfile.ticketing``: integration id, project, and the sync
-settings :class:`~app.services.organization.profile.TicketingSync`).
+leaving XTM One. The system is the one a ticket behaviour declares
+(``services/ctem_ticket_behaviors.py``, #5258: one Default and one per team, each an
+integration id, a project, and the ticket behaviour and eligibility
+:class:`~app.services.organization.profile.TicketingSync`).
 
 - :class:`TicketingAdapter` is the contract every provider implements:
   ``find`` (by correlation), ``create``, ``update``, ``comment``,
@@ -2181,9 +2182,7 @@ async def sync_cases(
     for case in cases:
         if routed:
             # #5153: one ticket per (case, target) across the named targets.
-            outcome = await sync_case_routed(
-                db, case, profile, behaviors, base_url=base_url, events=events, now=now
-            )
+            outcome = await sync_case_routed(db, case, profile, behaviors, base_url=base_url, events=events, now=now)
         else:
             outcome = await sync_case(
                 db,

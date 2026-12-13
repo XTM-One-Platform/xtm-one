@@ -200,7 +200,7 @@ def move_ticketing(conn: sa.engine.Connection) -> dict[str, int]:
             ticketing: Any = None
             if _has_table(conn, _CASES):
                 ticketing = conn.execute(
-                    sa.text(f"SELECT settings -> 'ticketing' FROM {_CASES} WHERE organization_id = :org"),
+                    sa.text("SELECT settings -> 'ticketing' FROM cases_settings WHERE organization_id = :org"),
                     {"org": org},
                 ).scalar()
             default, teams, counts = behaviors_of(ticketing, group_ids)
@@ -210,7 +210,7 @@ def move_ticketing(conn: sa.engine.Connection) -> dict[str, int]:
             if _has_table(conn, _CASES):
                 conn.execute(
                     sa.text(
-                        f"UPDATE {_CASES} SET settings = settings - 'ticketing' "
+                        "UPDATE cases_settings SET settings = settings - 'ticketing' "
                         "WHERE organization_id = :org AND settings ? 'ticketing'"
                     ),
                     {"org": org},
@@ -230,18 +230,20 @@ def move_back(conn: sa.engine.Connection) -> int:
     if not _has_table(conn, _TABLE) or not _has_table(conn, _CASES):
         return 0
     written = 0
-    orgs = [org for (org,) in conn.execute(sa.text(f"SELECT DISTINCT organization_id FROM {_TABLE}")).all()]
+    orgs = [org for (org,) in conn.execute(sa.text("SELECT DISTINCT organization_id FROM ticket_behaviors")).all()]
     for org in orgs:
         rows = [
             dict(r._mapping)
-            for r in conn.execute(sa.text(f"SELECT * FROM {_TABLE} WHERE organization_id = :org"), {"org": org}).all()
+            for r in conn.execute(
+                sa.text("SELECT * FROM ticket_behaviors WHERE organization_id = :org"), {"org": org}
+            ).all()
         ]
         default = next((r for r in rows if r["is_default"]), None)
         teams = [r for r in rows if not r["is_default"]]
         written += (
             conn.execute(
                 sa.text(
-                    f"UPDATE {_CASES} SET settings = settings || jsonb_build_object('ticketing', CAST(:t AS jsonb)) "
+                    "UPDATE cases_settings SET settings = settings || jsonb_build_object('ticketing', CAST(:t AS jsonb)) "
                     "WHERE organization_id = :org"
                 ),
                 {"org": org, "t": json.dumps(ticketing_of(default, teams), default=str)},
