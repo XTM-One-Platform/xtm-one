@@ -79,11 +79,14 @@ def writes(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     calls: list[dict[str, Any]] = []
 
     async def _update_case(db: Any, case: CtemCase, **kw: Any) -> CtemCase:
+        # As the store does: no owner given keeps the case's owner, a team or a person (#5271).
+        owner = kw["owner_user_id"] if kw["owner_user_id"] is not None else case.owner_user_id
+        owned = owner if owner is not None else case.owner_group_id
         rules.check_transition(
             current=case.state,
             target=kw["state"],
             actor_kind=kw["actor_kind"],
-            owner_user_id=kw["owner_user_id"],
+            owner_user_id=owned,
             reason=kw["reason"],
             accepted_until=kw["accepted_until"],
             now=kw["now"],
@@ -101,7 +104,7 @@ def writes(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
             )
         )
         case.state = kw["state"]
-        case.owner_user_id = kw["owner_user_id"]
+        case.owner_user_id = owner
         case.accepted_reason = kw["reason"]
         case.accepted_until = kw["accepted_until"]
         return case

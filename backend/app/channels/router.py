@@ -4913,12 +4913,6 @@ def _extract_channel_id(inbound: InboundMessage) -> str | None:
     return None
 
 
-# Backwards-compatible alias — the implementation moved to channels/base.py
-# so the publish-whitelist intersection in services/integration_tools.py can
-# share it without importing the router.
-_teams_channel_component = teams_channel_component
-
-
 def _channel_id_matches(
     channel: ChannelType,
     incoming_id: str,
@@ -4927,14 +4921,14 @@ def _channel_id_matches(
     """Return True when *incoming_id* matches a whitelist entry.
 
     Exact match first; for Teams, fall back to comparing the normalized
-    channel-id component (see :func:`_teams_channel_component`).
+    channel-id component (see :func:`teams_channel_component`).
     """
     if incoming_id in allowed_ids:
         return True
     if channel == ChannelType.TEAMS:
-        incoming_component = _teams_channel_component(incoming_id)
+        incoming_component = teams_channel_component(incoming_id)
         return any(
-            _teams_channel_component(allowed) == incoming_component
+            teams_channel_component(allowed) == incoming_component
             for allowed in allowed_ids
             if allowed
         )

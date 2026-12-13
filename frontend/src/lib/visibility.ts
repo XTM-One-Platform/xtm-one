@@ -14,9 +14,7 @@
  * A list page opened with no segment in its URL lands on the first segment
  * that holds items, in that order (`landingVisibility`): Mine, else Company,
  * else Shared, else All. It keeps the segment in `?vis=` so a link reopens the
- * same view. The parameters the
- * pages used before are still read, once, as aliases: they are [DEPRECATED]
- * and rewritten to `?vis=` on the next change.
+ * same view. `?vis=` is the only parameter read.
  *
  * Pure module (no React, no DOM): unit-tested on `node --test`.
  */
@@ -35,60 +33,24 @@ export const DEFAULT_VISIBILITY: Visibility = "mine";
 /** The URL parameter holding the segment. */
 const VISIBILITY_PARAM = "vis";
 
-/**
- * [DEPRECATED] parameters read as aliases of `?vis=` when it is absent:
- * `visibility` (the Videos tab), `ownership` (Operations, Files), `owner`
- * (Agents, Prompts, Skills, Knowledge, Files), `scope` (Background tasks).
- * Never written; removed from the URL on the next change.
- */
-const DEPRECATED_VISIBILITY_PARAMS: readonly string[] = ["visibility", "ownership", "owner", "scope"];
-
-/** The [DEPRECATED] parameters whose `shared` meant "not mine" (see `LEGACY_OWNERSHIP_UNION`). */
-const LEGACY_UNION_PARAMS: readonly string[] = ["ownership", "owner"];
-
-/** [DEPRECATED] values the aliases carried, mapped onto the segments. */
-const ALIAS_VALUES: Readonly<Record<string, Visibility>> = {
-  company_managed: "company",
-  own: "mine",
-  everyone: "all",
-};
-
-/**
- * [DEPRECATED] `?ownership=` and `?owner=` values whose old meaning no segment
- * holds alone. On Operations, `shared` and its alias `company_managed` meant
- * "not mine": shared AND company-managed rows; `?owner=shared` ("Shared with
- * me") meant the same on the library pages and Files. Shared and Company are now split, so an old
- * link opens on All, which holds every row it showed, rather than on one
- * segment that would hide the other half.
- */
-const LEGACY_OWNERSHIP_UNION: Readonly<Record<string, Visibility>> = {
-  shared: "all",
-  company_managed: "all",
-};
-
 /** The segment a raw value names, or `null` when it names none. */
 export function toVisibility(raw: string | null | undefined): Visibility | null {
   if (!raw) return null;
   const value = raw.trim().toLowerCase();
-  if ((VISIBILITY_SEGMENTS as readonly string[]).includes(value)) return value as Visibility;
-  return ALIAS_VALUES[value] ?? null;
+  return (VISIBILITY_SEGMENTS as readonly string[]).includes(value) ? (value as Visibility) : null;
 }
 
 /**
- * The segment a URL names: `?vis=` first, then the [DEPRECATED] aliases; `null`
- * when it names none, names an unknown value, or names a segment the page
- * does not offer. A named segment always wins over the landing rule.
+ * The segment `?vis=` names; `null` when it names none, names an unknown
+ * value, or names a segment the page does not offer. A named segment always
+ * wins over the landing rule.
  */
 export function namedVisibility(
   params: URLSearchParams,
   offered: readonly Visibility[] = VISIBILITY_SEGMENTS,
 ): Visibility | null {
-  for (const key of [VISIBILITY_PARAM, ...DEPRECATED_VISIBILITY_PARAMS]) {
-    const raw = params.get(key)?.trim().toLowerCase();
-    const value = (LEGACY_UNION_PARAMS.includes(key) && raw ? LEGACY_OWNERSHIP_UNION[raw] : undefined) ?? toVisibility(raw);
-    if (value) return offered.includes(value) ? value : null;
-  }
-  return null;
+  const value = toVisibility(params.get(VISIBILITY_PARAM));
+  return value && offered.includes(value) ? value : null;
 }
 
 /**
@@ -154,23 +116,20 @@ export function resolveLanding(
   return { visibility: landingVisibility(counts, offered), pending: false, land: true };
 }
 
-/** *params* with *value* written to `?vis=` and every [DEPRECATED] alias removed. */
+/** *params* with *value* written to `?vis=`. */
 export function writeVisibility(params: URLSearchParams, value: Visibility): URLSearchParams {
   const next = new URLSearchParams(params);
-  for (const key of DEPRECATED_VISIBILITY_PARAMS) next.delete(key);
   next.set(VISIBILITY_PARAM, value);
   return next;
 }
 
 /**
  * The URL update that selects *value*: `?vis=` written (Mine included, so a
- * link names the segment it shows) and every [DEPRECATED] alias removed. For
- * a hook that writes a `Record<string, string | null>` (`useLibraryParams`).
+ * link names the segment it shows). For a hook that writes a
+ * `Record<string, string | null>` (`useLibraryParams`).
  */
 export function visibilityUpdate(value: Visibility): Record<string, string | null> {
-  const updates: Record<string, string | null> = { [VISIBILITY_PARAM]: value };
-  for (const key of DEPRECATED_VISIBILITY_PARAMS) updates[key] = null;
-  return updates;
+  return { [VISIBILITY_PARAM]: value };
 }
 
 /** The ownership fields every shareable entity carries. */

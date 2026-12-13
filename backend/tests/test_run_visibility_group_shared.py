@@ -20,6 +20,8 @@ from __future__ import annotations
 import uuid
 from types import SimpleNamespace
 
+import pytest
+
 from app.api.v1.assignments import _filtered_runs_query
 from app.api.v1.helpers import run_visible_filter
 
@@ -53,14 +55,14 @@ def test_all_ownership_scopes_to_own_plus_company_managed():
     assert "shared_group_ids" not in sql
 
 
-def test_shared_ownership_is_company_managed_not_mine():
-    """The "shared" filter resolves to company-managed runs NOT owned by me.
+def test_company_ownership_is_company_managed_not_mine():
+    """The "company" filter resolves to company-managed runs NOT owned by me.
 
-    My own company-managed runs move to "mine"; "shared" keeps the
+    My own company-managed runs move to "mine"; "company" keeps the
     company-managed runs owned by someone else — including anonymous-triggered
     runs whose ``user_id`` is NULL. Group-shared agent runs stay excluded.
     """
-    sql = str(_filtered_runs_query(_user(), ownership="shared"))
+    sql = str(_filtered_runs_query(_user(), ownership="company"))
     assert "assignment_runs.is_company_managed IS true" in sql
     # Not attributed to me, and NULL (anonymous) owners count as "not mine".
     assert "assignment_runs.user_id !=" in sql
@@ -68,12 +70,11 @@ def test_shared_ownership_is_company_managed_not_mine():
     assert "shared_group_ids" not in sql
 
 
-def test_company_managed_ownership_is_company_managed_not_mine():
-    sql = str(_filtered_runs_query(_user(), ownership="company_managed"))
-    assert "assignment_runs.is_company_managed IS true" in sql
-    assert "assignment_runs.user_id !=" in sql
-    assert "assignment_runs.user_id IS NULL" in sql
-    assert "shared_group_ids" not in sql
+@pytest.mark.parametrize("former", ["shared", "company_managed"])
+def test_a_former_ownership_value_is_refused(former):
+    """#5257: the former "not mine" values are no filter any more."""
+    with pytest.raises(ValueError):
+        _filtered_runs_query(_user(), ownership=former)
 
 
 def test_mine_ownership_includes_my_company_managed_runs():
@@ -95,7 +96,7 @@ def test_mine_ownership_includes_my_company_managed_runs():
 def test_no_ownership_branch_references_group_sharing():
     """Belt-and-braces: none of the ownership branches may leak the
     group-share overlap into the runs query."""
-    for ownership in (None, "all", "mine", "shared", "company_managed"):
+    for ownership in (None, "mine", "shared_only", "company"):
         sql = str(_filtered_runs_query(_user(), ownership=ownership))
         assert "shared_group_ids" not in sql, ownership
 
@@ -111,7 +112,7 @@ def test_mine_and_shared_are_a_disjoint_partition_keyed_on_owner():
     """
     user = _user()
     mine = str(_filtered_runs_query(user, ownership="mine"))
-    shared = str(_filtered_runs_query(user, ownership="shared"))
+    shared = str(_filtered_runs_query(user, ownership="company"))
 
     # "mine" is a pure owner scope — the company-managed exclusion is gone.
     assert "assignment_runs.user_id =" in mine

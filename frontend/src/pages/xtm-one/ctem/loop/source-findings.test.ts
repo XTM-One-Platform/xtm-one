@@ -16,6 +16,7 @@ const row = (over: Partial<ExposureFindingRow> = {}): ExposureFindingRow => ({
   cvss: null,
   kev: null,
   state: "open",
+  fixed_at: null,
   title: "A flaw",
   source_link: null,
   trigger_path: null,

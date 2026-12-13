@@ -13163,13 +13163,10 @@ export interface PlatformFormsResponse {
 
 /**
  * A notification kind (`NOTIFICATION_KINDS`, `services/notification_feed.py`).
- * `decision` is every human gate (#842, S4); `hitl`, `flow_hitl` and
- * `work_item_waiting` stay readable for one release as its aliases.
+ * `decision` is every human gate (#842, S4).
  */
 export type NotificationKind =
   | "decision"
-  | "hitl"
-  | "flow_hitl"
   | "run"
   | "analytics_refresh"
   | "flow"
@@ -13182,7 +13179,6 @@ export type NotificationKind =
   | "reminder"
   | "agent_message"
   | "run_action_request"
-  | "work_item_waiting"
   | "builtin_tools_outside_allowlist"
   | "dashboard_alert"
   | "organization_import"

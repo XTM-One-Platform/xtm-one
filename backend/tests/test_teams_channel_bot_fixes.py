@@ -16,12 +16,17 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from starlette.requests import Request
 
-from app.channels.base import CHANNEL_MAX_CHARS, ChannelType, InboundMessage, OutboundMessage
+from app.channels.base import (
+    CHANNEL_MAX_CHARS,
+    ChannelType,
+    InboundMessage,
+    OutboundMessage,
+    teams_channel_component,
+)
 from app.channels.router import (
     _channel_id_matches,
     _extract_channel_id,
     _get_thread_key,
-    _teams_channel_component,
 )
 from app.channels.teams import TeamsChannel, teams_messages
 from app.services.integration_tools import _effective_publish_channels
@@ -286,10 +291,10 @@ def test_teams_channel_component_normalization():
     bf_ref = "19:teamGeneral@thread.tacv2:19:chan@thread.tacv2"
     bare = "19:chan@thread.tacv2"
     threaded = "19:chan@thread.tacv2;messageid=12345"
-    assert _teams_channel_component(guid_ref) == bare
-    assert _teams_channel_component(bf_ref) == bare
-    assert _teams_channel_component(bare) == bare
-    assert _teams_channel_component(threaded) == bare
+    assert teams_channel_component(guid_ref) == bare
+    assert teams_channel_component(bf_ref) == bare
+    assert teams_channel_component(bare) == bare
+    assert teams_channel_component(threaded) == bare
 
 
 def test_channel_id_matches_teams_guid_vs_thread_style():
