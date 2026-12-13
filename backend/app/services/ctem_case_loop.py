@@ -4030,7 +4030,8 @@ RELEVANCE_RULES: tuple[str, ...] = ("score_bar", "pir_bar", "exploited_exposed")
 #: The longest one-line reason a recorded factor keeps (#5355): the panel shows one line per factor.
 _FACTOR_REASON_MAX = 300
 _SCORER_FIELDS: tuple[str, ...] = ("agent_id", "agent_name", "run_id")
-_CVE_ID = re.compile(r"^CVE-\d{4}-\d{4,}$")
+#: A whole CVE id (#5355), apart from the case-insensitive search ``_CVE_ID`` of #2558.
+_CVE_ID_WHOLE = re.compile(r"^CVE-\d{4}-\d{4,}$")
 
 
 def _factors(value: Any) -> list[dict[str, Any]]:
@@ -4084,7 +4085,7 @@ def _scorer(value: Any) -> dict[str, Any]:
     at = value.get("at")
     if at is not None:
         try:
-            at = rules.as_utc(datetime.fromisoformat(str(at))).isoformat()
+            at = rules.as_utc(datetime.fromisoformat(str(at))).astimezone(UTC).isoformat()
         except (TypeError, ValueError) as exc:
             raise rules.CaseRuleError("relevance.scorer.at must be an ISO-8601 time") from exc
     scorer["at"] = at
@@ -4100,7 +4101,7 @@ def _name_match_cves(value: Any) -> list[dict[str, Any]]:
     links: list[dict[str, Any]] = []
     for link in value:
         cve = link.get("cve") if isinstance(link, dict) else None
-        if not isinstance(cve, str) or not _CVE_ID.match(cve.strip().upper()):
+        if not isinstance(cve, str) or not _CVE_ID_WHOLE.match(cve.strip().upper()):
             raise rules.CaseRuleError("relevance.name_match_cves entries name a CVE id")
         confidence = link.get("confidence")
         if isinstance(confidence, bool) or not isinstance(confidence, int) or not 0 <= confidence <= 100:
@@ -4165,11 +4166,15 @@ def relevance_explained(record: dict[str, Any] | None) -> dict[str, Any] | None:
 
     The recorded figures and fields as stored, plus what the platform derives from them: the
     ``rule`` the figures satisfy when none was recorded (score at the bar first, then the PIR), the
-    exact ``weighted_sum`` of the applicable factors (one decimal) and whether the recorded score is
-    that sum rounded (``sum_matches``), and the ``decisive`` factor: ``pir`` under the PIR rule, else
-    the applicable factor that adds the most to the sum. A record without factors serves them
-    ``None``: the panel says they were not recorded. Pure.
+    exact ``weighted_sum`` of the factors (one decimal; over the fixed weights of the applicable
+    factors, a factor of the set left out scoring 0, as ``ctem_relevance_score`` sums them), its
+    ``rounding`` (``half_up``) and whether the recorded score is that sum rounded (``sum_matches``),
+    and the ``decisive`` factor: ``pir`` under the PIR rule, else the applicable factor that adds the
+    most to the sum. A record without factors serves them ``None``: the panel says they were not
+    recorded. Pure.
     """
+    from app.agents.builtin_agents import CTEM_RELEVANCE_WEIGHTS
+
     if not record:
         return None
     score, bar = record.get("score"), record.get("bar")
@@ -4184,18 +4189,22 @@ def relevance_explained(record: dict[str, Any] | None) -> dict[str, Any] | None:
     raw = record.get("factors")
     factors = [f for f in raw if isinstance(f, dict)] if isinstance(raw, list) and raw else None
     weighted_sum: float | None = None
+    rounded: int | None = None
     decisive: str | None = None
     if factors:
         applicable = [f for f in factors if f.get("applicable", True)]
-        total = sum(int(f.get("weight") or 0) for f in applicable)
+        left_out = {f.get("name") for f in factors if not f.get("applicable", True)}
+        total = sum(weight for name, weight in CTEM_RELEVANCE_WEIGHTS.items() if name not in left_out)
+        weighted = sum(int(f["score"]) * int(f["weight"]) for f in applicable)
         if total > 0:
-            weighted_sum = round(sum(int(f["score"]) * int(f["weight"]) for f in applicable) / total, 1)
+            weighted_sum = round(weighted / total, 1)
+            # Half up in integers, exactly as ctem_relevance_score rounds it.
+            rounded = (2 * weighted + total) // (2 * total)
         if rule == "pir_bar" and any(f.get("name") == "pir" for f in factors):
             decisive = "pir"
         elif applicable:
             decisive = max(applicable, key=lambda f: int(f["score"]) * int(f["weight"]))["name"]
-    # Half up, as ctem_relevance_score rounds it.
-    matches = weighted_sum is not None and score is not None and int(weighted_sum + 0.5) == score
+    matches = rounded is not None and score is not None and rounded == score
     return {
         "relevant": record.get("relevant"),
         "pir_score": pir_score,
@@ -4204,6 +4213,7 @@ def relevance_explained(record: dict[str, Any] | None) -> dict[str, Any] | None:
         "rule_recorded": record.get("rule") in RELEVANCE_RULES,
         "factors": factors,
         "weighted_sum": weighted_sum,
+        "rounding": "half_up" if weighted_sum is not None else None,
         "sum_matches": matches,
         "decisive": decisive,
         "scorer": record.get("scorer") if isinstance(record.get("scorer"), dict) else None,
