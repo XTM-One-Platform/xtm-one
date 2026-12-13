@@ -328,6 +328,18 @@ OpenCTI's extension `opencti_operation: delete`, sent after the upserts. `outbou
 internal id an earlier run stored is replaced by its object's `standard_id` at the next read. An OpenCTI without
 the connector API answers "not supported".
 
+**Bundles (#5270).** A bundle holds at most 300 objects and 512 KB, and is self-contained: a relationship or a
+Note travels with the System, Vulnerability, Software and author it points at, copied into each bundle that needs
+them (an upsert on the standard id, never a duplicate). Measured on 1,000 Systems with 19 CVEs each (19,000
+findings, about 580 bytes each): 72 bundles of at most 160 KB instead of 5 of 2.8 MB. A `stixBundlePush` gets a
+120 s timeout (reads keep 30 s) and is sent once more after 5 s on a timeout or a 5xx. A bundle that still fails
+never stops the others: the keys of the objects it alone carried go back to their value before the run, so the
+next run plans them again, and the destination counts the findings of the failed bundles as rejected, the others
+as pushed. The destination's last run carries `error_kind` (`timeout`, `overload`, `auth`, `connection`,
+`other`), `bundles_total`, `bundles_failed`, `bundle_errors` (`{bundle, error, at}`, the first 20) and `volume`
+(objects, bytes, findings by source and by kind); only `auth` and `connection` point at the integration's Base URL
+and token.
+
 **Findings (#4648).** With the sync filter `push_findings: true` the same run sends the open
 vulnerability findings (`exposure_findings`, kind `vulnerability`, a CVE key) of the Systems it pushes: a
 Vulnerability (standard id from the CVE name) and a `has` from the System, both with `created_by_ref` the
@@ -783,19 +795,7 @@ repository): an inventory asset, never a primary asset.
   `external_id` = the supporting asset id) merges with the OpenAEV, Intune, Defender or GitHub record of the same
   thing, and `DEFAULT_PRECEDENCE` ranks OpenCRQ first for criticality: `unknown` never wins. The primary-asset
   section is unchanged; `superseded` still applies to it only.
-- Multi-source entity (#5263): a primary asset is an inventory entity (`inventory_primary_assets`, one per name
-  within an organization, its `sources`) with one record per source (`inventory_primary_asset_records`: `source`,
-  `external_id`, `sync_id`, `fields`), read and written through `services/inventory/primary_asset_store.py`.
-  A typed row and an OpenCRQ row of the same name are one primary asset with two sources; `opencrq_asset_id`
-  is gone (migration `p5263pasrc01` turns a row that named its OpenCRQ asset only by it into a record of source
-  `opencrq`). Inventory > Business shows a Source column like Assets and filters on Source, Criticality,
-  Business service, Owner and Linked assets; `list_primary_assets` answers each primary asset's `sources`.
-- Outbound (#5263): OpenCRQ is a bidirectional primary-asset source. An outbound `primary_assets` sync pushes
-  the primary assets XTM One holds as OpenCRQ PRIMARY assets (`outbound.plan_outbound`, `createPrimaryAsset`,
-  `updatePrimaryAsset`, `deletePrimaryAssets`), filters Name contains, Tenant, OpenCRQ organization and Business
-  value category; it updates or deletes only the rows it created (`outbound_ids`), never an OpenCRQ-owned row,
-  and the inbound read skips them (`pushed_primary_asset_ids`: no echo loop). Nothing is pushed to OpenCRQ
-  supporting assets.
+- Outbound: XTM One no longer pushes primary assets to OpenCRQ supporting assets; OpenCRQ is the source.
 - Links (`organization_context_opencrq_links`): the OpenCRQ primary-asset sync, option `link_supporting_assets`
   in its filters (on unless `"false"`), imports the OpenCRQ `support_to_primary` links onto
   `organization_primary_asset_links`: `source` (`manual`, `opencrq`, `rule`), `external_id` (the OpenCRQ link id),
