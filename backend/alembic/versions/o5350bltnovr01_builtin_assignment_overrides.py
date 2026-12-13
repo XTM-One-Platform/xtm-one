@@ -17,7 +17,7 @@ Lock profile: one CREATE TABLE of a new table, then two metadata-only ADD COLUMN
 ``create_all`` + ``stamp head``). Downgrade drops the columns and the table.
 
 Revision ID: o5350bltnovr01
-Revises: t5329relev02
+Revises: f5292nodr01
 Create Date: 2026-12-13 19:20:00.000000
 """
 
@@ -34,7 +34,7 @@ from app.core.migration_ddl import column_exists, set_lock_timeout, terminate_lo
 revision: str = "o5350bltnovr01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "t5329relev02"
+down_revision: str | Sequence[str] | None = "f5292nodr01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
