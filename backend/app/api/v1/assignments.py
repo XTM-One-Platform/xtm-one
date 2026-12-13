@@ -55,7 +55,6 @@ from app.api.v1.binding_access import (
 )
 from app.api.v1.helpers import (
     ENTITY_LIST_SCOPE_DESCRIPTION,
-    LIST_OWNERSHIP_SEGMENTS,
     EntityListScope,
     assert_writable_agent,
     assert_writable_assignment,
@@ -81,7 +80,6 @@ from app.api.v1.helpers import (
     run_answerable_filter,
     run_transcript_readable,
     run_visible_filter,
-    validate_run_ownership,
     webhook_secret_visible,
     without_hidden_parent,
 )
@@ -155,7 +153,7 @@ from app.services.audit import log_audit
 from app.services.capabilities import require_capability
 from app.services.chat_approval_resume import record_approval_decision, record_refused_decision
 from app.services.element_scope import normalize_scope_enforcement
-from app.services.organization.categories import checked_for_api as _checked_org_categories
+from app.services.organization_context_categories import checked_for_api as _checked_org_categories
 from app.services.visibility import SegmentCounts, Visibility, segment_counts
 from app.services.wait_settings import checked_wait_policy_override
 
@@ -353,21 +351,16 @@ def _filtered_runs_query(
     matches the run-detail / descendants / respond / dismiss / followup
     endpoints, which would otherwise 404 on a run that the list had surfaced.
 
-    The ``ownership`` filter splits that visible set by the *run owner*:
+    The ``ownership`` filter (the internal value ``resolve_list_ownership``
+    maps a ``?vis=`` segment to) splits that visible set by the *run owner*:
     ``"mine"`` = runs whose ``user_id`` is me (including company-managed runs I
-    own or triggered), ``"shared"``/``"company_managed"`` = company-managed runs
-    owned by someone else (or anonymous), and the default (``"all"``) = the union
-    of both. The ``?vis=`` segments (``resolve_list_ownership``) arrive as
-    ``"company"`` (the same set as ``"shared"``: company-managed, not mine) and
-    ``"shared_only"`` (shared with me, not company-managed): empty for
-    assignment runs, whose visible set is own + company-managed only. The
-    buckets are a disjoint partition so an agent owner sees their own
-    company-managed agent's runs under "My Runs" (and the dashboard Live
-    Activity), while other users still find them only under "Shared"/"All".
-
-    An unknown ``ownership`` is a 422 (``validate_run_ownership``): it used to
-    fall through every branch and drop the filter, which for the bulk delete
-    widened a "delete all matching" to every visible matching run.
+    own or triggered), ``"company"`` = company-managed runs owned by someone
+    else (or anonymous), ``"shared_only"`` (shared with me, not
+    company-managed) is empty for assignment runs, whose visible set is own +
+    company-managed only, and ``None`` = the union. The buckets are a disjoint
+    partition so an agent owner sees their own company-managed agent's runs
+    under "Mine" (and the dashboard Live Activity), while other users find
+    them under "Company"/"All". Any other value is a programming error.
 
     ``scope="all"`` (``EntityListScope``) lifts the ``"all"`` bucket to every
     run for an admin: the Activity tab of an agent or an assignment, whose runs
@@ -384,8 +377,8 @@ def _filtered_runs_query(
     (#9310, ``dev-docs/roi-outcomes.md`` section 4), on top of the rest: it
     only narrows the ``fleet`` population, never selects another one.
     """
-    if ownership not in LIST_OWNERSHIP_SEGMENTS:
-        ownership = validate_run_ownership(ownership)
+    if ownership not in (None, "mine", "shared_only", "company"):
+        raise ValueError(f"Unknown ownership filter `{ownership}`")
     query = (
         select(AssignmentRun)
         .join(Agent, AssignmentRun.agent_id == Agent.id, isouter=True)
@@ -409,8 +402,8 @@ def _filtered_runs_query(
         # a group-shared agent stays private to its owner (see above), so no
         # assignment run is ever in it.
         query = query.where(false())
-    elif ownership in ("shared", "company_managed", "company"):
-        # "shared"/"company_managed" = company-managed runs NOT attributed to me
+    elif ownership == "company":
+        # "company" = company-managed runs NOT attributed to me
         # (owned/triggered by someone else, or anonymous). My own company-managed
         # runs live under "mine". A NULL ``user_id`` (anonymous-triggered) counts
         # as "not mine". Group-shared agent runs are deliberately excluded — they
@@ -1027,7 +1020,6 @@ async def list_all_runs(
     search: str | None = None,
     notifications: bool = False,
     digests: bool = False,
-    ownership: str | None = None,
     vis: str | None = None,
     agent_id: str | None = None,
     agent_ids: list[str] | None = Query(None, description=_AGENT_IDS_DESCRIPTION),
@@ -1054,11 +1046,7 @@ async def list_all_runs(
       - digests: if true, return only digest-worthy runs (completed with a
         summary on a assignment that has show_in_digest enabled)
       - vis: mine | shared | company | all, the list pages' segment
-        (``resolve_list_ownership``); wins over ``ownership``
-      - ownership: [DEPRECATED] "mine" for runs attributed to me (own +
-        company-managed runs I own or triggered), "shared"/"company_managed"
-        for company-managed runs owned by others, omit (or "all") for both
-        (own + all company-managed); any other value is a 422
+        (``resolve_list_ownership``); omitted is all, any other value a 422
       - agent_id: filter by a specific agent ID
       - agent_ids: only the runs of these agents (an entity's Activity tab);
         present but empty matches nothing
@@ -1074,7 +1062,7 @@ async def list_all_runs(
     """
     # Before the A2A scope lookup, which can reach the database: a bad filter
     # is the caller's error, answered the same way on every variant.
-    ownership = resolve_list_ownership(vis, ownership)
+    ownership = resolve_list_ownership(vis)
     run_agent_ids = parse_run_agent_ids(agent_ids)
     a2a_client_ids, a2a_provider = await _a2a_scope_for(db, user, a2a_integration_id)
     if await _hides_parent_filter(db, parent_run_id, user):
@@ -1220,7 +1208,6 @@ async def count_runs(
     search: str | None = None,
     notifications: bool = False,
     digests: bool = False,
-    ownership: str | None = None,
     vis: str | None = None,
     agent_id: str | None = None,
     agent_ids: list[str] | None = Query(None, description=_AGENT_IDS_DESCRIPTION),
@@ -1241,7 +1228,7 @@ async def count_runs(
     """
     # Before the A2A scope lookup, which can reach the database: a bad filter
     # is the caller's error, answered the same way on every variant.
-    ownership = resolve_list_ownership(vis, ownership)
+    ownership = resolve_list_ownership(vis)
     run_agent_ids = parse_run_agent_ids(agent_ids)
     a2a_client_ids, a2a_provider = await _a2a_scope_for(db, user, a2a_integration_id)
     if await _hides_parent_filter(db, parent_run_id, user):
@@ -1302,7 +1289,7 @@ async def run_segment_counts(
             search=search,
             notifications=notifications,
             digests=digests,
-            ownership=resolve_list_ownership(segment, None),
+            ownership=resolve_list_ownership(segment),
             agent_id=agent_id,
             agent_ids=run_agent_ids,
             assignment_id=assignment_id,
@@ -1321,7 +1308,6 @@ async def run_segment_counts(
 @router.get("/runs/status-counts", response_model=RunStatusCountsResponse)
 async def run_status_counts(
     search: str | None = None,
-    ownership: str | None = None,
     vis: str | None = None,
     agent_id: str | None = None,
     agent_ids: list[str] | None = Query(None, description=_AGENT_IDS_DESCRIPTION),
@@ -1341,7 +1327,7 @@ async def run_status_counts(
     A status with no run is absent. Declared before ``GET /runs/{run_id}`` so the
     literal wins the match.
     """
-    ownership = resolve_list_ownership(vis, ownership)
+    ownership = resolve_list_ownership(vis)
     run_agent_ids = parse_run_agent_ids(agent_ids)
     a2a_client_ids, a2a_provider = await _a2a_scope_for(db, user, a2a_integration_id)
     if await _hides_parent_filter(db, parent_run_id, user):
@@ -2036,7 +2022,7 @@ async def bulk_delete_runs(
             search=body.search,
             notifications=body.notifications,
             digests=body.digests,
-            ownership=resolve_list_ownership(body.vis, body.ownership),
+            ownership=resolve_list_ownership(body.vis),
             agent_id=body.agent_id,
             parent_run_id=None,
             scope=body.scope,

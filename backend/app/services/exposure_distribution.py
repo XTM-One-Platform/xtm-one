@@ -111,7 +111,7 @@ def _opencrq_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
 
 
 def _opencti_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
-    from app.services.inventory import outbound_opencti as octi
+    from app.services import organization_context_opencti_outbound as octi
 
     if not octi.pushes_findings(filters):
         return None
@@ -196,7 +196,7 @@ def _opencrq_on(filters: Mapping[str, Any]) -> bool:
 
 
 def _opencti_on(filters: Mapping[str, Any]) -> bool:
-    from app.services.inventory import outbound_opencti as octi
+    from app.services import organization_context_opencti_outbound as octi
 
     return octi.pushes_findings(filters)
 
@@ -418,11 +418,51 @@ def with_restored(filters: Mapping[str, Any] | None, provider: str) -> dict[str,
     return out
 
 
+#: The runs a destination keeps in its block for the card's charts (#5267): oldest first, bounded.
+HISTORY_RUNS = 12
+
+
+def run_history(previous: Mapping[str, Any] | None, stats: RunStats, now: datetime) -> list[dict[str, Any]]:
+    """The last :data:`HISTORY_RUNS` runs (time, pushed, rejected, withdrawn, error flag), this one appended (pure)."""
+    raw = previous.get("history") if isinstance(previous, Mapping) else None
+    kept = [dict(r) for r in raw if isinstance(r, Mapping)] if isinstance(raw, list) else []
+    kept.append(
+        {
+            "at": now.isoformat(),
+            "pushed": stats.pushed,
+            "rejected": stats.rejected,
+            "withdrawn": stats.withdrawn,
+            "failed": bool(stats.error),
+        }
+    )
+    return kept[-HISTORY_RUNS:]
+
+
+def _history_view(raw: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for r in raw[-HISTORY_RUNS:]:
+        if not isinstance(r, Mapping) or not isinstance(r.get("at"), str):
+            continue
+        out.append(
+            {
+                "at": r["at"],
+                "pushed": int(r.get("pushed") or 0),
+                "rejected": int(r.get("rejected") or 0),
+                "withdrawn": int(r.get("withdrawn") or 0),
+                "failed": bool(r.get("failed")),
+            }
+        )
+    return out
+
+
 def distribution_block(stats: RunStats, previous: Mapping[str, Any] | None, now: datetime) -> dict[str, Any]:
-    """The ``last_result["distribution"]`` block of a run: its counts and the time of the last good push."""
+    """The ``last_result["distribution"]`` block of a run: its counts, the time of the last good push, the history."""
     previous = previous if isinstance(previous, Mapping) else {}
     good = stats.supported and not stats.error
     return {
+        "history": run_history(previous, stats, now) if stats.supported else _history_view(previous.get("history")),
         "destination": stats.destination,
         "supported": stats.supported,
         "state": "not_supported" if not stats.supported else ("error" if stats.error else "ok"),
@@ -491,4 +531,6 @@ def destination_view(sync: Any) -> dict[str, Any]:
         "last_run_at": last_run.isoformat() if last_run else None,
         "last_success_at": block.get("last_success_at"),
         "purged_providers": sorted(excluded_providers(getattr(sync, "filters", None))),
+        # #5267: the last runs, oldest first, for the card's charts.
+        "history": _history_view(block.get("history")),
     }

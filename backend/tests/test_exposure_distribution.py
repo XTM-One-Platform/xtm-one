@@ -9,8 +9,8 @@ from types import SimpleNamespace
 from typing import Any
 
 from app.services import exposure_distribution as dist
-from app.services.inventory.outbound import OutboundPlan
-from app.services.inventory.outbound_opencti import NOT_SUPPORTED as OPENCTI_NOT_SUPPORTED
+from app.services.organization_context_opencti_outbound import NOT_SUPPORTED as OPENCTI_NOT_SUPPORTED
+from app.services.organization_context_outbound import OutboundPlan
 
 
 def _stats(sync: Any, plan: Any) -> dist.RunStats:
@@ -123,6 +123,23 @@ def test_the_last_good_push_survives_a_failed_run() -> None:
     later = datetime(2026, 12, 11, tzinfo=UTC)
     failed = dist.distribution_block(dist.RunStats("opencti", error="x"), ok, later)
     assert failed["last_success_at"] == NOW.isoformat() and failed["state"] == "error"
+
+
+def test_the_block_keeps_a_bounded_run_history_for_the_card() -> None:
+    block: dict[str, Any] | None = None
+    for i in range(dist.HISTORY_RUNS + 3):
+        at = datetime(2026, 12, 1 + i, tzinfo=UTC)
+        stats = dist.RunStats("opencti", pushed=i, error="x" if i % 2 else "")
+        block = dist.distribution_block(stats, block, at)
+    assert block is not None
+    history = block["history"]
+    assert len(history) == dist.HISTORY_RUNS
+    assert history[-1]["pushed"] == dist.HISTORY_RUNS + 2 and history[-1]["failed"] is False
+    assert history[0]["at"] == datetime(2026, 12, 4, tzinfo=UTC).isoformat()
+    sync = _sync()
+    sync.last_result, sync.last_run_at = {"distribution": block}, NOW
+    assert dist.destination_view(sync)["history"] == history
+    assert dist.destination_view(_sync())["history"] == []
 
 
 def test_purge_by_source_keeps_the_other_sources_and_restores() -> None:
