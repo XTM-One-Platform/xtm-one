@@ -880,6 +880,65 @@ def match_kind(ref: str, label: str) -> str:
     return "name"
 
 
+def names_product(ref: str, label: str) -> bool:
+    """Whether *label* carries the product name software *ref* gives, so a version may be compared (#5309).
+
+    A name match opens a case wide; a version verdict (verified below the fix, or proven not affected)
+    compares the label's installed version with the reference's range or the CVE's fix, so it needs the
+    same product on both sides. *label* carries it when every name word of *ref* is one of its words
+    (``Firefox`` in ``Mozilla Firefox``, ``Citrix Analytics`` in ``Citrix Analytics 2.1``), apart from
+    a leading word that is a vendor family (``Microsoft Office`` in ``Office 2019``), an ecosystem
+    prefix (``python3-requests`` in ``requests``) or a vendor before a product of two words or more
+    (``Cisco AnyConnect Secure Mobility Client``). It also carries it when its own words, two or more,
+    open *ref*, alone or after one vendor word: the label that opens a long title (``Microsoft Edge`` for
+    ``Microsoft Edge (Chromium-based)``, ``Windows 10`` for ``Windows 10 Version 1607``), unless the
+    label is a bare vendor or OS family or a generic word (``Microsoft Windows``). A CPE keeps the
+    rules of #4212 (its structured vendor and product already scope the match): it is not narrowed
+    here. One shared word never does: ``Automator`` is not ``Uncanny Automator``, ``ninja`` not
+    ``invoice ninja``, ``http`` not ``mattn http-server``.
+    """
+    text = str(ref or "").strip()
+    if not text or not label:
+        return False
+    if text.lower().startswith("cpe:"):
+        return True
+    words = [w for w in _name_words(text)[0] if not w.isdigit()]
+    if not words:
+        return False
+    label_words = set(_TOKEN.findall(str(label).lower()))
+    if all(w in label_words for w in words):
+        return True
+    if _label_names_reference(text, str(label)):
+        return True
+    lead, rest = words[0], words[1:]
+    if not rest or not all(w in label_words for w in rest):
+        return False
+    return lead in FAMILY_WORDS or lead in PACKAGE_PREFIXES or len(rest) >= 2
+
+
+def _label_names_reference(ref: str, label: str) -> bool:
+    """Whether *label*'s own words, two or more, open *ref* (#5309 review).
+
+    The label keeps its version, as in :func:`reference_names`: ``Windows Server 2022`` never opens
+    ``Windows Server 2019 Standard Edition``, and ``Windows 10`` is two words, never a lone word.
+    The words open the reference, alone or after one vendor word, as :func:`reference_names`
+    opens a long title: ``Microsoft Office`` met after ``for`` in
+    ``Teams Meeting Add-in for Microsoft Office`` never does, nor a vendor or OS family label
+    (``Microsoft Windows``) or a generic word (``Client 2``).
+    """
+    ref_words = tuple(_TOKEN.findall(_name_part(ref).lower()))
+    candidate = tuple(_TOKEN.findall(_name_part(label).lower()))
+    size = len(candidate)
+    if size < 2 or all(w.isdigit() for w in candidate):
+        return False
+    if " ".join(candidate) in FAMILY_WORDS:
+        return False
+    bare = " ".join(w for w in candidate if not w.isdigit())
+    if bare in GENERIC_PRODUCT_WORDS or (bare in FAMILY_WORDS and len(bare.split()) >= 2):
+        return False
+    return ref_words[:size] == candidate or ref_words[1 : 1 + size] == candidate
+
+
 class ProductIndex:
     """Software names matched against references in either direction, by token (#2032).
 
@@ -1469,10 +1528,12 @@ def running_version_basis(reacher: Reacher, ref: str, *, fixed_version: str | Se
         return basis if basis == "below_fix" else ""
     if not ref or is_generic_word(ref):
         return ""
+    # #5309: a version is compared only on a label that carries the reference's product name.
     bases = [
         basis
         for label in reacher.versioned
         if product_matches(label, ref) or product_matches(ref, label, ref_exact=False)
+        if names_product(ref, label)
         if (basis := version_basis(label, reacher.versions.get(label), ref, fixed_version=fixed_version))
     ]
     return min(bases, key=lambda b: _BASIS_RANK.get(b, 9)) if bases else ""
@@ -1499,6 +1560,9 @@ def running_version_not_affected(
     if not labels:
         return False
     for label in labels:
+        if not names_product(ref, label):
+            # #5309: a label named by one shared word proves nothing about the product's version.
+            return False
         installed = reacher.versions.get(label)
         if label not in reacher.versioned or not installed:
             return False
