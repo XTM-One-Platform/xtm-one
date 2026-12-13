@@ -140,3 +140,33 @@ def test_the_migration_rekeys_only_rows_keyed_on_their_asset_with_an_external_id
     assert "NOT EXISTS" in sql
     assert module.SOURCE_ID_PREFIX == ef.SOURCE_ID_PREFIX
     assert module.down_revision == "t5222tiles01"
+    backfill = str(module.BACKFILL)
+    assert "SET main_value" in backfill and "' on ' || asset_key" in backfill
+
+
+# ── #5245: the caption, the stored value and the sort of the Finding column ──
+
+
+def test_the_caption_drops_the_asset_the_title_ends_on() -> None:
+    vuln = _dict(kind="vulnerability", finding_key="CVE-2024-6387", title=f"OpenSSH regreSSHion on {HOST}")
+    assert ef.bare_title(vuln) == "OpenSSH regreSSHion"
+    assert ef.bare_title(_dict(title="Weak TLS")) == "Weak TLS"
+
+
+def test_a_secret_without_a_title_has_no_server_word() -> None:
+    assert ef.main_value(_dict(kind="secret", finding_key="code:k", secret_fingerprint="abcdef1234")) == "abcdef12"
+    assert "Secret" not in ef.main_value(_dict(kind="secret", finding_key="code:k"))
+
+
+def test_a_written_row_stores_its_main_value() -> None:
+    row = _row(_openaev("f-1", "135.148.64.35:443 (http)"))
+    assert row.values()["main_value"] == "135.148.64.35:443 (http)"
+
+
+def test_the_finding_column_sorts_on_the_shown_value_on_both_tables() -> None:
+    from app.services import exposure_finding_assets as links
+
+    for column in (links._sort_column("finding"), ef._source_order("finding", "asc")[0]):
+        sql = str(column.compile(compile_kwargs={"literal_binds": True}))
+        assert "exposure_findings.main_value" in sql
+        assert sql.index("main_value") < sql.index("finding_key")

@@ -13,7 +13,14 @@ row with no external id, or whose new key another row of the same source and
 asset already holds, is left as it is. State, sightings, use and asset links are
 kept: only ``finding_key`` changes. The count re-keyed is logged.
 
-Downgrade is a no-op: the old key carried nothing the new one does not.
+#5245: it also adds ``main_value``, what the finding is with its asset aside, the
+value the Finding column of every findings table shows, sorts and searches on.
+The rows already stored get it from their key and title here (the asset's own
+name cut off the title's end); each delivery then writes it from
+``services/exposure_findings.main_value``.
+
+Downgrade drops ``main_value``; the re-key is kept: the old key carried nothing
+the new one does not.
 
 Revision ID: f5242fkey01
 Revises: t5222tiles01
@@ -62,10 +69,51 @@ REKEY = sa.text(
 )
 
 
+#: The longest main value the column holds.
+VALUE_MAX = 300
+
+#: #5245: the stored rows' main value, as ``exposure_findings.main_value`` builds it from the row alone: a CVE
+#: and its installed version; else the title without its trailing ``on <asset>`` and its leading type word
+#: (a secret keeps a short fingerprint after it); else the check, rule or key the row names, never the asset.
+BACKFILL = sa.text(
+    r"""
+    WITH bare AS (
+        SELECT id,
+               btrim(regexp_replace(
+                   CASE WHEN length(coalesce(title, '')) > length(asset_key) + 4
+                         AND lower(right(title, length(asset_key) + 4)) = lower(' on ' || asset_key)
+                        THEN left(title, length(title) - length(asset_key) - 4)
+                        ELSE coalesce(title, '') END,
+                   '^(PORTSCAN|PORT|IPV4|IPV6|COMPUTER|ASSET|TEXT|VULNERABILITY|WEAKNESS)\s+', ''
+               )) AS value
+          FROM exposure_findings
+    )
+    UPDATE exposure_findings AS f
+       SET main_value = LEFT(CASE
+           WHEN f.finding_key ~* '^CVE-[0-9]{4}-[0-9]{4,}$'
+               THEN btrim(f.finding_key || ' ' || coalesce(f.installed_version, ''))
+           WHEN f.kind = 'secret' AND b.value <> '' AND coalesce(f.secret_fingerprint, '') <> ''
+               THEN b.value || ' (' || left(f.secret_fingerprint, 8) || ')'
+           WHEN f.kind = 'secret' AND b.value = ''
+               THEN left(coalesce(f.secret_fingerprint, ''), 8)
+           WHEN b.value <> '' THEN b.value
+           WHEN f.finding_key LIKE 'check:%' OR f.finding_key LIKE 'code:%'
+               THEN substr(f.finding_key, 6 + (f.finding_key LIKE 'check:%')::int)
+           WHEN f.finding_key LIKE 'id:%' OR lower(f.finding_key) = lower(f.asset_key) THEN f.finding_key
+           ELSE f.finding_key END, :value_max)
+      FROM bare AS b
+     WHERE b.id = f.id
+    """
+)
+
+
 def upgrade() -> None:
     done = op.get_bind().execute(REKEY, {"prefix": SOURCE_ID_PREFIX, "key_max": KEY_MAX})
     logger.info("#5242: %s exposure finding(s) keyed on their asset re-keyed on their source id", done.rowcount)
+    op.add_column("exposure_findings", sa.Column("main_value", sa.String(length=VALUE_MAX), nullable=True))
+    op.get_bind().execute(BACKFILL, {"value_max": VALUE_MAX})
 
 
 def downgrade() -> None:
-    """No-op: the asset key the rows held named nothing the source id does not."""
+    """Drop ``main_value``; the re-key stays: the asset key the rows held named nothing the source id does not."""
+    op.drop_column("exposure_findings", "main_value")

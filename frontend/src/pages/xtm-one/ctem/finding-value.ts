@@ -4,6 +4,8 @@
 export interface FindingValueFields {
   main_value?: string | null;
   title?: string | null;
+  /** The title without the `on <asset>` its source appends (#5245). */
+  title_bare?: string | null;
   finding_key: string;
 }
 
@@ -13,4 +15,17 @@ export interface FindingValueFields {
  */
 export function findingValue(f: FindingValueFields): string {
   return (f.main_value ?? "").trim() || (f.title ?? "").trim() || f.finding_key;
+}
+
+/**
+ * The caption under the main value (#5245): the source's title without the asset it ends on, or nothing when it
+ * adds nothing to the value (a port title repeats it, a secret value already starts with its type).
+ */
+export function findingCaption(f: FindingValueFields): string {
+  const caption = (f.title_bare ?? f.title ?? "").trim();
+  const value = findingValue(f);
+  if (!caption) return "";
+  const a = caption.toLowerCase();
+  const b = value.toLowerCase();
+  return a.includes(b) || b.includes(a) ? "" : caption;
 }

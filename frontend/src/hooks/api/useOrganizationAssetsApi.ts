@@ -427,6 +427,8 @@ export interface AssetFinding {
   finding_key: string;
   /** What the finding is, its asset aside (#5242): the CVE and version, the port and service, the check. */
   main_value?: string;
+  /** The title without the `on <asset>` its source appends (#5245). */
+  title_bare?: string;
   kind: string;
   severity: string | null;
   state: "open" | "fixed";

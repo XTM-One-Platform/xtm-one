@@ -16,7 +16,7 @@ import type { DataTableState } from "@/lib/data-table-state";
 import { AssetSection } from "./AssetOverview";
 import { CasePriorityChip, CaseStateChip } from "./cases-shared";
 import { severityLabelKey } from "./ctem-viz";
-import { findingValue } from "./finding-value";
+import { findingCaption, findingValue } from "./finding-value";
 import { INVENTORY_PATH, sourceLabel } from "./inventory";
 import { SourceLogo } from "./inventory-icons";
 
@@ -142,8 +142,8 @@ export function ScopedFindingsSection({
         // #5242: the finding's own value as the bold line; its title under it only when it says more.
         <div className="min-w-0">
           <TruncatedText text={findingValue(f)} className="font-medium" />
-          {f.title && !f.title.includes(findingValue(f)) && (
-            <TruncatedText text={f.title} className="content-caption text-default-secondary" />
+          {findingCaption(f) && (
+            <TruncatedText text={findingCaption(f)} className="content-caption text-default-secondary" />
           )}
         </div>
       ),

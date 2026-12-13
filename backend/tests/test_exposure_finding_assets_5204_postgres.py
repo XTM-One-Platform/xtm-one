@@ -255,3 +255,32 @@ async def test_the_asset_and_group_reads_page_sort_count_and_stay_in_the_organiz
         grouped = await links.list_for_assets(session, org, store.assets_in_groups(org, [group]), limit=25)
     assert grouped["total"] == 4 and grouped["counts"] == {"open": 3, "fixed": 1}
     assert {f["asset_name"] for f in grouped["items"]} == {"srv-1", "srv-2"}
+
+
+async def test_the_finding_column_sorts_and_searches_on_the_value_it_shows() -> None:
+    """#5245: ``:22`` before ``:443``, a CVE by its id, never in the hidden key's order (``id:``, ``check:``)."""
+
+    def port(n: str, value: str) -> ef.FindingRow:
+        return ef.FindingRow(
+            asset_key="srv-1", finding_key=f"id:000{n}", kind="exposure", title=f"PORTSCAN {value} on srv-1"
+        )
+
+    async with _database() as sessions, sessions() as session:
+        org = await _primary(session, [_asset("srv-1", "a1")])
+        await _record(
+            session,
+            org,
+            "openaev",
+            {
+                "srv-1": [
+                    port("1", "10.0.0.1:443 (http)"),
+                    port("2", "10.0.0.1:22 (ssh)"),
+                    ef.FindingRow(asset_key="srv-1", finding_key="check:zz", kind="misconfiguration", title="Admin UI"),
+                ]
+            },
+        )
+        srv1 = await _asset_id(session, org, "srv-1")
+        page = await links.list_for_assets(session, org, srv1, sort="finding", order="asc")
+        found = await links.list_for_assets(session, org, srv1, q=":22 (ssh")
+    assert [f["main_value"] for f in page["items"]] == ["10.0.0.1:22 (ssh)", "10.0.0.1:443 (http)", "Admin UI"]
+    assert [f["main_value"] for f in found["items"]] == ["10.0.0.1:22 (ssh)"]
