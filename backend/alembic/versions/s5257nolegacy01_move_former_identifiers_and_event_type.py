@@ -27,7 +27,7 @@ since the renames reads the current forms, and the former ones cannot be told
 apart from the current ones once moved.
 
 Revision ID: s5257nolegacy01
-Revises: s5329relev01
+Revises: u5257teamscred01
 Create Date: 2026-12-13 15:30:00.000000
 """
 # ruff: noqa: S608 - only this module's own table and column names are interpolated.
@@ -45,7 +45,7 @@ from app.core.migration_ddl import set_lock_timeout
 revision: str = "s5257nolegacy01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "s5329relev01"
+down_revision: str | Sequence[str] | None = "u5257teamscred01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
