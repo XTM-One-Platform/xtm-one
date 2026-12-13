@@ -28,6 +28,7 @@ import {
 import { useFormatter } from "@/i18n";
 import { readTableState, storedPageSize } from "@/lib/data-table-state";
 import { FindingDetailDialog } from "../FindingDetailDialog";
+import { findingSoftwareColumn } from "../finding-software";
 import { CASE_STATE_LABEL, CaseStateChip } from "../cases-shared";
 import { severityLabelKey } from "../ctem-viz";
 import { findingStateColumn, findingStateFilter } from "../finding-state";
@@ -117,6 +118,7 @@ export function SourceFindingsSection({
       csv: (f) => findingValue(f),
       cell: (f) => <TruncatedText text={findingValue(f)} className="block" />,
     },
+    findingSoftwareColumn<ExposureFindingRow>(),
     findingStateColumn<ExposureFindingRow>(t_i18n),
     {
       key: "kind",

@@ -971,6 +971,9 @@ export interface ExposureFindingRow {
   /** The affected software as its source names it (#5293). */
   software_vendor?: string | null;
   software_product?: string | null;
+  /** #5293: a package's ecosystem (`npm`, `pip`) and Package URL, when its source names them. */
+  software_ecosystem?: string | null;
+  software_purl?: string | null;
   /** #5293: the software it hits, readable (`Google Chrome`); null: none named. */
   software?: string | null;
   cwes?: string[] | null;

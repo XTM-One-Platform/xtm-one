@@ -66,7 +66,9 @@ vi.mock("@/hooks/api/useInventoryApi", async (importOriginal) => ({
       installed_version: "151.0.0.0",
       software_vendor: "google",
       software_product: "chrome",
-      main_value: `CVE-2026-000${i} chrome 151.0.0.0`,
+      software: "Google Chrome",
+      software_ecosystem: i === 1 ? "npm" : null,
+      main_value: `CVE-2026-000${i}`,
     }));
     return {
       isLoading: false,
@@ -119,6 +121,11 @@ describe("CtemAssetGroupDetail", () => {
     expect(screen.getAllByTestId("ctem-asset-finding-row")).toHaveLength(2);
     // The exposure finding kind reads through its own key, never the asset-exposure word (UX r1 B3 on #5217).
     expect(screen.getByText("Exposure")).toBeTruthy();
+    // #5293: the software has its own column, with a package's ecosystem under it; the Finding column keeps the CVE.
+    const firstRow = screen.getAllByTestId("ctem-asset-finding-row")[0];
+    expect(within(firstRow).getByText("Google Chrome 151.0.0.0")).toBeTruthy();
+    expect(within(firstRow).getByText("CVE-2026-0000")).toBeTruthy();
+    expect(within(screen.getAllByTestId("ctem-asset-finding-row")[1]).getByText("npm")).toBeTruthy();
     const order = ["asset-cases", "asset-findings", "asset-group-members"].map((id) => document.getElementById(id));
     expect(order.every(Boolean)).toBe(true);
     expect(order[0]!.compareDocumentPosition(order[1]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -133,8 +140,8 @@ describe("CtemAssetGroupDetail", () => {
     renderPage();
     fireEvent.click(screen.getAllByTestId("ctem-asset-finding-row")[0]);
     const dialog = screen.getByTestId("ctem-finding-detail-dialog");
-    expect(within(dialog).getByRole("heading", { name: "CVE-2026-0000 chrome 151.0.0.0" })).toBeTruthy();
-    expect(within(dialog).getByTestId("ctem-finding-detail-product").textContent).toContain("google chrome");
+    expect(within(dialog).getByRole("heading", { name: "CVE-2026-0000" })).toBeTruthy();
+    expect(within(dialog).getByTestId("ctem-finding-detail-product").textContent).toContain("Google Chrome");
     expect(within(dialog).getByTestId("ctem-finding-detail-installed").textContent).toContain("151.0.0.0");
     expect(within(dialog).getByRole("link", { name: "CVE-2026-0000" }).getAttribute("href")).toBe("https://www.cve.org/CVERecord?id=CVE-2026-0000");
     expect(within(dialog).getByRole("link", { name: "srv-1" }).getAttribute("href")).toBe("/ctem/inventory/assets/a-1");

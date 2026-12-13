@@ -25,6 +25,9 @@ export interface FindingDetailFields {
   fixed_version?: string | null;
   software_vendor?: string | null;
   software_product?: string | null;
+  /** #5293: a package's ecosystem (`npm`, `pip`) and Package URL, when its source names them. */
+  software_ecosystem?: string | null;
+  software_purl?: string | null;
   /** The software it hits as the server names it, readable (`Google Chrome`); null: none named. */
   software?: string | null;
   cwes?: string[] | null;

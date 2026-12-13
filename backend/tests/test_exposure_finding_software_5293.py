@@ -47,16 +47,52 @@ def test_a_defender_finding_keeps_the_vendor_and_software_it_hits() -> None:
     assert values["software_product"] == "chrome"
 
 
-def test_the_main_value_names_the_cve_the_software_and_its_version() -> None:
+def test_the_main_value_keeps_the_cve_when_the_software_column_names_it() -> None:
+    """Sam, 13 Dec 2026: the software has its own column; the Finding column never repeats it."""
     row = _defender_row()
-    assert row.stored_main_value() == "CVE-2026-74985 Google Chrome 151.0.0.0"
-    assert row.values()["main_value"] == "CVE-2026-74985 Google Chrome 151.0.0.0"
+    assert row.stored_main_value() == "CVE-2026-74985"
+    assert row.values()["main_value"] == "CVE-2026-74985"
 
 
-def test_a_cve_without_software_or_version_keeps_what_it_has() -> None:
+def test_a_cve_without_software_keeps_its_version() -> None:
     assert ef.main_value({"finding_key": "CVE-2024-0001"}) == "CVE-2024-0001"
     assert ef.main_value({"finding_key": "CVE-2024-0001", "installed_version": "1.2"}) == "CVE-2024-0001 1.2"
-    assert ef.main_value({"finding_key": "CVE-2024-0001", "software_product": "openssl"}) == "CVE-2024-0001 openssl"
+    assert (
+        ef.main_value({"finding_key": "CVE-2024-0001", "software_product": "openssl", "installed_version": "1"})
+        == "CVE-2024-0001"
+    )
+
+
+def test_a_package_keeps_its_ecosystem_and_purl() -> None:
+    assert ef.software_ecosystem({"ecosystem": "NPM"}) == "npm"
+    assert ef.software_ecosystem({"purl": "pkg:pypi/requests@2.0.0"}) == "pypi"
+    assert ef.software_ecosystem({}) == ""
+    fields = {
+        "external_id": "x",
+        "ref": "lodash",
+        "evidence": {
+            "cve_id": "CVE-2021-23337",
+            "affected_package": "lodash",
+            "purl": "pkg:npm/lodash@4.17.20",
+            "assets": ["org/repo"],
+        },
+    }
+    row = ef.from_signal_fields(fields, asset_key="org/repo", trigger_path="new_vulnerability")
+    assert row is not None
+    assert (row.software_product, row.software_ecosystem, row.software_purl) == (
+        "lodash",
+        "npm",
+        "pkg:npm/lodash@4.17.20",
+    )
+    assert row.values()["software_ecosystem"] == "npm"
+
+
+def test_the_software_column_sorts_on_the_server() -> None:
+    from app.services import exposure_finding_assets as efa
+
+    assert "software" in ef.SOURCE_SORT_KEYS
+    assert "software" in efa.SORT_KEYS
+    assert "software_product" in str(ef.software_sort_column())
 
 
 def test_a_dependency_finding_names_its_package() -> None:
@@ -78,7 +114,7 @@ def test_the_api_row_carries_the_software() -> None:
     out = ef.to_dict(stored)
     assert out["software_vendor"] == "google"
     assert out["software_product"] == "chrome"
-    assert out["main_value"] == "CVE-2026-74985 Google Chrome 151.0.0.0"
+    assert out["main_value"] == "CVE-2026-74985"
     assert out["software"] == "Google Chrome"
 
 

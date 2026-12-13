@@ -3,23 +3,23 @@
 #5293: a vulnerability finding read ``CVE-2026-74985 151.0.0.0`` in every
 findings table: the software the CVE hits was in the reader's evidence (Defender's
 vendor and software, a dependency's package) and never reached the finding. The
-finding keeps it now in ``software_vendor`` and ``software_product``, written by
-each delivery or sync, and its ``main_value`` names it
-(``CVE-2026-74985 Google Chrome 151.0.0.0``).
+finding keeps it now in ``software_vendor`` and ``software_product`` (a package's
+``software_ecosystem`` and ``software_purl`` too), written by each delivery or
+sync, and shown in the Software column of every findings table.
 
 The rows already stored get both columns and the new main value at their next
 read: every findings reader upserts its whole read (Defender, GitLab, Snyk,
 Aikido, dependency matches), which rewrites ``main_value`` from the row. No
 backfill: the stored rows do not carry the software to fill it from.
 
-Lock profile: two nullable columns without a default are a catalog change (no
+Lock profile: four nullable columns without a default are a catalog change (no
 table rewrite), added under ``terminate_lock_holders`` and ``set_lock_timeout``
 (rule 5), each skipped when it exists.
 
-Downgrade drops both columns.
+Downgrade drops the four columns.
 
 Revision ID: f5293soft01
-Revises: u5271oneowner01
+Revises: u5251orggrp01
 Create Date: 2026-12-13 12:50:00.000000
 """
 
@@ -35,12 +35,17 @@ from app.core.migration_ddl import column_exists, set_lock_timeout, terminate_lo
 revision: str = "f5293soft01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "u5271oneowner01"
+down_revision: str | Sequence[str] | None = "u5251orggrp01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 #: Written out: a migration never imports a constant later releases may change.
-COLUMNS = (("software_vendor", 200), ("software_product", 300))
+COLUMNS = (
+    ("software_vendor", 200),
+    ("software_product", 300),
+    ("software_ecosystem", 50),
+    ("software_purl", 500),
+)
 
 
 def upgrade() -> None:

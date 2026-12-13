@@ -48,6 +48,8 @@ def _row(**over: Any) -> SimpleNamespace:
         "fixed_version": None,
         "software_vendor": None,
         "software_product": None,
+        "software_ecosystem": None,
+        "software_purl": None,
         "cwes": None,
         "state": "open",
         "title": "A flaw",

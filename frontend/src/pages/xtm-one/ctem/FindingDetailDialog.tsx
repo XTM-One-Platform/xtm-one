@@ -93,6 +93,16 @@ export function FindingDetailDialog({ finding, onClose, pathLabel }: FindingDeta
                   <span>{software}</span>
                 </Fact>
               ),
+              f.software_ecosystem && (
+                <Fact key="ecosystem" label={t_i18n("Ecosystem")} testId="ctem-finding-detail-ecosystem">
+                  <span>{f.software_ecosystem}</span>
+                </Fact>
+              ),
+              f.software_purl && (
+                <Fact key="purl" label={t_i18n("Package URL")} testId="ctem-finding-detail-purl">
+                  <span className="font-mono break-all">{f.software_purl}</span>
+                </Fact>
+              ),
               f.installed_version && (
                 <Fact key="installed" label={t_i18n("Installed version")} testId="ctem-finding-detail-installed">
                   <span className="font-mono">{f.installed_version}</span>

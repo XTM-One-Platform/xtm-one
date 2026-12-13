@@ -108,6 +108,8 @@ def test_the_listed_row_carries_its_main_value() -> None:
         fixed_version=None,
         software_vendor=None,
         software_product=None,
+        software_ecosystem=None,
+        software_purl=None,
         cwes=None,
         state="open",
         title=f"PORTSCAN 1.2.3.4:443 (http) on {HOST}",

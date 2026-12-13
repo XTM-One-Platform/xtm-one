@@ -17,6 +17,7 @@ import { AssetSection } from "./AssetOverview";
 import { CasePriorityChip, CaseStateChip } from "./cases-shared";
 import { severityLabelKey } from "./ctem-viz";
 import { FindingDetailDialog } from "./FindingDetailDialog";
+import { findingSoftwareColumn } from "./finding-software";
 import { findingStateColumn, findingStateFilter } from "./finding-state";
 import { findingCaption, findingValue } from "./finding-value";
 import { sourceLabel } from "./inventory";
@@ -154,6 +155,7 @@ export function ScopedFindingsSection({
       // cells on one line (Kind and State never break mid-word in ja or wrap in fr; UX r1 B1 and B2 on #5217).
       fill: true,
     },
+    findingSoftwareColumn<AssetFinding>(),
     findingStateColumn<AssetFinding>(t_i18n),
     ...(scope === "asset-groups"
       ? [
