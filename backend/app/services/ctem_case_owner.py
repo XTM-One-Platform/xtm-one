@@ -618,6 +618,17 @@ async def team_of(db: AsyncSession, group_id: uuid.UUID) -> Team | None:
     return (await teams_by_id(db, [group_id])).get(group_id)
 
 
+async def teams_of_person(db: AsyncSession, user_id: uuid.UUID) -> list[str]:
+    """The ids of the groups *user_id* manages or belongs to (#5271): the teams whose cases are theirs too."""
+    from app.models.group import GroupManager, GroupMember
+
+    found: dict[str, None] = {}
+    for link in (GroupManager, GroupMember):
+        result = await db.execute(select(link.group_id).where(link.user_id == user_id))
+        found.update((str(gid), None) for gid in result.scalars().all())
+    return list(found)
+
+
 async def team_member_ids(db: AsyncSession, group_id: uuid.UUID) -> list[uuid.UUID]:
     """The active managers, then the active members, of *group_id*, each once (#5271): who acts for a team owner."""
     from app.models.group import Group
@@ -957,10 +968,11 @@ async def route_open_cases(db: AsyncSession, *, now: Any, actor: str = "system",
             case.owner_routed = routed_mark(Route(reason=FROM_KEPT), mark.split(":", 1)[1] if mark else "unread")
             continue
         case.owner_routed = routed_mark(route, mark.split(":", 1)[1]) if mark else routed_mark(route, "unread")
-        same = route.owner == case.owner_user_id and route.team_id == case.owner_group_id
+        team_before = getattr(case, "owner_group_id", None)
+        same = route.owner == case.owner_user_id and route.team_id == team_before
         if same and not await _basis_changed(db, case.id, route.reason, actor):
             continue  # the same owner and reason: nothing changed, nothing recorded.
-        previous = owner_value(case.owner_user_id, case.owner_group_id)
+        previous = owner_value(case.owner_user_id, team_before)
         db.add(owner_event(case.id, route, now=now, actor=actor, previous=previous))
         case.owner_user_id = route.owner
         case.owner_group_id = route.team_id

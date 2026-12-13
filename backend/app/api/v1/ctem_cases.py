@@ -401,6 +401,8 @@ async def list_ctem_cases(
     async with view_of.timed("next-check"):
         await case_stall.with_next_check(db, rows)
     visibility = read.visibility
+    from app.services import ctem_case_owner as owner_of
+
     async with view_of.timed("extras"):
         target = await ticketing.ticketing_target(db)
         fresh = await refresh.freshness(vertical)
@@ -426,6 +428,8 @@ async def list_ctem_cases(
         "signal_types": SIGNAL_TYPE_LABELS,
         # #5204: the rows of the whole filtered read, so a table pages on the server.
         "total": len(matched),
+        # #5271: the teams the caller manages or belongs to: their cases are the caller's too ("Mine").
+        "my_team_ids": await owner_of.teams_of_person(db, user.id),
     }
     response.headers["Server-Timing"] = view_of.server_timing(phases)
     # The same phases in the logs (#4152): the list p90 is read from them, never from a browser.
@@ -614,12 +618,12 @@ async def _list_read(db: AsyncSession, filters: _ListFilters) -> _ListRead:
     async with view_of.timed("gone"):
         cases = await view_of.drop_gone(db, cases, view)
     lap("gone")
-    # The owner filter also keeps the cases a team the person belongs to owns (#2577).
+    # The owner filter also keeps the cases of a team the person manages or belongs to (#2577, #5271).
     owner_groups: list[str] = []
     if filters.owner_user_id:
-        from app.api.v1.helpers import get_user_group_ids
+        from app.services.ctem_case_owner import teams_of_person
 
-        owner_groups = await get_user_group_ids(db, uuid.UUID(filters.owner_user_id))
+        owner_groups = await teams_of_person(db, uuid.UUID(filters.owner_user_id))
     with view_of.timed_sync("rows"):
         rows, counts = view_of.list_for_viewer(
             cases,

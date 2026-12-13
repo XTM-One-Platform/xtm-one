@@ -173,24 +173,21 @@ export function useCasesEmptyLabel(
 }
 
 /**
- * The platform group owning a case as a team (#2577, shown since #2586), next to
- * its lead in the case header: the DS users icon and the team name, cut with an
- * ellipsis, under ONE tooltip that names the team in full and says what a team
+ * A team owning a case (#2577; alone since #5271): the DS users icon and the team name on one
+ * line, cut with an ellipsis, under ONE tooltip that names the team in full and says what a team
  * owner means (UX r1 B1 on #2587: no TruncatedText tooltip inside the Tip).
- * Nothing when a person owns the case.
  */
-export function CaseOwnerTeam({ name }: { name: string | null | undefined }) {
+function CaseOwnerTeam({ name }: { name: string }) {
   const { t_i18n } = useFormatter();
   const tabIndex = useTriggerTabIndex();
-  if (!name) return null;
   return (
     <Tip content={t_i18n("{team}: the team owns this case, every member sees it as theirs.", { team: name })}>
       <span
         tabIndex={tabIndex}
-        className={`inline-flex min-w-0 max-w-[200px] items-center gap-1 text-default-secondary ${TIP_WRAP_FOCUS_RING}`}
+        className={`inline-flex min-w-0 max-w-full items-center gap-2 ${TIP_WRAP_FOCUS_RING}`}
         data-testid="ctem-case-owner-team"
       >
-        <Icon name="users" size={16} className="shrink-0" aria-hidden />
+        <Icon name="users" size={16} className="shrink-0 text-default-secondary" aria-hidden />
         <span className="min-w-0 truncate">{name}</span>
       </span>
     </Tip>
@@ -198,22 +195,13 @@ export function CaseOwnerTeam({ name }: { name: string | null | undefined }) {
 }
 
 /**
- * The team owning a case, on its own line under the owner in the Cases list (#5246): the DS users
- * icon and the team name, cut with an ellipsis under the full name. Nothing when no team owns it.
+ * The ONE owner of a case (#5271), on one line: a team (the DS users icon and its name) or a
+ * person (the DS Avatar and their name), else "Unassigned" in secondary text. *team* wins: a case
+ * a team owns has no person owner.
  */
-export function CaseOwnerTeamLine({ name }: { name: string | null | undefined }) {
-  if (!name) return null;
-  return (
-    <span className="flex min-w-0 items-center gap-1 content-caption text-default-secondary" data-testid="ctem-cases-owner-team">
-      <Icon name="users" size={16} className="shrink-0" aria-hidden />
-      <TruncatedText text={name} />
-    </span>
-  );
-}
-
-/** The owner as the DS Avatar and their name, or "Unassigned" in secondary text. */
-export function CaseOwner({ name }: { name: string | null | undefined }) {
+export function CaseOwner({ name, team = null }: { name: string | null | undefined; team?: string | null }) {
   const { t_i18n } = useFormatter();
+  if (team) return <CaseOwnerTeam name={team} />;
   if (!name) return <span className="text-default-secondary">{t_i18n("Unassigned")}</span>;
   return (
     <span className="flex min-w-0 items-center gap-2">

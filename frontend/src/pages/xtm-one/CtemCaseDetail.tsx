@@ -30,6 +30,7 @@ import { useToast } from "@/components/ui/toast";
 import { Input } from "@/components/ui/input";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useMe, useUserDirectoryByIds } from "@/hooks/api/useAuthApi";
+import { useGroups } from "@/hooks/api/useGroupApi";
 import { useCtemRights } from "@/hooks/useCtemRights";
 import {
   CTEM_CASE_LIST_KEY,
@@ -111,7 +112,7 @@ import { pivotModuleOf } from "@/lib/module-pivot";
 import { CaseAttentionNow } from "./ctem/CaseAttentionNow";
 import { CaseOwnerWhy } from "./ctem/CaseOwnerWhy";
 import { owningTeam } from "./ctem/case-owner-why";
-import { CASE_STATE_LABEL, CaseOwner, CaseOwnerTeam, CaseStateChip, CaseToValidateChip } from "./ctem/cases-shared";
+import { CASE_STATE_LABEL, CaseOwner, CaseStateChip, CaseToValidateChip } from "./ctem/cases-shared";
 import { EntityHeaderMoreActions, EntityPageHeader } from "@/components/ui/entity-page-header";
 import type { OverflowMenuItem } from "@/components/ui/overflow-menu";
 import { caseActionDef, caseHeaderActions, primaryCaseAction, type CaseActionId } from "./ctem/case-actions";
@@ -350,7 +351,7 @@ export default function CtemCaseDetail() {
     const ids = new Set<string>();
     if (kase?.owner_user_id) ids.add(kase.owner_user_id);
     // The other asset group owners the owner explanation names (#2571).
-    for (const c of kase?.owner_contributors ?? []) if (isUserId(c.user_id)) ids.add(c.user_id);
+    for (const c of kase?.owner_contributors ?? []) if (c.user_id && isUserId(c.user_id)) ids.add(c.user_id);
     for (const e of kase?.history ?? []) {
       if (/^[0-9a-f-]{36}$/i.test(e.actor)) ids.add(e.actor);
       // A gate answered by a person names them by id in its reason.
@@ -364,6 +365,9 @@ export default function CtemCaseDetail() {
   const { data: people } = useUserDirectoryByIds(listedOwner ? [listedOwner] : actorIds);
   const personName = (personId: string | null | undefined) =>
     personId ? (people?.find((p) => p.id === personId)?.full_name ?? null) : null;
+  // A team owns a case alone (#5271): the header names it instead of a person.
+  const { data: groups } = useGroups();
+  const teamName = (groupId: string | null | undefined) => (groupId ? (groups?.find((g) => g.id === groupId)?.name ?? null) : null);
 
   // The audit trail's words (#1490): who acted, and what each event or run did, the long body of a note left to its expand.
   const actorNameOf = (row: AuditRow): string => {
@@ -543,7 +547,7 @@ export default function CtemCaseDetail() {
             <>
               <CaseStateChip state={listed.state} />
               <CaseUrgencyChip severity={listed.severity} priority={listed.priority} />
-              <CaseOwner name={personName(listed.owner_user_id)} />
+              <CaseOwner name={personName(listed.owner_user_id)} team={teamName(listed.owner_group_id)} />
               <CaseLoopLine c={listed} now={now} />
             </>
           }
@@ -838,14 +842,15 @@ export default function CtemCaseDetail() {
     else if (dialog === "accept")
       submit({
         state: "accepted_risk",
-        owner_user_id: kase.owner_user_id ?? me?.id,
+        // The case's owner is kept (a team or a person, #5271); the caller owns an unowned one.
+        owner_user_id: kase.owner_user_id || kase.owner_group_id ? undefined : me?.id,
         reason: reason.trim(),
         accepted_until: endOfDayIso(expiry),
       });
   };
 
-  // The platform group owning the case as a team (#2577), shown next to its lead (#2586).
-  const ownerTeam = owningTeam(kase.owner_basis, kase.owner_group_id);
+  // The platform group owning the case as a team (#2577), alone (#5271): the header names it, the basis is worded for it.
+  const ownerTeam = owningTeam(kase.owner_basis, kase.owner_group_id, teamName(kase.owner_group_id));
   // Decided once per case from its whole data (UX r1 B1 on #2758); it also lifts the Affected assets cap (UX r2 B4).
   const pairable = pairVersionsAndAssets(kase);
 
@@ -864,9 +869,8 @@ export default function CtemCaseDetail() {
             <CaseUrgencyChip severity={kase.severity} priority={kase.priority} />
             <CaseToValidateChip unverified={kase.version_unverified} state={kase.state} />
             <span className="flex min-w-0 items-center gap-1">
-              <CaseOwner name={ownerName} />
-              <CaseOwnerTeam name={ownerTeam?.name} />
-              <CaseOwnerWhy basis={kase.owner_basis} contributors={kase.owner_contributors} personName={personName} team={ownerTeam} />
+              <CaseOwner name={ownerName} team={ownerTeam?.name} />
+              <CaseOwnerWhy basis={kase.owner_basis} contributors={kase.owner_contributors} personName={personName} teamName={teamName} team={ownerTeam} />
               {/* #5151: the owner cannot answer the case decisions; they go down the Response tab's fallback chain. */}
               {kase.owner_cannot_decide && (
                 <Badge variant="warning" className="shrink-0" data-testid="ctem-case.owner-cannot-decide">

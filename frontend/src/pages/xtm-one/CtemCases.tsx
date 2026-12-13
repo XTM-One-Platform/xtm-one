@@ -75,7 +75,6 @@ import {
   CASE_STATE_LABEL,
   CasePriorityChip,
   CaseOwner,
-  CaseOwnerTeamLine,
   CaseStateChip,
   CaseToValidateChip,
   useCasesEmptyLabel,
@@ -160,17 +159,19 @@ export default function CtemCases() {
   );
   const { data: owners } = useUserDirectoryByIds(ownerIds);
   const ownerName = (id: string | null) => (id ? (owners?.find((o) => o.id === id)?.full_name ?? null) : null);
-  // The team owning a case (#2577, by hand since #5246), named under its lead in the Owner column.
+  // The team owning a case (#2577, by hand since #5246), alone in the Owner column (#5271).
   const { data: groups } = useGroups();
   const teamName = (id: string | null | undefined) => (id ? (groups?.find((g) => g.id === id)?.name ?? null) : null);
+  // "Mine" (#5271): the cases I own and those of a team I manage or belong to (the list read names them).
+  const myTeams = useMemo(() => data?.my_team_ids ?? [], [data?.my_team_ids]);
 
   // A product that could not be read never yields the all-clear sentence (#12139).
   const empty = useCasesEmptyLabel(data?.details_unavailable, data?.details_unavailable_reasons);
   // #1951: while case opening is off, the empty list adds one muted line under its usual sentence.
   const { data: opening } = useCtemCaseOpening();
   const paused = opening?.on === false;
-  const rows = useMemo(() => applyCaseQuickFilters(cases, scope, toggles, now, meId), [cases, scope, toggles, now, meId]);
-  const countOf = (chip: CaseScopeChip | CaseToggle) => (data ? caseQuickFilterCount(chip, cases, scope, toggles, now, meId) : undefined);
+  const rows = useMemo(() => applyCaseQuickFilters(cases, scope, toggles, now, meId, myTeams), [cases, scope, toggles, now, meId, myTeams]);
+  const countOf = (chip: CaseScopeChip | CaseToggle) => (data ? caseQuickFilterCount(chip, cases, scope, toggles, now, meId, myTeams) : undefined);
   const groupBy = useMemo<DataTableGroupBy<CtemCaseSummary> | undefined>(() => {
     if (groupKey === "none" || view === "kanban") return undefined;
     return {
@@ -179,11 +180,11 @@ export default function CtemCases() {
       label: (value) =>
         groupKey === "owner"
           ? value
-            ? (owners?.find((o) => o.id === value)?.full_name ?? t_i18n("Unknown user"))
+            ? (groups?.find((g) => g.id === value)?.name ?? owners?.find((o) => o.id === value)?.full_name ?? t_i18n("Unknown user"))
             : t_i18n("Unassigned")
           : t_i18n(caseGroupLabel(groupKey, value)),
     };
-  }, [groupKey, owners, t_i18n, view]);
+  }, [groupKey, groups, owners, t_i18n, view]);
 
   const DAY_MS = 24 * 3600 * 1000;
   const ageDays = (c: CtemCaseSummary) => {
@@ -298,13 +299,12 @@ export default function CtemCases() {
       key: "owner",
       header: "Owner",
       cell: (c) => (
-        <span className="flex max-w-[10rem] min-w-0 flex-col gap-0.5">
-          <CaseOwner name={ownerName(c.owner_user_id)} />
-          <CaseOwnerTeamLine name={teamName(c.owner_group_id)} />
+        <span className="flex max-w-[10rem] min-w-0">
+          <CaseOwner name={ownerName(c.owner_user_id)} team={teamName(c.owner_group_id)} />
         </span>
       ),
-      sortValue: (c) => (ownerName(c.owner_user_id) ?? "").toLowerCase(),
-      csv: (c) => [ownerName(c.owner_user_id), teamName(c.owner_group_id)].filter(Boolean).join(" / "),
+      sortValue: (c) => (teamName(c.owner_group_id) ?? ownerName(c.owner_user_id) ?? "").toLowerCase(),
+      csv: (c) => teamName(c.owner_group_id) ?? ownerName(c.owner_user_id) ?? "",
       hideBelow: "6xl",
       hideable: true,
     },
@@ -500,7 +500,7 @@ export default function CtemCases() {
         paginate={view !== "kanban"}
         renderGrid={
           view === "kanban"
-            ? (shown) => <CasesKanban cases={shown} by={kanbanBy} now={now} meId={meId} ownerName={ownerName} />
+            ? (shown) => <CasesKanban cases={shown} by={kanbanBy} now={now} meId={meId} ownerName={ownerName} teamName={teamName} />
             : undefined
         }
         toolbar={
