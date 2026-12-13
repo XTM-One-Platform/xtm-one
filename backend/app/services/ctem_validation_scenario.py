@@ -1522,6 +1522,15 @@ def is_atomic_gate(payload: object) -> bool:
     return str(payload.get(ATOMIC_SCOPE_KEY) or "").strip().casefold() == ATOMIC_SCOPE
 
 
+def has_lead(context: str, lead: str) -> bool:
+    """Whether a line of *context* starts with the platform *lead* (pure, #5302).
+
+    A card can carry several platform lines (not playable or partial, then the healthcheck error), in
+    either order: a lead is found on any line, never on the first alone, so a re-completed card is unchanged.
+    """
+    return any(line.strip().startswith(lead) for line in str(context or "").splitlines())
+
+
 def complete_ask(
     ask: Mapping[str, Any],
     found: Mapping[str, Any] | None,
@@ -1574,7 +1583,7 @@ def complete_ask(
             )
         else:
             out["options"], out["recommendation"] = _threat_options(ask, found)
-        if not rest.startswith(PARTIAL_LEAD):
+        if not has_lead(rest, PARTIAL_LEAD):
             out = lead_full_context(out, head, rest, _MAX_CONTEXT_CHARS, keep=_keeps_sentence)
     elif found and found.get("techniques_total") is not None and not found.get("playable"):
         named_package = bool(package and package.get("name") and package.get("name") == threat)
@@ -1588,7 +1597,7 @@ def complete_ask(
             )
         else:
             out["options"], out["recommendation"] = _threat_options(ask, scenario=found)
-        if not rest.startswith(NOT_PLAYABLE_LEAD):
+        if not has_lead(rest, NOT_PLAYABLE_LEAD):
             keep = _keeps_sentence if patch_case else None
             out = lead_full_context(out, head, rest, _MAX_CONTEXT_CHARS, keep=keep)
     return out
@@ -1600,11 +1609,14 @@ async def complete_gate_ask(
     ask: Mapping[str, Any] | None,
     *,
     payload: object = None,
+    user_id: object = None,
 ) -> Mapping[str, Any] | None:
     """*ask* completed from its case when it is a validation card, else as given (#2468).
 
     Never fails a work item write: a case that cannot be read leaves the ask as given. The item's
-    *payload* says whether the gate re-tests one atomic test (:func:`is_atomic_gate`, #4913).
+    *payload* says whether the gate re-tests one atomic test (:func:`is_atomic_gate`, #4913). The scenario's
+    OpenAEV healthcheck, read as *user_id* (the item's user), moves a whole-scope recommendation onto the
+    sample when it reports an error and says so first (:mod:`ctem_validation_healthcheck`, #5302).
     """
     if not ask:
         return ask
@@ -1639,7 +1651,7 @@ async def complete_gate_ask(
     # the case title, which names the remediation (UX round 1 of #2485).
     threat = (package or {}).get("name") or (found or {}).get("name") or None
     checks_ran, version_check_failed = case_checks(getattr(case, "validations", None), events)
-    return complete_ask(
+    out = complete_ask(
         ask,
         found,
         package,
@@ -1649,3 +1661,9 @@ async def complete_gate_ask(
         version_check_failed=version_check_failed,
         atomic=atomic,
     )
+    if atomic or not found or not found.get("scenario_id"):
+        return out
+    from app.services import ctem_validation_healthcheck as healthcheck
+
+    errors = await healthcheck.scenario_errors(db, user_id, found["scenario_id"])
+    return healthcheck.apply_errors(out, errors)

@@ -2460,7 +2460,7 @@ async def create_work_item(
         from app.services.decision_ask import keep_composed_ask_readable
 
         written_ask = structured_ask
-        structured_ask = await _complete_case_ask(db, key, structured_ask, payload=payload)
+        structured_ask = await _complete_case_ask(db, key, structured_ask, payload=payload, user_id=user_uuid)
         # A CTEM decision records the fixed version of its case it is filed for (#3484).
         from app.services.ctem_decision_retarget import with_filed_for_package, with_filed_for_version
 
@@ -2489,8 +2489,16 @@ async def create_work_item(
             ctem_gate_order.refuse_run_pointer(key, structured_ask)
             # A card a person cannot understand, or with useless lines, is refused with its fix (#3024).
             from app.services.ctem_card_quality import refuse_low_quality
+            from app.services.decision_ask import RECOMMENDATION_DROPPED_LEAD
 
-            refuse_low_quality(key, structured_ask)
+            refuse_low_quality(
+                key,
+                structured_ask,
+                dropped_recommendation=next(
+                    (w.split(": ", 1)[-1] for w in composed_warnings if w.startswith(RECOMMENDATION_DROPPED_LEAD)),
+                    None,
+                ),
+            )
             # A close its gate write would refuse is refused before the card is written or sent (#5092).
             await ctem_gate_order.refuse_close_out_of_phase(db, key, needs_human)
             # The order of the decisions is the agent's call (#1675): a warning, never a refusal.
@@ -3414,7 +3422,9 @@ async def update_work_item(
             from app.services.work_item_ask import with_source_links
 
             # The sources the reader opens, from the item's own text when the agent gave none (#834).
-            completed = await _complete_case_ask(db, item.correlation_key, new_ask, payload=item.payload)
+            completed = await _complete_case_ask(
+                db, item.correlation_key, new_ask, payload=item.payload, user_id=item.user_id
+            )
             # The card the platform completed is held to the same readability rule as the agent's text (#3262),
             # a CTEM gate's internal names in a platform line included (#4818).
             from app.services.ctem_card_quality import internal_name_check
@@ -8582,7 +8592,9 @@ def _dependency_note(
     }
 
 
-async def _complete_case_ask(db: Any, correlation_key: object, ask: Any, *, payload: object = None) -> Any:
+async def _complete_case_ask(
+    db: Any, correlation_key: object, ask: Any, *, payload: object = None, user_id: object = None
+) -> Any:
     """The ask of a CTEM remediation or mobilize gate completed with its case's version match (#1472).
 
     The card states the running version, the affected range and the fixed
@@ -8607,7 +8619,8 @@ async def _complete_case_ask(db: Any, correlation_key: object, ask: Any, *, payl
     ask = await ctem_control_measurement.complete_gate_ask(db, correlation_key, ask)
     # A validation card links its scenario and package, and states a scenario that is not playable (#2468).
     # A re-test of one atomic test, marked on the payload, keeps the agent's card (#4913).
-    ask = await ctem_validation_scenario.complete_gate_ask(db, correlation_key, ask, payload=payload)
+    # Its scenario's OpenAEV healthcheck, read as the item's user, keeps a broken run off the whole fleet (#5302).
+    ask = await ctem_validation_scenario.complete_gate_ask(db, correlation_key, ask, payload=payload, user_id=user_id)
     # Every option the agent wrote stays on the card; a cleanup asks the person for a second click (#2976).
     return ctem_gate_options.confirm_cleanups(ask)
 

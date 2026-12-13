@@ -55,6 +55,13 @@ describe("PlatformEventSummary deadline", () => {
     expect(screen.queryByText(/waiting for its event/)).toBeNull();
   });
 
+  it("names the event by its label, the key only as a tooltip (#5300)", () => {
+    renderWithProviders(<PlatformEventSummary config={{ event: "work_item.completed" }} />);
+    const chip = screen.getByText("Work item completed");
+    expect(chip.getAttribute("title")).toBe("work_item.completed");
+    expect(screen.queryByText("work_item.completed")).toBeNull();
+  });
+
   it("reads a standing trigger past its deadline as ended", () => {
     renderWithProviders(<PlatformEventSummary config={{ event: "run.failed", expires_at: "2020-01-01T09:00:00Z" }} />);
     expect(screen.getByText(/Ended on .*: no longer starts runs/)).toBeTruthy();
