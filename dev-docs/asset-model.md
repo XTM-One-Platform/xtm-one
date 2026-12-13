@@ -149,7 +149,10 @@ the readers move to the references.
 Reading and setting it: `POST /organization-context/assets/owners/effective` `{asset_ids}` (at most 500, any
 inventory reader) answers each asset's effective owner with its origin (`asset`, `asset_group` with `via_group`,
 `default`) and its contributors, each named (a person's full name and email, a team's name and member count);
-`GET /organization-context/asset-groups/{id}/owner` answers the owner set on a group. An administrator sets or clears
+`GET /organization-context/asset-groups/{id}/owner` answers the owner set on a group, and
+`POST /organization-context/asset-groups/owners` `{group_ids}` (at most 500, any inventory reader) the owner set on
+each group of a list page (`null` when none), which the Asset groups list shows, exports, sorts and searches (#5310):
+the owner text a source synced on a group is a suggestion only, never shown as its owner. An administrator sets or clears
 one with `PUT /organization-context/assets/{id}/owner` (the asset by its id) or
 `PUT /organization-context/owners/{asset|asset_group}/{key}`, body `{user_id}` or `{group_id}` (empty clears). CTEM >
 Inventory shows the effective owner and its origin in the Owner column and on the asset and asset group pages for
@@ -221,7 +224,7 @@ identified like any asset; the profile has no AI list, no field, category, impor
 - **Sync with OpenAEV**: the assets import reads `/api/ai_targets/search` beside the endpoints; the outbound
   assets sync creates and updates XTM One-owned AI target assets through `/api/ai_targets`, deletes only what it
   created, and never writes a row an OpenAEV inbound sync owns.
-- **Agents** read them with `get_organization(category="assets_exposure", query="category:ai_target")`;
+- **Agents** read them with `search_assets(category=["ai_target"])`;
   the fleet prerequisite is `profile:ai_targets`.
 - **CTEM > Inventory**: no AI tab; the Assets tab filtered on category `ai_target`.
 
@@ -621,8 +624,8 @@ override, kept across syncs; then a CPE a source reported; else `unresolved`). T
 (`derive_tech_stack`, `tech_stack_inventory`, `GET /organization-context/inventory/tech-stack`) is retired:
 the Software tab and `GET /organization-context/software` replace it, and `GET /assets/by-software` lists the
 assets running a product.
-- `get_organization(category="software")` answers the organization's Software entities (synced and
-  hand-typed, with versions, CPE and asset count) once the store holds one, and the profile rows before.
+- `search_software` answers the organization's Software entities (synced and hand-typed, with
+  versions, CPE and asset count); `get_organization` refuses the former `software` category.
   The name `tech_stack` is retired with no alias (Sam, 24 Nov 2026): the category, the rows section, the
   import and sync section and the outbound pairing are all `software`. `s1495swprofile01` turned each profile
   tech stack row into a hand-typed Software (a hand CPE kept as the override) and renamed stored category

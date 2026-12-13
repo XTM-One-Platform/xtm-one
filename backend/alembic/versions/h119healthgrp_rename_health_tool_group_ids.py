@@ -73,8 +73,8 @@ def _rows(conn, table: str, has_ids: bool, marker: str):
     return conn.execute(
         sa.text(
             f"SELECT id, {select_ids} AS ids, builtin_allowed_tools AS allowed FROM {table} "  # noqa: S608 - no input: table from _TABLES, column a literal
-            f"WHERE CAST({select_ids} AS TEXT) LIKE :marker "
-            f"OR CAST(builtin_allowed_tools AS TEXT) LIKE :marker"
+            f"WHERE CAST({select_ids} AS TEXT) LIKE CAST(:marker AS text) "
+            f"OR CAST(builtin_allowed_tools AS TEXT) LIKE CAST(:marker AS text)"
         ),
         {"marker": f"%{marker}%"},
     ).fetchall()

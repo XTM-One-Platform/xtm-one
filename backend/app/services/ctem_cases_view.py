@@ -1168,6 +1168,11 @@ def _cvss_origin(issue: rules.SourceIssue) -> dict[str, str]:
     }
 
 
+def _epss_origin(issue: rules.SourceIssue) -> dict[str, str]:
+    """#5323: the source of an issue row's EPSS (opencti, advisory, opencrq), only when it knows one and has a score."""
+    return {"epss_source": issue.epss_source} if issue.epss is not None and issue.epss_source else {}
+
+
 def _closed_case_member(out: dict[str, Any], state: str | None) -> dict[str, Any]:
     """A member of a closed case reads ``open: false`` (#5169), its source's word kept as ``open_at_source``.
 
@@ -1208,6 +1213,7 @@ def _visible_issue(
                         "cvss": issue.cvss,
                         **_cvss_origin(issue),
                         "epss": issue.epss,
+                        **_epss_origin(issue),
                     }
                 )
         return out
@@ -1221,6 +1227,7 @@ def _visible_issue(
         "cvss": issue.cvss,
         **_cvss_origin(issue),
         "epss": issue.epss,
+        **_epss_origin(issue),
         "kev": issue.kev,
         "assets": list(issue.assets),
         # #4295: the other names of each inventory asset, folded to its one row.
@@ -1466,6 +1473,8 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "max_cvss_version": agg["max_cvss_version"] if agg["max_cvss"] is not None else None,
         "max_cvss_source": agg["max_cvss_source"] if agg["max_cvss"] is not None else None,
         "max_epss": agg["max_epss"],
+        # #5323: where max_epss was read (opencti, advisory, opencrq), null with it.
+        "max_epss_source": agg["max_epss_source"] if agg["max_epss"] is not None else None,
         # #4362: the highest advisory severity of the members (low ... critical), shown when no CVSS is
         # known, and whether every member is a development dependency; null with restricted details.
         "max_severity": None if without_details else agg["max_severity"],
@@ -1552,6 +1561,15 @@ def _event(row: CtemCaseEvent, view: ViewerView) -> dict[str, Any]:
     }
 
 
+def _clean_read(read: dict[str, Any] | None) -> dict[str, Any] | None:
+    """An agent read as the header draws it (#5284): what and agent with no id or internal step."""
+    if read is None:
+        return None
+    from app.services.ctem_case_header_text import clean_header_text, header_text
+
+    return {**read, "what": header_text(read.get("what")), "agent": clean_header_text(read.get("agent")) or None}
+
+
 def case_position(
     events: Iterable[Any], view: ViewerView, owner: object = None, *, state: str | None = None
 ) -> dict[str, Any]:
@@ -1580,7 +1598,7 @@ def case_position(
     del view  # the position of a case is the same for every viewer who sees the case
     rows = [row for row in events if row.kind != VERSIONS_KIND]
     position = audit.position(rows, owner)
-    position["evidence_read"] = agent_evidence_wait(rows)
+    position["evidence_read"] = _clean_read(agent_evidence_wait(rows))
     if state in CLOSED_STATES:
         position["waiting_on"] = None
         position["evidence_read"] = None
@@ -1682,6 +1700,14 @@ _RULE_EXTENSIONS: dict[str, str] = {
     "snort": "rules",
     "eql": "eql",
 }
+
+
+def open_detection_gap_count(gaps: list[dict[str, Any]]) -> int:
+    """The detection gaps of the case with no answer yet (#5284): techniques a simulated attack ran undetected.
+
+    The case header says it as a why-now reason ("N attack techniques not detected"). Pure.
+    """
+    return sum(1 for gap in gaps if not gap.get("answer"))
 
 
 def detection_rules_of(gaps: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1873,9 +1899,9 @@ def risk_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
 def scoping_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     """What the case header shows of scoping (#5128): ``{verdict, score, bar, at}`` or ``None``.
 
-    Read from the newest ``Verdict scoping:`` note, the figures as the note states them, never
-    recomputed. The structured ``scoping`` events #4954 wrote are ignored: an upgraded case keeps
-    its notes, which stay the log. A read path: nothing is written.
+    The verdict from the newest ``Verdict scoping:`` note; the score and bar from the ``relevance``
+    event written with it, at the same instant (#5329): the analyst's structured figures, never the
+    note's wording. A verdict with no relevance record serves no figure. A read path: nothing is written.
     """
     from app.services import ctem_case_loop as loop
 
@@ -1883,8 +1909,11 @@ def scoping_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     newest = max(notes, key=lambda row: _aware(row.at), default=None)
     if newest is None:
         return None
-    headline = loop.scoping_headline(newest.reason)
-    return {**headline, "at": _aware(newest.at).isoformat()} if headline else None
+    at = _aware(newest.at)
+    records = [row for row in events if row.kind == loop.RELEVANCE_KIND and row.at is not None and _aware(row.at) == at]
+    relevance = loop.relevance_of(records[-1].evidence) if records else None
+    headline = loop.scoping_headline(newest.reason, relevance)
+    return {**headline, "at": at.isoformat()} if headline else None
 
 
 def _data_context_for(events: Any) -> dict[str, Any] | None:
@@ -1910,9 +1939,12 @@ def threat_package_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     newest = max(packages, key=lambda row: row.at) if packages else None
     if newest is None or not newest.to_value:
         return None
+    from app.services.ctem_case_header_text import clean_header_text
+
     return {
         "grouping_id": newest.to_value,
-        "name": newest.reason,
+        # The threat by its name (#5284): never "CTEM threat package - ... (case <id>)".
+        "name": clean_header_text(newest.reason) or None,
         "url": newest.evidence,
         "coverage_id": newest.from_value,
         "at": newest.at.isoformat() if newest.at else None,

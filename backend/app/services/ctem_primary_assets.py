@@ -647,6 +647,54 @@ def label_names(ref: str, label: str) -> bool | None:
 #: #2777: a parenthesised aside of an inventory label (``Krita (git bd6e8d0)``): a build note, not the product.
 _ASIDE = re.compile(r"\([^()]*\)")
 
+#: #5321: the OS family words that open an operating system reference (``windows 10``, ``macos sonoma``).
+#: The vendor families (``microsoft``, ``apple``) are left out: ``Microsoft Office`` names no OS.
+_OS_REFERENCE_HEADS: tuple[str, ...] = tuple(
+    sorted((w for w in FAMILY_WORDS if w not in {"microsoft", "apple"}), key=len, reverse=True)
+)
+#: #5321: words of an inventory label that make it a software row built for an OS, never the OS itself
+#: (``Windows Software Development Kit - Windows 10.0.19041``, ``Windows App Runtime``).
+OS_COMPONENT_WORDS: frozenset[str] = frozenset(
+    {"development", "kit", "kits", "redistributable", "runtime", "sdk", "sdks", "symbols", "wdk"}
+)
+
+
+def is_os_reference(product: str) -> bool:
+    """Whether reference *product* names one operating system release (``windows 10``, ``macos sonoma``, #5321).
+
+    An OS family word followed by more words, after an optional vendor word: a bare family
+    (``windows``, :func:`is_family_word`) is handled by its own rules and answers False.
+    """
+    text = " ".join(_TOKEN.findall(_needle(str(product or ""))))
+    for vendor in ("microsoft ", "apple "):
+        if text.startswith(vendor):
+            text = text[len(vendor) :]
+            break
+    return any(text.startswith(head + " ") for head in _OS_REFERENCE_HEADS)
+
+
+def contains_name(p: str, r: str) -> bool:
+    """*p* as a whole word of *r* (:func:`contains_word`); an OS release never closed by a dotted version (#5321).
+
+    An OS reference (:func:`is_os_reference`) ending with a number does not match where *r* continues
+    that number with ``.digit``: ``windows 10`` is not a word of ``windows 10.0.19041`` (Windows 11 also
+    reports ``10.0.x``, and an SDK carries that build in its title), while ``windows 10 22h2`` and
+    ``windows 10`` alone still hold it. A product reference keeps the plain rule: ``Google Chrome 120``
+    names ``Google Chrome 120.0.1``.
+    """
+    if p == r:
+        return True
+    if not p or not p[-1].isdigit() or not is_os_reference(p):
+        return contains_word(p, r)
+    size, start = len(p), r.find(p)
+    while start != -1:
+        end = start + size
+        dotted = end + 1 < len(r) and r[end] == "." and r[end + 1].isdigit()
+        if (start == 0 or not _word_char(r[start - 1])) and (end == len(r) or not _word_char(r[end])) and not dotted:
+            return True
+        start = r.find(p, start + 1)
+    return False
+
 
 def label_names_word(word: str, label: str) -> bool:
     """Whether inventory *label* names product *word* outside an aside or a package path (#2777).
@@ -654,6 +702,10 @@ def label_names_word(word: str, label: str) -> bool:
     ``Krita (git bd6e8d0)`` runs Krita, built from git: ``Git`` is only in its parenthesised aside.
     ``@npmcli/git`` is an npm package of that path: ``Git`` names it only by the whole label.
     A CPE label answers True (its product part is read by the whole-word rule).
+    #5321: a name ending with a number is never closed by a dotted version of the label
+    (:func:`contains_name`), and an OS reference (:func:`is_os_reference`) never names a software
+    row built for that OS (:data:`OS_COMPONENT_WORDS`: an SDK, a runtime, a redistributable): the
+    OS is read from the device's OS family and build, or from an OS product row.
     """
     text = str(label or "").strip().lower()
     if text.startswith("cpe:"):
@@ -661,7 +713,15 @@ def label_names_word(word: str, label: str) -> bool:
     bare = " ".join(_ASIDE.sub(" ", text).split())
     if "/" in bare or bare.startswith("@"):
         return _needle(word) == bare
-    return bool(bare) and contains_word(_needle(word), bare.replace("_", " "))
+    if not bare:
+        return False
+    needle = _needle(word)
+    if needle != bare and is_os_reference(needle):
+        component = OS_COMPONENT_WORDS.intersection(_TOKEN.findall(bare))
+        # ``Windows App Runtime`` names ``Windows App Runtime 1.4``: the reference carries the word itself.
+        if component - set(_TOKEN.findall(needle)):
+            return False
+    return contains_name(needle, bare.replace("_", " "))
 
 
 def tail_word_only(product: str, ref: str) -> bool:
