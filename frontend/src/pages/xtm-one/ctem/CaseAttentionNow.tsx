@@ -13,7 +13,11 @@
  * - One compact secondary line: opened, age, last change, due. What the case waits for stays in
  *   the status chip and the Decisions card, never here (no duplicate).
  *
- * A case with neither a why nor a tile shows the dates line alone.
+ * - Why now, always (#5284, Sam 13 Dec 2026: "For some cases, there is just nothing ... not very
+ *   understandable the why now"): one sentence of the reasons the case facts carry (exploited,
+ *   likely exploited, exposure proven, relevant, primary assets, SLA), else the reason its type
+ *   stands for. Never empty, never an id (case-header-text.ts guards every text drawn here).
+ * - Tiles on the design-system radius (`rounded-sm`, the DS tile of StatsCoverageCard), never a pill.
  */
 import type { IconName } from "@filigran/design-system";
 import { Card, CardContent } from "@/components/ui/card";
@@ -24,14 +28,26 @@ import { useCtemRights } from "@/hooks/useCtemRights";
 import { formatList } from "@/lib/format-list";
 import { exactPercent, formatCount } from "@/lib/number-format";
 import { useFormatter } from "@/i18n";
+import { cn } from "@/lib/utils";
 import { CasesBulkActions } from "./CasesBulkActions";
 import { caseSignalTypeLabel } from "./cases-signal-type";
 import { NEXT_ACTION_DIALOG } from "./CasesAttentionBand";
 import { caseAttention, caseOpenedAt } from "./case-attention";
 import { cvssCellText } from "./case-cvss-line";
 import { CaseIcon } from "./case-icons";
-import { type CaseWhyFact, caseWhyFacts, caseWhyLineFacts, caseWhyTiles } from "./case-why";
+import {
+  type CaseWhyFact,
+  type CaseWhyNowReason,
+  type CaseWhyType,
+  caseNothingMatched,
+  caseUndetectedCount,
+  caseWhyFacts,
+  caseWhyLineFacts,
+  caseWhyNowReasons,
+  caseWhyTiles,
+} from "./case-why";
 import { CtemWidgetHeader } from "./CtemWidgetHeader";
+import { FACT_TILE_CLASS } from "./fact-tile";
 import { useCaseAttentionWeights } from "./useCaseAttentionWeights";
 
 const DAY_MS = 24 * 3600 * 1000;
@@ -57,6 +73,47 @@ const FACT_ICON: Record<CaseWhyFact["key"], IconName> = {
 };
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
+
+/** Each why-now reason in plain words (#5284). @i18n-keys */
+const WHY_NOW_REASON = {
+  exploited: "exploited in the wild (why now)",
+  likely_exploited: "likely to be exploited soon (why now)",
+  exposure_proven: "our exposure is proven (why now)",
+  exposure_read: "a version read proved our exposure (why now)",
+  not_detected: "{count, plural, one {# attack technique ran undetected in a simulation} other {# attack techniques ran undetected in a simulation}} (why now)",
+  not_stopped: "a simulated attack was not stopped (why now)",
+  relevant: "relevant to us above the bar (why now)",
+  primary_assets: "it reaches primary assets (why now)",
+  sla_breached: "its SLA is past (why now)",
+  sla_soon: "its SLA is close (why now)",
+} as const satisfies Record<CaseWhyNowReason, string>;
+
+/** The why-now of a case whose facts carry no reason yet: what its type stands for (#5284). @i18n-keys */
+const WHY_NOW_FALLBACK = {
+  threat: "A threat targeting organizations like ours: the loop checks whether we are exposed.",
+  vulnerability: "A vulnerability on software we run: the loop checks which assets are exposed.",
+  misconfiguration: "A security control drifted on our assets: the loop checks the impact.",
+  other: "A new exposure signal: the loop checks whether it matters to us.",
+} as const satisfies Record<CaseWhyType, string>;
+
+/**
+ * One sentence: "Why now: a, b and c."; with no reason, the honest line when nothing matched yet
+ * (scope addition 4: no asset, no score, no validation), else the fallback of the case type. Never empty.
+ */
+function caseWhyNowSentence(
+  type: CaseWhyType,
+  reasons: readonly CaseWhyNowReason[],
+  t: Translate,
+  locale: string,
+  facts: { undetected: number; nothingMatched: boolean },
+): string {
+  if (reasons.length === 0) {
+    if (facts.nothingMatched) return t("Nothing matched on our assets yet and its relevance is not scored: opened on intelligence alone, the loop is still checking.");
+    return t(WHY_NOW_FALLBACK[type]);
+  }
+  const words = reasons.map((reason) => (reason === "not_detected" ? t(WHY_NOW_REASON[reason], { count: facts.undetected }) : t(WHY_NOW_REASON[reason])));
+  return t("Why now: {reasons}.", { reasons: formatList(words, locale) });
+}
 
 function exposureText(value: string, t: Translate): string {
   return t(EXPOSURE_VALUE[value as keyof typeof EXPOSURE_VALUE] ?? "Not proven (exposure)");
@@ -132,6 +189,10 @@ export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseDetail; now
   const { type, facts } = caseWhyFacts(c);
   const why = caseWhyLine(facts, t_i18n, intl.locale);
   const tiles = caseWhyTiles(facts);
+  const whyNow = caseWhyNowSentence(type, caseWhyNowReasons(c, now), t_i18n, intl.locale, {
+    undetected: caseUndetectedCount(c),
+    nothingMatched: caseNothingMatched(c),
+  });
   // A CTEM viewer reads why, never gets the next action (#5130).
   const { decide } = useCtemRights();
   const dialog = open && decide ? NEXT_ACTION_DIALOG[attention.next] : undefined;
@@ -140,9 +201,8 @@ export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseDetail; now
   return (
     <Card data-testid="ctem-case-attention-now" data-case-type={type}>
       <CardContent className="flex flex-col gap-3 p-4">
-        {/* No why, no title (UX r5 B1): the tiles alone never sit under a "Why" heading. */}
-        {(why || dialog) && (
-          <div className="flex min-w-0 flex-col gap-1">
+        {/* The why is always there (#5284): the subject when known, and why now in one sentence. */}
+        <div className="flex min-w-0 flex-col gap-1">
             {/* The shared section title of the CTEM pages, h3 in the case page outline (UX r1 B1). */}
             <CtemWidgetHeader
               level={3}
@@ -157,12 +217,14 @@ export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseDetail; now
               }
             />
             {why && (
-              <p className="content-base min-w-0 break-words" data-testid="ctem-case-attention-why">
+              <p className="content-base min-w-0 break-words font-medium" data-testid="ctem-case-attention-why">
                 {why}
               </p>
             )}
+            <p className="content-base min-w-0 break-words text-default-secondary" data-testid="ctem-case-attention-why-now">
+              {whyNow}
+            </p>
           </div>
-        )}
         {tiles.length > 0 && (
           <ul className="flex min-w-0 flex-wrap gap-2" aria-label={t_i18n("Facts")} data-testid="ctem-case-why-tiles">
             {tiles.map((fact) => {
@@ -170,7 +232,7 @@ export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseDetail; now
               return (
                 <li
                   key={fact.key}
-                  className="flex min-w-0 items-center gap-2 rounded-md border border-elevation-subtle px-3 py-2"
+                  className={cn("flex min-w-0 items-center gap-2 px-3 py-2", FACT_TILE_CLASS)}
                   data-testid={`ctem-case-why-tile-${fact.key}`}
                 >
                   <CaseIcon name={FACT_ICON[fact.key]} className="text-default-secondary" />

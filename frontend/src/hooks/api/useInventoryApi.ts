@@ -459,6 +459,9 @@ export interface AssetFindingQuery {
   sort?: string;
   order?: "asc" | "desc";
   state?: readonly string[];
+  /** The finding kinds and severities the table's filters keep (#5284). */
+  kind?: readonly string[];
+  severity?: readonly string[];
 }
 
 /** The rows a findings export reads per request (the API's largest page). */
@@ -472,6 +475,8 @@ function findingsPath(scope: "assets" | "asset-groups", id: string, query: Asset
     sort: query.sort,
     order: query.sort ? query.order : undefined,
     state: query.state,
+    kind: query.kind,
+    severity: query.severity,
   });
   return `/inventory/${scope}/${id}/findings?${qs}`;
 }

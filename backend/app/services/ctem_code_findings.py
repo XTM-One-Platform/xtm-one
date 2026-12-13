@@ -34,7 +34,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -195,6 +195,33 @@ def _publish_after_commit(db: AsyncSession, pending: Any) -> None:
     event.listen(db.sync_session, "after_commit", _after_commit, once=True)
 
 
+async def _commit_batch(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    provider: str,
+    layer_keys: Mapping[str, str],
+    routed_ids: list[str],
+    pending: Any,
+) -> Any:
+    """Commit one routed batch (#5314): its layer rows stamped used, its case events raised, the session released.
+
+    Returns the fresh :class:`PendingEvents` the next batch collects into. The identity map is emptied after the
+    commit, so a read of 150,000 findings holds at most one batch of signals in memory, never the whole read.
+    """
+    from app.services import ctem_case_loop, exposure_findings
+
+    await exposure_findings.mark_used(
+        db,
+        organization_id=organization_id,
+        provider=provider,
+        finding_keys=(layer_keys[i] for i in routed_ids if i in layer_keys),
+    )
+    _publish_after_commit(db, pending)
+    await db.commit()
+    db.expunge_all()
+    return ctem_case_loop.PendingEvents()
+
+
 async def _still_pinned(
     db: AsyncSession, organization_id: uuid.UUID, provider: str, key: str, rows: list[dict[str, Any]]
 ) -> tuple[str, dict[str, Any]] | None:
@@ -232,6 +259,8 @@ async def record_findings(
     software: Mapping[str, list[dict[str, Any]]] | None = None,
     integration_id: str | None = None,
     layer_committed: bool = False,
+    batch_size: int = 0,
+    on_batch: Callable[[int], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     """Record the findings of a sync (per project or device id, each read whole) and close the gone ones.
 
@@ -246,6 +275,12 @@ async def record_findings(
     #5136: *layer_committed* writes the findings layer in a transaction of its own, committed before the
     routing (a sync's read is kept even when a rollout cuts the routing); the counts carry what the layer
     took (``layer_written``, ``layer_errors``, ``layer_error``), so the reader's last run says it.
+
+    #5314: with *batch_size*, the routing commits every *batch_size* findings (their layer rows stamped used,
+    their case events raised after that commit, the session's identity map released) and awaits *on_batch* with
+    the findings routed so far; memory is bounded by the batch, not the read, and the batches committed survive a
+    worker killed later in the run. The gone findings are closed only once every finding was routed; the counts
+    carry ``routed``. Without it, one transaction as before and the caller commits.
     """
     from app.core.config import settings
 
@@ -295,6 +330,8 @@ async def record_findings(
                 return counts
         pending = ctem_case_loop.PendingEvents()
         current: set[str] = set()
+        in_batch: list[str] = []
+        routed = 0
         for items in findings.values():
             for finding in items:
                 fields = spec.fields(finding)
@@ -326,13 +363,29 @@ async def record_findings(
                 pending.verticals |= found.verticals
                 pending.frames.extend(found.frames)
                 counts["recorded"] += int(created)
-        # #4642: the findings this path routed are in use: the retention keeps them.
-        await exposure_findings.mark_used(
-            db,
-            organization_id=organization_id,
-            provider=spec.provider,
-            finding_keys=(layer_keys[i] for i in current if i in layer_keys),
-        )
+                if batch_size > 0:
+                    in_batch.append(fields["external_id"])
+                    if len(in_batch) >= batch_size:
+                        routed += len(in_batch)
+                        pending = await _commit_batch(db, organization_id, spec.provider, layer_keys, in_batch, pending)
+                        in_batch = []
+                        if on_batch is not None:
+                            await on_batch(routed)
+        if batch_size > 0:
+            if in_batch:
+                routed += len(in_batch)
+                pending = await _commit_batch(db, organization_id, spec.provider, layer_keys, in_batch, pending)
+                if on_batch is not None:
+                    await on_batch(routed)
+            counts["routed"] = routed
+        else:
+            # #4642: the findings this path routed are in use: the retention keeps them.
+            await exposure_findings.mark_used(
+                db,
+                organization_id=organization_id,
+                provider=spec.provider,
+                finding_keys=(layer_keys[i] for i in current if i in layer_keys),
+            )
         projects = set(findings)
         stored = await _stored_ids(db, organization_id, projects, spec.provider)
         for key in sorted(gone_ids(stored, current, projects)):

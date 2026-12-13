@@ -7,7 +7,7 @@ import type { CtemCaseDetail } from "@/hooks/api/useCtemCasesApi";
 import { renderWithProviders } from "@/testing/providers";
 import { CaseAttentionNow } from "./CaseAttentionNow";
 import { CaseLoopLine } from "./case-loop";
-import { caseWhyFacts, caseWhyLineFacts, caseWhyTiles, caseWhyType } from "./case-why";
+import { caseWhyFacts, caseWhyLineFacts, caseWhyNowReasons, caseWhyTiles, caseWhyType } from "./case-why";
 
 vi.mock("@/hooks/api/useAuthApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useAuthApi")>()),
@@ -184,13 +184,14 @@ describe("CaseAttentionNow: the why of a case by its type (#5128)", () => {
     expect(screen.getByTestId("ctem-case-attention-why").textContent).toBe("Dégradation d'un contrôle ou de sa preuve");
   });
 
-  it("draws no Why title over tiles alone when the case has no why (UX r5 B1)", () => {
+  it("always says why now, even with no subject: the fallback of the case type under the title (#5284)", () => {
     rights.decide = false;
     try {
       render(kase({ signal_types: [], remediation_kind: "other", kev_count: 0, max_cvss: null, issues: [], asset_count: 3, primary_asset_count: 0 }));
       expect(screen.getByTestId("ctem-case-why-tiles")).toBeTruthy();
-      expect(screen.queryByTestId("ctem-case-attention-title")).toBeNull();
+      expect(screen.getByTestId("ctem-case-attention-title")).toBeTruthy();
       expect(screen.queryByTestId("ctem-case-attention-why")).toBeNull();
+      expect(screen.getByTestId("ctem-case-attention-why-now").textContent).toBe("A new exposure signal: the loop checks whether it matters to us.");
     } finally {
       rights.decide = true;
     }
@@ -265,10 +266,11 @@ describe("CaseAttentionNow: the why of a case by its type (#5128)", () => {
     }
   });
 
-  it("draws no tile row when no fact has a value, and no why line when nothing is known", () => {
+  it("draws no tile row when no fact has a value, no subject line when nothing is known, and still a why now", () => {
     render(kase({ signal_types: [], remediation_kind: "other", kev_count: 0, max_cvss: null, issues: [], asset_count: 0, primary_asset_count: 0 }));
     expect(screen.queryByTestId("ctem-case-why-tiles")).toBeNull();
     expect(screen.queryByTestId("ctem-case-attention-why")).toBeNull();
+    expect(screen.getByTestId("ctem-case-attention-why-now").textContent).not.toBe("");
     expect(screen.getByTestId("ctem-case-dates")).toBeTruthy();
   });
 
@@ -322,5 +324,117 @@ describe("CaseAttentionNow: the why of a case by its type (#5128)", () => {
     render(kase({ state: "resolved" }));
     expect(screen.queryByTestId("ctem-case-attention-next")).toBeNull();
     expect(screen.getByTestId("ctem-case-created")).toBeTruthy();
+  });
+});
+
+describe("CaseAttentionNow: why now, by case type, never an id (#5284)", () => {
+  it("a vulnerability: exploited in the wild (KEV), on primary assets", () => {
+    expect(caseWhyNowReasons(kase({}), NOW)).toEqual(["exploited", "primary_assets"]);
+    render(kase({}));
+    expect(screen.getByTestId("ctem-case-attention-why-now").textContent).toBe(
+      "Why now: exploited in the wild (why now) and it reaches primary assets (why now).",
+    );
+  });
+
+  it("a vulnerability with no KEV: likely exploited from EPSS, SLA past", () => {
+    const c = kase({ kev_count: 0, max_epss: 0.42, primary_asset_count: 0, sla_due_at: "2026-11-20T12:00:00Z" });
+    expect(caseWhyNowReasons(c, NOW)).toEqual(["likely_exploited", "sla_breached"]);
+  });
+
+  it("null aggregates: KEV and EPSS are read from the visible open issues (UX R2 B1)", () => {
+    const c = kase({
+      kev_count: null,
+      max_epss: null,
+      primary_asset_count: 0,
+      issues: [
+        { source: "opencti", external_id: "v1", open: true, cve: "CVE-2017-0144", cvss: 8.1, kev: true, epss: 0.94 },
+        { source: "opencti", external_id: "v2", open: false, cve: "CVE-2017-0145", cvss: 8.1, kev: true },
+      ],
+    });
+    expect(caseWhyNowReasons(c, NOW)).toEqual(["exploited"]);
+    const tiles = caseWhyFacts(c).facts;
+    expect(tiles.find((f) => f.key === "kev")?.value).toBe(1);
+    expect(tiles.find((f) => f.key === "epss")?.value).toBe(0.94);
+    const likely = kase({ kev_count: null, max_epss: null, primary_asset_count: 0, issues: [{ source: "opencti", external_id: "v1", open: true, cve: "CVE-1", epss: 0.3 }] });
+    expect(caseWhyNowReasons(likely, NOW)).toEqual(["likely_exploited"]);
+    const restricted = kase({ kev_count: null, max_epss: null, primary_asset_count: 0, aggregates_restricted: true, issues: [{ source: "opencti", external_id: "v1", open: true, kev: true }] });
+    expect(caseWhyNowReasons(restricted, NOW)).toEqual([]);
+  });
+
+  it("a threat: relevant above the bar, exposure proven, SLA close", () => {
+    const c = kase({ ...THREAT, scoping: { verdict: "proven affected", score: 57, bar: 50, at: "2026-11-21T12:00:00Z" }, sla_due_at: "2026-11-23T12:00:00Z" });
+    expect(caseWhyNowReasons(c, NOW)).toEqual(["exposure_proven", "relevant", "sla_soon"]);
+  });
+
+  it("an indicative SLA is never a reason", () => {
+    const c = kase({ kev_count: 0, primary_asset_count: 0, sla_due_at: "2026-11-20T12:00:00Z", sla_provisional: true });
+    expect(caseWhyNowReasons(c, NOW)).toEqual([]);
+  });
+
+  it("a misconfiguration with no reason yet: the fallback of its type, never empty", () => {
+    render(kase({ ...MISCONFIG, primary_asset_count: 0 }));
+    expect(screen.getByTestId("ctem-case-attention-why-now").textContent).toBe("A security control drifted on our assets: the loop checks the impact.");
+  });
+
+  it("a threat package named with an internal lead and a case id reads as the threat alone", () => {
+    const c = kase({
+      ...THREAT,
+      threat_package: { restricted: false, coverage_requested: false, name: "CTEM threat package - APT28 against Filigran (case d5180942-4edf-4ae6-b992-552c967342e8)", at: null },
+    });
+    render(c);
+    const why = screen.getByTestId("ctem-case-attention-why").textContent ?? "";
+    expect(why).toBe("APT28 against Filigran");
+    expect(screen.getByTestId("ctem-case-attention-now").textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/);
+  });
+
+  it("a threat with only a failed validation: N techniques ran undetected, no tile, never the fallback (scope addition 4)", () => {
+    const c = kase({
+      ...THREAT,
+      scoping: null,
+      validations: [{ provider: "openaev", kind: "simulation", ref: "9b5d7c67", result: "failed", conclusive: true, evidence_type: "validation", at: "2026-11-21T12:00:00Z" }],
+      detection_gaps_open: 4,
+    });
+    expect(caseWhyNowReasons(c, NOW)).toEqual(["not_detected"]);
+    render(c);
+    expect(screen.getByTestId("ctem-case-attention-why-now").textContent).toBe(
+      "Why now: 4 attack techniques ran undetected in a simulation (why now).",
+    );
+    expect(screen.queryByTestId("ctem-case-why-tiles")).toBeNull();
+  });
+
+  it("a failed simulation with no detection gap reads not stopped; a failed version read proves the exposure (scope addition 4)", () => {
+    const simulated = kase({
+      ...THREAT,
+      scoping: null,
+      validations: [{ provider: "openaev", kind: "simulation", ref: "s1", result: "failed", at: "2026-11-21T12:00:00Z" }],
+    });
+    expect(caseWhyNowReasons(simulated, NOW)).toEqual(["not_stopped"]);
+    const read = kase({
+      kev_count: 0,
+      primary_asset_count: 0,
+      validations: [{ provider: "defender", kind: "version", ref: "r1", result: "failed", conclusive: true, evidence_type: "exposure", at: "2026-11-21T12:00:00Z" }],
+    });
+    expect(caseWhyNowReasons(read, NOW)).toEqual(["exposure_read"]);
+    const inconclusive = kase({
+      kev_count: 0,
+      primary_asset_count: 0,
+      validations: [{ provider: "defender", kind: "version", ref: "r2", result: "failed", conclusive: false, evidence_type: "exposure", at: "2026-11-21T12:00:00Z" }],
+    });
+    expect(caseWhyNowReasons(inconclusive, NOW)).toEqual([]);
+  });
+
+  it("a threat with no reason, no asset matched and no score says so in one honest line (scope addition 4)", () => {
+    const c = kase({ ...THREAT, scoping: null, validations: [] });
+    expect(caseWhyNowReasons(c, NOW)).toEqual([]);
+    render(c);
+    expect(screen.getByTestId("ctem-case-attention-why-now").textContent).toBe(
+      "Nothing matched on our assets yet and its relevance is not scored: opened on intelligence alone, the loop is still checking.",
+    );
+  });
+
+  it("a product label led by an id prefix reads without it", () => {
+    const c = kase({ title: "Patch CVE-2026-124194", product_label: "CTEM e68b82dc: classic Outlook NTLM hash leak", issues: [] });
+    render(c);
+    expect(screen.getByTestId("ctem-case-attention-why").textContent).toBe("classic Outlook NTLM hash leak");
   });
 });

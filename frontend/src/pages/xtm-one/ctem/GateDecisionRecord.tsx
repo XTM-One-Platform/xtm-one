@@ -280,7 +280,6 @@ export function GateDecisionRecord({
   byLabel,
   applying = null,
   optionLabel: givenOptionLabel = null,
-  details: extraDetails = null,
   testId = "ctem-gate-record",
 }: {
   record: CtemCaseGateRecord;
@@ -295,8 +294,6 @@ export function GateDecisionRecord({
   title?: string;
   /** Who answered when the record does not name them (gateAnswererName, or the analyst's mark in OpenCTI). */
   byLabel?: string | null;
-  /** More facts for the Details panel (the options of a decided remediation decision). */
-  details?: React.ReactNode;
   testId?: string;
 }) {
   const { t_i18n, t_text, intl } = useFormatter();
@@ -465,7 +462,8 @@ export function GateDecisionRecord({
       </CaseDetailField>,
     );
   }
-  const hasDetails = facts.length > 0 || !!extraDetails;
+  // Details hold the record's own facts only, never the options a decided gate did not pick.
+  const hasDetails = facts.length > 0;
 
   return (
     <div className="flex min-w-0 flex-col gap-1.5" data-testid={testId} data-status={status} data-chip={chip}>
@@ -530,8 +528,7 @@ export function GateDecisionRecord({
       )}
       {hasDetails && (
         <CaseDetailsDisclosure toggleTestId={`${testId}-details-toggle`} panelTestId={`${testId}-details`}>
-          {facts.length > 0 && <dl className="flex min-w-0 flex-col gap-1">{facts}</dl>}
-          {extraDetails}
+          <dl className="flex min-w-0 flex-col gap-1">{facts}</dl>
         </CaseDetailsDisclosure>
       )}
     </div>

@@ -14,7 +14,10 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from app.services import ctem_case_loop as loop
+from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
 
 _T0 = datetime(2026, 12, 11, 9, 0, tzinfo=UTC)
@@ -36,9 +39,15 @@ def _row(kind: str, at: datetime, **over: Any) -> Any:
     return SimpleNamespace(**base)
 
 
-def test_headline_reads_verdict_score_and_bar_as_written() -> None:
+def _relevance(at: datetime, **figures: Any) -> Any:
+    return _row(loop.RELEVANCE_KIND, at, evidence=json.dumps(loop.relevance_record(figures)))
+
+
+def test_headline_reads_the_figures_from_the_relevance_record_never_the_note() -> None:
+    """#5329: the note's wording is the log; its numbers are never read."""
     note = "Verdict scoping: unproven. UNC4899 targets Technology; score 57, bar 50. No hunt hit."
-    assert loop.scoping_headline(note) == {"verdict": "unproven", "score": 57, "bar": 50}
+    assert loop.scoping_headline(note) == {"verdict": "unproven", "score": None, "bar": None}
+    assert loop.scoping_headline(note, {"score": 44, "bar": 50}) == {"verdict": "unproven", "score": 44, "bar": 50}
 
 
 def test_headline_without_figures_keeps_the_verdict_alone() -> None:
@@ -54,16 +63,38 @@ def test_headline_of_a_note_without_a_verdict_is_none() -> None:
     assert view_of.scoping_of([_row("note", _T0, reason="Just a note.")]) is None
 
 
-def test_the_newest_scoping_note_holds() -> None:
+def test_the_newest_scoping_note_holds_with_its_own_record() -> None:
+    later = _T0 + timedelta(hours=1)
     events = [
         _row("note", _T0, reason="Verdict scoping: unproven. score 40, bar 60."),
-        _row("note", _T0 + timedelta(hours=1), reason="Verdict scoping: proven affected. score 72, bar 60."),
+        _relevance(_T0, score=40, bar=60),
+        _row("note", later, reason="Verdict scoping: proven affected."),
+        _relevance(later, score=72, bar=60, relevant=True),
     ]
     served = view_of.scoping_of(events)
-    assert served is not None
-    assert served["verdict"] == "proven affected"
-    assert (served["score"], served["bar"]) == (72, 60)
-    assert served["at"] == (_T0 + timedelta(hours=1)).isoformat()
+    assert served == {"verdict": "proven affected", "score": 72, "bar": 60, "at": later.isoformat()}
+
+
+def test_an_older_record_never_dresses_a_newer_verdict() -> None:
+    later = _T0 + timedelta(hours=1)
+    events = [
+        _row("note", _T0, reason="Verdict scoping: unproven."),
+        _relevance(_T0, score=40, bar=60),
+        _row("note", later, reason="Verdict scoping: proven affected. The threat scores 44 against a bar of 50."),
+    ]
+    assert view_of.scoping_of(events) == {
+        "verdict": "proven affected",
+        "score": None,
+        "bar": None,
+        "at": later.isoformat(),
+    }
+
+
+def test_the_pir_figures_never_reach_the_header() -> None:
+    """#5329 shape 3: a PIR score 13 (bar 75) named before the relevance score 46 (bar 50)."""
+    note = "Verdict scoping: unproven. PIR score 13 (bar 75); relevance score 46, bar 50."
+    events = [_row("note", _T0, reason=note), _relevance(_T0, score=46, bar=50, pir_score=13, pir_bar=75)]
+    assert view_of.scoping_of(events) == {"verdict": "unproven", "score": 46, "bar": 50, "at": _T0.isoformat()}
 
 
 def test_a_stored_scoping_event_of_4954_is_ignored_harmlessly() -> None:
@@ -71,11 +102,39 @@ def test_a_stored_scoping_event_of_4954_is_ignored_harmlessly() -> None:
     events = [
         _row("scoping", _T0 + timedelta(hours=2), evidence=json.dumps(_OLD_RECORD), to_value="proven affected"),
         _row("scoping", _T0 + timedelta(hours=3), evidence="not json"),
-        _row("note", _T0, reason="Verdict scoping: unproven. score 40, bar 60."),
+        _row("note", _T0, reason="Verdict scoping: unproven."),
+        _row(loop.RELEVANCE_KIND, _T0, evidence="not json"),
     ]
     served = view_of.scoping_of(events)
-    assert served == {"verdict": "unproven", "score": 40, "bar": 60, "at": _T0.isoformat()}
+    assert served == {"verdict": "unproven", "score": None, "bar": None, "at": _T0.isoformat()}
     assert view_of.scoping_of([events[0], events[1]]) is None
+
+
+def test_the_relevance_record_is_checked() -> None:
+    assert loop.relevance_record({"score": 44.0, "bar": 50, "relevant": False}) == {
+        "score": 44,
+        "bar": 50,
+        "relevant": False,
+        "pir_score": None,
+        "pir_bar": None,
+    }
+    for bad in (
+        None,
+        {"score": 44},
+        {"bar": 50},
+        {"score": "44", "bar": 50},
+        {"score": 140, "bar": 50},
+        {"score": True, "bar": 50},
+        {"score": 44, "bar": 50, "relevant": "no"},
+    ):
+        with pytest.raises(rules.CaseRuleError):
+            loop.relevance_record(bad)
+
+
+def test_no_note_parser_is_left() -> None:
+    """Release 1212 no legacy: the runtime reads no figure from a note's words."""
+    for name in ("_NOTE_SCORE", "_NOTE_BAR", "_note_number"):
+        assert not hasattr(loop, name), name
 
 
 def test_the_structured_record_is_gone() -> None:

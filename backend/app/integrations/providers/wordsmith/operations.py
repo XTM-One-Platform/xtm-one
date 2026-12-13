@@ -956,18 +956,6 @@ DEDICATED: tuple[tuple[str, str, str, str], ...] = (
     ("POST", "/agents/{agent_id}/questions", "send_wordsmith_agent_question", _R + "agents/create-question"),
 )
 
-#: Deprecated aliases Wordsmith still serves, mapped to the route their tool
-#: calls (identical request and response, per the docs): never a second tool.
-LEGACY_ALIASES: dict[tuple[str, str], tuple[str, str]] = {
-    ("GET", "/assistants"): ("GET", "/agents"),
-    ("GET", "/assistants/{assistant_id}/questions/{question_id}"): (
-        "GET",
-        "/agents/{agent_id}/questions/{question_id}",
-    ),
-    ("POST", "/assistants/{assistant_id}/questions"): ("POST", "/agents/{agent_id}/questions"),
-    ("GET", "/templates"): ("GET", "/blueprints"),
-}
-
 #: The JSON body fields a write operation accepts, as its Wordsmith docs page
 #: defines them (read 25 Nov 2026), with the accepted values of an enum: the
 #: tool names them and refuses any other key before the call, since Wordsmith
@@ -1153,6 +1141,4 @@ def covered_routes() -> dict[tuple[str, str], str]:
             routes[(op.method, op.path)] = f"{group.tool} operation={op.operation}"
     for method, path, tool, _doc in DEDICATED:
         routes[(method, path)] = tool
-    for alias, target in LEGACY_ALIASES.items():
-        routes[alias] = f"{routes[target]} (legacy alias)"
     return routes

@@ -1092,32 +1092,9 @@ _NON_CHAT_CATALOG_MODES: frozenset[str] = frozenset(
 # through a translating gateway (LiteLLM prompt-adapts completion-mode models
 # to its chat surface), so excluding them would create false positives. An
 # unprefixed key, by contrast, means the id is called directly on the vendor's
-# ``/v1/chat/completions`` where it 404s. Deprecated completion-only models
-# that have dropped OUT of the catalog entirely (and no longer exist
-# server-side on ANY route) are covered by
-# :data:`_LEGACY_COMPLETION_ONLY_MODELS`, which does strip gateway prefixes.
+# ``/v1/chat/completions`` where it 404s. A retired id the catalog no longer
+# lists is not special-cased: the vendor's own 404 answers it.
 _COMPLETION_ONLY_CATALOG_MODES: frozenset[str] = frozenset({"completion", "realtime", "responses"})
-
-# Legacy OpenAI completion-only model names that have been deprecated/removed
-# from recent LiteLLM catalogs but may still appear in stored provider configs.
-# These models predate the chat-completions API and will always 404 on
-# ``/v1/chat/completions`` with "This is not a chat model".
-# The check in :func:`is_chat_capable_model` strips any gateway prefix first
-# so ``openai/text-davinci-003`` is caught the same as ``text-davinci-003``.
-_LEGACY_COMPLETION_ONLY_MODELS: frozenset[str] = frozenset(
-    {
-        "text-davinci-001",
-        "text-davinci-002",
-        "text-davinci-003",
-        "text-curie-001",
-        "text-babbage-001",
-        "text-ada-001",
-        "code-davinci-001",
-        "code-davinci-002",
-        "code-cushman-001",
-        "code-cushman-002",
-    }
-)
 
 
 def _catalog_chat_classification() -> tuple[frozenset[str], frozenset[str]]:
@@ -1172,18 +1149,12 @@ def is_chat_capable_model(model_id: str | None) -> bool:
     """Best-effort check that *model_id* is a chat/completion-capable model.
 
     Returns ``False`` for image-generation, embedding, audio, rerank,
-    moderation, legacy completion-only and Responses-API-only models so they
+    moderation, completion-only and Responses-API-only models so they
     are never picked as a
     provider's chat default, seeded as the platform/General Assistant chat
-    default, or resolved as a turn's chat model. Detection is three-tier:
+    default, or resolved as a turn's chat model. Detection is two-tier:
 
-    1. :data:`_LEGACY_COMPLETION_ONLY_MODELS` — a static set of deprecated
-       OpenAI completion-only model names that have dropped out of current
-       LiteLLM catalogs (``text-davinci-003``, ``code-davinci-002``, etc.).
-       Checked by stripping any gateway prefix first so
-       ``openrouter/text-davinci-003`` is caught the same as
-       ``text-davinci-003``.
-    2. Authoritative catalog ``mode`` (:func:`_catalog_chat_classification`,
+    1. Authoritative catalog ``mode`` (:func:`_catalog_chat_classification`,
        which catches markerless ids like ``databricks-bge-large-en`` and
        completion-only ids like ``gpt-3.5-turbo-instruct``).  The
        ``completion_only`` set is matched by EXACT unprefixed catalog key only
@@ -1192,7 +1163,7 @@ def is_chat_capable_model(model_id: str | None) -> bool:
        basename-level generalization would create false positives for ids like
        ``vercel_ai_gateway/openai/gpt-3.5-turbo-instruct`` which a gateway
        re-exports as chat-capable).
-    3. :data:`_NON_CHAT_MODEL_MARKERS` substring heuristic for ids absent from
+    2. :data:`_NON_CHAT_MODEL_MARKERS` substring heuristic for ids absent from
        the catalog.
 
     Errs towards ``True`` for any unknown id so a newly released chat model is
@@ -1206,12 +1177,8 @@ def is_chat_capable_model(model_id: str | None) -> bool:
         return False
     mid = model_id.lower()
     basename = mid.rsplit("/", 1)[-1]
-    # Tier 1: static legacy completion-only models not in current LiteLLM
-    # catalogs — deprecated OpenAI models that predate the chat-completions API.
-    if basename in _LEGACY_COMPLETION_ONLY_MODELS:
-        return False
     catalog_non_chat, completion_only = _catalog_chat_classification()
-    # Tier 2: catalog-based checks.
+    # Tier 1: catalog-based checks.
     # completion_only: EXACT unprefixed key match only (gateway-prefixed variants
     # like ``vercel_ai_gateway/openai/gpt-3.5-turbo-instruct`` are intentionally
     # left as True — translating proxies can make these chat-capable).

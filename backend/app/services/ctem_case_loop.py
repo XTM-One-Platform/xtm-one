@@ -4008,34 +4008,63 @@ def apply_scoping_verdict(case: CtemCase, verdict: str | None) -> bool:
     return changed
 
 
-#: The relevance figures a ``Verdict scoping:`` note states (``score N``, ``bar M``), as written.
-_NOTE_SCORE = re.compile(r"\bscore\s*[:=]?\s*(\d+(?:\.\d+)?)", re.I)
-_NOTE_BAR = re.compile(r"\bbar\s*(?:of\s*)?[:=]?\s*(\d+(?:\.\d+)?)", re.I)
+#: The analyst's relevance figures of a scoping verdict (#5329): one ``relevance`` event written in the
+#: same write as its ``Verdict scoping:`` note, at the same instant, ``evidence`` the record as JSON.
+RELEVANCE_KIND = "relevance"
+#: The figures a relevance record holds: the relevance score and bar, and the PIR score and bar when
+#: the analyst read a PIR. Never parsed from the note: the analyst's finalize output is the source.
+_RELEVANCE_FIGURES: tuple[str, ...] = ("score", "bar", "pir_score", "pir_bar")
 
 
-def _note_number(text: str) -> float | int:
-    number = float(text)
-    return int(number) if number.is_integer() else number
+def _figure(value: Any, name: str) -> int | float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 100:
+        raise rules.CaseRuleError(f"relevance.{name} must be a number from 0 to 100")
+    return int(value) if float(value).is_integer() else float(value)
 
 
-def scoping_headline(note: str | None) -> dict[str, Any] | None:
-    """What the case header needs of a ``Verdict scoping:`` note (#5128), else None.
+def relevance_record(relevance: Any) -> dict[str, Any]:
+    """The relevance record a scoping verdict stores (#5329), checked: ``{score, bar, relevant, pir_score, pir_bar}``.
 
-    ``{verdict, score, bar}``: the verdict and the relevance score and bar the note states
-    verbatim, never recomputed (``None`` when the note states none). The structured scoping
-    record of #4954 is gone: the notes stay the log, and a stored ``scoping`` event is ignored.
+    *relevance* is the Threat Relevance Analyst's answer for the case's threat, after its finalize
+    step (``ctem_relevance_score``): ``score`` and ``bar`` required, ``relevant`` a boolean when
+    given, the PIR figures when the analyst read a PIR. Raises :class:`ctem_cases.CaseRuleError`.
+    """
+    if not isinstance(relevance, dict):
+        raise rules.CaseRuleError("relevance must be an object with score and bar")
+    record: dict[str, Any] = {name: _figure(relevance.get(name), name) for name in _RELEVANCE_FIGURES}
+    if record["score"] is None or record["bar"] is None:
+        raise rules.CaseRuleError("relevance needs score and bar, as the Threat Relevance Analyst returned them")
+    relevant = relevance.get("relevant")
+    if relevant is not None and not isinstance(relevant, bool):
+        raise rules.CaseRuleError("relevance.relevant must be true or false")
+    record["relevant"] = relevant
+    return record
+
+
+def relevance_of(evidence: str | None) -> dict[str, Any] | None:
+    """The stored relevance record of a ``relevance`` event (#5329), ``None`` when unreadable."""
+    try:
+        record = json.loads(evidence or "")
+    except (TypeError, ValueError):
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def scoping_headline(note: str | None, relevance: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """What the case header needs of a scoping verdict (#5128, #5329), else None.
+
+    ``{verdict, score, bar}``: the verdict the ``Verdict scoping:`` note states, and the relevance
+    score and bar of the structured *relevance* record written with it (``None`` without one). The
+    figures are never read from the note's wording: free text named the PIR score first, or said
+    "scores 44 against a bar of 50", and the header showed a wrong or empty figure (#5329).
     """
     verdict = scoping_verdict(note)
     if verdict is None:
         return None
-    text = note or ""
-    score = _NOTE_SCORE.search(text)
-    bar = _NOTE_BAR.search(text)
-    return {
-        "verdict": verdict,
-        "score": _note_number(score.group(1)) if score else None,
-        "bar": _note_number(bar.group(1)) if bar else None,
-    }
+    record = relevance or {}
+    return {"verdict": verdict, "score": record.get("score"), "bar": record.get("bar")}
 
 
 #: The case events that change its facts (#4312): a validation result, a new signal or member, a

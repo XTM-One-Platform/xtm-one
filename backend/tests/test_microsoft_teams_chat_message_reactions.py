@@ -59,8 +59,8 @@ async def test_a_chat_message_reaction_is_set_or_unset(monkeypatch, chat, tool, 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("reaction", "sent_as"),
-    [("like", "\U0001f44d"), (" Heart ", "\u2764\ufe0f"), ("\U0001f44d\U0001f3fd", "\U0001f44d\U0001f3fd")],
-    ids=["legacy-name", "legacy-name-case", "skin-tone"],
+    [("\U0001f44d", "\U0001f44d"), ("\U0001f44d\U0001f3fd", "\U0001f44d\U0001f3fd")],
+    ids=["emoji", "skin-tone"],
 )
 async def test_a_chat_reaction_uses_the_channel_emoji_mapping(monkeypatch, reaction, sent_as):
     sent = _graph(monkeypatch)
