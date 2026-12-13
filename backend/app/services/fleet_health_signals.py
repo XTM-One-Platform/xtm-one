@@ -32,9 +32,9 @@ was read from, so one read tells a fleet orchestrator everything the seeded
   sweep (``work_item.release_ended_run_claims``), scoped to those runs.
 * ``past_due``, ``blocked_without_blocker``: open items nothing will move.
 * ``decision_past_due``: an open decision (``needs_human``) past its due date. Its
-  card is the decision: the platform reminds its recipient once per due date
-  (:mod:`app.services.work_item_past_due`), so the fix is ``remind``, never a
-  second decision card about the first one.
+  card is the decision and the platform sends no reminder about it (#5292), so the
+  fix is ``remind``: mention it with a link to its card, never a second decision
+  card about the first one.
 * ``not_picked_up``: an open, due item no inbox will take: no owner, an owner
   with no work-item inbox, or an owner whose inboxes all filter it out (its
   correlation prefix or priority), read with the dispatch's own rule
@@ -50,10 +50,8 @@ was read from, so one read tells a fleet orchestrator everything the seeded
 * ``decision_card_not_readable``: an open item waiting for a person whose ask
   is missing, incomplete or holds ids and timestamps
   (:func:`app.services.work_item_ask_backfill.card_unreadable`, #776).
-* ``decision_unseen``: an open decision gate nobody opened in
-  ``work_item_decision_unseen_hours`` hours; ``decision_recipient_inactive``: one
-  whose recipient never signed in, not recently, is the seed account, or is a
-  group none of whose members signed in (:mod:`app.services.work_item_decision_reach`, #2390).
+* ``decision_recipient_inactive``: an open decision gate whose recipient never
+  signed in, not recently, is the seed account, or is a group none of whose members signed in (:mod:`app.services.work_item_decision_reach`, #2390).
 * ``wait_cycle``: blocked items waiting on each other, through ``blocked_on`` or a
   pull request a review item gates (:mod:`app.services.work_item_wait_cycles`, #606).
 * ``blocked_chain_stalled``: a chain of blocked items waiting on each other, every
@@ -154,7 +152,7 @@ UNSTARTED_SUMMARY_ASSIGNMENTS = 5
 #: How each kind is fixed: ``auto`` (the orchestrator applies it, safe and
 #: reversible), ``owner`` (the fleet's owner decides), ``remind`` (the evidence
 #: is a person's open decision: its own card is the only decision and the
-#: platform reminds its recipient; never a new decision card about it).
+#: platform sends no reminder (#5292); never a new decision card about it).
 FIX_AUTO = "auto"
 FIX_OWNER = "owner"
 FIX_REMIND = "remind"
@@ -171,7 +169,6 @@ FINDING_FIX: dict[str, str] = {
     "ask_inbox_unclaimed": FIX_OWNER,
     "blocked_without_blocker": FIX_OWNER,
     "decision_card_not_readable": FIX_OWNER,
-    "decision_unseen": FIX_REMIND,
     "decision_recipient_inactive": FIX_REMIND,
     "wait_cycle": FIX_OWNER,
     "blocked_chain_stalled": FIX_OWNER,
@@ -196,7 +193,7 @@ FINDING_ADVICE: dict[str, str] = {
     "orphaned_claim": "Released by the platform's claim sweep: the item goes back to its owner's inbox.",
     "past_due": "Move the due date or hand the item to someone who can finish it.",
     "decision_past_due": (
-        "The decision's own card is the decision and its recipient was reminded: file no decision item about it; "
+        "The decision's own card is the decision: file no decision item about it and send no reminder; "
         "mention it in the advisory with a link to the card."
     ),
     "not_picked_up": (
@@ -219,18 +216,15 @@ FINDING_ADVICE: dict[str, str] = {
         "Rewrite the item's ask for its reader: a plain question, 2 to 4 context lines, 2 options or more; "
         "ids and timestamps go in blocked_reason."
     ),
-    "decision_unseen": (
-        "Nobody opened these decisions in time: open and answer them, or name an active recipient "
-        "(update_work_item recipient)."
-    ),
     "decision_recipient_inactive": (
         "Their recipient never signed in, not recently, or is the seed account: name an active person or group "
         "(update_work_item recipient)."
     ),
     "wait_cycle": "Block the review on the fix item and let the merge wait on the review, or drop one wait.",
     "blocked_chain_stalled": (
-        "Read the chain's end: a decision past its due date, remind the person; a decision answered that did "
-        "not release its chain, reopen it; any other blocker, unblock it or re-point the waits."
+        "Read the chain's end: a decision past its due date, name it in the advisory with a link to its card "
+        "(no reminder); a decision answered that did not release its chain, reopen it; any other blocker, "
+        "unblock it or re-point the waits."
     ),
     "disabled_owner": "Hand the items to an enabled member or cancel them.",
     "oversize_state": (
@@ -898,7 +892,7 @@ async def _work_item_findings(
         out.append(
             _finding(
                 "decision_past_due",
-                f"{len(decisions_due)} open decision(s) past their due date, their recipients reminded",
+                f"{len(decisions_due)} open decision(s) past their due date",
                 decisions_due,
             )
         )
@@ -1002,21 +996,19 @@ async def _work_item_findings(
     return out
 
 
-#: Decision gates read per fleet for ``decision_unseen`` and ``decision_recipient_inactive``.
+#: Decision gates read per fleet for ``decision_recipient_inactive``.
 DECISION_REACH_SCAN = 200
 
 
 async def _decision_reach_findings(db: AsyncSession, scope: Any, now: datetime) -> list[FleetFinding]:
-    """``decision_unseen`` and ``decision_recipient_inactive`` over the fleet's open gates (#2390)."""
+    """``decision_recipient_inactive`` over the fleet's open gates (#2390)."""
     from app.models.work_item import WorkItem
-    from app.services.work_item_decision_reach import inactive_reasons, is_unseen, unseen_hours
+    from app.services.work_item_decision_reach import inactive_reasons
 
     gates = (
         await db.execute(
             select(
                 WorkItem.id,
-                WorkItem.payload,
-                WorkItem.last_activity_at,
                 WorkItem.waits_for_user_id,
                 WorkItem.waits_for_group_ids,
                 WorkItem.user_id,
@@ -1028,12 +1020,8 @@ async def _decision_reach_findings(db: AsyncSession, scope: Any, now: datetime) 
     ).all()
     if not gates:
         return []
-    hours = unseen_hours()
     out: list[FleetFinding] = []
-    unseen = [g[0] for g in gates if is_unseen(g[1], waiting_since=g[2], now=now, hours=hours)]
-    if unseen:
-        out.append(_finding("decision_unseen", f"{len(unseen)} decision(s) nobody opened in {hours} hours", unseen))
-    reasons = await inactive_reasons(db, [(g[3] or g[5], g[4]) for g in gates], now=now)
+    reasons = await inactive_reasons(db, [(g[1] or g[3], g[2]) for g in gates], now=now)
     inactive = [g[0] for g, reason in zip(gates, reasons, strict=True) if reason]
     if inactive:
         out.append(

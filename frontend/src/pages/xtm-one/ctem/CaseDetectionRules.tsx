@@ -16,16 +16,8 @@ import { useFormatter } from "@/i18n";
 import { EMPTY_ARTIFACTS, artifactsReducer } from "@/pages/chat/artifacts";
 import { useArtifactChat } from "@/pages/chat/useArtifactChat";
 import { CASE_SECTION_ICON, CaseFactChip } from "./case-icons";
-import type { DeployedRule, RuleSeverity } from "./case-mobilization";
-
-/** A severity in words. @i18n-keys */
-const SEVERITY_LABEL = {
-  critical: "Critical",
-  high: "High",
-  // A severity key of its own: "Medium" is a time horizon in fr / es / ja (UX R1 B2).
-  medium: "Medium severity",
-  low: "Low",
-} as const satisfies Record<RuleSeverity, string>;
+import { type DeployedRule, ruleTitle } from "./case-mobilization";
+import { CaseSeverityChip } from "./cases-shared";
 
 function useRuleDialog() {
   const [state, dispatch] = useReducer(artifactsReducer, EMPTY_ARTIFACTS);
@@ -55,11 +47,12 @@ function RuleChip({ rule, onOpen }: { rule: CtemCaseDetectionRule; onOpen: (rule
       size="sm"
       className="gap-1.5"
       data-testid="ctem-case-detection-rule"
-      aria-label={t_i18n("Open {filename}", { filename: rule.filename })}
+      aria-label={t_i18n("Open {filename}", { filename: ruleTitle(rule) })}
       onClick={() => onOpen(rule)}
     >
       <Icon name={CASE_SECTION_ICON.detection_rules} size={16} aria-hidden />
-      <span className="max-w-[16rem] truncate">{rule.filename}</span>
+      {/* What the rule detects (its own title), never the bare technique file name (Sam, 13 Dec 2026). */}
+      <span className="max-w-[20rem] truncate">{ruleTitle(rule)}</span>
     </Button>
   );
 }
@@ -95,7 +88,7 @@ export function CaseDeployedRules({ rules, alertOnly }: { rules: readonly Deploy
             deployed.technique && <span className="font-medium">{deployed.technique}</span>
           )}
           {deployed.rule && deployed.technique && <span className="text-default-secondary">{deployed.technique}</span>}
-          {deployed.severity && <CaseFactChip icon="activity">{t_i18n(SEVERITY_LABEL[deployed.severity])}</CaseFactChip>}
+          {deployed.severity && <CaseSeverityChip severity={deployed.severity} testId="ctem-case-deployed-rule-severity" />}
           <span className="text-default-secondary" data-testid="ctem-case-deployed-rule-id">
             {t_i18n("Rule {id}", { id: deployed.id })}
           </span>

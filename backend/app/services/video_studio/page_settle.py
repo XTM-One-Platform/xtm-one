@@ -272,6 +272,10 @@ class PageWatch:
     #: spanning :data:`STILL_SECONDS` show it unchanged.
     loop_moved: float | None = None
     _loop_still: set[float] = field(default_factory=set)
+    #: When the newest frame its canvases were read on was painted. A canvas stands still only once a frame painted
+    #: :meth:`still_needed` after it last moved shows it unchanged (:meth:`canvas_unproven`), never on the clock
+    #: alone: a starved runner's screencast hands the same frame over for seconds while the canvas still repaints.
+    canvas_frame: float | None = None
 
     def observe(self, read: PageRead, crops: dict[str, np.ndarray] | None = None, *, frame_t: float | None = None, gap: float = 0.0) -> None:
         """Take one read of the page and the pixels of its canvases on the frame painted at *frame_t*, *gap* after
@@ -286,12 +290,20 @@ class PageWatch:
             self.busy_at = t
         shows = list(read.busy)
         seen: dict[str, np.ndarray] = {}
+        # A frame painted before one already read (a fresh capture taken meanwhile) says nothing newer: its canvases
+        # keep the pixels last read.
+        stale = frame_t is not None and self.canvas_frame is not None and frame_t < self.canvas_frame
         for name, box in read.canvases:
             key = canvas_key(name, box)
             crop = (crops or {}).get(key)
             if crop is None:
                 continue
+            if stale:
+                seen[key] = self._crops.get(key, crop)
+                continue
             seen[key] = crop
+            if frame_t is not None:
+                self.canvas_frame = frame_t
             before = self._crops.get(key)
             if before is None or before.shape != crop.shape or changed_share(before, crop) > CHANGE_SHARE:
                 if before is not None:
@@ -357,6 +369,8 @@ class PageWatch:
             return None
         if self.canvas_moved is not None and t - self.canvas_moved < self.still_needed():
             return None
+        if self.canvas_unproven():
+            return None
         if self._loop_unproven():
             return None
         moved = [m for m in (self.dom_moved, self.canvas_moved, self.busy_at) if m is not None]
@@ -370,11 +384,18 @@ class PageWatch:
         out = []
         if self.dom_moved is not None and t - self.dom_moved < STILL_SECONDS:
             out.append("its DOM still changing")
-        if self.canvas_moved is not None and t - self.canvas_moved < self.still_needed():
+        if (self.canvas_moved is not None and t - self.canvas_moved < self.still_needed()) or self.canvas_unproven():
             out.append("a canvas still repainting")
         if self._loop_unproven():
             out.append("an animation not yet seen still")
         return out
+
+    def canvas_unproven(self) -> bool:
+        """Whether a canvas seen moving has not yet been read on a frame painted :meth:`still_needed` after it last
+        moved: its stillness rests on the clock alone until a fresh frame shows it (``capture.watch_page``)."""
+        if self.canvas_moved is None or self.canvas_frame is None:
+            return False
+        return self.canvas_frame - self.canvas_moved < self.still_needed() - 1e-6
 
     def _loop_unproven(self) -> bool:
         """Whether a looping element seen moving, still shown, has not yet stood still on frames spanning
