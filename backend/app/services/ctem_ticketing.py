@@ -2153,7 +2153,6 @@ async def sync_cases(
     if row is None:
         counts["not_connected"] = 1
         return counts
-    profile = await oc.settings_profile(db, row)
     from app.services import ctem_ticket_behaviors as tb
     from app.services.ctem_ticketing_targets import uses_team_behaviors
 
@@ -2182,7 +2181,7 @@ async def sync_cases(
     for case in cases:
         if routed:
             # #5153: one ticket per (case, target) across the named targets.
-            outcome = await sync_case_routed(db, case, profile, behaviors, base_url=base_url, events=events, now=now)
+            outcome = await sync_case_routed(db, case, behaviors, base_url=base_url, events=events, now=now)
         else:
             outcome = await sync_case(
                 db,
@@ -2496,7 +2495,6 @@ async def sync_one(
     row = await oc.current_version(db)
     if row is None or row.organization_id != case.organization_id:
         return {"connected": False, "reason": NOT_CONNECTED, "settings": SETTINGS_PATH}
-    profile = await oc.settings_profile(db, row)
     from app.services import ctem_ticket_behaviors as tb
     from app.services.ctem_ticketing_targets import uses_team_behaviors
 
@@ -2511,7 +2509,6 @@ async def sync_one(
         outcome = await sync_case_routed(
             db,
             case,
-            profile,
             behaviors,
             base_url=base_url,
             events=events,
@@ -2606,7 +2603,7 @@ def move_due(ticket: dict[str, Any], now: datetime) -> bool:
 async def _move_ticket(
     db: AsyncSession,
     case: CtemCase,
-    profile: Any,
+    behaviors: Any,
     ticket: dict[str, Any],
     *,
     to: Sequence[str],
@@ -2618,10 +2615,8 @@ async def _move_ticket(
     Its target no longer takes any asset of the case (an owner changed). A ticket already
     done is retired as it is. A failure keeps the ticket and is retried at the next pass.
     """
-    from app.services import ctem_ticket_behaviors as tb
-
     target_id = ticket_target(ticket)
-    target = (await tb.load(db, case.organization_id)).by_id(target_id)
+    target = behaviors.by_id(target_id)
     reason = f"{MOVED_REASON} to {', '.join(to) or 'another target'}"
     if ticket.get("status") not in ("done", "cancelled") and target is not None:
         repo = parse_ticket_repository(str(ticket.get("key") or ""))
@@ -2652,7 +2647,6 @@ def parse_ticket_repository(key: str) -> str:
 async def sync_case_routed(
     db: AsyncSession,
     case: CtemCase,
-    profile: Any,
     behaviors: Any,
     *,
     base_url: str = "",
@@ -2773,7 +2767,7 @@ async def sync_case_routed(
             outcome.notes.append(f"{ticket.get('key')} kept: no ticket yet on {', '.join(uncovered)}")
             continue
         moved = await _move_ticket(
-            db, case, profile, ticket, to=sorted(wanted_targets), links=[x for x in new_links if x], now=now
+            db, case, behaviors, ticket, to=sorted(wanted_targets), links=[x for x in new_links if x], now=now
         )
         _merge_outcome(outcome, moved, ticket_target(ticket))
     if outcome.retest_requested:
