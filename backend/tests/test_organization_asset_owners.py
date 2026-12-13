@@ -5,7 +5,7 @@
 import uuid
 from typing import Any
 
-from app.services.organization_asset_owners import (
+from app.services.inventory.asset_owners import (
     FROM_ASSET,
     FROM_DEFAULT,
     FROM_GROUP,
@@ -63,7 +63,7 @@ def test_an_owner_set_on_the_asset_names_what_removing_it_leaves() -> None:
 
 
 def test_an_unresolved_subject_key_that_is_not_an_id_is_skipped() -> None:
-    from app.services.organization_asset_owners import _uuid
+    from app.services.inventory.asset_owners import _uuid
 
     value = uuid.uuid4()
     assert _uuid(str(value)) == value

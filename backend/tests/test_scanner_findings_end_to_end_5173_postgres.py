@@ -26,7 +26,7 @@ from app.services import ctem_signal_sources as sources
 from app.services import exposure_distribution_opencrq as crq
 from app.services import exposure_findings as ef
 from app.services import exposure_findings_push as push
-from app.services import organization_context_opencti_outbound as cti
+from app.services.inventory import outbound_opencti as cti
 
 pytestmark = pytest.mark.integration
 

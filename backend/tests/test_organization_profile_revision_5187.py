@@ -14,9 +14,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import organization_context as org_context
 from app.services.builtin_tools import build_organization_context_write_tools
 from app.services.builtin_tools import organization_context_write as module
+from app.services.organization import profile as org_context
 
 _ADMIN_ID = "00000000-0000-4000-8000-000000005187"
 
@@ -128,7 +128,7 @@ async def test_a_save_that_changes_nothing_or_has_no_author_writes_no_entry(monk
 @pytest.mark.asyncio
 async def test_update_passes_the_revision_it_read_to_apply_changes(monkeypatch) -> None:
     from app.services import audit
-    from app.services import organization_profile_changes as changes
+    from app.services.organization import profile_changes as changes
 
     seen: dict = {}
 
@@ -148,8 +148,8 @@ async def test_update_passes_the_revision_it_read_to_apply_changes(monkeypatch) 
 
 @pytest.mark.asyncio
 async def test_apply_changes_refuses_a_stale_revision_before_any_write(monkeypatch) -> None:
-    from app.services import organization_profile_changes as changes
     from app.services import organizations as orgs
+    from app.services.organization import profile_changes as changes
 
     target = SimpleNamespace(id=uuid.uuid4(), name="Acme", role="primary")
 
@@ -182,8 +182,8 @@ async def test_a_non_administrator_reconciles_nothing(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_the_opencrq_reconcile_runs_the_service_dry_first(monkeypatch) -> None:
-    from app.services import organization_context_opencrq as opencrq
-    from app.services.organization_context_agent_tools import OPENCRQ_RECONCILE_TOOL
+    from app.services.inventory import opencrq_primary_assets as opencrq
+    from app.services.organization.agent_tools import OPENCRQ_RECONCILE_TOOL
 
     seen: list = []
 

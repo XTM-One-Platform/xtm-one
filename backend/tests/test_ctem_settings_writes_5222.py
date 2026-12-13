@@ -17,7 +17,6 @@ import pytest
 from app.core import database
 from app.core.config import settings
 from app.services import audit
-from app.services import organization_profile_changes as profile_changes
 from app.services.builtin_tools import ctem_settings
 from app.services.builtin_tools.ctem_settings import (
     CASES_SETTINGS_UPDATE_TOOL,
@@ -26,6 +25,7 @@ from app.services.builtin_tools.ctem_settings import (
     owned_field_refusal,
     settings_owner,
 )
+from app.services.organization import profile_changes
 
 ADMIN = str(uuid.uuid4())
 

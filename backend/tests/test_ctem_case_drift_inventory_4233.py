@@ -13,9 +13,9 @@ import pytest
 from app.services import ctem_case_drift_declared as drift
 from app.services import ctem_case_rescope as rescope
 from app.services import ctem_scope_gate_store as gate_store
-from app.services import organization_asset_identity as identity
-from app.services import organization_asset_store as store
 from app.services.ctem_attack_surface import _declared
+from app.services.inventory import asset_identity as identity
+from app.services.inventory import asset_store as store
 
 DOMAINS = ["corp.example"]
 

@@ -16,9 +16,9 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.v1 import organization_context as api
-from app.services import organization_context as oc
-from app.services import organization_context_import as imp
-from app.services.organization_context_opencrq import plan_sync
+from app.services.inventory import platform_import as imp
+from app.services.inventory.opencrq_primary_assets import plan_sync
+from app.services.organization import profile as oc
 
 _SYNC = "sync-1"
 

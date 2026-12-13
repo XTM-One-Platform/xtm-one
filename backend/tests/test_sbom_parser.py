@@ -9,8 +9,8 @@ import json
 
 import pytest
 
-from app.services import organization_asset_store as store
 from app.services import sbom_parser as sp
+from app.services.inventory import asset_store as store
 
 CYCLONEDX = {
     "bomFormat": "CycloneDX",

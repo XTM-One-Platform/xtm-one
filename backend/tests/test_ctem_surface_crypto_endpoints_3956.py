@@ -12,7 +12,7 @@ from typing import Any
 
 from app.services import ctem_attack_surface as surface
 from app.services import ctem_surface_crypto as crypto
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 NOW = datetime(2026, 12, 5, 7, 0, tzinfo=UTC)
 IP = "203.0.113.10"

@@ -17,9 +17,9 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.organization import Organization
 from app.models.organization_asset import OrganizationAssetSoftware, OrganizationSoftware, OrganizationSoftwareVersion
 from app.models.organization_context import OrganizationProfileRecord
-from app.services import organization_asset_store as store
-from app.services import organization_inventory_query as query
-from app.services import organization_software_store as sw
+from app.services.inventory import asset_store as store
+from app.services.inventory import query
+from app.services.inventory import software_store as sw
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -175,7 +175,7 @@ async def test_a_read_answers_while_another_writer_holds_the_organization_lock(
     """#4138: a rebuild running under the organization lock no longer makes a read wait for the lock."""
     from sqlalchemy import text
 
-    from app.services import organization_asset_records as records
+    from app.services.inventory import asset_records as records
 
     monkeypatch.setattr(store, "schedule_upgrade_rebuild", lambda org: None)
     async with _database() as sessions:

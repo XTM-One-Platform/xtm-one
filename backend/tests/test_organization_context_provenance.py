@@ -13,9 +13,9 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
-from app.services import organization_context as oc
-from app.services import organization_context_import as imp
-from app.services import organization_context_sync as osync
+from app.services.inventory import platform_import as imp
+from app.services.inventory import sync as osync
+from app.services.organization import profile as oc
 
 
 def _pa_row(asset_id: str, name: str, level: str = "high") -> oc.PrimaryAsset:

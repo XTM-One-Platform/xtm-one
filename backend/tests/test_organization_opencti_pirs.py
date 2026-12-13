@@ -11,8 +11,8 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
-from app.services import organization_context as oc
-from app.services import organization_opencti_pirs as d
+from app.services.organization import opencti_pirs as d
+from app.services.organization import profile as oc
 
 
 def test_the_pir_picker_lists_each_pir_once_by_name():

@@ -9,8 +9,9 @@ from typing import Any
 
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signals, organization_events
-from app.services import organization_context as oc
+from app.services import ctem_signals
+from app.services.organization import events as organization_events
+from app.services.organization import profile as oc
 
 TODAY = date(2026, 11, 22)
 

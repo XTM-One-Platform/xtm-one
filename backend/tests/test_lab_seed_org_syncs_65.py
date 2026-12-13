@@ -19,7 +19,7 @@ pytestmark = pytest.mark.skipif(not LAB.is_file() or not ASGI.is_file(), reason=
 
 
 def _asgi(monkeypatch, env: dict[str, str]):
-    from app.services import organization_context_import as imp
+    from app.services.inventory import platform_import as imp
 
     async def backend(scope, receive, send):  # pragma: no cover - never called here
         return None
@@ -51,7 +51,7 @@ def test_the_fixture_reads_rows_through_the_real_mappers(monkeypatch, section, s
     module, imp = _asgi(monkeypatch, {})
     read = module.lab_org_import_read(section, source)
     assert read is not None and read.error is None and read.rows and read.total == len(read.rows)
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     plan = imp.plan_import(org_context.parse_profile({}), section, source, read)
     assert plan.error is None and len(plan.new) == len(read.rows)

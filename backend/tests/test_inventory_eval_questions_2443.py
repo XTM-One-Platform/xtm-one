@@ -17,7 +17,7 @@ import pytest
 
 from app.models.organization_asset import OrganizationAssetSource
 from app.models.organization_asset_record import OrganizationAssetChange
-from app.services import organization_inventory_query as q
+from app.services.inventory import query as q
 from tests.test_organization_inventory_query_postgres import (
     ASSETS,
     MAX_STATEMENTS,

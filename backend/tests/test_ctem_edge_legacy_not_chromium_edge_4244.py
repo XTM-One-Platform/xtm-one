@@ -22,7 +22,7 @@ from sqlalchemy.dialects import postgresql
 
 from app.models.organization_asset import OrganizationAssetSoftware
 from app.services import ctem_case_versions as versions
-from app.services.organization_asset_identity import SourceRecord, merge_software
+from app.services.inventory.asset_identity import SourceRecord, merge_software
 from app.services.software_names import normalize_software
 
 MS_CERT = "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"

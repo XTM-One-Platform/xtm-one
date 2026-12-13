@@ -29,8 +29,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.organization import Organization
 from app.models.organization_context import OrganizationProfileRecord
-from app.services import organization_asset_store as store
-from app.services import organization_context as context
+from app.services.inventory import asset_store as store
+from app.services.organization import profile as context
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

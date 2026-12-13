@@ -18,9 +18,9 @@ from typing import Any
 import pytest
 from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 
-from app.services import organization_context as oc
-from app.services import organization_context_injection as inj
-from app.services.organization_profile_changes import _contract_paths
+from app.services.organization import injection as inj
+from app.services.organization import profile as oc
+from app.services.organization.profile_changes import _contract_paths
 
 _SEED = Path(__file__).resolve().parents[1] / "app" / "agents" / "seed_data"
 _SCHEMA = json.loads((_SEED / "agent_output_schema" / "ctem-risk-quantifier.json").read_text(encoding="utf-8"))
@@ -113,7 +113,7 @@ def test_the_always_on_block_carries_the_rate_only_when_one_is_set() -> None:
 
 
 def test_the_rates_are_not_a_category_of_the_index() -> None:
-    from app.services import organization_context_categories as cats
+    from app.services.organization import categories as cats
 
     assert "fx_rates" not in cats.CATEGORY_NAMES
 

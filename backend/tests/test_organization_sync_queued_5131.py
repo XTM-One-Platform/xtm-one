@@ -14,8 +14,8 @@ from typing import Any
 
 import pytest
 
-from app.services import organization_asset_records as records
-from app.services import organization_context_sync as osync
+from app.services.inventory import asset_records as records
+from app.services.inventory import sync as osync
 
 NOW = datetime(2026, 12, 12, 6, 0, tzinfo=UTC)
 

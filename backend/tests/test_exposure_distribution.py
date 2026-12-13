@@ -9,8 +9,8 @@ from types import SimpleNamespace
 from typing import Any
 
 from app.services import exposure_distribution as dist
-from app.services.organization_context_opencti_outbound import NOT_SUPPORTED as OPENCTI_NOT_SUPPORTED
-from app.services.organization_context_outbound import OutboundPlan
+from app.services.inventory.outbound import OutboundPlan
+from app.services.inventory.outbound_opencti import NOT_SUPPORTED as OPENCTI_NOT_SUPPORTED
 
 
 def _stats(sync: Any, plan: Any) -> dist.RunStats:
