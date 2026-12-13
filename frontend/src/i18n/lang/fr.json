@@ -24604,7 +24604,6 @@
   "Ticket behaviour added. The next case sync uses it.": "Comportement de ticket ajouté. La prochaine synchronisation des cas l'utilise.",
   "Edit the Default behaviour": "Modifier le comportement par défaut",
   "Edit the behaviour of {team}": "Modifier le comportement de {team}",
-  "Add a behaviour": "Ajouter un comportement",
   "Used by every case whose owning team has no behaviour of its own. Without an integration, those cases stay in XTM One.": "Utilisé par chaque cas dont l'équipe propriétaire n'a pas son propre comportement. Sans intégration, ces cas restent dans XTM One.",
   "Used by every case this team owns: where its ticket is opened and how the ticket behaves.": "Utilisé par chaque cas de cette équipe : où son ticket est ouvert et comment il se comporte.",
   "Pick the team this behaviour is for.": "Choisissez l'équipe de ce comportement.",
@@ -24630,5 +24629,10 @@
   "Where a case's ticket is opened and how it behaves. A case takes its owning team's behaviour, else the Default.": "Où le ticket d'un cas est ouvert et comment il se comporte. Un cas prend le comportement de son équipe, sinon celui par défaut.",
   "Add a behavior": "Ajouter un comportement",
   "No ticket behaviour yet.": "Aucun comportement de ticket pour l'instant.",
-  "No ticket behaviour matches your search.": "Aucun comportement de ticket ne correspond à votre recherche."
+  "No ticket behaviour matches your search.": "Aucun comportement de ticket ne correspond à votre recherche.",
+  "The Default is never deleted": "Le comportement par défaut n'est jamais supprimé",
+  "Delete the behaviour of {team}?": "Supprimer le comportement de {team} ?",
+  "The cases of {team} will take the Default. This cannot be undone.": "Les cas de {team} prendront le comportement par défaut. Cette action est irréversible.",
+  "Where the tickets of these cases are opened.": "Où les tickets de ces cas sont ouverts.",
+  "How each ticket is filed and followed: its type, labels, priority, assignee and statuses.": "Comment chaque ticket est créé et suivi : son type, ses libellés, sa priorité, son responsable et ses statuts."
 }
