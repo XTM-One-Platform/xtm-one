@@ -450,7 +450,7 @@ async def test_release_reopens_a_legacy_claim_no_live_run_holds(monkeypatch):
     # Quiet for the grace: a chat turn still working keeps its item.
     cutoffs = _grace_cutoffs(session.statements[0])
     assert any(
-        abs((before - wi_service.LEGACY_CLAIM_GRACE) - c) < timedelta(seconds=5) for c in cutoffs
+        abs((before - wi_service.RUNLESS_CLAIM_GRACE) - c) < timedelta(seconds=5) for c in cutoffs
     )
 
     release = session.statements[1]
