@@ -280,10 +280,8 @@ def _rewrite_saved_selections(conn: sa.engine.Connection) -> None:
     if "tool_overrides_json" not in _columns(conn, "conversations"):
         return
     clause, params = _like_any(["tool_overrides_json"], former_ids())
-    rows = conn.execute(
-        sa.text(f"SELECT id, tool_overrides_json AS payload FROM conversations WHERE {clause}"),
-        params,  # noqa: S608
-    ).mappings()
+    select = f"SELECT id, tool_overrides_json AS payload FROM conversations WHERE {clause}"  # noqa: S608
+    rows = conn.execute(sa.text(select), params).mappings()
     sql = "UPDATE conversations SET tool_overrides_json = :payload WHERE id = :id"
     pending: list[dict[str, Any]] = []
     for row in rows:

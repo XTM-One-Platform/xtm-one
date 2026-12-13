@@ -597,9 +597,8 @@ def no_groups(monkeypatch):
 def test_the_agent_keyed_additions_of_a_session_are_the_ones_configuring_the_agent_decides():
     from app.services.builtin_tools import agent_keyed_session_additions
 
-    assert agent_keyed_session_additions(
-        "coordination"
-    }
+    additions = agent_keyed_session_additions(["web", "observability", "coordination", "generate_report"], ["web"])
+    assert additions == {"coordination"}
     # The trace group, and the builder that implies it, are decided on every
     # turn by who may read the agent's traces (``_turn_trace_tool_ids``).
     assert agent_keyed_session_additions(["platform", "observability"], []) == set()
