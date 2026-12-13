@@ -224,7 +224,7 @@ identified like any asset; the profile has no AI list, no field, category, impor
 - **Sync with OpenAEV**: the assets import reads `/api/ai_targets/search` beside the endpoints; the outbound
   assets sync creates and updates XTM One-owned AI target assets through `/api/ai_targets`, deletes only what it
   created, and never writes a row an OpenAEV inbound sync owns.
-- **Agents** read them with `get_organization(category="assets_exposure", query="category:ai_target")`;
+- **Agents** read them with `search_assets(category=["ai_target"])`;
   the fleet prerequisite is `profile:ai_targets`.
 - **CTEM > Inventory**: no AI tab; the Assets tab filtered on category `ai_target`.
 
@@ -635,8 +635,8 @@ override, kept across syncs; then a CPE a source reported; else `unresolved`). T
 (`derive_tech_stack`, `tech_stack_inventory`, `GET /organization-context/inventory/tech-stack`) is retired:
 the Software tab and `GET /organization-context/software` replace it, and `GET /assets/by-software` lists the
 assets running a product.
-- `get_organization(category="software")` answers the organization's Software entities (synced and
-  hand-typed, with versions, CPE and asset count) once the store holds one, and the profile rows before.
+- `search_software` answers the organization's Software entities (synced and hand-typed, with
+  versions, CPE and asset count); `get_organization` refuses the former `software` category.
   The name `tech_stack` is retired with no alias (Sam, 24 Nov 2026): the category, the rows section, the
   import and sync section and the outbound pairing are all `software`. `s1495swprofile01` turned each profile
   tech stack row into a hand-typed Software (a hand CPE kept as the override) and renamed stored category
@@ -843,17 +843,9 @@ repository): an inventory asset, never a primary asset.
   it had imported stayed, as an administrator's delete in its default `leave` mode keeps them. Manual rows and
   manual links still win over every run.
   Rows a deleted sync left (`leave`, the migration above included) keep their platform source and are listed in
-  Sources and syncs as that platform with no sync (#1940). #5308 (one sync model): sources carry no kind
-  (`kind_of`, `KINDS`, `SourceSummary.kind` and the release mode `RELEASED_SOURCE` are gone); such a line, like the
-  rows an agent writes, has one Delete that purges (`POST /organization-context/sources/{source}/rows`,
-  `{"mode": "purge"}`); a new sync of the same source and section takes the rows back, since `plan_rows` and the
-  import count an unstamped row of the same source as the sync's. `plan_rows` refusing the hand source stays the
-  one authority.
-- One sync model (#5308): the schedule `frequency` takes `once` (migration `v5308once01`): a Once sync is queued at
-  save, runs once and stays listed with no next run; editing it to hourly, daily or weekly keeps the sync, its owner
-  and its rows. `POST /organization-context/import/jobs` saves (or reuses, on section, source, filters and batch
-  type) a Once sync and runs it, the job carrying its `sync_id`, so every imported row is stamped; there is no
-  import apart from a sync and no `keep_in_sync`. The import dialog posts once, then PUTs a repeating schedule on
-  that same sync. `v5308once01` stamps the integration rows older builds imported with no sync: one Once sync per
-  (section, source) owned by the last importer, else the first active administrator. Rows already released to
-  `manual` cannot be told from typed rows and stay as they are. `DELETE /syncs/{id}?rows=` takes `leave` or `purge`.
+  Sources and syncs as that platform with no sync (#1940): its schedule cell reads "Rows from an earlier sync,
+  none scheduled" and its menu offers "Set up a sync" (the import preselected on that platform and the section the
+  rows feed; the new sync takes the rows back, since `plan_rows` and the import count an unstamped row of the same
+  source as the sync's) and "Remove or hand over the rows" (`POST /organization-context/sources/{source}/rows`).
+  The table offers that purge or release for every source but rows entered by hand; `plan_rows` refusing the
+  hand source stays the one authority.

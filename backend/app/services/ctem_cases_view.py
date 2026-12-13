@@ -1561,6 +1561,15 @@ def _event(row: CtemCaseEvent, view: ViewerView) -> dict[str, Any]:
     }
 
 
+def _clean_read(read: dict[str, Any] | None) -> dict[str, Any] | None:
+    """An agent read as the header draws it (#5284): what and agent with no id or internal step."""
+    if read is None:
+        return None
+    from app.services.ctem_case_header_text import clean_header_text, header_text
+
+    return {**read, "what": header_text(read.get("what")), "agent": clean_header_text(read.get("agent")) or None}
+
+
 def case_position(
     events: Iterable[Any], view: ViewerView, owner: object = None, *, state: str | None = None
 ) -> dict[str, Any]:
@@ -1589,7 +1598,7 @@ def case_position(
     del view  # the position of a case is the same for every viewer who sees the case
     rows = [row for row in events if row.kind != VERSIONS_KIND]
     position = audit.position(rows, owner)
-    position["evidence_read"] = agent_evidence_wait(rows)
+    position["evidence_read"] = _clean_read(agent_evidence_wait(rows))
     if state in CLOSED_STATES:
         position["waiting_on"] = None
         position["evidence_read"] = None
@@ -1693,13 +1702,41 @@ _RULE_EXTENSIONS: dict[str, str] = {
 }
 
 
+def open_detection_gap_count(gaps: list[dict[str, Any]]) -> int:
+    """The detection gaps of the case with no answer yet (#5284): techniques a simulated attack ran undetected.
+
+    The case header says it as a why-now reason ("N attack techniques not detected"). Pure.
+    """
+    return sum(1 for gap in gaps if not gap.get("answer"))
+
+
+#: A top-level ``title:`` / ``level:`` line of a rule's text (Sigma YAML), quotes stripped (#5363).
+_RULE_TITLE = re.compile(r"^title:[ \t]*(.+?)[ \t]*$", re.MULTILINE)
+_RULE_LEVEL = re.compile(r"^level:[ \t]*['\"]?(critical|high|medium|low)['\"]?[ \t]*$", re.MULTILINE | re.IGNORECASE)
+
+
+def rule_title_of(text: str) -> str | None:
+    """What a drafted rule detects, its own ``title:`` (#5363); ``None`` when its text names none. Pure."""
+    found = _RULE_TITLE.search(text or "")
+    title = found.group(1).strip().strip("'\"").strip() if found else ""
+    return title[:120] or None
+
+
+def rule_level_of(text: str) -> str | None:
+    """The severity a drafted rule declares (a Sigma ``level:``, critical to low), else ``None``. Pure."""
+    found = _RULE_LEVEL.search(text or "")
+    return found.group(1).lower() if found else None
+
+
 def detection_rules_of(gaps: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The detection rules the detection desk drafted on the case, one per gap that carries one (#5194).
 
-    Each names the rule (``filename``: the technique and the language's extension, unique on the
-    case), its language, text, gap key and root cause, when it was proposed and the answer's outcome
-    (``None`` while open). Read from :func:`detection_gaps_of`, so a reader sees exactly the rules
-    the case read gives them, with no chat round trip. Pure.
+    Each names the rule by what it detects (#5363: ``filename`` is the rule's own title then its
+    technique in brackets, "Ransomware encryption burst (T1486).sigma", the bare technique only when
+    the rule has no title; unique on the case), with its ``title`` and declared ``level``, language,
+    text, gap key and root cause, when it was proposed and the answer's outcome (``None`` while open).
+    Read from :func:`detection_gaps_of`, so a reader sees exactly the rules the case read gives them,
+    with no chat round trip. Pure.
     """
     rules: list[dict[str, Any]] = []
     taken: set[str] = set()
@@ -1710,11 +1747,17 @@ def detection_rules_of(gaps: list[dict[str, Any]]) -> list[dict[str, Any]]:
         language = str(gap.get("rule_language") or "").strip().lower()
         extension = _RULE_EXTENSIONS.get(language, "txt")
         technique = normalised_technique(gap.get("technique")) or "rule"
-        stem = re.sub(r"[^A-Za-z0-9.-]+", "-", technique).strip("-") or "rule"
+        title = rule_title_of(text)
+        if title:
+            # A file name a reader understands: no path separator, the technique kept in brackets.
+            readable = re.sub(r"[\\/:*?\"<>|\s]+", " ", title).strip(" .") or "rule"
+            stem = f"{readable} ({technique})" if technique != "rule" else readable
+        else:
+            stem = re.sub(r"[^A-Za-z0-9.-]+", "-", technique).strip("-") or "rule"
         name = f"{stem}.{extension}"
         n = 2
         while name in taken:
-            name = f"{stem}-{n}.{extension}"
+            name = f"{stem} {n}.{extension}" if title else f"{stem}-{n}.{extension}"
             n += 1
         taken.add(name)
         answer = gap.get("answer") or {}
@@ -1722,6 +1765,8 @@ def detection_rules_of(gaps: list[dict[str, Any]]) -> list[dict[str, Any]]:
             {
                 "key": gap.get("key"),
                 "filename": name,
+                "title": title,
+                "level": rule_level_of(text),
                 "language": language or None,
                 "text": text,
                 "technique": gap.get("technique"),
@@ -1922,9 +1967,12 @@ def threat_package_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     newest = max(packages, key=lambda row: row.at) if packages else None
     if newest is None or not newest.to_value:
         return None
+    from app.services.ctem_case_header_text import clean_header_text
+
     return {
         "grouping_id": newest.to_value,
-        "name": newest.reason,
+        # The threat by its name (#5284): never "CTEM threat package - ... (case <id>)".
+        "name": clean_header_text(newest.reason) or None,
         "url": newest.evidence,
         "coverage_id": newest.from_value,
         "at": newest.at.isoformat() if newest.at else None,
