@@ -7,14 +7,25 @@ export interface FindingValueFields {
   /** The title without the `on <asset>` its source appends (#5245). */
   title_bare?: string | null;
   finding_key: string;
+  /** The asset the finding sits on: the last resort when the source names nothing but its own id (#5284). */
+  asset_key?: string | null;
 }
+
+/** A key built from the source's own id (`id:1418672846`, an Aikido issue id): never shown as a value (#5284). */
+const SOURCE_ID_KEY = /^id:/i;
 
 /**
  * What one finding is, its asset aside (#5242): the server's `main_value` (the CVE and version, the port and
- * service, the check), else the source's title, else its key. Never the asset name a row already shows.
+ * service, the check), else the source's title, else its key. Never the asset name a row already shows, unless the
+ * source names nothing else, and never a raw `id:<n>` key (#5284).
  */
 export function findingValue(f: FindingValueFields): string {
-  return (f.main_value ?? "").trim() || (f.title ?? "").trim() || f.finding_key;
+  const candidates = [f.main_value, f.title, f.finding_key, f.asset_key];
+  for (const candidate of candidates) {
+    const value = (candidate ?? "").trim();
+    if (value && !SOURCE_ID_KEY.test(value)) return value;
+  }
+  return "";
 }
 
 /**

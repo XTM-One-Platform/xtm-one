@@ -733,7 +733,6 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                     },
                     "fields": {"type": "array", "items": {"type": "string"}, "description": "Keep only these keys."},
                 },
-                "required": [],
             },
             source=_SOURCE,
         ),
@@ -745,7 +744,6 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
             input_schema={
                 "type": "object",
                 "properties": {"trigger_path": path_enum},
-                "required": [],
             },
             source=_SOURCE,
         ),

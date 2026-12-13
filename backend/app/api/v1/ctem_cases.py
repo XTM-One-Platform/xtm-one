@@ -1368,7 +1368,10 @@ async def get_ctem_case(
     body["validation_scopes"] = scopes
     # The detection rules the detection desk drafted, from the whole history (#5194): the case page
     # lists them and opens each in the artifact dialog, read by the case's readers only.
-    body["detection_rules"] = view_of.detection_rules_of(view_of.detection_gaps_of(events))
+    gaps = view_of.detection_gaps_of(events)
+    body["detection_rules"] = view_of.detection_rules_of(gaps)
+    # The techniques a simulated attack ran undetected, still unanswered: a why-now reason of the header (#5284).
+    body["detection_gaps_open"] = view_of.open_detection_gap_count(gaps)
     # Its place in the catch-up backlog, or its spent asks (#2811): what the loop waits on.
     async with view_of.timed("catch-up"):
         await case_routing.with_catch_up(db, [body])

@@ -27,7 +27,6 @@ from app.services.builtin_tools.ctem_settings import (
     SIGNALS_FIELDS,
     SIGNALS_SETTINGS_TOOL,
     build_ctem_settings_tools,
-    moved_category_line,
 )
 from app.services.organization import profile as oc
 from app.services.organization.profile import OrganizationProfile
@@ -132,19 +131,10 @@ async def test_the_inventory_summary_counts_and_lists_the_syncs(
     assert out["syncs"][0]["source"] == "intune" and out["syncs"][0]["last_status"] == "ok"
 
 
-def test_a_moved_category_names_its_tool_and_an_organization_one_does_not() -> None:
-    line = moved_category_line("prioritization_policy")
-    assert line is not None and CASES_SETTINGS_TOOL in line and "[DEPRECATED]" in line
-    assert SIGNALS_SETTINGS_TOOL in (moved_category_line("attack_surface") or "")
-    assert moved_category_line("pirs") is None
-    assert moved_category_line("primary_assets") is None
-    assert set(ctem_settings.MOVED_CATEGORIES) <= {
-        "assets_exposure",
-        "asset_groups",
-        "software",
-        *CASES_FIELDS,
-        *SIGNALS_FIELDS,
-    }
+def test_no_deprecated_category_pointer_is_left() -> None:
+    # #5331: no legacy, a moved category is refused like an unknown one, no pointer answered.
+    assert not hasattr(ctem_settings, "MOVED_CATEGORIES")
+    assert not hasattr(ctem_settings, "moved_category_line")
 
 
 def test_each_tile_serves_its_settings_read() -> None:
