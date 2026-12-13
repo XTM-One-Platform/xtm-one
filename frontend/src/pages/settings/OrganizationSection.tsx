@@ -18,7 +18,7 @@
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { landOnCard } from "@/lib/land-on-card";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { Building2, Coins, Link2, Package, Pencil, Plus, RefreshCw, Server, Shield } from "lucide-react";
+import { Building2, Coins, Package, Pencil, Plus, RefreshCw, Server, Shield } from "lucide-react";
 import { TagInput } from "@/components/ui/tag-input";
 
 import { Badge } from "@/components/ui/badge";
@@ -155,14 +155,12 @@ const MISSING_TARGET: Record<string, string> = {
  * The fixed columns of the primary assets table, read and edit (UX r2 B1 and B2 on #1174). Below a
  * 72rem card (1080) Assets and Source step aside, so Business service and Owner keep about 150 px
  * each, their headers whole and their inputs usable on a synced row. Business service and Owner
- * share what is left; OpenCRQ holds its header and the sort mark.
+ * share what is left.
  */
-export const PRIMARY_ASSET_WIDTHS = { select: 32, name: 240, criticality: 120, assets: 200, opencrq: 112, source: 112, actions: 96 } as const;
+export const PRIMARY_ASSET_WIDTHS = { select: 32, name: 240, criticality: 120, assets: 200, source: 112, actions: 96 } as const;
 /** The card width below which Assets and Source of the primary assets table go to the Columns pill. */
 const PRIMARY_ASSET_STEP_ASIDE = "6xl" as const;
 
-/** The values of the primary assets' OpenCRQ filter. @i18n-keys */
-const OPENCRQ_LINK_LABELS = { linked: "Linked to OpenCRQ", not_linked: "Not linked to OpenCRQ" } as const;
 /**
  * An amount field: the room for its unit goes on the inner input element (the
  * library's className lands on the wrapper), so the field keeps the column
@@ -822,7 +820,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     tip: (value: Provenance) => synced.lockTip(value),
     column: (value: Provenance, column: string) => !columnEditable(value.source, column, LOCAL_FIELDS[key]),
   });
-  // Read mode lays the columns out fixed (names 240, enums 120, OpenCRQ 96, the rest share what
+  // Read mode lays the columns out fixed (names 240, enums 120, the rest share what
   // is left) so a long name is cut with its tooltip inside the card, never scrolled (UX r2 B2 on #10804).
   const readWidth = (px: number) => px;
   const tableLayout = "fixed";
@@ -892,31 +890,12 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       // An export keeps exact data: the stored link count as a number, else the typed names.
       csv: ({ value }) => String(primaryAssetLinkTotal(value) ?? (value.asset_names ?? []).join("; ")),
     },
-    {
-      key: "opencrq",
-      header: "OpenCRQ",
-      hideable: true,
-      // 112 px: the header and its sort mark read whole (96 cut it, UX r2 B2 on #1174).
-      headerClassName: "w-28",
-      width: readWidth(PRIMARY_ASSET_WIDTHS.opencrq),
-      cell: ({ value }) =>
-        value.opencrq_asset_id ? (
-          <Tip content={t_i18n("Linked to OpenCRQ")}>
-            <RowAwareTipTrigger role="img" ariaLabel={t_i18n("Linked to OpenCRQ")} className={`inline-flex ${TIP_WRAP_FOCUS_RING}`}>
-              <Link2 className="h-4 w-4 text-feedback-success-primary" />
-            </RowAwareTipTrigger>
-          </Tip>
-        ) : null,
-      interactive: true,
-      sortValue: sortable<PrimaryAssetRow>(({ value }) => !!value.opencrq_asset_id),
-      csv: ({ value }) => value.opencrq_asset_id,
-    },
+    // OpenCRQ is one source among others (#5263): the Source column names it, no column of its own.
     sourceColumn<PrimaryAssetRow>(),
   ];
   const primaryAssetFilters: DataTableFilter<PrimaryAssetRow>[] = [
     // Ordinal scale: low to critical, never alphabetical (#12289).
     optionFilter<PrimaryAssetRow>("criticality", "Criticality", CRITICALITY_LABELS, ({ value }) => value.criticality, true),
-    optionFilter<PrimaryAssetRow>("opencrq", "OpenCRQ", OPENCRQ_LINK_LABELS, ({ value }) => (value.opencrq_asset_id ? "linked" : "not_linked")),
     sourceFilter<PrimaryAssetRow>(),
   ];
   const techColumns: DataTableColumn<TechRow>[] = [
@@ -1097,9 +1076,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       fieldLabels: { name: "Primary asset", business_service: "Business service", owner: "Owner", criticality: "Criticality" },
       spec: {
         fields: ["name", "business_service", "owner", "criticality"],
-        empty: { name: "", business_service: "", owner: "", criticality: "high", opencrq_asset_id: "" },
+        empty: { name: "", business_service: "", owner: "", criticality: "high" },
         name: "name",
-        headers: { name: header("Primary asset"), business_service: header("Business service"), owner: header("Owner"), criticality: header("Criticality"), opencrq_asset_id: header("OpenCRQ") },
+        headers: { name: header("Primary asset"), business_service: header("Business service"), owner: header("Owner"), criticality: header("Criticality") },
         choices: { criticality: choiceWords(CRITICALITY_LABELS) },
         identity: LIST_RULES.primary_assets.identity,
       } as PasteSpec<PrimaryAsset>,
@@ -1745,7 +1724,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
                   <Button
                     variant="secondary"
                     className="gap-1.5"
-                    onClick={() => addListRow("primary_assets", { name: "", business_service: "", owner: "", criticality: "high", opencrq_asset_id: "" })}
+                    onClick={() => addListRow("primary_assets", { name: "", business_service: "", owner: "", criticality: "high" })}
                   >
                     <Plus className="h-3.5 w-3.5" /> {t_i18n("Add a primary asset")}
                   </Button>

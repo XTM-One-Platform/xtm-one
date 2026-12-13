@@ -15281,8 +15281,6 @@
   "Fields not filled, reported by every agent that needs them:": "Fields not filled, reported by every agent that needs them:",
   "Internal": "Internal",
   "Link {name} to its OpenCRQ asset": "Link {name} to its OpenCRQ asset",
-  "Linked to OpenCRQ": "Linked to OpenCRQ",
-  "Not linked to OpenCRQ": "Not linked to OpenCRQ",
   "Loaded hourly rate": "Loaded hourly rate",
   "Model API": "Model API",
   "No AI system yet: the AI security fleet has nothing to test.": "No AI system yet: the AI security fleet has nothing to test.",
