@@ -34,7 +34,7 @@ Downgrade is a no-op: the deleted reminders are not restored (they carried
 nothing to decide), and the payload marks drive nothing any more.
 
 Revision ID: f5292nodr01
-Revises: u5257dashviews01
+Revises: s5329relev01
 Create Date: 2026-12-13 12:40:00.000000
 """
 
@@ -50,7 +50,7 @@ from app.core.migration_ddl import DEFAULT_LOCK_TIMEOUT
 revision: str = "f5292nodr01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "u5257dashviews01"
+down_revision: str | Sequence[str] | None = "s5329relev01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -75,9 +75,9 @@ _UNREADABLE_PARAMS = {
 # branch only when it is reached), false on a row whose text may fail the cast.
 _REMINDERS = sa.text(
     "SELECT id FROM activities WHERE activity_type = 'notification' AND extra_data IS NOT NULL AND "
-    "(CASE WHEN (CAST(extra_data AS text) ~ :refused_escape "
+    "(CASE WHEN (CAST(extra_data AS text) ~ CAST(:refused_escape AS text) "
     "AND regexp_replace(replace(CAST(extra_data AS text), :escaped_backslash, '_'), :surrogate_pair, '_', 'g') "
-    "~ :refused_escape) OR CAST(extra_data AS text) ~ :out_of_range_number THEN false "
+    "~ CAST(:refused_escape AS text)) OR CAST(extra_data AS text) ~ :out_of_range_number THEN false "
     "ELSE (CAST(extra_data AS jsonb) ->> 'notification_source' = :past_due "
     "OR (CAST(extra_data AS jsonb) ->> 'notification_source' = :unseen "
     "AND agent_name = 'Work items' AND ("
@@ -90,9 +90,9 @@ _REMINDERS = sa.text(
 
 _MARKED = sa.text(
     "SELECT id FROM work_items WHERE payload IS NOT NULL AND "
-    "(CASE WHEN (CAST(payload AS text) ~ :refused_escape "
+    "(CASE WHEN (CAST(payload AS text) ~ CAST(:refused_escape AS text) "
     "AND regexp_replace(replace(CAST(payload AS text), :escaped_backslash, '_'), :surrogate_pair, '_', 'g') "
-    "~ :refused_escape) OR CAST(payload AS text) ~ :out_of_range_number THEN false "
+    "~ CAST(:refused_escape AS text)) OR CAST(payload AS text) ~ :out_of_range_number THEN false "
     "ELSE (CAST(payload AS jsonb) ? '_decision_opened_at' "
     "OR CAST(payload AS jsonb) ? '_decision_unseen_alerted_at') END) "
     "LIMIT :batch"
