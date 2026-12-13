@@ -678,14 +678,11 @@ STUDIO_PICKER_FUNCTION: dict[str, str] = {"fleet": "update_fleet"}
 def _carries_job(
     tool_ids: list[str] | None, allowed: dict[str, list[str] | None] | None, job: tuple[str, str | None]
 ) -> bool:
-    """Whether a selection carries *job*: its suite, a former id folded in, and the function its allow list keeps."""
-    from app.services.builtin_tool_aliases import canonical_builtin_selection
-
+    """Whether a selection carries *job*: its suite, and the function its allow list keeps."""
     suite, fn = job
-    ids, allowed_map = canonical_builtin_selection(tool_ids, allowed)
-    if suite not in ids:
+    if suite not in (tool_ids or []):
         return False
-    kept = (allowed_map or {}).get(suite)
+    kept = (allowed or {}).get(suite)
     return fn is None or kept is None or fn in kept
 
 

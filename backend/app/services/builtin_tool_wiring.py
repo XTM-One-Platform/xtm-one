@@ -35,6 +35,7 @@ a caller may name, and every write path refuses anything else).
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from typing import Any
 
 #: Group -> sub-suite key -> the functions the sub-suite wires, in wiring order.
 GROUP_SUB_SUITES: dict[str, dict[str, tuple[str, ...]]] = {
@@ -415,6 +416,48 @@ def builtin_wiring_keys(
             if (keep is None or any(fn in keep for fn in own)) and key not in out:
                 out.append(key)
     return out
+
+
+def seed_selection(
+    groups: Iterable[str] = (),
+    *,
+    sub_suites: Iterable[str] = (),
+    allowed: Mapping[str, list[str]] | None = None,
+) -> dict[str, Any]:
+    """A seeded agent's built-in selection, written in current group ids.
+
+    *groups* are bound whole; each sub-suite of *sub_suites* binds its group
+    scoped to the sub-suite's functions (several sub-suites of one group add
+    up); *allowed* adds explicit lists. A group a sub-suite scoped is a list
+    the platform wrote (``implicit_builtin_scope``, #39): the functions later
+    releases add to the group reach the agent. Sub-suite keys are code-side
+    composition only: they never reach a stored row or an API.
+    """
+    ids: list[str] = list(dict.fromkeys(str(group) for group in groups))
+    scoped: dict[str, list[str]] = {}
+    for key in sub_suites:
+        group = SUB_SUITE_GROUP[key]
+        if group not in ids:
+            ids.append(group)
+        if group in groups:
+            continue
+        names = scoped.setdefault(group, [])
+        names.extend(fn for fn in GROUP_SUB_SUITES[group][key] if fn not in names)
+    # Every sub-suite of a group named, none behind a flag: the group is bound whole.
+    for group in list(scoped):
+        whole = set(scoped[group]) >= set(group_sub_suite_functions(group))
+        if whole and not any(key in SUB_SUITE_FEATURE_FLAGS for key in group_sub_suites(group)):
+            del scoped[group]
+    implicit = [group for group in scoped if group not in (allowed or {})]
+    for group, names in (allowed or {}).items():
+        if group not in ids:
+            ids.append(group)
+        scoped[group] = list(dict.fromkeys([*scoped.get(group, []), *names]))
+    return {
+        "builtin_tool_ids": ids,
+        "builtin_allowed_tools": scoped or None,
+        "implicit_builtin_scope": implicit,
+    }
 
 
 def _flags_off() -> frozenset[str]:

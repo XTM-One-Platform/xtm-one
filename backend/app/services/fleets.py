@@ -866,12 +866,11 @@ def grant_group_functions(agent: Agent, group: str, functions: Sequence[str]) ->
     group reach the agent without an allowlist notice.
     """
     from app.services.builtin_allowed_tools import with_implicit_scope
-    from app.services.builtin_tool_aliases import canonical_builtin_selection
 
     before_ids = list(agent.builtin_tool_ids or [])
     before_allowed = getattr(agent, "builtin_allowed_tools", None) or None
-    ids, allowed = canonical_builtin_selection(before_ids, before_allowed)
-    allowed = dict(allowed or {})
+    ids = list(before_ids)
+    allowed = {str(g): list(fns) for g, fns in (before_allowed or {}).items() if fns is not None}
     if group not in ids:
         ids.append(group)
         allowed[group] = list(functions)
@@ -880,7 +879,7 @@ def grant_group_functions(agent: Agent, group: str, functions: Sequence[str]) ->
         kept = list(allowed[group])
         allowed[group] = kept + [fn for fn in functions if fn not in kept]
     after_allowed = allowed or None
-    if canonical_builtin_selection(before_ids, before_allowed) == (ids, after_allowed):
+    if (before_ids, before_allowed) == (ids, after_allowed):
         return False
     agent.builtin_tool_ids = ids
     agent.builtin_allowed_tools = after_allowed
@@ -1640,15 +1639,13 @@ def grant_health_check_tools(agent: Agent) -> bool:
     Whether anything changed. Idempotent.
     """
     from app.services.builtin_allowed_tools import without_groups_not_enabled
-    from app.services.builtin_tool_aliases import fold_builtin_selection
 
-    folded = fold_builtin_selection(agent)
     granted = grant_group_functions(agent, "platform", FLEET_HEALTH_FUNCTIONS)
     pruned = without_groups_not_enabled(agent.builtin_tool_ids or [], agent.builtin_allowed_tools)
     stale = pruned != (agent.builtin_allowed_tools or None)
     if stale:
         agent.builtin_allowed_tools = pruned
-    return folded or granted or stale
+    return granted or stale
 
 
 async def grant_health_check_holders(db: AsyncSession) -> int:
