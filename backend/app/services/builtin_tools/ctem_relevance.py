@@ -57,6 +57,13 @@ A correction is stated in the verdict itself (#5252): the analyst's ``reason`` w
 the finalize step, so when the step flips ``relevant`` or rewrites a ``below_bar_settled`` the
 analyst asserted (or named in its ``reason``), it appends a "Platform correction:" sentence to
 ``reason`` saying what it set and why. The fields and the prose never contradict each other.
+
+A ``known_exploited`` the web did not confirm (#5344): when a search integration is bound to the
+analyst, a threat marked ``known_exploited`` with no ``web`` entry in ``known_exploited_evidence``
+skipped the mandated KEV and in-the-wild check. The step marks it ``known_exploited_unconfirmed``
+and says "web KEV check not run" in ``reason``, on every verdict (first score or rescore, either
+side of the bar, relevant by the PIR rule included). An unconfirmed value never fires the
+exploitation floor and never settles the threat below the bar: it keeps the case moving.
 """
 
 from __future__ import annotations
@@ -116,8 +123,56 @@ def weighted_score(factors: Any, weights: dict[str, int] | None = None) -> int |
 
 
 def exploitation_floor(threat: dict[str, Any]) -> bool:
-    """Whether *threat* is known exploited with a confirmed exposure: relevant whatever its score (#3948)."""
-    return threat.get("known_exploited") is True and threat.get("exposure_confirmed") is True
+    """Whether *threat* is known exploited with a confirmed exposure: relevant whatever its score (#3948).
+
+    A ``known_exploited`` the web check did not confirm (``known_exploited_unconfirmed``, #5344) never
+    fires it.
+    """
+    return (
+        threat.get("known_exploited") is True
+        and threat.get("known_exploited_unconfirmed") is not True
+        and threat.get("exposure_confirmed") is True
+    )
+
+
+#: The ``source`` of a ``known_exploited_evidence`` entry read on the open web (#5344).
+EVIDENCE_WEB = "web"
+#: The phrase the finalize step writes in ``reason`` on an unconfirmed ``known_exploited`` (#5344).
+WEB_CHECK_NOT_RUN = "web KEV check not run"
+
+
+def has_web_evidence(threat: dict[str, Any]) -> bool:
+    """Whether *threat*'s ``known_exploited_evidence`` holds a ``web`` entry naming its source (#5344)."""
+    evidence = threat.get("known_exploited_evidence")
+    for entry in evidence if isinstance(evidence, list) else []:
+        if not isinstance(entry, dict) or entry.get("source") != EVIDENCE_WEB:
+            continue
+        if any(isinstance(entry.get(key), str) and entry[key].strip() for key in ("ref", "url")):
+            return True
+    return False
+
+
+def search_bound(bindings: Any) -> bool:
+    """Whether *bindings* (an agent's ``integration_bindings``) bind a Search engine provider (#5344)."""
+    if not isinstance(bindings, dict) or not bindings:
+        return False
+    try:
+        from app.api.v1.integration_catalog import PROVIDER_CATALOG
+        from app.services.fleet_capability_slots import bound_ids, providers_for
+
+        held = {provider for provider, ids in bound_ids(bindings).items() if ids}
+        return bool(held & providers_for("search_engine", PROVIDER_CATALOG))
+    except Exception:  # the check is a guard: an unreadable catalog leaves the verdict as written
+        logger.warning("CTEM relevance: the search binding was not read", exc_info=True)
+        return False
+
+
+def _unconfirmed_why() -> str:
+    return (
+        f"known_exploited_unconfirmed set to true: {WEB_CHECK_NOT_RUN} (a search integration is bound and "
+        "no web source is cited in known_exploited_evidence); the exploitation floor and the below-bar "
+        "settle do not rely on it."
+    )
 
 
 def override_reason(score: int, bar: int) -> str:
@@ -232,6 +287,9 @@ def settled_below_bar(threat: dict[str, Any], weights: dict[str, int], bar: int)
     if not isinstance(factors, list) or weighted_score(factors, weights) is None:
         return None
     if threat.get("known_exploited") is True:
+        if threat.get("known_exploited_unconfirmed") is True:
+            # Unconfirmed (#5344): the web check that could lift it never ran, so it never settles.
+            return False
         return threat.get("exposure_confirmed") is not True and exposure_reads_clean(threat)
     lifted = [f for f in factors if f.get("name") != "software"]
     lifted.append({"name": "software", "score": 100, "applicable": True})
@@ -250,6 +308,8 @@ def _settled_why(threat: dict[str, Any], settled: bool | None, bar: int) -> str:
         )
     if settled:
         return f"below_bar_settled set to true: no unread fact can lift the score to the bar {bar}."
+    if threat.get("known_exploited") is True and threat.get("known_exploited_unconfirmed") is True:
+        return f"below_bar_settled set to false: known_exploited is unconfirmed ({WEB_CHECK_NOT_RUN})."
     if threat.get("known_exploited") is True:
         return (
             "below_bar_settled set to false: a known-exploited threat settles below the bar only when its "
@@ -280,6 +340,8 @@ def _state_corrections(threat: dict[str, Any], changes: dict[str, tuple[Any, Any
     reason = threat.get("reason")
     prose = reason if isinstance(reason, str) else ""
     sentences: list[str] = []
+    if "known_exploited_unconfirmed" in changes:
+        sentences.append(_unconfirmed_why())
     if "relevant" in changes:
         sentences.append(_relevant_why(threat, changes["relevant"][1], threat["score"], bar))
     if "below_bar_settled" in changes:
@@ -297,17 +359,28 @@ def _state_corrections(threat: dict[str, Any], changes: dict[str, tuple[Any, Any
     threat["reason"] = f"{prose.rstrip()} {correction}" if prose.strip() else correction
 
 
-def _correct_threat(threat: dict[str, Any], weights: dict[str, int], bar: int) -> dict[str, tuple[Any, Any]] | None:
+def _correct_threat(
+    threat: dict[str, Any], weights: dict[str, int], bar: int, *, search: bool = False
+) -> dict[str, tuple[Any, Any]] | None:
     """The correction of one threat entry (``{score: (old, new), relevant: (old, new)}``), or ``None``.
 
     Every correction a reader would see contradicted by the analyst's prose is also stated at the
-    end of ``reason`` (:func:`_state_corrections`).
+    end of ``reason`` (:func:`_state_corrections`). *search*: a search integration is bound to the
+    analyst, so a ``known_exploited`` with no web evidence is marked unconfirmed (#5344).
     """
     computed = weighted_score(threat.get("factors"), weights)
     submitted = threat.get("score")
     if computed is None or "score" not in threat:
         return None
     changes: dict[str, tuple[Any, Any]] = {}
+    if (
+        search
+        and threat.get("known_exploited") is True
+        and threat.get("known_exploited_unconfirmed") is not True
+        and not has_web_evidence(threat)
+    ):
+        changes["known_exploited_unconfirmed"] = (threat.get("known_exploited_unconfirmed"), True)
+        threat["known_exploited_unconfirmed"] = True
     if submitted != computed:
         changes["score"] = (submitted, computed)
         threat["score"] = computed
@@ -359,11 +432,13 @@ async def live_relevance_bar() -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else default
 
 
-def correct_relevance_answer(content: str, bar: int | None = None) -> str:
+def correct_relevance_answer(content: str, bar: int | None = None, *, search: bool = False) -> str:
     """*content* with every readable threat's ``score`` and ``relevant`` recomputed.
 
     *bar* is the live relevance bar of the policy (:func:`live_relevance_bar`), the
-    default when ``None``. Returned unchanged (the same string) when nothing needed a
+    default when ``None``. *search*: a search integration is bound to the analyst
+    (:func:`search_bound`), so an unconfirmed ``known_exploited`` is marked (#5344).
+    Returned unchanged (the same string) when nothing needed a
     correction or the answer is not a JSON object with a ``threats`` list.
     """
     from app.services.structured_output import extract_json_text
@@ -380,7 +455,7 @@ def correct_relevance_answer(content: str, bar: int | None = None) -> str:
     for threat in payload["threats"]:
         if not isinstance(threat, dict):
             continue
-        changes = _correct_threat(threat, weights, bar)
+        changes = _correct_threat(threat, weights, bar, search=search)
         if changes:
             corrected = True
             logger.warning(
@@ -391,11 +466,15 @@ def correct_relevance_answer(content: str, bar: int | None = None) -> str:
     return json.dumps(payload, ensure_ascii=False) if corrected else content
 
 
-def build_ctem_relevance_score_tool() -> tuple[list[ToolDefinition], CallableToolExecutor]:
-    """The analyst's finalize tool: one ``response`` string in, the corrected answer out."""
+def build_ctem_relevance_score_tool(*, search: bool = False) -> tuple[list[ToolDefinition], CallableToolExecutor]:
+    """The analyst's finalize tool: one ``response`` string in, the corrected answer out.
+
+    *search*: a search integration is bound to the agent the step finalizes (#5344).
+    """
 
     async def _score(response: str = "") -> ToolResult:
-        return ToolResult(tool_call_id="", content=correct_relevance_answer(response, await live_relevance_bar()))
+        corrected = correct_relevance_answer(response, await live_relevance_bar(), search=search)
+        return ToolResult(tool_call_id="", content=corrected)
 
     executor = CallableToolExecutor()
     executor.register(TOOL_NAME, _score)

@@ -716,6 +716,8 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   treatment_plan?: CtemCaseTreatmentPlan | null;
   /** The detection rules drafted on the case's detection gaps (#5194); absent on an older API. */
   detection_rules?: CtemCaseDetectionRule[];
+  /** #5284: the detection gaps with no answer yet (techniques a simulated attack ran undetected); absent on an older API. */
+  detection_gaps_open?: number;
   /** Null while nothing is priced; absent on an API older than #3068. */
   risk?: CtemCaseRisk | null;
   /** Post-quantum cases only: null before any suggestion; absent on an API older than #3879. */
