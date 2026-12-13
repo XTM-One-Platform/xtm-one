@@ -24628,7 +24628,6 @@
   "A work item failed too many times and is no longer dispatched.": "作業項目が何度も失敗し、配信されなくなりました。",
   "An open work item passed its due date.": "未完了の作業項目が期限を過ぎました。",
   "A work item started waiting for a person's decision.": "作業項目が人の判断を待ち始めました。",
-  "A decision waiting for a person was not opened in time.": "人を待つ判断が期限内に開かれませんでした。",
   "Blocked work items waited on each other and one was released.": "ブロック中の作業項目が互いを待っていたため、1件が解放されました。",
   "A run finished.": "実行が完了しました。",
   "A run failed.": "実行が失敗しました。",
