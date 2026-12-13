@@ -35,7 +35,7 @@ import { addedSourceKey, addedSourceName, providerDisplayName } from "./signals-
 
 const LENS_ORDER = ["inside", "outside", "world"] as const;
 /** The width of a path column in px: its checkbox and a one-line label of about 16 characters (#5284). */
-export const PATH_COLUMN_WIDTH = 160;
+const PATH_COLUMN_WIDTH = 160;
 
 /** `readOnly` (a CTEM viewer, #5130): the same ticks, every box disabled; the routes and destinations are an administrator's to change. */
 export function SignalsRoutingMatrix({ readOnly = false }: { readOnly?: boolean } = {}) {
