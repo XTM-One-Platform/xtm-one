@@ -28,7 +28,7 @@ import { CaseGateDecision, useGateAnswerState, useGateDecisionItem } from "./Cas
 import { useOpenCaseDecision } from "./CaseDecisionDialog";
 import { CollapseFrame, useCollapseOut } from "./GateApplyingNotice";
 import { useGatesAnsweredPhase } from "./gate-applying";
-import { MOBILIZATION_GATES } from "./CaseMobilization";
+import { MOBILIZATION_GATES } from "./case-mobilization";
 import { REVIEW_GATE } from "./case-review";
 import { VALIDATION_GATE } from "./case-validation";
 
