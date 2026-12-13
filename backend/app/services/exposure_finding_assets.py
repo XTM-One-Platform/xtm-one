@@ -261,8 +261,12 @@ def _sort_column(key: str) -> Any:
     if key == "state":
         # Open first when ascending.
         return case((F.state == "open", 0), else_=1)
+    if key == "finding":
+        # #5245: the value the column shows, never the hidden key (``id:``, ``check:`` sorted before the rest).
+        from app.services.exposure_findings import finding_sort_column
+
+        return finding_sort_column()
     return {
-        "finding": F.finding_key,
         "kind": F.kind,
         "source": F.source_provider,
         "first_seen": F.first_seen_at,
@@ -303,6 +307,7 @@ async def list_for_assets(
             or_(
                 func.lower(F.finding_key).like(like),
                 func.lower(func.coalesce(F.title, "")).like(like),
+                func.lower(func.coalesce(F.main_value, "")).like(like),
                 func.lower(F.source_provider).like(like),
             )
         )

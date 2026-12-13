@@ -1068,6 +1068,9 @@ def _openaev_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
         if _text(meta.get("finding_name")):
             evidence["finding_name"] = _text(meta.get("finding_name"))[:300]
         evidence.update(finding_evidence(meta))
+        # #5242: the finding's own id keys its exposure finding row: the subject below is its asset, and two
+        # ports of one host would otherwise fold into one row keyed on the host.
+        evidence["source_finding_id"] = external_id[:280]
         ref = finding_subject(evidence, meta.get("finding_asset_names")) or ref
     if kind == "asset":
         # #3509: the asset's name, hostname, MACs and external reference, so the scope gate matches

@@ -105,6 +105,9 @@ class ExposureFinding(Base):
     fixed_version: Mapped[str | None] = mapped_column(String(200), nullable=True)
     state: Mapped[str] = mapped_column(String(10), nullable=False, default="open")
     title: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    #: #5245: what the finding is, its asset aside (``services/exposure_findings.main_value``), written with the
+    #: row: the Finding column of every findings table sorts and searches on it.
+    main_value: Mapped[str | None] = mapped_column(String(300), nullable=True)
     source_link: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     #: The finding's id at its source (the reader's ``external_id``).
     external_id: Mapped[str | None] = mapped_column(String(300), nullable=True)
