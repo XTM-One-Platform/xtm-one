@@ -69,13 +69,37 @@ describe("gateStep", () => {
   });
 
   it("a passed reconcile reads Confirmed with its confidence; a passed scope gate reads In scope", () => {
-    expect(gateStep("reconcile", "passed", "watchlist", base.decision, t)).toEqual({ decision: "Confirmed", reason: "Confidence High", next: null });
+    expect(gateStep("reconcile", "passed", "watchlist", base.decision, t)).toEqual({
+      decision: "Confirmed",
+      reason: "Confidence high: proven on your side (a validation, an exploitation flag) or reported by three independent views",
+      next: null,
+    });
     const inScope = { outcome: "case", reason_code: "in_scope", reason_params: { criticality: "high", threshold: "high", confidence: "medium" } };
     expect(gateStep("scope", "passed", "case_opened", inScope, t)).toEqual({
       decision: "In scope",
       reason: "In scope: criticality High (threshold High), confidence Medium",
       next: null,
     });
+  });
+
+  it("Confirmed, confidence low says what low means, never the bare level (#5355)", () => {
+    const low = { ...base.decision, reconcile: { confidence: "low" } };
+    expect(gateStep("reconcile", "passed", "case_opened", low, t)?.reason).toBe("Confidence low: reported by one view only, nothing proves it on your side yet");
+    const unknown = { ...base.decision, reconcile: { confidence: "odd" } };
+    expect(gateStep("reconcile", "passed", "case_opened", unknown, t)?.reason).toBe("Confidence odd");
+  });
+
+  it("in scope with no asset matched names the threat path that opened the case (#5355)", () => {
+    const hunt = { outcome: "case", reason_code: "pir_desk_hunt" };
+    expect(gateStep("scope", "passed", "case_opened", hunt, t)).toEqual({
+      decision: "In scope",
+      reason: "In scope with no asset matched: an analyst hunts this threat for a PIR, so the case opened on the threat itself",
+      next: null,
+    });
+    const joined = { outcome: "case", reason_code: "joined_open_case" };
+    expect(gateStep("scope", "passed", "case_opened", joined, t)?.reason).toBe(
+      "In scope with no asset matched: it joined an open case already covering the same subject, which was in scope",
+    );
   });
 
   it("the gate a signal stopped at carries its state, reason and next step", () => {
@@ -92,7 +116,7 @@ describe("the loop trace draws both gates", () => {
     const gates = await renderGates(base);
     expect(gates.map((g) => g.getAttribute("data-gate"))).toEqual(["reconcile", "scope"]);
     expect(gates[0]).toHaveTextContent("Confirmed");
-    expect(gates[0]).toHaveTextContent("Confidence High");
+    expect(gates[0]).toHaveTextContent("Confidence high: proven on your side");
     expect(gates[1]).toHaveTextContent("Watchlist");
     expect(gates[1]).toHaveTextContent("Criticality Low below the scope threshold High");
     expect(gates[1]).toHaveTextContent("Becomes a case if criticality rises to High");

@@ -364,6 +364,29 @@ export interface GateStep {
 }
 
 /**
+ * What a reconcile confidence means, in plain words (#5355): the level the gate gave from the
+ * independent views that report the subject and whether anything proves it (`_confidence` in
+ * backend/app/services/ctem_scope_gate.py). @i18n-keys
+ */
+const CONFIDENCE_SENTENCE = {
+  high: "Confidence high: proven on your side (a validation, an exploitation flag) or reported by three independent views",
+  medium: "Confidence medium: reported by two independent views, nothing proves it on your side yet",
+  low: "Confidence low: reported by one view only, nothing proves it on your side yet",
+} as const;
+const CONFIDENCE_SENTENCES: Readonly<Record<string, string>> = CONFIDENCE_SENTENCE;
+
+/**
+ * Why a case is in scope when no asset matched (#5355): the threat path that opened it, by the
+ * scope gate's reason code (`PIR_DESK_HUNT_CODE` in ctem_scope_gate.py, `JOINED_OPEN_CASE_CODE` in
+ * ctem_case_loop.py). @i18n-keys
+ */
+const IN_SCOPE_NO_ASSET = {
+  pir_desk_hunt: "In scope with no asset matched: an analyst hunts this threat for a PIR, so the case opened on the threat itself",
+  joined_open_case: "In scope with no asset matched: it joined an open case already covering the same subject, which was in scope",
+} as const;
+const IN_SCOPE_NO_ASSETS: Readonly<Record<string, string>> = IN_SCOPE_NO_ASSET;
+
+/**
  * The decision of the reconcile gate (`stage` "reconcile") or of the scope gate
  * (`stage` "scope") for a signal, read from its state and decision record (#874 S2,
  * dev-docs/ctem-loop-visibility.md section 3: the trace lists the gates as labelled
@@ -391,16 +414,20 @@ export function gateStep(
   }
   if (status !== "passed") return null;
   if (stage === "reconcile") {
-    const confidence = decision?.reconcile?.confidence;
+    const confidence = String(decision?.reconcile?.confidence ?? "");
+    const sentence = CONFIDENCE_SENTENCES[confidence];
     return {
       decision: t_i18n(SIGNAL_STATE_LABEL.confirmed),
-      reason: confidence ? t_i18n("Confidence {confidence}", { confidence: levelLabel(confidence, t_i18n) }) : "",
+      reason: sentence ? t_i18n(sentence) : confidence ? t_i18n("Confidence {confidence}", { confidence: levelLabel(confidence, t_i18n) }) : "",
       next: null,
     };
   }
+  // In scope with no asset matched (#5355): the threat path that opened the case is the why, never a bare "In scope".
+  const code = decision?.reason_code ?? "";
+  const noAsset = IN_SCOPE_NO_ASSETS[code];
   return {
     decision: t_i18n("In scope"),
-    reason: decision?.reason_code === "in_scope" ? decisionSentence(decision, t_i18n, formatDay) : "",
+    reason: noAsset ? t_i18n(noAsset) : code === "in_scope" ? decisionSentence(decision, t_i18n, formatDay) : "",
     next: null,
   };
 }
