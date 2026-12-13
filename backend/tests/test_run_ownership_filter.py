@@ -61,6 +61,26 @@ def test_the_feeds_take_no_ownership_parameter(handler):
     assert "ownership" not in params
 
 
+def test_every_in_process_caller_of_the_run_feed_passes_only_its_parameters():
+    """The bell calls ``list_all_runs`` directly: a removed keyword there is a 500 on
+    every page (#5257 lab, ``ownership=None`` left in ``notification_feed``)."""
+    import ast
+    from pathlib import Path
+
+    from app.services import notification_feed
+
+    accepted = set(inspect.signature(assignments_api.list_all_runs).parameters)
+    tree = ast.parse(Path(notification_feed.__file__).read_text())
+    calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "list_all_runs"
+    ]
+    assert calls
+    for call in calls:
+        assert {k.arg for k in call.keywords} <= accepted
+
+
 def test_the_bulk_delete_body_has_no_ownership_field():
     assert "ownership" not in BulkDeleteRunsRequest.model_fields
     assert "vis" in BulkDeleteRunsRequest.model_fields

@@ -562,7 +562,7 @@ async def _run_and_activity_items(
         search=None,
         notifications=True,
         digests=False,
-        ownership=None,
+        vis=None,
         agent_id=None,
         agent_ids=None,
         parent_run_id="none",
