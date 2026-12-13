@@ -2718,8 +2718,7 @@ async def apply_organization_import(
 
 
 class ImportJobRequest(ImportRequest):
-    #: The dialog also saves a sync of this import (said on the job, the sync itself is POST /syncs).
-    keep_in_sync: bool = False
+    """An import is the run of a sync (#5308): the job saves (or reuses) a Once sync of it, never a run apart."""
 
 
 class ImportJobResponse(BaseModel):
@@ -2730,7 +2729,8 @@ class ImportJobResponse(BaseModel):
     source: str
     #: ``queued``, ``running``, ``done`` or ``failed``.
     state: str
-    keep_in_sync: bool = False
+    #: The sync this import runs (#5308): listed in Sources, editable to a schedule.
+    sync_id: str | None = None
     queued_at: str | None = None
     started_at: str | None = None
     ended_at: str | None = None
@@ -2751,17 +2751,28 @@ class ImportJobResponse(BaseModel):
 @router.post("/import/jobs", response_model=ImportJobResponse, status_code=202)
 async def start_organization_import(
     body: ImportJobRequest,
+    db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ) -> ImportJobResponse:
     """Start the import of one section from one platform in the background (#5216); answers at once.
 
     The job reads and saves as :func:`apply_organization_import` does, under a hard timeout, and tells
     the administrator when it ends. A run of the same section and source in progress is answered as is
-    (``started`` false): two never overlap.
+    (``started`` false): two never overlap. #5308: the import runs a sync, saved Once unless one of the same
+    section, source and filters exists; its rows carry the sync's id.
     """
     from app.services.inventory import import_jobs as jobs
 
     try:
+        sync_id = await jobs.save_import_sync(
+            db,
+            admin,
+            section=body.section,
+            source=body.source,
+            filters=body.filters,
+            batch_type=body.batch_type,
+            remove_gone=body.remove_gone,
+        )
         job, started = await jobs.start(
             admin,
             section=body.section,
@@ -2769,7 +2780,7 @@ async def start_organization_import(
             filters=body.filters,
             batch_type=body.batch_type,
             remove_gone=body.remove_gone,
-            keep_in_sync=body.keep_in_sync,
+            sync_id=sync_id,
         )
     except jobs.ImportRefusedError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.detail) from None
@@ -2853,7 +2864,8 @@ class OrganizationSyncRequest(BaseModel):
     #: inbound: the platform is the master; outbound: the XTM One list is (#1134 S3, GET /syncs/directions).
     #: Omitted: the stored direction is kept (inbound for a new sync), so an edit never resets an outbound sync.
     direction: Literal["inbound", "outbound"] | None = None
-    frequency: Literal["hourly", "daily", "weekly"] = "daily"
+    #: ``once`` (#5308): run at save, then listed with no next run; editable to a repeating schedule.
+    frequency: Literal["once", "hourly", "daily", "weekly"] = "daily"
     hour: int = 6
     minute: int = 0
     #: 0 Monday ... 6 Sunday (weekly).
@@ -3103,15 +3115,15 @@ async def update_organization_sync(
 @router.delete("/syncs/{sync_id}", status_code=204)
 async def delete_organization_sync(
     sync_id: uuid.UUID,
-    rows: Literal["leave", "release", "purge"] = "leave",
+    rows: Literal["leave", "purge"] = "leave",
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ) -> None:
     """Stop and remove a sync (#11913); *rows* says what becomes of the rows it wrote (#1276).
 
-    ``leave`` (the default, unchanged for every caller) keeps them as they are; ``release`` keeps
-    them and hands them to people (editable, provenance kept in the saved version); ``purge``
-    removes only the rows this sync wrote, never a row a person or another source wrote.
+    ``leave`` (the default) keeps them as they are, source and sync stamp included; ``purge``
+    removes only the rows this sync wrote, never a row a person or another source wrote. There is
+    no ``release`` any more (#5308): a synced row never turns into a row entered by hand.
     """
     from app.services.audit import log_audit
 
@@ -3140,13 +3152,13 @@ async def delete_organization_sync(
 
 
 #: How the audit summary names what became of a deleted sync's rows.
-_ROWS_VERB = {"leave": "kept", "release": "kept and handed to people", "purge": "purged"}
+_ROWS_VERB = {"leave": "kept", "purge": "purged"}
 
 
 async def _save_rows_plan(
     db: AsyncSession, admin: User, *, source: str, mode: str, sync: Any = None
 ) -> dict[str, Any] | None:
-    """Purge or release a source's rows (one sync's when *sync* is given) as a new version; the caller commits."""
+    """Purge a source's rows (one sync's when *sync* is given) as a new version; the caller commits."""
     from app.services.inventory import sources as osources
 
     # The asset lists come from the records (#1543): a plan on the stored JSON would re-save stale lists.
@@ -3188,7 +3200,7 @@ class RowsPlanResponse(BaseModel):
 @router.get("/syncs/{sync_id}/rows-preview", response_model=RowsPlanResponse)
 async def preview_organization_sync_rows(
     sync_id: uuid.UUID,
-    mode: Literal["release", "purge"] = "purge",
+    mode: Literal["purge"] = "purge",
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ) -> RowsPlanResponse:
@@ -3234,8 +3246,6 @@ async def organization_sync_history(
 
 class OrganizationSourceResponse(BaseModel):
     key: str
-    #: ``platform``, ``agent`` (an agent or a partner writing through the API), ``csv``, ``api`` or ``manual``.
-    kind: str
     display_name: str
     #: Profile field -> rows of this source.
     rows: dict[str, int]
@@ -3251,7 +3261,7 @@ async def list_organization_sources(
     db: AsyncSession = Depends(get_db),
     _reader: User = Depends(require_sync_reader),
 ) -> list[OrganizationSourceResponse]:
-    """Every source of rows of the profile, with its kind, name, rows per field and syncs (#1276)."""
+    """Every source of rows of the profile, with its name, rows per field and syncs (#1276; no kind since #5308)."""
     from app.services.inventory import sources as osources
     from app.services.inventory import sync as osync
 
@@ -3267,11 +3277,11 @@ async def list_organization_sources(
 @router.get("/sources/{source}/rows-preview", response_model=RowsPlanResponse)
 async def preview_organization_source_rows(
     source: str,
-    mode: Literal["release", "purge"] = "purge",
+    mode: Literal["purge"] = "purge",
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ) -> RowsPlanResponse:
-    """What purging or releasing every row of *source* would do; nothing saved (#1276)."""
+    """What purging every row of *source* would do; nothing saved (#1276)."""
     from app.services.inventory import sources as osources
 
     _current, base = await org_context.current_profile(db)
@@ -3283,7 +3293,7 @@ async def preview_organization_source_rows(
 
 
 class SourceRowsRequest(BaseModel):
-    mode: Literal["release", "purge"] = "purge"
+    mode: Literal["purge"] = "purge"
 
 
 @router.post("/sources/{source}/rows", response_model=RowsPlanResponse)
@@ -3293,7 +3303,7 @@ async def apply_organization_source_rows(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ) -> RowsPlanResponse:
-    """Purge or release every row *source* wrote (an agent, a partner, a CSV import), as a new version (#1276)."""
+    """Purge every row *source* wrote (an agent, a partner, a CSV import), as a new version (#1276)."""
     from app.services.audit import log_audit
 
     outcome = await _save_rows_plan(db, admin, source=source, mode=body.mode) or {}
@@ -3301,7 +3311,7 @@ async def apply_organization_source_rows(
         await log_audit(
             db,
             user=admin,
-            action="delete" if body.mode == "purge" else "update",
+            action="delete",
             entity_type="organization_context",
             entity_name=source[:200],
             summary=f"Organization rows of {source} {_ROWS_VERB[body.mode]}: {outcome.get('count', 0)}"[:500],
