@@ -2058,7 +2058,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             correlation_key=f"ctem:remediation:{case.id}",
             payload={"ctem_case_id": str(case.id), "gate": decision_rules.GATE_KEY},
             # #5115: the deadline is also the item's due date, so the platform's past-due rule flags it stale
-            # and reminds its recipients once it passes (the stale rule and the past-due tick read due_at).
+            # once it passes (the stale rule and the past-due tick read due_at); nobody is reminded (#5292).
             due_at=decision_rules.decision_due_at(ask),
             needs_human=True,
             ask=ask,
