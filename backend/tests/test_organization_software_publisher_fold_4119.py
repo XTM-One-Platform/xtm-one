@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
 
-from app.services import organization_software_store as sw
+from app.services.inventory import software_store as sw
 
 
 def _inst(vendor: str, product: str, version: str, source: str) -> dict[str, Any]:

@@ -2460,7 +2460,7 @@ async def create_work_item(
         from app.services.decision_ask import keep_composed_ask_readable
 
         written_ask = structured_ask
-        structured_ask = await _complete_case_ask(db, key, structured_ask, payload=payload)
+        structured_ask = await _complete_case_ask(db, key, structured_ask, payload=payload, user_id=user_uuid)
         # A CTEM decision records the fixed version of its case it is filed for (#3484).
         from app.services.ctem_decision_retarget import with_filed_for_package, with_filed_for_version
 
@@ -2489,8 +2489,16 @@ async def create_work_item(
             ctem_gate_order.refuse_run_pointer(key, structured_ask)
             # A card a person cannot understand, or with useless lines, is refused with its fix (#3024).
             from app.services.ctem_card_quality import refuse_low_quality
+            from app.services.decision_ask import RECOMMENDATION_DROPPED_LEAD
 
-            refuse_low_quality(key, structured_ask)
+            refuse_low_quality(
+                key,
+                structured_ask,
+                dropped_recommendation=next(
+                    (w.split(": ", 1)[-1] for w in composed_warnings if w.startswith(RECOMMENDATION_DROPPED_LEAD)),
+                    None,
+                ),
+            )
             # A close its gate write would refuse is refused before the card is written or sent (#5092).
             await ctem_gate_order.refuse_close_out_of_phase(db, key, needs_human)
             # The order of the decisions is the agent's call (#1675): a warning, never a refusal.
@@ -3414,7 +3422,9 @@ async def update_work_item(
             from app.services.work_item_ask import with_source_links
 
             # The sources the reader opens, from the item's own text when the agent gave none (#834).
-            completed = await _complete_case_ask(db, item.correlation_key, new_ask, payload=item.payload)
+            completed = await _complete_case_ask(
+                db, item.correlation_key, new_ask, payload=item.payload, user_id=item.user_id
+            )
             # The card the platform completed is held to the same readability rule as the agent's text (#3262),
             # a CTEM gate's internal names in a platform line included (#4818).
             from app.services.ctem_card_quality import internal_name_check
@@ -5866,13 +5876,16 @@ async def _answerer_is_admin(db: Any, uid: uuid.UUID) -> bool:
 
 
 def accepts_risk_option(correlation_key: object, option: dict[str, Any]) -> bool:
-    """Whether *option* accepts the risk of a CTEM remediation decision keyed *correlation_key* (#5174). Pure."""
+    """Whether *option* accepts the risk of a CTEM accept decision keyed *correlation_key* (#5174, #5298). Pure.
+
+    The remediation decision and the dedicated ``ctem.accept_risk`` gate (``ctem_gate_answer.ACCEPT_GATES``).
+    """
     from app.services import ctem_gate_answer
 
     found = ctem_gate_answer.gate_key(correlation_key)
     return (
         found is not None
-        and found[0] == ctem_gate_answer.REMEDIATION_GATE
+        and found[0] in ctem_gate_answer.ACCEPT_GATES
         and ctem_gate_answer.accepts_risk(option.get("key"), option.get("label"))
     )
 
@@ -5917,7 +5930,9 @@ async def answer_work_item(
     *from_card*: the answer comes from the decision card (the API). An accept-risk option of a
     CTEM remediation decision answered there takes *text* as the reason and *accepted_until* as
     the review date, and moves the case to ``accepted_risk`` (#5174,
-    ``ctem_gate_answer.apply_answer``); either missing refuses the answer, nothing written.
+    ``ctem_gate_answer.apply_answer``); either missing refuses the answer, nothing written. On the
+    dedicated ``ctem.accept_risk`` gate what the person did not send is what the option carries
+    (``ctem_gate_answer.option_acceptance``, #5298): its effect or label, the days it names.
 
     Raises :class:`WorkItemNotWaitingError` when the item does not wait for
     a person (not ``needs_human``, or finished) and ``ValueError`` for an
@@ -5972,12 +5987,18 @@ async def answer_work_item(
                 # The option's answer is the typed value (#4794): never recorded without it.
                 raise ValueError(NEEDS_TEXT_MESSAGE)
             key, label = chosen["key"], chosen.get("label") or chosen["key"]
-            if from_card and accepts_risk_option(item.correlation_key, chosen):
-                from app.services.ctem_gate_answer import check_acceptance
-
-                # Accepting the risk on the card records it (#5174): a reason and a review date, from a person.
-                check_acceptance(by=uid, reason=words, accepted_until=accepted_until)
         accepting = from_card and chosen is not None and accepts_risk_option(item.correlation_key, chosen)
+        accept_reason: str | None = None
+        if accepting and chosen is not None:
+            from app.services.ctem_gate_answer import check_acceptance, gate_key, option_acceptance
+
+            # Accepting the risk on the card records it (#5174): a reason and a review date, from a person;
+            # on the ctem.accept_risk gate the option carries what the person did not type (#5298).
+            accept_gate = (gate_key(item.correlation_key) or ("", ""))[0]
+            accept_reason, accepted_until = option_acceptance(
+                accept_gate, chosen, text=words, accepted_until=accepted_until, now=now
+            )
+            check_acceptance(by=uid, reason=accept_reason, accepted_until=accepted_until)
         answer: dict[str, Any] = {"answered_at": now.isoformat()}
         if ask.get("question") or item.blocked_reason:
             answer["question"] = ask.get("question") or item.blocked_reason
@@ -6251,7 +6272,7 @@ async def answer_work_item(
                     label=label,
                     by=gate_by,
                     now=now,
-                    reason=words if accepting else None,
+                    reason=accept_reason if accepting else None,
                     accepted_until=accepted_until if accepting else None,
                     from_card=accepting,
                     pending=case_events,
@@ -8571,7 +8592,9 @@ def _dependency_note(
     }
 
 
-async def _complete_case_ask(db: Any, correlation_key: object, ask: Any, *, payload: object = None) -> Any:
+async def _complete_case_ask(
+    db: Any, correlation_key: object, ask: Any, *, payload: object = None, user_id: object = None
+) -> Any:
     """The ask of a CTEM remediation or mobilize gate completed with its case's version match (#1472).
 
     The card states the running version, the affected range and the fixed
@@ -8596,7 +8619,8 @@ async def _complete_case_ask(db: Any, correlation_key: object, ask: Any, *, payl
     ask = await ctem_control_measurement.complete_gate_ask(db, correlation_key, ask)
     # A validation card links its scenario and package, and states a scenario that is not playable (#2468).
     # A re-test of one atomic test, marked on the payload, keeps the agent's card (#4913).
-    ask = await ctem_validation_scenario.complete_gate_ask(db, correlation_key, ask, payload=payload)
+    # Its scenario's OpenAEV healthcheck, read as the item's user, keeps a broken run off the whole fleet (#5302).
+    ask = await ctem_validation_scenario.complete_gate_ask(db, correlation_key, ask, payload=payload, user_id=user_id)
     # Every option the agent wrote stays on the card; a cleanup asks the person for a second click (#2976).
     return ctem_gate_options.confirm_cleanups(ask)
 

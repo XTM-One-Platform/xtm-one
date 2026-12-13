@@ -50,14 +50,14 @@ OpenCTI query go to the real caller, which answers the route's 409 here (nothing
 URL).
 
 With ``LAB_OPENCTI_PIRS=1`` (set by ``lab.py`` unless the declaration's env says ``0``) the PIR picker's list
-(``GET /api/v1/organization-context/pirs``) is answered from :data:`LAB_OPENCTI_PIRS` (nine named PIRs, one name
+(``GET /api/v1/organization/pirs``) is answered from :data:`LAB_OPENCTI_PIRS` (nine named PIRs, one name
 over 60 characters) with ``unavailable`` null, so Settings > Organization > Profile renders its answered list, and a
 profile saved with an id outside the fixture renders the "PIR no longer in OpenCTI" state. A saved profile whose
 PIR ids hold :data:`LAB_OPENCTI_PIRS_ERROR` answers ``unreadable``, and an administrator with no OpenCTI token
 answers ``not_connected``, as the route does.
 
 With ``LAB_OPENCRQ_SYNC=1`` (set by ``lab.py`` unless the declaration's env says ``0``) Check against OpenCRQ
-(``POST /api/v1/organization-context/opencrq-sync``) answers a deterministic plan, one row of each kind, from
+(``POST /api/v1/inventory/opencrq-sync``) answers a deterministic plan, one row of each kind, from
 :data:`LAB_OPENCRQ_PRIMARY_ASSETS` and :data:`LAB_OPENCRQ_ASSETS` through the real ``plan_sync``; Apply answers ``applied``
 and writes nothing, and the next check answers the plan where everything agrees, once. Nothing answers OpenCRQ
 here, so the real ``run_sync`` would answer the route's 409.
@@ -120,7 +120,9 @@ import whatsapp_decision_preview  # beside this file
 
 from app.api.v1 import ctem_metrics
 from app.main import application as backend
-from app.services import organization_context_import, organization_opencti, trigger_provisioning
+from app.services import trigger_provisioning
+from app.services.inventory import platform_import as organization_context_import
+from app.services.organization import opencti as organization_opencti
 
 #: The one repository the lab's GitHub integration lists, in the shape ``integration_elements`` answers.
 LAB_REPOSITORY = {
@@ -845,7 +847,9 @@ def stub_opencti_pirs(environ: dict) -> bool:
     """
     if environ.get("LAB_OPENCTI_PIRS") != "1":
         return False
-    from app.services import ctem_metrics_collector, organization_context, organization_opencti_pirs
+    from app.services import ctem_metrics_collector
+    from app.services.organization import profile as organization_context
+    from app.services.organization import opencti_pirs as organization_opencti_pirs
 
     answered = lab_pirs(environ)
 
@@ -1353,7 +1357,8 @@ def stub_opencrq_sync(environ: dict) -> bool:
     """
     if environ.get("LAB_OPENCRQ_SYNC") != "1":
         return False
-    from app.services import organization_context, organization_context_opencrq
+    from app.services.organization import profile as organization_context
+    from app.services.inventory import opencrq_primary_assets as organization_context_opencrq
 
     agreed = [False]
 

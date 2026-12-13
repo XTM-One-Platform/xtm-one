@@ -3959,7 +3959,7 @@ def build_agent_builder_tool(
             if caller is None:
                 return "User not found."
             # An administrator-only group (#11594) is added by an administrator alone.
-            from app.services.builtin_tools.organization_context_write import refused_admin_bound_ids
+            from app.services.builtin_tools.organization_write import refused_admin_bound_ids
 
             _copy_refused = refused_admin_bound_ids(add_tools, caller_is_admin=bool(caller.is_admin))
             if _copy_refused:
@@ -4065,7 +4065,7 @@ def build_agent_builder_tool(
             tools.extend(t for t in add_tools if t not in tools)
             if not caller.is_admin:
                 # A non-administrator's copy never carries an administrator-only group (#11594).
-                from app.services.builtin_tools.organization_context_write import ADMIN_BOUND_BUILTIN_TOOL_IDS
+                from app.services.builtin_tools.organization_write import ADMIN_BOUND_BUILTIN_TOOL_IDS
 
                 tools = [t for t in tools if t not in ADMIN_BOUND_BUILTIN_TOOL_IDS]
             clone.builtin_tool_ids = tools
@@ -4688,14 +4688,14 @@ def build_agent_builder_tool(
                 # organization_context_mode: inherit (blank) / always / off (#11533).
                 _org_mode = "inherit"
                 if isinstance(organization_context_mode, str) and organization_context_mode.strip():
-                    from app.services.organization_context_injection import check_mode
+                    from app.services.organization.injection import check_mode
 
                     try:
                         _org_mode = check_mode(organization_context_mode)
                     except ValueError as exc:
                         return f"Invalid {exc}."
                 # organization_context_categories: omitted / "inherit" = inherit (#11533).
-                from app.services.organization_context_categories import check_categories
+                from app.services.organization.categories import check_categories
 
                 try:
                     _org_categories = check_categories(organization_context_categories)
@@ -5183,7 +5183,7 @@ def build_agent_builder_tool(
             _agent_max_iterations = _g("max_iterations", None)
             _temperature = _g("temperature", None)
             # The organization summary this agent's chat turns carry (#11533).
-            from app.services.organization_context_injection import effective_for
+            from app.services.organization.injection import effective_for
 
             _org_context_on = await effective_for(_db, agent=agent)
             # web_token authenticates the public ``/public/chat/{web_token}``
@@ -6647,7 +6647,7 @@ def build_agent_builder_tool(
 
             # organization_context_mode — inherit/always/off (#11533).
             if (organization_context_mode or "").strip():
-                from app.services.organization_context_injection import check_mode
+                from app.services.organization.injection import check_mode
 
                 try:
                     agent.organization_context_mode = check_mode(organization_context_mode)
@@ -6656,7 +6656,7 @@ def build_agent_builder_tool(
                 updated.append("organization_context_mode")
             # organization_context_categories: a list, "none" (empty) or "inherit" (#11533).
             if organization_context_categories is not None and organization_context_categories != "":
-                from app.services.organization_context_categories import check_categories
+                from app.services.organization.categories import check_categories
 
                 try:
                     agent.organization_context_categories = check_categories(organization_context_categories)
@@ -6742,7 +6742,7 @@ def build_agent_builder_tool(
                         )
                     _bt_after = _apply_builtin_binding_mode(_bt_before, bt, binding_op)
                     # An administrator-only group (#11594) is bound by an administrator alone.
-                    from app.services.builtin_tools.organization_context_write import refused_admin_bound_ids
+                    from app.services.builtin_tools.organization_write import refused_admin_bound_ids
 
                     _bt_caller = await _load_caller_user_for_builder(_db, uid)
                     _bt_refused = refused_admin_bound_ids(
@@ -8021,7 +8021,7 @@ def build_agent_builder_tool(
                 _assignment_max_iterations_display = "Inherited (platform default)"
 
             # The organization summary this assignment's runs carry (#11533).
-            from app.services.organization_context_injection import effective_for
+            from app.services.organization.injection import effective_for
 
             _org_context_on = await effective_for(_db, agent=agent, assignment=assignment)
 
@@ -8653,7 +8653,7 @@ def build_agent_builder_tool(
 
             # organization_context_mode — inherit/always/off; wins over the agent's (#11533).
             if isinstance(organization_context_mode, str) and organization_context_mode.strip():
-                from app.services.organization_context_injection import check_mode
+                from app.services.organization.injection import check_mode
 
                 try:
                     assignment.organization_context_mode = check_mode(organization_context_mode)
@@ -8662,7 +8662,7 @@ def build_agent_builder_tool(
                 updated.append("organization_context_mode")
             # organization_context_categories: a list, "none" (empty) or "inherit" (#11533).
             if organization_context_categories is not None and organization_context_categories != "":
-                from app.services.organization_context_categories import check_categories
+                from app.services.organization.categories import check_categories
 
                 try:
                     assignment.organization_context_categories = check_categories(organization_context_categories)

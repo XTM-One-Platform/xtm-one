@@ -11,9 +11,9 @@ import pytest
 
 from app.services import ctem_platform_sources as sources
 from app.services import opencti_trigger_provisioning as prov
-from app.services import organization_context as org_context
-from app.services import organization_pirs
 from app.services.ctem_signal_sources import PIR_PATHS, pir_selection
+from app.services.organization import pirs as organization_pirs
+from app.services.organization import profile as org_context
 
 NOW = datetime(2026, 11, 26, 7, 0, tzinfo=UTC)
 ENABLED = {"v1": "VULNERABILITY", "v2": "VULNERABILITY", "t1": "THREAT_LANDSCAPE", "t2": "THREAT_ORIGIN"}

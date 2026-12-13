@@ -6,9 +6,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services import organization_context as oc
-from app.services import organization_context_opencti_outbound as cti
-from app.services import organization_context_outbound as outbound
+from app.services.inventory import outbound
+from app.services.inventory import outbound_opencti as cti
+from app.services.organization import profile as oc
 
 
 def _profile(*assets: dict[str, Any]) -> oc.OrganizationProfile:

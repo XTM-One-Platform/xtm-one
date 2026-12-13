@@ -19,7 +19,7 @@ from app.agents import opencti_pir_desk as desk
 from app.models.ctem_case import OPEN_STATES, CtemCase
 from app.services import ctem_case_loop as loop
 from app.services import ctem_scope_gate as gate
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 from tests.test_ctem_case_upgrade_family_3197 import NOW, ORG, _db, _opening_on, _Session  # noqa: F401 (fixture)
 
 THREAT = "f1e2d3c4-b5a6-4978-8a6b-5c4d3e2f1a0b"

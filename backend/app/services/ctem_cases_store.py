@@ -1606,7 +1606,7 @@ async def case_ids_with_prefix(
     (``organization_asset_store.id_prefix``); anything else matches nothing.
     Two answers mean the prefix is ambiguous.
     """
-    from app.services.organization_asset_store import id_prefix
+    from app.services.inventory.asset_store import id_prefix
 
     text = id_prefix(prefix)
     if text is None:
@@ -1730,7 +1730,7 @@ async def merged_with_prefix(
     db: AsyncSession, prefix: str, *, organization_id: uuid.UUID, limit: int = 2
 ) -> list[MergedCase]:
     """The merged-away cases whose id starts with *prefix* (#2289), one per merged id, at most *limit*."""
-    from app.services.organization_asset_store import id_prefix
+    from app.services.inventory.asset_store import id_prefix
 
     text = id_prefix(prefix)
     if text is None:

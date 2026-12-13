@@ -15,9 +15,9 @@ from typing import Any
 
 from app.services import ctem_case_versions as versions
 from app.services import ctem_version_match as match
-from app.services import organization_asset_identity as identity
-from app.services import organization_asset_store as store
-from app.services import organization_context_code as code
+from app.services.inventory import asset_identity as identity
+from app.services.inventory import asset_store as store
+from app.services.inventory.connectors import code
 
 A = "services/api/poetry.lock"
 B = "services/worker/poetry.lock"

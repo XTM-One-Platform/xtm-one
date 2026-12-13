@@ -17,7 +17,7 @@ from typing import Any, cast
 import pytest
 
 from app.services import ctem_case_owner as owner_of
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 LEAD = uuid.uuid4()
 MEMBER = uuid.uuid4()
@@ -152,12 +152,12 @@ def test_the_setting_is_a_profile_field_kept_out_of_the_agent_block() -> None:
     assert oc.OrganizationProfile().case_default_owner == ""
     assert "case_default_owner" in oc.EXPOSURE_FIELDS
     assert "case_default_owner" not in dict(oc.CONTRACT_FIELDS)
-    assert "case_default_owner" not in oc.legacy_dump(profile)
+    assert "case_default_owner" not in oc.agent_dump(profile)
 
 
 @pytest.mark.asyncio
 async def test_a_change_of_the_setting_writes_one_audit_entry(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.api.v1 import organization_context as api
+    from app.api.v1 import organization_profile as api
     from app.services import audit
 
     written: list[dict[str, Any]] = []

@@ -5,7 +5,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, screen } from "@testing-library/react";
 
-import { useAttachAssetSoftware, useDetachAssetSoftware } from "@/hooks/api/useOrganizationAssetsApi";
+import { useAttachAssetSoftware, useDetachAssetSoftware } from "@/hooks/api/useInventoryApi";
 import { api } from "@/lib/api";
 import { testQueryClient, withProviders } from "@/testing/providers";
 
@@ -45,7 +45,7 @@ describe("asset software mutations", () => {
 
     const [mutation] = client.getMutationCache().getAll();
     expect(mutation.meta).toEqual({ suppressGlobalErrorToast: true });
-    expect(del).toHaveBeenCalledWith("/organization-context/software/sw-1/installations/asset-1?version=8.15.0");
+    expect(del).toHaveBeenCalledWith("/inventory/software/sw-1/installations/asset-1?version=8.15.0");
     expect(screen.queryByText(detail)).toBeNull();
   });
 });

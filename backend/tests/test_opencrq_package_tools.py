@@ -1524,7 +1524,7 @@ def test_asset_subcategories_cover_every_category_once():
 
 def test_the_opencrq_taxonomy_is_the_profile_taxonomy():
     # xtm-one #1233: one taxonomy, source_code included, so a profile asset pushes as is.
-    from app.services.organization_context import ASSET_TAXONOMY
+    from app.services.organization.profile import ASSET_TAXONOMY
 
     assert list(ASSET_TAXONOMY) == ASSET_CATEGORIES
     assert dict(ASSET_TAXONOMY) == ASSET_SUBCATEGORIES

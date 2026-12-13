@@ -128,7 +128,8 @@ def test_the_collector_reads_only_declared_profile_fields():
     assert {attr for _key, attr in typed} <= set(inputs.TYPED_SOFTWARE_FIELDS)
     # The profile readers the build calls: a new one is a new input to declare.
     readers = set(re.findall(r"org_context\.(\w+)\(", source))
-    assert readers <= {"current_version", "current_profile", "parse_profile"}, sorted(readers)
+    # profile_json (#5251 S2c) is the same row's JSON with its settings tables' fields: no new input.
+    assert readers <= {"current_version", "current_profile", "parse_profile", "profile_json"}, sorted(readers)
     stores = set(re.findall(r"software_store\.(\w+)\(", source))
     assert stores <= {"matcher_software", "matcher_entries"}, sorted(stores)
 

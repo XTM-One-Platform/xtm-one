@@ -3,7 +3,7 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { renderWithProviders } from "@/testing/providers";
-import type { AssetGroupRecord } from "@/hooks/api/useOrganizationAssetsApi";
+import type { AssetGroupRecord } from "@/hooks/api/useInventoryApi";
 import { ValidationSampleCard } from "./ValidationSampleCard";
 import { openaevGroups, samplesOf, validationScopeLine } from "./validation-sample";
 
@@ -29,8 +29,8 @@ vi.mock("@/hooks/api/useOrganizationContextApi", async (importOriginal) => ({
 }));
 const group = (over: Partial<AssetGroupRecord>): AssetGroupRecord =>
   ({ id: "row", row_version: 1, name: "Windows sample", description: "", environment: "", internet_facing: "", owner: "", tags: [], products: [], source: "openaev", external_id: "g-1", member_count: 1, ...over }) as AssetGroupRecord;
-vi.mock("@/hooks/api/useOrganizationAssetsApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/hooks/api/useOrganizationAssetsApi")>()),
+vi.mock("@/hooks/api/useInventoryApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/api/useInventoryApi")>()),
   useAssetGroups: () => ({ isSuccess: true, refetch: state.refetch, data: { items: [group({}), group({ id: "r2", source: "manual", external_id: "", name: "By hand" })] } }),
 }));
 

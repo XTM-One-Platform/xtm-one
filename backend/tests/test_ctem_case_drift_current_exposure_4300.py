@@ -18,7 +18,7 @@ from app.models.ctem_surface_observation import CtemSurfaceObservation
 from app.services import ctem_case_drift_declared as drift
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_rescope as rescope
-from app.services.organization_context import AttackSurfacePass
+from app.services.organization.profile import AttackSurfacePass
 from tests.test_ctem_case_drift_declared_4026 import NOW, _asset, _database, _declared_hosts, _drift_case, _org
 from tests.test_ctem_case_rescope_surface_drift_4201 import _drift, _host_signal
 

@@ -586,14 +586,14 @@ async def excluded_sources(db: AsyncSession, organization_id: Any) -> dict[str, 
     Read by every system recording point (listeners, PIR playbook, the scheduled
     passes) before it records: an excluded source records nothing on that path.
     """
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     try:
         routed = await routed_maps(db, organization_id)
         if routed is not None:
             return routed[0]
         version = await org_context.current_version(db, organization_id)
-        return parse_excluded(org_context.cached_profile(version) if version else org_context.parse_profile({}))
+        return parse_excluded(await org_context.settings_profile(db, version))
     except Exception:  # a profile that cannot be read never stops a signal; a default-off source stays off
         return parse_excluded(None)
 
@@ -636,10 +636,10 @@ async def routed_maps(
         connected.setdefault(provider, set()).add(OAUTH_DEFAULT_INTEGRATION)
     flags = {(ref.provider, ref.integration_id): paused for ref, paused in sources.items()}
     excluded, taken_off = maps_from_routes(routes, flags, connected)
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     version = await org_context.current_version(db, organization_id)
-    profile = org_context.cached_profile(version) if version else org_context.parse_profile({})
+    profile = await org_context.settings_profile(db, version)
     settings = getattr(profile, "signal_sources", None)
     for path, keys in (getattr(settings, "excluded", None) or {}).items():
         tuples = {_key_tuple(k) for k in keys if ":" in k}
@@ -703,16 +703,14 @@ def parse_excluded_integrations(profile: Any) -> dict[str, set[str]]:
 
 async def excluded_integrations(db: AsyncSession, organization_id: Any) -> dict[str, set[str]]:
     """The integrations taken off each source in the organization's current profile; ``{}`` on a read failure."""
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     try:
         routed = await routed_maps(db, organization_id)
         if routed is not None:
             return routed[1]
         version = await org_context.current_version(db, organization_id)
-        return parse_excluded_integrations(
-            org_context.cached_profile(version) if version else org_context.parse_profile({})
-        )
+        return parse_excluded_integrations(await org_context.settings_profile(db, version))
     except Exception:  # a profile that cannot be read never stops a signal: every integration is used
         return {}
 
@@ -942,7 +940,7 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
     from app.api.v1.helpers import integration_visible_filter
     from app.models.integration import Integration
     from app.services import ctem_evidence_health as evidence_health
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
     from app.services.organizations import get_primary
 
     providers = {s.provider for sources in PATH_SOURCES.values() for s in sources}
@@ -966,7 +964,7 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
     if primary is not None:
         platform = await platform_connected_ids(db, ATTACK_SURFACE_PROVIDERS + EVIDENCE_HEALTH_PROVIDERS)
         version = await org_context.current_version(db, primary.id)
-        profile = org_context.cached_profile(version) if version else org_context.parse_profile({})
+        profile = await org_context.settings_profile(db, version)
         bound.excluded = parse_excluded(profile)
         bound.excluded_integrations = parse_excluded_integrations(profile)
         # Once the organization holds routes, they say what records (#4686 slice 2b-ii): the path page reads the
@@ -1061,7 +1059,7 @@ async def measuring_sources(db: AsyncSession) -> list[str]:
     OAuth default app counts as a connected provider (its webhook route delivers with no integration).
     """
     from app.models.oauth_default import OAuthDefault
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     providers = tuple(sorted({s.provider for p in MEASURING_PATHS for s in PATH_SOURCES.get(p, ())}))
     connected = set(await platform_connected_ids(db, providers))
@@ -1075,7 +1073,7 @@ async def measuring_sources(db: AsyncSession) -> list[str]:
         excluded = routed[0]
     else:
         version = await org_context.current_version(db)
-        profile = org_context.cached_profile(version) if version else org_context.parse_profile({})
+        profile = await org_context.settings_profile(db, version)
         excluded = parse_excluded(profile)
     return measuring_source_keys(connected, excluded)
 

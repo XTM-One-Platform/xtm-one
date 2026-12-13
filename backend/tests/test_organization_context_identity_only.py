@@ -26,9 +26,9 @@ from types import SimpleNamespace
 import pytest
 
 from app.core.config import settings
-from app.services import organization_context as org_context
-from app.services import organization_context_categories as cats
-from app.services.organization_context_injection import render_summary
+from app.services.organization import categories as cats
+from app.services.organization import profile as org_context
+from app.services.organization.injection import render_summary
 
 FULL_PROFILE = {
     "name": "Acme",
@@ -111,6 +111,6 @@ def test_xtm_one_lists_every_category(xtm_one):
 
 
 def test_copilot_agent_writes_take_identity_only(copilot):
-    from app.services.organization_profile_changes import _contract_paths
+    from app.services.organization.profile_changes import _contract_paths
 
     assert set(_contract_paths("primary")) == {"name", "sector", "regions", "size"}

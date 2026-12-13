@@ -13,8 +13,8 @@ import json
 
 import pytest
 
-from app.services import organization_asset_store as store
-from app.services import organization_context_categories as cats
+from app.services.inventory import asset_store as store
+from app.services.organization import categories as cats
 from tests.test_organization_asset_store_postgres import _database, _org, _save
 
 WIN = {

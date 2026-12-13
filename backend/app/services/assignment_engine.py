@@ -6236,10 +6236,10 @@ async def execute_assignment_run(
             # on an allowlisted automation of 1.261102.0, nor on a run of a
             # pre-existing member the fleet did not start (#9188).
             from app.services.fleet_runs import assignment_fleet_context, parent_run_agent_id
-            from app.services.organization_context_injection import (
+            from app.services.organization.events import organization_ids_of
+            from app.services.organization.injection import (
                 assignment_run_organization_context,
             )
-            from app.services.organization_events import organization_ids_of
 
             _run_fleet = await assignment_fleet_context(
                 db,
@@ -7239,7 +7239,7 @@ async def execute_assignment_run(
             # --- Organization profile (core, read-only: every agent, #8987) ---
             # Not on a run whose agent or assignment is explicitly off (#11533).
             from app.services.builtin_tools import build_organization_context_tool
-            from app.services.organization_context_injection import tools_enabled_for
+            from app.services.organization.injection import tools_enabled_for
 
             if tools_enabled_for(agent=agent, assignment=assignment):
                 # The person the run acts for scopes the enterprise knowledge passages (#11543).

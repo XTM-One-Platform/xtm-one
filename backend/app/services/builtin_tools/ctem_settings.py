@@ -75,8 +75,8 @@ SIGNALS_WRITABLE: tuple[str, ...] = ("owned_domains", "address_ranges", "attack_
 
 def cases_writable() -> tuple[str, ...]:
     """The paths ``update_ctem_cases_settings`` sets: the policy rules (#2129) and the validation sample (#3056)."""
-    from app.services.organization_context import POLICY_SETTABLE_PATHS
-    from app.services.organization_profile_changes import VALIDATION_SAMPLE_FIELD
+    from app.services.organization.profile import POLICY_SETTABLE_PATHS
+    from app.services.organization.profile_changes import VALIDATION_SAMPLE_FIELD
 
     return (*POLICY_SETTABLE_PATHS, VALIDATION_SAMPLE_FIELD)
 
@@ -168,14 +168,14 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
         return primary, ""
 
     async def _profile(db: Any, organization_id: uuid.UUID) -> Any:
-        from app.services import organization_context as oc
+        from app.services.organization import profile as oc
 
         _row, profile = await oc.current_profile(db, organization_id)
         return profile
 
     async def _signals() -> str:
         from app.core.database import async_session
-        from app.services.organization_pirs import list_rows
+        from app.services.organization.pirs import list_rows
 
         try:
             async with async_session() as db:
@@ -222,9 +222,9 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
 
     async def _inventory() -> str:
         from app.core.database import async_session
-        from app.services import organization_asset_records as records
-        from app.services import organization_context as oc
-        from app.services import organization_context_sync as osync
+        from app.services.inventory import asset_records as records
+        from app.services.inventory import sync as osync
+        from app.services.organization import profile as oc
 
         try:
             async with async_session() as db:
@@ -266,8 +266,8 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
         from app.core.config import settings
         from app.core.database import async_session
         from app.models.user import User
-        from app.services import organization_profile_changes as profile_changes
         from app.services.audit import log_audit
+        from app.services.organization import profile_changes
 
         if settings.is_copilot_like:
             return COPILOT

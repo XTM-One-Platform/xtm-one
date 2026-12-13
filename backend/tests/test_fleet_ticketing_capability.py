@@ -19,7 +19,7 @@ import pytest
 from app.services import ctem_ticketing_targets as tt
 from app.services import fleet_capability_slots as slots
 from app.services.fleet_capability_slots import IntegrationRef, SlotBindingRefusedError
-from app.services.organization_context import NamedTicketingTarget, TicketingRule, TicketingTarget
+from app.services.organization.profile import NamedTicketingTarget, TicketingRule, TicketingTarget
 
 _CATALOG = {
     "jira": {"integration_types": ["ticketing"]},
@@ -240,8 +240,8 @@ async def test_a_save_that_leaves_the_ticketing_alone_rebinds_nothing(
     monkeypatch: pytest.MonkeyPatch, before: Any
 ) -> None:
     """A stored version with no ticketing section equals the default one: no rebind, no query."""
-    from app.api.v1 import organization_context as api
-    from app.services import organization_context as oc
+    from app.api.v1 import organization_profile as api
+    from app.services.organization import profile as oc
 
     calls: list[Any] = []
 
@@ -254,8 +254,8 @@ async def test_a_save_that_leaves_the_ticketing_alone_rebinds_nothing(
 
 
 async def test_a_save_that_changes_the_ticketing_rebinds_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.api.v1 import organization_context as api
-    from app.services import organization_context as oc
+    from app.api.v1 import organization_profile as api
+    from app.services.organization import profile as oc
 
     calls: list[Any] = []
 

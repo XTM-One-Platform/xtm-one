@@ -21,9 +21,9 @@ from app.services import (
     ctem_signal_purge,
     organizations,
 )
-from app.services import organization_context as org_context
 from app.services.builtin_tools import ctem_admin
 from app.services.builtin_tools.ctem_admin import PASS_OUTCOMES_TOOL, RUN_PASS_TOOL, build_ctem_admin_tools
+from app.services.organization import profile as org_context
 
 ORG = uuid.uuid4()
 

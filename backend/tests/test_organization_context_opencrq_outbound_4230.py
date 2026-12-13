@@ -8,8 +8,8 @@ from typing import Any
 
 import pytest
 
-from app.services import organization_context_opencrq_outbound as crq
-from app.services import organization_context_outbound as outbound
+from app.services.inventory import outbound
+from app.services.inventory import outbound_opencrq as crq
 
 WEB: dict[str, Any] = {
     "name": "web-01",
@@ -146,7 +146,7 @@ def test_push_answers_keep_the_canonical_ids() -> None:
 
 @pytest.mark.asyncio
 async def test_run_refuses_until_opencrq_serves_the_push_procedure(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import organization_context_opencrq as ocrq
+    from app.services.inventory import opencrq_primary_assets as ocrq
 
     async def connection(_db: Any, _user: str) -> tuple[str, dict[str, str]]:
         return "https://crq.example", {}

@@ -14,8 +14,7 @@ from typing import Any
 
 from app.services import ctem_code_findings, ctem_scanner_findings
 from app.services import ctem_signal_listeners as listeners
-from app.services import organization_context_code as code
-from app.services import organization_context_microsoft as microsoft
+from app.services.inventory.connectors import code, microsoft
 
 MACHINE = {
     "id": "1e5bc9d7e413ddd7902c2932e418702b84d0cc07",

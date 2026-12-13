@@ -96,14 +96,14 @@ const CONTEXT: OrganizationContextResponse = {
 beforeEach(() => {
   vi.clearAllMocks();
   get.mockImplementation(async (path: string) => {
-    if (path === "/organization-context") return CONTEXT;
+    if (path === "/organization") return CONTEXT;
     if (path === "/organizations") return [];
     if (path === "/integrations") return [];
-    if (path === "/organization-context/pirs") return { pirs: [{ id: "pir-1", name: "Ransomware on energy" }], unavailable: null };
-    if (path === "/organization-context/import/sources") return { sections: [] };
-    if (path === "/organization-context/attack-surface/providers") return { providers: ["shodan"] };
+    if (path === "/organization/pirs") return { pirs: [{ id: "pir-1", name: "Ransomware on energy" }], unavailable: null };
+    if (path === "/inventory/import/sources") return { sections: [] };
+    if (path === "/signals/attack-surface/providers") return { providers: ["shodan"] };
     // The Sources and syncs table of the Knowledge and sources tab (#1276).
-    if (path.startsWith("/organization-context/syncs") || path.startsWith("/organization-context/sources")) return [];
+    if (path.startsWith("/inventory/syncs") || path.startsWith("/inventory/sources")) return [];
     throw new Error(`unexpected GET ${path}`);
   });
 });
@@ -133,16 +133,16 @@ describe("OrganizationSection without reader rows (#1878)", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Edit$/ }));
     expect(await screen.findByTestId("settings.save-bar")).toBeTruthy();
     expect(screen.queryByText("Used by")).toBeNull();
-    expect(get.mock.calls.map(([path]) => path)).not.toContain("/organization-context/readers");
+    expect(get.mock.calls.map(([path]) => path)).not.toContain("/inventory/readers");
   });
 });
 
 describe("OrganizationSection identity header and threshold previews (#9173 S2)", () => {
   const withProfile = (profile: Partial<OrganizationContextResponse["profile"]>) =>
     get.mockImplementation(async (path: string) => {
-      if (path === "/organization-context") return { ...CONTEXT, profile: { ...CONTEXT.profile, ...profile } };
+      if (path === "/organization") return { ...CONTEXT, profile: { ...CONTEXT.profile, ...profile } };
       if (path === "/organizations" || path === "/integrations") return [];
-      if (path === "/organization-context/pirs") return { pirs: [], unavailable: null };
+      if (path === "/organization/pirs") return { pirs: [], unavailable: null };
       throw new Error(`unexpected GET ${path}`);
     });
 
@@ -252,7 +252,7 @@ describe("OrganizationSection panels (#12329, #1690)", () => {
     expect(within(panel).queryByText(/Pick the currency first/)).toBeNull();
     expect(within(panel).queryByText(/Set the ticketing integration and project/)).toBeNull();
     // Never an administrators-only read for a reader: the Jira options.
-    expect(get).not.toHaveBeenCalledWith(expect.stringMatching(/^\/organization-context\/ticketing\/sync-options/));
+    expect(get).not.toHaveBeenCalledWith(expect.stringMatching(/^\/cases\/ticketing\/sync-options/));
   });
 
   it("mounts only the cards an embedding page names, with no header, tab bar or Sources panel (#1178)", async () => {
@@ -342,7 +342,7 @@ describe("OrganizationSection", () => {
 
   it("counts and lists only the fields of its own cards on the Risk and on the Response tab (#5151, UX r1 B1 on #5195)", async () => {
     get.mockImplementation(async (path: string) =>
-      path === "/organization-context" ? { ...CONTEXT, missing_fields: ["size", "loaded_hourly_rate", "currency", "ticketing.project"] } : [],
+      path === "/organization" ? { ...CONTEXT, missing_fields: ["size", "loaded_hourly_rate", "currency", "ticketing.project"] } : [],
     );
     renderPage("risk");
     const riskOverview = await screen.findByTestId("settings.organization.overview");
@@ -407,7 +407,7 @@ describe("OrganizationSection", () => {
     cleanup();
     const base = get.getMockImplementation()!;
     get.mockImplementation(async (path: string) =>
-      path === "/organization-context"
+      path === "/organization"
         ? { ...CONTEXT, profile: { ...CONTEXT.profile, shipped_products: [{ product: "Acme Server", vendor: "Acme", cpe: "", repositories: ["acme/server"] }] } }
         : base(path),
     );
@@ -465,7 +465,7 @@ describe("OrganizationSection", () => {
   it("reads the row tables as text and edits them as fields; an empty value reads Not set, never a placeholder (UX r1 B1, B2 on #10804)", async () => {
     const base = get.getMockImplementation()!;
     get.mockImplementation(async (path: string) =>
-      path === "/organization-context" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: [{ product: "CrowdStrike Falcon", vendor: "CrowdStrike", cpe: "" }] } } : base(path),
+      path === "/organization" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: [{ product: "CrowdStrike Falcon", vendor: "CrowdStrike", cpe: "" }] } } : base(path),
     );
     renderPage("business");
     const row = await screen.findByTestId("settings.organization.primary-asset-row");
@@ -485,7 +485,7 @@ describe("OrganizationSection", () => {
   it("reads the software rows as text on CTEM > Inventory and edits a row as fields (#1178)", async () => {
     const base = get.getMockImplementation()!;
     get.mockImplementation(async (path: string) =>
-      path === "/organization-context" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: [{ product: "CrowdStrike Falcon", vendor: "CrowdStrike", cpe: "" }] } } : base(path),
+      path === "/organization" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: [{ product: "CrowdStrike Falcon", vendor: "CrowdStrike", cpe: "" }] } } : base(path),
     );
     renderPage("technology");
     const tech = (await screen.findByText("CrowdStrike Falcon")).closest("tr")!;
@@ -501,7 +501,7 @@ describe("OrganizationSection", () => {
     const long = "Customer identity and payments platform for every retail and corporate banking region";
     const base = get.getMockImplementation()!;
     get.mockImplementation(async (path: string) =>
-      path === "/organization-context"
+      path === "/organization"
         ? { ...CONTEXT, profile: { ...CONTEXT.profile, primary_assets: [{ name: long, business_service: "", owner: "", criticality: "critical", opencrq_asset_id: "" }] } }
         : base(path),
     );
@@ -526,7 +526,7 @@ describe("OrganizationSection", () => {
   it("reads the stored links of a primary asset as a count in the Assets column, a synced link included (#1978 S2)", async () => {
     const base = get.getMockImplementation()!;
     get.mockImplementation(async (path: string) => {
-      if (path === "/organization-context")
+      if (path === "/organization")
         return {
           ...CONTEXT,
           profile: {
@@ -538,7 +538,7 @@ describe("OrganizationSection", () => {
             ],
           },
         };
-      if (path === "/organization-context/primary-assets/link-counts")
+      if (path === "/inventory/primary-assets/link-counts")
         return { items: { "employee workstations": { total: 263, manual: 0, opencrq: 263, rule: 0 }, payments: { total: 1, manual: 1, opencrq: 0, rule: 0 }, laptops: { total: 1234, manual: 0, opencrq: 1234, rule: 0 } } };
       return base(path);
     });
@@ -555,7 +555,7 @@ describe("OrganizationSection", () => {
   it("edits one list card alone, counts its changes, undoes a removal and patches that list alone (#12256, #1752)", async () => {
     const base = get.getMockImplementation()!;
     const tech = Array.from({ length: 150 }, (_, i) => ({ product: `Product ${String(i).padStart(3, "0")}`, vendor: i === 7 ? "" : "Vendor", cpe: "" }));
-    get.mockImplementation(async (path: string) => (path === "/organization-context" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: tech } } : base(path)));
+    get.mockImplementation(async (path: string) => (path === "/organization" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: tech } } : base(path)));
     patch.mockResolvedValue({ ...CONTEXT, revision: 4 });
     renderPage("technology");
     // Read mode names the row that needs attention on the card header.
@@ -583,7 +583,7 @@ describe("OrganizationSection", () => {
     await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
     expect(put).not.toHaveBeenCalled();
     const [path, body] = patch.mock.calls[0] as [string, { fields: Record<string, unknown> & { software: { product: string }[] }; revision: number }];
-    expect(path).toBe("/organization-context");
+    expect(path).toBe("/organization");
     // The network check of #1752: the card's own list alone travels, never another field or an asset row.
     expect(Object.keys(body.fields)).toEqual(["software"]);
     expect(body.revision).toBe(CONTEXT.revision);
@@ -623,7 +623,7 @@ describe("OrganizationSection", () => {
   it("pastes a list into a card in edit, skips the rows already there, sets a vendor on the selected rows and saves (#12256 slice 2)", async () => {
     const base = get.getMockImplementation()!;
     const tech = [{ product: "Jira", vendor: "Atlassian", cpe: "" }, { product: "Slack", vendor: "", cpe: "" }];
-    get.mockImplementation(async (path: string) => (path === "/organization-context" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: tech } } : base(path)));
+    get.mockImplementation(async (path: string) => (path === "/organization" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: tech } } : base(path)));
     patch.mockResolvedValue({ ...CONTEXT, revision: 4 });
     renderPage("technology");
     // Paste a list waits for the card's Edit.
@@ -665,7 +665,7 @@ describe("OrganizationSection", () => {
   it("reads and pastes the version the organization runs on a software row, and saves it only when set (CTEM-11, #928)", async () => {
     const base = get.getMockImplementation()!;
     const tech = [{ product: "Jira", vendor: "Atlassian", cpe: "", version: "9.12.2" }];
-    get.mockImplementation(async (path: string) => (path === "/organization-context" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: tech } } : base(path)));
+    get.mockImplementation(async (path: string) => (path === "/organization" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: tech } } : base(path)));
     patch.mockResolvedValue({ ...CONTEXT, revision: 4 });
     renderPage("technology");
     const row = (await screen.findByText("Jira")).closest("tr")!;
@@ -691,7 +691,7 @@ describe("OrganizationSection", () => {
   it("keeps a card's unsaved rows: page Edit and the field jumps wait, and Next still pages with an added row open (#12261 UX r1 B1, B3)", async () => {
     const base = get.getMockImplementation()!;
     const tech = Array.from({ length: 60 }, (_, i) => ({ product: `Product ${String(i).padStart(3, "0")}`, vendor: "Vendor", cpe: "" }));
-    get.mockImplementation(async (path: string) => (path === "/organization-context" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: tech } } : base(path)));
+    get.mockImplementation(async (path: string) => (path === "/organization" ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: tech } } : base(path)));
     renderPage("technology");
     fireEvent.click(await screen.findByRole("button", { name: /Edit Software/ }));
     const editor = await screen.findByTestId("settings.organization.list-editor");
@@ -709,7 +709,7 @@ describe("OrganizationSection", () => {
   it("filters the rows that need attention while editing, and Esc puts an open row back (#12256)", async () => {
     const base = get.getMockImplementation()!;
     get.mockImplementation(async (path: string) =>
-      path === "/organization-context"
+      path === "/organization"
         ? { ...CONTEXT, profile: { ...CONTEXT.profile, software: [{ product: "Concord", vendor: "", cpe: "" }, { product: "Jira", vendor: "Atlassian", cpe: "" }] } }
         : base(path),
     );
@@ -753,7 +753,7 @@ describe("OrganizationSection", () => {
     fireEvent.click(screen.getByRole("button", { name: /Save/ }));
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
     const [path, body] = put.mock.calls[0] as [string, { profile: { loaded_hourly_rate: number; regions: string[] }; source: string }];
-    expect(path).toBe("/organization-context");
+    expect(path).toBe("/organization");
     expect(body.source).toBe("form");
     expect(body.profile.loaded_hourly_rate).toBe(120);
     // The picked regions travel as the list of codes, unchanged.
@@ -880,18 +880,18 @@ describe("OrganizationSection", () => {
     expect(screen.queryByRole("button", { name: /Check against OpenCRQ/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Sync with OpenCRQ now/ })).toBeNull();
     expect(screen.queryByTestId("settings.organization.primary-assets-source")).toBeNull();
-    expect(post).not.toHaveBeenCalledWith("/organization-context/opencrq-sync", expect.anything());
+    expect(post).not.toHaveBeenCalledWith("/inventory/opencrq-sync", expect.anything());
   });
 
   it("names no source on the primary assets card, even with an OpenCRQ primary-asset sync saved (#1883)", async () => {
     const opencrqSync = { id: "s-crq", section: "primary_assets", source: "opencrq", filters: {}, batch_type: "", remove_gone: false, frequency: "daily", hour: 6, minute: 0, weekday: 0, timezone: "UTC", enabled: true, paused_reason: "", owner_email: "admin@example.com", next_run_at: null, last_run_at: new Date().toISOString(), last_result: { added: 1, updated: 0, removed: 0, version: 4, error: null } };
     const base = get.getMockImplementation();
-    get.mockImplementation(async (path: string) => (path.startsWith("/organization-context/syncs") ? [opencrqSync] : base?.(path)));
+    get.mockImplementation(async (path: string) => (path.startsWith("/inventory/syncs") ? [opencrqSync] : base?.(path)));
     renderPage("business");
     const card = await screen.findByTestId("settings.organization.primary-assets");
     expect(screen.queryByTestId("settings.organization.primary-assets-source")).toBeNull();
     expect(card.textContent).not.toMatch(/Synced from OpenCRQ|not run yet|OpenCRQ sync/);
-    expect(get).not.toHaveBeenCalledWith(expect.stringMatching(/^\/organization-context\/syncs\?.*scope=inventory/));
+    expect(get).not.toHaveBeenCalledWith(expect.stringMatching(/^\/inventory\/syncs\?.*scope=inventory/));
   });
 
   it("never mounts the PIR sources for a reader of the Prioritization policy: no administrators-only syncs or sources read (#1938)", async () => {
@@ -902,7 +902,7 @@ describe("OrganizationSection", () => {
     );
     const card = await screen.findByTestId("settings.organization.prioritization-policy");
     expect(within(card).queryByTestId("organization-sources")).toBeNull();
-    expect(get).not.toHaveBeenCalledWith(expect.stringMatching(/^\/organization-context\/(syncs|sources)/));
+    expect(get).not.toHaveBeenCalledWith(expect.stringMatching(/^\/inventory\/(syncs|sources)/));
   });
 
   it("reads a former Knowledge and sources link as the Organization tab, which holds its cards, with no Sources and syncs (#1975, #1938)", async () => {
@@ -917,7 +917,7 @@ describe("OrganizationSection", () => {
   it("opens ?setup on the Organization profile with the save bar; a risk field is set on CTEM > Cases (#1975, #5131)", async () => {
     // The Organization tab mounts the enterprise knowledge card: every list read answers a list.
     get.mockImplementation(async (path: string) =>
-      path === "/organization-context" ? { ...CONTEXT, missing_fields: ["risk_appetite.approval_threshold"] } : [],
+      path === "/organization" ? { ...CONTEXT, missing_fields: ["risk_appetite.approval_threshold"] } : [],
     );
     renderWithProviders(
       <MemoryRouter initialEntries={["/settings/organization?setup=1"]}>

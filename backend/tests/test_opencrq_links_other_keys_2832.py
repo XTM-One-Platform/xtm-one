@@ -8,8 +8,8 @@ from typing import Any
 
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
-from app.services import organization_context as oc
-from app.services import organization_context_opencrq_links as links
+from app.services.inventory.connectors import opencrq_links as links
+from app.services.organization import profile as oc
 
 PRIMARY_ASSETS = {"pa-1": "Licensing"}
 

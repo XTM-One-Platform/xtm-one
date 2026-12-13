@@ -97,7 +97,7 @@ def test_a_code_finding_creates_a_code_repository() -> None:
 
 
 def test_every_created_row_is_a_valid_inventory_record() -> None:
-    from app.services.organization_asset_records import validate_asset
+    from app.services.inventory.asset_records import validate_asset
 
     for finding in (
         _finding("dev-2", "laptop-07.corp.example", "10.0.0.7"),

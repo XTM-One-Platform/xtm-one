@@ -7,7 +7,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
-import type { AssetSoftware } from "@/hooks/api/useOrganizationAssetsApi";
+import type { AssetSoftware } from "@/hooks/api/useInventoryApi";
 import CtemAssetDetail from "./CtemAssetDetail";
 
 const TOTAL = 342;
@@ -27,8 +27,8 @@ function softwareRow(index: number): AssetSoftware {
   } as AssetSoftware;
 }
 
-vi.mock("@/hooks/api/useOrganizationAssetsApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/hooks/api/useOrganizationAssetsApi")>()),
+vi.mock("@/hooks/api/useInventoryApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/api/useInventoryApi")>()),
   useCanonicalAsset: (_id: string | undefined, software: { offset: number; limit: number; q?: string }) => {
     calls.push({ offset: software.offset, limit: software.limit });
     queries.push(software.q ?? "");

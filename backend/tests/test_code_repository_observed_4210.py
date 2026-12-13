@@ -19,9 +19,9 @@ import pytest
 
 from app.services import ctem_case_rescope as rescope
 from app.services import ctem_inventory_staleness as staleness
-from app.services import organization_asset_identity as identity
-from app.services import organization_context_code as code
-from app.services.organization_context import AssetEntry
+from app.services.inventory import asset_identity as identity
+from app.services.inventory.connectors import code
+from app.services.organization.profile import AssetEntry
 
 NOW = datetime(2026, 12, 8, 9, 0, tzinfo=UTC)
 THRESHOLD = 30

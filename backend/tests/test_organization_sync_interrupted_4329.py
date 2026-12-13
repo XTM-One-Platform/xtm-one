@@ -19,8 +19,8 @@ from typing import Any
 import pytest
 from sqlalchemy.exc import InterfaceError, PendingRollbackError
 
-from app.models.organization_context import OrganizationContextSync
-from app.services import organization_context_sync as osync
+from app.models.organization_profile import OrganizationContextSync
+from app.services.inventory import sync as osync
 
 NOW = datetime(2026, 12, 8, 15, 21, tzinfo=UTC)
 
@@ -162,7 +162,7 @@ def _plan() -> SimpleNamespace:
 def run_stubs(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """An inbound GitHub assets run: the import writes three rows, then the source recheck runs."""
     from app.services import audit, ctem_scope_gate_store, organizations
-    from app.services import organization_context_import as imp
+    from app.services.inventory import platform_import as imp
 
     state: dict[str, Any] = {"audit": [], "recheck_error": None, "preview_delay": 0.0}
 

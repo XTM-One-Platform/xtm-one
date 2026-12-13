@@ -53,7 +53,7 @@ export function useEffectiveOwners(assetIds: readonly string[]) {
   const ids = [...assetIds].sort();
   return useQuery<{ items: Record<string, EffectiveOwner> }>({
     queryKey: [...OWNERS_KEY, "effective", ids],
-    queryFn: () => api.post("/organization-context/assets/owners/effective", { asset_ids: ids.slice(0, 500) }),
+    queryFn: () => api.post("/inventory/assets/owners/effective", { asset_ids: ids.slice(0, 500) }),
     enabled: ids.length > 0,
     // An optional read beside the table: a failure leaves the page and the cell says the owner is unknown.
     throwOnError: false,
@@ -65,7 +65,7 @@ export function useEffectiveOwners(assetIds: readonly string[]) {
 export function useUnresolvedOwners(enabled: boolean) {
   return useQuery<{ items: UnresolvedOwner[] }>({
     queryKey: [...OWNERS_KEY, "unresolved"],
-    queryFn: () => api.get("/organization-context/assets/owners/unresolved"),
+    queryFn: () => api.get("/inventory/assets/owners/unresolved"),
     enabled,
     throwOnError: false,
     retry: 1,
@@ -76,7 +76,7 @@ export function useUnresolvedOwners(enabled: boolean) {
 export function useAssetGroupOwner(groupId: string | undefined) {
   return useQuery<{ owner: (OwnerLabel & { origin?: string }) | null }>({
     queryKey: [...OWNERS_KEY, "group", groupId],
-    queryFn: () => api.get(`/organization-context/asset-groups/${groupId}/owner`),
+    queryFn: () => api.get(`/inventory/asset-groups/${groupId}/owner`),
     enabled: Boolean(groupId),
     throwOnError: false,
     retry: 1,
@@ -89,8 +89,8 @@ export function useSetOwner() {
   return useMutation<{ owner: { kind: string; id: string } | null }, Error, { subject: "asset" | "asset_group"; id: string; owner: OwnerChoice }>({
     mutationFn: ({ subject, id, owner }) =>
       subject === "asset"
-        ? api.put(`/organization-context/assets/${id}/owner`, owner ?? {})
-        : api.put(`/organization-context/owners/asset_group/${id}`, owner ?? {}),
+        ? api.put(`/inventory/assets/${id}/owner`, owner ?? {})
+        : api.put(`/inventory/owners/asset_group/${id}`, owner ?? {}),
     // The inventory dialog and OwnerPicker say a refused owner in their own words: no second, generic toast.
     meta: { suppressGlobalErrorToast: true },
     onSettled: () => void qc.invalidateQueries({ queryKey: OWNERS_KEY }),

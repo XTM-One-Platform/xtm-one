@@ -23,7 +23,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_case_versions as versions
-from app.services import organization_inventory_query as q
+from app.services.inventory import query as q
 from app.services.software_names import normalize_software
 
 SYNC = datetime(2026, 12, 8, 5, 22, 5, tzinfo=UTC)

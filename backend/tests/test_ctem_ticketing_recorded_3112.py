@@ -37,7 +37,7 @@ def _recorded(case: Any, *, integration: str = "jira", key: str = "ITS-42", stat
 
 
 def _connected(monkeypatch: pytest.MonkeyPatch, org: uuid.UUID, adapter: Any, integration: str = "i") -> None:
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     row = type(
         "V", (), {"organization_id": org, "profile": {"ticketing": {"integration": integration, "project": "ITS"}}}
@@ -147,7 +147,7 @@ async def test_an_inbound_jira_status_moves_the_case_of_a_recorded_ticket(monkey
 
 @pytest.mark.asyncio
 async def test_record_stores_the_declared_integration_id_for_its_provider_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     org, declared = uuid.uuid4(), uuid.uuid4()
     case = _case(organization_id=org)

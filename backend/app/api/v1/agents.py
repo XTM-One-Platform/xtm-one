@@ -237,7 +237,7 @@ from app.services.integration_credentials import (
     flatten_binding_ids,
     require_pipeline_refs_visible,
 )
-from app.services.organization_context_categories import checked_for_api as _checked_org_categories
+from app.services.organization.categories import checked_for_api as _checked_org_categories
 from app.services.prompt_versioning import (
     build_version_diff,
     get_active_agent_persona_version_number,

@@ -192,7 +192,10 @@ Common rules:
   with no open needs_human `ctem:` item of the case (a decision flagged stale
   by a retarget does not count), no armed `ctem-loop-reminder:` timer and no case event for
   `CTEM_CASE_STALL_HOURS` (default 6), once per stall window, and the owning
-  fleet re-runs its loop; every loop run ends on an ask to a named person with a
+  fleet re-runs its loop. A case no loop run worked for one window (in its
+  state for as long) is raised the same way whatever its case events, so a
+  run that ended on a refused gate card never leaves it silent while its
+  signals keep joining it; every loop run ends on an ask to a named person with a
   deadline, an armed reminder, or a terminal state. A deferred or not-validated
   answer records when to ask again and arms `ctem-loop-reminder:<case id>`. A
   case opened from a signal starts with an owner (`services/ctem_case_owner.py`):
@@ -624,7 +627,7 @@ drops every `x-xtm-*` keyword before a schema goes to a provider
 
 "Driven by the context of the organization" means these fields, held once
 in one row per organization, `organization_profiles` (S3, #8987; one row
-edited in place since #5187; `services/organization_context.py` validates
+edited in place since #5187; `services/organization/profile.py` validates
 them and names the missing ones). Every agent reads it with the core tool
 `get_organization`; `GET /api/v1/organization-context` serves it
 with its `revision` and `updated_at`, `PUT` (administrators) saves it in
@@ -665,14 +668,14 @@ step; a missing field is reported in the run output, never guessed.
 
 Fleet runs (slice 3b): the prompt of every assignment run of an agent that
 has a home fleet ends with a `--- Organization context ---` block
-(`services/organization_context.fleet_run_context`, appended after the run
+(`services/organization/profile.fleet_run_context`, appended after the run
 context line): the current version, the filled fields quarantined and the
 missing fields named, the text `get_organization` answers. An agent
 in no fleet gets no block and keeps the tool; an unreadable profile never
 fails the run.
 
 Organization summary in every agent (#11533,
-`services/organization_context_injection.py`): one cascade decides whether
+`services/organization/injection.py`): one cascade decides whether
 a prompt carries the organization, the most specific explicit value
 winning: `assignments.organization_context_mode` (unless `inherit`) >
 `agents.organization_context_mode` (unless `inherit`) >
@@ -685,7 +688,7 @@ Resolved on, the system prompt starts with a `--- Organization summary ---`
 block, "basic + categories" (`render_summary`): the identity (name,
 sector, regions, size, risk appetite, currency, the identity fields not
 filled, quarantined) and the CATEGORY INDEX, one line per category of
-`services/organization_context_categories.py` with its row count and the
+`services/organization/categories.py` with its row count and the
 call that reads it, at most `SUMMARY_MAX_CHARS` = 2,000 characters (about
 500 tokens), never growing with a list's length. The categories are
 generated from `OrganizationProfile`: every list field but `regions` and
@@ -730,7 +733,7 @@ row per rule set away from its default, per exclusion and per accepted risk
 the way it reads it, one dotted path per rule: `update_ctem_cases_settings`
 of the ctem tile (administrator; `update_organization` refuses a rule and names
 it, #5222) takes every scalar
-rule of `POLICY_SETTABLE_PATHS` (`organization_context.py`: the scope
+rule of `POLICY_SETTABLE_PATHS` (`services/organization/profile.py`: the scope
 threshold, `cvss_min`, `epss_min`, `kev_always_in`,
 `internet_exposure_required`, `min_primary_asset_criticality`,
 `require_risk_scenario`, `sla_hours`, the PIR minimum scores and
@@ -751,7 +754,7 @@ from the linked knowledge bases the person the turn acts for can read
 prompt builders pass that person to `build_organization_context_tool`.
 
 OpenCRQ primary-asset sync (slice 3d,
-`services/organization_context_opencrq.py`): an administrator calls
+`services/inventory/opencrq_primary_assets.py`): an administrator calls
 `POST /api/v1/organization-context/opencrq-sync` (`{"apply": false}` answers
 the plan, `true` writes it) and the primary assets are reconciled with the
 company-managed OpenCRQ's supporting assets, read with a token minted for
@@ -789,7 +792,7 @@ edited in place: `PUT` and `PATCH /api/v1/organization-context` take the
 writes one audit log entry (`entity_type` `organization_profile`) naming its
 author, its source and the fields it changed (`changed_fields`). The agent
 write path is `update_organization` (administrators), validated by
-`services/organization_profile_changes.py`. Migration `p5187orgprof01` keeps
+`services/organization/profile_changes.py`. Migration `p5187orgprof01` keeps
 the latest version of each organization as its row and drops
 `organization_context_versions`, `organization_context_proposals` and the
 setup prompt columns; its downgrade recreates them empty (history is not
@@ -902,7 +905,7 @@ the filters (`entity_type`, `objectLabel` by resolved label id,
   to OpenCTI) holds a PIR playbook delivery (below) to the minimum score of
   each delivered PIR on the Intelligence policy (`organization_pirs`, one row
   per OpenCTI PIR, refreshed hourly from every connected OpenCTI by the
-  scheduler, `services/organization_pirs.py`). Only the PIRs enabled in
+  scheduler, `services/organization/pirs.py`). Only the PIRs enabled in
   signals count: the hydrated profile derives `pir_ids`, `pir_names`,
   `pir_details` and `pir_min_scores` from the enabled rows, so
   `organization_context: ["pir_ids"]` resolves to them and a PIR disabled on
@@ -1240,7 +1243,7 @@ fleet-run block, the ROI report, the draft and the OpenCRQ sync).
   `XTM One - <organization> - third-party`. Its id is saved in that
   organization's profile `pir_ids`, so the section 8.3 filter works per
   organization unchanged. Reuses `manage_opencti_pir`.
-- Built (M3, `services/organization_opencti.py`): `GET
+- Built (M3, `services/organization/opencti.py`): `GET
   /api/v1/organizations/opencti-identities?search=` (exact name or alias
   first), `POST /api/v1/organizations/{id}/opencti-identity`
   (`identity_id`, or `create: true` to create it), `POST
@@ -1270,7 +1273,7 @@ fleet-run block, the ROI report, the draft and the OpenCRQ sync).
   entity ids and puts it in the run's `--- Organization context ---`
   block (section 6) next to the primary's.
 - Built (M4, `services/opencti_trigger_provisioning.py`,
-  `services/organization_events.py`): `provision.organizations` takes
+  `services/organization/events.py`): `provision.organizations` takes
   `primary` (the default, nothing changes), `tracked` or a list of
   relationships; the scope keeps the tracked organizations with monitoring
   on and an OpenCTI identity, read again at every check. One OR group:
@@ -1356,7 +1359,7 @@ that the primary does not own.
   /api/v1/organizations/{id}/run-estimate` answers the expected runs per
   month per enabled assignment whose `provision.organizations` serves the
   organization (one read-only `globalCount` per assignment over 30 days,
-  bounded by the cap). Code: `services/organization_run_cap.py`.
+  bounded by the cap). Code: `services/organization/run_cap.py`.
 
 ### 9.8 Organization page and setup
 

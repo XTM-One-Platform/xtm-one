@@ -567,7 +567,7 @@ async def test_a_ticketing_project_the_integration_cannot_use_is_a_finding(monke
     from types import SimpleNamespace
 
     from app.services import ctem_ticketing
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     integration = str(uuid.uuid4())
     declared: dict[str, Any] = {"ticketing": {"integration": integration, "project": "ITS"}}

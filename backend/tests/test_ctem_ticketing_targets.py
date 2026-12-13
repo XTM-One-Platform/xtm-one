@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_ticketing_targets as tt
-from app.services.organization_context import (
+from app.services.organization.profile import (
     LEGACY_TARGET_ID,
     NamedTicketingTarget,
     TicketingRule,
@@ -247,7 +247,7 @@ async def test_adapter_for_a_github_target_files_in_its_repository_or_the_findin
 ) -> None:
     from app.services import ctem_ticketing as tk
     from app.services import integration_tools
-    from app.services.organization_context import OrganizationProfile
+    from app.services.organization.profile import OrganizationProfile
 
     async def _token(*args: Any, **kwargs: Any) -> str:
         return "t"
@@ -270,7 +270,7 @@ async def test_the_save_refuses_a_named_target_whose_repository_is_missing(monke
     from app.integrations.providers.github import _common as gh
     from app.services import ctem_ticketing as tk
     from app.services import integration_tools
-    from app.services.organization_context import OrganizationProfile
+    from app.services.organization.profile import OrganizationProfile
 
     async def _token(*args: Any, **kwargs: Any) -> str:
         return "t"

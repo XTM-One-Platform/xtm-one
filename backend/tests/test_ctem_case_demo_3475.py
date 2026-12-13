@@ -206,7 +206,7 @@ def test_a_demo_case_queues_no_live_frame() -> None:
 
 async def test_a_demo_case_reads_creates_or_links_no_ticket(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.services import ctem_ticketing as tk
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     async def never(*_args: Any, **_kwargs: Any) -> Any:
         raise AssertionError("a demo case must not reach the ticketing settings")

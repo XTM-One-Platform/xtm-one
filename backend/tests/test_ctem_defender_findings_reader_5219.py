@@ -21,7 +21,7 @@ from app.services import (
     exposure_findings,
 )
 from app.services import ctem_signal_sources as sources
-from app.services import organization_context_microsoft as microsoft
+from app.services.inventory.connectors import microsoft
 
 ORG = uuid.uuid4()
 INTEGRATION = str(uuid.uuid4())

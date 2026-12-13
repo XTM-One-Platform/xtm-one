@@ -15,9 +15,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import organization_context as oc
-from app.services import organization_context_import as imp
-from app.services import organization_context_sync as osync
+from app.services.inventory import platform_import as imp
+from app.services.inventory import sync as osync
+from app.services.organization import profile as oc
 
 
 def test_each_location_lists_only_its_sections() -> None:
@@ -207,7 +207,7 @@ async def test_a_run_that_only_drops_superseded_rows_saves_the_profile(monkeypat
     async def no_links(*_a, **_k):
         return {}
 
-    from app.services import organization_context_opencrq_links as opencrq_links
+    from app.services.inventory.connectors import opencrq_links
 
     monkeypatch.setattr(oc, "current_version", current)
     monkeypatch.setattr(imp, "_read_opencrq", read)
@@ -256,7 +256,7 @@ async def test_a_scheduled_primary_asset_run_counts_and_keeps_manual_rows(monkey
     async def links(*_a, **_k):
         return {"added": 2}
 
-    from app.services import organization_context_opencrq_links as opencrq_links
+    from app.services.inventory.connectors import opencrq_links
 
     monkeypatch.setattr(oc, "current_version", current)
     monkeypatch.setattr(imp, "_read_opencrq", read)

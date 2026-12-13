@@ -9,11 +9,11 @@ from typing import Any
 import httpx
 import pytest
 
-from app.services import organization_context_import as imp
-from app.services import organization_context_snyk as snyk
-from app.services.organization_asset_identity import BUILTIN_SOURCE_CLASSES
-from app.services.organization_asset_store import ENDPOINT_SOFTWARE_FORMATS
-from app.services.organization_context import AssetEntry
+from app.services.inventory import platform_import as imp
+from app.services.inventory.asset_identity import BUILTIN_SOURCE_CLASSES
+from app.services.inventory.asset_store import ENDPOINT_SOFTWARE_FORMATS
+from app.services.inventory.connectors import snyk
+from app.services.organization.profile import AssetEntry
 
 TOKEN = "||snyk-token"
 ORG = "a3952187-0d8e-45d8-9aa2-036642857b5b"
