@@ -15,8 +15,10 @@ summary "A decision has waited N hours unseen: ..." or "N decisions have waited
 N hours with nobody to answer them"). Other ``agent`` notifications are left
 alone.
 
-Lock profile: data only, no DDL. Deleted and updated in batches of 5,000 ids,
-so no statement holds the row locks of the whole table.
+Lock profile (backend/AGENTS.md, rule 4): data only, no DDL. Deleted and
+updated in batches of 5,000 ids inside an ``autocommit_block`` (each batch
+committed on its own) under the session ``lock_timeout``; an interrupted run
+resumes where it stopped (a purged row no longer matches).
 
 Downgrade is a no-op: the deleted reminders are not restored (they carried
 nothing to decide), and the payload marks drive nothing any more.
@@ -33,6 +35,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 
 from alembic import op
+from app.core.migration_ddl import DEFAULT_LOCK_TIMEOUT
 
 revision: str = "f5292nodr01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
@@ -91,12 +94,19 @@ def _strip_marks(conn: sa.Connection) -> None:
 
 
 def upgrade() -> None:
-    conn = op.get_bind()
-    inspector = sa.inspect(conn)
-    if inspector.has_table("activities"):
-        _purge_reminders(conn)
-    if inspector.has_table("work_items"):
-        _strip_marks(conn)
+    inspector = sa.inspect(op.get_bind())
+    activities, work_items = inspector.has_table("activities"), inspector.has_table("work_items")
+    with op.get_context().autocommit_block():
+        conn = op.get_bind()
+        previous = conn.execute(sa.text("SELECT current_setting('lock_timeout')")).scalar()
+        conn.execute(sa.text("SELECT set_config('lock_timeout', :t, false)"), {"t": DEFAULT_LOCK_TIMEOUT})
+        try:
+            if activities:
+                _purge_reminders(conn)
+            if work_items:
+                _strip_marks(conn)
+        finally:
+            conn.execute(sa.text("SELECT set_config('lock_timeout', :t, false)"), {"t": previous})
 
 
 def downgrade() -> None:
