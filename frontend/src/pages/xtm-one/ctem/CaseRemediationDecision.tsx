@@ -14,7 +14,6 @@
  */
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CASE_SECTION_ICON, CaseCardTitleText } from "./case-icons";
-import { CaseDetailsDisclosure } from "./CaseDetailsDisclosure";
 import { WorkItemDecisionCard } from "@/components/work-items/WorkItemDecisionCard";
 import { mayAnswerCaseGate } from "@/lib/ctem-access";
 import type { CtemCaseEvent, CtemCaseGateRecord } from "@/hooks/api/useCtemCasesApi";
@@ -92,13 +91,7 @@ export function CaseRemediationDecision({
             byLabel={gateAnswererName(record, history, personName)}
             optionLabel={chosenLabel}
             applying={applying.phase}
-            // Once decided, the options are not drawn on the card (#4805): the decision line names the chosen one,
-            // the full options stay one click away.
-            details={
-              decided && options.length > 0 ? (
-                <RemediationOptionCards options={options} chosenKey={chosenKey} chosenLabel={chosenLabel} decided />
-              ) : null
-            }
+            // Once decided, the card is one line naming the option picked: no option list, not even behind Details.
             testId="ctem-case-remediation-record"
           />
         ) : !gate ? null : (
@@ -148,16 +141,9 @@ export function CaseRemediationDecision({
             {t_i18n("A person decides it: the decision is in their Waiting for you list.")}
           </p>
         )}
-        {/* While a person can answer, the decision card lists the options; once decided they sit behind Details
-            (#4805): the record's, or this one on an API with no record; otherwise they read as cards. */}
-        {options.length > 0 && !decided && !(waiting && item && !applying.applying) && (
-          <RemediationOptionCards options={options} chosenKey={chosenKey} chosenLabel={chosenLabel} decided={decided} />
-        )}
-        {options.length > 0 && decided && !record && (
-          <CaseDetailsDisclosure toggleTestId="ctem-case-remediation-options-toggle" panelTestId="ctem-case-remediation-options">
-            <RemediationOptionCards options={options} chosenKey={chosenKey} chosenLabel={chosenLabel} decided />
-          </CaseDetailsDisclosure>
-        )}
+        {/* Not decided and no decision card to answer it on: the options read as cards. A decided gate never
+            lists them, on the card or behind Details: its line names the option picked. */}
+        {options.length > 0 && !decided && !(waiting && item && !applying.applying) && <RemediationOptionCards options={options} />}
       </CardContent>
     </Card>
   );
