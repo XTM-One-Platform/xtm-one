@@ -64,7 +64,11 @@ export function CaseRelevancePanel({
   const rule = relevance.rule;
   const ruleText = rule
     ? t_i18n(RULE_TEXT[rule], { score: n(score), bar: n(bar), pir_score: n(relevance.pir_score), pir_bar: n(relevance.pir_bar) })
-    : t_i18n("Not relevant by any rule: the score is under its bar and no intelligence requirement reaches its own.");
+    : relevance.relevant === true
+      ? t_i18n("The analyst marked it relevant without recording the rule that qualified it.")
+      : relevance.relevant === false
+        ? t_i18n("Not relevant by any rule: the score is under its bar and no intelligence requirement reaches its own.")
+        : t_i18n("No qualifying rule recorded.");
   const factors = relevance.factors;
   const scorer = relevance.scorer;
   const missing = relevance.pir?.missing ?? [];

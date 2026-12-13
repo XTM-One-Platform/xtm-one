@@ -124,6 +124,15 @@ describe("CaseRelevancePanel (#5355)", () => {
     expect(screen.queryByTestId("ctem-case-relevance-sum")).toBeNull();
   });
 
+  it("never calls a threat the analyst marked relevant 'not relevant' when no rule was recorded (review P3)", () => {
+    render(threat({ ...RELEVANCE, rule: null, relevant: true }, 30, 50));
+    fireEvent.click(screen.getByTestId("ctem-case-why-tile-relevance"));
+    const rule = screen.getByTestId("ctem-case-relevance-rule");
+    expect(rule.getAttribute("data-rule")).toBe("none");
+    expect(rule.textContent).toContain("marked it relevant");
+    expect(rule.textContent).not.toContain("Not relevant");
+  });
+
   it("keeps the tile a plain fact without a structured record", () => {
     render(threat(null));
     expect(screen.getByTestId("ctem-case-why-tile-relevance").tagName).toBe("LI");

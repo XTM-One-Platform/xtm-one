@@ -24722,6 +24722,8 @@
   "owner (PIR field)": "owner",
   "review cadence (PIR field)": "review cadence",
   "Not relevant by any rule: the score is under its bar and no intelligence requirement reaches its own.": "Not relevant by any rule: the score is under its bar and no intelligence requirement reaches its own.",
+  "No qualifying rule recorded.": "No qualifying rule recorded.",
+  "The analyst marked it relevant without recording the rule that qualified it.": "The analyst marked it relevant without recording the rule that qualified it.",
   "Why this threat is relevant to us": "Why this threat is relevant to us",
   "Relevance {score} against a bar of {bar}.": "Relevance {score} against a bar of {bar}.",
   "No relevance score recorded.": "No relevance score recorded.",
