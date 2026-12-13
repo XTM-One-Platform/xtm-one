@@ -24605,5 +24605,11 @@
   "Inventory and findings": "インベントリと検出事項",
   "Query the inventory and the exposure findings; administrators also write rows, imports and syncs": "インベントリと露出の検出事項を照会します。管理者は行、インポート、同期の書き込みもできます",
   "Lets the agent query the organization's inventory (assets, asset groups, software, primary assets, tracked organizations and their changes), read its summary and read the exposure findings. For an administrator it also writes the inventory: add, update or remove assets, asset groups and software rows keyed on their source, run the import of a connected platform and read, schedule, change or run its syncs; every write is previewed first, rows a person wrote are never touched, and each write is refused unless the person the turn or run acts for is an administrator.": "エージェントが組織のインベントリ (アセット、アセットグループ、ソフトウェア、主要アセット、追跡中の組織とその変更) を照会し、その概要と露出の検出事項を読み取れるようにします。管理者の場合はインベントリへの書き込みも行います。ソースをキーとしたアセット、アセットグループ、ソフトウェアの行の追加、更新、削除、接続済みプラットフォームのインポートの実行、その同期の読み取り、スケジュール、変更、実行です。書き込みはすべて事前にプレビューされ、人が書いた行には触れず、ターンまたは実行が代理する人物が管理者でない場合はすべての書き込みが拒否されます。",
-  "What this source's findings reader does with a finding that sits on no inventory asset. Match only (the default) keeps the finding, still pushed, with no asset. Create in inventory creates the asset from the finding's identity, owned by this source, and removes it once no open finding of this source sits on it. A change applies at the source's next read.": "インベントリのどのアセットにも該当しない検出事項を、このソースの検出事項の読み取りがどう扱うかを指定します。照合のみ (既定) は検出事項をアセットなしで保持し、引き続き送信します。インベントリに作成は検出事項の識別情報からアセットを作成し、このソースが所有します。このソースの未解決の検出事項がなくなると削除されます。変更はソースの次回の読み取りから適用されます。"
+  "What this source's findings reader does with a finding that sits on no inventory asset. Match only (the default) keeps the finding, still pushed, with no asset. Create in inventory creates the asset from the finding's identity, owned by this source, and removes it once no open finding of this source sits on it. A change applies at the source's next read.": "インベントリのどのアセットにも該当しない検出事項を、このソースの検出事項の読み取りがどう扱うかを指定します。照合のみ (既定) は検出事項をアセットなしで保持し、引き続き送信します。インベントリに作成は検出事項の識別情報からアセットを作成し、このソースが所有します。このソースの未解決の検出事項がなくなると削除されます。変更はソースの次回の読み取りから適用されます。",
+  "Fix available": "修正あり",
+  "Weaknesses (CWE)": "脆弱性の種類 (CWE)",
+  "Identity keys": "識別キー",
+  "Fixed on": "修正日時",
+  "Security advisory": "セキュリティ勧告",
+  "Affected software": "影響を受けるソフトウェア"
 }
