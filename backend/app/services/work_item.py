@@ -2489,8 +2489,16 @@ async def create_work_item(
             ctem_gate_order.refuse_run_pointer(key, structured_ask)
             # A card a person cannot understand, or with useless lines, is refused with its fix (#3024).
             from app.services.ctem_card_quality import refuse_low_quality
+            from app.services.decision_ask import RECOMMENDATION_DROPPED_LEAD
 
-            refuse_low_quality(key, structured_ask)
+            refuse_low_quality(
+                key,
+                structured_ask,
+                dropped_recommendation=next(
+                    (w.split(": ", 1)[-1] for w in composed_warnings if w.startswith(RECOMMENDATION_DROPPED_LEAD)),
+                    None,
+                ),
+            )
             # A close its gate write would refuse is refused before the card is written or sent (#5092).
             await ctem_gate_order.refuse_close_out_of_phase(db, key, needs_human)
             # The order of the decisions is the agent's call (#1675): a warning, never a refusal.
