@@ -33,7 +33,7 @@ superset of each former id it took, and nothing tells which former id a row
 held, so nothing can be split back.
 
 Revision ID: u5257bltnids01
-Revises: f5292nodr01
+Revises: t5258tbeh01
 Create Date: 2026-12-13 11:00:00.000000
 """
 
@@ -51,7 +51,7 @@ from alembic import op
 revision: str = "u5257bltnids01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "f5292nodr01"
+down_revision: str | Sequence[str] | None = "t5258tbeh01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
