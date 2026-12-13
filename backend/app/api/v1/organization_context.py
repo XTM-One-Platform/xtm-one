@@ -3285,3 +3285,50 @@ async def run_organization_sync(
         )
         await db.commit()
     return await _sync_response(db, row)
+
+
+# ---------------------------------------------------------------------------
+# #5251 S3: every route above is served under its domain's prefix; the former
+# /api/v1/organization-context prefix answers the same handlers for one release,
+# unpublished, marked ``Deprecation`` (main.DeprecatedAliasMiddleware).
+# ---------------------------------------------------------------------------
+
+#: The prefix the routes above were served under before #5251, now a deprecated alias.
+LEGACY_PREFIX = "/api/v1/organization-context"
+#: The organization profile: identity, business, risk, PIRs, enterprise knowledge, injection.
+ORGANIZATION_PREFIX = "/api/v1/organization"
+#: Assets, groups, software, primary assets, owners, sources, syncs, import, changes, OpenCRQ sync.
+INVENTORY_PREFIX = "/api/v1/inventory"
+
+#: First path segments of the organization profile's routes ("" is the profile itself).
+_ORGANIZATION_SEGMENTS = frozenset({"", "injection", "enterprise-knowledge", "pirs", "intelligence-policy"})
+#: First path segments served by a settings domain; every other segment belongs to the inventory.
+_DOMAIN_SEGMENTS = {"attack-surface": "/api/v1/signals", "ticketing": "/api/v1/cases"}
+
+
+def _segment(path: str) -> str:
+    return path.lstrip("/").split("/", 1)[0]
+
+
+def home_prefix(path: str) -> str:
+    """The prefix a route of this module is served under, from its path (``/assets/{asset_id}``)."""
+    segment = _segment(path)
+    if segment in _ORGANIZATION_SEGMENTS:
+        return ORGANIZATION_PREFIX
+    return _DOMAIN_SEGMENTS.get(segment, INVENTORY_PREFIX)
+
+
+def routers_by_prefix() -> dict[str, APIRouter]:
+    """This module's routes grouped by the prefix they are served under, one router each."""
+    homes: dict[str, APIRouter] = {}
+    for route in router.routes:
+        homes.setdefault(home_prefix(getattr(route, "path", "")), APIRouter()).routes.append(route)
+    return homes
+
+
+def legacy_aliases() -> dict[str, str]:
+    """Each former ``/organization-context`` prefix mapped to its successor, most specific first."""
+    segments = sorted({_segment(getattr(route, "path", "")) for route in router.routes} - {""})
+    aliases = {f"{LEGACY_PREFIX}/{segment}": f"{home_prefix(segment)}/{segment}" for segment in segments}
+    aliases[LEGACY_PREFIX] = ORGANIZATION_PREFIX
+    return aliases
