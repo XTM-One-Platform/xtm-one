@@ -67,6 +67,7 @@ from app.llm.openai_compat import (
     declined_by_filter,
     normalize_openai_reasoning_effort,
     openai_content_parts,
+    stream_document_tool_inputs,
 )
 from app.llm.provider_access import (
     ProviderNotUsableError,
@@ -797,6 +798,23 @@ def _openai_msgs_to_anthropic(raw_messages: list[dict]) -> tuple[str, list[dict]
         else:
             anthropic_msgs.append({"role": "user", "content": content or ""})
     return "\n\n".join(system_parts), anthropic_msgs
+
+
+async def _pass_through_tools(
+    provider: BaseLLMProvider, model: str, tools: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The client's *tools* as the OpenAI-compatible pass-through sends them.
+
+    The pass-through skips the provider's own request shaping, so a document
+    tool bound for Anthropic through an endpoint that forwards the flag (the AI
+    Gateway) gets ``eager_input_streaming`` here; without it the upstream buffers
+    the tool's input and the client got an 11 KB document in one burst (#5248).
+    """
+    if not getattr(provider, "forwards_eager_input_streaming", False):
+        return tools
+    if await provider._upstream_of(model) != "anthropic":  # type: ignore[attr-defined]
+        return tools
+    return stream_document_tool_inputs(tools) or tools
 
 
 def _proxy_tools_to_anthropic(tools: list[dict] | None) -> list[dict] | None:
@@ -1782,7 +1800,7 @@ async def proxy_chat_completions(
     if body.stop is not None:
         params["stop"] = body.stop
     if body.tools:
-        params["tools"] = body.tools
+        params["tools"] = await _pass_through_tools(provider, effective_model_name, body.tools)
     if body.tool_choice is not None:
         params["tool_choice"] = _proxy_tool_choice(effective_model_name, body.tool_choice)
     # The per-model effort matrix the OpenAI-compatible providers apply: a
