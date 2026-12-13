@@ -202,7 +202,7 @@ def upgrade() -> None:
                 if item["cpe_override"] and not override:
                     conn.execute(
                         sa.text(
-                            "UPDATE organization_software SET cpe_override = :cpe, cpe = :cpe, "
+                            "UPDATE organization_software SET cpe_override = CAST(:cpe AS text), cpe = CAST(:cpe AS text), "
                             "cpe_state = 'override', updated_at = now() WHERE id = :id"
                         ),
                         {"cpe": item["cpe_override"], "id": software_id},
@@ -215,7 +215,7 @@ def upgrade() -> None:
                     "INSERT INTO organization_software (id, organization_id, vendor, product, vendor_key, "
                     "product_key, name, name_key, software_type, description, cpe, cpe_state, cpe_override, "
                     "purl, origin, sources, created_at, updated_at) VALUES (:id, :org, :vendor, :product, "
-                    ":vendor_key, :product_key, :name, :name_key, :software_type, '', :cpe, :state, :override, "
+                    ":vendor_key, :product_key, :name, :name_key, :software_type, '', CAST(:cpe AS text), :state, :override, "
                     "'', 'manual', CAST(:sources AS jsonb), now(), now())"
                 ),
                 {
@@ -271,7 +271,7 @@ def downgrade() -> None:
                         "cpe = CASE WHEN cpe_state = 'override' THEN '' ELSE cpe END, "
                         "cpe_state = CASE WHEN cpe_state = 'override' THEN 'unresolved' ELSE cpe_state END, "
                         "updated_at = now() WHERE organization_id = :org AND vendor_key = :vk AND product_key = :pk "
-                        "AND origin = 'synced' AND cpe_override = :cpe"
+                        "AND origin = 'synced' AND cpe_override = CAST(:cpe AS text)"
                     ),
                     {**keys, "cpe": item["cpe_override"]},
                 )

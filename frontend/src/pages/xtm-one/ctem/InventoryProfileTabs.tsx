@@ -14,12 +14,14 @@ import { useToast } from "@/components/ui/toast";
 import { useAuth } from "@/hooks/useAuth";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useAssetGroups, useDeleteAssetGroups, type AssetGroupRecord } from "@/hooks/api/useInventoryApi";
+import { useAssetGroupOwners } from "@/hooks/api/useAssetOwnersApi";
 import { useFormatter } from "@/i18n";
 import { formatCount } from "@/lib/number-format";
 import { assetFieldLabel, assetGroupPath, sourceLabel } from "./inventory";
 import { deletableRows, isSyncedRow } from "./inventory-entries";
 import { InventoryEntryDialog, type EntryDialogMode } from "./InventoryEntryDialog";
 import { SourceLogo } from "./inventory-icons";
+import { ownerDetail, ownerName } from "./AssetOwner";
 
 /** The page header's Add of the Assets and Asset groups tabs (UX round 1 on #1375, B1): one add request the tab answers. */
 export type AddRequest = { open: boolean; onClose: () => void };
@@ -45,6 +47,10 @@ export function AssetGroupsTab({ add }: { add: AddRequest }) {
   const [toDelete, setToDelete] = useState<string[] | null>(null);
   const keyOf = (g: AssetGroupRecord) => g.id;
   const selectedGroups = groups.filter((g) => selected.includes(g.id));
+  // The owner set on each group (#5310), read in one call for the page: the group page's owner, never the text a
+  // source synced (that text is only a suggestion, in the Suggested owners card).
+  const owners = useAssetGroupOwners(groups.map((g) => g.id));
+  const ownerOf = (g: AssetGroupRecord) => ownerName(owners.data?.items[g.id] ?? null, t_i18n);
 
   const onDelete = () => {
     if (!toDelete) return;
@@ -92,9 +98,15 @@ export function AssetGroupsTab({ add }: { add: AddRequest }) {
     {
       key: "owner",
       header: "Owner",
-      cell: (g) => <TruncatedText text={g.owner} className="max-w-[12rem]" />,
-      csv: (g) => g.owner,
-      sortValue: (g) => g.owner.toLowerCase(),
+      cell: (g) => {
+        if (owners.isError) return <span className="text-default-secondary">{t_i18n("Owner unknown")}</span>;
+        if (owners.isLoading) return null;
+        const name = ownerOf(g);
+        if (!name) return <span className="text-default-secondary">{t_i18n("No owner")}</span>;
+        return <TruncatedText text={name} tip={ownerDetail(owners.data?.items[g.id], t_i18n) || undefined} className="max-w-[12rem]" />;
+      },
+      csv: (g) => ownerOf(g),
+      sortValue: (g) => ownerOf(g).toLowerCase(),
       hideable: true,
       hideBelow: "4xl",
     },
@@ -190,7 +202,7 @@ export function AssetGroupsTab({ add }: { add: AddRequest }) {
             }
           : undefined
       }
-      searchFields={(g) => [g.name, g.description, g.owner, ...g.tags]}
+      searchFields={(g) => [g.name, g.description, ownerOf(g), ...g.tags]}
       searchPlaceholder={t_i18n("Search...")}
       filters={[
         { key: "exposure", label: "Exposure", values: (g: AssetGroupRecord) => [t_i18n(label(GROUP_EXPOSURE_LABELS, g.internet_facing))] },

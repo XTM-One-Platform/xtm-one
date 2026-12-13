@@ -2094,6 +2094,25 @@ async def effective_asset_owners(
     return {"items": await owners.labelled_owners(db, found)}
 
 
+@router.post("/asset-groups/owners")
+async def asset_group_owners(
+    group_ids: list[uuid.UUID] = Body(..., embed=True, max_length=500),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """The owner set on each asset group of a list page (#5310), with its name; ``null`` for a group with none.
+
+    The Asset groups list reads it in one call, so its Owner column says what the group page says, never the
+    owner text a source synced (that text is only a suggestion). Every inventory reader reads it.
+    """
+    from app.services.inventory import asset_owners as owners
+
+    org = await _built_store(db)
+    if org is None:
+        return {"items": {}}
+    return {"items": await owners.group_owners(db, org, group_ids)}
+
+
 @router.get("/asset-groups/{group_id}/owner")
 async def asset_group_owner(
     group_id: uuid.UUID,

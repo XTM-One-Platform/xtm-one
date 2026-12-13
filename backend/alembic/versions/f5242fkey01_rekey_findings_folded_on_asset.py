@@ -67,20 +67,20 @@ BATCH = 5000
 REKEY = sa.text(
     """
     UPDATE exposure_findings AS f
-       SET finding_key = LEFT(:prefix || f.external_id, :key_max)
+       SET finding_key = LEFT(CAST(:prefix AS text) || f.external_id, CAST(:key_max AS integer))
      WHERE f.id IN (
         SELECT c.id FROM exposure_findings AS c
          WHERE lower(c.finding_key) = lower(c.asset_key)
            AND c.external_id IS NOT NULL
            AND c.external_id <> ''
-           AND lower(LEFT(:prefix || c.external_id, :key_max)) <> lower(c.asset_key)
+           AND lower(LEFT(CAST(:prefix AS text) || c.external_id, CAST(:key_max AS integer))) <> lower(c.asset_key)
            AND NOT EXISTS (
                SELECT 1 FROM exposure_findings AS o
                 WHERE o.organization_id = c.organization_id
                   AND o.source_provider = c.source_provider
                   AND o.integration_id = c.integration_id
                   AND o.asset_key = c.asset_key
-                  AND o.finding_key = LEFT(:prefix || c.external_id, :key_max)
+                  AND o.finding_key = LEFT(CAST(:prefix AS text) || c.external_id, CAST(:key_max AS integer))
            )
          LIMIT :batch
      )

@@ -80,7 +80,9 @@ def test_threat_card_short_of_room_keeps_the_cleanup_exit_and_cuts_the_completio
 def test_threat_card_with_three_agent_options_keeps_every_stock_option_in_order() -> None:
     out = _complete(3, patch_case=False)
     stock = [o["label"] for o in scenario_mod.NOT_PLAYABLE_OPTIONS]
-    assert _labels(out)[3:] == stock
+    # #5322: the run as it is joins the stock set; short of room the completion goes first (#4587), the run
+    # and the reject and clean-up exit stay.
+    assert _labels(out)[3:] == [scenario_mod.RUN_AS_IS_LABEL, stock[1], stock[2]]
     assert "Not shown for room" not in str(out["context"])
 
 

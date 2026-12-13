@@ -95,8 +95,9 @@ def test_a_config_case_keeps_its_agent_options() -> None:
     out = _complete(ask, patch_case=False)
     labels = [o["label"] for o in out["options"]]
     assert labels[0] == "Audit the policy setting"
-    assert "Launch the scenario" not in labels
-    assert [o["key"] for o in out["options"]] == ["A", "B", "C", "D"]
+    # #5322: the agent's launch is kept on a not-playable card.
+    assert labels[1] == "Launch the scenario"
+    assert [o["key"] for o in out["options"]] == ["A", "B", "C", "D", "E"]
     assert out["recommendation"] == "A"
     assert normalize_ask(out) is not None
 
