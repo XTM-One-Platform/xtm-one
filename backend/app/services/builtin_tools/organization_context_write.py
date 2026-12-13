@@ -65,19 +65,6 @@ ORGANIZATION_LIST_SYNCS_TOOL = "list_inventory_syncs"
 ORGANIZATION_CREATE_SYNC_TOOL = "create_inventory_sync"
 ORGANIZATION_RUN_SYNC_TOOL = "run_inventory_sync"
 ORGANIZATION_UPDATE_SYNC_TOOL = "update_inventory_sync"
-#: [DEPRECATED] former name -> current name (#5188), answered for one release: a call under the
-#: former name runs the same handler (``ToolDefinition.aliases``) and an allow or deny list naming
-#: it keeps its meaning (``builtin_tool_aliases.RENAMED_BUILTIN_FUNCTIONS``).
-DEPRECATED_TOOL_NAMES: dict[str, str] = {
-    "update_organization_context": ORGANIZATION_UPDATE_TOOL,
-    "upsert_organization_rows": ORGANIZATION_UPSERT_ROWS_TOOL,
-    "remove_organization_rows": ORGANIZATION_REMOVE_ROWS_TOOL,
-    "run_organization_import": ORGANIZATION_IMPORT_TOOL,
-    "list_organization_syncs": ORGANIZATION_LIST_SYNCS_TOOL,
-    "create_organization_sync": ORGANIZATION_CREATE_SYNC_TOOL,
-    "run_organization_sync": ORGANIZATION_RUN_SYNC_TOOL,
-    "update_organization_sync": ORGANIZATION_UPDATE_SYNC_TOOL,
-}
 #: The functions of the ``inventory`` group (#5188); every other function of this module is the profile's.
 INVENTORY_WRITE_TOOL_NAMES: tuple[str, ...] = (
     ORGANIZATION_UPSERT_ROWS_TOOL,
@@ -110,11 +97,6 @@ SHARED_CONTEXT_CLAUSE = (
 #: ``inventory`` tile is bound by anyone (its writes refuse per call for a
 #: non-administrator) and ``organization_context`` is a retired id renamed to it.
 ADMIN_BOUND_BUILTIN_TOOL_IDS: frozenset[str] = frozenset({"user_admin"})
-
-
-def former_names(name: str) -> tuple[str, ...]:
-    """The [DEPRECATED] names a call may still use for the tool *name* (#5188)."""
-    return tuple(former for former, current in DEPRECATED_TOOL_NAMES.items() if current == name)
 
 
 def offers_organization_context_write(builtin_tool_ids, *, acting_user_id: str | None, acting_is_admin: bool) -> bool:
@@ -1128,8 +1110,6 @@ def build_organization_context_write_tools(
             priority=0,
         ),
     ]
-    # The former names answer for one release (#5188): the same handler, never offered.
-    definitions = [dataclasses.replace(d, aliases=(*d.aliases, *former_names(d.name))) for d in definitions]
     # The tools a platform service of the profile declares (#1676): named and run there, wired here generically.
     from app.services.organization.agent_tools import declared_organization_tools
 
@@ -1151,8 +1131,6 @@ def _of_group(
     kept = [d for d in definitions if (d.name in INVENTORY_WRITE_TOOL_NAMES) == inventory]
     for name in {d.name for d in definitions} - {d.name for d in kept}:
         executor.unregister(name)
-        for former in former_names(name):
-            executor.unregister(former)
     source = f"builtin:{group}"
     return [dataclasses.replace(d, source=source) for d in kept], executor
 

@@ -51,8 +51,6 @@ if TYPE_CHECKING:
     from app.services.organization.profile import OrganizationProfile
 
 ORGANIZATION_CONTEXT_TOOL = "get_organization"
-#: [DEPRECATED] (#5188): the former name of the read, answered by the same handler for one release.
-DEPRECATED_CONTEXT_TOOL = "get_organization_context"
 _SOURCE = "builtin:organization_context"
 
 
@@ -327,7 +325,6 @@ def build_organization_context_tool(
         source=_SOURCE,
         priority=0,
         core=True,
-        aliases=(DEPRECATED_CONTEXT_TOOL,),
     )
     # The inventory query functions are the "Inventory and findings" tile's (#5222,
     # builtin_tools/inventory_tile.py): the company context offers the profile alone.

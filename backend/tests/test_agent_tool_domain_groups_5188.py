@@ -51,13 +51,12 @@ def test_the_inventory_write_predicate_still_answers_for_an_administrator() -> N
     assert not write_mod.offers_inventory_write(["inventory"], acting_user_id="u", acting_is_admin=False)
 
 
-def test_the_profile_group_keeps_the_former_names_of_its_own_tools_only() -> None:
+def test_neither_group_answers_a_former_name() -> None:
+    # #5251 S7: the #5188 former names are gone with no alias.
     defs, _ = write_mod.build_organization_context_write_tools(user_id=None, caller_is_admin=False)
-    aliases = {alias for d in defs for alias in d.aliases}
-    assert "update_organization_context" in aliases
-    assert "upsert_organization_rows" not in aliases
     inv_defs, _ = write_mod.build_inventory_write_tools(user_id=None, caller_is_admin=False)
-    assert "upsert_organization_rows" in {alias for d in inv_defs for alias in d.aliases}
+    aliases = {alias for d in (*defs, *inv_defs) for alias in d.aliases}
+    assert not aliases & {"update_organization_context", "upsert_organization_rows"}
 
 
 @pytest.mark.parametrize("name", sorted(cats.DOMAIN_CATEGORIES))
@@ -85,10 +84,17 @@ def test_the_migration_drops_exactly_the_moved_categories() -> None:
 
 def test_the_migration_names_every_inventory_function_current_and_former() -> None:
     module = _migration()
-    expected = set(write_mod.INVENTORY_WRITE_TOOL_NAMES) | {
-        former for name in write_mod.INVENTORY_WRITE_TOOL_NAMES for former in write_mod.former_names(name)
+    # The migration is frozen at #5188: the current names and their former names of then.
+    former = {
+        "upsert_organization_rows",
+        "remove_organization_rows",
+        "run_organization_import",
+        "list_organization_syncs",
+        "create_organization_sync",
+        "update_organization_sync",
+        "run_organization_sync",
     }
-    assert expected == module._INVENTORY_FUNCTIONS
+    assert set(write_mod.INVENTORY_WRITE_TOOL_NAMES) | former == module._INVENTORY_FUNCTIONS
 
 
 def test_the_migration_splits_the_binding_without_widening_a_scope() -> None:
