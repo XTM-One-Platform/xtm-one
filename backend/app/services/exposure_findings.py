@@ -55,6 +55,9 @@ PATH_KINDS: dict[str, str] = {
     "mitigation_regression": "misconfiguration",
 }
 _MAX = {"key": 300, "title": 300, "version": 200, "link": 1000}
+#: #5230: the CWE ids one finding keeps (OpenCRQ's ``REPORTED_CWE_IDS_MAX``, opencrq#788, takes as many).
+CWES_MAX = 10
+_CWE = re.compile(r"(?:^|/)cwe-0*(\d{1,7})$", re.IGNORECASE)
 #: A cap on one read's writes: a finding past it is skipped and counted, never a partial close. #5136: a Defender
 #: tenant of 240 devices answers about 200,000 vulnerability rows; the writes are batched per asset, so the cap
 #: only bounds memory.
@@ -81,6 +84,21 @@ def _float(value: Any) -> float | None:
     except (TypeError, ValueError):
         return None
     return out if out == out else None  # NaN is no score
+
+
+def cwe_ids(values: Any) -> tuple[str, ...]:
+    """#5230: the CWE ids of *values* as ``CWE-<n>``, in order, deduplicated, capped (pure).
+
+    Reads ``CWE-89``, ``cwe-089`` and a code scanning rule tag ``external/cwe/cwe-089``; anything else is dropped.
+    """
+    items = values if isinstance(values, list | tuple) else ([] if values in (None, "") else [values])
+    out: list[str] = []
+    for item in items:
+        raw = item.get("cwe_id") if isinstance(item, Mapping) else item
+        match = _CWE.search(str(raw or "").strip())
+        if match:
+            out.append(f"CWE-{int(match.group(1))}")
+    return tuple(dict.fromkeys(out))[:CWES_MAX]
 
 
 def _bool(value: Any) -> bool | None:
@@ -236,6 +254,7 @@ class FindingRow:
     fix_available: bool | None = None
     installed_version: str = ""
     fixed_version: str = ""
+    cwes: tuple[str, ...] = ()
     title: str = ""
     source_link: str = ""
     secret_fingerprint: str = ""
@@ -255,6 +274,7 @@ class FindingRow:
             "fix_available": self.fix_available,
             "installed_version": self.installed_version or None,
             "fixed_version": self.fixed_version or None,
+            "cwes": list(self.cwes) or None,
             "title": self.title or None,
             "source_link": self.source_link or None,
             "secret_fingerprint": self.secret_fingerprint or None,
@@ -315,6 +335,7 @@ def from_signal_fields(fields: Mapping[str, Any], *, asset_key: str, trigger_pat
         fix_available=fix_flag if fix_flag is not None else (True if fixed else None),
         installed_version=_text(evidence.get("installed_version"), _MAX["version"]),
         fixed_version=fixed,
+        cwes=cwe_ids(evidence.get("cwes")),
         title=_text(fields.get("label") or evidence.get("summary") or evidence.get("check_name"), _MAX["title"]),
         source_link=_text(evidence.get("finding_url") or evidence.get("link") or evidence.get("url"), _MAX["link"]),
         secret_fingerprint=secret,
@@ -905,6 +926,7 @@ def _row_dict(row: Any) -> dict[str, Any]:
         "fix_available": row.fix_available,
         "installed_version": row.installed_version,
         "fixed_version": row.fixed_version,
+        "cwes": list(row.cwes or []),
         "state": row.state,
         "title": row.title,
         "source_link": row.source_link,

@@ -60,16 +60,43 @@ _CVE = re.compile(r"^CVE-\d{4}-\d{4,}$", re.IGNORECASE)
 _SOURCE_CHARS = re.compile(r"[^a-z0-9_.-]+")
 #: OpenCRQ's cap on a pushed weakness (OpenCRQ-Platform/opencrq#762).
 WEAKNESS_MAX = 512
+#: #5230 #5232: the optional ``upsertPushedEvidence`` inputs (OpenCRQ-Platform/opencrq#762, #788) a push sends only
+#: when the connected OpenCRQ's manifest names them, so an older OpenCRQ gets the body it takes.
+WEAKNESS_INPUT = "weakness"
+CWES_INPUT = "cwes"
+INSTALLED_VERSION_INPUT = "installedVersion"
+FIXED_VERSION_INPUT = "fixedVersion"
+FIX_AVAILABLE_INPUT = "fixAvailable"
+OPTIONAL_INPUTS: tuple[str, ...] = (
+    WEAKNESS_INPUT,
+    CWES_INPUT,
+    INSTALLED_VERSION_INPUT,
+    FIXED_VERSION_INPUT,
+    FIX_AVAILABLE_INPUT,
+)
+#: OpenCRQ's cap on a pushed version (opencrq#788).
+VERSION_MAX = 256
+#: #5232: a fixed version is a version (``1.2.3``, ``v2.0.0-rc1``, ``1:2.3-4``), never a sentence such as Defender's
+#: recommended update ("Update Microsoft Edge to 122..."), which is not sent.
+_VERSION = re.compile(r"^[vV]?\d[0-9A-Za-z.+:~_-]*$")
 #: The finding key prefixes of a non-CVE finding (:func:`exposure_findings.finding_key`).
 _KEY_PREFIXES: tuple[str, ...] = ("check:", "code:")
 _MAX_SCHEMA_WALK = 12
 
 
-def accepts_weakness(manifest: Any) -> bool:
-    """Whether the OpenCRQ *manifest* takes a ``weakness`` in ``upsertPushedEvidence`` (opencrq#762)."""
+def evidence_inputs(manifest: Any) -> frozenset[str]:
+    """The :data:`OPTIONAL_INPUTS` the OpenCRQ *manifest* names in ``upsertPushedEvidence`` (opencrq#762, #788)."""
     procedures = getattr(manifest, "procedures", None) or {}
     entry = procedures.get(EVIDENCE_PROCEDURE) if isinstance(procedures, Mapping) else None
-    return isinstance(entry, Mapping) and _names_property(entry.get("input"), "weakness", 0)
+    if not isinstance(entry, Mapping):
+        return frozenset()
+    return frozenset(name for name in OPTIONAL_INPUTS if _names_property(entry.get("input"), name, 0))
+
+
+def pushed_fixed_version(finding: Mapping[str, Any]) -> str | None:
+    """#5232: the finding's fixed version when it is a version, else ``None`` (a Defender sentence is not one)."""
+    text = str(finding.get("fixed_version") or "").strip()
+    return text if text and len(text) <= VERSION_MAX and _VERSION.match(text) else None
 
 
 def _names_property(schema: Any, name: str, depth: int) -> bool:
@@ -228,13 +255,16 @@ class EvidencePlan:
 
 
 def evidence_body(
-    finding: Mapping[str, Any], asset_ref: Mapping[str, str], *, weakness: bool = False
+    finding: Mapping[str, Any], asset_ref: Mapping[str, str], *, inputs: frozenset[str] = frozenset()
 ) -> dict[str, Any] | None:
     """The ``upsertPushedEvidence`` item of one finding (a :func:`exposure_findings.to_dict` row), or ``None``.
 
-    A CVE finding names its ``cveId``; with *weakness* (the OpenCRQ takes one, opencrq#762) a finding with
-    no CVE names its ``weakness`` instead (exactly one of the two).
+    A CVE finding names its ``cveId``; when the OpenCRQ takes a ``weakness`` (*inputs*, opencrq#762) a finding
+    with no CVE names its ``weakness`` instead (exactly one of the two). #5230 #5232: each of ``cwes``,
+    ``installedVersion``, ``fixedVersion`` and ``fixAvailable`` in *inputs* (opencrq#788) is sent on every item,
+    null or empty when unknown, since OpenCRQ reads one left out as cleared; one not in *inputs* is never sent.
     """
+    weakness = WEAKNESS_INPUT in inputs
     cve = str(finding.get("finding_key") or "").strip().upper()
     finding_id = str(finding.get("id") or "").strip()
     if not finding_id:
@@ -255,8 +285,18 @@ def evidence_body(
         "severity": (str(finding.get("severity") or "")[:32] or None),
         "externalReference": (str(finding.get("source_link") or "")[:2048] or None),
     }
-    if finding.get("installed_version"):
+    installed = str(finding.get("installed_version") or "").strip()
+    if installed:
         body["readsVersion"] = True
+    if CWES_INPUT in inputs:
+        body[CWES_INPUT] = [str(c) for c in finding.get("cwes") or []]
+    if INSTALLED_VERSION_INPUT in inputs:
+        body[INSTALLED_VERSION_INPUT] = installed[:VERSION_MAX] or None
+    if FIXED_VERSION_INPUT in inputs:
+        body[FIXED_VERSION_INPUT] = pushed_fixed_version(finding)
+    if FIX_AVAILABLE_INPUT in inputs:
+        fix = finding.get("fix_available")
+        body[FIX_AVAILABLE_INPUT] = fix if isinstance(fix, bool) else None
     return body
 
 
@@ -267,14 +307,16 @@ def plan_evidence(
     previous: Mapping[str, str],
     *,
     complete: bool = True,
-    weakness: bool = False,
+    inputs: frozenset[str] = frozenset(),
 ) -> EvidencePlan:
     """The findings to push and to withdraw (pure).
 
     *pushed_assets* is ``{XTM One asset id: OpenCRQ supporting asset id or ""}`` of the assets this run
     pushes; *previous* the evidence keys this sync pushed before. A finding whose asset is not pushed, is
-    named by no single asset, or carries no CVE while the OpenCRQ takes no *weakness* is skipped and counted.
+    named by no single asset, or carries no CVE while the OpenCRQ takes no ``weakness`` (*inputs*, the optional
+    inputs its manifest names, :func:`evidence_inputs`) is skipped and counted.
     """
+    weakness = WEAKNESS_INPUT in inputs
     plan = EvidencePlan(complete=complete)
     wanted: set[str] = set()
     for finding in findings:
@@ -287,7 +329,7 @@ def plan_evidence(
             continue
         supporting = pushed_assets.get(asset_id) or ""
         ref = {"supportingAssetId": supporting} if _is_uuid(supporting) else {"sourceAssetId": asset_id}
-        body = evidence_body(finding, ref, weakness=weakness)
+        body = evidence_body(finding, ref, inputs=inputs)
         if body is None:
             # #5173: a GitHub advisory with no CVE is said apart, so the card names why it stayed home.
             from app.services.exposure_findings import ghsa_id
@@ -350,11 +392,11 @@ async def run_evidence(
     trpc: Any,
     serves: bool,
     apply: bool,
-    weakness: bool = False,
+    inputs: frozenset[str] = frozenset(),
 ) -> tuple[EvidencePlan, dict[str, str]]:
     """Plan and, with *apply*, push and withdraw; ``(plan, evidence ids after the run)``.
 
-    *weakness*: the OpenCRQ takes a finding with no CVE as a weakness (:func:`accepts_weakness`).
+    *inputs*: the optional evidence inputs the OpenCRQ takes (:func:`evidence_inputs`).
 
     *trpc* is ``async (procedure, label, input) -> (result, err)`` bound to the sync owner's OpenCRQ
     connection and tenant, so the push runs as that user.
@@ -369,7 +411,7 @@ async def run_evidence(
     findings, complete = await read_findings(db, organization_id, filters)
     # #5136 asset scope (all / on inventory assets / opened a case): what it keeps home is a counted skip.
     kept, scope_skips = await gate_filter(db, organization_id, findings, filters, assets=assets)
-    plan = plan_evidence(kept, asset_key_index(assets), pushed_assets, previous, complete=complete, weakness=weakness)
+    plan = plan_evidence(kept, asset_key_index(assets), pushed_assets, previous, complete=complete, inputs=inputs)
     plan.in_scope = len(findings)
     for reason, count in scope_skips.items():
         plan.skipped[reason] = plan.skipped.get(reason, 0) + count
