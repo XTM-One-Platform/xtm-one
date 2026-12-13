@@ -287,10 +287,10 @@ def _assignments(conn: sa.engine.Connection) -> int:
         done += conn.execute(
             sa.text(
                 """
-                UPDATE assignments AS a SET name = :current
+                UPDATE assignments AS a SET name = CAST(:current AS VARCHAR)
                  WHERE a.name = :former
                    AND a.agent_id IN (SELECT id FROM agents WHERE slug = :slug AND is_company_managed IS TRUE)
-                   AND NOT EXISTS (SELECT 1 FROM assignments AS o WHERE o.agent_id = a.agent_id AND o.name = :current)
+                   AND NOT EXISTS (SELECT 1 FROM assignments AS o WHERE o.agent_id = a.agent_id AND o.name = CAST(:current AS VARCHAR))
                 """
             ),
             {"former": former, "current": current, "slug": agent_slug},
