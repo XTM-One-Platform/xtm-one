@@ -33,7 +33,7 @@ export const ARTIFACT_PROGRESS_EVENT = "artifact_progress";
 export const ARTIFACT_SAVED_EVENT = "artifact_saved";
 
 /** The artifact of the code a tool is writing (`kind: "working"` frames): one version per call. */
-export const WORKING_ARTIFACT_ID = "code_interpreter.py";
+const WORKING_ARTIFACT_ID = "code_interpreter.py";
 
 /** The largest artifact the panel renders (characters), as the backend caps it. */
 export const ARTIFACT_MAX_CHARS = 400_000;

@@ -95,7 +95,7 @@ async function fetchArtifactText(url: string): Promise<string | null> {
 }
 
 /** The download route of a file a tool stored in the conversation (`chat.py`, `/files/{id}/download`). */
-export function savedFileUrl(fileId: string): string {
+function savedFileUrl(fileId: string): string {
   return `/api/v1/chat/files/${encodeURIComponent(fileId)}/download`;
 }
 
