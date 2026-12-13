@@ -24758,6 +24758,6 @@
   "Confidence medium: reported by two independent views, nothing proves it on your side yet": "信頼度 中: 2 つの独立した視点から報告、自社環境ではまだ証明されていません",
   "Confidence low: reported by one view only, nothing proves it on your side yet": "信頼度 低: 1 つの視点のみから報告、自社環境ではまだ証明されていません",
   "In scope with no asset matched: an analyst hunts this threat for a PIR, so the case opened on the threat itself": "一致するアセットなしでスコープ内: アナリストが PIR のためにこの脅威をハントしているため、ケースは脅威そのものに対して開かれました",
-  "In scope with no asset matched: hits on a threat hunted for a PIR join that threat's open case": "一致するアセットなしでスコープ内: PIR のためにハントされている脅威のヒットは、その脅威の未完了ケースに統合されます",
-  "In scope: it joined the open case already covering the same fix, so its admission threshold was not applied": "スコープ内: 同じ修正を既に扱う未完了ケースに統合されたため、受け入れしきい値は適用されませんでした"
+  "In scope with no asset matched: hits on a threat hunted for a PIR join that threat's open case": "一致するアセットなしでスコープ内: PIR のためにハントされている脅威のヒットは、その脅威のオープンケースに統合されます",
+  "In scope: it joined the open case already covering the same fix, so its admission threshold was not applied": "スコープ内: 同じ修正を既に扱うオープンケースに統合されたため、受け入れしきい値は適用されませんでした"
 }
