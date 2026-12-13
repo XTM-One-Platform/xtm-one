@@ -24708,5 +24708,19 @@
   "{total, plural, one {Not playable: {playable} of # technique can run} other {Not playable: {playable} of # techniques can run}}": "{total, plural, one {Not playable: {playable} of # technique can run} other {Not playable: {playable} of # techniques can run}}",
   "{count, plural, one {# without a payload} other {# without a payload}}": "{count, plural, one {# without a payload} other {# without a payload}}",
   "{count, plural, one {# disabled for safety} other {# disabled for safety}}": "{count, plural, one {# disabled for safety} other {# disabled for safety}}",
-  "{count, plural, one {# no scoped platform can run} other {# no scoped platform can run}}": "{count, plural, one {# no scoped platform can run} other {# no scoped platform can run}}"
+  "{count, plural, one {# no scoped platform can run} other {# no scoped platform can run}}": "{count, plural, one {# no scoped platform can run} other {# no scoped platform can run}}",
+  "{label}: what was read": "{label}: what was read",
+  "What was read for exposure": "What was read for exposure",
+  "Sources not recorded: this verdict was written before the agent recorded what it read. The case notes say how it was reached.": "Sources not recorded: this verdict was written before the agent recorded what it read. The case notes say how it was reached.",
+  "Sources read": "Sources read",
+  "{count, plural, one {# source read} other {# sources read}}": "{count, plural, one {# source read} other {# sources read}}",
+  "over {window}": "over {window}",
+  "read {time}": "read {time}",
+  "Sources not readable": "Sources not readable",
+  "{count, plural, one {# source not readable} other {# sources not readable}}": "{count, plural, one {# source not readable} other {# sources not readable}}",
+  "Confidence high: proven on your side (a validation, an exploitation flag) or reported by three independent views": "Confidence high: proven on your side (a validation, an exploitation flag) or reported by three independent views",
+  "Confidence medium: reported by two independent views, nothing proves it on your side yet": "Confidence medium: reported by two independent views, nothing proves it on your side yet",
+  "Confidence low: reported by one view only, nothing proves it on your side yet": "Confidence low: reported by one view only, nothing proves it on your side yet",
+  "In scope with no asset matched: an analyst hunts this threat for a PIR, so the case opened on the threat itself": "In scope with no asset matched: an analyst hunts this threat for a PIR, so the case opened on the threat itself",
+  "In scope with no asset matched: it joined an open case already covering the same subject, which was in scope": "In scope with no asset matched: it joined an open case already covering the same subject, which was in scope"
 }
