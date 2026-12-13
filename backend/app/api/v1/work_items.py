@@ -28,9 +28,9 @@ their creator through the ``scheduled`` routes below
 them with a 409 that says so.
 
 The list, its count, the owners, the stale count and the bulk delete take
-``ownership``: ``mine``, ``shared`` (alias ``company_managed``) or
-``all`` (the default), the Executions vocabulary, validated the same way (an
-unknown value is a 422). Operations > Work Items opens on ``mine``.
+``vis``: ``mine``, ``shared``, ``company`` or ``all`` (the default), the
+list pages' segment (an unknown value is a 422). Operations > Work Items
+opens on ``mine``.
 
 The list and the detail carry ``context``: the agents and the person
 by name as the caller may see them, why the caller sees the item, where it came
@@ -198,7 +198,6 @@ class WorkItemBulkDelete(BaseModel):
     stale_only: bool = False
     search: str | None = None
     scheduled_only: bool = False
-    ownership: str | None = None
     vis: str | None = None
 
 
@@ -237,7 +236,6 @@ async def list_work_items(
     stale_only: bool = False,
     search: str | None = None,
     scheduled_only: bool = False,
-    ownership: str | None = None,
     vis: str | None = None,
     workspace: str | None = None,
     fleet: str | None = None,
@@ -281,7 +279,7 @@ async def list_work_items(
         order=order,
         direction=direction,
         user_id=str(user.id),
-        ownership=resolve_list_ownership(vis, ownership),
+        ownership=resolve_list_ownership(vis),
         scope=_workspace_scope(workspace, fleet),
         owner_agent_id=owner_agent_id,
         status=status,
@@ -306,7 +304,6 @@ async def count_work_items_by_status(
     stale_only: bool = False,
     search: str | None = None,
     scheduled_only: bool = False,
-    ownership: str | None = None,
     vis: str | None = None,
     workspace: str | None = None,
     fleet: str | None = None,
@@ -318,7 +315,7 @@ async def count_work_items_by_status(
     Declared before ``GET /{work_item_id}``."""
     return await work_item_service.count_work_items_by_status(
         user_id=str(user.id),
-        ownership=resolve_list_ownership(vis, ownership),
+        ownership=resolve_list_ownership(vis),
         scope=_workspace_scope(workspace, fleet),
         owner_agent_id=owner_agent_id,
         correlation_key=correlation_key,
@@ -338,7 +335,6 @@ async def work_items_graph(
     stale_only: bool = False,
     search: str | None = None,
     scheduled_only: bool = False,
-    ownership: str | None = None,
     vis: str | None = None,
     workspace: str | None = None,
     fleet: str | None = None,
@@ -356,7 +352,7 @@ async def work_items_graph(
         user_id=str(user.id),
         viewer=user,
         filters={
-            "ownership": resolve_list_ownership(vis, ownership),
+            "ownership": resolve_list_ownership(vis),
             "scope": _workspace_scope(workspace, fleet),
             "owner_agent_id": owner_agent_id,
             "status": status,
@@ -378,7 +374,6 @@ async def list_work_item_owners(
     stale_only: bool = False,
     search: str | None = None,
     scheduled_only: bool = False,
-    ownership: str | None = None,
     vis: str | None = None,
     workspace: str | None = None,
     fleet: str | None = None,
@@ -396,7 +391,7 @@ async def list_work_item_owners(
     """
     counts = await work_item_service.count_work_items_by_owner(
         user_id=str(user.id),
-        ownership=resolve_list_ownership(vis, ownership),
+        ownership=resolve_list_ownership(vis),
         status=status,
         correlation_key=correlation_key,
         open_only=open_only,
@@ -547,7 +542,6 @@ async def count_work_items(
     search: str | None = None,
     deletable_only: bool = False,
     scheduled_only: bool = False,
-    ownership: str | None = None,
     vis: str | None = None,
     workspace: str | None = None,
     fleet: str | None = None,
@@ -574,7 +568,7 @@ async def count_work_items(
     count = await work_item_service.count_work_items(
         **bounds,
         user_id=str(user.id),
-        ownership=resolve_list_ownership(vis, ownership),
+        ownership=resolve_list_ownership(vis),
         owner_agent_id=owner_agent_id,
         status=status,
         correlation_key=correlation_key,
@@ -611,7 +605,7 @@ async def work_item_segment_counts(
     async def count(segment: Visibility) -> int:
         return await work_item_service.count_work_items(
             user_id=str(user.id),
-            ownership=resolve_list_ownership(segment, None),
+            ownership=resolve_list_ownership(segment),
             owner_agent_id=owner_agent_id,
             status=status,
             correlation_key=correlation_key,
@@ -629,12 +623,11 @@ async def work_item_segment_counts(
 
 @router.get("/stale-count")
 async def stale_work_item_count(
-    ownership: str | None = None,
     vis: str | None = None,
     user: User = Depends(get_current_user),
 ) -> dict:
     count = await work_item_service.count_stale_work_items(
-        user_id=str(user.id), ownership=resolve_list_ownership(vis, ownership)
+        user_id=str(user.id), ownership=resolve_list_ownership(vis)
     )
     return {"count": count}
 
@@ -678,7 +671,7 @@ async def bulk_delete_work_items(
         stale_only=body.stale_only,
         search=body.search,
         scheduled_only=body.scheduled_only,
-        ownership=resolve_list_ownership(body.vis, body.ownership),
+        ownership=resolve_list_ownership(body.vis),
     )
     return {"deleted": deleted}
 

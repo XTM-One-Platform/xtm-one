@@ -4070,8 +4070,7 @@ def _list_page(user, *, total: int = 0, **query):
     params = {
         "conversation_id": None,
         "search": None,
-        "vis": None,
-        "visibility": "all",
+        "vis": "all",
         "mine": False,
         "kind": None,
         "limit": 24,
@@ -4203,7 +4202,7 @@ def test_the_list_filters_and_searches_with_the_rule_the_video_library_shares():
                     )
                 )
             )
-            _page, count_sql, rows_sql = _list_page(user, visibility=visibility, search=search)
+            _page, count_sql, rows_sql = _list_page(user, vis=visibility, search=search)
             assert _where(rows_sql) == _where(count_sql) == expected, (visibility, search)
 
 

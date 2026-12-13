@@ -139,7 +139,6 @@ async def _file_total(session, user: User, segment: str) -> int:
         search=None,
         context=None,
         origin=None,
-        ownership=None,
         vis=segment,
         conversation_id=None,
         assignment_run_id=None,
@@ -158,7 +157,7 @@ async def _task_counts(session, user: User) -> dict[str, int]:
 
 async def _task_total(session, user: User, segment: str) -> int:
     answer = await chat_api.count_sub_agent_tasks(
-        user=user, db=session, agent_id=None, task_status=None, scope="mine", vis=segment, search=None, fleet=None
+        user=user, db=session, agent_id=None, task_status=None, vis=segment, search=None, fleet=None
     )
     return answer["count"]
 

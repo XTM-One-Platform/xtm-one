@@ -4,9 +4,8 @@
  * The visibility segment of a server-filtered list page, held in the URL
  * (dev:visibility-filters-consistency, `lib/visibility.ts`).
  *
- * Reads `?vis=` (the [DEPRECATED] `ownership`, `scope` and `visibility` read
- * once as aliases) and writes the choice back to `?vis=`, Mine included, with
- * every alias and the page number removed. When the URL names no segment, a
+ * Reads `?vis=` and writes the choice back to it, Mine included, with the
+ * page number removed. When the URL names no segment, a
  * page passing `landing` (its `useSegmentCounts`) waits for the counts and
  * lands on the first segment holding a row (`resolveLanding`):
  * the third value is `true` until then, the page shows a skeleton and sends
@@ -31,7 +30,7 @@ import {
   type Visibility,
 } from "@/lib/visibility";
 
-/** The URL parameters a segment change resets besides the aliases (pagination). */
+/** The URL parameters a segment change resets (pagination). */
 const RESET_ON_CHANGE: readonly string[] = ["page"];
 
 /** The landing of a page whose API filters: its per-segment counts, and whether it lands at all. */

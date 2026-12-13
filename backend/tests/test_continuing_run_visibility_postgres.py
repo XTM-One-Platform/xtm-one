@@ -158,7 +158,6 @@ async def _lists(sessionmaker, user: User, run: AssignmentRun) -> bool:
             search=None,
             notifications=False,
             digests=False,
-            ownership=None,
             agent_id=None,
             agent_ids=None,
             parent_run_id="none",
