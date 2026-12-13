@@ -105,7 +105,7 @@ async def test_filename_is_used_only_once_its_string_closes():
         events.append(payload)
 
     tracker = ArtifactStreamTracker(sink, clock=clock)
-    args = json.dumps({"filename": "data.json", "file_tag": "download_file", "content": '{"a": 1}'})
+    args = json.dumps({"filename": "data.json", "content": '{"a": 1}'})
     cut = args.index("data.js") + len("data.js")
     for frag in (args[:cut], args[cut:]):  # the boundary falls after a known extension
         clock.now += 0.3
@@ -127,7 +127,7 @@ async def test_throttles_progress_between_redraws():
         events.append(payload)
 
     tracker = ArtifactStreamTracker(sink, clock=clock)
-    args = json.dumps({"filename": "a.md", "file_tag": "download_file", "content": "x" * 2000})
+    args = json.dumps({"filename": "a.md", "content": "x" * 2000})
     frags = _fragments(args)
     for frag in frags:  # the clock never moves: one event, then the final one
         await tracker.on_delta("c", "generate_file", frag)
@@ -160,8 +160,7 @@ async def test_decodes_escapes_and_unicode_split_across_fragments():
 
     tracker = ArtifactStreamTracker(sink)
     content = 'line "one"\n\tcafé \u2713 \\path'
-    # The tag written last: the text so far goes in one frame once it closes.
-    args = json.dumps({"content": content, "filename": "n.txt", "file_tag": "download_file"})
+    args = json.dumps({"content": content, "filename": "n.txt"})
     for frag in _fragments(args, 1):
         await tracker.on_delta("c", "generate_file", frag)
     await tracker.finish()
@@ -175,14 +174,7 @@ async def test_skips_nested_values_before_the_fields():
         events.append(payload)
 
     tracker = ArtifactStreamTracker(sink)
-    args = json.dumps(
-        {
-            "file_context": {"a": [1, {"b": "}"}]},
-            "filename": "x.json",
-            "file_tag": "download_file",
-            "content": '{"k": 1}',
-        }
-    )
+    args = json.dumps({"file_context": {"a": [1, {"b": "}"}]}, "filename": "x.json", "content": '{"k": 1}'})
     for frag in _fragments(args, 3):
         await tracker.on_delta("c", "generate_file", frag)
     await tracker.finish()
@@ -197,7 +189,7 @@ async def test_too_large_artifact_is_announced_without_its_text():
         events.append(payload)
 
     tracker = ArtifactStreamTracker(sink, clock=clock)
-    args = json.dumps({"filename": "big.log", "file_tag": "download_file", "content": "a" * (ARTIFACT_MAX_CHARS + 10)})
+    args = json.dumps({"filename": "big.log", "content": "a" * (ARTIFACT_MAX_CHARS + 10)})
     started = time.monotonic()
     for frag in _fragments(args, 50_000):
         clock.now += 1
@@ -221,7 +213,7 @@ async def test_a_long_value_streams_in_linear_time():
     tracker = ArtifactStreamTracker(sink, clock=clock)
     content = "b" * 300_000
     started = time.monotonic()
-    for frag in _fragments(json.dumps({"filename": "long.md", "file_tag": "download_file", "content": content}), 50):
+    for frag in _fragments(json.dumps({"filename": "long.md", "content": content}), 50):
         clock.now += 0.01
         await tracker.on_delta("c", "generate_file", frag)
     await tracker.finish()
@@ -237,9 +229,7 @@ async def test_openai_deltas_name_the_tool_once():
         events.append(payload)
 
     tracker = ArtifactStreamTracker(sink)
-    frags = _fragments(
-        json.dumps({"filename": "q.kql", "file_tag": "download_file", "content": "SigninLogs | take 10"})
-    )
+    frags = _fragments(json.dumps({"filename": "q.kql", "content": "SigninLogs | take 10"}))
     await tracker.on_delta("idx-0", "generate_file", frags[0])
     for frag in frags[1:]:
         await tracker.on_delta("idx-0", "", frag)
@@ -263,8 +253,7 @@ async def test_report_without_sink_is_a_no_op_and_sink_errors_never_raise():
     assert not tool_call_deltas_wanted()
 
 
-async def test_code_interpreter_never_reaches_the_panel():
-    """#5260: the code a tool runs is internal, it stays in the tool step."""
+async def test_code_interpreter_code_streams_as_a_python_working_view():
     events: list[dict] = []
     clock = _Clock()
 
@@ -277,80 +266,13 @@ async def test_code_interpreter_never_reaches_the_panel():
         clock.now += 0.3
         await tracker.on_delta("ci", "code_interpreter", frag)
     await tracker.finish()
-    assert events == []
 
-
-@pytest.mark.parametrize("tag", [None, "working_file"])
-async def test_a_working_file_never_reaches_the_panel(tag):
-    """#5260: only a file handed to the user (download_file) opens the panel."""
-    events: list[dict] = []
-    clock = _Clock()
-
-    async def sink(payload):
-        events.append(payload)
-
-    tracker = ArtifactStreamTracker(sink, clock=clock)
-    body: dict[str, Any] = {"filename": "scratch.md", "content": "# notes\n" * 50}
-    if tag is not None:
-        body["file_tag"] = tag
-    for frag in _fragments(json.dumps(body)):
-        clock.now += 0.3
-        await tracker.on_delta("g", "generate_file", frag)
-    await tracker.finish()
-    assert events == []
-
-
-async def test_a_download_file_carries_its_tag_on_every_frame():
-    events: list[dict] = []
-    clock = _Clock()
-
-    async def sink(payload):
-        events.append(payload)
-
-    tracker = ArtifactStreamTracker(sink, clock=clock)
-    for frag in _fragments(json.dumps({"filename": "plan.md", "file_tag": "download_file", "content": "step\n" * 40})):
-        clock.now += 0.3
-        await tracker.on_delta("g", "generate_file", frag)
-    await tracker.finish()
     assert events
-    assert {ev["file_tag"] for ev in events} == {"download_file"}
-    assert _rebuild(events) == "step\n" * 40
-
-
-def test_generate_file_declares_file_tag_before_content():
-    """#5260: the model writes the tag before the text, so a download file builds live."""
-    import inspect
-
-    from app.services.builtin_tools import media
-
-    source = inspect.getsource(media)
-    schema = source[source.index('name="generate_file"') :]
-    assert schema.index('"file_tag": {') < schema.index('"content": {')
-
-
-def test_code_interpreter_output_files_raise_no_saved_event():
-    """#5260: a file the code writes is a card, never pushed to the panel."""
-    import inspect
-
-    from app.services.builtin_tools import media
-
-    source = inspect.getsource(media)
-    start = source.index("Skipping code-interpreter output file")
-    end = source.index("The code wrote {len(produced)} file(s)")
-    assert "report_artifact_saved" not in source[start:end]
-
-
-def test_file_tool_descriptions_carry_no_panel_nudge():
-    """#5260: the panel is never sold to the model; the file_tag split decides."""
-    import inspect
-    import re
-
-    from app.services.builtin_tools import media
-
-    source = inspect.getsource(media)
-    described = source[source.index('name="generate_file"') :]
-    for phrase in ("side panel", "long chat answer", "build live", "builds live"):
-        assert not re.search(phrase, described, re.IGNORECASE), phrase
+    assert {ev["kind"] for ev in events} == {"working"}
+    assert {ev["language"] for ev in events} == {"python"}
+    assert {ev["tool"] for ev in events} == {"code_interpreter"}
+    assert _rebuild(events) == code
+    assert events[-1]["done"] is True
 
 
 async def test_edit_marks_the_named_file_updating_once_then_done():
@@ -425,10 +347,139 @@ def test_anthropic_streams_the_input_of_document_tools_eagerly():
         t["name"]: t
         for t in _wire_tools([ToolDefinition(name=n, description=n, input_schema=schema) for n in names]) or []
     }
-    assert {"generate_file", "edit_file_content"} == STREAMED_INPUT_TOOLS
+    assert {"generate_file", "edit_file_content", "code_interpreter"} <= STREAMED_INPUT_TOOLS
     for name in STREAMED_INPUT_TOOLS:
         assert wired[name]["eager_input_streaming"] is True
     assert "eager_input_streaming" not in wired["search_knowledge"]
+
+
+@pytest.mark.parametrize(
+    ("model", "eager"),
+    [
+        ("claude-opus-5-5", True),
+        ("claude-sonnet-5-5", True),
+        ("claude-haiku-5-5", True),
+        ("claude-fable-5-2", True),
+        ("claude-opus-4-8", True),
+        ("claude-opus-4-6", True),
+        ("claude-sonnet-4-6", True),
+        ("us.anthropic.claude-sonnet-4-6", True),
+        ("anthropic/claude-opus-4.6", True),
+        ("claude-sonnet-4-5-20250929", False),
+        ("claude-haiku-4-5-20251001", False),
+        ("anthropic.claude-haiku-4-5-20251001-v1:0", False),
+        ("claude-opus-4-5", False),
+        ("claude-opus-4-1", False),
+        ("claude-3-7-sonnet-latest", False),
+    ],
+)
+def test_eager_input_streaming_only_where_the_model_takes_it(model: str, eager: bool) -> None:
+    """Claude 4.5 and older answer the field with HTTP 400 'Extra inputs are
+    not permitted' (#5256): the direct route, the gateway marker and the
+    proxy pass-through send it only to a model that takes it."""
+    from app.llm.anthropic_provider import _wire_tools
+    from app.llm.model_capabilities import streams_tool_input_eagerly
+    from app.llm.openai_compat import stream_document_tool_inputs
+    from app.tools.base import ToolDefinition
+
+    assert streams_tool_input_eagerly(model) is eager
+    schema = {"type": "object", "properties": {"content": {"type": "string"}}}
+    wired = _wire_tools([ToolDefinition(name="generate_file", description="g", input_schema=schema)], model) or []
+    assert ("eager_input_streaming" in wired[0]) is eager
+    marked = stream_document_tool_inputs([_openai_tool("generate_file")], model) or []
+    assert ("eager_input_streaming" in marked[0]) is eager
+
+
+def _bedrock_params(model: str, names: list[str]) -> dict[str, Any]:
+    from app.llm.bedrock_provider import _apply_tool_input_streaming
+    from app.tools.base import ToolDefinition
+
+    params: dict[str, Any] = {"modelId": model}
+    tools = [ToolDefinition(name=n, description=n, input_schema={"type": "object"}) for n in names]
+    _apply_tool_input_streaming(params, model, tools)
+    return params
+
+
+def test_bedrock_converse_asks_claude_to_stream_document_tool_inputs() -> None:
+    """#5256: Converse has no per-tool field; the beta flag rides in
+    additionalModelRequestFields for a Claude model that takes it, never for
+    an older Claude, another family or a request without a document tool."""
+    flag = "fine-grained-tool-streaming-2025-05-14"
+    params = _bedrock_params("us.anthropic.claude-sonnet-4-6", ["generate_file", "search_knowledge"])
+    assert params["additionalModelRequestFields"] == {"anthropic_beta": [flag]}
+    assert "additionalModelRequestFields" not in _bedrock_params(
+        "global.anthropic.claude-opus-5-5", ["search_knowledge"]
+    )
+    assert "additionalModelRequestFields" not in _bedrock_params(
+        "anthropic.claude-haiku-4-5-20251001-v1:0", ["generate_file"]
+    )
+    assert "additionalModelRequestFields" not in _bedrock_params("amazon.nova-pro-v1:0", ["generate_file"])
+    assert "additionalModelRequestFields" not in _bedrock_params(
+        "mistral.mistral-large-2407-v1:0", ["code_interpreter"]
+    )
+
+    # An existing beta list is kept, the flag added once.
+    from app.llm.bedrock_provider import _apply_tool_input_streaming
+    from app.tools.base import ToolDefinition
+
+    kept: dict[str, Any] = {"additionalModelRequestFields": {"anthropic_beta": ["other", flag]}}
+    tool = ToolDefinition(name="edit_file_content", description="e", input_schema={"type": "object"})
+    _apply_tool_input_streaming(kept, "us.anthropic.claude-opus-4-8", [tool])
+    assert kept["additionalModelRequestFields"]["anthropic_beta"] == ["other", flag]
+
+
+async def test_bedrock_stream_hands_tool_input_deltas_to_the_artifact_stream(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#5256: the Bedrock loop accumulated ``toolUse`` input but never reported
+    it, so the live document view stayed empty on Bedrock."""
+    from app.llm import bedrock_provider
+    from app.llm.base import ChatMessage
+    from app.tools.artifact_stream import bind_tool_call_delta_sink, reset_tool_call_delta_sink
+    from app.tools.base import ToolDefinition
+
+    events = [
+        {"contentBlockStart": {"start": {"toolUse": {"toolUseId": "t1", "name": "generate_file"}}}},
+        {"contentBlockDelta": {"delta": {"toolUse": {"input": '{"filename": "a.md", '}}}},
+        {"contentBlockDelta": {"delta": {"toolUse": {"input": '"content": "# Hi"}'}}}},
+        {"contentBlockStop": {}},
+        {"messageStop": {"stopReason": "tool_use"}},
+    ]
+    sent: dict[str, Any] = {}
+
+    class _Client:
+        def converse_stream(self, **params: Any) -> dict[str, Any]:
+            sent.update(params)
+            return {"stream": iter(events)}
+
+    provider = bedrock_provider.BedrockProvider.__new__(bedrock_provider.BedrockProvider)
+
+    async def _client() -> _Client:
+        return _Client()
+
+    async def _prepare(messages: Any, tools: Any, model: Any) -> tuple[list, list]:
+        return [], [{"role": "user", "content": [{"text": "hi"}]}]
+
+    monkeypatch.setattr(provider, "_get_client", _client, raising=False)
+    monkeypatch.setattr(provider, "_prepare_request", _prepare, raising=False)
+    monkeypatch.setattr(provider, "default_model", "us.anthropic.claude-sonnet-4-6", raising=False)
+
+    fragments: list[tuple[str, str, str]] = []
+
+    async def _sink(call_id: str, name: str, fragment: str) -> None:
+        fragments.append((call_id, name, fragment))
+
+    token = bind_tool_call_delta_sink(_sink)
+    try:
+        response = await provider.chat_stream_with_tools(
+            [ChatMessage(role="user", content="hi")],
+            [ToolDefinition(name="generate_file", description="g", input_schema={"type": "object"})],
+        )
+    finally:
+        reset_tool_call_delta_sink(token)
+
+    assert [f[2] for f in fragments] == ['{"filename": "a.md", ', '"content": "# Hi"}']
+    assert {(f[0], f[1]) for f in fragments} == {("t1", "generate_file")}
+    assert response.tool_calls[0].arguments == {"filename": "a.md", "content": "# Hi"}
+    assert sent["additionalModelRequestFields"] == {"anthropic_beta": ["fine-grained-tool-streaming-2025-05-14"]}
 
 
 if TYPE_CHECKING:
