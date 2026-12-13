@@ -2682,8 +2682,7 @@ async def apply_organization_import(
 
 
 class ImportJobRequest(ImportRequest):
-    #: The dialog also saves a sync of this import (said on the job, the sync itself is POST /syncs).
-    keep_in_sync: bool = False
+    """An import is the run of a sync (#5308): the job saves (or reuses) a Once sync of it, never a run apart."""
 
 
 class ImportJobResponse(BaseModel):
@@ -2694,7 +2693,8 @@ class ImportJobResponse(BaseModel):
     source: str
     #: ``queued``, ``running``, ``done`` or ``failed``.
     state: str
-    keep_in_sync: bool = False
+    #: The sync this import runs (#5308): listed in Sources, editable to a schedule.
+    sync_id: str | None = None
     queued_at: str | None = None
     started_at: str | None = None
     ended_at: str | None = None
@@ -2715,17 +2715,28 @@ class ImportJobResponse(BaseModel):
 @router.post("/import/jobs", response_model=ImportJobResponse, status_code=202)
 async def start_organization_import(
     body: ImportJobRequest,
+    db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ) -> ImportJobResponse:
     """Start the import of one section from one platform in the background (#5216); answers at once.
 
     The job reads and saves as :func:`apply_organization_import` does, under a hard timeout, and tells
     the administrator when it ends. A run of the same section and source in progress is answered as is
-    (``started`` false): two never overlap.
+    (``started`` false): two never overlap. #5308: the import runs a sync, saved Once unless one of the same
+    section, source and filters exists; its rows carry the sync's id.
     """
     from app.services.inventory import import_jobs as jobs
 
     try:
+        sync_id = await jobs.save_import_sync(
+            db,
+            admin,
+            section=body.section,
+            source=body.source,
+            filters=body.filters,
+            batch_type=body.batch_type,
+            remove_gone=body.remove_gone,
+        )
         job, started = await jobs.start(
             admin,
             section=body.section,
@@ -2733,7 +2744,7 @@ async def start_organization_import(
             filters=body.filters,
             batch_type=body.batch_type,
             remove_gone=body.remove_gone,
-            keep_in_sync=body.keep_in_sync,
+            sync_id=sync_id,
         )
     except jobs.ImportRefusedError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.detail) from None

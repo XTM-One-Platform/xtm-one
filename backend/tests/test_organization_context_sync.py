@@ -103,7 +103,7 @@ def test_an_unknown_time_zone_reads_utc():
     assert str(osync.zone("Nowhere/Land")) == "UTC"
 
 
-def test_a_one_off_sync_runs_at_save_then_has_no_next_run_and_becomes_scheduled_on_edit():
+def test_a_one_off_sync_runs_at_save_then_has_no_next_run_and_becomes_scheduled_on_edit() -> None:
     # #5308: an import is a sync with the schedule once: queued at save, no next run after it, editable to daily.
     owner = uuid.uuid4()
     sync = SimpleNamespace(direction="inbound", outbound_ids={}, excluded_external_ids=[])
