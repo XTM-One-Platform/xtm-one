@@ -24473,7 +24473,7 @@
   "Ticket opened": "Ticket abierto",
   "No ticket was opened": "No se abrió ningún ticket",
   "Open a ticket": "Abrir un ticket",
-  "Set in ticketing targets": "Definido en los destinos de tickets",
+  "Set in CTEM settings > Response > Ticketing targets": "Definido en Ajustes de CTEM > Respuesta > Destinos de tickets",
   "This repository": "Este repositorio",
   "The repository the finding is on": "El repositorio del hallazgo",
   "CTEM case sync target": "Destino de la sincronización de casos CTEM",
