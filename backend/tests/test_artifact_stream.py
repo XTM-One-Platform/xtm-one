@@ -482,6 +482,108 @@ async def test_bedrock_stream_hands_tool_input_deltas_to_the_artifact_stream(mon
     assert sent["additionalModelRequestFields"] == {"anthropic_beta": ["fine-grained-tool-streaming-2025-05-14"]}
 
 
+async def test_chat_completions_route_hands_argument_deltas_to_the_artifact_stream() -> None:
+    """#5266: OpenAI, Azure, Mistral, OpenRouter, vLLM, LiteLLM and the gateway stream
+    ``tool_calls[].function.arguments`` deltas; each one reaches the sink as it comes."""
+    from types import SimpleNamespace
+
+    from app.llm.openai_compat import consume_openai_stream_with_tools
+    from app.tools.base import ToolDefinition
+
+    def _chunk(*, id: str | None = None, name: str | None = None, arguments: str | None = None) -> Any:
+        function = SimpleNamespace(name=name, arguments=arguments)
+        call = SimpleNamespace(index=0, id=id, function=function)
+        delta = SimpleNamespace(content=None, tool_calls=[call], reasoning_content=None)
+        return SimpleNamespace(choices=[SimpleNamespace(delta=delta, finish_reason=None)], usage=None)
+
+    chunks = [
+        _chunk(id="call_1", name="generate_file", arguments='{"filename": "a.md", '),
+        _chunk(arguments='"content": "# Hi"}'),
+    ]
+
+    async def _stream() -> Any:
+        for chunk in chunks:
+            yield chunk
+
+    async def _create(**_params: Any) -> Any:
+        return _stream()
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=_create)))
+    fragments: list[tuple[str, str, str]] = []
+
+    async def _sink(call_id: str, name: str, fragment: str) -> None:
+        fragments.append((call_id, name, fragment))
+
+    token = bind_tool_call_delta_sink(_sink)
+    try:
+        response = await consume_openai_stream_with_tools(
+            client,
+            model="gpt-4o",
+            oai_messages=[{"role": "user", "content": "hi"}],
+            tools=[ToolDefinition(name="generate_file", description="g", input_schema={"type": "object"})],
+        )
+    finally:
+        reset_tool_call_delta_sink(token)
+
+    assert fragments == [
+        ("call_1", "generate_file", '{"filename": "a.md", '),
+        ("call_1", "generate_file", '"content": "# Hi"}'),
+    ]
+    assert response.tool_calls is not None
+    assert response.tool_calls[0].arguments == {"filename": "a.md", "content": "# Hi"}
+
+
+async def test_responses_api_route_hands_argument_deltas_to_the_artifact_stream() -> None:
+    """#5266: a model sent to ``/v1/responses`` with tools streamed its function call
+    arguments as ``response.function_call_arguments.delta`` and the loop dropped them."""
+    from types import SimpleNamespace
+
+    from app.llm.openai_responses import responses_chat
+    from app.tools.base import ToolDefinition
+
+    item = {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "generate_file", "arguments": ""}
+    done = dict(item, arguments='{"filename": "a.md", "content": "# Hi"}')
+    events = [
+        {"type": "response.output_item.added", "item": item},
+        {"type": "response.function_call_arguments.delta", "item_id": "fc_1", "delta": '{"filename": "a.md", '},
+        {"type": "response.function_call_arguments.delta", "item_id": "fc_1", "delta": '"content": "# Hi"}'},
+        {"type": "response.completed", "response": {"output": [done], "status": "completed"}},
+    ]
+
+    async def _stream() -> Any:
+        for event in events:
+            yield event
+
+    class _Responses:
+        async def create(self, **_kwargs: Any) -> Any:
+            return _stream()
+
+    fragments: list[tuple[str, str, str]] = []
+
+    async def _sink(call_id: str, name: str, fragment: str) -> None:
+        fragments.append((call_id, name, fragment))
+
+    token = bind_tool_call_delta_sink(_sink)
+    try:
+        response = await responses_chat(
+            SimpleNamespace(responses=_Responses()),
+            model="gpt-6.2-astra",
+            oai_messages=[{"role": "user", "content": "hi"}],
+            tools=[ToolDefinition(name="generate_file", description="g", input_schema={"type": "object"})],
+            is_retryable=lambda exc: False,
+            stream=True,
+        )
+    finally:
+        reset_tool_call_delta_sink(token)
+
+    assert fragments == [
+        ("call_1", "generate_file", '{"filename": "a.md", '),
+        ("call_1", "generate_file", '"content": "# Hi"}'),
+    ]
+    assert response.tool_calls is not None
+    assert response.tool_calls[0].arguments == {"filename": "a.md", "content": "# Hi"}
+
+
 if TYPE_CHECKING:
     from app.llm.gateway_provider import FiligranGatewayProvider
 
