@@ -67,7 +67,7 @@ from app.llm.tool_markup_recovery import (
     LeakedToolMarkupStream,
     recover_leaked_tool_calls,
 )
-from app.tools.artifact_stream import report_tool_call_delta, tool_call_deltas_wanted
+from app.tools.artifact_stream import STREAMED_INPUT_TOOLS, report_tool_call_delta, tool_call_deltas_wanted
 from app.tools.base import ToolCall, ToolDefinition
 
 logger = logging.getLogger(__name__)
@@ -303,16 +303,26 @@ def _sanitize_input_schema(schema: dict) -> dict:
 
 def _wire_tools(tools: list[ToolDefinition] | None) -> list[dict] | None:
     """The tool definitions as sent: deduplicated by name (last definition
-    wins), schemas sanitized. ``None`` when there are none."""
+    wins), schemas sanitized. ``None`` when there are none.
+
+    A tool whose input is a document the user watches being written
+    (:data:`~app.tools.artifact_stream.STREAMED_INPUT_TOOLS`) carries
+    ``eager_input_streaming``: without it the API buffers and validates each
+    parameter before streaming it, so an 11 KB ``content`` reached the chat
+    panel as one burst at the end of the call (#5248).
+    """
     if not tools:
         return None
     seen: dict[str, dict] = {}
     for t in tools:
-        seen[t.name] = {
+        wire: dict = {
             "name": t.name,
             "description": t.description,
             "input_schema": _sanitize_input_schema(t.input_schema),
         }
+        if t.name in STREAMED_INPUT_TOOLS:
+            wire["eager_input_streaming"] = True
+        seen[t.name] = wire
     return list(seen.values())
 
 

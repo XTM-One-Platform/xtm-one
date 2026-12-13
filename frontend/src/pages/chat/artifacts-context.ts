@@ -24,6 +24,7 @@ import { withBasePath } from "@/lib/base-path";
 import { getToken } from "@/lib/api";
 import {
   ARTIFACT_MAX_CHARS,
+  ARTIFACT_SAVED_EVENT,
   EMPTY_ARTIFACTS,
   artifactLanguage,
   artifactsReducer,
@@ -93,6 +94,11 @@ async function fetchArtifactText(url: string): Promise<string | null> {
   return text.length > ARTIFACT_MAX_CHARS ? null : text;
 }
 
+/** The download route of a file a tool stored in the conversation (`chat.py`, `/files/{id}/download`). */
+function savedFileUrl(fileId: string): string {
+  return `/api/v1/chat/files/${encodeURIComponent(fileId)}/download`;
+}
+
 export interface ChatArtifacts {
   state: ArtifactsState;
   dispatch: (action: ArtifactsAction) => void;
@@ -109,7 +115,6 @@ export function useChatArtifacts(conversationId: string | null): ChatArtifacts {
   useEffect(() => {
     dispatch({ type: "reset" });
   }, [conversationId]);
-  const onProgress = useCallback((frame: ArtifactProgressFrame) => dispatch({ type: "progress", frame }), []);
   const open = useCallback<ArtifactOpener>(async (file, siblings) => {
     if (!file.file_id || !file.download_url || !artifactLanguage(file.filename)) return;
     const others = (siblings ?? []).filter((s) => !!s.file_id && !!s.download_url);
@@ -125,6 +130,18 @@ export function useChatArtifacts(conversationId: string | null): ChatArtifacts {
     if (text === null) return;
     dispatch({ type: "loaded", fileId: file.file_id, filename: file.filename, content: text, open: true });
   }, []);
+  const onProgress = useCallback((frame: ArtifactProgressFrame) => {
+    if (frame.event === ARTIFACT_SAVED_EVENT) {
+      // A tool stored a text file (an edit's revision, a file the code wrote): it opens
+      // as the artifact's next version now, not when the reply ends (#5248).
+      const fileId = typeof frame.file_id === "string" ? frame.file_id : null;
+      const filename = typeof frame.filename === "string" ? frame.filename : null;
+      if (!fileId || !filename) return;
+      void open({ file_id: fileId, filename, download_url: savedFileUrl(fileId) }).catch(() => undefined);
+      return;
+    }
+    dispatch({ type: "progress", frame });
+  }, [open]);
   return useMemo(
     () => ({ state, dispatch, placement, setPlacement, onProgress, open }),
     [state, placement, onProgress, open],
