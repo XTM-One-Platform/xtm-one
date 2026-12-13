@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from app.api.v1 import security_audit
-from app.core.redis import Redis
+from redis.asyncio import Redis
 
 _LOGGER = security_audit.logger.name
 

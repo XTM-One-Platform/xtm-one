@@ -361,7 +361,7 @@ def test_a_phone_gets_only_what_it_wants():
     now = datetime(2026, 10, 20, 12, tzinfo=UTC)
     phone = SimpleNamespace(push_enabled=True, muted_kinds=["reminder"], quiet_hours=None)
     assert (device_wants(phone, "run", now), device_wants(phone, "reminder", now)) == (True, False)
-    assert device_wants(SimpleNamespace(push_enabled=False, muted_kinds=[], quiet_hours=None), "hitl", now) is False
+    assert device_wants(SimpleNamespace(push_enabled=False, muted_kinds=[], quiet_hours=None), "decision", now) is False
 
 
 # ── Sending ──────────────────────────────────────────────────────────────────

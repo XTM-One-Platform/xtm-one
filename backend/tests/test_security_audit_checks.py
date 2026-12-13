@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from app.api.v1 import security_audit
-from app.core.redis import Redis
+from redis.asyncio import Redis
 from app.core.security_controls import STORED_DEFAULTS, UNREADABLE_ROW
 from app.models.channel_bot import ChannelBot
 

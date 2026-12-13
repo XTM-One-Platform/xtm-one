@@ -27,9 +27,10 @@ carries ``awaiting_answer`` and is unread until it is answered, whatever was
 opened, dismissed or marked read (#991).
 
 Every human gate (a paused run, a flow's Ask-user node, a work item's ask) is
-the one ``decision`` kind (#842, S4), presented by :func:`present_decision`;
-its former kinds ``hitl``, ``flow_hitl`` and ``work_item_waiting`` stay readable
-for one release.
+the one ``decision`` kind (#842, S4), presented by :func:`present_decision`.
+Its former kinds ``hitl``, ``flow_hitl`` and ``work_item_waiting`` are gone
+(#5257); a phone that muted one was moved to ``decision`` by migration
+``s5257mutekind01``.
 """
 
 from __future__ import annotations
@@ -64,13 +65,9 @@ BELL_ACTIVITY_TYPES: tuple[str, ...] = (
 
 #: The kinds of notification, in the frontend's ``NotificationKind``. ``decision``
 #: is the one kind the feed writes for a human gate (#842, S4; human-gates.md
-#: section 5): ``hitl``, ``flow_hitl`` and ``work_item_waiting`` stay valid for one
-#: release as its aliases, so muted kinds, persisted rows and installed
-#: companions still read.
+#: section 5).
 NOTIFICATION_KINDS: tuple[str, ...] = (
     "decision",
-    "hitl",
-    "flow_hitl",
     "run",
     "analytics_refresh",
     "flow",
@@ -83,28 +80,16 @@ NOTIFICATION_KINDS: tuple[str, ...] = (
     "reminder",
     "agent_message",
     "run_action_request",
-    "work_item_waiting",
     "builtin_tools_outside_allowlist",
     "dashboard_alert",
     "shared_agent_lending",
     "organization_import",
 )
 
-#: The former decision kinds, read as ``decision`` for one release (#842, S4).
-DECISION_KIND_ALIASES: frozenset[str] = frozenset({"hitl", "flow_hitl", "work_item_waiting"})
-#: The decision kind and its aliases.
-DECISION_KINDS: frozenset[str] = frozenset({"decision", *DECISION_KIND_ALIASES})
+#: The decision kind: every human gate.
+DECISION_KINDS: frozenset[str] = frozenset({"decision"})
 #: The sources a ``decision`` entry comes from (``decision_links.decision_link``).
 DECISION_SOURCES: tuple[str, ...] = ("run", "flow_run", "work_item")
-#: The former kind of each source: a phone that muted it keeps it muted.
-DECISION_ALIAS_BY_SOURCE: dict[str, str] = {"run": "hitl", "flow_run": "flow_hitl", "work_item": "work_item_waiting"}
-
-
-def kind_names(kind: str, source: str | None = None) -> frozenset[str]:
-    """The names a phone may have muted an entry under: its kind, and for a
-    ``decision`` its source's former kind (read for one release, #842 S4)."""
-    alias = DECISION_ALIAS_BY_SOURCE.get(source or "") if kind == "decision" else None
-    return frozenset({kind, alias}) if alias else frozenset({kind})
 
 
 #: Kinds that wait on the person: shown first.
@@ -469,8 +454,8 @@ async def mark_waiting_flow_asks(db: AsyncSession, items: list[NotificationItem]
 
 
 def _is_flow_decision(item: NotificationItem) -> bool:
-    """A decision a flow's Ask-user node asks (``flow_hitl`` read as its alias)."""
-    return item.kind == "flow_hitl" or (item.kind == "decision" and item.source == "flow_run")
+    """A decision a flow's Ask-user node asks."""
+    return item.kind == "decision" and item.source == "flow_run"
 
 
 # ── Read state ───────────────────────────────────────────────────────────────

@@ -124,17 +124,17 @@ async def test_the_library_comes_a_page_at_a_time_searched_and_filtered_on_the_s
             assert len(seen) == len(set(seen)) == _OWN + 2
 
             # The pills, on the whole library.
-            assert (await _get(client, visibility="mine"))["total"] == _OWN
-            mine_shared = await _get(client, visibility="shared")
+            assert (await _get(client, vis="mine"))["total"] == _OWN
+            mine_shared = await _get(client, vis="shared")
             assert [deck["title"] for deck in mine_shared["items"]] == ["Customer roadmap"]
-            company = await _get(client, visibility="company")
+            company = await _get(client, vis="company")
             assert [deck["title"] for deck in company["items"]] == ["Company all hands"]
 
             # Decks or pages, combined with a pill.
             pages = await _get(client, kind="page")
             assert pages["total"] == 2
             assert {deck["kind"] for deck in pages["items"]} == {"page"}
-            assert (await _get(client, kind="deck", visibility="mine"))["total"] == _OWN - 2
+            assert (await _get(client, kind="deck", vis="mine"))["total"] == _OWN - 2
 
             # Every word, any case, in the title or the owner's name.
             board = await _get(client, search="october BOARD")

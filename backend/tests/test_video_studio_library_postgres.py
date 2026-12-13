@@ -221,8 +221,8 @@ async def test_the_videos_come_a_page_at_a_time_searched_and_filtered_on_the_ser
             rest = await _get(client, "/projects", limit=24, offset=24)
             assert len(rest["items"]) == 10 and rest["items"][-1]["title"] == "Explainer 0"
             # The visibility filter and the search run on the whole library.
-            assert (await _get(client, "/projects", visibility="mine"))["total"] == 31
-            assert [i["title"] for i in (await _get(client, "/projects", visibility="shared"))["items"]] == [
+            assert (await _get(client, "/projects", vis="mine"))["total"] == 31
+            assert [i["title"] for i in (await _get(client, "/projects", vis="shared"))["items"]] == [
                 "Orphan reel",
                 "Booth loop",
             ]
@@ -231,7 +231,7 @@ async def test_the_videos_come_a_page_at_a_time_searched_and_filtered_on_the_ser
                 assert [i["title"] for i in (await _get(client, "/projects", search=typed))["items"]] == [
                     "Growth 100%_plan"
                 ]
-            assert [i["title"] for i in (await _get(client, "/projects", visibility="company"))["items"]] == [
+            assert [i["title"] for i in (await _get(client, "/projects", vis="company"))["items"]] == [
                 "Company keynote"
             ]
             assert [i["title"] for i in (await _get(client, "/projects", search="explainer 17"))["items"]] == [
