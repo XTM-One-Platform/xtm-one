@@ -450,6 +450,13 @@ _EXEMPT_PLATFORM_ADMINISTRATION = {
     "save_signals_settings",
     "save_exposure_policy_settings",
     "save_cases_settings",
+    # The ticket behaviours of the cases (#5258): an administrator adding, saving or deleting one
+    # team's stored ticket target and sync fields, and reading the Jira fields and users its dialog
+    # offers; stored configuration and a ticketing read, no model involved, editable with AI off.
+    "create_ticket_behavior",
+    "update_ticket_behavior",
+    "delete_ticket_behavior",
+    "ticket_behavior_sync_options",
     # Settings > Organization (#11533): the platform default of the organization
     # summary cascade; a stored switch reaching no model, editable with AI off.
     "save_organization_context_injection",
