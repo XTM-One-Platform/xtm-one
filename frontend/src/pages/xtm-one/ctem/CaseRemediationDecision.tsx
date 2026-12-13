@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The remediation decision of a case (CTEM-17-UI, gate B `ctem.remediation.decision`):
+ * The remediation decision of a case (CTEM-17-UI, gate B `ctem.remediation.decision`), the Fix chosen step of
+ * the Remediation flow (#5346):
  * decided by policy, waiting for a person, or answered, read from the case's own
  * `gate` events (CTEM-34) and the figure-free option lines of its note. When it
  * waits, the open decision work item (`ctem:remediation:<case>`) is answered on
@@ -12,8 +13,7 @@
  * and no figure. Left out of the page while the case met no remediation gate
  * and wrote no option (#2786); a waiting decision always shows.
  */
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { CASE_SECTION_ICON, CaseCardTitleText } from "./case-icons";
+import type * as React from "react";
 import { WorkItemDecisionCard } from "@/components/work-items/WorkItemDecisionCard";
 import { mayAnswerCaseGate } from "@/lib/ctem-access";
 import type { CtemCaseEvent, CtemCaseGateRecord } from "@/hooks/api/useCtemCasesApi";
@@ -42,8 +42,11 @@ export function CaseRemediationDecision({
   history,
   gates,
   personName,
+  children,
 }: {
   caseId: string;
+  /** What the Fix chosen step adds under the decision (the drafted rules, #5346). */
+  children?: React.ReactNode;
   history: readonly CtemCaseEvent[];
   /** The resolved decision records of the case (#1518); absent on an older API. */
   gates?: readonly CtemCaseGateRecord[];
@@ -77,16 +80,11 @@ export function CaseRemediationDecision({
   // Who answered: their directory name, else "a person", never the raw id.
   const who = gate?.to === "answered" ? ((gate.reason && personName?.(gate.reason)) || t_i18n("a person")) : null;
   const why = gate ? gateReason(gate.reason, gate.to) : null;
-  if (useHideEmptySection(!record && !gate && options.length === 0)) return null;
+  if (useHideEmptySection(!record && !gate && options.length === 0 && !children)) return null;
 
+  // The Fix chosen step of the Remediation flow (#5346): no card of its own, the flow titles it.
   return (
-    <Card data-testid="ctem-case-remediation">
-      <CardHeader>
-        <CardTitle>
-          <CaseCardTitleText icon={CASE_SECTION_ICON.remediation_decision}>{t_i18n("Remediation decision")}</CaseCardTitleText>
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3 content-base">
+    <div className="flex min-w-0 flex-col gap-3" data-testid="ctem-case-remediation">
         {record ? (
           <GateDecisionRecord
             record={record}
@@ -146,7 +144,7 @@ export function CaseRemediationDecision({
         {/* Still open and no decision card to answer it on: the options read as cards. A closed gate (answered,
             passed, expired, cancelled) never lists them, on the card or behind Details: its line says the outcome. */}
         {options.length > 0 && !closed && !(waiting && item && !applying.applying) && <RemediationOptionCards options={options} />}
-      </CardContent>
-    </Card>
+        {children}
+    </div>
   );
 }

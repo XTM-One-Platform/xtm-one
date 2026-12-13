@@ -1,139 +1,205 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * "Mobilization" on a case page (#2061): how the remediation is carried out,
- * a ticket, a change applied through a bound integration under the gate
- * `ctem.production_change`, or both, and for every applied change the
- * integration, its kind, what was pushed, the ids the integration returned and
- * how to revert it. The ticket itself keeps its chip in the page header.
- * The two gates of this step, `ctem.mobilize` and `ctem.production_change`,
- * show their decision here (#2464): the record, and while one waits its open
- * decision on the unified card. Left out of the page while nothing is
- * mobilized and no gate of the step is met (#2786).
+ * The "Remediation" flow of a case page (#2061, one flow since #5346, Sam 13 Dec 2026: "read this as a human"):
+ * the steps read top to bottom, each decided gate as its one-line "Decision taken" tile:
+ *
+ * 1. Fix chosen: the remediation decision (`ctem.remediation.decision`), and the detection rules still drafted;
+ * 2. Ticket: the Mobilize decision (`ctem.mobilize`) and the ticket the case holds;
+ * 3. Production change: its decision (`ctem.production_change`) and, one tile per push, what was deployed: each
+ *    detection rule once (chip, technique, severity, rule id, state) and the revert in words, never a tool name;
+ * 4. Re-test: the re-test the loop started once the ticket was done.
+ *
+ * A step with nothing to show is left out; the whole card is left out while no step has anything (#2786).
  */
+import type * as React from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import type { CtemCaseEvent, CtemCaseGateRecord, CtemCaseTicket } from "@/hooks/api/useCtemCasesApi";
+import type {
+  CtemCaseDetectionRule,
+  CtemCaseEvent,
+  CtemCaseGateRecord,
+  CtemCaseTicket,
+  CtemTicketingTarget,
+} from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
 import { CASE_SECTION_ICON, CaseCardTitleText, CaseFactChip } from "./case-icons";
-import { APPLIED_CHANGE_KIND_LABEL, MOBILIZATION_MODE_LABEL, appliedChanges, mobilizationMode, type AppliedChange } from "./case-mobilization";
+import {
+  APPLIED_CHANGE_KIND_LABEL,
+  MOBILIZATION_GATES,
+  appliedChanges,
+  changeSystem,
+  deployedRules,
+  draftedOnly,
+  humanRevert,
+  idsInWords,
+  pushIsAlertOnly,
+  type AppliedChange,
+  type DeployedRule,
+} from "./case-mobilization";
+import { REMEDIATION_GATE, latestGate, remediationOptionLines } from "./case-gates";
+import { CaseDeployedRules, CaseDraftedRules } from "./CaseDetectionRules";
 import { CaseGateDecision } from "./CaseGateDecision";
+import { CaseRemediationDecision } from "./CaseRemediationDecision";
 import { useHideEmptySection } from "./CaseSectionReason";
+import { CaseTicketChip } from "./case-ticket";
 import { caseDateOptions, gateRecordOf } from "./GateDecisionRecord";
 
-/** The gates of the Mobilize step, in the order they are met. */
-export const MOBILIZATION_GATES = ["ctem.mobilize", "ctem.production_change"] as const;
-
-/** The ids shown before "+N more" (long lists: 8, then the count). */
+/** The ids shown before "+N more" on a push that is not a set of rules. */
 const IDS_SHOWN = 8;
 
-function AppliedChangeRow({ change }: { change: AppliedChange }) {
+function FlowStep({ index, title, testId, children }: { index: number; title: string; testId: string; children: React.ReactNode }) {
+  return (
+    <li className="flex min-w-0 gap-3" data-testid={testId}>
+      <span
+        aria-hidden
+        className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-elevation-subtle content-caption text-default-secondary"
+      >
+        {index}
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <span className="font-medium">{title}</span>
+        {children}
+      </div>
+    </li>
+  );
+}
+
+/** One push, one tile (#5346): its kind, the system it went to, the date, what it deployed, and how to undo it. */
+function AppliedChangeRow({ change, rules }: { change: AppliedChange; rules: DeployedRule[] }) {
   const { t_i18n, intl } = useFormatter();
+  const system = changeSystem(change);
+  const isRules = change.kind === "detection_rule" && rules.length > 0;
   const shown = change.ids.slice(0, IDS_SHOWN);
   const more = change.ids.length - shown.length;
+  const revert = isRules
+    ? t_i18n("Disable or delete rules {ids} in {system}", { ids: idsInWords(change.ids), system })
+    : humanRevert(change.rollback);
   return (
-    <li className="space-y-2 rounded-sm border border-elevation-subtle-soft p-3" data-testid="ctem-case-applied-change">
+    <li className="flex min-w-0 flex-col gap-2 rounded-sm border border-elevation-subtle-soft p-3" data-testid="ctem-case-applied-change">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <CaseFactChip icon={CASE_SECTION_ICON.mobilization} tone="blue" testId="ctem-case-applied-change-kind">
           {change.kind ? t_i18n(APPLIED_CHANGE_KIND_LABEL[change.kind]) : t_i18n("Applied change")}
         </CaseFactChip>
-        {change.integration && (
+        {system && (
           <CaseFactChip icon="network" testId="ctem-case-applied-change-integration">
-            {change.integration}
+            {system}
           </CaseFactChip>
         )}
         {change.at && (
-          <span className="ml-auto whitespace-nowrap text-default-secondary">
-            {intl.formatDate(change.at, caseDateOptions(change.at))}
-          </span>
+          <span className="ml-auto whitespace-nowrap text-default-secondary">{intl.formatDate(change.at, caseDateOptions(change.at))}</span>
         )}
       </div>
-      <dl className="grid grid-cols-[minmax(0,8rem)_minmax(0,1fr)] gap-x-3 gap-y-1">
-        <dt className="text-default-secondary">{t_i18n("Pushed")}</dt>
-        <dd className="min-w-0 whitespace-pre-wrap break-words" data-testid="ctem-case-applied-change-pushed">
-          {change.pushed || t_i18n("None")}
-        </dd>
-        <dt className="text-default-secondary">{t_i18n("Returned ids")}</dt>
-        <dd className="min-w-0" data-testid="ctem-case-applied-change-ids">
-          {shown.length === 0 ? (
-            t_i18n("None")
-          ) : (
-            <span className="flex flex-wrap gap-1">
-              {shown.map((id) => (
-                <code key={id} className="rounded-sm border border-elevation-subtle bg-elevation-default px-2 font-mono-plex content-caption break-all">
-                  {id}
-                </code>
-              ))}
-              {more > 0 && (
-                <span className="text-default-secondary" data-testid="ctem-case-applied-change-more">
-                  {t_i18n("+{count} more", { count: more })}
-                </span>
-              )}
-            </span>
-          )}
-        </dd>
-        <dt className="text-default-secondary">{t_i18n("How to revert")}</dt>
-        <dd className="min-w-0 whitespace-pre-wrap break-words" data-testid="ctem-case-applied-change-rollback">
-          {change.rollback || t_i18n("None")}
-        </dd>
-      </dl>
+      {isRules ? (
+        <CaseDeployedRules rules={rules} alertOnly={pushIsAlertOnly(change)} />
+      ) : (
+        shown.length > 0 && (
+          <span className="flex flex-wrap items-center gap-1" data-testid="ctem-case-applied-change-ids">
+            {shown.map((id) => (
+              <code key={id} className="rounded-sm border border-elevation-subtle bg-elevation-default px-2 font-mono-plex content-caption break-all">
+                {id}
+              </code>
+            ))}
+            {more > 0 && (
+              <span className="text-default-secondary" data-testid="ctem-case-applied-change-more">
+                {t_i18n("+{count} more", { count: more })}
+              </span>
+            )}
+          </span>
+        )
+      )}
+      {revert && (
+        <span className="text-default-secondary" data-testid="ctem-case-applied-change-rollback">
+          {t_i18n("To undo: {revert}", { revert })}
+        </span>
+      )}
     </li>
   );
 }
 
 export function CaseMobilization({
+  caseId,
   history,
   tickets,
+  ticketing,
   gates,
+  rules,
   personName,
 }: {
+  caseId: string;
   history: readonly CtemCaseEvent[];
   tickets: readonly CtemCaseTicket[] | undefined;
+  ticketing?: CtemTicketingTarget;
   /** The resolved decision records of the case (#1518); absent on an older API. */
   gates?: readonly CtemCaseGateRecord[];
+  /** The detection rules drafted on the case (#5194). */
+  rules?: readonly CtemCaseDetectionRule[] | null;
   /** The directory name of a person id, as the case page resolves it. */
   personName?: (id: string) => string | null;
 }) {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, intl } = useFormatter();
   const changes = appliedChanges(history);
-  const mode = mobilizationMode(changes, tickets);
-  const records = MOBILIZATION_GATES.map((key) => gateRecordOf(gates, key)).filter((r): r is CtemCaseGateRecord => r !== null);
-  if (useHideEmptySection(!mode && records.length === 0)) return null;
+  const deployedByChange = changes.map((change) => (change.kind === "detection_rule" ? deployedRules(change, rules) : []));
+  const drafted = draftedOnly(rules, deployedByChange.flat());
+  const mobilize = gateRecordOf(gates, MOBILIZATION_GATES[0]);
+  const production = gateRecordOf(gates, MOBILIZATION_GATES[1]);
+  const hasTicket = (tickets ?? []).some((t) => !t.sync?.retired_at);
+  const retest = history.filter((e) => e.kind === "retest_requested").sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""))[0] ?? null;
+  const hasFix = !!latestGate(history, REMEDIATION_GATE) || !!gateRecordOf(gates, REMEDIATION_GATE) || remediationOptionLines(history).length > 0;
+  const empty = !hasFix && drafted.length === 0 && !mobilize && !hasTicket && !production && changes.length === 0 && !retest;
+  if (useHideEmptySection(empty)) return null;
 
+  // Each step's number among the steps shown, in reading order.
+  const shown = [hasFix || drafted.length > 0, !!mobilize || hasTicket, !!production || changes.length > 0, !!retest];
+  const stepNumber = (step: number) => shown.slice(0, step + 1).filter(Boolean).length;
   return (
     <Card data-testid="ctem-case-mobilization">
       <CardHeader>
         <CardTitle>
-          <CaseCardTitleText icon={CASE_SECTION_ICON.mobilization}>{t_i18n("Mobilization")}</CaseCardTitleText>
+          <CaseCardTitleText icon={CASE_SECTION_ICON.remediation_decision}>{t_i18n("Remediation")}</CaseCardTitleText>
         </CardTitle>
       </CardHeader>
-      <CardContent className="space-y-3 content-base">
-        {records.map((record) => (
-          <CaseGateDecision
-            key={record.key}
-            record={record}
-            history={history}
-            personName={personName}
-            titled
-            testId={`ctem-case-mobilization-gate-${record.key === "ctem.mobilize" ? "mobilize" : "production-change"}`}
-          />
-        ))}
-        {mode && (
-          <>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-default-secondary">{t_i18n("Mode")}</span>
-              <CaseFactChip icon={mode === "ticket" ? "tag" : CASE_SECTION_ICON.mobilization} testId="ctem-case-mobilization-mode">
-                {t_i18n(MOBILIZATION_MODE_LABEL[mode])}
-              </CaseFactChip>
-            </div>
-            {changes.length > 0 && (
-              <ul className="space-y-2" aria-label={t_i18n("Applied changes")}>
-                {changes.map((change, index) => (
-                  <AppliedChangeRow key={`${change.at ?? ""}-${index}`} change={change} />
-                ))}
-              </ul>
-            )}
-          </>
-        )}
+      <CardContent className="content-base">
+        <ol className="flex min-w-0 flex-col gap-4" aria-label={t_i18n("Remediation")}>
+          {(hasFix || drafted.length > 0) && (
+            <FlowStep index={stepNumber(0)} title={t_i18n("Fix chosen")} testId="ctem-case-flow-fix">
+              <CaseRemediationDecision caseId={caseId} history={history} gates={gates} personName={personName}>
+                <CaseDraftedRules rules={drafted} />
+              </CaseRemediationDecision>
+            </FlowStep>
+          )}
+          {(mobilize || hasTicket) && (
+            <FlowStep index={stepNumber(1)} title={t_i18n("Ticket")} testId="ctem-case-flow-ticket">
+              {mobilize && <CaseGateDecision record={mobilize} history={history} personName={personName} testId="ctem-case-mobilization-gate-mobilize" />}
+              {hasTicket && (
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <CaseTicketChip tickets={tickets} ticketing={ticketing} />
+                </div>
+              )}
+            </FlowStep>
+          )}
+          {(production || changes.length > 0) && (
+            <FlowStep index={stepNumber(2)} title={t_i18n("Production change")} testId="ctem-case-flow-production">
+              {production && (
+                <CaseGateDecision record={production} history={history} personName={personName} testId="ctem-case-mobilization-gate-production-change" />
+              )}
+              {changes.length > 0 && (
+                <ul className="flex min-w-0 flex-col gap-2" aria-label={t_i18n("Applied changes")}>
+                  {changes.map((change, i) => (
+                    <AppliedChangeRow key={`${change.at ?? ""}-${i}`} change={change} rules={deployedByChange[i]} />
+                  ))}
+                </ul>
+              )}
+            </FlowStep>
+          )}
+          {retest && (
+            <FlowStep index={stepNumber(3)} title={t_i18n("Re-test")} testId="ctem-case-flow-retest">
+              <span className="flex min-w-0 flex-wrap items-center gap-2">
+                <span>{t_i18n("Re-test started: the ticket is done")}</span>
+                {retest.at && <span className="ml-auto whitespace-nowrap text-default-secondary">{intl.formatDate(retest.at, caseDateOptions(retest.at))}</span>}
+              </span>
+            </FlowStep>
+          )}
+        </ol>
       </CardContent>
     </Card>
   );
