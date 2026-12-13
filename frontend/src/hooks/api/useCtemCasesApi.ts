@@ -335,9 +335,6 @@ export interface CtemCaseEvent {
   autonomy?: string;
   actor_type?: "person" | "agent" | "system";
   actor_name?: string | null;
-  /** #5355: an owner event's previous and new owner by name (a person or a team); absent on an older API. */
-  from_name?: string | null;
-  to_name?: string | null;
   headline?: string | null;
   refs?: { kind: "task" | "run" | "item"; id: string; full: boolean }[];
   /** A waiting gate: its later answer, null while it still waits. */
@@ -685,6 +682,27 @@ interface CtemCaseScoping {
   at: string;
 }
 
+/** One source the agent read for its exposure verdict (#5355), as it wrote it. */
+interface CtemCaseExposureSource {
+  name: string;
+  /** When it was read (ISO-8601), null when not stated. */
+  read_at: string | null;
+  /** The period read ("30 days"), null when not stated. */
+  window: string | null;
+  result: string;
+}
+
+/**
+ * What the agent read for the newest exposure verdict (#5355, `exposure_read_of` in
+ * backend/app/services/ctem_cases_view.py): `recorded` false for a verdict written without it.
+ */
+export interface CtemCaseExposureRead {
+  recorded: boolean;
+  sources: CtemCaseExposureSource[];
+  unreadable: { name: string; reason: string }[];
+  at: string;
+}
+
 /** A detection rule the detection desk drafted on a case (backend ctem_cases_view.detection_rules_of, #5194). */
 export interface CtemCaseDetectionRule {
   /** The detection gap it was drafted for. */
@@ -719,10 +737,6 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   /** The phases of the audit trail in CTEM order (#1490); absent on an API older than #1494. */
   phases?: CtemCasePhase[];
   current_phase?: string | null;
-  /** #5355: the agents that wrote to the case, most active first (the ones the viewer may see); absent on an older API. */
-  workers?: CtemCaseWorker[];
-  /** #5355: the one line of why of the owner (routing version, fallback, who set it); absent on an older API. */
-  owner_route?: CtemCaseOwnerRoute | null;
   /** Absent on an API older than #936. */
   exploitation?: CtemCaseExploitation[];
   /** Null before triage read it; absent on an API older than #1289. */
@@ -745,6 +759,8 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   scenario?: CtemCaseScenario | null;
   /** Null before scoping wrote a verdict; absent on an older API. */
   scoping?: CtemCaseScoping | null;
+  /** What was read for that verdict (#5355): null before scoping wrote a verdict. */
+  exposure_read?: CtemCaseExposureRead | null;
   ticketing?: CtemTicketingTarget;
   /** Upgrade cases only: null when no asset runs the product; absent on an API older than #1252. */
   running_versions?: CtemCaseRunningVersions | null;
@@ -765,21 +781,6 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   owner_contributors?: CtemCaseOwnerContributor[];
 }
 
-/** An agent that wrote to a case (#5355), with how many events it wrote and when last. */
-interface CtemCaseWorker {
-  agent_id: string;
-  name: string;
-  events: number;
-  last_at: string | null;
-}
-
-/** How a case's owner was set (#5355): the routing version, whether it fell back, or the person who set it. */
-export interface CtemCaseOwnerRoute {
-  version: number | null;
-  fallback: boolean | null;
-  set_by: string | null;
-}
-
 /** The platform group owning a case as a team (#2577), carried on the routing basis. */
 export interface CtemCaseOwnerTeam {
   id: string;
@@ -797,9 +798,7 @@ export type CtemCaseOwnerBasis =
   | { kind: "default" }
   | { kind: "decider"; source: "decide_group" | "administrator"; candidates: number }
   | { kind: "kept" }
-  | { kind: "person"; team?: CtemCaseOwnerTeam }
-  /** #5355: a person gave the case to a team. */
-  | { kind: "team"; team_id: string | null };
+  | { kind: "person"; team?: CtemCaseOwnerTeam };
 
 /** Another asset group owner of a case (#2560): a person (`user_id`) or a team (`group_id`, #5271). */
 export interface CtemCaseOwnerContributor {
