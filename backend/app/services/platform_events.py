@@ -372,8 +372,9 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
         "description": (
             "An open work item crossed its due date (services/work_item_past_due.py): raised once per item "
             "and due date by the scheduler tick (a new due_at crossed raises again); scheduled one-offs are "
-            "left out. The payload carries due_at, overdue_seconds and needs_human (an open decision: its "
-            "recipients were reminded, never ask again) and waits_on_case_decision (it waits on an open "
+            "left out. The payload carries due_at, overdue_seconds and needs_human (an open decision: nobody "
+            "is reminded, its card raised at filing is the only notification; never ask again) and "
+            "waits_on_case_decision (it waits on an open "
             "decision of its CTEM case alone, which got a note: file no card, #4388). Filter on owner_agent_id, "
             "correlation_key (starts_with), priority, needs_human or waits_on_case_decision."
         ),
@@ -386,15 +387,6 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "blocked_reason and waiting_since."
         ),
         "filter_keys": _WORK_ITEM_KEYS,
-    },
-    "work_item.needs_human_unseen": {
-        "description": (
-            "A decision gate (needs_human) waited work_item_decision_unseen_hours hours and nobody opened it "
-            "(services/work_item_decision_reach.py): its recipient was reminded in the bell, once per gate, and the "
-            "administrators only when nobody can answer it. The payload carries waiting_since, unseen_hours, "
-            "waits_for_user_id, waits_for_group_ids, reminded_user_ids, no_recipient_reason and notified_admin_ids."
-        ),
-        "filter_keys": (*_WORK_ITEM_KEYS, "unseen_hours"),
     },
     "run.completed": {
         "description": (
