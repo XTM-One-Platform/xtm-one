@@ -90,8 +90,10 @@ function CaseWriters({ writers }: { writers: readonly CaseWriter[] }) {
           <RouterLink to={`/agents/${w.agent_id}`} className="font-medium text-accent hover:underline" data-testid="ctem-case-work-writer">
             {w.name}
           </RouterLink>
-          <span>{t_i18n("{count, plural, one {(# event)} other {(# events)}}", { count: w.events })}</span>
-          {i < writers.length - 1 && <span aria-hidden>,</span>}
+          <span>
+            {t_i18n("{count, plural, one {(# event)} other {(# events)}}", { count: w.events })}
+            {i < writers.length - 1 ? "," : ""}
+          </span>
         </span>
       ))}
     </span>
