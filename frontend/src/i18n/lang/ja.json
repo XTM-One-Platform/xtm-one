@@ -24705,7 +24705,7 @@
   "Disable or delete rules {ids} in {system}": "{system} でルール {ids} を無効化または削除",
   "To undo: {revert}": "元に戻すには: {revert}",
   "Deployed rules": "デプロイ済みのルール",
-  "{total, plural, one {Not playable: {playable} of # technique can run; {reasons}} other {Not playable: {playable} of # techniques can run; {reasons}}}": "{total, plural, other {実行不可: # 件のテクニックのうち実行できるのは {playable} 件; {reasons}}}",
+  "{total, plural, one {Not playable: {playable} of # technique can run} other {Not playable: {playable} of # techniques can run}}": "{total, plural, other {実行不可: # 件のテクニックのうち実行できるのは {playable} 件}}",
   "{count, plural, one {# without a payload} other {# without a payload}}": "{count, plural, other {ペイロードなし # 件}}",
   "{count, plural, one {# disabled for safety} other {# disabled for safety}}": "{count, plural, other {安全のため無効化 # 件}}",
   "{count, plural, one {# no scoped platform can run} other {# no scoped platform can run}}": "{count, plural, other {対象プラットフォームで実行不可 # 件}}"
