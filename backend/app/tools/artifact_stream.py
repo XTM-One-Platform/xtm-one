@@ -20,10 +20,16 @@ model and nothing is added to its prompt.
 
 What this module adds is the live part. A provider streams a tool call's
 arguments as JSON fragments (Anthropic ``input_json_delta``, the OpenAI
-``tool_calls`` deltas); :class:`ArtifactStreamTracker` reads the ``filename``
-and ``content`` string fields of a ``generate_file`` call out of those
-fragments as they arrive and hands throttled ``artifact_progress`` events to
-the chat stream, so the panel opens and fills while the model writes.
+``tool_calls`` deltas); :class:`ArtifactStreamTracker` reads the ``filename``,
+``file_tag`` and ``content`` string fields of a ``generate_file`` call out of
+those fragments as they arrive and hands throttled ``artifact_progress``
+events to the chat stream, so the panel opens and fills while the model
+writes.
+
+Only a file handed to the user opens the panel (#5260): a ``generate_file``
+call whose ``file_tag`` is ``download_file``. A working file (the default
+``file_tag``), the code ``code_interpreter`` runs and the files it writes are
+internal: they stay cards in the message, opened on the user's click.
 
 Each event carries the text added since the previous one (``offset`` +
 ``append``), never the whole text again: a 400 KB artifact costs its own size
@@ -53,23 +59,24 @@ ARTIFACT_PROGRESS_EVENT = "artifact_progress"
 #: model writes them. Set on the tool definition whatever the call, never only
 #: when a panel follows it: the definitions are part of the cached prompt prefix,
 #: and a flag that came and went would cost a cache write per turn (#5248).
-STREAMED_INPUT_TOOLS: frozenset[str] = frozenset({"generate_file", "edit_file_content", "code_interpreter"})
+STREAMED_INPUT_TOOLS: frozenset[str] = frozenset({"generate_file", "edit_file_content"})
 
 #: The string fields the tracker reads out of each followed tool's input.
-#: ``generate_file`` writes an artifact; ``code_interpreter`` streams its code
-#: as a python "working" view (the document it writes lands as an artifact
-#: when the tool returns, :data:`ARTIFACT_SAVED_EVENT`); ``edit_file_content``
-#: marks the open artifact it changes as updating (#5248).
+#: ``generate_file`` writes an artifact, shown only for a ``download_file``
+#: (#5260); ``edit_file_content`` marks the artifact it changes as updating,
+#: which the panel shows only when that artifact is on screen (#5248).
 _FOLLOWED_FIELDS: dict[str, frozenset[str]] = {
-    ARTIFACT_TOOL: frozenset({"filename", "content", "encoding"}),
-    "code_interpreter": frozenset({"code"}),
+    ARTIFACT_TOOL: frozenset({"filename", "content", "encoding", "file_tag"}),
     "edit_file_content": frozenset({"file_id"}),
 }
 
-#: ``kind`` of a progress event that is not an artifact's own text: the code
-#: a tool is writing (``working``) or an edit running on an artifact
-#: (``updating``, keyed by the ``file`` the call names: an id or a file name).
-WORKING_KIND = "working"
+#: The ``file_tag`` of a file handed to the user: the only file that opens the
+#: panel by itself (#5260). Absent or ``working_file``: an internal file.
+USER_FILE_TAG = "download_file"
+
+#: ``kind`` of a progress event that is not an artifact's own text: an edit
+#: running on an artifact (``updating``, keyed by the ``file`` the call names:
+#: an id or a file name).
 UPDATING_KIND = "updating"
 
 #: The tool event a file tool emits when it stored a text file the panel shows
@@ -422,17 +429,18 @@ class ArtifactStreamTracker:
         if state.name == "edit_file_content":
             await self._send_updating(call_id, state, final=final)
             return
-        kind: str | None = None
-        if state.name == "code_interpreter":
-            filename, language, key, kind = None, "python", "code", WORKING_KIND
-        else:
-            # Only a closed file name: a prefix ("data.js" of "data.json") would
-            # announce an artifact the panel keys apart and never finishes.
-            filename = fields.text("filename") if "filename" in fields.closed else None
-            language = artifact_language(filename)
-            key = "content"
-            if language is None or fields.text("encoding") == "base64":
-                return
+        # Only a closed file name: a prefix ("data.js" of "data.json") would
+        # announce an artifact the panel keys apart and never finishes.
+        filename = fields.text("filename") if "filename" in fields.closed else None
+        language = artifact_language(filename)
+        key = "content"
+        if language is None or fields.text("encoding") == "base64":
+            return
+        # A file handed to the user, never a working file (#5260): nothing is
+        # sent before its file_tag closes; a tag written after the content sends
+        # the text so far in one frame, the next ones follow live.
+        if "file_tag" not in fields.closed or fields.text("file_tag").strip().lower() != USER_FILE_TAG:
+            return
         if state.finished:
             return
         now = self._clock()
@@ -452,9 +460,8 @@ class ArtifactStreamTracker:
             "language": language,
             "chars": size,
             "done": final,
+            "file_tag": USER_FILE_TAG,
         }
-        if kind is not None:
-            payload["kind"] = kind
         if too_large:
             payload["too_large"] = True
         else:
