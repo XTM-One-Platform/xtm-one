@@ -284,13 +284,13 @@ class TestCatalogWiring:
         }
         assert len(set(map(tuple, names.values()))) == 1
         assert set(next(iter(names.values()))) == {
-            "message/send",
-            "tasks/get",
-            "tasks/cancel",
-            "tasks/pushNotificationConfig/set",
-            "tasks/pushNotificationConfig/get",
-            "tasks/pushNotificationConfig/list",
-            "tasks/pushNotificationConfig/delete",
+            "SendMessage",
+            "GetTask",
+            "CancelTask",
+            "CreateTaskPushNotificationConfig",
+            "GetTaskPushNotificationConfig",
+            "ListTaskPushNotificationConfigs",
+            "DeleteTaskPushNotificationConfig",
         }
 
     def test_every_provider_has_a_guide_per_direction(self):
