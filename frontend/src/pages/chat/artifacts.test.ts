@@ -222,6 +222,19 @@ describe("artifactsReducer, edit tools", () => {
     expect(after).toBe(s);
     expect(activeArtifact(after)).toBeNull();
   });
+
+  it("stores the revision of an edit whose artifact left the screen, Updating cleared, the panel kept closed", () => {
+    let s = artifactsReducer(EMPTY_ARTIFACTS, { type: "loaded", fileId: "F1", filename: "notes.md", content: "v1", open: true });
+    s = progress(s, { tool: "edit_file_content", tool_call_id: "e1", kind: "updating", file: "f1", done: false });
+    s = artifactsReducer(s, { type: "close" });
+    s = artifactsReducer(s, { type: "saved", fileId: "F2", filename: "notes.md", content: "v2" });
+    expect(activeArtifact(s)).toBeNull();
+    s = artifactsReducer(s, { type: "open", id: "notes.md" });
+    const shown = activeArtifact(s);
+    expect(shown?.artifact.updating).toBe(false);
+    expect(shown?.version.content).toBe("v2");
+    expect(shown?.artifact.versions).toHaveLength(2);
+  });
 });
 
 describe("renderers", () => {

@@ -329,9 +329,11 @@ export function artifactsReducer(state: ArtifactsState, action: ArtifactsAction)
     case "loaded":
       return applyLoaded(state, action);
     case "saved":
-      // A file a tool stored shows only as the next version of the artifact on screen (#5260).
-      if (!state.activeId || state.activeId !== action.filename.trim()) return state;
-      return applyLoaded(state, { ...action, open: true });
+      // A file a tool stored shows only as the next version of the artifact on screen (#5260);
+      // an artifact the panel holds but does not show takes it closed, so its Updating clears.
+      if (state.activeId === action.filename.trim()) return applyLoaded(state, { ...action, open: true });
+      if (!state.artifacts.some((a) => a.id === action.filename.trim())) return state;
+      return applyLoaded(state, { ...action, open: false });
     case "loaded-all":
       return applyLoadedAll(state, action);
     case "open":
