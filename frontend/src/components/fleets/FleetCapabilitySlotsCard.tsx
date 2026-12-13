@@ -377,15 +377,17 @@ export function FleetCapabilitySlotsCard({
     <Button
       type="button"
       variant="outline"
-      // [&>span]:block overrides the Button's [&>span]:inline-flex (tailwind-merge keeps the last):
-      // a flex span drops text-overflow, so the label was cut mid-word with no ellipsis (#5247 UX r2).
-      className="w-[240px] min-w-0 [&>span]:block [&>span]:min-w-0 [&>span]:max-w-full"
+      className="w-[240px] min-w-0 [&>span]:min-w-0 [&>span]:max-w-full"
       asChild
       data-testid={`type-managed-${type.capability}`}
     >
       <Link to={TICKETING_TARGETS_HREF} target={inSetup ? "_blank" : undefined} rel={inSetup ? "noreferrer" : undefined}>
-        {/* The path is long in every catalog: one line, cut with its tip (13bis truncation rule). */}
-        <TruncatedText text={t_i18n("Set in CTEM settings > Response > Ticketing targets")} />
+        {/* The path is long in every catalog: one line, cut with its tip (13bis truncation rule).
+            The plain span takes the Button's [&>span]:inline-flex, so TruncatedText keeps its block
+            box and its ellipsis (a flex box drops text-overflow; #5247 UX round 2). */}
+        <span data-testid={`type-managed-label-${type.capability}`}>
+          <TruncatedText text={t_i18n("Set in CTEM settings > Response > Ticketing targets")} />
+        </span>
       </Link>
     </Button>
   );

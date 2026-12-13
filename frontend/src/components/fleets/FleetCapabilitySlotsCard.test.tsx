@@ -138,9 +138,13 @@ describe("FleetCapabilitySlotsCard", () => {
     expect(screen.queryByText("None connected")).toBeNull();
     const link = screen.getByRole("link", { name: "Set in CTEM settings > Response > Ticketing targets" });
     expect(link.getAttribute("href")).toContain("card=ticketing_targets");
-    // The label span stays a block so the truncate ellipsis shows: the Button's flex span drops it.
-    expect(link.className).toContain("[&>span]:block");
-    expect(link.className).not.toContain("[&>span]:inline-flex");
+    // The label sits in a wrapper span, never as the link's direct child: the Button styles its
+    // direct spans as flex boxes, which drop the ellipsis (#5247 UX round 2).
+    const label = screen.getByTestId("type-managed-label-ticketing");
+    expect(label.parentElement).toBe(link);
+    expect(label).toHaveTextContent("Set in CTEM settings > Response > Ticketing targets");
+    expect(label.firstElementChild).not.toBeNull();
+    expect(label.firstElementChild).toHaveTextContent("Set in CTEM settings > Response > Ticketing targets");
     expect(screen.queryByRole("combobox", { name: "Fleet choice for Ticketing" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Connect one" })).toBeNull();
     fireEvent.click(screen.getByText("Ticketing"));
