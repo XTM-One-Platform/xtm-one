@@ -222,8 +222,9 @@ FINDING_ADVICE: dict[str, str] = {
     ),
     "wait_cycle": "Block the review on the fix item and let the merge wait on the review, or drop one wait.",
     "blocked_chain_stalled": (
-        "Read the chain's end: a decision past its due date, remind the person; a decision answered that did "
-        "not release its chain, reopen it; any other blocker, unblock it or re-point the waits."
+        "Read the chain's end: a decision past its due date, name it in the advisory with a link to its card "
+        "(no reminder); a decision answered that did not release its chain, reopen it; any other blocker, "
+        "unblock it or re-point the waits."
     ),
     "disabled_owner": "Hand the items to an enabled member or cancel them.",
     "oversize_state": (
