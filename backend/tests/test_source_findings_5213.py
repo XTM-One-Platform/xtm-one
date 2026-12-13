@@ -46,6 +46,7 @@ def _row(**over: Any) -> SimpleNamespace:
         "fix_available": None,
         "installed_version": None,
         "fixed_version": None,
+        "cwes": None,
         "state": "open",
         "title": "A flaw",
         "source_link": None,
