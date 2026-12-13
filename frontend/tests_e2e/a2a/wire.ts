@@ -2,8 +2,8 @@
  * The A2A protocol, as a test speaks it.
  *
  * The suite plays the partner directly wherever it can: mint a credential on
- * an inbound registration, exchange it for a bearer, and drive `message/send`,
- * `tasks/get` and `tasks/cancel` over JSON-RPC. That covers most of the
+ * an inbound registration, exchange it for a bearer, and drive `SendMessage`,
+ * `GetTask` and `CancelTask` over JSON-RPC. That covers most of the
  * inbound surface with no model and no agent turn, so it runs in seconds and
  * cannot flake on a model's opinion.
  *
@@ -21,16 +21,21 @@
 import { request, type APIRequestContext, type APIResponse } from '@playwright/test';
 import { SELF, WIRE_HEADERS, type Instance } from './instance';
 
-/** The 0.3 vocabulary. `SendMessage`/`GetTask`/`CancelTask` are the 1.0 spelling of the same three. */
+/** The v1.0 vocabulary, the only one served since #5257: the v0.3 names are refused as unknown methods. */
 export const METHOD = {
-  send: 'message/send',
-  get: 'tasks/get',
-  cancel: 'tasks/cancel',
-  pushSet: 'tasks/pushNotificationConfig/set',
-  pushGet: 'tasks/pushNotificationConfig/get',
-  pushList: 'tasks/pushNotificationConfig/list',
-  pushDelete: 'tasks/pushNotificationConfig/delete',
+  send: 'SendMessage',
+  get: 'GetTask',
+  cancel: 'CancelTask',
+  pushSet: 'CreateTaskPushNotificationConfig',
+  pushGet: 'GetTaskPushNotificationConfig',
+  pushList: 'ListTaskPushNotificationConfigs',
+  pushDelete: 'DeleteTaskPushNotificationConfig',
 } as const;
+
+/** A v1.0 user message: proto-JSON role enum NAME and flat oneof parts, no `kind`. */
+export function userMessage(text: string, messageId: string = `e2e-${crypto.randomUUID()}`) {
+  return { role: 'ROLE_USER', parts: [{ text }], messageId };
+}
 
 export interface JsonRpcEnvelope {
   jsonrpc: '2.0';
@@ -131,10 +136,14 @@ export class PartnerClient {
   }
 
   /**
-   * Submit work. Omitting `configuration` is what makes the send
-   * non-blocking, which is what the suite wants nearly everywhere: the task id
-   * comes back at once and the spec polls, instead of holding a connection
-   * open for the length of an agent run.
+   * Submit work. v1.0 blocks by default, so `returnImmediately` is sent
+   * unless `blocking` is asked for: the suite wants a non-blocking send nearly
+   * everywhere, the task id back at once and the spec polling, instead of a
+   * connection held open for the length of an agent run.
+   *
+   * The `SendMessage` result is a `SendMessageResponse` oneof (`{task}`); it is
+   * unwrapped here so `body.result` is the Task, as `GetTask` answers it. The
+   * envelope itself is asserted in 02-inbound-surface.spec.ts over `rpc`.
    */
   async send(
     text: string,
@@ -147,23 +156,24 @@ export class PartnerClient {
       id?: string | number;
     } = {},
   ): Promise<{ status: number; body: JsonRpcEnvelope }> {
-    const message: Record<string, unknown> = {
-      role: 'user',
-      parts: [{ kind: 'text', text }],
-      messageId: opts.messageId ?? `e2e-${crypto.randomUUID()}`,
-    };
+    const message: Record<string, unknown> = userMessage(text, opts.messageId);
     if (opts.contextId) message.contextId = opts.contextId;
     if (opts.taskId) message.taskId = opts.taskId;
 
     const params: Record<string, unknown> = { message };
     const configuration: Record<string, unknown> = {};
-    if (opts.blocking) configuration.blocking = true;
+    if (!opts.blocking) configuration.returnImmediately = true;
     if (opts.pushNotificationConfig) {
       configuration.pushNotificationConfig = opts.pushNotificationConfig;
     }
     if (Object.keys(configuration).length > 0) params.configuration = configuration;
 
-    return this.rpc(METHOD.send, params, { id: opts.id });
+    const sent = await this.rpc(METHOD.send, params, { id: opts.id });
+    const result = sent.body.result as Record<string, unknown> | undefined;
+    if (result && typeof result === 'object' && result.task && typeof result.task === 'object') {
+      sent.body = { ...sent.body, result: result.task };
+    }
+    return sent;
   }
 
   async getTask(taskId: string, opts: { bearer?: string | null } = {}) {
@@ -252,15 +262,29 @@ export async function requestToken(
   });
 }
 
-/** The state string, from either vocabulary's shape. */
+/**
+ * The state, as the short name the specs compare against.
+ *
+ * v1.0 proto-JSON carries the enum NAME (`TASK_STATE_INPUT_REQUIRED`); the
+ * specs name states the way the platform's own rows and prose do
+ * (`input-required`), so the prefix is dropped and the rest lower-cased and
+ * hyphenated. A spec that pins the wire spelling itself reads `status.state`.
+ */
 export function readState(task: unknown): string | undefined {
   if (!task || typeof task !== 'object') return undefined;
   const status = (task as Record<string, unknown>).status;
   if (status && typeof status === 'object') {
     const state = (status as Record<string, unknown>).state;
-    if (typeof state === 'string') return state;
+    if (typeof state === 'string') return shortState(state);
   }
   return undefined;
+}
+
+/** `TASK_STATE_INPUT_REQUIRED` -> `input-required`; anything else unchanged. */
+function shortState(wire: string): string {
+  return wire.startsWith('TASK_STATE_')
+    ? wire.slice('TASK_STATE_'.length).toLowerCase().replace(/_/g, '-')
+    : wire;
 }
 
 /** Artifacts by name — `delegated-result` is the one most specs are after. */
