@@ -12,7 +12,7 @@ import { type FindingDetailFields, softwareName } from "./finding-detail";
 type SoftwareFields = Pick<FindingDetailFields, "software" | "software_vendor" | "software_product" | "software_ecosystem" | "installed_version">;
 
 /** The Software cell's line: the software then its installed version; empty when the finding names no software. */
-export function softwareLine(f: SoftwareFields): string {
+function softwareLine(f: SoftwareFields): string {
   const name = softwareName(f);
   if (!name) return "";
   const version = (f.installed_version ?? "").trim();
