@@ -93,9 +93,9 @@ def test_a_reorder_moves_without_rewriting_records():
 
 def test_the_compact_profile_dump_keeps_its_text_for_a_single_source_row():
     profile = oc.parse_profile({"primary_assets": [{"name": "Billing", "sources": ["manual"]}]})
-    assert "sources" not in oc.legacy_dump(profile)["primary_assets"][0]
+    assert "sources" not in oc.agent_dump(profile)["primary_assets"][0]
     two = oc.parse_profile({"primary_assets": [{"name": "Billing", "sources": ["opencrq", "manual"]}]})
-    assert oc.legacy_dump(two)["primary_assets"][0]["sources"] == ["opencrq", "manual"]
+    assert oc.agent_dump(two)["primary_assets"][0]["sources"] == ["opencrq", "manual"]
 
 
 def test_the_downgrade_writes_each_primary_asset_back_as_one_entry():
@@ -115,4 +115,5 @@ def test_the_downgrade_writes_each_primary_asset_back_as_one_entry():
     assert module.entry_of(asset, [ocrq, typed])["source"] == "manual"
     only_ocrq = module.entry_of(asset, [ocrq])
     assert (only_ocrq["source"], only_ocrq["external_id"], only_ocrq["opencrq_asset_id"]) == ("opencrq", "x1", "x1")
+    # The release before reads that key; the downgrade writes it for that release alone.
     assert only_ocrq["asset_names"] == ["db-01"]

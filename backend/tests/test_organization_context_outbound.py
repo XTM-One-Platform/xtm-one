@@ -69,7 +69,7 @@ def test_plan_creates_updates_and_deletes_only_what_the_sync_created():
     profile = _profile(
         {"name": "CRM", "criticality": "critical"},
         {"name": "Vault", "criticality": "high"},
-        {"name": "Billing", "criticality": "medium", "opencrq_asset_id": "linked"},
+        {"name": "Billing", "criticality": "medium", "source": "opencrq", "external_id": "linked"},
     )
     assets = [
         {"id": "made-crm", "name": "CRM", "criticality": "high"},
@@ -92,13 +92,13 @@ def test_plan_never_pushes_a_platform_row_back_and_keeps_a_linked_asset_name():
     )
     assets = [{"id": "m1", "name": "Mail (M365)", "criticality": "very_high"}]
     plan = outbound.plan_outbound(profile, assets, {})
-    # The OpenCRQ row reads as linked (legacy id): only its criticality follows the profile.
+    # The OpenCRQ row (source and external_id): only its criticality follows the profile.
     assert plan.update == [("m1", "Mail (M365)", "high")]
     assert plan.skipped == ["Other"] and plan.create == []
 
 
 def test_a_linked_primary_asset_whose_asset_is_gone_is_not_recreated() -> None:
-    plan = outbound.plan_outbound(_profile({"name": "CRM", "opencrq_asset_id": "gone"}), [], {})
+    plan = outbound.plan_outbound(_profile({"name": "CRM", "source": "opencrq", "external_id": "gone"}), [], {})
     assert plan.create == [] and plan.update == [] and plan.delete == []
 
 

@@ -11,15 +11,16 @@ An administrator runs the reconcile on demand
 (``POST /api/v1/inventory/opencrq-sync``, a dry run unless
 ``apply`` is set):
 
-- **link**: a row without ``opencrq_asset_id`` whose name matches one
-  primary asset (case-insensitive, exactly one) gets that asset's id; a typed
-  row stays typed (#1473);
+- **same name**: a row of another source whose name matches one OpenCRQ
+  primary asset (case-insensitive, exactly one) IS that primary asset (the
+  identity merge of #5263, by name): nothing is pulled for it, and the row
+  keeps its source (#1473);
 - **OpenCRQ -> profile**: a primary asset no row names joins the profile by
   the import's rule (criticality = its highest security need), source
   ``opencrq`` keyed on its id;
-- a row whose ``opencrq_asset_id`` OpenCRQ no longer holds is reported,
-  never removed; a row an older build keyed on a SUPPORTING asset is left to
-  the import, which supersedes it;
+- an OpenCRQ row (``source`` ``opencrq``) whose ``external_id`` OpenCRQ no longer
+  holds is the import's (gone, or a row an older build keyed on a SUPPORTING
+  asset): left to the import, which supersedes it, never removed here;
 - nothing is written to OpenCRQ: a primary asset's security needs are its own.
 
 :func:`plan_sync` is the pure rule; :func:`run_sync` reads OpenCRQ through
@@ -132,24 +133,17 @@ def plan_sync(
     pa_rows: list[PrimaryAsset] = []
     claimed: set[str] = set()
     for pa_row in updated.primary_assets:
-        asset_id = pa_row.opencrq_asset_id
-        if asset_id and asset_id not in by_id and pa_row.source == "opencrq":
-            # A row an older build keyed on a SUPPORTING asset: the import supersedes it.
-            pa_rows.append(pa_row)
-            continue
+        asset_id = pa_row.external_id if pa_row.source == "opencrq" else ""
         if not asset_id:
+            # #5263: a row of another source with the name of exactly one OpenCRQ primary asset is that
+            # primary asset (the identity merge is by name): nothing is pulled for it.
             matches = by_name.get(pa_row.name.casefold(), [])
             if len(matches) > 1:
                 plan.ambiguous.append(pa_row.name)
             elif matches:
-                asset_id = str(matches[0]["id"])
-                pa_row = pa_row.model_copy(update={"opencrq_asset_id": asset_id})
-                plan.linked.append((pa_row.name, asset_id))
-        if asset_id:
-            if asset_id in by_id:
-                claimed.add(asset_id)
-            else:
-                plan.stale.append((pa_row.name, asset_id))
+                claimed.add(str(matches[0]["id"]))
+        elif asset_id in by_id:
+            claimed.add(asset_id)
         pa_rows.append(pa_row)
 
     named = {j.name.casefold() for j in pa_rows}

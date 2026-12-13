@@ -341,7 +341,7 @@ def test_a_row_of_the_superseded_supporting_asset_layer_is_removed_and_a_typed_r
     profile = oc.OrganizationProfile(
         primary_assets=[
             oc.PrimaryAsset(name="Mail server", source="opencrq", external_id="s1"),
-            oc.PrimaryAsset(name="Mail", source="manual", opencrq_asset_id="s1"),
+            oc.PrimaryAsset(name="Mail", source="manual"),
         ]
     )
     rows = [imp.opencrq_primary_asset({"id": "p1", "name": "Messaging", "availability": "high"})]
@@ -426,13 +426,15 @@ def test_the_same_import_twice_is_unchanged_the_second_time():
 def test_primary_assets_merge_keeps_links_and_typed_rows() -> None:
     profile = _profile(
         primary_assets=[
-            oc.PrimaryAsset(name="Billing", criticality="high", opencrq_asset_id="1", asset_names=["db-01"]),
+            oc.PrimaryAsset(
+                name="Billing", criticality="high", source="opencrq", external_id="1", asset_names=["db-01"]
+            ),
             oc.PrimaryAsset(name="SCADA", criticality="critical"),
         ]
     )
     rows = [
-        oc.PrimaryAsset(name="Billing", criticality="critical", opencrq_asset_id="1"),
-        oc.PrimaryAsset(name="scada", criticality="critical", opencrq_asset_id="2"),
+        oc.PrimaryAsset(name="Billing", criticality="critical", source="opencrq", external_id="1"),
+        oc.PrimaryAsset(name="scada", criticality="critical", source="opencrq", external_id="2"),
     ]
     plan = imp.plan_import(profile, "primary_assets", "opencrq", imp.ReadResult(rows=rows, total=2))
     assert (plan.updated, plan.skipped) == (["Billing"], ["scada"])

@@ -274,8 +274,8 @@ def plan_outbound(
     """Primary assets -> OpenCRQ supporting assets, the profile the master (no I/O).
 
     A primary asset whose source is a platform (``opencrq`` included) is the platform's
-    row: never pushed back, listed in ``skipped``. A primary asset linked by
-    ``opencrq_asset_id`` keeps its asset's criticality equal to its own. A
+    row: never pushed back, listed in ``skipped``. An OpenCRQ primary asset (``source``
+    ``opencrq``, ``external_id``) keeps its asset's criticality equal to its own. A
     primary asset neither linked nor created yet is created; an asset this sync created
     whose primary asset is gone is deleted.
     """
@@ -287,7 +287,7 @@ def plan_outbound(
     for pa_row in profile.primary_assets:
         key = _key(pa_row.name)
         criticality = TO_OPENCRQ[pa_row.criticality]
-        linked = (pa_row.opencrq_asset_id or "").strip()
+        linked = pa_row.external_id.strip() if pa_row.source == "opencrq" else ""
         if is_platform_source(pa_row.source) and not linked:
             plan.skipped.append(pa_row.name)
             continue
