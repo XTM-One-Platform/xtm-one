@@ -18,11 +18,7 @@
  *   likely exploited, exposure proven, relevant, primary assets, SLA), else the reason its type
  *   stands for. Never empty, never an id (case-header-text.ts guards every text drawn here).
  * - Tiles on the design-system radius (`rounded-sm`, the DS tile of StatsCoverageCard), never a pill.
- * - The Relevance tile opens the relevance panel when the case carries the structured record (#5355):
- *   factors, weights, the qualifying rule and the scorer. The why now names that rule and the decisive
- *   factor or PIR, never the tile's figures again.
  */
-import { useState } from "react";
 import type { IconName } from "@filigran/design-system";
 import { Card, CardContent } from "@/components/ui/card";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
@@ -39,8 +35,6 @@ import { NEXT_ACTION_DIALOG } from "./CasesAttentionBand";
 import { caseAttention, caseOpenedAt } from "./case-attention";
 import { cvssCellText } from "./case-cvss-line";
 import { CaseIcon } from "./case-icons";
-import { CaseRelevancePanel } from "./CaseRelevancePanel";
-import { RELEVANCE_FACTOR_LABEL } from "./relevance-factor-label";
 import {
   type CaseWhyFact,
   type CaseWhyNowReason,
@@ -52,6 +46,7 @@ import {
   caseWhyNowReasons,
   caseWhyTiles,
 } from "./case-why";
+import { CaseExposureTile } from "./CaseExposureRead";
 import { CtemWidgetHeader } from "./CtemWidgetHeader";
 import { FACT_TILE_CLASS } from "./fact-tile";
 import { useCaseAttentionWeights } from "./useCaseAttentionWeights";
@@ -89,9 +84,6 @@ const WHY_NOW_REASON = {
   not_detected: "{count, plural, one {# attack technique ran undetected in a simulation} other {# attack techniques ran undetected in a simulation}} (why now)",
   not_stopped: "a simulated attack was not stopped (why now)",
   relevant: "relevant to us above the bar (why now)",
-  relevant_score: "its relevance score reaches the bar, led by {factor} (why now)",
-  relevant_pir: "the intelligence requirement {pir} qualifies it on its own (why now)",
-  relevant_exploited: "it is exploited in the wild with our exposure proven (why now)",
   primary_assets: "it reaches primary assets (why now)",
   sla_breached: "its SLA is past (why now)",
   sla_soon: "its SLA is close (why now)",
@@ -114,18 +106,13 @@ function caseWhyNowSentence(
   reasons: readonly CaseWhyNowReason[],
   t: Translate,
   locale: string,
-  facts: { undetected: number; nothingMatched: boolean; factor: string; pir: string },
+  facts: { undetected: number; nothingMatched: boolean },
 ): string {
   if (reasons.length === 0) {
     if (facts.nothingMatched) return t("Nothing matched on our assets yet and its relevance is not scored: opened on intelligence alone, the loop is still checking.");
     return t(WHY_NOW_FALLBACK[type]);
   }
-  const words = reasons.map((reason) => {
-    if (reason === "not_detected") return t(WHY_NOW_REASON[reason], { count: facts.undetected });
-    if (reason === "relevant_score") return t(WHY_NOW_REASON[reason], { factor: facts.factor });
-    if (reason === "relevant_pir") return facts.pir ? t(WHY_NOW_REASON[reason], { pir: facts.pir }) : t("an intelligence requirement qualifies it on its own (why now)");
-    return t(WHY_NOW_REASON[reason]);
-  });
+  const words = reasons.map((reason) => (reason === "not_detected" ? t(WHY_NOW_REASON[reason], { count: facts.undetected }) : t(WHY_NOW_REASON[reason])));
   return t("Why now: {reasons}.", { reasons: formatList(words, locale) });
 }
 
@@ -203,13 +190,9 @@ export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseDetail; now
   const { type, facts } = caseWhyFacts(c);
   const why = caseWhyLine(facts, t_i18n, intl.locale);
   const tiles = caseWhyTiles(facts);
-  const relevance = c.scoping?.relevance ?? null;
-  const [relevanceOpen, setRelevanceOpen] = useState(false);
   const whyNow = caseWhyNowSentence(type, caseWhyNowReasons(c, now), t_i18n, intl.locale, {
     undetected: caseUndetectedCount(c),
     nothingMatched: caseNothingMatched(c),
-    factor: relevance?.decisive ? t_i18n(RELEVANCE_FACTOR_LABEL[relevance.decisive]) : "",
-    pir: relevance?.pir?.name ?? "",
   });
   // A CTEM viewer reads why, never gets the next action (#5130).
   const { decide } = useCtemRights();
@@ -247,31 +230,20 @@ export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseDetail; now
           <ul className="flex min-w-0 flex-wrap gap-2" aria-label={t_i18n("Facts")} data-testid="ctem-case-why-tiles">
             {tiles.map((fact) => {
               const tile = factTile(fact, t_i18n, intl.locale);
-              const body = (
+              const face = (
                 <>
                   <CaseIcon name={FACT_ICON[fact.key]} className="text-default-secondary" />
                   <span className="content-caption text-default-secondary">{tile.label}</span>
                   <span className="content-base font-medium">{tile.value}</span>
                 </>
               );
-              // The Relevance tile explains itself when the record is structured (#5355).
-              if (fact.key === "relevance" && relevance) {
+              // The Exposure tile opens what was read for its verdict (#5355).
+              if (fact.key === "exposure") {
                 return (
-                  <li key={fact.key} className="min-w-0">
-                    <button
-                      type="button"
-                      onClick={() => setRelevanceOpen(true)}
-                      aria-haspopup="dialog"
-                      aria-label={t_i18n("{label} {value}: see why", { label: tile.label, value: tile.value })}
-                      className={cn(
-                        "flex min-w-0 items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-elevation-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
-                        FACT_TILE_CLASS,
-                      )}
-                      data-testid={`ctem-case-why-tile-${fact.key}`}
-                    >
-                      {body}
-                      <CaseIcon name="chevron-right" className="text-default-secondary" />
-                    </button>
+                  <li key={fact.key} className="flex min-w-0" data-testid={`ctem-case-why-tile-${fact.key}`}>
+                    <CaseExposureTile read={c.exposure_read} label={tile.label}>
+                      {face}
+                    </CaseExposureTile>
                   </li>
                 );
               }
@@ -281,7 +253,7 @@ export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseDetail; now
                   className={cn("flex min-w-0 items-center gap-2 px-3 py-2", FACT_TILE_CLASS)}
                   data-testid={`ctem-case-why-tile-${fact.key}`}
                 >
-                  {body}
+                  {face}
                 </li>
               );
             })}
@@ -305,16 +277,6 @@ export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseDetail; now
             </span>
           )}
         </p>
-        {relevance && (
-          <CaseRelevancePanel
-            open={relevanceOpen}
-            onOpenChange={setRelevanceOpen}
-            score={c.scoping?.score ?? null}
-            bar={c.scoping?.bar ?? null}
-            relevance={relevance}
-            caseId={c.id}
-          />
-        )}
       </CardContent>
     </Card>
   );
