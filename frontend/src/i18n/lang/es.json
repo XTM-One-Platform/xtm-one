@@ -24618,5 +24618,11 @@
   "The module refused the load.": "El módulo rechazó la carga.",
   "The module refused the token.": "El módulo rechazó el token.",
   "The module could not be reached.": "No se pudo contactar con el módulo.",
-  "Check its Base URL and token in Integrations.": "Compruebe su URL base y su token en Integraciones."
+  "Check its Base URL and token in Integrations.": "Compruebe su URL base y su token en Integraciones.",
+  "Fix available": "Corrección disponible",
+  "Weaknesses (CWE)": "Debilidades (CWE)",
+  "Identity keys": "Claves de identidad",
+  "Fixed on": "Corregido el",
+  "Security advisory": "Aviso de seguridad",
+  "Affected software": "Software afectado"
 }
