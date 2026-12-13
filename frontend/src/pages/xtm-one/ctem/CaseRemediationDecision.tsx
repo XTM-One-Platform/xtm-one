@@ -14,7 +14,6 @@
  */
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CASE_SECTION_ICON, CaseCardTitleText } from "./case-icons";
-import { CaseDetailsDisclosure } from "./CaseDetailsDisclosure";
 import { WorkItemDecisionCard } from "@/components/work-items/WorkItemDecisionCard";
 import { mayAnswerCaseGate } from "@/lib/ctem-access";
 import type { CtemCaseEvent, CtemCaseGateRecord } from "@/hooks/api/useCtemCasesApi";
@@ -65,6 +64,8 @@ export function CaseRemediationDecision({
   const options = remediationOptionLines(history).map(parseRemediationOption);
   // The option the decision chose, by the record (else the case event); a free-text answer chose none.
   const decided = record ? record.status === "answered" || record.status === "passed_automatically" : gate?.to === "answered" || gate?.to === "passed_automatically";
+  // Closed whatever the outcome (answered, passed, expired, cancelled): one line, never an option list.
+  const closed = record ? record.status !== "waiting" : !!gate && gate.to !== "waited";
   const chosenRaw = record?.option?.key ?? (decided ? gate?.evidence : null) ?? null;
   const chosenKey = chosenRaw && !freeTextAnswer(chosenRaw) ? chosenRaw : null;
   // By the option line's key, else (the markdown note writes no key, #4361) the record's label or the note's headline.
@@ -92,13 +93,7 @@ export function CaseRemediationDecision({
             byLabel={gateAnswererName(record, history, personName)}
             optionLabel={chosenLabel}
             applying={applying.phase}
-            // Once decided, the options are not drawn on the card (#4805): the decision line names the chosen one,
-            // the full options stay one click away.
-            details={
-              decided && options.length > 0 ? (
-                <RemediationOptionCards options={options} chosenKey={chosenKey} chosenLabel={chosenLabel} decided />
-              ) : null
-            }
+            // Once decided, the card is one line naming the option picked: no option list, not even behind Details.
             testId="ctem-case-remediation-record"
           />
         ) : !gate ? null : (
@@ -148,16 +143,9 @@ export function CaseRemediationDecision({
             {t_i18n("A person decides it: the decision is in their Waiting for you list.")}
           </p>
         )}
-        {/* While a person can answer, the decision card lists the options; once decided they sit behind Details
-            (#4805): the record's, or this one on an API with no record; otherwise they read as cards. */}
-        {options.length > 0 && !decided && !(waiting && item && !applying.applying) && (
-          <RemediationOptionCards options={options} chosenKey={chosenKey} chosenLabel={chosenLabel} decided={decided} />
-        )}
-        {options.length > 0 && decided && !record && (
-          <CaseDetailsDisclosure toggleTestId="ctem-case-remediation-options-toggle" panelTestId="ctem-case-remediation-options">
-            <RemediationOptionCards options={options} chosenKey={chosenKey} chosenLabel={chosenLabel} decided />
-          </CaseDetailsDisclosure>
-        )}
+        {/* Still open and no decision card to answer it on: the options read as cards. A closed gate (answered,
+            passed, expired, cancelled) never lists them, on the card or behind Details: its line says the outcome. */}
+        {options.length > 0 && !closed && !(waiting && item && !applying.applying) && <RemediationOptionCards options={options} />}
       </CardContent>
     </Card>
   );

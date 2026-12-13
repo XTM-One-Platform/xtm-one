@@ -214,7 +214,6 @@ the call site.
 
 ## Webhook API
 
-- `POST /api/hooks/{agent_id}/{path}` — receives external HTTP POST
 - `POST /api/hooks/providers/{provider}` — the admin OAuth app's webhook; with the "Require verified integration notifications" option on (`INTEGRATION_NOTIFICATIONS_REQUIRE_VERIFICATION`) reaches only assignments bound to an integration on that app (by default every assignment matching the provider and event, the ones the rule would leave out logged and audited) - `integration_state.uses_admin_oauth_app`: the recorded `uses_admin_oauth_credentials`, else the stored client id against the OAuth default's - that the agent owner may use, and for GitHub only integrations recording the delivery's installation or, recording none, whose own token sees it (`_admin_app_integrations` in `webhooks.py`; the token half is `services/github_token_installations.py`: the delivery reads cached answers only and never asks GitHub; an integration whose answer is not cached yet is reached while it is looked up in the background); `_admin_app_integrations_by_assignment` is the one place that hands a delivery over by that rule, shared with `POST /api/v1/integrations/notifications/linkedin` (a LinkedIn delivery, `X-LI-Signature`-checked, goes through the same option and default) - never re-spell it in another route
 - `POST /api/hooks/integrations/{integration_id}` — integration-specific webhook. A `docusign` integration takes DocuSign Connect deliveries here (`webhooks._handle_docusign_connect`): refused with 401 unless one `X-DocuSign-Signature-<n>` is the base64 HMAC-SHA256 of the raw body under one of the integration's `connect_hmac_key` values (no key: every delivery refused), then `services/docusign_connect.dispatch_connect_delivery`; the generic dedup cache and fan-out are not used for it.
 - `POST /api/hooks/integrations/{integration_id}/assignments/{assignment_id}` — integration+assignment webhook
@@ -259,7 +258,7 @@ the call site.
 
 ## MCP Agent Endpoint Detail
 
-- `POST /mcp/user` — MCP Streamable HTTP endpoint (user mode). Authenticated with user API key (`fcp-...`). Exposes user-selected agents (from `User.mcp_exposed_agent_ids`) as MCP tools. Supports JSON-RPC 2.0 methods: `initialize`, `tools/list`, `tools/call`, `ping`; a notification is never dispatched (`202`). Every MCP endpoint reads its body through `v1/mcp_transport.py`: version negotiation, `MCP-Protocol-Version`, batches under 2025-03-26, `Origin` validation, GET / DELETE = 405.
+- `POST /mcp/user` — MCP Streamable HTTP endpoint (user mode). Authenticated with user API key (`fcp-...`). Exposes user-selected agents (from `User.mcp_exposed_agent_ids`) as MCP tools. Supports JSON-RPC 2.0 methods: `server/discover`, `tools/list`, `tools/call` (MCP 2026-07-28 only: `initialize`, `ping`, a batch and an earlier revision are refused); a notification is never dispatched (`202`). Every MCP endpoint reads its body through `v1/mcp_transport.py`: `MCP-Protocol-Version` required, `Origin` validation, GET / DELETE = 405.
 - `POST /mcp/global` — MCP Streamable HTTP endpoint (global mode). Authenticated with platform-wide MCP key (`mcp-...`). Exposes admin-selected agents (from `PlatformSettings.mcp_exposed_agent_ids`) as MCP tools. Same JSON-RPC methods.
 
 ## Activity API Detail

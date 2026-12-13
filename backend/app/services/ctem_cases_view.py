@@ -1561,6 +1561,15 @@ def _event(row: CtemCaseEvent, view: ViewerView) -> dict[str, Any]:
     }
 
 
+def _clean_read(read: dict[str, Any] | None) -> dict[str, Any] | None:
+    """An agent read as the header draws it (#5284): what and agent with no id or internal step."""
+    if read is None:
+        return None
+    from app.services.ctem_case_header_text import clean_header_text, header_text
+
+    return {**read, "what": header_text(read.get("what")), "agent": clean_header_text(read.get("agent")) or None}
+
+
 def case_position(
     events: Iterable[Any], view: ViewerView, owner: object = None, *, state: str | None = None
 ) -> dict[str, Any]:
@@ -1589,7 +1598,7 @@ def case_position(
     del view  # the position of a case is the same for every viewer who sees the case
     rows = [row for row in events if row.kind != VERSIONS_KIND]
     position = audit.position(rows, owner)
-    position["evidence_read"] = agent_evidence_wait(rows)
+    position["evidence_read"] = _clean_read(agent_evidence_wait(rows))
     if state in CLOSED_STATES:
         position["waiting_on"] = None
         position["evidence_read"] = None
@@ -1691,6 +1700,14 @@ _RULE_EXTENSIONS: dict[str, str] = {
     "snort": "rules",
     "eql": "eql",
 }
+
+
+def open_detection_gap_count(gaps: list[dict[str, Any]]) -> int:
+    """The detection gaps of the case with no answer yet (#5284): techniques a simulated attack ran undetected.
+
+    The case header says it as a why-now reason ("N attack techniques not detected"). Pure.
+    """
+    return sum(1 for gap in gaps if not gap.get("answer"))
 
 
 def detection_rules_of(gaps: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1922,9 +1939,12 @@ def threat_package_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     newest = max(packages, key=lambda row: row.at) if packages else None
     if newest is None or not newest.to_value:
         return None
+    from app.services.ctem_case_header_text import clean_header_text
+
     return {
         "grouping_id": newest.to_value,
-        "name": newest.reason,
+        # The threat by its name (#5284): never "CTEM threat package - ... (case <id>)".
+        "name": clean_header_text(newest.reason) or None,
         "url": newest.evidence,
         "coverage_id": newest.from_value,
         "at": newest.at.isoformat() if newest.at else None,
