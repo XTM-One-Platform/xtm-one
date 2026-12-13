@@ -298,11 +298,7 @@ class TestCatalogEntry:
         support ticket. Pinned against ``_OPS_BY_METHOD`` rather than a
         hand-copied list so adding an operation to the surface fails this
         test until the catalog documents it."""
-        from app.a2a.protocol import (
-            _OPS_BY_METHOD,
-            _PUSH_OPS_BY_METHOD,
-            PROTOCOL_VERSION_0_3,
-        )
+        from app.a2a.protocol import _OPS_BY_METHOD, _PUSH_OPS_BY_METHOD
         from app.api.v1.integration_catalog import PROVIDER_CATALOG
 
         listed = {
@@ -311,17 +307,9 @@ class TestCatalogEntry:
                 "available_tools"
             ]
         }
-        # Named by their v0.3 spelling; every served operation appears once.
-        # BOTH vocabularies: the push-notification operations are served on
-        # the same endpoint and are as invokable as a submission.
-        served_v03 = {
-            method
-            for method, (_op, version) in (
-                _OPS_BY_METHOD | _PUSH_OPS_BY_METHOD
-            ).items()
-            if version == PROTOCOL_VERSION_0_3
-        }
-        assert listed == served_v03
+        # Named by their v1.0 method, the only vocabulary served (#5257);
+        # the push-notification operations are served on the same endpoint.
+        assert listed == set(_OPS_BY_METHOD | _PUSH_OPS_BY_METHOD)
         assert {op for _m, (op, _v) in _OPS_BY_METHOD.items()} == {
             "send",
             "get",
@@ -340,39 +328,25 @@ class TestCatalogEntry:
             ]
         }
         assert by_name == {
-            "message/send": "write",
-            "tasks/get": "read",
-            "tasks/cancel": "write",
+            "SendMessage": "write",
+            "GetTask": "read",
+            "CancelTask": "write",
             # Registering or dropping a callback changes what this surface
             # will do unprompted; reading one changes nothing.
-            "tasks/pushNotificationConfig/set": "write",
-            "tasks/pushNotificationConfig/get": "read",
-            "tasks/pushNotificationConfig/list": "read",
-            "tasks/pushNotificationConfig/delete": "write",
+            "CreateTaskPushNotificationConfig": "write",
+            "GetTaskPushNotificationConfig": "read",
+            "ListTaskPushNotificationConfigs": "read",
+            "DeleteTaskPushNotificationConfig": "write",
         }
 
-    def test_every_listed_operation_names_its_v1_alias(self):
-        """Both vocabularies are served and the method name decides the
-        response dialect, so the v1.0 alias must be discoverable from the
-        same row rather than only from the spec."""
-        from app.a2a.protocol import (
-            _OPS_BY_METHOD,
-            _PUSH_OPS_BY_METHOD,
-            PROTOCOL_VERSION_1_0,
-        )
+    def test_no_listed_operation_is_a_v03_method(self):
+        """#5257: the v0.3 vocabulary is refused, so the catalog lists none."""
         from app.api.v1.integration_catalog import PROVIDER_CATALOG
 
-        every = _OPS_BY_METHOD | _PUSH_OPS_BY_METHOD
-        v1_by_op = {
-            op: method
-            for method, (op, version) in every.items()
-            if version == PROTOCOL_VERSION_1_0
-        }
         for tool in PROVIDER_CATALOG[providers.ENTRA_A2A_PROVIDER][
             "available_tools"
         ]:
-            op = every[tool["name"]][0]
-            assert v1_by_op[op] in tool["description"]
+            assert "/" not in tool["name"]
 
 
 class TestLoadEntraPins:
@@ -892,10 +866,9 @@ class TestExposureStatusProjection:
             knowledge_base_ids=[],
             integration_bindings={},
         )
-        for version in ("1.0", "0.3"):
-            card = build_agent_card(agent, exposure, base_url=origin, version=version, app_version="1")
-            flows = card["securitySchemes"]["oauth2ClientCredentials"]["flows"]
-            assert status.token_url == flows["clientCredentials"]["tokenUrl"]
+        card = build_agent_card(agent, exposure, base_url=origin, version="1.0", app_version="1")
+        flows = card["securitySchemes"]["oauth2ClientCredentials"]["flows"]
+        assert status.token_url == flows["clientCredentials"]["tokenUrl"]
         assert status.token_url == f"{origin}/mcp/oauth/token"
 
 

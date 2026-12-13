@@ -577,7 +577,7 @@ test.describe.serial('A2A negatives', () => {
         { jsonrpc: '2.0', id: 1, method: METHOD.send, params: { message: { parts: 'x' } } },
         -32602, 'parts must be an array'],
       ['messageId is absent',
-        { jsonrpc: '2.0', id: 1, method: METHOD.send, params: { message: { parts: [{ kind: 'text', text: 'hi' }] } } },
+        { jsonrpc: '2.0', id: 1, method: METHOD.send, params: { message: { parts: [{ text: 'hi' }] } } },
         -32602, 'messageId is required'],
       // 129 characters. The column is String(128), and the refusal has to
       // land before the dedup claim: reaching the flush would be a DataError,
@@ -585,7 +585,7 @@ test.describe.serial('A2A negatives', () => {
       ['messageId is over the column width',
         {
           jsonrpc: '2.0', id: 1, method: METHOD.send,
-          params: { message: { parts: [{ kind: 'text', text: 'hi' }], messageId: 'x'.repeat(129) } },
+          params: { message: { parts: [{ text: 'hi' }], messageId: 'x'.repeat(129) } },
         },
         -32602, 'messageId must be at most 128 characters'],
     ];
@@ -738,8 +738,8 @@ test.describe.serial('A2A negatives', () => {
     });
     expect(theirs.body.error, 'ownership must not be probeable').toEqual(invented.body.error);
 
-    // Same code, same @type, DIFFERENT message: `message/send` naming an
-    // unknown taskId says "Task not found" where `tasks/get` says "Not
+    // Same code, same @type, DIFFERENT message: `SendMessage` naming an
+    // unknown taskId says "Task not found" where `GetTask` says "Not
     // found". A partner branching on prose sees a distinction the contract
     // says is not there — pinned as observed, and reported as a defect.
     const continued = await partner.send('anything', { taskId: crypto.randomUUID() });
@@ -752,7 +752,7 @@ test.describe.serial('A2A negatives', () => {
     const messageId = `reject-${crypto.randomUUID()}`;
     const { envelope } = await postRaw(wire, cardTokenOf(exposedCardUrl), partner.bearer, {
       jsonrpc: '2.0', id: 1, method: METHOD.send,
-      params: { message: { role: 'user', messageId, parts: [{ kind: 'file', file: { name: 'x.bin' } }] } },
+      params: { message: { role: 'ROLE_USER', messageId, parts: [{ url: 'https://example.invalid/x.bin', filename: 'x.bin' }] } },
     });
     expect(envelope.error).toEqual({
       code: -32005,
@@ -773,7 +773,7 @@ test.describe.serial('A2A negatives', () => {
     test.skip(!available, 'A2A is not licensed on this deployment');
     const cardToken = cardTokenOf(exposedCardUrl);
 
-    // `configuration.pushNotificationConfig` on `message/send` is the second
+    // `configuration.pushNotificationConfig` on `SendMessage` is the second
     // call site of the guard and the easier one to leave unguarded, because
     // the submission succeeds in every other respect. The `pushSet` call site,
     // the scheme refusal and the five-configuration ceiling are in
@@ -792,8 +792,8 @@ test.describe.serial('A2A negatives', () => {
       const { envelope } = await postRaw(wire, cardToken, partner.bearer, {
         jsonrpc: '2.0', id: 1, method: METHOD.send,
         params: {
-          message: { role: 'user', messageId: crypto.randomUUID(), parts: [{ kind: 'text', text: 'hi' }] },
-          configuration: { pushNotificationConfig: { url } },
+          message: { role: 'ROLE_USER', messageId: crypto.randomUUID(), parts: [{ text: 'hi' }] },
+          configuration: { returnImmediately: true, pushNotificationConfig: { url } },
         },
       });
       expect(envelope.error?.code, url).toBe(-32602);
