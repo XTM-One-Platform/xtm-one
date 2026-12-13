@@ -4331,6 +4331,7 @@
   "Open in OpenAEV": "Open in OpenAEV",
   "Open {name} in OpenAEV": "Open {name} in OpenAEV",
   "Open in OpenCTI": "Open in OpenCTI",
+  "Threat package": "Threat package",
   "Open threat package": "Open threat package",
   "Open in a new tab": "Open in a new tab",
   "Open in builder": "Open in builder",
@@ -24709,5 +24710,9 @@
   "{total, plural, one {Not playable: {playable} of # technique can run} other {Not playable: {playable} of # techniques can run}}": "{total, plural, one {Not playable: {playable} of # technique can run} other {Not playable: {playable} of # techniques can run}}",
   "{count, plural, one {# without a payload} other {# without a payload}}": "{count, plural, one {# without a payload} other {# without a payload}}",
   "{count, plural, one {# disabled for safety} other {# disabled for safety}}": "{count, plural, one {# disabled for safety} other {# disabled for safety}}",
-  "{count, plural, one {# no scoped platform can run} other {# no scoped platform can run}}": "{count, plural, one {# no scoped platform can run} other {# no scoped platform can run}}"
+  "{count, plural, one {# no scoped platform can run} other {# no scoped platform can run}}": "{count, plural, one {# no scoped platform can run} other {# no scoped platform can run}}",
+  "Routed by the case routing (version {version}), as a fallback": "Routed by the case routing (version {version}), as a fallback",
+  "Routed by the case routing (version {version})": "Routed by the case routing (version {version})",
+  "Routed by the case routing, as a fallback": "Routed by the case routing, as a fallback",
+  "Routed by the case routing": "Routed by the case routing"
 }
