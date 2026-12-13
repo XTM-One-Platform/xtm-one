@@ -7,14 +7,13 @@
  */
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Icon } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
+import { CompactFigure } from "@/components/ui/compact-figure";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { InfoTip } from "@/components/ui/info-tip";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SettingsField, settingsFieldLabelId } from "@/components/ui/settings-form";
-import { Tip } from "@/components/ui/tooltip";
 import { useToast } from "@/components/ui/toast";
 import { useEveryCtemAddedSource, usePurgeDestinationSource, type DestinationModuleView, type DestinationRun, type DestinationRunPoint } from "@/hooks/api/useCtemSignalsApi";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
@@ -53,7 +52,10 @@ function RunBars({ values, tone, testId }: { values: number[]; tone: string; tes
   );
 }
 
-/** A KPI tile: the figure, its short label, an optional explanation and the bars of the last runs. */
+/**
+ * A KPI tile: the figure (compact, its exact value on hover: UX r1 B4 on #5279), its short label, an optional
+ * explanation and the bars of the last runs. `value` null draws a dash.
+ */
 export function StatTile({
   label,
   value,
@@ -65,7 +67,7 @@ export function StatTile({
   testId,
 }: {
   label: string;
-  value: string;
+  value: number | null;
   tone?: "neutral" | "error";
   info?: string;
   infoLabel?: string;
@@ -73,13 +75,18 @@ export function StatTile({
   barTone?: string;
   testId?: string;
 }) {
+  const n = useNumberFormat();
   return (
     <div className="flex min-w-0 flex-col gap-1 rounded-md border border-elevation-subtle px-2.5 py-2" data-testid={testId} data-tone={tone}>
       <div className="flex min-w-0 items-center gap-1">
-        <span className="min-w-0 break-words content-caption text-default-secondary">{label}</span>
+        <span className="min-w-0 truncate content-caption text-default-secondary" title={label}>
+          {label}
+        </span>
         {info && <InfoTip content={info} label={infoLabel ?? label} className="[&_svg]:size-3.5" />}
       </div>
-      <span className={cn("title-xs tabular-nums", tone === "error" && "text-feedback-error-primary")}>{value}</span>
+      <span className={cn("title-xs", tone === "error" && "text-feedback-error-primary")} data-testid={testId ? `${testId}-value` : undefined}>
+        {value === null ? "-" : <CompactFigure exact={n.exactCount(value)}>{n.count(value)}</CompactFigure>}
+      </span>
       {history && <RunBars values={history} tone={barTone} testId={testId ? `${testId}-bars` : undefined} />}
     </div>
   );
@@ -104,31 +111,12 @@ export function SkippedBar({ skipped }: { skipped: [string, number][] }) {
           <li key={reason} className="flex min-w-0 items-center gap-1.5" data-reason={reason}>
             <span className="size-2 shrink-0 rounded-full" style={{ background: SKIP_TONES[i % SKIP_TONES.length] }} aria-hidden="true" />
             <span className="min-w-0 break-words text-default-secondary">{t_i18n(skipReasonLabel(reason))}</span>
-            <span className="tabular-nums">{n.count(count)}</span>
+            <CompactFigure exact={n.exactCount(count)}>{n.count(count)}</CompactFigure>
           </li>
         ))}
       </ul>
     </div>
   );
-}
-
-/** A small rounded label (a source, the scope, a warning); `tip` explains it on hover and focus. */
-export function Chip({ children, tone = "neutral", tip, testId }: { children: React.ReactNode; tone?: "neutral" | "warning"; tip?: string; testId?: string }) {
-  const chip = (
-    <span
-      className={cn(
-        "inline-flex max-w-full items-center gap-1 rounded-sm border px-2 py-0.5 content-caption",
-        tone === "warning" ? "border-alert-warning bg-alert-warning text-default-primary" : "border-elevation-subtle text-default-secondary",
-        tip && "cursor-help focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus",
-      )}
-      tabIndex={tip ? 0 : undefined}
-      data-testid={testId}
-    >
-      {tone === "warning" && <Icon name="triangle-alert" size={16} className="size-3.5" aria-hidden />}
-      <span className="truncate">{children}</span>
-    </span>
-  );
-  return tip ? <Tip content={tip}>{chip}</Tip> : chip;
 }
 
 /** The cause of a failed run by its kind, said in the person's language; null when the kind is not known. */
@@ -180,7 +168,7 @@ export function RunErrorDialog({ module, run, admin, onClose }: { module: string
           {cause && <p data-testid="ctem-destination-error-cause">{cause}</p>}
           {fixable && (
             <p className="flex flex-wrap items-center gap-x-3 gap-y-1" data-testid="ctem-destination-error-fix">
-              <span>{t_i18n("The last run to {module} failed: check its Base URL and token in Integrations.", { module: name })}</span>
+              <span>{t_i18n("Check its Base URL and token in Integrations.")}</span>
               <Link to="/integrations" className="text-accent hover:underline">
                 {t_i18n("Open Integrations")}
               </Link>

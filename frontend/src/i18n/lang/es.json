@@ -24479,6 +24479,7 @@
   "Findings read": "Hallazgos leídos",
   "Findings reader": "Lectura de hallazgos",
   "Findings skipped": "Hallazgos omitidos",
+  "Skipped findings": "Omitidos",
   "Its findings are read on their own schedule, whatever inventory sync is configured.": "Sus hallazgos se leen con su propia planificación, sea cual sea la sincronización de inventario configurada.",
   "Last read": "Última lectura",
   "Last read failed: {error}": "La última lectura falló: {error}",
@@ -24610,5 +24611,6 @@
   "The module did not answer in time.": "El módulo no respondió a tiempo.",
   "The module refused the load.": "El módulo rechazó la carga.",
   "The module refused the token.": "El módulo rechazó el token.",
-  "The module could not be reached.": "No se pudo contactar con el módulo."
+  "The module could not be reached.": "No se pudo contactar con el módulo.",
+  "Check its Base URL and token in Integrations.": "Compruebe su URL base y su token en Integraciones."
 }

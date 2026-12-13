@@ -3,6 +3,8 @@
 // The OpenCTI destination (#4944): its Edit filters dialog offers the same finding filters as the other modules plus the
 // markings of what it pushes, and its card tells "nothing new" from "nothing found" and says a partial read withdrew nothing.
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -285,6 +287,25 @@ describe("the compact destination card (#5267)", () => {
     renderWithProviders(<SignalsDestinationsTab />);
     expect(await screen.findByTestId("ctem-destination-partial")).toHaveTextContent("Partial read");
     expect(screen.queryByText("The last run read only part of the findings, so it withdrew nothing.")).not.toBeInTheDocument();
+  });
+
+  it("draws a large count compact with its exact value on hover (UX r1 B4 on #5279)", async () => {
+    serve(opencti({ matched: 12900, pushed: 12900, in_scope: 15000, skipped: { no_cve: 1500 } }));
+    renderWithProviders(<SignalsDestinationsTab />);
+    const pushed = await screen.findByTestId("ctem-destination-pushed-value");
+    expect(pushed).toHaveTextContent("12.9K");
+    expect(within(pushed).getByTitle("12,900")).toBeInTheDocument();
+    expect(within(screen.getByTestId("ctem-destination-skipped")).getByTitle("1,500")).toHaveTextContent("1.5K");
+  });
+
+  it("keeps the static chips out of the tab order and draws them with the design system Chip (UX r1 B3 on #5279)", async () => {
+    serve(opencti({ matched: 1, pushed: 1, partial: true }, { finding_providers: ["github"] }));
+    renderWithProviders(<SignalsDestinationsTab />);
+    expect(await screen.findByTestId("ctem-destination-scope-level")).not.toHaveAttribute("tabindex");
+    expect(screen.getByTestId("ctem-destination-partial")).toHaveAttribute("tabindex", "0");
+    for (const file of ["SignalsDestinationsTab.tsx", "DestinationCardParts.tsx"]) {
+      expect(readFileSync(join(__dirname, file), "utf8")).not.toMatch(/export function Chip\b|function Chip\(/);
+    }
   });
 
   it("puts a failed run behind one button whose dialog lists each bundle and names the fix of an auth error", async () => {

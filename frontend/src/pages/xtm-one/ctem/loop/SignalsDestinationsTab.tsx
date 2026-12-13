@@ -14,7 +14,7 @@
  */
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Checkbox, Icon, Radio, RadioGroup, Spinner } from "@filigran/design-system";
+import { Checkbox, Chip, Icon, Radio, RadioGroup, Spinner } from "@filigran/design-system";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -48,7 +48,7 @@ import { useNow } from "@/hooks/useTick";
 import { useFormatter } from "@/i18n";
 import { formatList } from "@/lib/format-list";
 import { formatTimeAgoLine } from "@/lib/relative-time";
-import { Chip, PurgeSourceDialog, RunErrorDialog, SkippedBar, StatTile, failedRunLabel, series } from "./DestinationCardParts";
+import { PurgeSourceDialog, RunErrorDialog, SkippedBar, StatTile, failedRunLabel, series } from "./DestinationCardParts";
 import { FINDING_SCOPES, SCOPE_LABEL, findingScope, moduleName, zeroText, type FindingScope } from "./destination-labels";
 import { DESTINATION_MODULES, DESTINATION_PURPOSE, DESTINATION_STATE_LABEL, type DestinationModule } from "./signals-configuration";
 import { providerDisplayName } from "./signals-sources-model";
@@ -394,6 +394,11 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
   );
 }
 
+/** A fact of the card (scope, a source, a purged source) as a design system Chip; static, so never a tab stop. */
+function FactChip({ label, testId }: { label: string; testId?: string }) {
+  return <Chip label={label} className="max-w-full" title={label} data-testid={testId} />;
+}
+
 /**
  * One destination card (#5267, Sam 13 Dec 2026): a header row (logo, name, state, the last run as a relative time with
  * the exact time in its tooltip, the actions), the last run's counts as KPI tiles with the bars of the last runs, the
@@ -460,12 +465,13 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
   return (
     <Card data-testid="ctem-signals-destination" data-module={module} data-state={state ?? "loading"} className="@container flex flex-col">
       {confirmDialog}
+      {/* UX r1 B1 on #5279: the identity group wraps before it shrinks, so the name never collapses under the actions. */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-elevation-subtle-soft px-4 py-3">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div className="flex min-w-48 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
           <ProviderLogo provider={module} className="size-5 shrink-0" decorative />
-          <h3 className="truncate title-xs">{name}</h3>
+          <h3 className="min-w-0 truncate title-xs">{name}</h3>
           {state && (
-            <Badge variant={STATE_VARIANT[state]} data-testid="ctem-signals-destination-state">
+            <Badge variant={STATE_VARIANT[state]} className="shrink-0 whitespace-nowrap" data-testid="ctem-signals-destination-state">
               {t_i18n(DESTINATION_STATE_LABEL[state])}
             </Badge>
           )}
@@ -532,19 +538,20 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
         )}
         {run && live && everRan && (
           <>
-            <div className="grid grid-cols-3 gap-2 @lg:grid-cols-5" data-testid="ctem-destination-counts">
-              <StatTile label={t_i18n("Findings in scope")} value={typeof run.in_scope === "number" ? n.count(run.in_scope) : "-"} testId="ctem-destination-in-scope" />
-              <StatTile label={t_i18n("Findings pushed")} value={n.count(run.pushed)} history={series(history, "pushed")} testId="ctem-destination-pushed" />
+            {/* UX r1 B6 on #5279: one row of five from a 24rem card; the page grid keeps every card that wide. */}
+            <div className="grid grid-cols-3 gap-2 @sm:grid-cols-5" data-testid="ctem-destination-counts">
+              <StatTile label={t_i18n("Findings in scope")} value={typeof run.in_scope === "number" ? run.in_scope : null} testId="ctem-destination-in-scope" />
+              <StatTile label={t_i18n("Findings pushed")} value={run.pushed} history={series(history, "pushed")} testId="ctem-destination-pushed" />
               <StatTile
                 label={t_i18n("Findings rejected")}
-                value={n.count(run.rejected)}
+                value={run.rejected}
                 tone={run.rejected > 0 ? "error" : "neutral"}
                 history={series(history, "rejected")}
                 barTone="var(--color-feedback-error-primary)"
                 testId="ctem-destination-rejected"
               />
-              <StatTile label={t_i18n("Findings skipped")} value={n.count(skippedTotal)} testId="ctem-destination-skipped-total" />
-              <StatTile label={t_i18n("Findings withdrawn")} value={n.count(run.withdrawn)} history={series(history, "withdrawn")} barTone="var(--color-feedback-neutral-primary)" testId="ctem-destination-withdrawn" />
+              <StatTile label={t_i18n("Skipped findings")} value={skippedTotal} testId="ctem-destination-skipped-total" />
+              <StatTile label={t_i18n("Findings withdrawn")} value={run.withdrawn} history={series(history, "withdrawn")} barTone="var(--color-feedback-neutral-primary)" testId="ctem-destination-withdrawn" />
             </div>
             <SkippedBar skipped={skipped} />
             {!run.error && run.pushed === 0 && typeof run.matched === "number" && (
@@ -560,25 +567,31 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
         )}
         {run && live && (
           <div className="mt-auto flex flex-wrap items-center gap-1.5">
-            <Chip testId="ctem-destination-scope-level">{t_i18n(SCOPE_LABEL[findingScope(view?.filters.finding_scope)])}</Chip>
+            {/* UX r1 B3 on #5279: the design system Chip, as the Sources and Paths tabs draw it; only the partial chip is a tab stop (its tooltip). */}
+            <FactChip label={t_i18n(SCOPE_LABEL[findingScope(view?.filters.finding_scope)])} testId="ctem-destination-scope-level" />
             {sources.length > 0 ? (
               <span className="contents" data-testid="ctem-destination-sources">
                 {sources.map((p) => (
-                  <Chip key={p}>{providerDisplayName(p)}</Chip>
+                  <FactChip key={p} label={providerDisplayName(p)} />
                 ))}
               </span>
             ) : (
-              <Chip>{t_i18n("Every source")}</Chip>
+              <FactChip label={t_i18n("Every source")} />
             )}
             {run.purged_providers.map((p) => (
-              <Chip key={`purged-${p}`} testId="ctem-destination-purged-chip">
-                {t_i18n("{source} purged", { source: providerDisplayName(p) })}
-              </Chip>
+              <FactChip key={`purged-${p}`} label={t_i18n("{source} purged", { source: providerDisplayName(p) })} testId="ctem-destination-purged-chip" />
             ))}
             {run.partial && (
-              <Chip tone="warning" tip={t_i18n("The last run read only part of the findings, so it withdrew nothing.")} testId="ctem-destination-partial">
-                {t_i18n("Partial read")}
-              </Chip>
+              <Tip content={t_i18n("The last run read only part of the findings, so it withdrew nothing.")}>
+                <Chip
+                  label={t_i18n("Partial read")}
+                  severity="medium"
+                  startIcon={<Icon name="triangle-alert" size={16} aria-hidden />}
+                  tabIndex={0}
+                  className="max-w-full cursor-help focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus"
+                  data-testid="ctem-destination-partial"
+                />
+              </Tip>
             )}
             {state === "on" && runStatus && (
               <span className="content-caption text-default-secondary" role="status" data-testid="ctem-destination-run-status">
@@ -586,9 +599,17 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
               </span>
             )}
             {run.error && (
-              <Button size="sm" variant="destructive" className="ml-auto" onClick={() => setShowError(true)} data-testid="ctem-destination-error-button">
-                <Icon name="triangle-alert" size={16} aria-hidden />
-                <span>{failedRunLabel(run, t_i18n, n.count)}</span>
+              // UX r1 B2 and A2 on #5279: never wider than the card (the label truncates, whole in its title), and not the destructive variant.
+              <Button
+                size="sm"
+                variant="secondary"
+                className="ml-auto min-w-0 max-w-full"
+                title={failedRunLabel(run, t_i18n, n.count)}
+                onClick={() => setShowError(true)}
+                data-testid="ctem-destination-error-button"
+              >
+                <Icon name="triangle-alert" size={16} className="shrink-0 text-feedback-error-primary" aria-hidden />
+                <span className="min-w-0 truncate">{failedRunLabel(run, t_i18n, n.count)}</span>
               </Button>
             )}
           </div>
@@ -608,13 +629,14 @@ export function SignalsDestinationsTab() {
   const { data, isError, refetch } = useDestinationModules();
   const byModule = new Map((data?.modules ?? []).map((m) => [m.module, m]));
   return (
-    // The @container makes @3xl:grid-cols-3 apply: three cards side by side at 1080 and 1728 (UX r1 B4 on #4670).
+    // The @container drives the grid: three cards side by side from 72rem (1728), one full-width card per row below
+    // (1080), so a card is never narrower than its row of five tiles (UX r1 B6 on #5279).
     <div className="@container space-y-3" data-testid="ctem-signals-destinations">
       <p className="content-base text-default-secondary">
         {t_i18n("Push the findings of your sources to the other modules of the XTM Platform. Every destination is off by default.")}
       </p>
       {isError && <p className="content-base text-feedback-error-primary">{t_i18n("The destinations could not be read.")}</p>}
-      <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 @6xl:grid-cols-3">
         {DESTINATION_MODULES.map((m) => (
           <DestinationCard key={m} module={m} view={byModule.get(m)} admin={admin} onRetry={() => void refetch()} />
         ))}
