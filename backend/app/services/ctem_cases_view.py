@@ -1897,11 +1897,14 @@ def risk_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
 
 
 def scoping_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
-    """What the case header shows of scoping (#5128): ``{verdict, score, bar, at}`` or ``None``.
+    """What the case header shows of scoping (#5128): ``{verdict, score, bar, at, relevance}`` or ``None``.
 
     The verdict from the newest ``Verdict scoping:`` note; the score and bar from the ``relevance``
     event written with it, at the same instant (#5329): the analyst's structured figures, never the
-    note's wording. A verdict with no relevance record serves no figure. A read path: nothing is written.
+    note's wording. A verdict with no relevance record serves no figure. ``relevance`` is what the
+    relevance panel shows of that record (#5355, ``ctem_case_loop.relevance_explained``): the factors,
+    the qualifying rule, the decisive factor and the scorer; ``None`` without a record, its
+    ``factors`` ``None`` on a record written before they were. A read path: nothing is written.
     """
     from app.services import ctem_case_loop as loop
 
@@ -1913,7 +1916,40 @@ def scoping_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     records = [row for row in events if row.kind == loop.RELEVANCE_KIND and row.at is not None and _aware(row.at) == at]
     relevance = loop.relevance_of(records[-1].evidence) if records else None
     headline = loop.scoping_headline(newest.reason, relevance)
-    return {**headline, "at": at.isoformat()} if headline else None
+    if not headline:
+        return None
+    return {**headline, "at": at.isoformat(), "relevance": loop.relevance_explained(relevance)}
+
+
+def pir_quality(pir: Any) -> dict[str, Any]:
+    """The decisive PIR as the relevance panel names it (#5355): its name and the policy fields left empty.
+
+    ``missing`` lists ``question``, ``owner`` and ``review_cadence`` when the organization left them
+    empty: an input-quality flag the panel shows, never a change to the PIR. Pure.
+    """
+    missing = [name for name in ("question", "owner", "review_cadence") if not str(getattr(pir, name, "") or "").strip()]
+    return {"id": str(getattr(pir, "pir_id", "") or ""), "name": str(getattr(pir, "name", "") or ""), "missing": missing}
+
+
+async def with_scoping_pir(db: Any, body: dict[str, Any]) -> None:
+    """Name the decisive PIR of a case read's relevance and flag its empty policy fields (#5355).
+
+    Reads the stored PIR the relevance record names (``pir_id``) and writes ``pir_quality`` of it on
+    ``body.scoping.relevance.pir``; nothing when the record names no PIR or the PIR is not stored.
+    A read path: nothing is written to the database.
+    """
+    scoping = body.get("scoping")
+    relevance = scoping.get("relevance") if isinstance(scoping, dict) else None
+    pir_id = relevance.get("pir_id") if isinstance(relevance, dict) else None
+    if not pir_id:
+        return
+    from sqlalchemy import select
+
+    from app.models.organization_pir import OrganizationPir
+
+    row = (await db.execute(select(OrganizationPir).where(OrganizationPir.pir_id == pir_id).limit(1))).scalars().first()
+    if row is not None:
+        relevance["pir"] = pir_quality(row)
 
 
 def _data_context_for(events: Any) -> dict[str, Any] | None:
