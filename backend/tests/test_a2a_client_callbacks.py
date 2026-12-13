@@ -466,37 +466,6 @@ class TestTheRowACallbackNeedsExistsBeforeTheCallbackCan:
         assert "except Exception" in src
 
 
-class TestBlockingAndACallbackAreAlternatives:
-    """Also found live. Asking a partner to hold the connection AND to call
-    back asks for the same answer twice, and they cancel out: a held connection
-    means no polling phase, so the grace period has nothing to shorten and the
-    attempt runs to the ceiling — with the callback arriving at a caller that
-    has been waiting for it inline the whole time.
-    """
-
-    def _configuration(self, *, with_callback: bool):
-        from app.a2a.client.delegation import _JsonRpcWire
-
-        wire = _JsonRpcWire(
-            endpoint="https://partner.example/rpc", version="0.3", headers={}
-        )
-        if with_callback:
-            wire.push_config = {"url": "https://us.example/cb", "token": "t"}
-        return wire.configuration() or {}
-
-    def test_an_ordinary_send_still_asks_to_block(self):
-        """Unchanged, and load-bearing: Vertex keeps no task store between
-        requests, so a blocking send is the only way to get an answer from it."""
-        assert self._configuration(with_callback=False).get("blocking") is True
-
-    def test_a_send_that_registers_a_callback_does_not(self):
-        assert "blocking" not in self._configuration(with_callback=True)
-
-    def test_it_still_registers_the_callback(self):
-        configuration = self._configuration(with_callback=True)
-        assert configuration["pushNotificationConfig"]["url"] == "https://us.example/cb"
-
-
 class TestTheCallbackIsRegisteredInThePartnersOwnSpelling:
     """One idea, three spellings. v0.3's JSON-RPC binding says
     ``pushNotificationConfig``, its proto binding named the field
@@ -516,19 +485,6 @@ class TestTheCallbackIsRegisteredInThePartnersOwnSpelling:
         )
         wire.push_config = {"url": "https://us.example/cb", "token": "t"}
         return wire.configuration() or {}
-
-    def test_jsonrpc_v03_keeps_the_json_rpc_spelling(self):
-        from app.a2a.client.delegation import _JsonRpcWire
-
-        cfg = self._configuration(_JsonRpcWire, "0.3")
-        assert cfg["pushNotificationConfig"]["url"] == "https://us.example/cb"
-
-    def test_rest_v03_uses_the_proto_spelling(self):
-        from app.a2a.client.delegation import _RestWire
-
-        cfg = self._configuration(_RestWire, "0.3")
-        assert "pushNotificationConfig" not in cfg
-        assert cfg["pushNotification"]["url"] == "https://us.example/cb"
 
     def test_v10_uses_its_own_and_declines_blocking_out_loud(self):
         """v1.0 inverted the flag AND its default: blocking is what a partner

@@ -270,14 +270,14 @@ class TestV1Dispatch:
         assert body["error"]["code"] == proto.UNSUPPORTED_OPERATION
 
     def test_rate_limit_buckets_on_the_operation_not_the_name(self, monkeypatch):
-        # SendMessage must share message/send's create budget — a second
-        # vocabulary must not be a second allowance.
+        # The v1.0 methods bucket on their operation; a removed v0.3 name is
+        # refused before any budget is spent.
         client, task, seen_ops = _harness(monkeypatch)
         _rpc(client, "SendMessage", _send_params())
         _rpc(client, "message/send", _send_params())
         _rpc(client, "GetTask", {"id": str(task.id)})
         _rpc(client, "tasks/get", {"id": str(task.id)})
-        assert seen_ops == ["send", "send", "get", "get"]
+        assert seen_ops == ["send", None, "get", None]
 
 
 class TestBlockingSend:
@@ -328,46 +328,36 @@ class TestBlockingSend:
         )
         assert parsed.task.status.state == a2a_pb2.TASK_STATE_WORKING
 
-    def test_v03_stays_non_blocking_by_default(self, monkeypatch):
-        # Foundry sends no flag and polls; its measured behaviour must not
-        # change underneath it.
-        client, _, _ = _harness(
+    @pytest.mark.parametrize("method", ["message/send", "tasks/get"])
+    def test_a_removed_v03_method_is_refused(self, monkeypatch, method):
+        # v0.3 is gone: its method names are refused, never served.
+        client, task, _ = _harness(
             monkeypatch,
             states=[proto.A2AState.WORKING, proto.A2AState.COMPLETED],
         )
-        body = _rpc(client, "message/send", _send_params()).json()
-        assert body["result"]["status"]["state"] == "working"
-
-    def test_v03_blocking_true_is_honoured(self, monkeypatch):
-        client, _, _ = _harness(
-            monkeypatch,
-            states=[proto.A2AState.WORKING, proto.A2AState.COMPLETED],
-        )
-        params = _send_params()
-        params["configuration"] = {"blocking": True}
-        body = _rpc(client, "message/send", params).json()
-        assert body["result"]["status"]["state"] == "completed"
+        params = _send_params() if method == "message/send" else {"id": str(task.id)}
+        body = _rpc(client, method, params).json()
+        assert "result" not in body
+        assert body["error"]["code"] == proto.UNSUPPORTED_OPERATION
 
 
 class TestMethodOutranksHeader:
-    def test_v1_method_with_a_legacy_header_answers_in_v1(self, monkeypatch):
-        """The reference SDK sends no version header; anything a proxy or a
-        misconfigured client puts there must not override what the method
-        name proves about the caller's parser."""
+    def test_v1_method_with_the_removed_v03_header_is_refused(self, monkeypatch):
+        """v0.3 is removed: declaring it is a declared-but-unsupported version,
+        refused like any other."""
         client, _, _ = _harness(monkeypatch)
         body = _rpc(
             client, "SendMessage", _send_params(), headers={"A2A-Version": "0.3"}
         ).json()
-        json_format.ParseDict(body["result"], a2a_pb2.SendMessageResponse())
+        assert body["error"]["code"] == proto.VERSION_NOT_SUPPORTED
 
-    def test_legacy_method_with_a_v1_header_answers_in_v03(self, monkeypatch):
+    def test_legacy_method_with_a_v1_header_is_refused(self, monkeypatch):
+        # The v1 header does not resurrect a removed v0.3 method name.
         client, _, _ = _harness(monkeypatch)
         body = _rpc(
             client, "message/send", _send_params(), headers={"A2A-Version": "1.0"}
         ).json()
-        result = body["result"]
-        assert result["kind"] == "task"
-        assert result["status"]["state"] == "completed"
+        assert body["error"]["code"] == proto.UNSUPPORTED_OPERATION
 
     def test_garbage_header_still_refuses(self, monkeypatch):
         # The header keeps its contract even though the method outranks it: a
@@ -377,31 +367,3 @@ class TestMethodOutranksHeader:
             client, "SendMessage", _send_params(), headers={"A2A-Version": "9.9"}
         ).json()
         assert body["error"]["code"] == proto.VERSION_NOT_SUPPORTED
-
-
-class TestV03Regression:
-    def test_legacy_send_is_byte_compatible_with_what_foundry_parsed(
-        self, monkeypatch
-    ):
-        """The v0.3 shapes that survived live Foundry testing must be
-        untouched by the v1.0 work: kind discriminators everywhere, lowercase
-        states, nested file/data part spellings."""
-        client, task, _ = _harness(monkeypatch)
-        result = _rpc(client, "message/send", _send_params()).json()["result"]
-
-        assert result["kind"] == "task"
-        assert result["id"] == str(task.id)
-        assert result["status"]["state"] == "completed"
-        assert result["artifacts"][0]["parts"][0] == {
-            "kind": "text",
-            "text": "the answer",
-        }
-        message = result["status"]["message"]
-        assert message["kind"] == "message"
-        assert message["role"] == "agent"
-        assert result["history"] == [message]
-
-        from a2a.compat.v0_3 import types as v03
-
-        parsed = v03.Task.model_validate(result)
-        assert parsed.status.state is v03.TaskState.completed

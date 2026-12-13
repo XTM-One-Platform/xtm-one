@@ -76,14 +76,11 @@ import {
 } from "./ctem/pqc-compliance";
 import { GATE_LABEL, GATE_OUTCOME_LABEL, GATE_REASON_LABEL, gateReason, gateRowDetail, isGateOutcome, isUserId } from "./ctem/case-gates";
 import { cvssCellText } from "./ctem/case-cvss-line";
-import { CaseRemediationDecision } from "./ctem/CaseRemediationDecision";
 import { CaseAnalystReview } from "./ctem/CaseAnalystReview";
 import { CaseValidation } from "./ctem/CaseValidation";
-import { CaseDetectionRules } from "./ctem/CaseDetectionRules";
 import { CaseCryptoComponents } from "./ctem/CaseCryptoComponents";
 import { CaseDataContext } from "./ctem/CaseDataContext";
 import { CaseRisk } from "./ctem/CaseRisk";
-import { CaseTreatmentPlan } from "./ctem/CaseTreatmentPlan";
 import { CaseMobilization } from "./ctem/CaseMobilization";
 import { CaseDecisions } from "./ctem/CasePhaseSections";
 import { APPLIED_CHANGE_KIND_LABEL, appliedChangeKindLabel, isAppliedChangeKind } from "./ctem/case-mobilization";
@@ -993,14 +990,8 @@ export default function CtemCaseDetail() {
           stalledSince={kase.stalled_since}
         />
 
-        {/* The rules the detection desk drafted, each opened in the artifact dialog (#5194). */}
-        <CaseDetectionRules rules={kase.detection_rules} />
-
-        <CaseRemediationDecision caseId={kase.id} history={kase.history} gates={kase.gates} personName={personName} />
-
-        <CaseTreatmentPlan plan={kase.treatment_plan} />
-
-        <CaseRisk risk={kase.risk} />
+        {/* One Risk card: the treatment plan and the loss figures, each filled as its phase produces it (#5346). */}
+        <CaseRisk risk={kase.risk} plan={kase.treatment_plan} />
 
         {/* The crypto components the inventories stored on the case's assets (#3976): post-quantum cases only. */}
         <CaseCryptoComponents crypto={kase.crypto} />
@@ -1008,7 +999,16 @@ export default function CtemCaseDetail() {
         {/* The data behind the case's asset groups, confirmed before OpenCRQ prices it (#3879): post-quantum cases only. */}
         <CaseDataContext caseId={kase.id} remediationKind={kase.remediation_kind} dataContext={kase.data_context} />
 
-        <CaseMobilization history={kase.history} tickets={kase.tickets} gates={kase.gates} personName={personName} />
+        {/* One Remediation flow: Fix chosen, Ticket, Production change, Re-test; the rules once, by lifecycle (#5346). */}
+        <CaseMobilization
+          caseId={kase.id}
+          history={kase.history}
+          tickets={kase.tickets}
+          ticketing={kase.ticketing}
+          gates={kase.gates}
+          rules={kase.detection_rules}
+          personName={personName}
+        />
 
         {/* The decisions no other section owns, scoping's and the end-of-loop closes, in one card (#2798, #5128). */}
         <CaseDecisions state={kase.state} gates={kase.gates} otherDecisions={kase.other_decisions} history={kase.history} personName={personName} />

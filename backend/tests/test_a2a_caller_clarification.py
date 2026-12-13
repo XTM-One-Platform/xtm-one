@@ -300,7 +300,7 @@ class TestAContinuationStaysOnItsOwnCard:
             json={
                 "jsonrpc": "2.0",
                 "id": "r1",
-                "method": "message/send",
+                "method": "SendMessage",
                 "params": {
                     "message": {
                         "messageId": str(_uuid.uuid4()),
@@ -645,7 +645,7 @@ class TestAnAnswerIsIdempotentLikeASubmission:
             json={
                 "jsonrpc": "2.0",
                 "id": "r1",
-                "method": "message/send",
+                "method": "SendMessage",
                 "params": {
                     "message": {
                         "messageId": message_id,

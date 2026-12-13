@@ -360,7 +360,8 @@ test.describe.serial('The outbound partner registration', () => {
     // state is recorded rather than omitted is the point: silence would read
     // as the stronger claim.
     expect(target.signature_state).toBe('unsigned');
-    expect(['0.3', '1.0']).toContain(target.agreed_protocol_version);
+    // v1.0 is the only version spoken since #5257.
+    expect(target.agreed_protocol_version).toBe('1.0');
     expect(target.transport).toBe('JSONRPC');
     expect(target.card_fingerprint).toBeTruthy();
     expect(target.last_verified_at).toBeTruthy();
