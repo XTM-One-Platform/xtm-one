@@ -54,7 +54,7 @@ PATH_KINDS: dict[str, str] = {
     "control_decay": "misconfiguration",
     "mitigation_regression": "misconfiguration",
 }
-_MAX = {"key": 300, "title": 300, "version": 200, "link": 1000}
+_MAX = {"key": 300, "title": 300, "version": 200, "link": 1000, "vendor": 200, "product": 300}
 #: #5230: the CWE ids one finding keeps (OpenCRQ's ``REPORTED_CWE_IDS_MAX``, opencrq#788, takes as many).
 CWES_MAX = 10
 _CWE = re.compile(r"(?:^|/)cwe-0*(\d{1,7})$", re.IGNORECASE)
@@ -222,10 +222,11 @@ def _without_asset(title: str, assets: Iterable[str]) -> str:
 def main_value(finding: Mapping[str, Any]) -> str:
     """#5242: what one finding is, its asset aside: the primary line of every findings list (pure).
 
-    A vulnerability: its CVE (or advisory) and the installed version; a secret: its type and a short
-    fingerprint; any other kind: the source's own words without the ``on <asset>`` it appends and the type
-    word it starts with (``135.148.64.35:443 (http)``), else the check, rule or location of its key. Never
-    the asset key, unless the finding names nothing else. *finding* is a :func:`to_dict` row.
+    A vulnerability: its CVE (or advisory), the affected software and its installed version (#5293); a
+    secret: its type and a short fingerprint; any other kind: the source's own words without the
+    ``on <asset>`` it appends and the type word it starts with (``135.148.64.35:443 (http)``), else the
+    check, rule or location of its key. Never the asset key, unless the finding names nothing else.
+    *finding* is a :func:`to_dict` row.
     """
     key = str(finding.get("finding_key") or "").strip()
     asset = str(finding.get("asset_key") or "").strip()
@@ -233,8 +234,10 @@ def main_value(finding: Mapping[str, Any]) -> str:
     title = _without_asset(str(finding.get("title") or ""), assets)
     kind = str(finding.get("kind") or "")
     if _CVE.match(key):
+        # #5293: the affected software is named with its version, so a reader knows what the CVE hits.
         version = str(finding.get("installed_version") or "").strip()
-        return f"{key} {version}".strip()
+        product = str(finding.get("software_product") or "").strip()
+        return " ".join(part for part in (key, product, version) if part)
     if kind == "secret":
         # Never a server word for a secret without a title: the client labels the kind (UX A1 on #5245).
         stamp = str(finding.get("secret_fingerprint") or "")[:8]
@@ -312,6 +315,9 @@ class FindingRow:
     fix_available: bool | None = None
     installed_version: str = ""
     fixed_version: str = ""
+    #: #5293: the affected software as its source names it (Defender's vendor and software, a package name).
+    software_vendor: str = ""
+    software_product: str = ""
     cwes: tuple[str, ...] = ()
     title: str = ""
     source_link: str = ""
@@ -332,6 +338,8 @@ class FindingRow:
             "fix_available": self.fix_available,
             "installed_version": self.installed_version or None,
             "fixed_version": self.fixed_version or None,
+            "software_vendor": self.software_vendor or None,
+            "software_product": self.software_product or None,
             "cwes": list(self.cwes) or None,
             "title": self.title or None,
             "source_link": self.source_link or None,
@@ -350,6 +358,7 @@ class FindingRow:
                 "kind": self.kind,
                 "title": self.title,
                 "installed_version": self.installed_version,
+                "software_product": self.software_product,
                 "secret_fingerprint": self.secret_fingerprint,
                 "identity_keys": list(self.identity_keys),
             }
@@ -393,6 +402,8 @@ def from_signal_fields(fields: Mapping[str, Any], *, asset_key: str, trigger_pat
         fix_available=fix_flag if fix_flag is not None else (True if fixed else None),
         installed_version=_text(evidence.get("installed_version"), _MAX["version"]),
         fixed_version=fixed,
+        software_vendor=_text(evidence.get("vendor"), _MAX["vendor"]),
+        software_product=software_product(evidence),
         cwes=cwe_ids(evidence.get("cwes")),
         title=_text(fields.get("label") or evidence.get("summary") or evidence.get("check_name"), _MAX["title"]),
         source_link=_text(evidence.get("finding_url") or evidence.get("link") or evidence.get("url"), _MAX["link"]),
@@ -400,6 +411,14 @@ def from_signal_fields(fields: Mapping[str, Any], *, asset_key: str, trigger_pat
         identity_keys=identity,
         trigger_path=trigger_path,
     )
+
+
+def software_product(evidence: Mapping[str, Any]) -> str:
+    """#5293: the software a finding's evidence names (pure): Defender's ``software``, else the affected package."""
+    named = evidence.get("software")
+    first = named[0] if isinstance(named, list | tuple) and named else named
+    name = first if isinstance(first, str) and first.strip() else evidence.get("affected_package")
+    return _text(name, _MAX["product"])
 
 
 def rows_of_read(
@@ -974,6 +993,8 @@ def filter_clauses(organization_id: uuid.UUID, flt: FindingFilter) -> list[Any]:
                 func.lower(F.asset_key).like(like),
                 func.lower(func.coalesce(F.title, "")).like(like),
                 func.lower(func.coalesce(F.main_value, "")).like(like),
+                func.lower(func.coalesce(F.software_vendor, "")).like(like),
+                func.lower(func.coalesce(F.software_product, "")).like(like),
             )
         )
     return clauses
@@ -1023,6 +1044,8 @@ def _row_dict(row: Any) -> dict[str, Any]:
         "fix_available": row.fix_available,
         "installed_version": row.installed_version,
         "fixed_version": row.fixed_version,
+        "software_vendor": row.software_vendor,
+        "software_product": row.software_product,
         "cwes": list(row.cwes or []),
         "state": row.state,
         "title": row.title,

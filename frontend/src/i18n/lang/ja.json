@@ -24618,5 +24618,11 @@
   "The module refused the load.": "モジュールが負荷を拒否しました。",
   "The module refused the token.": "モジュールがトークンを拒否しました。",
   "The module could not be reached.": "モジュールに接続できませんでした。",
-  "Check its Base URL and token in Integrations.": "インテグレーションでベースURLとトークンを確認してください。"
+  "Check its Base URL and token in Integrations.": "インテグレーションでベースURLとトークンを確認してください。",
+  "Fix available": "修正あり",
+  "Weaknesses (CWE)": "脆弱性の種類 (CWE)",
+  "Identity keys": "識別キー",
+  "Fixed on": "修正日時",
+  "Security advisory": "セキュリティ勧告",
+  "Affected software": "影響を受けるソフトウェア"
 }
