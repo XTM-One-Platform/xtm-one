@@ -686,8 +686,12 @@ interface CtemCaseScoping {
 export interface CtemCaseDetectionRule {
   /** The detection gap it was drafted for. */
   key: string | null;
-  /** Technique and language extension, unique on the case: the artifact's name. */
+  /** What the rule detects, its title and technique, unique on the case: the artifact's name. */
   filename: string;
+  /** The rule's own title (a Sigma `title:`), null when its text names none (#5363). */
+  title?: string | null;
+  /** The severity the rule declares (a Sigma `level:`), null when none. */
+  level?: string | null;
   language: string | null;
   text: string;
   technique: string | null;

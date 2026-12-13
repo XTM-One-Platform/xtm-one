@@ -42,6 +42,7 @@ import { CaseGateDecision } from "./CaseGateDecision";
 import { CaseRemediationDecision } from "./CaseRemediationDecision";
 import { useHideEmptySection } from "./CaseSectionReason";
 import { CaseTicketChip } from "./case-ticket";
+import { CaseIntegrationChip } from "./cases-shared";
 import { caseDateOptions, gateRecordOf } from "./GateDecisionRecord";
 
 /** The ids shown before "+N more" on a push that is not a set of rules. */
@@ -80,11 +81,7 @@ function AppliedChangeRow({ change, rules }: { change: AppliedChange; rules: Dep
         <CaseFactChip icon={CASE_SECTION_ICON.mobilization} tone="blue" testId="ctem-case-applied-change-kind">
           {change.kind ? t_i18n(APPLIED_CHANGE_KIND_LABEL[change.kind]) : t_i18n("Applied change")}
         </CaseFactChip>
-        {system && (
-          <CaseFactChip icon="network" testId="ctem-case-applied-change-integration">
-            {system}
-          </CaseFactChip>
-        )}
+        {system && <CaseIntegrationChip system={system} testId="ctem-case-applied-change-integration" />}
         {change.at && (
           <span className="ml-auto whitespace-nowrap text-default-secondary">{intl.formatDate(change.at, caseDateOptions(change.at))}</span>
         )}
