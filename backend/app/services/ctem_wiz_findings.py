@@ -184,7 +184,7 @@ async def record_findings(
     Each finding is written in its own savepoint (``db.begin_nested()``): one that fails is rolled back alone,
     counted ``failed`` and logged, and the rest of the batch is kept.
     """
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
+    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals, exposure_findings
 
     at = now or datetime.now(UTC)
     pending = ctem_case_loop.PendingEvents()
@@ -231,6 +231,10 @@ async def record_findings(
             counts["failed"] += 1
             continue
         counts["closed"] += closed
+    # #5229: the findings a Wiz webhook wrote for the resolved ids are fixed too (one statement, never raises).
+    await exposure_findings.mark_fixed_at_source(
+        db, organization_id=organization_id, provider=WIZ, external_ids=resolved, now=at
+    )
     return counts, pending
 
 
