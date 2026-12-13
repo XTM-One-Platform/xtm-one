@@ -228,8 +228,10 @@ def test_a_new_event_trigger_is_written_exact(trigger_type):
 
 
 def test_a_new_trigger_names_its_event_under_the_key_every_reader_reads():
-    config = new_trigger_config("integration_event", {"provider": "microsoft", "event_type": "new_email"})
+    config = new_trigger_config("integration_event", {"provider": "microsoft", "event": "new_email"})
     assert config == {"provider": "microsoft", "event": "new_email", EVENT_MATCHING_KEY: EVENT_MATCHING_EXACT}
+    with pytest.raises(ValueError, match="event_type"):
+        new_trigger_config("integration_event", {"provider": "microsoft", "event_type": "new_email"})
 
 
 def test_a_trigger_that_selects_no_event_is_left_as_is():
