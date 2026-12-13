@@ -4327,6 +4327,7 @@
   "Open in OpenAEV": "Abrir en OpenAEV",
   "Open {name} in OpenAEV": "Abrir {name} en OpenAEV",
   "Open in OpenCTI": "Abrir en OpenCTI",
+  "Threat package": "Paquete de amenaza",
   "Open threat package": "Abrir el paquete de amenaza",
   "Open in a new tab": "Abrir en una pestaña nueva",
   "Open in builder": "Abrir en el editor",
@@ -24705,5 +24706,9 @@
   "Rule {id}": "Regla {id}",
   "Disable or delete rules {ids} in {system}": "Desactivar o eliminar las reglas {ids} en {system}",
   "To undo: {revert}": "Para deshacer: {revert}",
-  "Deployed rules": "Reglas desplegadas"
+  "Deployed rules": "Reglas desplegadas",
+  "Routed by the case routing (version {version}), as a fallback": "Asignado por el enrutamiento de casos (versión {version}), como alternativa",
+  "Routed by the case routing (version {version})": "Asignado por el enrutamiento de casos (versión {version})",
+  "Routed by the case routing, as a fallback": "Asignado por el enrutamiento de casos, como alternativa",
+  "Routed by the case routing": "Asignado por el enrutamiento de casos"
 }
