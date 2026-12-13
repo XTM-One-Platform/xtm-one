@@ -248,3 +248,22 @@ async def test_report_without_sink_is_a_no_op_and_sink_errors_never_raise():
     finally:
         reset_tool_call_delta_sink(token)
     assert not tool_call_deltas_wanted()
+
+
+def test_anthropic_streams_the_input_of_document_tools_eagerly():
+    """#5248: without ``eager_input_streaming`` the API buffers a parameter
+    and the panel got an 11 KB document in one burst after 37 s."""
+    from app.llm.anthropic_provider import _wire_tools
+    from app.tools.artifact_stream import STREAMED_INPUT_TOOLS
+    from app.tools.base import ToolDefinition
+
+    schema = {"type": "object", "properties": {"content": {"type": "string"}}}
+    names = [*sorted(STREAMED_INPUT_TOOLS), "search_knowledge"]
+    wired = {
+        t["name"]: t
+        for t in _wire_tools([ToolDefinition(name=n, description=n, input_schema=schema) for n in names]) or []
+    }
+    assert {"generate_file", "edit_file_content", "code_interpreter"} <= STREAMED_INPUT_TOOLS
+    for name in STREAMED_INPUT_TOOLS:
+        assert wired[name]["eager_input_streaming"] is True
+    assert "eager_input_streaming" not in wired["search_knowledge"]

@@ -47,6 +47,14 @@ ARTIFACT_TOOL = "generate_file"
 #: The tool_progress event the chat panel follows.
 ARTIFACT_PROGRESS_EVENT = "artifact_progress"
 
+#: The tools whose input is a document the user watches being written: a
+#: provider that buffers a tool parameter before streaming it (Anthropic, unless
+#: the tool sets ``eager_input_streaming``) is asked to stream these as the
+#: model writes them. Set on the tool definition whatever the call, never only
+#: when a panel follows it: the definitions are part of the cached prompt prefix,
+#: and a flag that came and went would cost a cache write per turn (#5248).
+STREAMED_INPUT_TOOLS: frozenset[str] = frozenset({"generate_file", "edit_file_content", "code_interpreter"})
+
 #: The text formats shown as an artifact, by extension, with the language the
 #: panel renders them in. Images, PDF, DOCX, decks, videos and reports keep
 #: their own preview.
