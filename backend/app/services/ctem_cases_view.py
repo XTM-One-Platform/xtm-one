@@ -1944,6 +1944,30 @@ def scoping_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     return {**headline, "at": at.isoformat()} if headline else None
 
 
+def exposure_read_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
+    """What the agent read for the newest exposure verdict (#5355): ``{recorded, sources, unreadable, at}``.
+
+    The ``exposure_read`` event written with the newest ``Verdict scoping:`` note, at the same
+    instant. A verdict with no such record (a case scoped before #5355) serves ``recorded`` false and
+    empty lists: the panel says the sources were not recorded, never reads them from the note.
+    ``None`` before any scoping verdict. A read path: nothing is written.
+    """
+    from app.services import ctem_case_loop as loop
+
+    notes = [row for row in events if row.kind == "note" and row.at is not None and loop.scoping_verdict(row.reason)]
+    newest = max(notes, key=lambda row: _aware(row.at), default=None)
+    if newest is None:
+        return None
+    at = _aware(newest.at)
+    records = [
+        row for row in events if row.kind == loop.EXPOSURE_READ_KIND and row.at is not None and _aware(row.at) == at
+    ]
+    record = loop.exposure_read_of(records[-1].evidence) if records else None
+    if record is None:
+        return {"recorded": False, "sources": [], "unreadable": [], "at": at.isoformat()}
+    return {"recorded": True, **record, "at": at.isoformat()}
+
+
 def _data_context_for(events: Any) -> dict[str, Any] | None:
     """The data context of a post-quantum case (#3879): the newest suggestion and confirmation."""
     from app.services import ctem_data_context_loop as data_loop
@@ -2210,6 +2234,8 @@ def hydrate(
         "threat_package": threat_package_for(events, view, sla_due_at=case.sla_due_at),
         # The header's scoping verdict and relevance, read from the newest scoping note (#5128).
         "scoping": scoping_of(events),
+        # What the agent read for that verdict, the Exposure tile's panel (#5355).
+        "exposure_read": exposure_read_of(events),
         "scenario": case_scenario.scenario_for(events, view, case.validations),
     }
 
