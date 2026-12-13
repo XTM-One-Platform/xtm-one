@@ -76,45 +76,28 @@ EXEMPTIONS: dict[str, tuple[frozenset[str], str]] = {
         "False either before writing anything or when its guarded UPDATE matched "
         "no row, and every cancel write sits on the True path, which commits",
     ),
-    "GET /api/v1/organization-context/pirs": (
+    "GET /api/v1/organization/pirs": (
         frozenset({"app.integrations.providers.opencti._common._drop_dead_draft"}),
         "the PIR picker's OpenCTI read: _drop_dead_draft marks the plain headers "
         "dict _user_creds builds (setattr on a non-ORM object), never a row of "
         "the request session",
     ),
     # The rows preview plans on current_profile (#1543): a pydantic copy of the profile, never a row.
-    "GET /api/v1/organization-context/syncs/{sync_id}/rows-preview": (
+    "GET /api/v1/inventory/syncs/{sync_id}/rows-preview": (
         frozenset({"app.services.inventory.sources.plan_rows"}),
         "plan_rows edits a model_copy of the OrganizationProfile current_profile answers "
         "(a pydantic model, not an ORM row); the preview saves nothing",
     ),
-    "GET /api/v1/organization-context/sources/{source}/rows-preview": (
+    "GET /api/v1/inventory/sources/{source}/rows-preview": (
         frozenset({"app.services.inventory.sources.plan_rows"}),
         "plan_rows edits a model_copy of the OrganizationProfile current_profile answers "
         "(a pydantic model, not an ORM row); the preview saves nothing",
     ),
     # The import filter picker (#11886) lists the platform's values with the same read.
-    "GET /api/v1/organization-context/import/options": (
+    "GET /api/v1/inventory/import/options": (
         frozenset({"app.integrations.providers.opencti._common._drop_dead_draft"}),
         "the import filter options' OpenCTI read: _drop_dead_draft marks the plain "
         "headers dict _user_creds builds, never a row of the request session",
-    ),
-    # #5251 S3: the same four handlers under their domain prefix (the routes above are the deprecated alias).
-    "GET /api/v1/organization/pirs": (
-        frozenset({"app.integrations.providers.opencti._common._drop_dead_draft"}),
-        "same handler as GET /api/v1/organization-context/pirs, served under the organization prefix",
-    ),
-    "GET /api/v1/inventory/syncs/{sync_id}/rows-preview": (
-        frozenset({"app.services.inventory.sources.plan_rows"}),
-        "same handler as the organization-context rows preview, served under the inventory prefix",
-    ),
-    "GET /api/v1/inventory/sources/{source}/rows-preview": (
-        frozenset({"app.services.inventory.sources.plan_rows"}),
-        "same handler as the organization-context rows preview, served under the inventory prefix",
-    ),
-    "GET /api/v1/inventory/import/options": (
-        frozenset({"app.integrations.providers.opencti._common._drop_dead_draft"}),
-        "same handler as GET /api/v1/organization-context/import/options, served under the inventory prefix",
     ),
     # The Disable dialog's cascade preview (#122) counts what a deactivation would touch.
     "GET /api/v1/users/{user_id}/deactivation-preview": (

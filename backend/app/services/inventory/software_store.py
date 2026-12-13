@@ -18,7 +18,7 @@ This module keeps, across those rebuilds, what they install:
   stays with its versions.
 - :func:`software_rows` is the pure half of the sync (testable without a database).
 - :func:`list_software`, :func:`get_software` and :func:`assets_of_version` are
-  the paginated reads of the API (``GET /api/v1/organization-context/software``);
+  the paginated reads of the API (``GET /api/v1/inventory/software``);
   :func:`software_csv` its CSV export.
 - :func:`create_software`, :func:`update_software`, :func:`delete_software`,
   :func:`attach_software` and :func:`detach_software` are an administrator's

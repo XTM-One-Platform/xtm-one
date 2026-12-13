@@ -16,7 +16,7 @@
 The ``organization_context`` built-in group (``builtin_tools/organization_context_write``)
 is a generic layer and names no platform (invariant 18). A platform-specific action on
 the profile that an administrator's agent must be able to run, today the OpenCRQ
-primary-asset reconcile of Settings > Organization (``POST /organization-context/opencrq-sync``,
+primary-asset reconcile of Settings > Organization (``POST /inventory/opencrq-sync``,
 ``organization_context_opencrq.run_sync``), is declared here: its definition and its
 handler, which the group registers as they are.
 """

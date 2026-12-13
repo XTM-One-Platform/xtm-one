@@ -8,7 +8,7 @@ OpenCRQ's PRIMARY assets: the business assets, rated by four security needs
 (availability, integrity, confidentiality, traceability). OpenCRQ's
 supporting assets are the IT underneath and are never rows of this section.
 An administrator runs the reconcile on demand
-(``POST /api/v1/organization-context/opencrq-sync``, a dry run unless
+(``POST /api/v1/inventory/opencrq-sync``, a dry run unless
 ``apply`` is set):
 
 - **link**: a row without ``opencrq_asset_id`` whose name matches one

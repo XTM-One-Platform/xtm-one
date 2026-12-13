@@ -2,7 +2,7 @@
 
 """Platform imports of the organization context, run in the background (#5216).
 
-``POST /organization-context/import/apply`` read the whole platform inside the HTTP request: the
+``POST /inventory/import/apply`` read the whole platform inside the HTTP request: the
 import dialog waited on a spinner with no progress and no end (a Microsoft Defender for Endpoint
 import ran 15+ minutes on 12 Dec 2026). An import is now a job:
 

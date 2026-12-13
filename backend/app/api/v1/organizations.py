@@ -6,7 +6,7 @@
 first); ``POST`` adds a tracked organization, ``PATCH /{id}`` edits it and
 ``POST /{id}/archive`` archives it (administrators). Each organization's
 profile is ``GET`` / ``PUT /{id}/context`` with the sources of
-``/api/v1/organization-context``, which stays and answers the primary.
+``/api/v1/organization``, which stays and answers the primary.
 Monitoring is never switched on here: a tracked organization starts ``off``
 (``dev-docs/ctem-fleets.md`` section 9.7). The rules are
 ``services/organizations.py``'s.
