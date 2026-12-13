@@ -178,6 +178,9 @@ export function ScopedFindingsSection({
       csv: (f) => f.kind,
       sortValue: (f) => f.kind,
       // Kind is drawn on both tables, as on the asset page; the Finding fill column gives way (UX r2 B1 on #5217).
+      // On an asset group the Asset column joins Software, so Kind steps aside in the 810 px card at 1080, one click
+      // away in Columns, instead of scrolling the table sideways (es 883/810 measured on #5299).
+      ...(scope === "asset-groups" ? { hideable: true, hideBelow: "6xl" as const } : {}),
     },
     {
       key: "severity",

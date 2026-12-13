@@ -130,6 +130,9 @@ export function SourceFindingsSection({
       // (UX r2 B1 on #5218).
       cell: (f) => <TruncatedText text={t_i18n(findingKindOneLabel(f.kind))} className="block max-w-[8rem]" />,
       hideable: true,
+      // Steps aside in the 794 px card at 1080 once Software joined the table (es 805/794 measured on #5299), one click
+      // away in Columns.
+      hideBelow: "6xl",
     },
     {
       key: "trigger_path",
