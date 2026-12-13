@@ -7060,7 +7060,7 @@ PROVIDER_CATALOG = {
         "fields": ["api_key"],
         "extra_fields": {
             "base_url": "OpenCTI instance URL (e.g. https://opencti.mycompany.com)",
-            "webhook_secret": "Webhook secret (needed for OpenCTI events; OpenCTI sends it as X-Webhook-Token)",
+            "webhook_secret": "Webhook secret (needed for OpenCTI events; OpenCTI sends it as X-OpenCTI-Token)",
             "live_writes": "Live writes (knowledge changes skip the draft and its human review)",
         },
         # Off unless an admin picks "on": agents then write knowledge to the live

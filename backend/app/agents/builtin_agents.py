@@ -5335,6 +5335,19 @@ BUILTIN_SKILLS: list[dict] = [
     },
 ]
 
+#: Built-in skill slugs renamed in place: former slug -> current slug. The seed
+#: adopts a row still tagged ``slug:<former>`` under the current slug (same row,
+#: same id, so every agent's ``skill_ids`` keeps pointing at it) instead of
+#: deleting it as stale and inserting a new one. Platform Health S1 (#101).
+RENAMED_BUILTIN_SKILL_SLUGS: dict[str, str] = {
+    "concierge-quality-analyst": "health-quality-analyst",
+    "concierge-experimenter": "health-experimenter",
+    "concierge-flow-lab": "health-flow-lab",
+    # #1943: the OpenCTI playbook's row becomes the one module checks skill (its id and
+    # history kept); the OpenAEV and OpenCRQ rows are deleted as stale.
+    "health-opencti-checks": "health-module-checks",
+}
+
 # The CTI skills (cti-skills pack, Liberty91, MIT), shipped in XTM One mode.
 BUILTIN_SKILLS.extend(CTI_SKILLS)
 # The FIMI skills, the FIMI Analyst's procedures from the VIGINUM doctrine.

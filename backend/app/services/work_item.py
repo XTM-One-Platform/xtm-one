@@ -2497,6 +2497,8 @@ async def create_work_item(
                     (w.split(": ", 1)[-1] for w in composed_warnings if w.startswith(RECOMMENDATION_DROPPED_LEAD)),
                     None,
                 ),
+                # The case's own names are the matter, never acronyms to spell out (#5356).
+                case_names=await ctem_gate_order.case_names(db, key) if structured_ask else (),
             )
             # A close its gate write would refuse is refused before the card is written or sent (#5092).
             await ctem_gate_order.refuse_close_out_of_phase(db, key, needs_human)
@@ -3210,7 +3212,12 @@ async def update_work_item(
                 # A card a person cannot understand, or with useless lines, is refused with its fix (#3024).
                 from app.services.ctem_card_quality import refuse_low_quality
 
-                refuse_low_quality(item.correlation_key, new_ask)
+                refuse_low_quality(
+                    item.correlation_key,
+                    new_ask,
+                    # The case's own names are the matter, never acronyms to spell out (#5356).
+                    case_names=await ctem_gate_order.case_names(db, item.correlation_key) if new_ask else (),
+                )
             if needs_human and not stored_human:
                 # A close its gate write would refuse is refused before the card is sent (#5092).
                 await ctem_gate_order.refuse_close_out_of_phase(db, item.correlation_key, True)
