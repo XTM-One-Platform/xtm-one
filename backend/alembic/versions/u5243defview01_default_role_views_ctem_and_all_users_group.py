@@ -110,14 +110,14 @@ def upgrade() -> None:
     )
     conn.execute(
         sa.text(
-            "INSERT INTO group_roles (id, group_id, role_id, created_at) VALUES (gen_random_uuid(), :g, :r, now())"
+            "INSERT INTO group_roles (id, group_id, role_id, created_at) VALUES (gen_random_uuid(), CAST(:g AS uuid), :r, now())"
         ),
         {"g": group_id, "r": role[0]},
     )
     conn.execute(
         sa.text(
             "INSERT INTO group_members (id, group_id, user_id, source, created_at) "
-            "SELECT gen_random_uuid(), :g, u.id, 'manual', now() FROM users u WHERE u.is_active "
+            "SELECT gen_random_uuid(), CAST(:g AS uuid), u.id, 'manual', now() FROM users u WHERE u.is_active "
             "ON CONFLICT ON CONSTRAINT uq_group_members_group_user DO NOTHING"
         ),
         {"g": group_id},

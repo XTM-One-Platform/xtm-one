@@ -59,8 +59,8 @@ REKEY = sa.text(
     """
     WITH policy AS (
         SELECT DISTINCT ON (f.id) f.id, f.organization_id, f.source_provider, f.integration_id, f.asset_key,
-               LEFT(:prefix || LEFT(btrim(s.evidence::jsonb ->> 'policy_id'), 200) || '@' || f.finding_key,
-                    :key_max) AS new_key
+               LEFT(CAST(:prefix AS text) || LEFT(btrim(s.evidence::jsonb ->> 'policy_id'), 200) || '@' || f.finding_key,
+                    CAST(:key_max AS integer)) AS new_key
           FROM exposure_findings AS f
           JOIN ctem_signals AS s
             ON s.organization_id = f.organization_id
@@ -68,7 +68,7 @@ REKEY = sa.text(
            AND s.source_external_id = f.external_id
          WHERE f.source_provider = :provider
            AND f.finding_key NOT LIKE 'CVE-%'
-           AND f.finding_key NOT LIKE :prefix || '%'
+           AND f.finding_key NOT LIKE CAST(:prefix AS text) || '%'
            AND f.finding_key NOT LIKE 'id:%'
            AND coalesce(btrim(s.evidence::jsonb ->> 'policy_id'), '') <> ''
          ORDER BY f.id
