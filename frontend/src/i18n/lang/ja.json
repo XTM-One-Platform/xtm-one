@@ -20561,6 +20561,7 @@
   "waiting for a person": "人の対応待ち",
   "with no dependency, in the list view": "依存関係なし (リスト表示)",
   "a person": "担当者",
+  "a team": "チーム",
   "Pre-approved runbook {runbook}": "事前承認済みのランブック {runbook}",
   "Within the approval threshold": "承認しきい値の範囲内",
   "Above the approval threshold": "承認しきい値を超えています",
