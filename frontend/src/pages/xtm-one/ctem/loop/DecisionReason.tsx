@@ -378,13 +378,34 @@ const CONFIDENCE_SENTENCES: Readonly<Record<string, string>> = CONFIDENCE_SENTEN
 /**
  * Why a case is in scope when no asset matched (#5355): the threat path that opened it, by the
  * scope gate's reason code (`PIR_DESK_HUNT_CODE` in ctem_scope_gate.py, `JOINED_OPEN_CASE_CODE` in
- * ctem_case_loop.py). @i18n-keys
+ * ctem_case_loop.py). `joined_open_case` carries two joins: PIR desk hits joining their threat's case
+ * (`join_threat_hits`, #5178, no asset match needed) and a held dependency signal joining the upgrade
+ * case covering its fix (`join_held_signal`, #4840: it matched, only an admission threshold held it),
+ * told apart by `reason_params.held_on`, an admission hold code on the second only. @i18n-keys
  */
 const IN_SCOPE_NO_ASSET = {
   pir_desk_hunt: "In scope with no asset matched: an analyst hunts this threat for a PIR, so the case opened on the threat itself",
-  joined_open_case: "In scope with no asset matched: it joined an open case already covering the same subject, which was in scope",
+  joined_open_case: "In scope with no asset matched: hits on a threat hunted for a PIR join that threat's open case",
 } as const;
 const IN_SCOPE_NO_ASSETS: Readonly<Record<string, string>> = IN_SCOPE_NO_ASSET;
+/** `ADMISSION_HOLD_CODES` in ctem_case_loop.py: the holds a covering open case overrides (#4840). */
+const ADMISSION_HOLDS: ReadonlySet<string> = new Set(["score_missing", "score_below_policy", "dev_dependency"]);
+
+/** The in-scope sentence of a passed scope gate (#5355), empty when the code has none. */
+function inScopeReason(
+  decision: CtemDecisionRecord | null | undefined,
+  t_i18n: Translate,
+  formatDay: (iso: string) => string,
+): string {
+  const code = decision?.reason_code ?? "";
+  const heldOn = String((decision?.reason_params as Record<string, unknown> | undefined)?.held_on ?? "");
+  if (code === "joined_open_case" && ADMISSION_HOLDS.has(heldOn)) {
+    return t_i18n("In scope: it joined the open case already covering the same fix, so its admission threshold was not applied");
+  }
+  const noAsset = IN_SCOPE_NO_ASSETS[code];
+  if (noAsset) return t_i18n(noAsset);
+  return code === "in_scope" ? decisionSentence(decision, t_i18n, formatDay) : "";
+}
 
 /**
  * The decision of the reconcile gate (`stage` "reconcile") or of the scope gate
@@ -423,13 +444,7 @@ export function gateStep(
     };
   }
   // In scope with no asset matched (#5355): the threat path that opened the case is the why, never a bare "In scope".
-  const code = decision?.reason_code ?? "";
-  const noAsset = IN_SCOPE_NO_ASSETS[code];
-  return {
-    decision: t_i18n("In scope"),
-    reason: noAsset ? t_i18n(noAsset) : code === "in_scope" ? decisionSentence(decision, t_i18n, formatDay) : "",
-    next: null,
-  };
+  return { decision: t_i18n("In scope"), reason: inScopeReason(decision, t_i18n, formatDay), next: null };
 }
 
 /** One input of the trace: a value on one line, or several lines drawn whole (the primary asset chains). */

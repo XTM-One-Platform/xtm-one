@@ -96,10 +96,18 @@ describe("gateStep", () => {
       reason: "In scope with no asset matched: an analyst hunts this threat for a PIR, so the case opened on the threat itself",
       next: null,
     });
-    const joined = { outcome: "case", reason_code: "joined_open_case" };
-    expect(gateStep("scope", "passed", "case_opened", joined, t)?.reason).toBe(
-      "In scope with no asset matched: it joined an open case already covering the same subject, which was in scope",
+    // PIR desk hits joining their threat's case (#5178): held_on is the gate's own code, never an admission hold.
+    const hits = { outcome: "case", reason_code: "joined_open_case", reason_params: { case_key: "k", held_on: "subject_unresolved" } };
+    expect(gateStep("scope", "passed", "case_opened", hits, t)?.reason).toBe(
+      "In scope with no asset matched: hits on a threat hunted for a PIR join that threat's open case",
     );
+    // A held dependency signal joining the upgrade case covering its fix (#4840) matched: never "no asset matched".
+    for (const held_on of ["score_missing", "score_below_policy", "dev_dependency"]) {
+      const held = { outcome: "case", reason_code: "joined_open_case", reason_params: { case_key: "k", held_on } };
+      const reason = gateStep("scope", "passed", "case_opened", held, t)?.reason;
+      expect(reason).toBe("In scope: it joined the open case already covering the same fix, so its admission threshold was not applied");
+      expect(reason).not.toContain("no asset matched");
+    }
   });
 
   it("the gate a signal stopped at carries its state, reason and next step", () => {
