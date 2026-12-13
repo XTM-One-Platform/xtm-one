@@ -24715,6 +24715,8 @@
   "Sources read": "Sources lues",
   "{count, plural, one {# source read} other {# sources read}}": "{count, plural, one {# source lue} other {# sources lues}}",
   "over {window}": "sur {window}",
+  "over {window}, read {time}": "sur {window}, lue le {time}",
+  "{source}: {detail}": "{source} : {detail}",
   "read {time}": "lue le {time}",
   "Sources not readable": "Sources illisibles",
   "{count, plural, one {# source not readable} other {# sources not readable}}": "{count, plural, one {# source illisible} other {# sources illisibles}}",
