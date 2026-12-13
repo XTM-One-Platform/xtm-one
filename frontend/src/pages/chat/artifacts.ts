@@ -29,6 +29,12 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 /** The `tool_progress` event of an artifact being written (`artifact_stream.py`). */
 export const ARTIFACT_PROGRESS_EVENT = "artifact_progress";
 
+/** The `tool_progress` event of a text file a tool stored (`ARTIFACT_SAVED_EVENT`): the panel opens it at once. */
+export const ARTIFACT_SAVED_EVENT = "artifact_saved";
+
+/** The artifact of the code a tool is writing (`kind: "working"` frames): one version per call. */
+export const WORKING_ARTIFACT_ID = "code_interpreter.py";
+
 /** The largest artifact the panel renders (characters), as the backend caps it. */
 export const ARTIFACT_MAX_CHARS = 400_000;
 
@@ -116,6 +122,10 @@ export interface Artifact {
   filename: string;
   language: ArtifactLanguage;
   versions: ArtifactVersion[];
+  /** The code a tool runs, not a file: read-only, no share, no export as a file of its own. */
+  working?: boolean;
+  /** A tool is editing it: the new version opens when the tool returns. */
+  updating?: boolean;
 }
 
 export interface ArtifactsState {
@@ -155,11 +165,31 @@ function upsertArtifact(artifacts: Artifact[], next: Artifact): Artifact[] {
   return copy;
 }
 
+/** An edit running on an artifact (`kind: "updating"`): it shows Updating until the new version lands. */
+function applyUpdating(state: ArtifactsState, frame: ArtifactProgressFrame): ArtifactsState {
+  const file = str(frame.file)?.trim();
+  if (!file) return state;
+  const key = file.toLowerCase();
+  const target = state.artifacts.find((a) => a.id === file || a.versions.some((v) => v.fileId === key));
+  if (!target) return state;
+  // The tool's call closed; the version itself lands with `artifact_saved`, which clears the flag.
+  if (frame.done === true && !target.updating) return state;
+  const open = !state.dismissed;
+  return {
+    ...state,
+    artifacts: upsertArtifact(state.artifacts, { ...target, updating: true }),
+    activeId: open ? target.id : state.activeId,
+    versionIndex: open ? null : state.versionIndex,
+  };
+}
+
 function applyProgress(state: ArtifactsState, frame: ArtifactProgressFrame): ArtifactsState {
   if (frame.event !== ARTIFACT_PROGRESS_EVENT) return state;
-  const filename = str(frame.filename);
+  if (frame.kind === "updating") return applyUpdating(state, frame);
+  const working = frame.kind === "working";
+  const filename = working ? WORKING_ARTIFACT_ID : str(frame.filename);
   const toolCallId = str(frame.tool_call_id);
-  const language = artifactLanguage(filename);
+  const language = working ? "python" : artifactLanguage(filename);
   if (!filename || !toolCallId || !language) return state;
   const id = filename.trim();
   const existing = state.artifacts.find((a) => a.id === id);
@@ -181,7 +211,7 @@ function applyProgress(state: ArtifactsState, frame: ArtifactProgressFrame): Art
   }
   if (frame.done === true) version.complete = true;
   versions[at] = version;
-  const artifact: Artifact = { id, filename: id, language, versions };
+  const artifact: Artifact = { id, filename: id, language, versions, ...(working ? { working: true } : {}) };
   const open = !state.dismissed;
   return {
     ...state,
@@ -218,7 +248,8 @@ function applyLoaded(
     });
     at = versions.length - 1;
   }
-  const artifact: Artifact = { id, filename: id, language, versions };
+  // A stored version ends the edit that was running on the artifact.
+  const artifact: Artifact = { id, filename: id, language, versions, updating: false };
   return {
     ...state,
     artifacts: upsertArtifact(state.artifacts, artifact),

@@ -150,6 +150,36 @@ describe("artifactsReducer", () => {
   });
 });
 
+// #5248: the code a tool writes and the edit a tool runs show in the panel as they happen.
+describe("artifactsReducer, edit and code tools", () => {
+  it("streams code_interpreter code as a read-only python working view, one version per call", () => {
+    let s = progress(EMPTY_ARTIFACTS, { tool: "code_interpreter", tool_call_id: "c1", kind: "working", filename: null, offset: 0, append: "import csv\n" });
+    s = progress(s, { tool: "code_interpreter", tool_call_id: "c1", kind: "working", filename: null, offset: 11, append: "rows = []", done: true });
+    const shown = activeArtifact(s);
+    expect(shown?.artifact.language).toBe("python");
+    expect(shown?.artifact.working).toBe(true);
+    expect(shown?.version.content).toBe("import csv\nrows = []");
+    expect(shown?.version.complete).toBe(true);
+  });
+
+  it("marks the open artifact updating during an edit, and the stored revision opens and clears it", () => {
+    let s = progress(EMPTY_ARTIFACTS, { filename: "notes.md", offset: 0, append: "v1", done: true });
+    s = artifactsReducer(s, { type: "loaded", fileId: "F1", filename: "notes.md", content: "v1", open: true });
+    s = progress(s, { tool: "edit_file_content", tool_call_id: "e1", kind: "updating", file: "f1", done: false });
+    expect(activeArtifact(s)?.artifact.updating).toBe(true);
+    s = artifactsReducer(s, { type: "loaded", fileId: "F2", filename: "notes.md", content: "v2", open: true });
+    const shown = activeArtifact(s);
+    expect(shown?.artifact.updating).toBe(false);
+    expect(shown?.version.content).toBe("v2");
+    expect(shown?.artifact.versions).toHaveLength(2);
+  });
+
+  it("ignores an edit of a file the panel does not hold", () => {
+    const s = progress(EMPTY_ARTIFACTS, { tool: "edit_file_content", kind: "updating", file: "other.md" });
+    expect(s).toBe(EMPTY_ARTIFACTS);
+  });
+});
+
 describe("renderers", () => {
   it("parses quoted CSV fields and TSV", () => {
     expect(parseCsv('a,b\n"x, y","say ""hi"""\n')).toEqual([
