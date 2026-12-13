@@ -47,7 +47,9 @@ class InventoryEntry(Base):
     position: Mapped[int] = mapped_column(Integer, nullable=False)
     #: The primary asset's name, else the product (at most 200 characters).
     name: Mapped[str] = mapped_column(String(200), nullable=False, default="", server_default="")
-    data: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb"))
+    data: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_now, server_default=text("now()")
     )

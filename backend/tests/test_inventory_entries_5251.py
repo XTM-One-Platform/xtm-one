@@ -14,7 +14,10 @@ from app.services import inventory_entries as entries
 from app.services import organization_context as oc
 
 _MIGRATION = (
-    Path(__file__).resolve().parents[1] / "alembic" / "versions" / "s5251domset01_signals_exposure_policy_cases_settings.py"
+    Path(__file__).resolve().parents[1]
+    / "alembic"
+    / "versions"
+    / "s5251domset01_signals_exposure_policy_cases_settings.py"
 )
 
 
@@ -28,7 +31,7 @@ def _migration() -> Any:
 
 def test_every_entry_list_is_a_profile_list_and_never_a_settings_field():
     fields = set(oc.OrganizationProfile.model_fields)
-    assert entries.ENTRY_FIELDS <= fields
+    assert fields >= entries.ENTRY_FIELDS
     assert not entries.ENTRY_FIELDS & ds.SETTINGS_FIELDS
     assert not entries.ENTRY_FIELDS & oc.RECORD_LIST_FIELDS
 
@@ -36,7 +39,7 @@ def test_every_entry_list_is_a_profile_list_and_never_a_settings_field():
 def test_the_migration_moves_the_lists_the_service_names():
     module = _migration()
     assert module.ENTRY_KINDS == entries.ENTRY_KINDS
-    assert module._ENTRIES == InventoryEntry.__tablename__
+    assert InventoryEntry.__tablename__ == module._ENTRIES
     # Lossless and re-runnable: a kind already there is never copied twice; the key leaves only once copied.
     assert "NOT EXISTS (SELECT 1 FROM inventory_entries" in module._COPY_ENTRIES
     assert "WITH ORDINALITY" in module._COPY_ENTRIES
@@ -84,7 +87,9 @@ class _Session:
 
 
 async def test_a_profile_save_rewrites_only_the_lists_that_changed(monkeypatch):
-    stored: dict[str, list[dict[str, Any]]] = {"software": [{"product": "nginx", "vendor": "", "cpe": "", "version": ""}]}
+    stored: dict[str, list[dict[str, Any]]] = {
+        "software": [{"product": "nginx", "vendor": "", "cpe": "", "version": ""}]
+    }
 
     async def stored_lists(_db: Any, _org: object) -> dict[str, list[dict[str, Any]]]:
         return stored

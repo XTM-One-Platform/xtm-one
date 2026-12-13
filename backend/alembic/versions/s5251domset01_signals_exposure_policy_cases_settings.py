@@ -291,9 +291,7 @@ def _create_entries() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
     )
-    op.create_index(
-        f"uq_{_ENTRIES}_position", _ENTRIES, ["organization_id", "kind", "position"], unique=True
-    )
+    op.create_index(f"uq_{_ENTRIES}_position", _ENTRIES, ["organization_id", "kind", "position"], unique=True)
     op.create_index(f"ix_{_ENTRIES}_name", _ENTRIES, ["organization_id", "kind", "name"])
 
 
