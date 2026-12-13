@@ -190,6 +190,18 @@ class OutboundPlan:
     opencti_owned: list[str] = field(default_factory=list)
     #: OpenCRQ assets with findings on (#4646): the evidence push's summary (push, withdraw, skipped, sample).
     evidence: dict[str, Any] | None = None
+    #: OpenCTI push (#5270): the kind of ``error`` (timeout, overload, auth, connection, other), the bundles sent
+    #: and failed with the errors of the failed ones (``{bundle, error, at}``), the findings and withdrawals their
+    #: failed bundles carried, and the volume sent (objects, bytes, findings by source and by kind).
+    error_kind: str = ""
+    bundles_total: int = 0
+    bundles_failed: int = 0
+    bundle_errors: list[dict[str, str]] = field(default_factory=list)
+    findings_failed: int = 0
+    findings_delete_failed: int = 0
+    push_objects: int = 0
+    push_bytes: int = 0
+    push_volume: dict[str, dict[str, int]] = field(default_factory=dict)
 
     def summary(self) -> dict[str, Any]:
         ref = f"{self.platform}_asset_id"
@@ -229,6 +241,14 @@ class OutboundPlan:
                     "findings_skipped": dict(self.findings_skipped),
                     "finding_systems_create": [name for _, name in self.finding_systems],
                     "finding_systems_delete": [k for k, _ in self.finding_systems_delete],
+                    "error_kind": self.error_kind,
+                    "bundles_total": self.bundles_total,
+                    "bundles_failed": self.bundles_failed,
+                    "bundle_errors": [dict(e) for e in self.bundle_errors],
+                    "findings_failed": self.findings_failed,
+                    "push_objects": self.push_objects,
+                    "push_bytes": self.push_bytes,
+                    "push_volume": dict(self.push_volume),
                 }
                 if self.platform == "opencti"
                 else {}
