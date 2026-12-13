@@ -30,12 +30,11 @@ Rules:
 * **No model call:** the event wakes whatever ``platform_event`` assignment
   subscribes to it (the fleet orchestrator's "Overdue work items" listener,
   ``services/fleets.py``).
-* **A decision is reminded, never re-asked.** An open decision (``needs_human``)
-  past its due date gets one plain bell entry per recipient linking its own
-  card, in the mark's transaction
-  (:func:`app.services.work_item_decision_reach.remind_decision_past_due`), and
-  the payload carries ``needs_human`` so the fleet listener leaves it out: a
-  second decision card about the first one would carry nothing to decide.
+* **A decision is never reminded nor re-asked.** An open decision (``needs_human``)
+  past its due date notifies nobody (#5292): its card, raised once at filing, is
+  the only notification. The payload carries ``needs_human`` so the fleet listener
+  leaves it out: a second decision card about the first one would carry nothing
+  to decide.
 * **A loop item behind its case's decision is noted there (#4388).** An item whose
   every blocker is an open decision of one open CTEM case gets one note on that
   decision per due date, and the payload carries ``waits_on_case_decision`` so the
@@ -149,12 +148,7 @@ async def raise_past_due_items(*, now: datetime | None = None, limit: int = PAST
                 item.payload = payload
                 data = past_due_data(item, now=now)
                 event_id = past_due_event_id(item)
-                if data["needs_human"]:
-                    # Its card is the decision: one reminder linking it, committed with the mark.
-                    from app.services.work_item_decision_reach import remind_decision_past_due
-
-                    data["reminded_user_ids"] = await remind_decision_past_due(db, item)
-                else:
+                if not data["needs_human"]:
                     # Late only because it waits on its case's open decision (#4388): a note on
                     # that decision, never a second card for the same person.
                     from app.services.work_item_case_decision_fold import (
