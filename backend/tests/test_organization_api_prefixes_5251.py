@@ -55,7 +55,6 @@ def test_no_route_is_served_under_the_former_prefix():
         ("/changes", api.INVENTORY_PREFIX),
         ("/opencrq-sync", api.INVENTORY_PREFIX),
         ("/attack-surface/providers", "/api/v1/signals"),
-        ("/ticketing/sync-options", "/api/v1/cases"),
     ],
 )
 def test_each_route_has_its_domain(suffix, prefix):

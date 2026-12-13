@@ -164,6 +164,7 @@ from app.api.v1 import (
     supabase_console,
     tasks,
     template_containers,
+    ticket_behaviors,
     tool_approvals,
     traces,
     users,
@@ -4960,6 +4961,7 @@ application.include_router(
     domain_settings.exposure_policy_router, prefix="/api/v1/exposure-policy", tags=["exposure-policy"]
 )
 application.include_router(domain_settings.cases_router, prefix="/api/v1/cases", tags=["cases"])
+application.include_router(ticket_behaviors.router, prefix="/api/v1/cases/ticket-behaviors", tags=["cases"])
 application.include_router(
     organizations.router,
     prefix="/api/v1/organizations",
