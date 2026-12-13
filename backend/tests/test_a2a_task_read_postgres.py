@@ -151,7 +151,7 @@ class TestAPollLandingAcrossTheTerminalWrite:
 
                 assert await task_svc.resolve_state(partner, task) is proto.A2AState.COMPLETED
                 agent = (await partner.execute(select(Agent).where(Agent.id == agent_id))).scalar_one()
-                artifacts = await task_svc.build_artifacts(partner, task, agent, proto.PROTOCOL_VERSION_0_3)
+                artifacts = await task_svc.build_artifacts(partner, task, agent, proto.PROTOCOL_VERSION_1_0)
 
             assert artifacts, "a completed task carried no result"
             responding = (artifacts[0].get("metadata") or {}).get("respondingAgent")

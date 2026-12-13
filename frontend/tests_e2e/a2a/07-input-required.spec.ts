@@ -8,7 +8,7 @@
  * one conversation, so a partner may come back after a task has finished and
  * be answered by whoever the last transfer left responsible. Both are read
  * off the same projection — `resolve_state` — and both are continued by the
- * same method, `message/send`, distinguished only by whether the message
+ * same method, `SendMessage`, distinguished only by whether the message
  * names a task or a context. Pinning them apart would mean building the same
  * fixture twice and would leave the interesting overlap untested: a `taskId`
  * is evaluated first and wins outright, and a context whose task is *asking*
@@ -286,8 +286,9 @@ test.describe.serial('Asking the caller, and continuing a conversation', () => {
     const status = standing.task.status as Record<string, unknown>;
     const message = status.message as Record<string, unknown>;
     expect(questionOf(standing.task)).toBe(standing.question);
-    expect(message.kind).toBe('message');
-    expect(message.role).toBe('agent');
+    // v1.0 proto-JSON: the role enum NAME, and no `kind` discriminator.
+    expect(message).not.toHaveProperty('kind');
+    expect(message.role).toBe('ROLE_AGENT');
   });
 
   test('a task waiting on its caller carries no result', async () => {

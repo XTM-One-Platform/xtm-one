@@ -287,7 +287,7 @@ Practical consequence (§11.1): any flow that needs the XTM One agent to ask the
 | Task state mapping | Mostly clean; `awaiting_human` ↔ `INPUT_REQUIRED`. `AUTH_REQUIRED` and `REJECTED` have no counterpart |
 | SSE streaming path | The web chat's SSE is session-bound and speaks its own frames; the LLM proxy's SSE is not mounted in XTM One mode |
 | Structured error envelope | Free-text errors today (§2.5) |
-| `A2A-Version` negotiation + v0.3 compatibility | Both target platforms speak **v1.0** and declare no version when fetching a card, so an undeclared fetch is served v1.0 (S5); v0.3 is served to a partner that asks for it |
+| `A2A-Version` negotiation + v0.3 compatibility | Both target platforms speak **v1.0** and declare no version when fetching a card, so an undeclared fetch is served v1.0 (S5); v0.3 is no longer served: a partner declaring it is refused |
 | Per-agent, per-scope exposure opt-in + RBAC | Binary roles today; no capability expresses "may be exposed externally" (§2.7) |
 | Device Code flow (RFC 8628) | Not implemented (§2.3) |
 

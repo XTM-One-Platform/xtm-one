@@ -135,6 +135,42 @@ PRESENCE_PERMISSION = "Presence.ReadWrite"
 PRESENCE_EXPIRATION = "PT1H"
 
 
+#: The image types a Teams message shows inline from its ``hostedContents``.
+INLINE_IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/gif"})
+#: The bytes of images one reply carries inline at most; an image past it goes
+#: out as a file card, the way any other file does.
+MAX_INLINE_IMAGE_BYTES = 4 * 1024 * 1024
+
+
+def is_inline_image(file: ReplyFile) -> bool:
+    """Whether *file* is an image Teams draws inline (by media type, else by name)."""
+    media = (file.content_type or "").split(";")[0].strip().lower()
+    if not media or media == "application/octet-stream":
+        media = (mimetypes.guess_type(file.name or "")[0] or "").lower()
+    return media in INLINE_IMAGE_TYPES
+
+
+def _inline_media(file: ReplyFile) -> str:
+    media = (file.content_type or "").split(";")[0].strip().lower()
+    if media in INLINE_IMAGE_TYPES:
+        return media
+    return (mimetypes.guess_type(file.name or "")[0] or "image/png").lower()
+
+
+def hosted_image(file: ReplyFile, index: int) -> dict[str, str]:
+    """The ``hostedContents`` entry of an image posted inline, its temporary id *index*."""
+    return {
+        "@microsoft.graph.temporaryId": str(index),
+        "contentBytes": base64.b64encode(file.data).decode("ascii"),
+        "contentType": _inline_media(file),
+    }
+
+
+def inline_image_tag(entry: dict[str, str]) -> str:
+    """The body tag that shows the hosted content *entry* where it stands."""
+    return f'<p><img src="../hostedContents/{entry["@microsoft.graph.temporaryId"]}/$value"></p>'
+
+
 _chats = _TTLCache()
 _channels = _TTLCache()
 _emails = _TTLCache()
@@ -1092,16 +1128,26 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
     async def send_reply_files(
         self, session: ProviderSession, route: dict[str, Any], text: str, files: list[ReplyFile]
     ) -> str:
-        """Post *text* with each file as a Teams file card.
+        """Post *text* with each image inline and each other file as a Teams file card.
+
+        A PNG, JPEG or GIF is sent in the message's ``hostedContents`` and
+        shown under the text (up to :data:`MAX_INLINE_IMAGE_BYTES` in all);
+        any other file, or an image past that budget, is a file card.
 
         A file that cannot be stored, shared with the members or carded is
         named by one plain line instead; no file delivered posts the text alone.
         """
         attachments: list[dict[str, str]] = []
         undelivered: list[str] = []
+        hosted: list[dict[str, str]] = []
+        hosted_bytes = 0
         for file in files:
             if not file.data:
                 undelivered.append(file.name)
+                continue
+            if is_inline_image(file) and hosted_bytes + len(file.data) <= MAX_INLINE_IMAGE_BYTES:
+                hosted.append(hosted_image(file, len(hosted) + 1))
+                hosted_bytes += len(file.data)
                 continue
             try:
                 attachment = reference_attachment(await self._upload_reply_file(session, route, file))
@@ -1114,17 +1160,21 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
             else:
                 attachments.append(attachment)
         caption = with_file_lines(text, undelivered)
-        if not attachments:
+        if not attachments and not hosted:
             return await self.send_reply(session, route, caption)
         message = await self._reply_body(session, route, caption) if caption else {
             "body": {"contentType": "html", "content": ""}
         }
+        images = "".join(inline_image_tag(item) for item in hosted)
         tags = "".join(f'<attachment id="{a["id"]}"></attachment>' for a in attachments)
         payload = {
             **message,
-            "body": {"contentType": "html", "content": message["body"]["content"] + tags},
-            "attachments": [*(message.get("attachments") or []), *attachments],
+            "body": {"contentType": "html", "content": message["body"]["content"] + images + tags},
         }
+        if attachments:
+            payload["attachments"] = [*(message.get("attachments") or []), *attachments]
+        if hosted:
+            payload["hostedContents"] = hosted
         quoted = await self._late_reply_quote(session, route)
         if quoted is not None:
             payload = with_quote(payload, quoted)
