@@ -194,10 +194,15 @@ _MIGRATION = Path(__file__).resolve().parents[1] / "alembic/versions/u5257presv1
 
 def _migration():
     import importlib.util
+    import sys
 
+    if "u5257presv101" in sys.modules:
+        return sys.modules["u5257presv101"]
     spec = importlib.util.spec_from_file_location("u5257presv101", _MIGRATION)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
+    # Registered first: the frozen dataclasses resolve their module by name.
+    sys.modules["u5257presv101"] = module
     spec.loader.exec_module(module)
     return module
 
@@ -510,7 +515,7 @@ def test_dangerous_v1_rich_text_never_survives_the_upgrade(rich_text):
     slide is upgraded before validation and its fragment reduced to WORDS in
     a ``text`` block: no tag, no attribute, no URL scheme reaches storage,
     and the renderer has no HTML sink to feed it to anyway."""
-    spec = validate_spec({"title": "D", "slides": [{"layout": "generic", "title": "T", "rich_text": rich_text}]})
+    spec = validate_spec(_migration().migrate_spec({"title": "D", "slides": [{"layout": "generic", "title": "T", "rich_text": rich_text}]}))
     stored = json.dumps(spec)
     assert "rich_text" not in stored
     assert "<" not in stored and ">" not in stored
@@ -526,7 +531,7 @@ def test_safe_v1_paragraph_markup_keeps_its_words_as_a_text_block():
         '<a href="https://example.org">the report</a>.</p>'
         "<ul><li>one</li><li>two</li></ul>"
     )
-    spec = validate_spec({"title": "D", "slides": [{"layout": "generic", "title": "T", "rich_text": html}]})
+    spec = validate_spec(_migration().migrate_spec({"title": "D", "slides": [{"layout": "generic", "title": "T", "rich_text": html}]}))
     (block,) = spec["slides"][0]["blocks"]
     assert block["type"] == "text"
     assert block["content"] == "Findings\nTwo critical issues, see the report.\none\ntwo"
@@ -1661,14 +1666,15 @@ def test_unsupported_theme_message_is_the_one_sentence_every_surface_uses():
         (7, 7),
     ],
 )
-def test_normalize_theme_reads_the_legacy_alias_and_nothing_else(value, expected):
-    from app.services.presentation_spec import LEGACY_THEME_ALIASES, PRESENTATION_THEMES, normalize_theme
+def test_normalize_theme_folds_the_scheme_and_nothing_else(value, expected):
+    from app.services import presentation_spec
+    from app.services.presentation_spec import PRESENTATION_THEMES, normalize_theme
 
+    if value in ("filigran", "FILIGRAN"):
+        expected = value  # #5257: the retired name is no longer read as dark
     assert normalize_theme(value) == expected
-    # The contract the UI states: a theme is dark or light, nothing else, and
-    # the only legacy name is the one the v1 stylesheet hard-coded.
     assert PRESENTATION_THEMES == ("dark", "light")
-    assert LEGACY_THEME_ALIASES == {"filigran": "dark"}
+    assert not hasattr(presentation_spec, "LEGACY_THEME_ALIASES")
 
 
 def test_template_status_line_names_the_deck_template_and_its_schemes():
