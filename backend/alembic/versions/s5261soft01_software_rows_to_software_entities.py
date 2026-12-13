@@ -41,6 +41,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 
 from alembic import op
+from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 
 revision: str = "s5261soft01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
@@ -152,9 +153,14 @@ def upgrade() -> None:
             sa.text("SELECT DISTINCT organization_id FROM inventory_entries WHERE kind = 'software'")
         ).all()
     ]
+    # 1. Idempotency probe: no typed row left, nothing to do and no lock taken.
     if not orgs:
         return
-    # A new table, no foreign key: no lock on a live table.
+    # 2. Pre-flight on the tables the moves write, 3. the lock_timeout safety belt.
+    for table in ("inventory_entries", "organization_software", "organization_software_versions"):
+        terminate_lock_holders(conn, table)
+    set_lock_timeout(conn)
+    # 4. Guarded DDL: a new table, no foreign key.
     op.execute(
         f"CREATE TABLE IF NOT EXISTS {_MOVES} ("
         "id UUID PRIMARY KEY, organization_id UUID NOT NULL, position INTEGER NOT NULL, "
@@ -250,6 +256,9 @@ def downgrade() -> None:
     conn = op.get_bind()
     if not _table_exists(conn, _MOVES):
         return
+    for table in ("inventory_entries", "organization_software", _MOVES):
+        terminate_lock_holders(conn, table)
+    set_lock_timeout(conn)
     moves = conn.execute(
         sa.text(f"SELECT organization_id, position, data, action, software_id, cpe FROM {_MOVES}")  # noqa: S608 - fixed name
     ).all()
