@@ -103,7 +103,7 @@ run it once now with run_inventory_sync and report the counts.
 
 ## Sources
 
-At the top of **Settings > Organization**, the `Sources` panel says who feeds the profile before the tabs say what it holds. It lists each connected platform (OpenCTI, OpenAEV, OpenCRQ) with its number of syncs, then the rows typed by hand, imported from CSV, written through the API or kept by an agent. Each source shows one chip per section it fills (primary assets, software inventory, assets, asset groups) with its number of rows; a chip opens that section's tab, filtered on the source where its table has a `Source` filter. `Add a sync` opens the import stepper: pick a section and a platform, preview the rows, then turn on `Keep in sync`. With no source yet, the panel says where to start.
+At the top of **Settings > Organization**, the `Sources` panel says who feeds the profile before the tabs say what it holds. It lists each connected platform (OpenCTI, OpenAEV, OpenCRQ) with its number of syncs, then the rows typed by hand, imported from CSV, written through the API or kept by an agent. Each source shows one chip per section it fills (primary assets, software inventory, assets, asset groups) with its number of rows; a chip opens that section's tab, filtered on the source where its table has a `Source` filter. `Add a sync` opens the import stepper: pick a section and a platform, preview the rows, then pick the schedule (`Once` or a repeating one). With no source yet, the panel says where to start.
 
 ## Edit the profile
 
@@ -214,10 +214,11 @@ An asset is one real thing whatever the number of platforms that report it. When
 
 ## Keep a section in sync
 
-An import can also be saved as a **sync** that runs again on a schedule, so the profile follows the platform: on the import's preview, switch on **Keep in sync** and pick the schedule, then select **Import and keep in sync** (or **Save the sync** when nothing is new today). Only the sections the import feeds can be synced: assets, asset groups, software inventory, primary assets and PIRs. The name, sector, regions, size, currency, risk appetite and the other typed fields are never synced.
+Every import is a **sync** (#5308): there is no import apart from one. On the import's preview, pick the schedule, then select **Import** (schedule **Once**) or **Import and keep in sync** (a repeating schedule). A Once sync runs at once and stays listed in **Sources and syncs** like any other: **Edit** changes its filters or turns it into a repeating schedule, and the sync keeps its id, its owner and its rows (no row turns manual). Only the sections the import feeds can be synced: assets, asset groups, software inventory, primary assets and PIRs. The name, sector, regions, size, currency, risk appetite and the other typed fields are never synced.
 
 A sync keeps the source, the filters, the batch type, the choice for the rows that left the platform (removed by default: a deletion upstream deletes the row in XTM One; switch it off to keep them), its exclusion list (`excluded_external_ids`: the platform's rows it never imports, a stored copy included) and a schedule:
 
+- **Once**: it runs when it is saved, then has no next run until it is run again or edited to a repeating schedule.
 - **Hourly**, at a minute of the hour.
 - **Daily**, at a time in a time zone.
 - **Weekly**, on a day at a time in a time zone.
@@ -242,15 +243,14 @@ Each run follows the import rules:
 
 Deleting a sync asks what becomes of the rows it wrote (`DELETE /api/v1/organization-context/syncs/{id}?rows=`):
 
-- **leave** (the default): the rows stay as they are.
-- **release**: the rows stay and become editable by hand. The profile records where they came from ("formerly synced from" the platform).
+- **leave** (the default): the rows stay as they are, still attributed to the platform (never turned manual); the next sync of the same platform and section takes them back.
 - **purge**: only the rows this sync wrote are removed. A row typed by hand, or written by another source, is kept, even when it has the same name.
 
-`GET /api/v1/organization-context/syncs/{id}/rows-preview?mode=purge` counts and names the rows first, and the rows of other sources with the same name that are kept. Release and purge save the profile and are written to the audit log.
+`GET /api/v1/organization-context/syncs/{id}/rows-preview?mode=purge` counts and names the rows first, and the rows of other sources with the same name that are kept. A purge saves the profile and is written to the audit log. Rows are never handed over to people from here: a row typed by a person is edited in its inventory table.
 
 ### Sources
 
-`GET /api/v1/organization-context/sources?scope=profile|inventory` lists every source of rows: its kind (a platform sync, an agent or partner writing through the API, a CSV import, the API, or entered by hand), its name (OpenAEV, Microsoft Intune, the agent's name), the agent that last wrote its rows when the profile names it, its rows per section and its syncs. The rows of an agent, a partner or a CSV import can be purged or released the same way: `GET /api/v1/organization-context/sources/{source}/rows-preview?mode=` then `POST /api/v1/organization-context/sources/{source}/rows` with `{"mode": "purge"}` or `{"mode": "release"}`. Rows entered by hand are never purged.
+`GET /api/v1/organization-context/sources?scope=profile|inventory` lists every source of rows, sorted by name: its name (OpenAEV, Microsoft Intune, the agent's name), the agent that last wrote its rows when the profile names it, its rows per section and its syncs. Sources carry no kind (#5308). **Sources and syncs** shows one line per sync; a source no sync feeds (rows an agent writes, or rows a deleted sync left) is one line with the same **Delete**, which purges its rows: `GET /api/v1/organization-context/sources/{source}/rows-preview?mode=purge` then `POST /api/v1/organization-context/sources/{source}/rows` with `{"mode": "purge"}`. Rows entered by hand are never purged.
 
 ### Sync direction
 
