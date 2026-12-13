@@ -92,7 +92,11 @@ def test_the_software_column_sorts_on_the_server() -> None:
 
     assert "software" in ef.SOURCE_SORT_KEYS
     assert "software" in efa.SORT_KEYS
-    assert "software_product" in str(ef.software_sort_column())
+    sort_sql = str(ef.software_sort_column())
+    assert "software_product" in sort_sql
+    # The column shows the vendor-led name (``Google Chrome``): the sort leads with the vendor too.
+    assert "software_vendor" in sort_sql
+    assert sort_sql.index("software_vendor") < sort_sql.rindex("software_product")
 
 
 def test_a_dependency_finding_names_its_package() -> None:

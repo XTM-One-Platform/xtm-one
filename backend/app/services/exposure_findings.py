@@ -1187,10 +1187,23 @@ def finding_sort_column() -> Any:
 
 
 def software_sort_column() -> Any:
-    """#5293: the Software column's sort, the product then the vendor, a finding without software last ascending."""
+    """#5293: the Software column's sort, on the name the column shows, a finding without software last ascending.
+
+    :func:`display_software` leads with the vendor (``google`` / ``chrome`` -> ``Google Chrome``), so the key is
+    the vendor then the product, the product alone when no vendor is named (a package), and a finding with no
+    product (a vendor alone names no software) last.
+    """
+    from sqlalchemy import case as sql_case
+
     from app.models.exposure_finding import ExposureFinding as F
 
-    return func.lower(func.coalesce(func.nullif(F.software_product, ""), "\uffff"))
+    product = func.nullif(func.trim(F.software_product), "")
+    vendor = func.nullif(func.trim(F.software_vendor), "")
+    return sql_case(
+        (product.is_(None), "\uffff"),
+        (vendor.is_(None), func.lower(product)),
+        else_=func.lower(vendor + " " + product),
+    )
 
 
 def _source_order(sort: str, direction: str) -> list[Any]:
