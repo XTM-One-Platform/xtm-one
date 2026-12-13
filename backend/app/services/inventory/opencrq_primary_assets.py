@@ -21,7 +21,9 @@ An administrator runs the reconcile on demand
 - an OpenCRQ row (``source`` ``opencrq``) whose ``external_id`` OpenCRQ no longer
   holds is the import's (gone, or a row an older build keyed on a SUPPORTING
   asset): left to the import, which supersedes it, never removed here;
-- nothing is written to OpenCRQ: a primary asset's security needs are its own.
+- a primary asset an outbound primary-asset sync created is XTM One's own row: never pulled
+  back (no echo loop, #5263);
+- nothing is written to OpenCRQ here: the outbound sync writes (``outbound.plan_outbound``).
 
 :func:`plan_sync` is the pure rule; :func:`run_sync` reads OpenCRQ through
 the company-managed integration with a token minted for the administrator
@@ -75,12 +77,12 @@ class SyncPlan:
 
     def summary(self) -> dict[str, Any]:
         return {
-            "linked": [{"primary_asset": j, "opencrq_asset_id": a} for j, a in self.linked],
-            "pushed_to_opencrq": [{"opencrq_asset_id": a, "name": n, "criticality": c} for a, n, c in self.pushed],
-            "pulled_from_opencrq": [{"opencrq_asset_id": a, "name": n} for a, n in self.pulled],
+            "linked": [{"primary_asset": j, "external_id": a} for j, a in self.linked],
+            "pushed_to_opencrq": [{"external_id": a, "name": n, "criticality": c} for a, n, c in self.pushed],
+            "pulled_from_opencrq": [{"external_id": a, "name": n} for a, n in self.pulled],
             "ambiguous": list(self.ambiguous),
-            "not_in_opencrq": [{"primary_asset": j, "opencrq_asset_id": a} for j, a in self.stale],
-            "kept_below_sync_threshold": [{"primary_asset": j, "opencrq_asset_id": a} for j, a in self.released],
+            "not_in_opencrq": [{"primary_asset": j, "external_id": a} for j, a in self.stale],
+            "kept_below_sync_threshold": [{"primary_asset": j, "external_id": a} for j, a in self.released],
             "in_sync": self.in_sync,
             "min_criticality": self.min_criticality,
             "assets_read": sum(self.by_criticality.values()),
@@ -106,7 +108,10 @@ def count_by_criticality(assets: list[dict[str, Any]]) -> dict[str, int]:
 
 
 def plan_sync(
-    profile: OrganizationProfile, assets: list[dict[str, Any]], min_criticality: str = DEFAULT_MIN_CRITICALITY
+    profile: OrganizationProfile,
+    assets: list[dict[str, Any]],
+    min_criticality: str = DEFAULT_MIN_CRITICALITY,
+    pushed: set[str] | frozenset[str] = frozenset(),
 ) -> SyncPlan:
     """Reconcile *profile*'s primary assets (primary assets) with OpenCRQ's PRIMARY *assets* (no I/O, #1591).
 
@@ -120,7 +125,8 @@ def plan_sync(
 
     if min_criticality and min_criticality not in OPENCRQ_LEVELS:
         min_criticality = DEFAULT_MIN_CRITICALITY
-    by_id = {str(a.get("id")): a for a in assets if a.get("id")}
+    # #5263: *pushed* (the primary assets an outbound sync created) are XTM One's rows, never pulled back.
+    by_id = {str(a.get("id")): a for a in assets if a.get("id") and str(a.get("id")) not in pushed}
     by_name: dict[str, list[dict]] = {}
     for asset in by_id.values():
         name = _asset_name(asset).casefold()
@@ -296,8 +302,11 @@ async def run_sync(
         return None, [err]
     current = await org_context.current_version(db)
     level = min_criticality or await saved_min_criticality(db)
-    plan = plan_sync(org_context.parse_profile(org_context.profile_json(current)), assets, level)
+    from app.services.inventory.platform_import import pushed_primary_asset_ids
+
+    pushed = await pushed_primary_asset_ids(db)
+    plan = plan_sync(org_context.parse_profile(org_context.profile_json(current)), assets, level, pushed)
     if apply and plan.profile_changed:
-        # #1591: nothing is written to OpenCRQ; its primary assets' security needs are its own.
+        # Nothing is written to OpenCRQ here: the outbound primary-asset sync writes (#5263).
         await org_context.save_version(db, plan.profile, source="api", author_user_id=user_id)
     return plan, []

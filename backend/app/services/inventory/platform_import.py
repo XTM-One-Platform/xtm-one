@@ -1681,6 +1681,22 @@ async def _read_opencti(
     return result
 
 
+async def pushed_primary_asset_ids(db: AsyncSession) -> set[str]:
+    """The OpenCRQ primary assets the outbound primary-asset syncs created (#5263): XTM One's, never imported."""
+    from sqlalchemy import select
+
+    from app.models.organization_profile import OrganizationContextSync
+
+    rows = await db.execute(
+        select(OrganizationContextSync.outbound_ids).where(
+            OrganizationContextSync.section == "primary_assets",
+            OrganizationContextSync.source == "opencrq",
+            OrganizationContextSync.direction == "outbound",
+        )
+    )
+    return {str(i) for ids in rows.scalars() for i in (ids or {}).values() if i}
+
+
 async def _read_opencrq(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
     """OpenCRQ PRIMARY assets as profile primary asset rows (#1591), every organization of the tenant.
 
@@ -1703,7 +1719,9 @@ async def _read_opencrq(db: AsyncSession, user_id: str, filters: dict[str, Any])
     if err:
         return ReadResult(error=f"OpenCRQ: {err}")
     level = str(filters.get("min_criticality") or "")
-    rows = [j for j in (opencrq_primary_asset(a, level) for a in primary) if j]
+    # #5263: a primary asset an outbound sync created is XTM One's own row, never read back (no echo loop).
+    pushed = await pushed_primary_asset_ids(db)
+    rows = [j for j in (opencrq_primary_asset(a, level) for a in primary if str(a.get("id")) not in pushed) if j]
     rows.sort(key=lambda j: ("critical", "high", "medium", "low").index(j.criticality))
     supporting, err = await _list_assets(base_url, headers, tenant or "")
     superseded = set() if err else {str(a.get("id")) for a in supporting if a.get("id")}

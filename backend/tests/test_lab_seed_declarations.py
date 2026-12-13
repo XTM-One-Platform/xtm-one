@@ -2584,7 +2584,7 @@ def test_the_lab_answers_the_opencrq_sync_plan_from_its_fixture(monkeypatch):
         "not_in_opencrq": 0,
     }
     assert dry.plan["pushed_to_opencrq"] == []  # #1591: nothing is written to OpenCRQ
-    assert dry.plan["pulled_from_opencrq"] == [{"opencrq_asset_id": "lab-asset-idp", "name": "Identity provider"}]
+    assert dry.plan["pulled_from_opencrq"] == [{"external_id": "lab-asset-idp", "name": "Identity provider"}]
     assert dry.plan["ambiguous"] == ["Data warehouse"]
     assert sync(False).plan == dry.plan
 
