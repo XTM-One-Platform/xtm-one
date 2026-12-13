@@ -60,6 +60,16 @@ describe("the owning team (#2586)", () => {
     expect(owningTeam(null, "g-1")).toBeNull();
   });
 
+  it("is the team a person gave the case to by hand (#5246), worded for the team and its lead", () => {
+    const byHand = { kind: "person" as const, team };
+    expect(owningTeam(byHand, "g-1")).toEqual(team);
+    expect(owningTeam(byHand, null)).toBeNull();
+    const sentences = ownerBasisSentences(byHand, t, team);
+    expect(sentences[0]).toBe("A person gave this case to the team Payments team.");
+    expect(sentences).toHaveLength(2);
+    expect(ownerBasisSentences(byHand, t, null)).toEqual(["Set by a person."]);
+  });
+
   it("words the team as the owner and the person shown as its lead", () => {
     const sentences = ownerBasisSentences(group, t, team);
     expect(sentences[0]).toContain("The team Payments team owns the asset group Payments servers");

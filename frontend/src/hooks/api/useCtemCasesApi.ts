@@ -84,6 +84,8 @@ export interface CtemCaseSummary {
   state: CtemCaseState;
   state_since: string | null;
   owner_user_id: string | null;
+  /** The platform group owning the case as a team (#2577, by hand since #5246), the owner being its lead; null when a person owns it. */
+  owner_group_id?: string | null;
   due_at: string | null;
   accepted_reason: string | null;
   accepted_until: string | null;
@@ -744,8 +746,6 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   owner_basis?: CtemCaseOwnerBasis | null;
   /** The other asset group owners who contribute (#2560); `group` is absent on an API older than #2571. */
   owner_contributors?: CtemCaseOwnerContributor[];
-  /** The platform group owning the case as a team (#2577), the owner being its lead; null when a person owns it. */
-  owner_group_id?: string | null;
 }
 
 /** The platform group owning a case as a team (#2577), carried on the routing basis. */
@@ -765,7 +765,7 @@ export type CtemCaseOwnerBasis =
   | { kind: "default" }
   | { kind: "decider"; source: "decide_group" | "administrator"; candidates: number }
   | { kind: "kept" }
-  | { kind: "person" };
+  | { kind: "person"; team?: CtemCaseOwnerTeam };
 
 /** Another asset group owner of a case (#2560). */
 export interface CtemCaseOwnerContributor {
@@ -874,6 +874,8 @@ export interface CtemCaseList {
 export interface CtemCaseUpdate {
   state?: CtemCaseState;
   owner_user_id?: string;
+  /** A team (#5246): the case goes to that platform group, led by its first active manager, else first active member. */
+  owner_group_id?: string;
   clear_owner?: boolean;
   due_at?: string;
   reason?: string;

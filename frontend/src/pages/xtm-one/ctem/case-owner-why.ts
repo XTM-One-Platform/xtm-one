@@ -6,12 +6,13 @@ type Translate = (key: string, values?: Record<string, string | number>) => stri
 
 /**
  * The owning team of a case (#2577, shown since #2586): the team the routing
- * basis names, while the case still belongs to it (an owner set by hand clears
+ * basis names, or the team a person gave the case to (#5246), while the case
+ * still belongs to it (an owner set by hand outside the team clears
  * `owner_group_id`, so a stale basis never shows a team).
  */
 export function owningTeam(basis: CtemCaseOwnerBasis | null | undefined, ownerGroupId: string | null | undefined): CtemCaseOwnerTeam | null {
   if (!basis || !ownerGroupId) return null;
-  if (basis.kind !== "asset_group" && basis.kind !== "asset" && basis.kind !== "primary_asset") return null;
+  if (basis.kind !== "asset_group" && basis.kind !== "asset" && basis.kind !== "primary_asset" && basis.kind !== "person") return null;
   return basis.team && basis.team.id === ownerGroupId ? basis.team : null;
 }
 
@@ -105,6 +106,7 @@ export function ownerBasisSentences(basis: CtemCaseOwnerBasis, t: Translate, tea
     case "kept":
       return [t("No owner was found: the current owner is kept."), fallbackHint];
     case "person":
+      if (team) return [t("A person gave this case to the team {team}.", { team: team.name }), lead];
       return [t("Set by a person.")];
   }
 }

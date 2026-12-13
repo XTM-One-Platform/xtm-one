@@ -45,6 +45,11 @@ can lift it to the bar, that is when it is not known exploited and its score sta
 bar even with a confirmed software exposure (the ``software`` factor at 100, the most an unread
 installed version can add). The loop then closes it at scoping instead of filing an evidence
 request that a person would have to answer for nothing.
+
+A correction is stated in the verdict itself (#5252): the analyst's ``reason`` was written before
+the finalize step, so when the step flips ``relevant`` or rewrites a ``below_bar_settled`` the
+analyst asserted (or named in its ``reason``), it appends a "Platform correction:" sentence to
+``reason`` saying what it set and why. The fields and the prose never contradict each other.
 """
 
 from __future__ import annotations
@@ -134,8 +139,59 @@ def settled_below_bar(threat: dict[str, Any], weights: dict[str, int], bar: int)
     return ceiling is not None and ceiling < bar
 
 
+def _settled_why(threat: dict[str, Any], settled: bool | None, bar: int) -> str:
+    """Why the finalize step wrote *settled* as the ``below_bar_settled`` of *threat*."""
+    if settled is None:
+        return "below_bar_settled cleared: a relevant threat is never settled below the bar."
+    if settled:
+        return f"below_bar_settled set to true: no unread fact can lift the score to the bar {bar}."
+    if threat.get("known_exploited") is True:
+        return (
+            "below_bar_settled set to false: a known-exploited threat is never settled below the bar "
+            "(a confirmed exposure would make it relevant by the exploitation floor)."
+        )
+    return f"below_bar_settled set to false: a confirmed software exposure could lift the score to the bar {bar}."
+
+
+def _relevant_why(threat: dict[str, Any], relevant: bool, score: int, bar: int) -> str:
+    """Why the finalize step wrote *relevant* on *threat*."""
+    if relevant and exploitation_floor(threat) and score < bar:
+        why = "known exploited with a confirmed exposure, the exploitation floor"
+    elif score >= bar:
+        why = f"score {score} at or over the bar {bar}"
+    else:
+        why = f"score {score} under the bar {bar}"
+    return f"relevant set to {str(relevant).lower()}: {why}."
+
+
+def _state_corrections(threat: dict[str, Any], changes: dict[str, tuple[Any, Any]], bar: int) -> None:
+    """Append to ``reason`` the corrections a reader of the verdict would otherwise see contradicted (#5252).
+
+    ``relevant`` flipped is always stated. A ``below_bar_settled`` is the platform's field: writing
+    it over a null is the normal finalize and is stated only when the analyst's ``reason`` names
+    it (or says "settled"); rewriting a value the analyst asserted is always stated.
+    """
+    reason = threat.get("reason")
+    prose = reason if isinstance(reason, str) else ""
+    sentences: list[str] = []
+    if "relevant" in changes:
+        sentences.append(_relevant_why(threat, changes["relevant"][1], threat["score"], bar))
+    if "below_bar_settled" in changes:
+        old, new = changes["below_bar_settled"]
+        if isinstance(old, bool) or "settled" in prose.lower():
+            sentences.append(_settled_why(threat, new, bar))
+    if not sentences:
+        return
+    correction = "Platform correction: " + " ".join(sentences)
+    threat["reason"] = f"{prose.rstrip()} {correction}" if prose.strip() else correction
+
+
 def _correct_threat(threat: dict[str, Any], weights: dict[str, int], bar: int) -> dict[str, tuple[Any, Any]] | None:
-    """The correction of one threat entry (``{score: (old, new), relevant: (old, new)}``), or ``None``."""
+    """The correction of one threat entry (``{score: (old, new), relevant: (old, new)}``), or ``None``.
+
+    Every correction a reader would see contradicted by the analyst's prose is also stated at the
+    end of ``reason`` (:func:`_state_corrections`).
+    """
     computed = weighted_score(threat.get("factors"), weights)
     submitted = threat.get("score")
     if computed is None or "score" not in threat:
@@ -166,6 +222,8 @@ def _correct_threat(threat: dict[str, Any], weights: dict[str, int], bar: int) -
         # A relevant threat is never settled below the bar: the flag is cleared, never left stale.
         changes["below_bar_settled"] = (threat["below_bar_settled"], None)
         threat["below_bar_settled"] = None
+    if changes:
+        _state_corrections(threat, changes, bar)
     return changes or None
 
 
