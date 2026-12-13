@@ -24722,6 +24722,8 @@
   "owner (PIR field)": "responsable",
   "review cadence (PIR field)": "fréquence de revue",
   "Not relevant by any rule: the score is under its bar and no intelligence requirement reaches its own.": "Non pertinente selon les règles : le score est sous son seuil et aucun besoin de renseignement n'atteint le sien.",
+  "No qualifying rule recorded.": "Aucune règle de qualification enregistrée.",
+  "The analyst marked it relevant without recording the rule that qualified it.": "L'analyste l'a jugée pertinente sans enregistrer la règle qui l'a qualifiée.",
   "Why this threat is relevant to us": "Pourquoi cette menace nous concerne",
   "Relevance {score} against a bar of {bar}.": "Pertinence {score} pour un seuil de {bar}.",
   "No relevance score recorded.": "Aucun score de pertinence enregistré.",
