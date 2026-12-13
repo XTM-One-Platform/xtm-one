@@ -4327,6 +4327,7 @@
   "Open in OpenAEV": "Ouvrir dans OpenAEV",
   "Open {name} in OpenAEV": "Ouvrir {name} dans OpenAEV",
   "Open in OpenCTI": "Ouvrir dans OpenCTI",
+  "Threat package": "Paquet de menace",
   "Open threat package": "Ouvrir le paquet de menace",
   "Open in a new tab": "Ouvrir dans un nouvel onglet",
   "Open in builder": "Ouvrir dans l'éditeur",
@@ -24715,6 +24716,10 @@
   "Disable or delete rules {ids} in {system}": "Désactiver ou supprimer les règles {ids} dans {system}",
   "To undo: {revert}": "Pour annuler : {revert}",
   "Deployed rules": "Règles déployées",
+  "Routed by the case routing (version {version}), as a fallback": "Attribué par le routage des cas (version {version}), par défaut",
+  "Routed by the case routing (version {version})": "Attribué par le routage des cas (version {version})",
+  "Routed by the case routing, as a fallback": "Attribué par le routage des cas, par défaut",
+  "Routed by the case routing": "Attribué par le routage des cas",
   "{total, plural, one {Not playable: {playable} of # technique can run} other {Not playable: {playable} of # techniques can run}}": "{total, plural, one {Non jouable : {playable} sur # technique peut s’exécuter} other {Non jouable : {playable} sur # techniques peuvent s’exécuter}}",
   "{count, plural, one {# without a payload} other {# without a payload}}": "{count, plural, one {# sans charge utile} other {# sans charge utile}}",
   "{count, plural, one {# disabled for safety} other {# disabled for safety}}": "{count, plural, one {# désactivée par sécurité} other {# désactivées par sécurité}}",
@@ -24770,5 +24775,7 @@
   "Confidence low: reported by one view only, nothing proves it on your side yet": "Confiance faible : signalé par une seule vue, rien ne le prouve encore chez vous",
   "In scope with no asset matched: an analyst hunts this threat for a PIR, so the case opened on the threat itself": "Dans le périmètre sans actif correspondant : un analyste chasse cette menace pour un PIR, le dossier s’est donc ouvert sur la menace elle-même",
   "In scope with no asset matched: hits on a threat hunted for a PIR join that threat's open case": "Dans le périmètre sans actif correspondant : les détections sur une menace chassée pour un PIR rejoignent le dossier ouvert de cette menace",
-  "In scope: it joined the open case already covering the same fix, so its admission threshold was not applied": "Dans le périmètre : il a rejoint le dossier ouvert qui couvrait déjà le même correctif, son seuil d’admission ne s’est donc pas appliqué"
+  "In scope: it joined the open case already covering the same fix, so its admission threshold was not applied": "Dans le périmètre : il a rejoint le dossier ouvert qui couvrait déjà le même correctif, son seuil d’admission ne s’est donc pas appliqué",
+  "Wrote to this case, most active first:": "Ont écrit sur ce cas, du plus actif au moins actif :",
+  "{count, plural, one {(# event)} other {(# events)}}": "{count, plural, one {(# événement)} other {(# événements)}}"
 }
