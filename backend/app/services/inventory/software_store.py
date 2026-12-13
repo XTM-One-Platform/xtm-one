@@ -1080,9 +1080,7 @@ async def assets_of_version(
 # ── The matcher's view: what the organization runs (#1495, slice 3) ──────
 
 
-def matcher_entries(
-    software: Iterable[Mapping[str, Any]], typed: Iterable[Mapping[str, Any]] = ()
-) -> list[dict[str, Any]]:
+def matcher_entries(software: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """The products the CVE matcher looks for (pure, testable): one entry per software.
 
     *software* holds one mapping per software entity (``vendor``, ``product``,
@@ -1092,17 +1090,15 @@ def matcher_entries(
     ``unknown``: the matcher then states no single installed version, never a
     guess). ``versions`` lists every known installed version (#1783), so the
     matcher checks each of them against OpenCTI's Software of that version.
-    *typed* are rows typed in the organization profile before the profile moved
-    to Software entities (``vendor``, ``product``, ``cpe``, ``version``): a row
-    no software entity carries is still matched, so nothing typed is lost.
+    The Software entities are the one store of the organization's software
+    (#5261: the rows typed before #1495 were moved into it by ``s5261soft01``).
     Each entry carries ``product``, ``vendor``, ``cpe``, ``version``,
     ``versions``, ``label`` (the name the case and the why line show) and
-    ``version_source`` (``software`` for a store entity, ``profile`` for a typed
-    row: where its versions were read, #2038).
+    ``version_source`` (``software``: where its versions were read, #2038).
     """
     out: list[dict[str, Any]] = []
     seen: dict[Key, dict[str, Any]] = {}
-    # The keys of *seen* by product: a vendor-less row finds its software in one lookup, so a
+    # The keys of *seen* by product: a vendor-less software finds its namesake in one lookup, so a
     # store of thousands of software stays linear (a scan of *seen* per row stalled the loop).
     by_product: dict[str, list[Key]] = {}
 
@@ -1121,13 +1117,11 @@ def matcher_entries(
             return
         key = (_key(vendor), _key(product))
         if key not in seen and not vendor:
-            # A typed product with no vendor is the one listed software of that product, if only one.
+            # A product with no vendor is the one listed software of that product, if only one.
             same = by_product.get(key[1]) or []
             key = same[0] if len(same) == 1 else key
         held = seen.get(key)
         if held is not None:
-            # A typed row of a listed software gives its CPE when the store has none; the versions
-            # stay the store's (what runs), never the typed one.
             held["cpe"] = held["cpe"] or cpe.strip()
             return
         entry = {
@@ -1163,16 +1157,6 @@ def matcher_entries(
             "software",
             str(soft.get("purl") or ""),
             [str(f) for f in soft.get("os_families") or ()],
-        )
-    for row in typed:
-        typed_version = str(row.get("version") or "").strip()
-        add(
-            str(row.get("vendor") or ""),
-            str(row.get("product") or ""),
-            str(row.get("cpe") or ""),
-            typed_version,
-            [typed_version] if typed_version else [],
-            "profile",
         )
     return out
 
@@ -1255,8 +1239,8 @@ async def matcher_software(
     ]
 
 
-def entry_count(keys: Iterable[Key], typed: Iterable[Mapping[str, Any]] = ()) -> int:
-    """``len(matcher_entries(software, typed))`` from the software's ``(vendor_key, product_key)`` alone (#3164).
+def entry_count(keys: Iterable[Key]) -> int:
+    """``len(matcher_entries(software))`` from the software's ``(vendor_key, product_key)`` alone (#3164).
 
     *keys* are the stored keys in the order :func:`matcher_software` reads the software
     (``name_key``, then ``id``): a vendor-less entry folds into the one entry of the same
@@ -1280,8 +1264,6 @@ def entry_count(keys: Iterable[Key], typed: Iterable[Mapping[str, Any]] = ()) ->
 
     for vendor_key, product_key in keys:
         add(vendor_key, product_key)
-    for row in typed:
-        add(_key(row.get("vendor")), _key(row.get("product")))
     return len(seen)
 
 
@@ -1301,7 +1283,7 @@ async def software_entry_keys(db: AsyncSession, organization_id: uuid.UUID) -> l
 
 
 async def software_with_product_count(db: AsyncSession, organization_id: uuid.UUID) -> int | None:
-    """``len(matcher_entries(matcher_software(...)))`` with no typed row, counted in SQL (#3164).
+    """``len(matcher_entries(matcher_software(...)))``, counted in SQL (#3164).
 
     :func:`matcher_entries` keeps one entry per vendor and product, and :func:`matcher_software`
     answers one per ``(vendor_key, product_key)`` whatever its ecosystems (#3910), so the entries
