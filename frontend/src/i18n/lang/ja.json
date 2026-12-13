@@ -20991,7 +20991,7 @@
   "next run {time}": "次回実行 {time}",
   "no run scheduled": "予定された実行なし",
   "Sources and syncs": "ソースと同期",
-  "Who feeds these sections: the platforms each sync reads or writes on a schedule, the agents and partners writing through the API, CSV imports and rows entered by hand.": "これらのセクションのデータ元: 各同期がスケジュールで読み書きするプラットフォーム、API で書き込むエージェントとパートナー、CSV インポート、手入力の行。",
+  "Who feeds these sections: the platforms each sync reads or writes on a schedule, the agents and partners writing through the API and CSV imports. Rows entered by hand are not a source: the filters of each inventory tab show them.": "これらのセクションのデータ元: 各同期がスケジュールで読み書きするプラットフォーム、API で書き込むエージェントとパートナー、CSV インポート。手入力の行はソースではありません。インベントリの各タブのフィルターで表示されます。",
   "No source feeds these sections yet": "これらのセクションにデータを送るソースはまだありません",
   "Add a source: pick a platform, the section it fills and its filters, preview the rows, then keep them in sync on a schedule.": "ソースを追加: プラットフォーム、入力するセクションとフィルターを選び、行をプレビューしてから、スケジュールで同期します。",
   "The rows could not be changed": "行を変更できませんでした",
