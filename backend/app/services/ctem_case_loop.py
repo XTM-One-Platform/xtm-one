@@ -4100,7 +4100,9 @@ def exposure_read_record(exposure_read: Any) -> dict[str, Any]:
     if not isinstance(exposure_read, dict):
         raise rules.CaseRuleError("exposure_read must be an object with sources and/or unreadable")
     sources = _read_items(
-        exposure_read.get("sources"), "sources", (("name", True), ("read_at", False), ("window", False), ("result", True))
+        exposure_read.get("sources"),
+        "sources",
+        (("name", True), ("read_at", False), ("window", False), ("result", True)),
     )
     for source in sources:
         if source["read_at"] is not None:

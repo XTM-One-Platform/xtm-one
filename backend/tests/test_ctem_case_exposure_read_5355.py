@@ -56,9 +56,9 @@ def test_the_record_is_checked_and_normalised() -> None:
         "result": "no asset runs the targeted software",
     }
     assert record["unreadable"] == [{"name": "Mail tables", "reason": "not collected by the endpoint product"}]
-    assert loop.exposure_read_record({"unreadable": [{"name": "Network devices", "reason": "no source"}]})[
-        "sources"
-    ] == []
+    assert (
+        loop.exposure_read_record({"unreadable": [{"name": "Network devices", "reason": "no source"}]})["sources"] == []
+    )
 
 
 @pytest.mark.parametrize(
