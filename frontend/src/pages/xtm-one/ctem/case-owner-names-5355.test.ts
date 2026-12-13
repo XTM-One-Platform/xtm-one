@@ -38,7 +38,14 @@ describe("#5355 history names owners and actors with links", () => {
   it("reads the owner names the server served, a team included", () => {
     const change = auditChange(
       { kind: "owner", from: PERSON, to: `group:${TEAM}`, from_name: "Ada", to_name: "Infra" },
-      { word: () => null, person: () => "fallback", date: (d) => d },
+      { word: () => null, person: () => "fallback", team: () => "team fallback", date: (d) => d },
+    );
+    expect(change).toEqual({ from: "Ada", to: "Infra" });
+  });
+  it("falls back to the page's own lookup when the server named no owner", () => {
+    const change = auditChange(
+      { kind: "owner", from: PERSON, to: `group:${TEAM}`, from_name: null, to_name: null },
+      { word: () => null, person: () => "Ada", team: () => "Infra", date: (d) => d },
     );
     expect(change).toEqual({ from: "Ada", to: "Infra" });
   });
