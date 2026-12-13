@@ -5,7 +5,7 @@
 // the card out of the page (#2786).
 
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { fireEvent, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemCaseEvent } from "@/hooks/api/useCtemCasesApi";
@@ -58,9 +58,9 @@ describe("CaseRemediationDecision", () => {
     renderWithProviders(<CaseRemediationDecision caseId="c1" history={[NOTE]} gates={[record as never]} />);
     expect(screen.getByTestId("ctem-case-remediation-record-by").textContent).toBe("Samuel Hassine chose Upgrade nginx to 1.27.4");
     expect(screen.queryByTestId("ctem-case-remediation-options-card")).toBeNull();
-    // The record's own facts only behind Details: asked at, never the options it did not pick.
-    fireEvent.click(screen.getByTestId("ctem-case-remediation-record-details-toggle"));
-    expect(screen.getByTestId("ctem-case-remediation-record-asked-at")).toBeTruthy();
+    // The Decision taken tile (#5346): no Details toggle, never the options it did not pick.
+    expect(screen.getByTestId("ctem-case-remediation-record-status").textContent).toBe("Decision taken");
+    expect(screen.queryByTestId("ctem-case-remediation-record-details-toggle")).toBeNull();
     expect(screen.queryByTestId("ctem-case-remediation-options")).toBeNull();
     expect(screen.queryByText("Add a WAF rule")).toBeNull();
     expect(screen.queryByText("Chosen")).toBeNull();

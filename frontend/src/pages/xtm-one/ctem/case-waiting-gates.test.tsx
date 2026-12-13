@@ -84,7 +84,7 @@ describe("Mobilization gates (#2464)", () => {
     state.byId["wi-mob"] = OPEN("wi-mob");
     renderWithProviders(
       <MemoryRouter>
-        <CaseMobilization history={[]} tickets={[]} gates={[rec({})]} />
+        <CaseMobilization caseId="c1" history={[]} tickets={[]} gates={[rec({})]} />
       </MemoryRouter>,
     );
     const gate = screen.getByTestId("ctem-case-mobilization-gate-mobilize");
@@ -101,7 +101,7 @@ describe("Mobilization gates (#2464)", () => {
     state.byId["wi-mob"] = OPEN("wi-mob", true);
     renderWithProviders(
       <MemoryRouter>
-        <CaseMobilization history={[]} tickets={[]} gates={[rec({})]} />
+        <CaseMobilization caseId="c1" history={[]} tickets={[]} gates={[rec({})]} />
       </MemoryRouter>,
     );
     expect(screen.getByTestId("unified-decision-card").getAttribute("data-can-answer")).toBe("false");
@@ -110,7 +110,7 @@ describe("Mobilization gates (#2464)", () => {
   it("says no decision was filed when the record says so", () => {
     renderWithProviders(
       <MemoryRouter>
-        <CaseMobilization history={[]} tickets={[]} gates={[rec({ work_item_id: null, decision_filed: false })]} />
+        <CaseMobilization caseId="c1" history={[]} tickets={[]} gates={[rec({ work_item_id: null, decision_filed: false })]} />
       </MemoryRouter>,
     );
     expect(screen.getByTestId("ctem-case-mobilization-gate-mobilize-not-filed")).toBeInTheDocument();
@@ -120,7 +120,7 @@ describe("Mobilization gates (#2464)", () => {
   it("says the decision is elsewhere when the viewer cannot read the item", () => {
     renderWithProviders(
       <MemoryRouter>
-        <CaseMobilization history={[]} tickets={[]} gates={[rec({ key: "ctem.production_change", work_item_id: "wi-hidden" })]} />
+        <CaseMobilization caseId="c1" history={[]} tickets={[]} gates={[rec({ key: "ctem.production_change", work_item_id: "wi-hidden" })]} />
       </MemoryRouter>,
     );
     expect(screen.getByTestId("ctem-case-mobilization-gate-production-change-elsewhere")).toBeInTheDocument();
@@ -130,7 +130,7 @@ describe("Mobilization gates (#2464)", () => {
     state.byId["wi-prod"] = OPEN("wi-prod");
     renderWithProviders(
       <MemoryRouter>
-        <CaseMobilization history={[]} tickets={[]} gates={[rec({ key: "ctem.production_change", work_item_id: "wi-prod" })]} />
+        <CaseMobilization caseId="c1" history={[]} tickets={[]} gates={[rec({ key: "ctem.production_change", work_item_id: "wi-prod" })]} />
       </MemoryRouter>,
     );
     const gate = screen.getByTestId("ctem-case-mobilization-gate-production-change");
@@ -142,13 +142,14 @@ describe("Mobilization gates (#2464)", () => {
     renderWithProviders(
       <MemoryRouter>
         <CaseMobilization
+          caseId="c1"
           history={[]}
           tickets={[]}
           gates={[rec({ status: "answered", answered_at: "2026-11-26T07:00:00Z", answered_by: { id: "u1", name: "Ada" }, option: { key: "approve", label: null } })]}
         />
       </MemoryRouter>,
     );
-    expect(screen.getByTestId("ctem-case-mobilization-gate-mobilize-record-status")).toHaveTextContent("Approved");
+    expect(screen.getByTestId("ctem-case-mobilization-gate-mobilize-record-status")).toHaveTextContent("Decision taken");
     expect(screen.queryByTestId("unified-decision-card")).toBeNull();
     expect(state.ids.every((id) => !id)).toBe(true);
   });
