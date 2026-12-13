@@ -252,7 +252,7 @@ async def test_the_videos_come_a_page_at_a_time_searched_and_filtered_on_the_ser
                 "all": 30,
             }
             # A typo in the filter is refused, never read as "everything".
-            assert (await client.get(f"{_BASE}/projects", params={"visibility": "min"})).status_code == 422
+            assert (await client.get(f"{_BASE}/projects", params={"vis": "min"})).status_code == 422
 
 
 def _scene(kind: str, asset: VideoTake | VideoClip) -> dict:
