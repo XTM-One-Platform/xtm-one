@@ -24677,5 +24677,19 @@
   "CTEM cases": "CTEM cases",
   "CTEM signals": "CTEM signals",
   "Timers": "Timers",
-  "Training jobs": "Training jobs"
+  "Training jobs": "Training jobs",
+  "and {count, plural, one {# more} other {# more}}": "and {count, plural, one {# more} other {# more}}",
+  "Agent read by {agent}": "Agent read by {agent}",
+  "Why now: {reasons}.": "Why now: {reasons}.",
+  "exploited in the wild (why now)": "exploited in the wild",
+  "likely to be exploited soon (why now)": "likely to be exploited soon",
+  "our exposure is proven (why now)": "our exposure is proven",
+  "relevant to us above the bar (why now)": "relevant to us above the bar",
+  "it reaches primary assets (why now)": "it reaches primary assets",
+  "its SLA is past (why now)": "its SLA is past",
+  "its SLA is close (why now)": "its SLA is close",
+  "A threat targeting organizations like ours: the loop checks whether we are exposed.": "A threat targeting organizations like ours: the loop checks whether we are exposed.",
+  "A vulnerability on software we run: the loop checks which assets are exposed.": "A vulnerability on software we run: the loop checks which assets are exposed.",
+  "A security control drifted on our assets: the loop checks the impact.": "A security control drifted on our assets: the loop checks the impact.",
+  "A new exposure signal: the loop checks whether it matters to us.": "A new exposure signal: the loop checks whether it matters to us."
 }
