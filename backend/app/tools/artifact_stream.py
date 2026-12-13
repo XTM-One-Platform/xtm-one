@@ -20,10 +20,16 @@ model and nothing is added to its prompt.
 
 What this module adds is the live part. A provider streams a tool call's
 arguments as JSON fragments (Anthropic ``input_json_delta``, the OpenAI
-``tool_calls`` deltas); :class:`ArtifactStreamTracker` reads the ``filename``
-and ``content`` string fields of a ``generate_file`` call out of those
-fragments as they arrive and hands throttled ``artifact_progress`` events to
-the chat stream, so the panel opens and fills while the model writes.
+``tool_calls`` deltas); :class:`ArtifactStreamTracker` reads the ``filename``,
+``file_tag`` and ``content`` string fields of a ``generate_file`` call out of
+those fragments as they arrive and hands throttled ``artifact_progress``
+events to the chat stream, so the panel opens and fills while the model
+writes.
+
+Only a file handed to the user opens the panel (#5260): a ``generate_file``
+call whose ``file_tag`` is ``download_file``. A working file (the default
+``file_tag``), the code ``code_interpreter`` runs and the files it writes are
+internal: they stay cards in the message, opened on the user's click.
 
 Each event carries the text added since the previous one (``offset`` +
 ``append``), never the whole text again: a 400 KB artifact costs its own size
@@ -46,6 +52,43 @@ ARTIFACT_TOOL = "generate_file"
 
 #: The tool_progress event the chat panel follows.
 ARTIFACT_PROGRESS_EVENT = "artifact_progress"
+
+#: The tools whose input is a document the user watches being written: a
+#: provider that buffers a tool parameter before streaming it (Anthropic, unless
+#: the tool sets ``eager_input_streaming``) is asked to stream these as the
+#: model writes them. Set on the tool definition whatever the call, never only
+#: when a panel follows it: the definitions are part of the cached prompt prefix,
+#: and a flag that came and went would cost a cache write per turn (#5248).
+STREAMED_INPUT_TOOLS: frozenset[str] = frozenset({"generate_file", "edit_file_content"})
+
+#: The string fields the tracker reads out of each followed tool's input.
+#: ``generate_file`` writes an artifact, shown only for a ``download_file``
+#: (#5260); ``edit_file_content`` marks the artifact it changes as updating,
+#: which the panel shows only when that artifact is on screen (#5248).
+_FOLLOWED_FIELDS: dict[str, frozenset[str]] = {
+    ARTIFACT_TOOL: frozenset({"filename", "content", "encoding", "file_tag"}),
+    "edit_file_content": frozenset({"file_id"}),
+}
+
+#: The ``file_tag`` of a file handed to the user: the only file that opens the
+#: panel by itself (#5260). Absent or ``working_file``: an internal file.
+USER_FILE_TAG = "download_file"
+
+#: ``kind`` of a progress event that is not an artifact's own text: an edit
+#: running on an artifact (``updating``, keyed by the ``file`` the call names:
+#: an id or a file name).
+UPDATING_KIND = "updating"
+
+#: The tool event a file tool emits when it stored a text file the panel shows
+#: as an artifact version: ``file_id``, ``filename``, ``language``, ``size``.
+#: The text is fetched by the panel from the file, never carried on the frame.
+ARTIFACT_SAVED_EVENT = "artifact_saved"
+
+#: The tool event ``edit_file_content`` emits when it returns WITHOUT storing a
+#: revision (an error, a ``find`` that does not match, "No change"): ``file``,
+#: the id or name the call named, as on its ``updating`` frames. The panel ends
+#: the Updating state it set, which only a stored version ends otherwise.
+ARTIFACT_EDIT_ENDED_EVENT = "artifact_edit_ended"
 
 #: The text formats shown as an artifact, by extension, with the language the
 #: panel renders them in. Images, PDF, DOCX, decks, videos and reports keep
@@ -128,6 +171,35 @@ async def report_tool_call_delta(call_id: str, name: str, fragment: str) -> None
         await sink(call_id, name, fragment)
     except Exception:  # a preview never fails the call
         logger.warning("artifact preview: a tool-call fragment was not delivered", exc_info=True)
+
+
+async def report_artifact_saved(file_id: object, filename: str | None, size: int) -> None:
+    """Tell the chat panel a tool stored *filename* as a text artifact version.
+
+    A no-op for a file that is no artifact (an image, a PDF) and outside a
+    loop with a consumer; never raises (``emit_tool_event``). The panel opens
+    the version at once instead of waiting for the reply's file card (#5248).
+    """
+    language = artifact_language(filename)
+    if language is None or size > ARTIFACT_MAX_CHARS:
+        return
+    from app.tools.tool_events import emit_tool_event
+
+    await emit_tool_event(ARTIFACT_SAVED_EVENT, file_id=str(file_id), filename=filename, language=language, size=size)
+
+
+async def report_artifact_edit_ended(file: object) -> None:
+    """Tell the chat panel an edit of *file* returned without a new version.
+
+    Every exit of ``edit_file_content`` that stores nothing calls it, so an
+    Updating state never outlives its call; never raises (``emit_tool_event``).
+    """
+    name = str(file or "").strip()
+    if not name:
+        return
+    from app.tools.tool_events import emit_tool_event
+
+    await emit_tool_event(ARTIFACT_EDIT_ENDED_EVENT, file=name)
 
 
 def artifact_language(filename: str | None) -> str | None:
@@ -290,17 +362,16 @@ class _JsonStringFields:
 @dataclass
 class _CallState:
     name: str
-    fields: _JsonStringFields = field(
-        # One character past the cap is kept so the size check sees the cap crossed.
-        default_factory=lambda: _JsonStringFields(
-            frozenset({"filename", "content", "encoding"}), cap=ARTIFACT_MAX_CHARS + 1
-        )
-    )
+    # One character past the cap is kept so the size check sees the cap crossed.
+    fields: _JsonStringFields = field(init=False)
     last_sent: float = 0.0
     sent_chars: int = 0
     announced: bool = False
     finished: bool = False
     too_large: bool = False
+
+    def __post_init__(self) -> None:
+        self.fields = _JsonStringFields(_FOLLOWED_FIELDS[self.name], cap=ARTIFACT_MAX_CHARS + 1)
 
 
 class ArtifactStreamTracker:
@@ -319,11 +390,11 @@ class ArtifactStreamTracker:
         self._calls: dict[str, _CallState] = {}
 
     async def on_delta(self, call_id: str, name: str, fragment: str) -> None:
-        if name and name != ARTIFACT_TOOL:
+        if name and name not in _FOLLOWED_FIELDS:
             return
         state = self._calls.get(call_id)
         if state is None:
-            if name != ARTIFACT_TOOL:
+            if name not in _FOLLOWED_FIELDS:
                 return
             state = self._calls[call_id] = _CallState(name=name)
         state.fields.feed(fragment)
@@ -333,18 +404,47 @@ class ArtifactStreamTracker:
         for call_id, state in list(self._calls.items()):
             await self._maybe_send(call_id, state, final=True)
 
+    async def _send_updating(self, call_id: str, state: _CallState, *, final: bool) -> None:
+        """One frame when the edited file is named, one when the call closes."""
+        fields = state.fields
+        if state.finished or "file_id" not in fields.closed:
+            return
+        if state.announced and not final:
+            return
+        state.announced = True
+        state.finished = final
+        await self._sink(
+            {
+                "event": ARTIFACT_PROGRESS_EVENT,
+                "tool": state.name,
+                "tool_call_id": call_id,
+                "kind": UPDATING_KIND,
+                "file": fields.text("file_id").strip(),
+                "done": final,
+            }
+        )
+
     async def _maybe_send(self, call_id: str, state: _CallState, *, final: bool) -> None:
         fields = state.fields
+        if state.name == "edit_file_content":
+            await self._send_updating(call_id, state, final=final)
+            return
         # Only a closed file name: a prefix ("data.js" of "data.json") would
         # announce an artifact the panel keys apart and never finishes.
         filename = fields.text("filename") if "filename" in fields.closed else None
         language = artifact_language(filename)
+        key = "content"
         if language is None or fields.text("encoding") == "base64":
+            return
+        # A file handed to the user, never a working file (#5260): nothing is
+        # sent before its file_tag closes; a tag written after the content sends
+        # the text so far in one frame, the next ones follow live.
+        if "file_tag" not in fields.closed or fields.text("file_tag").strip().lower() != USER_FILE_TAG:
             return
         if state.finished:
             return
         now = self._clock()
-        size = fields.length("content")
+        size = fields.length(key)
         if not final and state.announced and now - state.last_sent < PROGRESS_INTERVAL_S:
             return
         if not final and state.announced and size == state.sent_chars:
@@ -354,18 +454,19 @@ class ArtifactStreamTracker:
             return
         payload: dict[str, Any] = {
             "event": ARTIFACT_PROGRESS_EVENT,
-            "tool": ARTIFACT_TOOL,
+            "tool": state.name,
             "tool_call_id": call_id,
             "filename": filename,
             "language": language,
             "chars": size,
             "done": final,
+            "file_tag": USER_FILE_TAG,
         }
         if too_large:
             payload["too_large"] = True
         else:
             payload["offset"] = state.sent_chars
-            payload["append"] = fields.text("content", state.sent_chars)
+            payload["append"] = fields.text(key, state.sent_chars)
             state.sent_chars = size
         state.announced = True
         state.finished = final

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ARTIFACT_EDIT_ENDED_EVENT,
   ARTIFACT_PROGRESS_EVENT,
   EMPTY_ARTIFACTS,
   activeArtifact,
@@ -16,7 +17,7 @@ import {
 function progress(state: ArtifactsState, frame: Record<string, unknown>): ArtifactsState {
   return artifactsReducer(state, {
     type: "progress",
-    frame: { event: ARTIFACT_PROGRESS_EVENT, tool: "generate_file", tool_call_id: "t1", filename: "rule.sigma", ...frame },
+    frame: { event: ARTIFACT_PROGRESS_EVENT, tool: "generate_file", tool_call_id: "t1", filename: "rule.sigma", file_tag: "download_file", ...frame },
   });
 }
 
@@ -147,6 +148,92 @@ describe("artifactsReducer", () => {
   it("ignores other events and non-artifact files", () => {
     expect(progress(EMPTY_ARTIFACTS, { event: "page_action_required" })).toBe(EMPTY_ARTIFACTS);
     expect(progress(EMPTY_ARTIFACTS, { filename: "x.pdf", append: "x" })).toBe(EMPTY_ARTIFACTS);
+  });
+});
+
+// #5260: only a file handed to the user opens the panel; internal files stay cards.
+describe("artifactsReducer, user file versus internal file", () => {
+  it("never opens the panel for a code_interpreter call", () => {
+    const s = progress(EMPTY_ARTIFACTS, { tool: "code_interpreter", tool_call_id: "c1", kind: "working", filename: null, file_tag: undefined, offset: 0, append: "import csv\n" });
+    expect(s).toBe(EMPTY_ARTIFACTS);
+    expect(activeArtifact(s)).toBeNull();
+  });
+
+  it("never opens the panel for a working file, with or without its tag", () => {
+    expect(progress(EMPTY_ARTIFACTS, { filename: "notes.md", file_tag: "working_file", offset: 0, append: "x" })).toBe(EMPTY_ARTIFACTS);
+    expect(progress(EMPTY_ARTIFACTS, { filename: "notes.md", file_tag: undefined, offset: 0, append: "x" })).toBe(EMPTY_ARTIFACTS);
+  });
+
+  it("opens the panel and builds a download file live", () => {
+    let s = progress(EMPTY_ARTIFACTS, { filename: "plan.md", offset: 0, append: "# Plan\n" });
+    s = progress(s, { filename: "plan.md", offset: 7, append: "step 1", done: true });
+    const shown = activeArtifact(s);
+    expect(shown?.artifact.id).toBe("plan.md");
+    expect(shown?.version.content).toBe("# Plan\nstep 1");
+  });
+
+  it("keeps a stored file a card unless its artifact is on screen", () => {
+    const closed = artifactsReducer(EMPTY_ARTIFACTS, { type: "saved", fileId: "F1", filename: "out.csv", content: "a,b" });
+    expect(closed).toBe(EMPTY_ARTIFACTS);
+    let s = progress(EMPTY_ARTIFACTS, { filename: "notes.md", offset: 0, append: "v1", done: true });
+    const other = artifactsReducer(s, { type: "saved", fileId: "F9", filename: "out.csv", content: "a,b" });
+    expect(other).toBe(s);
+    s = artifactsReducer(s, { type: "saved", fileId: "F2", filename: "notes.md", content: "v2" });
+    expect(activeArtifact(s)?.version.content).toBe("v2");
+  });
+});
+
+// #5248: the edit a tool runs on the artifact on screen shows as it happens.
+describe("artifactsReducer, edit tools", () => {
+  it("marks the open artifact updating during an edit, and the stored revision opens and clears it", () => {
+    let s = progress(EMPTY_ARTIFACTS, { filename: "notes.md", offset: 0, append: "v1", done: true });
+    s = artifactsReducer(s, { type: "loaded", fileId: "F1", filename: "notes.md", content: "v1", open: true });
+    s = progress(s, { tool: "edit_file_content", tool_call_id: "e1", kind: "updating", file: "f1", done: false });
+    expect(activeArtifact(s)?.artifact.updating).toBe(true);
+    s = artifactsReducer(s, { type: "loaded", fileId: "F2", filename: "notes.md", content: "v2", open: true });
+    const shown = activeArtifact(s);
+    expect(shown?.artifact.updating).toBe(false);
+    expect(shown?.version.content).toBe("v2");
+    expect(shown?.artifact.versions).toHaveLength(2);
+  });
+
+  it("clears updating when the edit returns without a new version, the shown version kept", () => {
+    let s = progress(EMPTY_ARTIFACTS, { filename: "notes.md", offset: 0, append: "v1", done: true });
+    s = artifactsReducer(s, { type: "loaded", fileId: "F1", filename: "notes.md", content: "v1", open: true });
+    s = progress(s, { tool: "edit_file_content", tool_call_id: "e1", kind: "updating", file: "f1", done: false });
+    s = progress(s, { tool: "edit_file_content", tool_call_id: "e1", kind: "updating", file: "f1", done: true });
+    expect(activeArtifact(s)?.artifact.updating).toBe(true);
+    s = progress(s, { event: ARTIFACT_EDIT_ENDED_EVENT, tool: "edit_file_content", file: "f1" });
+    const shown = activeArtifact(s);
+    expect(shown?.artifact.updating).toBe(false);
+    expect(shown?.version.content).toBe("v1");
+    expect(shown?.artifact.versions).toHaveLength(1);
+  });
+
+  it("ignores an edit of a file the panel does not hold", () => {
+    const s = progress(EMPTY_ARTIFACTS, { tool: "edit_file_content", kind: "updating", file: "other.md" });
+    expect(s).toBe(EMPTY_ARTIFACTS);
+  });
+
+  it("never reopens or switches the panel for an edit of an artifact not on screen", () => {
+    let s = artifactsReducer(EMPTY_ARTIFACTS, { type: "loaded", fileId: "F1", filename: "notes.md", content: "v1", open: true });
+    s = artifactsReducer(s, { type: "close" });
+    const after = progress(s, { tool: "edit_file_content", tool_call_id: "e1", kind: "updating", file: "f1", done: false });
+    expect(after).toBe(s);
+    expect(activeArtifact(after)).toBeNull();
+  });
+
+  it("stores the revision of an edit whose artifact left the screen, Updating cleared, the panel kept closed", () => {
+    let s = artifactsReducer(EMPTY_ARTIFACTS, { type: "loaded", fileId: "F1", filename: "notes.md", content: "v1", open: true });
+    s = progress(s, { tool: "edit_file_content", tool_call_id: "e1", kind: "updating", file: "f1", done: false });
+    s = artifactsReducer(s, { type: "close" });
+    s = artifactsReducer(s, { type: "saved", fileId: "F2", filename: "notes.md", content: "v2" });
+    expect(activeArtifact(s)).toBeNull();
+    s = artifactsReducer(s, { type: "open", id: "notes.md" });
+    const shown = activeArtifact(s);
+    expect(shown?.artifact.updating).toBe(false);
+    expect(shown?.version.content).toBe("v2");
+    expect(shown?.artifact.versions).toHaveLength(2);
   });
 });
 

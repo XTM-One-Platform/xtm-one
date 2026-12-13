@@ -125,6 +125,23 @@ def test_the_last_good_push_survives_a_failed_run() -> None:
     assert failed["last_success_at"] == NOW.isoformat() and failed["state"] == "error"
 
 
+def test_the_block_keeps_a_bounded_run_history_for_the_card() -> None:
+    block: dict[str, Any] | None = None
+    for i in range(dist.HISTORY_RUNS + 3):
+        at = datetime(2026, 12, 1 + i, tzinfo=UTC)
+        stats = dist.RunStats("opencti", pushed=i, error="x" if i % 2 else "")
+        block = dist.distribution_block(stats, block, at)
+    assert block is not None
+    history = block["history"]
+    assert len(history) == dist.HISTORY_RUNS
+    assert history[-1]["pushed"] == dist.HISTORY_RUNS + 2 and history[-1]["failed"] is False
+    assert history[0]["at"] == datetime(2026, 12, 4, tzinfo=UTC).isoformat()
+    sync = _sync()
+    sync.last_result, sync.last_run_at = {"distribution": block}, NOW
+    assert dist.destination_view(sync)["history"] == history
+    assert dist.destination_view(_sync())["history"] == []
+
+
 def test_purge_by_source_keeps_the_other_sources_and_restores() -> None:
     filters = dist.with_purged({"push_findings": True}, "Tenable")
     assert filters["finding_excluded_providers"] == ["tenable"]

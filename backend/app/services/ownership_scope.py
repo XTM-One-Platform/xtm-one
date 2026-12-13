@@ -2,11 +2,11 @@
 
 """The ownership scope of the Operations lists: Mine | Shared | Company | All.
 
-Executions has always opened on the runs that are mine, with a filter to widen
-to the shared ones (``validate_run_ownership`` in ``api/v1/helpers.py``, the
-``ownership`` query parameter). Work items, shared state and worksets take the
-same parameter and the same vocabulary, and this module is the one place that
-turns it into a SQL clause for each of them.
+The list routes read the ``vis`` segment (``resolve_list_ownership`` in
+``api/v1/helpers.py``) and pass the internal value it maps to: ``mine``,
+``shared_only``, ``company`` or ``None``. Work items, shared state and
+worksets share this vocabulary, and this module is the one place that turns
+it into a SQL clause for each of them.
 
 "Mine" is what a person is responsible for: a row whose ``user_id`` is theirs
 (a work item they created in chat, an entry their own agents wrote for them),
@@ -24,11 +24,8 @@ it there, as on "My Runs". The clause narrows the caller's visibility,
 it never widens it, so it is always applied on top of the resource's own
 visibility clause.
 
-The [DEPRECATED] ``ownership=shared`` (and its alias ``company_managed``) keeps
-its meaning, "not mine", which is Shared and Company together.
-
-An omitted ``ownership`` (or ``"all"``) adds no clause: the agent tools and
-every caller that predates the parameter keep their meaning.
+An omitted value (or ``"all"``) adds no clause: the agent tools list
+everything they see.
 """
 
 from __future__ import annotations
@@ -41,11 +38,8 @@ from sqlalchemy import and_, false, not_, or_, select
 
 from app.models.agent import Agent
 
-#: The values a service accepts once the route validated the parameter
-#: (``validate_run_ownership``). ``company_managed`` is the API's [DEPRECATED]
-#: alias of ``shared``, as on the Executions feeds: both mean "not mine".
+#: The Mine segment of ``?vis=``.
 MINE = "mine"
-SHARED_VALUES = frozenset({"shared", "company_managed"})
 #: The Shared segment of ``?vis=``: not mine and not company-managed.
 SHARED_ONLY = "shared_only"
 #: The Company segment of ``?vis=``: company-managed and not mine.
@@ -98,8 +92,6 @@ def ownership_clause(
         mine = or_(*terms)
     if ownership == MINE:
         return mine
-    if ownership in SHARED_VALUES:
-        return not_(mine)
     if ownership == COMPANY:
         if company_column is None:
             return false()

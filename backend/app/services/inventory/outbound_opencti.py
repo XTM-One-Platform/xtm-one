@@ -50,12 +50,15 @@ import re
 import uuid
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.inventory.outbound import OutboundPlan, outbound_row_matches
 from app.services.organization.profile import OrganizationProfile
+
+if TYPE_CHECKING:
+    from app.services.organization.opencti import Gql
 
 logger = logging.getLogger(__name__)
 
@@ -117,8 +120,16 @@ CONNECTOR_NAME = "XTM One"
 CONNECTOR_TYPE = "EXTERNAL_IMPORT"
 #: OpenCTI's STIX extension: carries ``opencti_operation`` on a deletion.
 OPENCTI_EXTENSION = "extension-definition--ea279b3e-5c71-4632-ac08-831c66a786ba"
-#: Objects per bundle: a run of any size is sent whole, a bundle at a time.
-BUNDLE_SIZE = 5000
+#: Objects per bundle at most (#5270): a run of any size is sent whole, a bundle at a time. 5,000-object bundles
+#: of several MB timed out on ctem.one; a few hundred objects is the size OpenCTI's workers ingest without stalling.
+BUNDLE_SIZE = 300
+#: Serialized bytes per bundle at most (#5270): a finding unit is about 1 to 2 KB, so the object cap binds first on
+#: findings and this one on large System bodies.
+BUNDLE_MAX_BYTES = 512_000
+#: Seconds before a ``stixBundlePush`` is retried once (#5270): a timeout or a proxy 5xx is often gone by then.
+PUSH_RETRY_BACKOFF = 5.0
+#: Bundle errors kept on the run (#5270): the card lists them, the rest are counted.
+BUNDLE_ERRORS_KEPT = 20
 
 
 def _stix_uuid(data: Mapping[str, Any]) -> str:
@@ -1033,14 +1044,113 @@ def forget_deleted(ids: dict[str, str], bundle: Mapping[str, Any], forget: Mappi
             ids.pop(key, None)
 
 
-def bundles(objects: list[dict[str, Any]], size: int = BUNDLE_SIZE) -> list[dict[str, Any]]:
-    """*objects* cut into STIX bundles of at most *size* objects, each with a deterministic id."""
+def _refs(obj: Mapping[str, Any]) -> list[str]:
+    """The ids *obj* points at: the ends of a relationship, a Note's objects, its author."""
+    refs = [str(obj.get(k) or "") for k in ("created_by_ref", "source_ref", "target_ref")]
+    refs.extend(str(r) for r in obj.get("object_refs") or [])
+    return [r for r in refs if r]
+
+
+def _size(obj: Mapping[str, Any]) -> int:
+    return len(json.dumps(obj).encode())
+
+
+def bundles(
+    objects: list[dict[str, Any]],
+    size: int = BUNDLE_SIZE,
+    max_bytes: int = BUNDLE_MAX_BYTES,
+    *,
+    grouped: bool = True,
+) -> list[dict[str, Any]]:
+    """*objects* cut into self-contained STIX bundles, each with a deterministic id (#5270).
+
+    A relationship or a Note travels with the objects of *objects* it points at (its System, its Vulnerability,
+    its Software, its author), copied into each bundle that needs them: OpenCTI upserts on the standard id, so a
+    copy is no duplicate, and a worker never waits on a reference another bundle carries. An object some other
+    object points at is sent with it only; one nobody points at is sent on its own. A bundle holds at most *size*
+    objects and *max_bytes* serialized bytes; a single unit over either is sent alone. Deletions are cut in
+    their own order (*grouped* false): a deletion never needs the object it points at, and moving a System's
+    deletion before its relationships' would make OpenCTI delete them twice.
+    """
+    by_id = {o["id"]: o for o in objects}
+    referenced = {r for o in objects for r in _refs(o) if r in by_id and r != o["id"]} if grouped else set()
     out: list[dict[str, Any]] = []
-    for start in range(0, len(objects), size):
-        chunk = objects[start : start + size]
-        bundle_id = f"bundle--{_stix_uuid({'objects': [o['id'] for o in chunk]})}"
-        out.append({"type": "bundle", "id": bundle_id, "objects": chunk})
+    chunk: list[dict[str, Any]] = []
+    held: set[str] = set()
+    used = 0
+
+    def flush() -> None:
+        nonlocal chunk, held, used
+        if chunk:
+            bundle_id = f"bundle--{_stix_uuid({'objects': [o['id'] for o in chunk]})}"
+            out.append({"type": "bundle", "id": bundle_id, "objects": chunk})
+        chunk, held, used = [], set(), 0
+
+    for obj in objects:
+        if obj["id"] in referenced:
+            continue  # sent with what points at it
+        unit_ids = [r for r in _refs(obj) if r in by_id and r != obj["id"]] if grouped else []
+        # A dependency's own references first (a System's author has none today; kept general).
+        deps: list[str] = []
+        for ref in unit_ids:
+            for inner in [*(r for r in _refs(by_id[ref]) if r in by_id and r != ref), ref]:
+                if inner not in deps:
+                    deps.append(inner)
+        new = [by_id[d] for d in deps if d not in held]
+        if obj["id"] not in held:
+            new.append(obj)
+        cost = sum(_size(o) for o in new)
+        if chunk and (len(chunk) + len(new) > size or used + cost > max_bytes):
+            flush()
+            new = [by_id[d] for d in deps] + [obj]
+            cost = sum(_size(o) for o in new)
+        for o in new:
+            if o["id"] not in held:
+                held.add(o["id"])
+                chunk.append(o)
+        used += cost
+    flush()
     return out
+
+
+#: The kinds of a push error the card tells apart (#5270): only ``auth`` and ``connection`` send the
+#: administrator to the integration's Base URL and token.
+ERROR_KINDS = ("timeout", "overload", "auth", "connection", "other")
+
+
+def error_kind(error: str) -> str:
+    """The kind of an OpenCTI error string, as :data:`ERROR_KINDS` names them (#5270)."""
+    text = (error or "").lower()
+    if not text:
+        return ""
+    if "timed out" in text or "timeout" in text:
+        return "timeout"
+    if any(s in text for s in ("server error (5", "temporarily unavailable", "overloaded", "too many requests")):
+        return "overload"
+    if any(s in text for s in ("authentication failed", "auth_required", "must be logged in", "no opencti token")):
+        return "auth"
+    if any(s in text for s in ("could not connect", "unreachable", "name or service not known", "connection refused")):
+        return "connection"
+    return "other"
+
+
+def _retryable(error: str) -> bool:
+    return error_kind(error) in ("timeout", "overload")
+
+
+async def _push(gql: Gql, connector: str, bundle: Mapping[str, Any], work_id: str | None) -> str | None:
+    """Send one bundle; a timeout or a 5xx is sent once more after :data:`PUSH_RETRY_BACKOFF` seconds.
+
+    Sending a bundle twice is safe: every object carries its deterministic id, so the second is an upsert.
+    """
+    import asyncio
+
+    variables = {"connectorId": connector, "bundle": json.dumps(bundle), "work_id": work_id}
+    _, err = await gql(_BUNDLE_PUSH, variables)
+    if err and _retryable(err):
+        await asyncio.sleep(PUSH_RETRY_BACKOFF)
+        _, err = await gql(_BUNDLE_PUSH, variables)
+    return err
 
 
 async def _apply(
@@ -1051,22 +1161,88 @@ async def _apply(
     connector: str,
     current: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, str]:
-    """Send *plan* as STIX bundles to XTM One's connector queue: one work, no knowledge mutation."""
+    """Send *plan* as STIX bundles to XTM One's connector queue: one work, no knowledge mutation.
+
+    A bundle that fails (after its retry) never stops the others (#5270): the keys of the objects it alone
+    carried go back to what they were before the run, so the next run plans them again, and the plan counts
+    the findings of the failed bundles (``findings_failed``, ``findings_delete_failed``).
+    """
+    from datetime import UTC, datetime
+
+    before = dict(ids)
     upserts, deletions, forget = build_bundle_objects(plan, ids, current or {})
     if not (upserts or deletions):
         return ids
     data, err = await gql(_WORK_ADD, {"connectorId": connector, "friendlyName": "XTM One organization inventory"})
     if err:
         plan.error = f"OpenCTI: {NOT_SUPPORTED if _unsupported(err) else err}"[:500]
+        plan.error_kind = error_kind(err)
+        plan.findings_failed = len(plan.findings)
+        plan.findings_delete_failed = len(plan.findings_delete)
+        _restore(ids, before, {str(o["id"]) for o in upserts})
         return ids  # the deleted keys stay: the next run plans their deletion again
     work_id = str((data.get("workAdd") or {}).get("id") or "") or None
-    errors: list[str] = []
+    plan.push_volume = push_volume(plan)
     # Upserts first, deletions after: a System deleted never comes back through a later bundle.
-    for bundle in [*bundles(upserts), *bundles(deletions)]:
-        _, err = await gql(_BUNDLE_PUSH, {"connectorId": connector, "bundle": json.dumps(bundle), "work_id": work_id})
+    sent = [*bundles(upserts), *bundles(deletions, grouped=False)]
+    plan.bundles_total = len(sent)
+    plan.push_objects = sum(len(b["objects"]) for b in sent)
+    accepted: set[str] = set()
+    failed: set[str] = set()
+    errors: list[dict[str, str]] = []
+    for bundle in sent:
+        body = json.dumps(bundle)
+        plan.push_bytes += len(body.encode())
+        err = await _push(gql, connector, bundle, work_id)
+        objects = {str(o["id"]) for o in bundle["objects"]}
         if err:
-            errors.append(f"{bundle['id']}: {NOT_SUPPORTED if _unsupported(err) else err}")
+            failed |= objects
+            message = NOT_SUPPORTED if _unsupported(err) else err
+            errors.append({"bundle": bundle["id"], "error": message[:500], "at": datetime.now(UTC).isoformat()})
         else:
+            accepted |= objects
             forget_deleted(ids, bundle, forget)
-    plan.error = "; ".join(errors)[:500]
+    lost = failed - accepted
+    # A finding is sent when its has (or Note) reached OpenCTI; one its bundle lost is planned again next run.
+    plan.findings_failed = len([k for k, _p, _f in plan.findings if ids.get(k) in lost])
+    _restore(ids, before, lost)
+    plan.bundles_failed = len(errors)
+    plan.bundle_errors = errors[:BUNDLE_ERRORS_KEPT]
+    plan.findings_delete_failed = len([k for k, _o in plan.findings_delete if k in ids])
+    if errors:
+        kinds = [error_kind(e["error"]) for e in errors]
+        plan.error_kind = max(set(kinds), key=kinds.count)
+        first = errors[0]
+        message = f"OpenCTI: {len(errors)} of {len(sent)} bundles failed. {first['bundle']}: {first['error']}"
+        plan.error = message[:500]
+    logger.info(
+        "OpenCTI push: %d bundle(s), %d failed, %d object(s), %d byte(s)",
+        len(sent),
+        len(errors),
+        plan.push_objects,
+        plan.push_bytes,
+    )
     return ids
+
+
+def push_volume(plan: OutboundPlan) -> dict[str, dict[str, int]]:
+    """The findings a run sends, by source and by kind (``cve``: Vulnerability + has, ``note``), #5270."""
+    by_source: dict[str, int] = {}
+    by_kind: dict[str, int] = {}
+    for key, _parent, finding in plan.findings:
+        source = str(finding.get("source_provider") or "unknown").strip() or "unknown"
+        kind = "note" if key.startswith(NOTE_PREFIX) else "cve"
+        by_source[source] = by_source.get(source, 0) + 1
+        by_kind[kind] = by_kind.get(kind, 0) + 1
+    return {"by_source": dict(sorted(by_source.items())), "by_kind": dict(sorted(by_kind.items()))}
+
+
+def _restore(ids: dict[str, str], before: Mapping[str, str], lost: Collection[str]) -> None:
+    """Put back the keys this run pointed at an object of *lost* (never accepted) to their value before it."""
+    if not lost:
+        return
+    for key in [k for k, v in ids.items() if v in lost and before.get(k) != v]:
+        if key in before:
+            ids[key] = before[key]
+        else:
+            ids.pop(key, None)

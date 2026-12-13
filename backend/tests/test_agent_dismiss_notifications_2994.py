@@ -18,7 +18,6 @@ from app.services import notification_feed_tool as bell
 _REMINDER = {"id": str(uuid.uuid4()), "kind": "reminder", "title": "Scheduled work item done", "unread": True}
 _DECISION = {"id": str(uuid.uuid4()), "kind": "decision", "source": "run", "awaiting_answer": True, "unread": True}
 _WAITING = {"id": f"work_item:{uuid.uuid4()}", "kind": "decision", "source": "work_item", "unread": True}
-_ALIAS = {"id": str(uuid.uuid4()), "kind": "hitl", "unread": True}
 
 
 class _Db:
@@ -49,7 +48,7 @@ def world(monkeypatch):
 
     async def _feed(_db, user, *, limit, offset=0, decisions_only=False):
         state["feeds"].append(user.id)
-        return {"items": [_REMINDER, _DECISION, _WAITING, _ALIAS]}
+        return {"items": [_REMINDER, _DECISION, _WAITING]}
 
     async def _load(_db, user_id):
         assert user_id == me.id
@@ -105,7 +104,7 @@ async def test_a_second_dismissal_writes_nothing(world):
 
 @pytest.mark.asyncio
 async def test_decisions_are_refused(world):
-    ids = [_DECISION["id"], _WAITING["id"], _ALIAS["id"]]
+    ids = [_DECISION["id"], _WAITING["id"]]
     answer = await bell.build_dismiss_my_notifications(str(world.me.id))(ids=ids)
     assert world.state["dismissed"] == [] and world.state["audits"] == []
     assert "Refused, decisions" in answer
@@ -136,5 +135,7 @@ async def test_the_bell_of_nobody_is_not_written(world):
 
 
 def test_decision_entries_are_named():
-    assert bell.is_decision_entry(_DECISION) and bell.is_decision_entry(_WAITING) and bell.is_decision_entry(_ALIAS)
+    assert bell.is_decision_entry(_DECISION) and bell.is_decision_entry(_WAITING)
     assert not bell.is_decision_entry(_REMINDER)
+    # #5257: a former decision kind is no decision any more.
+    assert not bell.is_decision_entry({"id": str(uuid.uuid4()), "kind": "hitl", "unread": True})

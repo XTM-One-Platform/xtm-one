@@ -268,7 +268,8 @@ def test_gitlab_findings_reader_carries_the_findings_of_a_whole_list_only() -> N
         }
     )
     read = asyncio.run(code.read_code_findings("gitlab", "t", api, client=off_tier))
-    assert read.findings == {} and read.unread == {"77": code.SBOM_TIER}  # not read: nothing closes
+    # Not read: nothing closes. #5286: named by its path, as the run's error shows it, never its raw id.
+    assert read.findings == {} and read.unread == {"acme/platform/web": code.SBOM_TIER}
 
 
 def test_gitlab_repository_sync_reads_no_finding() -> None:

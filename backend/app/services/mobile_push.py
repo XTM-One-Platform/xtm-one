@@ -44,7 +44,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
-from app.services.notification_feed import DECISION_KINDS, kind_names
+from app.services.notification_feed import DECISION_KINDS
 
 logger = logging.getLogger(__name__)
 
@@ -287,11 +287,11 @@ def in_quiet_hours(quiet_hours: object, now: datetime) -> bool:
     return start <= local < end if start < end else local >= start or local < end
 
 
-def device_wants(device: Any, kind: str, now: datetime, *, source: str | None = None) -> bool:
-    """Whether a phone gets a push of ``kind`` now (a decision muted under its former kind stays muted)."""
+def device_wants(device: Any, kind: str, now: datetime) -> bool:
+    """Whether a phone gets a push of ``kind`` now."""
     if not device.push_enabled:
         return False
-    if kind_names(kind, source) & set(device.muted_kinds or []):
+    if kind in set(device.muted_kinds or []):
         return False
     return not in_quiet_hours(device.quiet_hours, now)
 
@@ -389,7 +389,7 @@ async def push_item_to_user(
     if only_device is not None:
         query = query.where(MobileDevice.id == only_device)
     devices = list((await db.execute(query)).scalars().all())
-    wanting = [d for d in devices if device_wants(d, item.kind, moment, source=getattr(item, "source", None))]
+    wanting = [d for d in devices if device_wants(d, item.kind, moment)]
     counts["skipped"] = len(devices) - len(wanting)
     if not wanting:
         return counts

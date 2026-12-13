@@ -3,7 +3,7 @@
 Platform Health (formerly the Concierge) is a company-managed fleet of agents that looks after the platform's other agents and flows. It consolidates memories, diagnoses agents and flows from their traces, ratings and run history, tries changes on sandbox copies, measures them with evaluations, and files **improvement proposals** that the people who manage the target approve. Nothing it proposes reaches production without that approval, and an applied change that regresses is rolled back.
 
 !!! note "Built in"
-    Platform Health is built in: no feature flag is needed. An administrator turns it on in **Settings > Automations > Platform Health**. The former `/concierge` page and `/api/v1/concierge` routes still answer for one minor release: the page redirects to `/health`, the API routes are deprecated aliases of `/api/v1/health` and carry a `Deprecation` header.
+    Platform Health is built in: no feature flag is needed. An administrator turns it on in **Settings > Automations > Platform Health**. Its API is served under `/api/v1/health`.
 
 ## The fleet
 

@@ -24,6 +24,7 @@ import { withBasePath } from "@/lib/base-path";
 import { getToken } from "@/lib/api";
 import {
   ARTIFACT_MAX_CHARS,
+  ARTIFACT_SAVED_EVENT,
   EMPTY_ARTIFACTS,
   artifactLanguage,
   artifactsReducer,
@@ -93,6 +94,11 @@ async function fetchArtifactText(url: string): Promise<string | null> {
   return text.length > ARTIFACT_MAX_CHARS ? null : text;
 }
 
+/** The download route of a file a tool stored in the conversation (`chat.py`, `/files/{id}/download`). */
+function savedFileUrl(fileId: string): string {
+  return `/api/v1/chat/files/${encodeURIComponent(fileId)}/download`;
+}
+
 export interface ChatArtifacts {
   state: ArtifactsState;
   dispatch: (action: ArtifactsAction) => void;
@@ -102,6 +108,17 @@ export interface ChatArtifacts {
   open: ArtifactOpener;
 }
 
+/**
+ * A new turn of the conversation lets the panel open again: a close holds only
+ * for the turn it was made in, so a later turn's `download_file` opens and
+ * streams in the panel (#5260). Each start of `working` is a new turn.
+ */
+export function useArtifactsTurnStart(working: boolean, dispatch: (action: ArtifactsAction) => void): void {
+  useEffect(() => {
+    if (working) dispatch({ type: "turn-start" });
+  }, [working, dispatch]);
+}
+
 /** The artifacts of the conversation on screen; reset when it changes. */
 export function useChatArtifacts(conversationId: string | null): ChatArtifacts {
   const [state, dispatch] = useReducer(artifactsReducer, EMPTY_ARTIFACTS);
@@ -109,7 +126,6 @@ export function useChatArtifacts(conversationId: string | null): ChatArtifacts {
   useEffect(() => {
     dispatch({ type: "reset" });
   }, [conversationId]);
-  const onProgress = useCallback((frame: ArtifactProgressFrame) => dispatch({ type: "progress", frame }), []);
   const open = useCallback<ArtifactOpener>(async (file, siblings) => {
     if (!file.file_id || !file.download_url || !artifactLanguage(file.filename)) return;
     const others = (siblings ?? []).filter((s) => !!s.file_id && !!s.download_url);
@@ -124,6 +140,22 @@ export function useChatArtifacts(conversationId: string | null): ChatArtifacts {
     const text = await fetchArtifactText(file.download_url);
     if (text === null) return;
     dispatch({ type: "loaded", fileId: file.file_id, filename: file.filename, content: text, open: true });
+  }, []);
+  const onProgress = useCallback((frame: ArtifactProgressFrame) => {
+    if (frame.event === ARTIFACT_SAVED_EVENT) {
+      // An edit's revision: the artifact on screen shows it now, not when the reply
+      // ends (#5248); any other file stays a card the reader opens (#5260).
+      const fileId = typeof frame.file_id === "string" ? frame.file_id : null;
+      const filename = typeof frame.filename === "string" ? frame.filename : null;
+      if (!fileId || !filename) return;
+      void fetchArtifactText(savedFileUrl(fileId))
+        .then((content) => {
+          if (content !== null) dispatch({ type: "saved", fileId, filename, content });
+        })
+        .catch(() => undefined);
+      return;
+    }
+    dispatch({ type: "progress", frame });
   }, []);
   return useMemo(
     () => ({ state, dispatch, placement, setPlacement, onProgress, open }),

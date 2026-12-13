@@ -33,7 +33,7 @@ organization's profile JSON (the settings win over a key the profile still
 holds), then drops the four tables.
 
 Revision ID: s5251domset01
-Revises: f5242fkey01
+Revises: s5257mutekind01
 Create Date: 2026-12-13 01:55:00.000000
 """
 
@@ -48,7 +48,7 @@ from app.core.migration_ddl import DEFAULT_LOCK_TIMEOUT, set_lock_timeout, termi
 revision: str = "s5251domset01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "f5242fkey01"
+down_revision: str | Sequence[str] | None = "s5257mutekind01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

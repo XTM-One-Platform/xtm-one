@@ -8,16 +8,6 @@ import type { NotificationDecisionSource, NotificationFeed, NotificationItem, No
 
 type Translate = (text: string, values?: Record<string, string | number>) => string;
 
-/** The former decision kinds, read as `decision` for one release (#842, S4). */
-const DECISION_KIND_ALIASES = ["hitl", "flow_hitl", "work_item_waiting"] as const;
-
-/** The source each former decision kind stood for. */
-const ALIAS_SOURCE: Record<(typeof DECISION_KIND_ALIASES)[number], NotificationDecisionSource> = {
-  hitl: "run",
-  flow_hitl: "flow_run",
-  work_item_waiting: "work_item",
-};
-
 /** The label of each decision source, translated by the caller. */
 const SOURCE_LABEL: Record<NotificationDecisionSource, string> = {
   run: "Run",
@@ -25,19 +15,14 @@ const SOURCE_LABEL: Record<NotificationDecisionSource, string> = {
   work_item: "Work item",
 };
 
-function isDecisionAlias(kind: NotificationKind): kind is (typeof DECISION_KIND_ALIASES)[number] {
-  return (DECISION_KIND_ALIASES as ReadonlyArray<NotificationKind>).includes(kind);
-}
-
-/** Whether an entry is a human gate: the `decision` kind or one of its aliases. */
+/** Whether an entry is a human gate: the `decision` kind. */
 export function isDecisionKind(kind: NotificationKind): boolean {
-  return kind === "decision" || isDecisionAlias(kind);
+  return kind === "decision";
 }
 
 /** What a decision entry waits on; `null` for any other entry. */
 export function decisionSource(item: Pick<NotificationItem, "kind" | "source">): NotificationDecisionSource | null {
-  if (item.kind === "decision") return item.source ?? null;
-  return isDecisionAlias(item.kind) ? ALIAS_SOURCE[item.kind] : null;
+  return item.kind === "decision" ? (item.source ?? null) : null;
 }
 
 /**
@@ -99,7 +84,6 @@ export function notificationSubtitle(item: Pick<NotificationItem, "kind" | "subt
   const source = decisionSource(item);
   if (source === null) return item.subtitle;
   const label = t(SOURCE_LABEL[source]);
-  // A legacy work item entry carried a fixed English label, never a name.
-  const by = item.kind === "work_item_waiting" ? null : item.subtitle;
+  const by = item.subtitle;
   return by ? t("{source} · {by}", { source: label, by }) : label;
 }

@@ -72,6 +72,13 @@ class RunStats:
     #: Why a finding in scope stayed home, per reason (#5062): ``asset_not_pushed``, ``no_cve``... A run
     #: that pushed 0 says why from these.
     skipped: Mapping[str, int] = field(default_factory=dict)
+    #: OpenCTI (#5270): why the run failed (timeout, overload, auth, connection, other; "" when it did not), the
+    #: bundles it sent and lost, the errors of the lost ones (``{bundle, error, at}``), and the volume it sent.
+    error_kind: str = ""
+    bundles_total: int | None = None
+    bundles_failed: int | None = None
+    bundle_errors: tuple[Mapping[str, str], ...] = ()
+    volume: Mapping[str, Any] = field(default_factory=dict)
 
     @property
     def outcome(self) -> str:
@@ -112,12 +119,31 @@ def _opencti_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
     if octi.NOT_SUPPORTED in error:
         return RunStats("opencti", supported=False)
     planned = len(getattr(plan, "findings", []) or [])
+    withdrawals = len(getattr(plan, "findings_delete", []) or [])
+    total = int(getattr(plan, "bundles_total", 0) or 0)
+    if error and not total:
+        # #5270: failed before any bundle (read, registration, work): nothing of the plan reached OpenCTI.
+        failed, delete_failed = planned, withdrawals
+    else:
+        # A failed bundle loses only its own findings (#5270): the others count as pushed.
+        failed = int(getattr(plan, "findings_failed", 0) or 0)
+        delete_failed = int(getattr(plan, "findings_delete_failed", 0) or 0)
+    kind = str(getattr(plan, "error_kind", "") or "") or octi.error_kind(error)
     return RunStats(
         "opencti",
-        pushed=0 if error else planned,
-        withdrawn=0 if error else len(getattr(plan, "findings_delete", []) or []),
-        rejected=planned if error else 0,
+        pushed=max(planned - failed, 0),
+        withdrawn=max(withdrawals - delete_failed, 0),
+        rejected=failed,
         error=error[:500],
+        error_kind=kind,
+        bundles_total=total if total or error else None,
+        bundles_failed=int(getattr(plan, "bundles_failed", 0) or 0) if total else None,
+        bundle_errors=tuple(dict(e) for e in getattr(plan, "bundle_errors", []) or []),
+        volume={
+            "objects": int(getattr(plan, "push_objects", 0) or 0),
+            "bytes": int(getattr(plan, "push_bytes", 0) or 0),
+            **dict(getattr(plan, "push_volume", None) or {}),
+        },
         matched=None if error else int(getattr(plan, "findings_matched", 0) or 0),
         partial=bool(getattr(plan, "findings_partial", False)),
         in_scope=None if error else int(getattr(plan, "findings_in_scope", 0) or 0),
@@ -392,11 +418,51 @@ def with_restored(filters: Mapping[str, Any] | None, provider: str) -> dict[str,
     return out
 
 
+#: The runs a destination keeps in its block for the card's charts (#5267): oldest first, bounded.
+HISTORY_RUNS = 12
+
+
+def run_history(previous: Mapping[str, Any] | None, stats: RunStats, now: datetime) -> list[dict[str, Any]]:
+    """The last :data:`HISTORY_RUNS` runs (time, pushed, rejected, withdrawn, error flag), this one appended (pure)."""
+    raw = previous.get("history") if isinstance(previous, Mapping) else None
+    kept = [dict(r) for r in raw if isinstance(r, Mapping)] if isinstance(raw, list) else []
+    kept.append(
+        {
+            "at": now.isoformat(),
+            "pushed": stats.pushed,
+            "rejected": stats.rejected,
+            "withdrawn": stats.withdrawn,
+            "failed": bool(stats.error),
+        }
+    )
+    return kept[-HISTORY_RUNS:]
+
+
+def _history_view(raw: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for r in raw[-HISTORY_RUNS:]:
+        if not isinstance(r, Mapping) or not isinstance(r.get("at"), str):
+            continue
+        out.append(
+            {
+                "at": r["at"],
+                "pushed": int(r.get("pushed") or 0),
+                "rejected": int(r.get("rejected") or 0),
+                "withdrawn": int(r.get("withdrawn") or 0),
+                "failed": bool(r.get("failed")),
+            }
+        )
+    return out
+
+
 def distribution_block(stats: RunStats, previous: Mapping[str, Any] | None, now: datetime) -> dict[str, Any]:
-    """The ``last_result["distribution"]`` block of a run: its counts and the time of the last good push."""
+    """The ``last_result["distribution"]`` block of a run: its counts, the time of the last good push, the history."""
     previous = previous if isinstance(previous, Mapping) else {}
     good = stats.supported and not stats.error
     return {
+        "history": run_history(previous, stats, now) if stats.supported else _history_view(previous.get("history")),
         "destination": stats.destination,
         "supported": stats.supported,
         "state": "not_supported" if not stats.supported else ("error" if stats.error else "ok"),
@@ -408,6 +474,11 @@ def distribution_block(stats: RunStats, previous: Mapping[str, Any] | None, now:
         "in_scope": stats.in_scope,
         "skipped": dict(stats.skipped),
         "error": stats.error,
+        "error_kind": stats.error_kind,
+        "bundles_total": stats.bundles_total,
+        "bundles_failed": stats.bundles_failed,
+        "bundle_errors": [dict(e) for e in stats.bundle_errors],
+        "volume": dict(stats.volume),
         "last_success_at": now.isoformat() if good else previous.get("last_success_at"),
     }
 
@@ -447,7 +518,19 @@ def destination_view(sync: Any) -> dict[str, Any]:
         "zero": dict(block["zero"]) if isinstance(block.get("zero"), Mapping) else None,
         "scope": finding_scope(getattr(sync, "filters", None)),
         "error": str(block.get("error") or ""),
+        # #5270: the card tells a slow OpenCTI from a wrong Base URL or token, and how many bundles failed.
+        "error_kind": str(block.get("error_kind") or ""),
+        "bundles_total": int(block["bundles_total"]) if isinstance(block.get("bundles_total"), int) else None,
+        "bundles_failed": int(block["bundles_failed"]) if isinstance(block.get("bundles_failed"), int) else None,
+        "bundle_errors": [
+            {"bundle": str(e.get("bundle") or ""), "error": str(e.get("error") or ""), "at": str(e.get("at") or "")}
+            for e in block.get("bundle_errors") or []
+            if isinstance(e, Mapping)
+        ],
+        "volume": dict(block["volume"]) if isinstance(block.get("volume"), Mapping) else None,
         "last_run_at": last_run.isoformat() if last_run else None,
         "last_success_at": block.get("last_success_at"),
         "purged_providers": sorted(excluded_providers(getattr(sync, "filters", None))),
+        # #5267: the last runs, oldest first, for the card's charts.
+        "history": _history_view(block.get("history")),
     }

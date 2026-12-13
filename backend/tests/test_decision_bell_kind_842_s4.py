@@ -81,14 +81,12 @@ def test_decision_is_urgent_and_unread_until_answered() -> None:
         assert feed.is_unread(entry, read_at=LATER, dismissed={entry.id})
 
 
-def test_the_former_kinds_still_read() -> None:
-    for alias in ("hitl", "flow_hitl", "work_item_waiting"):
-        assert alias in feed.NOTIFICATION_KINDS
-        assert alias in feed.UNREAD_UNTIL_ANSWERED_KINDS
-        entry = feed.NotificationItem(
-            id=alias, kind=alias, created_at="2026-11-21T08:00:00+00:00", route="/", title="t", awaiting_answer=True
-        )
-        assert feed.is_unread(entry, read_at=LATER, dismissed={alias})
+def test_the_former_kinds_are_gone() -> None:
+    """#5257: ``hitl``, ``flow_hitl`` and ``work_item_waiting`` are no kind any more."""
+    for former in ("hitl", "flow_hitl", "work_item_waiting"):
+        assert former not in feed.NOTIFICATION_KINDS
+        assert former not in feed.DECISION_KINDS
+        assert former not in feed.UNREAD_UNTIL_ANSWERED_KINDS
 
 
 def test_an_unknown_source_is_refused() -> None:
@@ -113,20 +111,21 @@ def test_every_decision_pushes_urgent() -> None:
         assert push_payload(entry, minimal=False)["urgent"] is True
 
 
-@pytest.mark.parametrize(
-    ("source", "muted", "wanted"),
-    [
-        ("run", ["hitl"], False),
-        ("flow_run", ["flow_hitl"], False),
-        ("work_item", ["work_item_waiting"], False),
-        ("run", ["decision"], False),
-        ("run", ["flow_hitl"], True),
-        ("work_item", [], True),
-    ],
-)
-def test_a_phone_that_muted_the_former_kind_stays_muted(source: str, muted: list[str], wanted: bool) -> None:
+@pytest.mark.parametrize(("muted", "wanted"), [(["decision"], False), ([], True), (["run"], True)])
+def test_a_phone_mutes_decisions_by_their_kind(muted: list[str], wanted: bool) -> None:
     device = SimpleNamespace(push_enabled=True, muted_kinds=muted, quiet_hours=None)
-    assert device_wants(device, "decision", LATER, source=source) is wanted
+    assert device_wants(device, "decision", LATER) is wanted
+
+
+def test_a_phone_cannot_mute_a_former_kind() -> None:
+    """#5257: the PATCH refuses a former decision kind (the migration moved stored ones to ``decision``)."""
+    from pydantic import ValidationError
+
+    from app.api.v1.mobile_devices import UpdatePhoneRequest
+
+    for former in ("hitl", "flow_hitl", "work_item_waiting"):
+        with pytest.raises(ValidationError):
+            UpdatePhoneRequest(muted_kinds=[former])
 
 
 @pytest.mark.asyncio

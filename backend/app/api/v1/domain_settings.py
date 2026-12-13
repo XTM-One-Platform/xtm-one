@@ -84,7 +84,15 @@ async def _save(db: AsyncSession, admin: User, domain: str, body: SaveDomainSett
         profile = org_context.parse_profile({**stored, **body.settings})
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
-    profile = await profile_api._checked_profile(db, admin, stored if current_profile is not None else None, profile)
+    # Once the records own the asset rows the stored JSON carries none: the links are judged on the records.
+    rows_from = (
+        await org_context.hydrated_profile(db, current_profile)
+        if await profile_api._rows_owned_by_records(db, current_profile)
+        else None
+    )
+    profile = await profile_api._checked_profile(
+        db, admin, stored if current_profile is not None else None, profile, links_against=rows_from
+    )
     try:
         primary = await get_primary_organization(db)
         if primary is not None:
