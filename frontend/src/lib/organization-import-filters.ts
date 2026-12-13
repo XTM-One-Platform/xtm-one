@@ -25,6 +25,9 @@ export const FILTER_LABELS = {
   created_after: "Created on or after",
   min_criticality: "Lowest criticality",
   tenant_id: "Tenant",
+  // The OpenCRQ lists a primary-asset push files its rows into (#5263).
+  organization_id: "OpenCRQ organization",
+  business_value_category_id: "Business value category",
   link_supporting_assets: "Link supporting assets to primary assets",
   pir_ids: "PIRs",
   search: "Name contains",
@@ -209,8 +212,8 @@ const OKTA_TYPE_LABELS = {
   application: "Applications",
 } as const;
 
-/** The filters whose values are ids of the source (labels, markings, authors, groups, tags, PIRs, tenant): counted, never printed. */
-const ID_FILTERS: ReadonlySet<string> = new Set(["labels", "markings", "created_by", "creator", "asset_groups", "tags", "pir_ids", "tenant_id"]);
+/** The filters whose values are ids of the source (labels, markings, authors, groups, tags, PIRs, tenant, OpenCRQ organization and category): counted, never printed. */
+const ID_FILTERS: ReadonlySet<string> = new Set(["labels", "markings", "created_by", "creator", "asset_groups", "tags", "pir_ids", "tenant_id", "organization_id", "business_value_category_id"]);
 
 /** The on/off filters: a switch row of their own, "true" when on. @i18n-keys */
 const SWITCH_VALUE_LABELS = {

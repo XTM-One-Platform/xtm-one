@@ -10,14 +10,27 @@ import type { ImportSectionKey, ImportSourceKey, SyncDirectionSupport } from "@/
 import { ASSET_CATEGORY_LABELS, ASSET_CRITICALITY_LABELS } from "@/lib/asset-taxonomy";
 import { ENVIRONMENT_LABELS, EXPOSURE_LABELS, type FilterKey } from "@/lib/organization-import-filters";
 
-/** The filters an outbound sync of a section offers: a group has no category. */
+/**
+ * The filters an outbound sync of a section offers: a group has no category. A primary-asset push (#5263) filters
+ * its rows by name, then names where OpenCRQ files what it creates: the tenant, the organization and the business
+ * value category (backend outbound.PRIMARY_ASSET_TARGET_FILTERS; each empty takes the tenant's only one).
+ */
 const OUTBOUND_FILTERS: Partial<Record<ImportSectionKey, FilterKey[]>> = {
   assets: ["category", "criticality", "internet_facing", "environment", "search"],
   asset_groups: ["criticality", "internet_facing", "environment", "search"],
+  primary_assets: ["search", "tenant_id", "organization_id", "business_value_category_id"],
 };
+
+/** The outbound filters whose values are the platform's own (read live), not the profile's. */
+const PLATFORM_LISTED: ReadonlySet<FilterKey> = new Set<FilterKey>(["tenant_id", "organization_id", "business_value_category_id"]);
 
 export function outboundFilterKeys(section: ImportSectionKey | null): FilterKey[] {
   return (section && OUTBOUND_FILTERS[section]) || [];
+}
+
+/** Whether an outbound filter lists the platform's values, so the platform is read for it. */
+export function outboundReadsPlatform(key: FilterKey): boolean {
+  return PLATFORM_LISTED.has(key);
 }
 
 /** The values of an outbound picker, in the profile's order (a scale keeps its order). */

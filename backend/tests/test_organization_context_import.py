@@ -487,6 +487,42 @@ async def test_options_of_a_source_that_fails_name_the_reason(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_primary_asset_options_list_the_opencrq_push_targets(monkeypatch):
+    """#5263: a primary-asset sync with OpenCRQ lists the organizations and business value categories of the
+    tenant, so the outbound push picks where its rows are filed instead of typing an id."""
+    from app.integrations.providers.opencrq import _common
+    from app.services.inventory import opencrq_primary_assets as ocrq
+
+    async def connection(*_a, **_k):
+        return "https://crq", {}
+
+    answers = {
+        "tenants.getTenants": [{"id": "t-1", "name": "Main"}],
+        "organizations.getOrganizations": [{"id": "o-1", "name": "Holding"}, {"id": "o-2", "name": "Retail"}],
+        "businessValueCategories.getBusinessValueCategories": None,
+    }
+    seen: list[tuple[str, str]] = []
+
+    async def trpc(_base, _headers, procedure, _action, **kwargs):
+        seen.append((procedure, str(kwargs.get("tenant_id") or "")))
+        if answers[procedure] is None:
+            return None, "Error: down"
+        return answers[procedure], None
+
+    monkeypatch.setattr(ocrq, "_opencrq_connection", connection)
+    monkeypatch.setattr(_common, "_trpc", trpc)
+    found = await imp.filter_options(None, user_id=uuid.uuid4(), section="primary_assets", source="opencrq")
+    assert [o["value"] for o in found.options["organization_id"]] == ["o-1", "o-2"]
+    assert found.unavailable["business_value_category_id"] == "unreadable"
+    assert ("organizations.getOrganizations", "t-1") in seen
+    # An Assets sync from OpenCRQ never reads the push targets.
+    seen.clear()
+    assets = await imp.filter_options(None, user_id=uuid.uuid4(), section="assets", source="opencrq")
+    assert "organization_id" not in assets.options
+    assert [p for p, _ in seen] == ["tenants.getTenants"]
+
+
+@pytest.mark.asyncio
 async def test_a_source_that_cannot_feed_the_section_is_refused_without_io():
     read = await imp.read_source(None, user_id=uuid.uuid4(), section="pirs", source="openaev", filters={})
     # #1774: the refusal names what the source feeds instead.
