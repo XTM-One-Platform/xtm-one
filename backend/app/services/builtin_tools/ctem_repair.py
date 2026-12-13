@@ -131,7 +131,6 @@ def build_ctem_repair_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
             input_schema={
                 "type": "object",
                 "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 50}},
-                "required": [],
             },
             source=_SOURCE,
         ),
