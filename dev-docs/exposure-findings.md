@@ -213,6 +213,17 @@ its `identity_keys`; none or two is skipped and counted. OpenCRQ keys the
 evidence on `(source, externalId)` = (provider, XTM One finding id) and
 merges it with its own connectors' report of the same asset and CVE.
 
+Optional inputs, negotiated from the OpenCRQ procedure manifest
+(`evidence_inputs`, read once per push by `served_features`): each of
+`weakness`, `cwes`, `installedVersion`, `fixedVersion` and `fixAvailable` is
+sent only when the manifest's `upsertPushedEvidence` input names it, so an
+older OpenCRQ gets the body it takes. A named one is sent on every item, null
+or empty when unknown (OpenCRQ reads one left out as cleared). `cwes` is the
+finding's `cwes` column (`CWE-<n>`, at most 10: Snyk problems, GitHub code
+scanning rule tags, Dependabot advisory CWEs, read at each delivery or sync);
+`fixedVersion` is sent only when the stored fixed version is a version, never
+Defender's recommended-update sentence.
+
 The pushed keys live in the sync's `outbound_ids` as `ev:<source>:<id>`.
 A finding fixed, purged or out of the filters is withdrawn
 (`withdrawPushedEvidence`, XTM One's report only) after a whole read and a

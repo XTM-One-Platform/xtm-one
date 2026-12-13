@@ -227,8 +227,13 @@ def test_the_spa_policy(mode):
     assert policy["object-src"] == ["'none'"]
     assert policy["base-uri"] == ["'self'"]
     assert policy["worker-src"] == ["'self'", "blob:"]
-    # Only the two video players a deck's video block embeds (presentation_spec.VIDEO_EMBED_ORIGINS).
-    assert policy["frame-src"] == ["'self'", "https://www.youtube-nocookie.com", "https://player.vimeo.com"]
+    # The two video players a deck's video block embeds (presentation_spec.VIDEO_EMBED_ORIGINS); the chat
+    # artifact's runnable preview is a 'self' page with its own policy, never a blob: frame (#5248).
+    assert policy["frame-src"] == [
+        "'self'",
+        "https://www.youtube-nocookie.com",
+        "https://player.vimeo.com",
+    ]
     assert policy["frame-ancestors"] == ["'self'"]
     # Every SPA form is submitted by script and SSO starts with a navigation.
     assert policy["form-action"] == ["'self'"]
