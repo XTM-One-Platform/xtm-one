@@ -28,6 +28,7 @@ export function findingStateFilter<T>(t_i18n: (key: string) => string): DataTabl
     key: "state",
     label: "Finding state",
     options: (Object.keys(FINDING_STATE_LABEL) as FindingState[]).map((value) => ({ value, label: t_i18n(FINDING_STATE_LABEL[value]) })),
+    // Ordinal scale: open, then fixed (the lifecycle order).
     ordered: true,
   };
 }
