@@ -78,7 +78,7 @@ test("an agent migrated to the platform group is still offered for fleets", () =
     builtin_allowed_tools: { platform: ["list_agents", "create_agent"] },
   });
   assert.deepEqual(
-    agentsCarrying([migrated, builderOnly], FLEETS, ALIASES).map((a) => a.id),
+    agentsCarrying([migrated, builderOnly], FLEETS).map((a) => a.id),
     ["migrated"],
   );
 });

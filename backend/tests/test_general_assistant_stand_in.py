@@ -543,7 +543,11 @@ def test_a_new_general_assistant_can_create_agents_and_read_a_link():
 
 
 def test_the_migration_adds_exactly_what_the_defaults_gained():
-    assert set(_migration().ADDED_TOOL_IDS) <= set(DEFAULT_GA_BUILTIN_TOOL_IDS)
+    # The migration wrote the ids of its day; u5257bltnids01 rewrote them into their groups.
+    from app.core.migration_builtin_fold import canonical_builtin_selection
+
+    added, _allowed = canonical_builtin_selection(list(_migration().ADDED_TOOL_IDS), None)
+    assert set(added) <= set(DEFAULT_GA_BUILTIN_TOOL_IDS)
 
 
 @pytest.mark.parametrize(

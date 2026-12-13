@@ -16,9 +16,9 @@ import pytest
 from app.services.agent_chat import _add_platform_builder_tools
 from app.services.builtin_tool_wiring import (
     PLATFORM_ADMIN_FUNCTIONS,
-    sub_suite_group,
-    sub_suite_functions,
     caller_may_run,
+    sub_suite_functions,
+    sub_suite_group,
 )
 from app.tools.base import CompositeToolExecutor
 

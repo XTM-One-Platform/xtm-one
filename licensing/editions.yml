@@ -473,6 +473,7 @@ ee:
   - backend/app/services/slack_conversations.py
   - backend/app/core/turn_writer.py
   - backend/app/core/scopes.py
+  - backend/app/core/migration_builtin_fold.py
   # Backend: chat turns and conversations
   - backend/app/services/turn_checkpoint.py
   - backend/app/services/interrupted_turn.py

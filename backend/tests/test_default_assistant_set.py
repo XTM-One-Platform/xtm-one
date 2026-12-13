@@ -69,6 +69,7 @@ def test_a_non_admin_turn_drops_platform_insights_and_the_admin_platform_functio
 def test_the_migration_adds_what_the_default_set_gained():
     # The migration wrote the ids of its day; u5257bltnids01 rewrote them into their groups.
     from app.core.migration_builtin_fold import canonical_builtin_selection
+    from app.services.builtin_tool_wiring import sub_suite_group
 
     migration = _migration()
     added, _allowed = canonical_builtin_selection(list(migration.ADDED_TOOL_IDS), None)

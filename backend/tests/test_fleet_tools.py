@@ -92,8 +92,8 @@ def test_the_suite_has_every_tool():
 
 def test_the_suite_is_registered_where_every_builtin_is():
     from app.models.general_assistant_config import DEFAULT_GA_BUILTIN_TOOL_IDS, GENERAL_ASSISTANT_BUILTIN_GROUP_IDS
-    from app.services.builtin_tool_wiring import sub_suite_group, sub_suite_functions
     from app.services.builtin_tool_catalog import build_builtin_tool_catalog
+    from app.services.builtin_tool_wiring import sub_suite_functions, sub_suite_group
     from app.services.builtin_tools.agent_builder import _VALID_BUILTIN_TOOL_IDS
 
     # A sub-suite of the platform group (``builtin_tool_wiring``), never an id a caller names.

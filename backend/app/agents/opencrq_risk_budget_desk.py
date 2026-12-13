@@ -56,8 +56,8 @@ from typing import Any
 
 from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
 from app.agents.gate_answered import gate_answered_assignment
-from app.services.builtin_tool_wiring import seed_selection
 from app.services import opencrq_job_events
+from app.services.builtin_tool_wiring import seed_selection
 
 ORCHESTRATOR = "opencrq-risk-desk-orchestrator"
 REGISTER_ANALYST = "opencrq-register-analyst"

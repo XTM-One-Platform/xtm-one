@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -19,7 +20,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 VERSIONS = BACKEND / "alembic" / "versions"
 
 
-def _migration():
+def _migration() -> ModuleType:
     path = VERSIONS / "u5257bltnids01_rewrite_former_builtin_ids.py"
     spec = importlib.util.spec_from_file_location("u5257bltnids01", path)
     assert spec and spec.loader
@@ -74,7 +75,7 @@ def test_an_assignment_allow_list_keyed_by_a_former_id_moves_under_its_group() -
         (["files", "web"], ["files", "web"]),
     ],
 )
-def test_a_general_assistant_id_list_becomes_group_ids(stored, current) -> None:
+def test_a_general_assistant_id_list_becomes_group_ids(stored: list[str], current: list[str]) -> None:
     migration = _migration()
     assert migration._current_ids(stored) == current
     assert migration._current_ids(current) == current

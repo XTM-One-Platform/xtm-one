@@ -108,8 +108,10 @@ def test_every_workset_tool_a_fimi_skill_cites_exists():
 
 class TestFimiCorpus:
     def test_the_analyst_holds_a_workset_of_its_own_per_conversation(self):
+        from app.services.builtin_tool_wiring import builtin_wiring_keys
+
         analyst = _agent(_ANALYST)
-        assert "workset" in analyst["builtin_tool_ids"]
+        assert "workset" in builtin_wiring_keys(analyst["builtin_tool_ids"], analyst.get("builtin_allowed_tools"))
         assert analyst["config"] == {"workset_chat_scope": "conversation"}
 
     def test_the_corpus_review_skill_is_bound_to_the_analyst_only(self):

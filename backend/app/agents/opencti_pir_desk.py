@@ -50,8 +50,8 @@ from app.agents.builtin_fleet_docs import (
     PIR_HUNT_HITS_TRIAGE_GATE,
 )
 from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
-from app.services.builtin_tool_wiring import seed_selection
 from app.agents.gate_answered import INHERIT_SWITCH_FROM_KEY, gate_answered_assignment
+from app.services.builtin_tool_wiring import seed_selection
 
 ORCHESTRATOR = "opencti-pir-desk-orchestrator"
 TRIAGE_ANALYST = "opencti-pir-triage-analyst"

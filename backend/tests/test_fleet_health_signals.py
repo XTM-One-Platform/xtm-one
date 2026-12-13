@@ -356,7 +356,9 @@ def test_the_coverage_reporter_reads_the_desk_state():
     from app.agents import openaev_detection_desk as desk
 
     reporter = next(a for a in desk.DETECTION_DESK_AGENTS if a["slug"] == desk.COVERAGE_REPORTER)
-    assert "shared_state" in reporter["builtin_tool_ids"]
+    from app.services.builtin_tool_wiring import builtin_wiring_keys
+
+    assert "shared_state" in builtin_wiring_keys(reporter["builtin_tool_ids"], reporter.get("builtin_allowed_tools"))
 
 
 def test_the_fleet_design_skill_is_seeded_as_suggestions():

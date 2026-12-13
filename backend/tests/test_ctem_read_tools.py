@@ -26,8 +26,8 @@ import pytest
 from app.core.config import settings
 from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_case_versions
-from app.services.builtin_tool_wiring import builtin_wiring_keys
 from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
+from app.services.builtin_tool_wiring import builtin_wiring_keys
 from app.services.builtin_tools import (
     AGENT_KEYED_BUILTIN_TOOL_IDS,
     build_ctem_tools,

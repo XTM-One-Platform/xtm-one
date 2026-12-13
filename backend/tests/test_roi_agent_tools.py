@@ -156,7 +156,7 @@ def test_a_refusal_from_the_service_ends_as_a_sentence_before_nothing_was_saved(
 
 
 def test_the_alias_registry_grants_exactly_the_suite():
-    from app.services.builtin_tool_wiring import sub_suite_group, sub_suite_functions
+    from app.services.builtin_tool_wiring import sub_suite_functions, sub_suite_group
 
     assert sub_suite_group("roi") == "platform"
     assert tuple(sub_suite_functions("roi")) == roi_tools.ROI_FUNCTIONS
