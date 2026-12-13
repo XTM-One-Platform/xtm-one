@@ -57,6 +57,8 @@ export interface SelectOption {
   description?: string;
   /** Searched, never shown: the email behind a name, the provider behind a model. */
   keywords?: readonly (string | null | undefined)[];
+  /** The row's native tooltip: the technical name behind a readable label (an event key). */
+  title?: string;
   /** A small glyph before the label, in the row and in the field once picked. */
   icon?: ReactNode;
   disabled?: boolean;
@@ -348,7 +350,7 @@ function groupsOf(options: readonly SelectOption[]): { label: string | null; opt
 
 function OptionText({ option, selected = false }: { option: SelectOption; selected?: boolean }) {
   return (
-    <span className="flex min-w-0 flex-1 items-center gap-2">
+    <span className="flex min-w-0 flex-1 items-center gap-2" title={selected ? undefined : option.title}>
       {option.icon && <span className="flex shrink-0 items-center">{option.icon}</span>}
       {selected ? (
         // The field is one line: a long label ends in an ellipsis and reads whole on hover.
