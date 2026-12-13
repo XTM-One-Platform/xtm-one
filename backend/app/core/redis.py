@@ -42,11 +42,6 @@ from app.core.redis_key_prefix import prefixed_client_class
 
 logger = logging.getLogger(__name__)
 
-# Backwards-compatible aliases used by tests and type annotations.
-Redis = redis_asyncio.Redis
-ConnectionPool = redis_asyncio.ConnectionPool
-Sentinel = redis_sentinel.Sentinel
-
 
 def _parse_hosts(raw: str, default_port: int) -> list[tuple[str, int]]:
     """Parse ``"h1:p1,h2:p2,h3"`` → list of (host, port) tuples."""

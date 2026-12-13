@@ -670,9 +670,7 @@ export type BackgroundTaskSort =
 
 export function useBackgroundTasks(
   params: {
-    /** [DEPRECATED] use `vis`. */
-    scope?: "mine" | "all";
-    /** The visibility segment (`lib/visibility.ts`); wins over `scope`. */
+    /** The visibility segment (`lib/visibility.ts`); Mine when omitted. */
     vis?: "mine" | "shared" | "company" | "all";
     status?: string;
     agent_id?: string;
@@ -690,7 +688,6 @@ export function useBackgroundTasks(
 ) {
   const query = new URLSearchParams();
   if (params.vis) query.set("vis", params.vis);
-  else if (params.scope) query.set("scope", params.scope);
   if (params.status) query.set("status", params.status);
   if (params.agent_id) query.set("agent_id", params.agent_id);
   if (params.search) query.set("search", params.search);
@@ -726,9 +723,7 @@ export function useBackgroundTasks(
 /** Total tasks matching the filters — powers pagination + "select all N". */
 export function useBackgroundTaskCount(
   params: {
-    /** [DEPRECATED] use `vis`. */
-    scope?: "mine" | "all";
-    /** The visibility segment (`lib/visibility.ts`); wins over `scope`. */
+    /** The visibility segment (`lib/visibility.ts`); Mine when omitted. */
     vis?: "mine" | "shared" | "company" | "all";
     status?: string;
     agent_id?: string;
@@ -742,7 +737,6 @@ export function useBackgroundTaskCount(
 ) {
   const query = new URLSearchParams();
   if (params.vis) query.set("vis", params.vis);
-  else if (params.scope) query.set("scope", params.scope);
   if (params.status) query.set("status", params.status);
   if (params.agent_id) query.set("agent_id", params.agent_id);
   if (params.search) query.set("search", params.search);
@@ -788,7 +782,6 @@ export function useBulkDeleteBackgroundTasks() {
     {
       task_ids?: string[];
       all_matching_filters?: boolean;
-      scope?: string;
       vis?: string;
       status?: string;
       agent_id?: string;

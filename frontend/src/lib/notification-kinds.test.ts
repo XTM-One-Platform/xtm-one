@@ -60,24 +60,16 @@ describe("notification kinds", () => {
     expect(hasUnreadApproval([])).toBe(false);
   });
 
-  it("reads one decision kind and its three aliases (#842, S4)", () => {
+  it("reads one decision kind, no former alias (#842 S4, #5257)", () => {
     expect(isDecisionKind("decision")).toBe(true);
-    expect(isDecisionKind("hitl")).toBe(true);
-    expect(isDecisionKind("flow_hitl")).toBe(true);
-    expect(isDecisionKind("work_item_waiting")).toBe(true);
     expect(isDecisionKind("run")).toBe(false);
     expect(decisionSource({ kind: "decision", source: "flow_run" })).toBe("flow_run");
-    expect(decisionSource({ kind: "hitl" })).toBe("run");
-    expect(decisionSource({ kind: "flow_hitl" })).toBe("flow_run");
-    expect(decisionSource({ kind: "work_item_waiting" })).toBe("work_item");
     expect(decisionSource({ kind: "reminder" })).toBeNull();
   });
 
   it("says the source and who asks under a decision, a name elsewhere", () => {
     expect(notificationSubtitle({ kind: "decision", source: "run", subtitle: "Remediation planner" }, t)).toBe("fr:fr:Run · Remediation planner");
     expect(notificationSubtitle({ kind: "decision", source: "work_item", subtitle: null }, t)).toBe("fr:Work item");
-    expect(notificationSubtitle({ kind: "work_item_waiting", subtitle: "Waiting for your decision" }, t)).toBe("fr:Work item");
-    expect(notificationSubtitle({ kind: "hitl", subtitle: "Remediation planner" }, t)).toBe("fr:fr:Run · Remediation planner");
     expect(notificationSubtitle({ kind: "reminder", subtitle: "Reminder" }, t)).toBe("Reminder");
   });
 });

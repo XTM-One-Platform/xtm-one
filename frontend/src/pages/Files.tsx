@@ -370,9 +370,7 @@ export default function Files() {
     assignment_run_id: runId,
   });
   // Mine | Company | Shared | All (`?vis=`); with none named, the first segment
-  // holding a file once the counts are in. The [DEPRECATED] `?owner=` is
-  // read once as an alias (`?owner=shared`, "Shared with me", opens on All) and
-  // dropped, with the page number, on the next change.
+  // holding a file once the counts are in. A change drops the page number.
   const [visibility, setVisibility, landing] = useVisibilityParam(undefined, undefined, { counts: segmentCounts });
   const page = Math.max(0, Number(searchParams.get(PARAM_PAGE) ?? "0") || 0);
   const flat = searchParams.get(PARAM_FLAT) === "1";

@@ -432,11 +432,6 @@ async def list_presentations(
         default=None,
         description="Visibility segment: `mine`, `shared`, `company` or `all` (default `all`). See services/visibility.",
     ),
-    visibility: LibraryVisibility | None = Query(
-        default=None,
-        deprecated=True,
-        description="[DEPRECATED] alias of `vis`, read when `vis` is absent.",
-    ),
     mine: bool = Query(
         default=False,
         description="Only decks the caller owns (default: everything visible to them).",
@@ -465,7 +460,7 @@ async def list_presentations(
     cannot account for a stranger's private deck, and the admin's own work
     would drown under everyone else's. An admin finds other users' decks in
     Settings > Objects and opens them through ``GET /{id}``, which keeps the
-    bypass (see :func:`_load_visible`). ``visibility`` and ``search`` are the
+    bypass (see :func:`_load_visible`). ``vis`` and ``search`` are the
     library rule the Videos tab shares (``services/library_filters``: the
     pills, then every word in the title, the owner's name or the template's
     name); ``mine`` narrows to the caller's own decks, published ones
@@ -489,7 +484,7 @@ async def list_presentations(
     where = _deck_filters(
         user,
         group_ids,
-        segment=resolve_visibility(vis, visibility),
+        segment=resolve_visibility(vis),
         search=search,
         mine=mine,
         kind=kind,
