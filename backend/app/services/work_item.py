@@ -102,7 +102,6 @@ from app.services.work_item_blocked_refs import (
     refuse_unbound_reference_reason,
     refuse_unobserved_deployment_refs,
 )
-from app.services.work_item_decision_reach import carry_decision_marks, clear_decision_marks
 from app.services.work_item_notify import normalize_notify_payload
 from app.services.work_item_past_due import carry_past_due_mark, clear_past_due_mark
 
@@ -3326,18 +3325,14 @@ async def update_work_item(
             # The notify delivery state is the platform's: kept as stored.
             # A test item may only notify a test recipient.
             # The work_item.past_due mark is the platform's too (#1662).
-            # So are the decision marks: opened, unseen alert (#2390).
             # So is the requeue stamp (#3560).
             item.payload = carry_requeued_at(
-                carry_decision_marks(
-                    carry_past_due_mark(
-                        normalize_notify_payload(
-                            payload,
-                            item.payload,
-                            correlation_key=item.correlation_key,
-                            title=item.title,
-                        ),
+                carry_past_due_mark(
+                    normalize_notify_payload(
+                        payload,
                         item.payload,
+                        correlation_key=item.correlation_key,
+                        title=item.title,
                     ),
                     item.payload,
                 ),
@@ -3395,9 +3390,7 @@ async def update_work_item(
             item.blocked_reason = reason
         if needs_human is not None:
             if human and not stored_human:
-                # A new decision gate: watched afresh for being opened (#2390), and
-                # an answer to an earlier gate no longer stands for it (#2500).
-                clear_decision_marks(item)
+                # A new decision gate: an answer to an earlier gate no longer stands for it (#2500).
                 item.payload = _without_answer(item.payload)
             item.needs_human = human
             if not human and ask is None:
