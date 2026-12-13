@@ -3,10 +3,9 @@
 """Two-way ticketing sync for CTEM cases (#917): one contract, any case management system.
 
 A CTEM case lives in the organization's own case management system without
-leaving XTM One. The system is the one a ticket behaviour declares
-(``services/ctem_ticket_behaviors.py``, #5258: one Default and one per team, each an
-integration id, a project, and the ticket behaviour and eligibility
-:class:`~app.services.organization.profile.TicketingSync`).
+leaving XTM One. The system is the one the organization context declares
+(``OrganizationProfile.ticketing``: integration id, project, and the sync
+settings :class:`~app.services.organization.profile.TicketingSync`).
 
 - :class:`TicketingAdapter` is the contract every provider implements:
   ``find`` (by correlation), ``create``, ``update``, ``comment``,
@@ -65,7 +64,7 @@ _OPTIONS_REASON_CODES = {
 #: The settings page a case links to when no ticketing is declared or a sync failed: the CTEM case sync card of
 #: CTEM > Cases > Configuration > Response, card Ticket behaviour (#5131, moved from Risk by #5151; #5224), read by
 #: every CTEM reader, edited by administrators.
-SETTINGS_PATH = "/ctem/cases/configuration/response?card=ticketing_targets"
+SETTINGS_PATH = "/ctem/cases/configuration/response?card=ticketing"
 #: Program defaults (doc 34 section 5), overridden by ``TicketingSync.priority_map``.
 #: A Jira name is only sent when the project's priority scheme offers it
 #: (:meth:`JiraAdapter.resolve_priority`): else the severity takes the scheme's
@@ -643,14 +642,14 @@ def is_detached(ticket: object) -> bool:
 
 
 #: The target id a ticket entry without one answers to: the legacy single target (#5153).
-LEGACY_TICKET_TARGET = "default"
+PROFILE_TICKET_TARGET = "default"
 
 
 def ticket_target(ticket: object) -> str:
     """The named target a ticket entry belongs to (#5153): ``sync.target``, else the legacy ``default``."""
     if not isinstance(ticket, dict):
-        return LEGACY_TICKET_TARGET
-    return str((ticket.get("sync") or {}).get("target") or LEGACY_TICKET_TARGET)
+        return PROFILE_TICKET_TARGET
+    return str((ticket.get("sync") or {}).get("target") or PROFILE_TICKET_TARGET)
 
 
 def _of_target(ticket: object, target: str) -> bool:
@@ -848,10 +847,7 @@ async def declared_integration_key(db: AsyncSession, case: CtemCase, given: str)
         row = await oc.current_version(db)
         if row is None or row.organization_id != case.organization_id:
             return value
-        from app.services import ctem_ticket_behaviors as tb
-
-        default = (await tb.load(db, row.organization_id)).default()
-        declared = (default.integration if default is not None else "").strip()
+        declared = (getattr((await oc.settings_profile(db, row)).ticketing, "integration", "") or "").strip()
         if not declared or value == declared:
             return value
         found = await db.get(Integration, uuid.UUID(declared))
@@ -966,7 +962,7 @@ def targeted_draft(case: CtemCase, draft: TicketDraft, *, target: str, asset_lin
     """
     from app.services.ctem_ticketing_targets import correlation_for
 
-    correlation = correlation_for(draft.correlation, target)
+    correlation = correlation_for(draft.correlation, target, legacy=target == PROFILE_TICKET_TARGET)
     lines = draft.description.split("\n")
     at = next((i for i, line in enumerate(lines) if line.startswith("Correlation: ")), len(lines))
     if at < len(lines):
@@ -993,7 +989,7 @@ async def attach_assets(adapter: Any, key: str, csv_text: str) -> None:
 
 def _target_extra(target: str) -> dict[str, str]:
     """The ``target`` a sync record carries (#5153): none for the legacy target, so its entries stay as before."""
-    return {"target": target} if target and target != LEGACY_TICKET_TARGET else {}
+    return {"target": target} if target and target != PROFILE_TICKET_TARGET else {}
 
 
 def managed_tickets(case: CtemCase) -> list[dict[str, Any]]:
@@ -2153,18 +2149,16 @@ async def sync_cases(
     if row is None:
         counts["not_connected"] = 1
         return counts
-    from app.services import ctem_ticket_behaviors as tb
-    from app.services.ctem_ticketing_targets import uses_team_behaviors
+    profile = await oc.settings_profile(db, row)
+    from app.services.ctem_ticketing_targets import uses_named_targets
 
-    behaviors = await tb.load(db, row.organization_id)
-    routed = uses_team_behaviors(behaviors)
-    default = behaviors.default()
-    adapter = await adapter_for(db, target=default) if default is not None else NOT_CONNECTED
+    routed = uses_named_targets(profile.ticketing)
+    adapter = await adapter_for(db, profile)
     if isinstance(adapter, str) and not routed:
         counts["not_connected"] = 1
         return counts
-    sync = default.sync if default is not None else None
-    integration = default.integration if default is not None else ""
+    sync = profile.ticketing.sync
+    integration = profile.ticketing.integration
     cases = (
         (
             await db.execute(
@@ -2181,7 +2175,7 @@ async def sync_cases(
     for case in cases:
         if routed:
             # #5153: one ticket per (case, target) across the named targets.
-            outcome = await sync_case_routed(db, case, behaviors, base_url=base_url, events=events, now=now)
+            outcome = await sync_case_routed(db, case, profile, base_url=base_url, events=events, now=now)
         else:
             outcome = await sync_case(
                 db,
@@ -2495,13 +2489,11 @@ async def sync_one(
     row = await oc.current_version(db)
     if row is None or row.organization_id != case.organization_id:
         return {"connected": False, "reason": NOT_CONNECTED, "settings": SETTINGS_PATH}
-    from app.services import ctem_ticket_behaviors as tb
-    from app.services.ctem_ticketing_targets import uses_team_behaviors
+    profile = await oc.settings_profile(db, row)
+    from app.services.ctem_ticketing_targets import uses_named_targets
 
-    behaviors = await tb.load(db, row.organization_id)
-    routed = uses_team_behaviors(behaviors) and not (detach or relink_key.strip() or recreate)
-    default = behaviors.default()
-    adapter = await adapter_for(db, target=default) if default is not None else NOT_CONNECTED
+    routed = uses_named_targets(profile.ticketing) and not (detach or relink_key.strip() or recreate)
+    adapter = await adapter_for(db, profile)
     if isinstance(adapter, str) and not routed:
         return {"connected": False, "reason": adapter, "settings": SETTINGS_PATH}
     if routed:
@@ -2509,7 +2501,7 @@ async def sync_one(
         outcome = await sync_case_routed(
             db,
             case,
-            behaviors,
+            profile,
             base_url=base_url,
             events=events,
             now=now,
@@ -2529,8 +2521,8 @@ async def sync_one(
             db,
             case,
             adapter,
-            default.sync if default is not None else None,
-            integration=default.integration if default is not None else "",
+            profile.ticketing.sync,
+            integration=profile.ticketing.integration,
             key=relink_key,
             base_url=base_url,
             now=now,
@@ -2544,8 +2536,8 @@ async def sync_one(
             db,
             case,
             adapter,
-            default.sync if default is not None else None,
-            integration=default.integration if default is not None else "",
+            profile.ticketing.sync,
+            integration=profile.ticketing.integration,
             base_url=base_url,
             events=events,
             now=now,
@@ -2603,7 +2595,7 @@ def move_due(ticket: dict[str, Any], now: datetime) -> bool:
 async def _move_ticket(
     db: AsyncSession,
     case: CtemCase,
-    behaviors: Any,
+    profile: Any,
     ticket: dict[str, Any],
     *,
     to: Sequence[str],
@@ -2616,11 +2608,11 @@ async def _move_ticket(
     done is retired as it is. A failure keeps the ticket and is retried at the next pass.
     """
     target_id = ticket_target(ticket)
-    target = behaviors.by_id(target_id)
+    target = profile.ticketing.target(target_id)
     reason = f"{MOVED_REASON} to {', '.join(to) or 'another target'}"
     if ticket.get("status") not in ("done", "cancelled") and target is not None:
         repo = parse_ticket_repository(str(ticket.get("key") or ""))
-        adapter = await adapter_for(db, target=target, repository=repo)
+        adapter = await adapter_for(db, profile, target=target, repository=repo)
         if isinstance(adapter, str):
             return SyncOutcome(error=adapter, notes=[f"{ticket.get('key')} not moved: {adapter}"])
         where = ", ".join(links) or ", ".join(to) or "another team's ticket"
@@ -2647,7 +2639,7 @@ def parse_ticket_repository(key: str) -> str:
 async def sync_case_routed(
     db: AsyncSession,
     case: CtemCase,
-    behaviors: Any,
+    profile: Any,
     *,
     base_url: str = "",
     events: case_loop.PendingEvents | None = None,
@@ -2657,7 +2649,7 @@ async def sync_case_routed(
     preconditions: Sequence[str] = (),
     steps: Sequence[str] = (),
 ) -> SyncOutcome:
-    """One sync step on *case* across its ticket behaviours (#5153, #5258). The caller commits.
+    """One sync step on *case* across its named targets (#5153). The caller commits.
 
     The case's assets are routed (:func:`ctem_ticketing_targets.route`): one ticket per
     (case, target), never per asset, listing the assets routed to it grouped by owner
@@ -2673,16 +2665,17 @@ async def sync_case_routed(
 
     now = now or datetime.now(UTC)
     outcome = SyncOutcome()
-    routed = tt.route(behaviors, await tt.case_asset_facts(db, case))
+    ticketing = profile.ticketing
+    routed = tt.route(ticketing, await tt.case_asset_facts(db, case))
     if not routed:
-        outcome.notes.append("no ticket behavior takes this case")
+        outcome.notes.append("no ticketing target takes this case")
         return outcome
     gated_once: dict[str, str] | None = None
     gate_read = False
     new_links: list[str] = []
     for part in routed:
         target = part.target
-        adapter = await adapter_for(db, target=target, repository=tt.repository_of(part))
+        adapter = await adapter_for(db, profile, target=target, repository=tt.repository_of(part))
         if isinstance(adapter, str):
             outcome.notes.append(f"{target.id}: {adapter}")
             continue
@@ -2767,7 +2760,7 @@ async def sync_case_routed(
             outcome.notes.append(f"{ticket.get('key')} kept: no ticket yet on {', '.join(uncovered)}")
             continue
         moved = await _move_ticket(
-            db, case, behaviors, ticket, to=sorted(wanted_targets), links=[x for x in new_links if x], now=now
+            db, case, profile, ticket, to=sorted(wanted_targets), links=[x for x in new_links if x], now=now
         )
         _merge_outcome(outcome, moved, ticket_target(ticket))
     if outcome.retest_requested:
@@ -2948,14 +2941,13 @@ async def apply_inbound_status(
     row = await oc.current_version(db)
     if row is None:
         return None
-    from app.services import ctem_ticket_behaviors as tb
-
-    behaviors = await tb.load(db, row.organization_id)
-    # #5258: the behaviour on this integration maps the status with its own settings, the Default first.
-    named = behaviors.by_integration(str(integration_id))
-    if named is None:
+    profile = await oc.settings_profile(db, row)
+    # #5153: a named target's integration counts too; its own sync settings map the status.
+    named = next((t for t in profile.ticketing.targets if (t.integration or "").strip() == str(integration_id)), None)
+    legacy = (profile.ticketing.integration or "").strip() == str(integration_id)
+    if not legacy and named is None:
         return None
-    sync = named.sync
+    sync = profile.ticketing.sync if legacy or named is None else named.sync
     cases = (
         (
             await db.execute(
@@ -2970,7 +2962,7 @@ async def apply_inbound_status(
         .all()
     )
     source = cast(TicketingAdapter, _InboundSource(provider))
-    uses_targets = any(b.configured for b in behaviors.teams)
+    uses_targets = bool(profile.ticketing.targets or profile.ticketing.rules)
     for case in cases:
         # #5153: a case holds one ticket per target: the one with this key, else the single managed one.
         ticket = next(
@@ -3066,19 +3058,19 @@ async def apply_jira_delivery(integration_id: str, payload: Any) -> SyncOutcome 
 
 
 async def ticketing_target(db: AsyncSession) -> dict[str, Any]:
-    """Whether a ticket behaviour opens tickets, for the case screens (CTEM-19-UI, #1032, #5258).
+    """Whether a ticketing target is declared, for the case screens (CTEM-19-UI, #1032).
 
-    Reads the behaviours only (no credential, no remote call): ``connected`` false
+    Reads the profile only (no credential, no remote call): ``connected`` false
     carries the reason and the settings link the screens show, never an error.
     """
-    from app.services import ctem_ticket_behaviors as tb
     from app.services.organization import profile as oc
 
     row = await oc.current_version(db)
-    configured = False
+    integration = ""
     if row is not None:
-        configured = (await tb.load(db, row.organization_id)).any_configured
-    if not configured:
+        target = getattr(await oc.settings_profile(db, row), "ticketing", None)
+        integration = (getattr(target, "integration", "") or "").strip()
+    if not integration:
         return {"connected": False, "reason": NOT_CONNECTED, "settings": SETTINGS_PATH}
     return {"connected": True, "settings": SETTINGS_PATH}
 
@@ -3204,17 +3196,20 @@ async def person_ticket_links(db: AsyncSession, rendered: Sequence[dict[str, Any
         ]
 
 
-async def adapter_for(db: AsyncSession, *, target: Any, repository: str = "") -> TicketingAdapter | str:
-    """The adapter of a ticket behaviour, or the reason there is none (shown on the case).
+async def adapter_for(
+    db: AsyncSession, profile: Any, *, target: Any = None, repository: str = ""
+) -> TicketingAdapter | str:
+    """The adapter of a ticketing target, or the reason there is none (shown on the case).
 
-    *target* is a ticket behaviour (#5258, ``ctem_ticket_behaviors.Behavior`` or its
-    fields); ``None`` answers not connected. A GitHub behaviour files in its fixed
-    repository, or in *repository* (the finding's) when its ``repository_mode`` is
-    ``finding``.
+    *target* is a named target (#5153, ``NamedTicketingTarget``); without it the
+    profile's legacy target. A GitHub target files in its fixed repository, or in
+    *repository* (the finding's) when its ``repository_mode`` is ``finding``.
     """
     from app.models.integration import Integration
     from app.services.integration_tools import _get_token
 
+    if target is None:
+        target = getattr(profile, "ticketing", None)
     integration_id = (getattr(target, "integration", "") or "").strip()
     project = (getattr(target, "project", "") or "").strip()
     if not integration_id:
@@ -3278,24 +3273,28 @@ async def adapter_for(db: AsyncSession, *, target: Any, repository: str = "") ->
     )
 
 
-async def target_problem(db: AsyncSession, target: Any) -> dict[str, str] | None:
-    """Why one ticket behaviour cannot be saved, or ``None`` (the behaviour save calls it, #5258).
+async def target_problem(db: AsyncSession, profile: Any) -> dict[str, str] | None:
+    """Why the profile's ticketing cannot be saved: the legacy target first, then each named target (#5153)."""
+    return await _legacy_target_problem(db, profile) or await named_targets_problem(db, profile)
 
-    *target* is the behaviour's fields (``ctem_ticket_behaviors.TicketBehaviorFields`` or a
-    ``Behavior``). The refusal is the 422 ``detail`` as is: ``field`` (the path in the
-    behaviour, the dialog draws on it), ``code`` (a fix code the dialog words in the reader's
-    language, #2887 UX B1), ``message`` (the English sentence, logs and API clients).
 
-    A ServiceNow behaviour takes only a table the sync maps (``SERVICENOW_TABLES``): the
+async def _legacy_target_problem(db: AsyncSession, profile: Any) -> dict[str, str] | None:
+    """Why the profile's ticketing settings cannot be saved, or ``None`` (the settings save calls it).
+
+    The refusal is the 422 ``detail`` as is: ``field`` (the profile path), ``code``
+    (a fix code the settings form words in the reader's language and draws on the
+    field, #2887 UX B1), ``message`` (the English sentence, logs and API clients).
+
+    A ServiceNow target takes only a table the sync maps (``SERVICENOW_TABLES``): the
     state numbers differ per table, so another table would read and write wrong states.
-    A declared project (Jira), assignment group (ServiceNow) or fixed repository (GitHub) is
-    read with the integration's credential (#2887): one that does not exist or a missing
-    create permission refuses the save on ``project`` (``repository``); a credential or
-    network failure is logged and never blocks it. A GitHub behaviour in ``finding`` mode
-    has no repository to read until a case names one.
+    A declared project (Jira) or assignment group (ServiceNow) is read with the
+    integration's credential (#2887): a project that does not exist or a missing
+    create permission refuses the save on ``ticketing.project``; a credential or
+    network failure is logged and never blocks it.
     """
     from app.models.integration import Integration
 
+    target = getattr(profile, "ticketing", None)
     integration_id = (getattr(target, "integration", "") or "").strip()
     record_type = (getattr(getattr(target, "sync", None), "record_type", "") or "").strip()
     project = (getattr(target, "project", "") or "").strip()
@@ -3304,57 +3303,84 @@ async def target_problem(db: AsyncSession, target: Any) -> dict[str, str] | None
     try:
         integration = await db.get(Integration, uuid.UUID(integration_id))
     except ValueError:
-        return {"field": "integration", "code": "check_integration", "message": "integration: not an integration id"}
+        return None
     if integration is None:
-        return {"field": "integration", "code": "check_integration", "message": f"integration: {INTEGRATION_GONE}"}
-    if integration.provider not in TICKETING_PROVIDERS:
-        return {
-            "field": "integration",
-            "code": "check_integration",
-            "message": f"integration: {integration.provider} has no ticketing sync yet",
-        }
+        return None
     if integration.provider == "servicenow" and record_type and record_type not in SERVICENOW_TABLES:
         return {
-            "field": "sync.record_type",
+            "field": "ticketing.sync.record_type",
             "code": "unsupported_record_type",
             "message": (
-                f"sync.record_type: the ServiceNow table {record_type!r} has no ticketing sync; "
+                f"ticketing.sync.record_type: the ServiceNow table {record_type!r} has no ticketing sync; "
                 f"use one of {', '.join(SERVICENOW_TABLES)}"
             ),
         }
     if integration.provider == "jira":
-        priority = await _jira_priority_problem(db, target)
+        priority = await _jira_priority_problem(db, profile)
         if priority:
             return priority
-        mapped = await _jira_field_problem(db, target)
+        mapped = await _jira_field_problem(db, profile)
         if mapped:
             return mapped
-    if integration.provider == "github":
-        if getattr(target, "repository_mode", "fixed") == "finding":
-            return None
-        field_name, where = "repository", (getattr(target, "repository", "") or "").strip()
-    else:
-        field_name, where = "project", project
-    if not where:
+    if not project or integration.provider not in ADAPTERS:
         return None
-    checked = await check_target(db, target)
+    checked = await check_target(db, profile)
     if checked.ok is False:
         return {
-            "field": field_name,
+            "field": "ticketing.project",
             "code": checked.fix_code or "fix_ticketing_project",
-            "project": where,
-            "message": f"{field_name}: {checked.problem}",
+            "project": project,
+            "message": f"ticketing.project: {checked.problem}",
         }
     return None
 
 
-async def check_target(db: AsyncSession, target: Any) -> TargetCheck:
-    """Whether a ticket behaviour can take tickets (#2887), for the save and Platform Health.
+async def named_targets_problem(db: AsyncSession, profile: Any) -> dict[str, str] | None:
+    """Why a named ticketing target cannot be saved (#5153), or ``None``: each target is read with its credential.
 
-    ``ok`` ``None``: nothing to judge (no integration, no credential, the system unreachable).
+    A Jira project, ServiceNow group or fixed GitHub repository that does not exist (or
+    cannot take issues) refuses the save on ``ticketing.targets.<i>``; a target in
+    ``finding`` mode has no repository to read until a case names one. A credential or
+    network failure never blocks the save, as for the legacy target.
+    """
+    ticketing = getattr(profile, "ticketing", None)
+    for index, target in enumerate(getattr(ticketing, "targets", None) or []):
+        path = f"ticketing.targets.{index}"
+        if not (target.integration or "").strip():
+            return {"field": f"{path}.integration", "code": "check_integration", "message": f"{path}: no integration"}
+        if getattr(target, "repository_mode", "fixed") == "finding":
+            continue
+        try:
+            adapter = await adapter_for(db, profile, target=target)
+            if isinstance(adapter, str):
+                if (
+                    adapter == INTEGRATION_GONE
+                    or "has no ticketing sync" in adapter
+                    or "names no repository" in adapter
+                ):
+                    return {"field": path, "code": "check_integration", "message": f"{path}: {adapter}"}
+                continue
+            check = getattr(adapter, "check_target", None)
+            checked = cast(TargetCheck, await check()) if check is not None else TargetCheck(ok=None)
+        except Exception:
+            logger.warning("CTEM ticketing target %s not checked", target.id, exc_info=True)
+            continue
+        if checked.ok is False:
+            return {
+                "field": path,
+                "code": checked.fix_code or "fix_ticketing_project",
+                "message": f"{path}: {checked.problem}",
+            }
+    return None
+
+
+async def check_target(db: AsyncSession, profile: Any) -> TargetCheck:
+    """Whether the declared ticketing target can take tickets (#2887), for the save and Platform Health.
+
+    ``ok`` ``None``: nothing to judge (no target, no credential, the system unreachable).
     """
     try:
-        adapter = await adapter_for(db, target=target)
+        adapter = await adapter_for(db, profile)
         if isinstance(adapter, str):
             return TargetCheck(ok=None, problem=adapter)
         check = getattr(adapter, "check_target", None)
@@ -3388,24 +3414,23 @@ async def priority_options(adapter: Any, sync: Any) -> dict[str, Any]:
     return answer
 
 
-async def sync_field_options(db: AsyncSession, target: Any, user_query: str = "") -> dict[str, Any]:
-    """What the behaviour dialog offers for ``field_map`` and ``assignee`` (#4899, #5258).
+async def sync_field_options(db: AsyncSession, profile: Any, user_query: str = "") -> dict[str, Any]:
+    """What the Settings card offers for ``field_map`` and ``assignee`` (#4899).
 
-    *target* is the behaviour as the dialog holds it (integration, project, sync).
-    ``provider`` (``None``: no integration or adapter, ``reason`` says why), and on Jira the
+    ``provider`` (``None``: no target or adapter, ``reason`` says why), and on Jira the
     create-screen ``fields`` (``None``: not read), the assignable ``users`` matching
     *user_query* (``None``: not read) and the stored assignee's display ``assignee_name``.
-    ``reason_code`` names the cause the dialog translates and acts on (UX r1 B2 of #4918):
+    ``reason_code`` names the cause the card translates and acts on (UX r1 B2 of #4918):
     ``not_connected``, ``not_authorized``, ``no_site``, ``integration_missing``,
     ``unavailable`` (any other adapter refusal) or ``unread`` (Jira answered nothing).
     """
-    adapter = await adapter_for(db, target=target)
+    adapter = await adapter_for(db, profile)
     if isinstance(adapter, str):
         return {"provider": None, "reason": adapter, "reason_code": _OPTIONS_REASON_CODES.get(adapter, "unavailable")}
     answer: dict[str, Any] = {"provider": adapter.provider}
     if not isinstance(adapter, JiraAdapter):
         return answer
-    sync = getattr(target, "sync", None)
+    sync = getattr(getattr(profile, "ticketing", None), "sync", None)
     answer["fields"] = await adapter.field_options(getattr(sync, "record_type", "") or "Task")
     answer["users"] = await adapter.assignable_users(user_query)
     assignee = str(getattr(sync, "assignee", "") or "").strip()
@@ -3418,17 +3443,17 @@ async def sync_field_options(db: AsyncSession, target: Any, user_query: str = ""
     return answer
 
 
-async def _jira_priority_problem(db: AsyncSession, target: Any) -> dict[str, str] | None:
+async def _jira_priority_problem(db: AsyncSession, profile: Any) -> dict[str, str] | None:
     """The first ``priority_map`` value the Jira project does not offer, named with the allowed ones (#2894).
 
     Only a scheme read from the project refuses a save: a scheme that cannot be
     read (network, credential) is logged and the save goes on.
     """
-    sync = getattr(target, "sync", None)
+    sync = getattr(getattr(profile, "ticketing", None), "sync", None)
     custom = {k: str(v).strip() for k, v in (getattr(sync, "priority_map", {}) or {}).items() if str(v or "").strip()}
     if not custom:
         return None
-    adapter = await adapter_for(db, target=target)
+    adapter = await adapter_for(db, profile)
     if not isinstance(adapter, JiraAdapter):
         return None
     allowed = await adapter.allowed_priorities(getattr(sync, "record_type", "") or "")
@@ -3439,29 +3464,29 @@ async def _jira_priority_problem(db: AsyncSession, target: Any) -> dict[str, str
     for severity in sorted(custom):
         if custom[severity].casefold() not in offered:
             return {
-                "field": f"sync.priority_map.{severity}",
+                "field": f"ticketing.sync.priority_map.{severity}",
                 "code": "unsupported_priority",
                 "message": (
-                    f"sync.priority_map.{severity}: the Jira project {adapter.project} has no priority "
+                    f"ticketing.sync.priority_map.{severity}: the Jira project {adapter.project} has no priority "
                     f"{custom[severity]!r}; use one of {', '.join(allowed)}"
                 ),
             }
     return None
 
 
-async def _jira_field_problem(db: AsyncSession, target: Any) -> dict[str, str] | None:
+async def _jira_field_problem(db: AsyncSession, profile: Any) -> dict[str, str] | None:
     """The first ``field_map`` field or value, or the ``assignee``, the Jira project refuses (#4483).
 
     A field the create screen does not carry, or an option value it does not offer, is
     refused with what the project offers named; an accountId the project cannot assign
     is refused too. Metadata that cannot be read (network, credential) never refuses a save.
     """
-    sync = getattr(target, "sync", None)
+    sync = getattr(getattr(profile, "ticketing", None), "sync", None)
     field_map = dict(getattr(sync, "field_map", {}) or {})
     assignee = str(getattr(sync, "assignee", "") or "").strip()
     if not field_map and not assignee:
         return None
-    adapter = await adapter_for(db, target=target)
+    adapter = await adapter_for(db, profile)
     if not isinstance(adapter, JiraAdapter):
         return None
     if field_map:
@@ -3473,10 +3498,10 @@ async def _jira_field_problem(db: AsyncSession, target: Any) -> dict[str, str] |
                 if field_id not in options:
                     offered = ", ".join(f"{fid} ({row['name']})" for fid, row in sorted(options.items())) or "none"
                     return {
-                        "field": f"sync.field_map.{field_id}",
+                        "field": f"ticketing.sync.field_map.{field_id}",
                         "code": "unsupported_field",
                         "message": (
-                            f"sync.field_map.{field_id}: the Jira project {adapter.project} has no field "
+                            f"ticketing.sync.field_map.{field_id}: the Jira project {adapter.project} has no field "
                             f"{field_id} on its create screen; its custom fields are {offered}"
                         ),
                     }
@@ -3487,19 +3512,19 @@ async def _jira_field_problem(db: AsyncSession, target: Any) -> dict[str, str] |
                 for severity, value in sorted(field_map[field_id].items()):
                     if value.casefold() not in offered_values:
                         return {
-                            "field": f"sync.field_map.{field_id}.{severity}",
+                            "field": f"ticketing.sync.field_map.{field_id}.{severity}",
                             "code": "unsupported_field_value",
                             "message": (
-                                f"sync.field_map.{field_id}.{severity}: the Jira field "
+                                f"ticketing.sync.field_map.{field_id}.{severity}: the Jira field "
                                 f"{options[field_id]['name']} has no value {value!r}; use one of {', '.join(values)}"
                             ),
                         }
     if assignee and await adapter.assignable(assignee) is False:
         return {
-            "field": "sync.assignee",
+            "field": "ticketing.sync.assignee",
             "code": "unassignable_assignee",
             "message": (
-                f"sync.assignee: the Jira account {assignee} cannot be assigned issues of the project "
+                f"ticketing.sync.assignee: the Jira account {assignee} cannot be assigned issues of the project "
                 f"{adapter.project}; use the accountId of a user with the Assignable User permission"
             ),
         }
