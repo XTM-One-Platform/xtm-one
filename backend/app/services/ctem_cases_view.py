@@ -1710,13 +1710,33 @@ def open_detection_gap_count(gaps: list[dict[str, Any]]) -> int:
     return sum(1 for gap in gaps if not gap.get("answer"))
 
 
+#: A top-level ``title:`` / ``level:`` line of a rule's text (Sigma YAML), quotes stripped (#5363).
+_RULE_TITLE = re.compile(r"^title:[ \t]*(.+?)[ \t]*$", re.MULTILINE)
+_RULE_LEVEL = re.compile(r"^level:[ \t]*['\"]?(critical|high|medium|low)['\"]?[ \t]*$", re.MULTILINE | re.IGNORECASE)
+
+
+def rule_title_of(text: str) -> str | None:
+    """What a drafted rule detects, its own ``title:`` (#5363); ``None`` when its text names none. Pure."""
+    found = _RULE_TITLE.search(text or "")
+    title = found.group(1).strip().strip("'\"").strip() if found else ""
+    return title[:120] or None
+
+
+def rule_level_of(text: str) -> str | None:
+    """The severity a drafted rule declares (a Sigma ``level:``, critical to low), else ``None``. Pure."""
+    found = _RULE_LEVEL.search(text or "")
+    return found.group(1).lower() if found else None
+
+
 def detection_rules_of(gaps: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The detection rules the detection desk drafted on the case, one per gap that carries one (#5194).
 
-    Each names the rule (``filename``: the technique and the language's extension, unique on the
-    case), its language, text, gap key and root cause, when it was proposed and the answer's outcome
-    (``None`` while open). Read from :func:`detection_gaps_of`, so a reader sees exactly the rules
-    the case read gives them, with no chat round trip. Pure.
+    Each names the rule by what it detects (#5363: ``filename`` is the rule's own title then its
+    technique in brackets, "Ransomware encryption burst (T1486).sigma", the bare technique only when
+    the rule has no title; unique on the case), with its ``title`` and declared ``level``, language,
+    text, gap key and root cause, when it was proposed and the answer's outcome (``None`` while open).
+    Read from :func:`detection_gaps_of`, so a reader sees exactly the rules the case read gives them,
+    with no chat round trip. Pure.
     """
     rules: list[dict[str, Any]] = []
     taken: set[str] = set()
@@ -1727,11 +1747,17 @@ def detection_rules_of(gaps: list[dict[str, Any]]) -> list[dict[str, Any]]:
         language = str(gap.get("rule_language") or "").strip().lower()
         extension = _RULE_EXTENSIONS.get(language, "txt")
         technique = normalised_technique(gap.get("technique")) or "rule"
-        stem = re.sub(r"[^A-Za-z0-9.-]+", "-", technique).strip("-") or "rule"
+        title = rule_title_of(text)
+        if title:
+            # A file name a reader understands: no path separator, the technique kept in brackets.
+            readable = re.sub(r"[\\/:*?\"<>|\s]+", " ", title).strip(" .") or "rule"
+            stem = f"{readable} ({technique})" if technique != "rule" else readable
+        else:
+            stem = re.sub(r"[^A-Za-z0-9.-]+", "-", technique).strip("-") or "rule"
         name = f"{stem}.{extension}"
         n = 2
         while name in taken:
-            name = f"{stem}-{n}.{extension}"
+            name = f"{stem} {n}.{extension}" if title else f"{stem}-{n}.{extension}"
             n += 1
         taken.add(name)
         answer = gap.get("answer") or {}
@@ -1739,6 +1765,8 @@ def detection_rules_of(gaps: list[dict[str, Any]]) -> list[dict[str, Any]]:
             {
                 "key": gap.get("key"),
                 "filename": name,
+                "title": title,
+                "level": rule_level_of(text),
                 "language": language or None,
                 "text": text,
                 "technique": gap.get("technique"),
@@ -1897,14 +1925,11 @@ def risk_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
 
 
 def scoping_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
-    """What the case header shows of scoping (#5128): ``{verdict, score, bar, at, relevance}`` or ``None``.
+    """What the case header shows of scoping (#5128): ``{verdict, score, bar, at}`` or ``None``.
 
     The verdict from the newest ``Verdict scoping:`` note; the score and bar from the ``relevance``
     event written with it, at the same instant (#5329): the analyst's structured figures, never the
-    note's wording. A verdict with no relevance record serves no figure. ``relevance`` is what the
-    relevance panel shows of that record (#5355, ``ctem_case_loop.relevance_explained``): the factors,
-    the qualifying rule, the decisive factor and the scorer; ``None`` without a record, its
-    ``factors`` ``None`` on a record written before they were. A read path: nothing is written.
+    note's wording. A verdict with no relevance record serves no figure. A read path: nothing is written.
     """
     from app.services import ctem_case_loop as loop
 
@@ -1916,40 +1941,7 @@ def scoping_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     records = [row for row in events if row.kind == loop.RELEVANCE_KIND and row.at is not None and _aware(row.at) == at]
     relevance = loop.relevance_of(records[-1].evidence) if records else None
     headline = loop.scoping_headline(newest.reason, relevance)
-    if not headline:
-        return None
-    return {**headline, "at": at.isoformat(), "relevance": loop.relevance_explained(relevance)}
-
-
-def pir_quality(pir: Any) -> dict[str, Any]:
-    """The decisive PIR as the relevance panel names it (#5355): its name and the policy fields left empty.
-
-    ``missing`` lists ``question``, ``owner`` and ``review_cadence`` when the organization left them
-    empty: an input-quality flag the panel shows, never a change to the PIR. Pure.
-    """
-    missing = [name for name in ("question", "owner", "review_cadence") if not str(getattr(pir, name, "") or "").strip()]
-    return {"id": str(getattr(pir, "pir_id", "") or ""), "name": str(getattr(pir, "name", "") or ""), "missing": missing}
-
-
-async def with_scoping_pir(db: Any, body: dict[str, Any]) -> None:
-    """Name the decisive PIR of a case read's relevance and flag its empty policy fields (#5355).
-
-    Reads the stored PIR the relevance record names (``pir_id``) and writes ``pir_quality`` of it on
-    ``body.scoping.relevance.pir``; nothing when the record names no PIR or the PIR is not stored.
-    A read path: nothing is written to the database.
-    """
-    scoping = body.get("scoping")
-    relevance = scoping.get("relevance") if isinstance(scoping, dict) else None
-    pir_id = relevance.get("pir_id") if isinstance(relevance, dict) else None
-    if not pir_id:
-        return
-    from sqlalchemy import select
-
-    from app.models.organization_pir import OrganizationPir
-
-    row = (await db.execute(select(OrganizationPir).where(OrganizationPir.pir_id == pir_id).limit(1))).scalars().first()
-    if row is not None:
-        relevance["pir"] = pir_quality(row)
+    return {**headline, "at": at.isoformat()} if headline else None
 
 
 def _data_context_for(events: Any) -> dict[str, Any] | None:
