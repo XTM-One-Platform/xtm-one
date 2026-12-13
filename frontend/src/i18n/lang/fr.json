@@ -24612,5 +24612,19 @@
   "The module refused the load.": "Le module a refusé la charge.",
   "The module refused the token.": "Le module a refusé le jeton.",
   "The module could not be reached.": "Le module est injoignable.",
-  "Check its Base URL and token in Integrations.": "Vérifiez son URL de base et son jeton dans Intégrations."
+  "Check its Base URL and token in Integrations.": "Vérifiez son URL de base et son jeton dans Intégrations.",
+  "and {count, plural, one {# more} other {# more}}": "et {count, plural, one {# autre} other {# autres}}",
+  "Agent read by {agent}": "Lecture par l'agent {agent}",
+  "Why now: {reasons}.": "Pourquoi maintenant : {reasons}.",
+  "exploited in the wild (why now)": "exploitée activement",
+  "likely to be exploited soon (why now)": "probablement exploitée bientôt",
+  "our exposure is proven (why now)": "notre exposition est prouvée",
+  "relevant to us above the bar (why now)": "pertinente pour nous au-dessus du seuil",
+  "it reaches primary assets (why now)": "elle touche des actifs primaires",
+  "its SLA is past (why now)": "son SLA est dépassé",
+  "its SLA is close (why now)": "son SLA est proche",
+  "A threat targeting organizations like ours: the loop checks whether we are exposed.": "Une menace qui cible des organisations comme la nôtre : la boucle vérifie si nous sommes exposés.",
+  "A vulnerability on software we run: the loop checks which assets are exposed.": "Une vulnérabilité sur un logiciel que nous utilisons : la boucle vérifie quels actifs sont exposés.",
+  "A security control drifted on our assets: the loop checks the impact.": "Un contrôle de sécurité a dérivé sur nos actifs : la boucle en vérifie l'impact.",
+  "A new exposure signal: the loop checks whether it matters to us.": "Un nouveau signal d'exposition : la boucle vérifie s'il nous concerne."
 }
