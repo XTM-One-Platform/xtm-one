@@ -767,7 +767,7 @@ _STAGE_ASSIGNMENTS: list[dict] = [
 #: specialist, and the assistant ``global.assistant`` resolves to on each
 #: vertical - what the embedded chat of OpenCTI, OpenAEV and OpenCRQ talks to.
 #: Each turns the data it reads into a report, a deck or a video out of the box:
-#: it carries :data:`DEFAULT_ASSISTANT_MEDIA_TOOL_IDS`, and the skills that
+#: it carries :data:`DEFAULT_ASSISTANT_MEDIA_GROUPS`, and the skills that
 #: teach those tools are bound to these slugs (``BUILTIN_SKILLS``).
 DEFAULT_ASSISTANT_SLUGS: tuple[str, ...] = (
     "ctem-assistant",

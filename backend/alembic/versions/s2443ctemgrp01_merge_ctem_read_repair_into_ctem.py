@@ -2,7 +2,7 @@
 
 #2443 section A: ``ctem_read`` (#1337) and ``ctem_repair`` (#1778) are merged
 into ``ctem`` (#1748). The former ids stay accepted as [DEPRECATED] ids
-(``RENAMED_BUILTIN_GROUPS`` in ``app.services.builtin_tool_aliases``), so this
+(``RENAMED_BUILTIN_GROUPS`` in ``app.core.migration_builtin_fold`` (frozen; the runtime refuses former ids since #5257)), so this
 migration only rewrites the stored rows into the canonical form:
 
 - ``agents.builtin_tool_ids`` / ``assignments.builtin_tool_ids`` (when the
@@ -58,7 +58,7 @@ def _load(value):
 
 
 def upgrade() -> None:
-    from app.services.builtin_tool_aliases import canonical_builtin_selection
+    from app.core.migration_builtin_fold import canonical_builtin_selection
 
     conn = op.get_bind()
     for table in _TABLES:
