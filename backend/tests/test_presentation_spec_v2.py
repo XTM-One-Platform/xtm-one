@@ -23,7 +23,8 @@ from app.services.presentation_icons import (
     normalize_icon_name,
     suggest_icon_names,
 )
-from app.services.presentation_legacy import RETIRED_LAYOUTS
+#: The v1 layout ids retired by #5257 (migration u5257presv101 rewrote the stored ones).
+RETIRED_LAYOUTS: tuple[str, ...] = ("two_columns", "comparison", "generic")
 from app.services.presentation_markup import (
     MARKUP_SPAN_KINDS,
     InlineMarkupError,
@@ -3691,7 +3692,7 @@ def test_a_title_slide_names_up_to_four_speakers_and_reads_the_one_speaker_form_
     one-speaker form a deck was stored with (`speaker` + `speaker_photo_file_id`)
     is the lead speaker on every write and on every read of the column, so no
     reader meets two shapes; a portrait with no speaker to wear it is dropped."""
-    from app.services.presentation_legacy import fold_title_speakers
+    from app.services.presentation_spec import fold_title_speakers
 
     def title(**fields):
         return validate_spec({"title": "T", "slides": [{"layout": "title", "title": "Cover", **fields}]})["slides"][0]

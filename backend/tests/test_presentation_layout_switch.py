@@ -29,7 +29,8 @@ from app.services.presentation_layout_switch import (
     layout_label,
     switch_slide_layout,
 )
-from app.services.presentation_legacy import RETIRED_LAYOUTS
+#: The v1 layout ids retired by #5257 (migration u5257presv101 rewrote the stored ones).
+RETIRED_LAYOUTS: tuple[str, ...] = ("two_columns", "comparison", "generic")
 from app.services.presentation_spec import (
     SLIDE_LAYOUTS,
     slide_model,

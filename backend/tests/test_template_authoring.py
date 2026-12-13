@@ -514,7 +514,7 @@ def test_a_retired_layout_id_is_dropped_without_a_word(monkeypatch):
     """The four v1 ids are a stored value the platform outgrew, not an
     author's mistake: an agent re-saving an older template's catalog is not
     told off for them, they just stop being advertised."""
-    from app.services.presentation_legacy import RETIRED_LAYOUTS
+    RETIRED_LAYOUTS = ("two_columns", "comparison", "generic")
 
     executor, harness = _build(monkeypatch)
     out = _call(

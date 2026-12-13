@@ -135,25 +135,15 @@ from app.services.presentation_markup import MARKUP_SUMMARY, MARKUP_TONES, check
 #: read — so a theme never carries a brand, and a brand never picks a scheme.
 PRESENTATION_THEMES: tuple[str, ...] = ("dark", "light")
 
-#: Theme names decks were stored with before the theme became a pure scheme,
-#: mapped to the scheme they rendered as. ``filigran`` was a hard-coded copy of
-#: the design-system dark tokens in the stylesheet; that palette now lives in
-#: the Filigran Brand Deck template, which is what a brand template is for. A
-#: stored spec that still says ``filigran`` validates as ``dark`` — no data
-#: migration, no refused re-save of a deck nobody re-themed.
-LEGACY_THEME_ALIASES: dict[str, str] = {"filigran": "dark"}
-
 
 def normalize_theme(value: Any) -> Any:
-    """``"filigran"`` → ``"dark"``, ``" Light "`` → ``"light"``; anything else untouched.
+    """``" Light "`` -> ``"light"``; anything that is not a scheme untouched.
 
-    Applied before validation (so a legacy value is accepted) and on every
-    read of a stored theme (so no consumer — renderer, studio prompt, tool
-    result — ever sees a name that is no longer a theme).
+    Applied before validation and on every read of a stored theme.
     """
     if isinstance(value, str):
         folded = value.strip().lower()
-        return LEGACY_THEME_ALIASES.get(folded, folded if folded in PRESENTATION_THEMES else value)
+        return folded if folded in PRESENTATION_THEMES else value
     return value
 
 
@@ -4716,6 +4706,71 @@ def fold_title_speaker(slide: Any) -> Any:
     return out
 
 
+def fold_title_speakers(spec: Any) -> Any:
+    """A STORED title slide's one-speaker form read as its ``speakers`` list.
+
+    The write side folds through the model (``TitleSlide``,
+    ``fold_title_speaker``); this is the read side, for the decks stored
+    before ``speakers`` existed - the editor, the agent and the exporter all
+    meet one shape. Copy-on-write, never raises.
+    """
+    if not isinstance(spec, Mapping) or not isinstance(spec.get("slides"), list):
+        return spec
+    slides = spec["slides"]
+    folded = [fold_title_speaker(slide) for slide in slides]
+    if all(new is old for new, old in zip(folded, slides, strict=True)):
+        return spec
+    out = dict(spec)
+    out["slides"] = folded
+    return out
+
+
+def _logo_grid_has_labels(block: Mapping[str, Any]) -> bool:
+    items = block.get("items")
+    return any(
+        isinstance(item, Mapping) and isinstance(item.get("label"), str) and item["label"].strip()
+        for item in (items if isinstance(items, (list, tuple)) else ())
+    )
+
+
+def _keep_logo_labels(node: Any) -> tuple[Any, bool]:
+    if isinstance(node, Mapping):
+        out: dict[str, Any] | None = None
+        if node.get("type") == "logo_grid" and "show_labels" not in node and _logo_grid_has_labels(node):
+            out = dict(node)
+            out["show_labels"] = True
+        for key, value in node.items():
+            new_value, changed = _keep_logo_labels(value)
+            if changed:
+                out = dict(node) if out is None else out
+                out[key] = new_value
+        return (out, True) if out is not None else (node, False)
+    if isinstance(node, list):
+        items: list[Any] | None = None
+        for index, value in enumerate(node):
+            new_value, changed = _keep_logo_labels(value)
+            if changed:
+                items = list(node) if items is None else items
+                items[index] = new_value
+        return (items, True) if items is not None else (node, False)
+    return node, False
+
+
+def keep_stored_logo_labels(spec: Any) -> Any:
+    """A STORED ``logo_grid`` whose items carry labels keeps drawing them.
+
+    Labels are drawn only with ``show_labels`` (default false, so
+    a name an agent writes as the logo's alternative text never grows a row
+    by accident). A grid stored before the field has no ``show_labels`` key
+    at all - every save since writes it - and it drew every label it had, so
+    reading one reads the switch as on. READ paths only (the ``spec`` column
+    hook, a package written before the field): on the write path an absent key
+    is an agent's new block and means the default. Copy-on-write, never raises.
+    """
+    fixed, changed = _keep_logo_labels(spec)
+    return fixed if changed else spec
+
+
 class TitleSlide(_SlideBase):
     """Opening slide: title, subtitle, speakers, event and an icon strip."""
 
@@ -5477,23 +5532,12 @@ def validate_spec(payload: object, *, slide_cap: int = DEFAULT_SLIDE_CAP) -> dic
     path that copies content already accepted (a duplicate, a restore, a
     package import, the read-side normalisation of a stored spec). Clamped to
     the ceiling, which the model enforces regardless.
-
-    A slide wearing a retired v1 layout is upgraded to its v2 equivalent BEFORE
-    validation (``app.services.presentation_legacy``): this is the one
-    write funnel, so a stored v1-era deck re-saved through any path, a package
-    written before the retirement and an agent still emitting a v1 layout all
-    land as v2 - and a caller that wants to tell the agent what happened reads
-    ``retired_layout_note(payload)`` on the raw payload first.
     """
     if not isinstance(payload, dict):
         raise PresentationSpecError(
             "The presentation spec must be a JSON object with a 'title' and a "
             "'slides' array."
         )
-    # Lazy: the upgrader imports this module for its size caps.
-    from app.services.presentation_legacy import upgrade_spec
-
-    payload = upgrade_spec(payload)
     try:
         spec = PresentationSpec.model_validate(payload)
     except ValidationError as exc:

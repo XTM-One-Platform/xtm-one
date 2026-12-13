@@ -59,7 +59,6 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from app.services.presentation_legacy import is_retired_layout, is_retired_slide, upgrade_retired_slide
 from app.services.presentation_markup import fit_markup, fit_text
 from app.services.presentation_spec import (
     AGENDA_GRID_COLUMNS,
@@ -1320,32 +1319,12 @@ def switch_slide_layout(slide: Mapping[str, Any], target: str) -> LayoutSwitch:
     the target layout's model, keeps the source's ``id`` / ``notes`` /
     background image, and comes with the account of the move. Moving a slide
     to the layout it already has returns it normalised, with an empty account.
-
-    A slide still wearing a retired v1 layout - the panel's draft was
-    opened before the deck was re-read - is upgraded to its v2 equivalent
-    first and the account says so; a retired layout is never a target. The
-    v1 ``dashboard`` shape is told apart from the current ``dashboard`` layout
-    by what it holds (``presentation_legacy.is_retired_slide``), never by id.
     """
     if not isinstance(slide, Mapping):
         raise LayoutSwitchError("The slide must be an object.")
     if target not in SLIDE_LAYOUTS:
-        if is_retired_layout(target):
-            raise LayoutSwitchError(
-                f"'{target}' is a retired v1 layout: nothing is moved to it any more, and a stored slide "
-                f"wearing it is upgraded to the current catalog. A slide can be moved to: {', '.join(SLIDE_LAYOUTS)}."
-            )
         raise LayoutSwitchError(f"Unknown layout {target!r}. A slide can be moved to: {', '.join(SLIDE_LAYOUTS)}.")
     source_layout = slide.get("layout")
-    upgrade_note: tuple[str, ...] = ()
-    upgrade_dropped: tuple[str, ...] = ()
-    if is_retired_slide(slide):
-        was = f"'{source_layout}' layout" if is_retired_layout(source_layout) else f"v1 '{source_layout}' shape"
-        slide, flattened = upgrade_retired_slide(slide)
-        upgrade_note = (f"Upgraded from the retired {was} to {_a_slide(slide['layout'])} first",)
-        if flattened:
-            upgrade_dropped = ("The old rich text's formatting: its words are kept as plain text blocks",)
-        source_layout = slide["layout"]
     if not isinstance(source_layout, str) or source_layout not in SLIDE_LAYOUTS:
         raise LayoutSwitchError(f"The slide's layout {source_layout!r} is not one the platform knows.")
 
@@ -1353,7 +1332,7 @@ def switch_slide_layout(slide: Mapping[str, Any], target: str) -> LayoutSwitch:
     assert model is not None  # noqa: S101 - every layout of the catalog has a model (pinned in presentation_spec)
     data = _normalize(slide)
     if source_layout == target:
-        return LayoutSwitch(slide=data, derived=upgrade_note, dropped=upgrade_dropped)
+        return LayoutSwitch(slide=data)
     displayed_default = None
     if not _str(slide.get("title")) and data.get("title") and data["title"] == _DEFAULT_TITLES.get(source_layout):
         # "Agenda" on an agenda slide nobody titled is the model's default,
@@ -1378,6 +1357,6 @@ def switch_slide_layout(slide: Mapping[str, Any], target: str) -> LayoutSwitch:
     return LayoutSwitch(
         slide=converted,
         kept=tuple(account.kept),
-        derived=(*upgrade_note, *account.derived),
-        dropped=(*upgrade_dropped, *account.dropped),
+        derived=tuple(account.derived),
+        dropped=tuple(account.dropped),
     )

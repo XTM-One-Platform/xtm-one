@@ -1,137 +1,73 @@
-# Copyright (c) 2025-2026 Filigran SAS
-#
-# This file is part of the XTM One Enterprise Edition ("EE") and is
-# licensed under the XTM One Enterprise Edition License (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     https://github.com/XTM-One-Platform/xtm-one/blob/main/LICENSE
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+"""rewrite the stored v1 slides and the retired theme name of presentations
 
-"""Upgrade of the retired v1 slide layouts to the current catalog.
+#5257 S3-rest part 3 (no legacy, Sam 13 Dec 2026): presentations were read
+through an upgrader (``presentation_legacy``) that turned a slide wearing a
+retired v1 layout (``two_columns``, ``comparison``, ``generic``, the v1
+``dashboard`` shape) into its v2 equivalent on every read and write, and
+``LEGACY_THEME_ALIASES`` read the v1 ``filigran`` theme as ``dark``. Those
+readers are gone, so the stored values are rewritten here once:
 
-The v1 layouts - ``two_columns``, ``comparison``, the v1 ``dashboard``,
-``generic`` - were kept next to the block-based v2 "so every stored deck keeps
-validating". That kept four Pydantic models, four React components, a raw
-HTML field (``rich_text``) with its own sanitizer and a "(v1)" label on every
-surface that lists layouts, and it left the platform with two answers to
-"which layouts exist": the brand deck advertised eleven, the editor's picker
-offered seven. The promise to stored decks is kept here instead, by
-CONVERSION: a v1 slide is rewritten as the v2 slide that says the same thing,
-deterministically, so nothing downstream ever meets a v1 slide again.
+- ``presentations.spec`` and ``presentation_versions.spec``: every v1 slide
+  becomes the v2 slide that says the same thing (the frozen copy of the
+  upgrader below), and a deck or slide ``theme`` of ``filigran`` becomes
+  ``dark``;
+- ``presentations.theme``: ``filigran`` becomes ``dark``;
+- ``template_containers`` of kind ``presentation``: the v1 layout ids leave
+  ``layouts`` and a ``deck_defaults.theme`` of ``filigran`` becomes ``dark``.
 
-Where it runs
--------------
-* On every READ of a stored spec: ``Presentation.spec`` and
-  ``PresentationVersion.spec`` are :class:`~app.models.presentation.SpecJSON`
-  columns whose ``process_result_value`` calls :func:`upgrade_spec`, so the
-  viewer, the studio prompt, the outline in a tool result, the exporter, a
-  package and a version preview all see v2 - without touching one of the ~25
-  places that read the column.
-* On every WRITE: :func:`app.services.presentation_spec.validate_spec` runs
-  :func:`upgrade_spec` before validating, so a stored deck re-saved through any
-  path (theme change, patch, restore, import, duplicate) is written back as
-  v2, an agent that still emits a v1 layout from an old instruction gets the
-  upgraded slide, and a v1-era package still imports.
+The upgrader is written out here (never imported from a service that later
+releases may change); only the inline-markup fitting helpers are imported.
+Idempotent: a second pass finds nothing. Downgrade is a no-op.
 
-There is deliberately NO data migration: the rules forbid an unbounded
-in-transaction backfill, the upgrader is needed at the boundaries anyway (a
-package written before the retirement, an agent instruction that names a v1
-layout), and a stored row is rewritten on its next intentional save - the same
-shape as :data:`~app.services.presentation_spec.LEGACY_THEME_ALIASES`, which
-reads the v1 ``filigran`` theme as ``dark`` on every read and write.
-
-What the upgrade keeps and what it drops
-----------------------------------------
-Every word travels; the ``id``, the speaker ``notes`` and the background image
-travel unchanged (a comment anchored to the slide, a link the agent pasted and
-the React key all keep working). The ONE thing that does not survive is the
-formatting of a ``rich_text`` fragment: v2 has no HTML field, so its words
-become plain ``text`` blocks (one per paragraph group, never cut mid-fragment
-when the words fit in several blocks) and the report says so. A slide that
-carried nothing but a title (a v1 ``generic`` used as a divider) becomes a
-``section`` slide; one that carried nothing at all - v1 allowed it - becomes a
-``section`` titled with the deck's title, which is the one compatibility
-fallback and the only place the upgrade writes a word the author did not.
-
-The mapping, per retired layout:
-
-* ``two_columns`` -> ``content`` with two ``columns`` (per side: ``heading`` ->
-  a level-3 ``heading`` block, ``bullets`` -> a ``list``, ``rich_text`` ->
-  ``text`` blocks, ``image_file_id`` -> an ``image``); one empty side -> a
-  single-flow body.
-* ``comparison`` -> ``content`` with a ``comparison`` block when both sides
-  carry a label and points, ``section_header`` + ``list`` blocks otherwise;
-  the ``verdict`` -> a closing ``text`` block.
-* v1 ``dashboard`` -> ``content`` with a ``metrics_grid`` (``value`` /
-  ``label`` / ``delta`` / ``trend``) plus the ``rich_text`` words. The id is
-  ALIVE again (a KPI tile row over a grid of native chart / table /
-  metric panels), so this one is recognised by shape - ``metrics`` and
-  ``rich_text`` under the id, no ``tiles`` and no ``panels`` - not by id
-  (:func:`is_retired_slide`). A v2 dashboard is not touched here.
-* ``generic`` -> ``content`` with ``list`` / ``text`` / ``image`` blocks.
-
-The module is pure (no I/O, no database) and imports the spec module for its
-size caps only; the spec module imports it lazily from ``validate_spec``, and
-the ORM type decorator lazily from its read hook, so neither creates a cycle.
+Revision ID: u5257presv101
+Revises: u5257dashviews01
+Create Date: 2026-12-13 16:05:00.000000
 """
 
 from __future__ import annotations
 
+import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import Any
 
+import sqlalchemy as sa
+
+from alembic import op
 from app.services.presentation_markup import fit_markup, fit_text
-from app.services.presentation_spec import (
-    MAX_BLOCKS_PER_COLUMN,
-    MAX_BLOCKS_PER_SLIDE,
-    MAX_GRID_ITEMS,
-    MAX_LABEL_CHARS,
-    MAX_LIST_ITEMS,
-    MAX_MARKUP_CHARS,
-    MAX_TEXT_CHARS,
-    MAX_TITLE_CHARS,
-    fold_title_speaker,
-)
 
-__all__ = [
-    "RETIRED_LAYOUTS",
-    "V1_DASHBOARD_LAYOUT",
-    "UpgradeReport",
-    "fold_title_speakers",
-    "is_retired_layout",
-    "is_retired_slide",
-    "retired_layout_note",
-    "upgrade_report",
-    "upgrade_retired_slide",
-    "upgrade_spec",
-]
+revision: str = "u5257presv101"
+# NOT a constant: must always be main's CURRENT head, re-pointed whenever main
+# gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
+down_revision: str | Sequence[str] | None = "u5257dashviews01"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
-#: The v1 layout IDS that no longer exist. Never a model, never a component,
-#: never advertised: a slide wearing one is upgraded at the read and write
-#: boundaries.
+#: The v2 size caps the upgrade fits into, written out (presentation_spec, 13 Dec 2026).
+MAX_TITLE_CHARS = 300
+MAX_TEXT_CHARS = 500
+MAX_LABEL_CHARS = 120
+MAX_MARKUP_CHARS = 1500
+MAX_BLOCKS_PER_SLIDE = 12
+MAX_BLOCKS_PER_COLUMN = 8
+MAX_LIST_ITEMS = 12
+MAX_GRID_ITEMS = 8
+
+#: The theme name decks were stored with before the theme became a pure scheme.
+RETIRED_THEME = "filigran"
+
+#: The v1 layout ids.
 RETIRED_LAYOUTS: tuple[str, ...] = ("two_columns", "comparison", "generic")
 
-#: The v1 ``dashboard`` shares its id with the v2 ``dashboard`` layout
-#: (a KPI tile row over a grid of chart / table / metric panels), so the
-#: id alone does not say which one a slide is - its SHAPE does. The v1 slide
-#: carried ``metrics`` and ``rich_text``; the v2 one carries ``tiles`` and
-#: ``panels``. A dashboard slide with neither v2 field is the retired shape
-#: and is upgraded like the retired ids (:func:`is_retired_slide`). The rule
-#: reads the v2 fields rather than the v1 ones so a stored v1 slide that was a
-#: title alone (v1 allowed it) is still recognised and never fails a re-save
-#: on fields nobody wrote.
+#: The v1 ``dashboard`` shares its id with the v2 one; its SHAPE tells them
+#: apart: no ``tiles`` and no ``panels``.
 V1_DASHBOARD_LAYOUT = "dashboard"
 _V2_DASHBOARD_FIELDS = frozenset({"tiles", "panels"})
 
 #: The title of the section slide an EMPTY v1 slide becomes when the deck has
-#: no title to lend it either. The only invented word in the whole upgrade.
+#: no title to lend it either.
 FALLBACK_SECTION_TITLE = "Section"
 
 #: The v2 size cap of a KPI tile's value / delta (``MetricItem``).
@@ -172,42 +108,6 @@ def is_retired_slide(slide: Mapping[str, Any]) -> bool:
         return True
     return layout == V1_DASHBOARD_LAYOUT and not (_V2_DASHBOARD_FIELDS & set(slide))
 
-
-@dataclass(frozen=True, slots=True)
-class UpgradeReport:
-    """What :func:`upgrade_spec` did to a deck, for the tool result.
-
-    ``upgraded`` lists ``(position, v1 layout, v2 layout)`` per rewritten slide
-    (1-based, the way the deck numbers them); ``flattened`` counts the slides
-    whose ``rich_text`` formatting was dropped for its words.
-    """
-
-    upgraded: tuple[tuple[int, str, str], ...] = ()
-    flattened: int = 0
-
-    def __bool__(self) -> bool:
-        return bool(self.upgraded)
-
-    def note(self) -> str | None:
-        """One sentence for the agent (and the person behind it), or ``None``."""
-        if not self.upgraded:
-            return None
-        layouts = sorted({source for _pos, source, _target in self.upgraded})
-        positions = ", ".join(str(pos) for pos, _s, _t in self.upgraded)
-        count = len(self.upgraded)
-        line = (
-            f"Upgraded {count} slide{'s' if count != 1 else ''} (at position{'s' if count != 1 else ''} "
-            f"{positions}) from the retired v1 layout{'s' if len(layouts) != 1 else ''} "
-            f"{', '.join(layouts)} to the current catalog - author with the current layouts "
-            f"only; the retired ones are converted on every save."
-        )
-        if self.flattened:
-            line += (
-                f" The formatting of {self.flattened} rich_text fragment"
-                f"{'s' if self.flattened != 1 else ''} was dropped: the words are kept as plain "
-                "text blocks; re-apply emphasis with inline markup where it matters."
-            )
-        return line
 
 
 # ── Reading v1 values ────────────────────────────────────────────────────────
@@ -491,83 +391,105 @@ def upgrade_spec(spec: Any) -> Any:
     return upgraded
 
 
-def _logo_grid_has_labels(block: Mapping[str, Any]) -> bool:
-    return any(isinstance(item, Mapping) and _str(item.get("label")) for item in _list(block.get("items")))
+#: Anything that may need a rewrite: a slide wearing a v1 layout id (the v1
+#: ``dashboard`` shape is told apart in Python), or the retired theme name.
+_CANDIDATE_PATTERN = '"layout": ?"(two_columns|comparison|generic|dashboard)"|"theme": ?" *[Ff][Ii][Ll][Ii][Gg][Rr][Aa][Nn] *"'
 
 
-def _keep_logo_labels(node: Any) -> tuple[Any, bool]:
-    if isinstance(node, Mapping):
-        out: dict[str, Any] | None = None
-        if node.get("type") == "logo_grid" and "show_labels" not in node and _logo_grid_has_labels(node):
-            out = dict(node)
-            out["show_labels"] = True
-        for key, value in node.items():
-            new_value, changed = _keep_logo_labels(value)
-            if changed:
-                out = dict(node) if out is None else out
-                out[key] = new_value
-        return (out, True) if out is not None else (node, False)
-    if isinstance(node, list):
-        items: list[Any] | None = None
-        for index, value in enumerate(node):
-            new_value, changed = _keep_logo_labels(value)
-            if changed:
-                items = list(node) if items is None else items
-                items[index] = new_value
-        return (items, True) if items is not None else (node, False)
-    return node, False
+def _is_retired_theme(value: object) -> bool:
+    return isinstance(value, str) and value.strip().lower() == RETIRED_THEME
 
 
-def keep_stored_logo_labels(spec: Any) -> Any:
-    """A STORED ``logo_grid`` whose items carry labels keeps drawing them.
-
-    Labels are drawn only with ``show_labels`` (default false, so
-    a name an agent writes as the logo's alternative text never grows a row
-    by accident). A grid stored before the field has no ``show_labels`` key
-    at all - every save since writes it - and it drew every label it had, so
-    reading one reads the switch as on. READ paths only (the ``spec`` column
-    hook, a package written before the field): on the write path an absent key
-    is an agent's new block and means the default. Copy-on-write, never raises.
-    """
-    fixed, changed = _keep_logo_labels(spec)
-    return fixed if changed else spec
-
-
-def fold_title_speakers(spec: Any) -> Any:
-    """A STORED title slide's one-speaker form read as its ``speakers`` list.
-
-    The write side folds through the model (``TitleSlide``,
-    ``fold_title_speaker``); this is the read side, for the decks stored
-    before ``speakers`` existed - the editor, the agent and the exporter all
-    meet one shape. Copy-on-write, never raises.
-    """
-    if not isinstance(spec, Mapping) or not isinstance(spec.get("slides"), list):
-        return spec
-    slides = spec["slides"]
-    folded = [fold_title_speaker(slide) for slide in slides]
-    if all(new is old for new, old in zip(folded, slides, strict=True)):
-        return spec
-    out = dict(spec)
-    out["slides"] = folded
-    return out
+def migrate_spec(spec: object) -> object | None:
+    """*spec* with no v1 slide and no retired theme, or ``None`` when nothing changed (pure)."""
+    if not isinstance(spec, Mapping):
+        return None
+    out = upgrade_spec(spec)
+    changed = out is not spec
+    out = dict(out)
+    if _is_retired_theme(out.get("theme")):
+        out["theme"] = "dark"
+        changed = True
+    slides = out.get("slides")
+    if isinstance(slides, list) and any(isinstance(s, Mapping) and _is_retired_theme(s.get("theme")) for s in slides):
+        out["slides"] = [
+            {**s, "theme": "dark"} if isinstance(s, Mapping) and _is_retired_theme(s.get("theme")) else s
+            for s in slides
+        ]
+        changed = True
+    return out if changed else None
 
 
-def upgrade_report(spec: Any) -> UpgradeReport:
-    """What :func:`upgrade_spec` would do to *spec*, for the tool result."""
-    if not isinstance(spec, Mapping) or not isinstance(spec.get("slides"), list):
-        return UpgradeReport()
-    deck_title = spec.get("title") if isinstance(spec.get("title"), str) else None
-    upgraded: list[tuple[int, str, str]] = []
-    flattened = 0
-    for position, slide in enumerate(spec["slides"], start=1):
-        if not isinstance(slide, Mapping) or not is_retired_slide(slide):
+def _layout_id(entry: object) -> object:
+    if isinstance(entry, str):
+        return entry
+    return entry.get("id") if isinstance(entry, Mapping) else None
+
+
+def migrate_template_row(layouts: object, extra_metadata: object) -> tuple[object, object] | None:
+    """A presentation template's ``layouts`` without the v1 ids and its
+    ``deck_defaults.theme`` without the retired name, or ``None`` (pure)."""
+    changed = False
+    if isinstance(layouts, list):
+        kept = [entry for entry in layouts if not is_retired_layout(_layout_id(entry))]
+        if len(kept) != len(layouts):
+            layouts, changed = kept, True
+    if isinstance(extra_metadata, Mapping) and isinstance(extra_metadata.get("deck_defaults"), Mapping):
+        defaults = extra_metadata["deck_defaults"]
+        if _is_retired_theme(defaults.get("theme")):
+            extra_metadata = {**extra_metadata, "deck_defaults": {**defaults, "theme": "dark"}}
+            changed = True
+    return (layouts, extra_metadata) if changed else None
+
+
+def _json(value: object) -> object:
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return None
+    return value
+
+
+def upgrade() -> None:
+    conn = op.get_bind()
+    conn.execute(
+        sa.text("UPDATE presentations SET theme = 'dark' WHERE lower(trim(theme)) = :retired"),
+        {"retired": RETIRED_THEME},
+    )
+    for table in ("presentations", "presentation_versions"):
+        rows = conn.execute(
+            sa.text(f"SELECT id, spec FROM {table} WHERE CAST(spec AS TEXT) ~ :pattern"),  # noqa: S608 - fixed names
+            {"pattern": _CANDIDATE_PATTERN},
+        ).fetchall()
+        for row in rows:
+            new = migrate_spec(_json(row.spec))
+            if new is None:
+                continue
+            conn.execute(
+                sa.text(f"UPDATE {table} SET spec = CAST(:spec AS JSON) WHERE id = :id"),  # noqa: S608 - fixed names
+                {"id": row.id, "spec": json.dumps(new)},
+            )
+    rows = conn.execute(
+        sa.text(
+            "SELECT id, layouts, extra_metadata FROM template_containers WHERE kind = 'presentation' "
+            "AND (CAST(layouts AS TEXT) ~ :layouts OR CAST(extra_metadata AS TEXT) ~ :theme)"
+        ),
+        {"layouts": '"(two_columns|comparison|generic)"', "theme": "[Ff][Ii][Ll][Ii][Gg][Rr][Aa][Nn]"},
+    ).fetchall()
+    for row in rows:
+        new_row = migrate_template_row(_json(row.layouts), _json(row.extra_metadata))
+        if new_row is None:
             continue
-        new_slide, lost = upgrade_retired_slide(slide, deck_title=deck_title)
-        upgraded.append((position, str(slide["layout"]), str(new_slide["layout"])))
-        flattened += int(lost)
-    return UpgradeReport(upgraded=tuple(upgraded), flattened=flattened)
+        layouts, extra_metadata = new_row
+        conn.execute(
+            sa.text(
+                "UPDATE template_containers SET layouts = CAST(:layouts AS JSON), "
+                "extra_metadata = CAST(:extra AS JSON) WHERE id = :id"
+            ),
+            {"id": row.id, "layouts": json.dumps(layouts), "extra": json.dumps(extra_metadata)},
+        )
 
 
-def retired_layout_note(spec: Any) -> str | None:
-    """The :meth:`UpgradeReport.note` for *spec*, or ``None`` when nothing was retired."""
-    return upgrade_report(spec).note()
+def downgrade() -> None:
+    """No-op: the v2 slide and the ``dark`` scheme are what every release since #5257 reads."""
