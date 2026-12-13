@@ -153,7 +153,7 @@ async def read_findings(
     token: str, *, limit: int = MAX_FINDINGS, client: Any = None
 ) -> tuple[list[dict[str, Any]], str]:
     """The open and resolved findings, paged up to *limit*: ``(nodes, "")`` or ``(read so far, the error)``."""
-    from app.services.inventory.connectors.wiz import _Graph
+    from app.services.organization_context_wiz import _Graph
 
     nodes: list[dict[str, Any]] = []
     graph = _Graph(token, client)
@@ -184,7 +184,7 @@ async def record_findings(
     Each finding is written in its own savepoint (``db.begin_nested()``): one that fails is rolled back alone,
     counted ``failed`` and logged, and the rest of the batch is kept.
     """
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
+    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals, exposure_findings
 
     at = now or datetime.now(UTC)
     pending = ctem_case_loop.PendingEvents()
@@ -231,6 +231,10 @@ async def record_findings(
             counts["failed"] += 1
             continue
         counts["closed"] += closed
+    # #5229: the findings a Wiz webhook wrote for the resolved ids are fixed too (one statement, never raises).
+    await exposure_findings.mark_fixed_at_source(
+        db, organization_id=organization_id, provider=WIZ, external_ids=resolved, now=at
+    )
     return counts, pending
 
 
@@ -308,7 +312,7 @@ async def read_and_record(
     :data:`MAX_FINDINGS`); a read Wiz refused holds it :data:`ERROR_RETRY_SECONDS` and keeps the cursor.
     """
     from app.services import ctem_case_loop
-    from app.services.inventory.connectors.wiz import _Graph
+    from app.services.organization_context_wiz import _Graph
 
     out: dict[str, Any] = {"recorded": 0, "closed": 0, "failed": 0, "read": 0, "complete": False}
     graph = _Graph(token, client)

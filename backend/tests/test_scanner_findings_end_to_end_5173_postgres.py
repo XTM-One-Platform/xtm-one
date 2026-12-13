@@ -26,7 +26,7 @@ from app.services import ctem_signal_sources as sources
 from app.services import exposure_distribution_opencrq as crq
 from app.services import exposure_findings as ef
 from app.services import exposure_findings_push as push
-from app.services.inventory import outbound_opencti as cti
+from app.services import organization_context_opencti_outbound as cti
 
 pytestmark = pytest.mark.integration
 
@@ -133,7 +133,9 @@ async def test_scanner_findings_reach_opencti_and_opencrq_and_the_loop_counts_gi
         rows, complete = await crq.read_findings(db, org.id, SOURCES)
         assert complete and len(rows) == 3
         index = crq.asset_key_index(ASSETS)
-        evidence = crq.plan_evidence(rows, index, {"a-repo": "", "a-host": ""}, {}, weakness=True)
+        evidence = crq.plan_evidence(
+            rows, index, {"a-repo": "", "a-host": ""}, {}, inputs=frozenset({crq.WEAKNESS_INPUT})
+        )
         assert len(evidence.push) == 3 and evidence.skipped == {}
         weaknesses = [b["weakness"] for _, _, b in evidence.push if b.get("weakness")]
         assert len(weaknesses) == 1 and "GHSA-jfh8-c2jp-5v3q" in weaknesses[0]

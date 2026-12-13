@@ -16,7 +16,7 @@ import pytest
 from app.agents import builtin_agents as ba
 from app.services import ctem_signal_sources as sources
 from app.services import ctem_wiz_findings as findings
-from app.services.inventory.connectors import wiz as org_wiz
+from app.services import organization_context_wiz as org_wiz
 
 _TOKEN = "https://api.eu1.app.wiz.io/graphql||client-id||client-secret"
 _ASSET = {
@@ -205,10 +205,15 @@ async def test_a_graphql_refusal_names_the_scope_and_keeps_what_was_read() -> No
 
 
 async def test_record_findings_records_with_the_source_key_and_closes_resolved(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
+    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals, exposure_findings
 
     recorded: list[Any] = []
     closed: list[tuple[str, str]] = []
+    fixed: list[Any] = []
+
+    async def _fixed(db: Any, **kwargs: Any) -> int:
+        fixed.append(kwargs)
+        return 1
 
     async def _record(db: Any, **kwargs: Any) -> tuple[Any, bool]:
         recorded.append(kwargs)
@@ -224,6 +229,7 @@ async def test_record_findings_records_with_the_source_key_and_closes_resolved(m
     monkeypatch.setattr(ctem_signals, "record_signal", _record)
     monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _evaluate)
     monkeypatch.setattr(ctem_case_loop, "close_signal_members", _close)
+    monkeypatch.setattr(exposure_findings, "mark_fixed_at_source", _fixed)
     opened, resolved = findings.split_findings([_node("vf-1"), _node("vf-2", status="RESOLVED")])
     db = _Db()
     counts, _pending = await findings.record_findings(
@@ -232,6 +238,8 @@ async def test_record_findings_records_with_the_source_key_and_closes_resolved(m
     assert counts == {"recorded": 1, "closed": 1, "failed": 0}
     # One savepoint per finding, so one failure never rolls back the batch.
     assert db.savepoints == 2
+    # #5229: the resolved finding's exposure finding is fixed too.
+    assert [(f["provider"], list(f["external_ids"])) for f in fixed] == [("wiz", ["vf-2"])]
     signal = recorded[0]["signal"]
     assert (signal.trigger_path, signal.source_provider, signal.source_external_id) == (
         "new_vulnerability",
