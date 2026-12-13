@@ -619,11 +619,11 @@ async def test_legacy_agent_url(mode, monkeypatch):
 
 
 class _AuditDb:
-    """Answers the count query (enabled event triggers, unmarked, unread event_type), then
+    """Answers the count query (enabled event triggers, unmarked), then
     one stored-text read per event trigger type: the rows holding a lone surrogate."""
 
-    def __init__(self, triggers, unmarked=0, unread=0, unparsed=None):
-        self.row = (triggers, unmarked, unread)
+    def __init__(self, triggers, unmarked=0, unparsed=None):
+        self.row = (triggers, unmarked)
         self.unparsed = [
             [SimpleNamespace(trigger_config_text=text) for text in (unparsed or {}).get(kind, [])]
             for kind in sorted(EVENT_MATCHING_TRIGGER_TYPES)
@@ -653,7 +653,7 @@ async def test_the_audit_counts_a_trigger_holding_a_lone_surrogate_from_its_stor
     }
     findings = await _audit(monkeypatch, _AuditDb(3, unmarked=1, unparsed=unparsed))
     assert findings["assignments.legacy_event_matching"].title.startswith("2 event trigger(s)")
-    assert findings["assignments.legacy_event_type_key"].title.startswith("1 integration-event trigger(s)")
+    assert "assignments.legacy_event_type_key" not in findings
 
 
 async def test_the_audit_counts_legacy_event_triggers_and_names_the_switch(monkeypatch):
@@ -682,9 +682,7 @@ async def test_the_audit_says_nothing_without_event_triggers(monkeypatch):
     assert await _audit(monkeypatch, _AuditDb(0)) == {}
 
 
-async def test_the_audit_names_the_unread_legacy_event_type_key_whatever_the_switch(monkeypatch):
-    for everywhere in (False, True):
-        findings = await _audit(monkeypatch, _AuditDb(4, unmarked=2, unread=2), everywhere=everywhere)
-        finding = findings["assignments.legacy_event_type_key"]
-        assert finding.severity == "info" and finding.control is None
-        assert finding.title.startswith("2 integration-event trigger(s)")
+async def test_the_audit_no_longer_names_the_former_event_type_key(monkeypatch):
+    """The former key is not read and stored rows moved (#5257): no finding for it."""
+    findings = await _audit(monkeypatch, _AuditDb(4, unmarked=2))
+    assert "assignments.legacy_event_type_key" not in findings
