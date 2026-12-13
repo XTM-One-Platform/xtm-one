@@ -29,7 +29,6 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import Any
 
@@ -182,12 +181,19 @@ def _list_items(bullets: object) -> list[dict[str, Any]]:
     return items[:MAX_LIST_ITEMS]
 
 
-@dataclass(slots=True)
 class _Body:
-    """The blocks a v1 body becomes, plus what was lost on the way."""
+    """The blocks a v1 body becomes, plus what was lost on the way.
 
-    blocks: list[dict[str, Any]] = field(default_factory=list)
-    flattened: bool = False
+    A plain class, never a dataclass: Alembic loads a revision file without
+    registering it in sys.modules, and dataclasses reads the module of a class
+    whose annotations are strings (from __future__ import annotations).
+    """
+
+    __slots__ = ("blocks", "flattened")
+
+    def __init__(self) -> None:
+        self.blocks: list[dict[str, Any]] = []
+        self.flattened = False
 
     def add(self, block: dict[str, Any] | None) -> None:
         if block is not None:
