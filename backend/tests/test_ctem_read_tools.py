@@ -26,8 +26,8 @@ import pytest
 from app.core.config import settings
 from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_case_versions
+from app.services.builtin_tool_aliases import canonical_builtin_selection, current_group_id, runtime_builtin_tool_ids
 from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
-from app.services.builtin_tool_wiring import builtin_wiring_keys
 from app.services.builtin_tools import (
     AGENT_KEYED_BUILTIN_TOOL_IDS,
     build_ctem_tools,
@@ -37,7 +37,7 @@ from app.services.builtin_tools import (
 from app.services.builtin_tools.ctem_read import NOT_UPGRADE_RUNNING_VERSIONS, empty_sections, opened_by
 from app.services.builtin_tools.ctem_signals import _since
 from app.services.ctem_signals import provider_name, to_dict
-from app.services.organization_inventory_query import compact_asset
+from app.services.inventory.query import compact_asset
 from app.tools.base import ToolCall
 from tests.test_ctem_case_tools import AGENT, env  # noqa: F401  (the shared fixture)
 
@@ -53,9 +53,14 @@ def _custom_agent(**kw: Any) -> Any:
     )
 
 
-def test_one_ctem_group_and_no_former_id() -> None:
-    """#2443, #5257: one CTEM group; the former ids are no group and wire nothing."""
+def test_the_former_read_and_repair_ids_are_renamed_into_ctem() -> None:
+    """#2443: one CTEM group; the former ids stay accepted and resolve to it."""
+    assert current_group_id("ctem_read") == "ctem" and current_group_id("ctem_repair") == "ctem"
     assert not {"ctem_read", "ctem_repair"} & {g.id for g in BUILTIN_TOOL_GROUPS}
+    assert canonical_builtin_selection(["ctem_read", "ctem_repair", "web"], {"ctem_read": ["get_ctem_case"]}) == (
+        ["ctem", "web"],
+        {"ctem": ["get_ctem_case"]},
+    )
     assert "ctem" in AGENT_KEYED_BUILTIN_TOOL_IDS
 
 
@@ -73,8 +78,8 @@ def test_the_ctem_group_serves_the_enriched_case_read_and_the_passes(xtm_one: No
     assert executor.handler("list_ctem_attack_surface_passes") is not None
 
 
-def test_a_ctem_binding_wires_the_ctem_group(xtm_one: None) -> None:
-    ids = builtin_wiring_keys(["ctem"], None)
+def test_a_former_ctem_read_binding_wires_the_ctem_group(xtm_one: None) -> None:
+    ids = runtime_builtin_tool_ids(["ctem_read"], None)
     assert offers_ctem_tools(ids)
     wired = ctem_tools_for(_custom_agent(), ids, user_id=str(uuid.uuid4()))
     assert wired is not None and "get_ctem_case" in {d.name for d in wired[0]}

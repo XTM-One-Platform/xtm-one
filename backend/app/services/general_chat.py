@@ -324,11 +324,12 @@ async def run_general_chat(
             and bool(await managed_groups(db, user_record.id))
         ),
     )
-    # A group wired function by function (design, web, cti, files, platform)
-    # adds its sub-suite keys, the checks below build from (``builtin_tool_wiring``).
-    from app.services.builtin_tool_wiring import builtin_wiring_keys
+    # A merged group (design, web, cti, files) wires under the former
+    # ids its functions are built from; a row or a session naming either form
+    # gets the same tools.
+    from app.services.builtin_tool_aliases import runtime_builtin_tool_ids
 
-    ga_builtin_tool_ids = builtin_wiring_keys(ga_builtin_tool_ids, None)
+    ga_builtin_tool_ids = runtime_builtin_tool_ids(ga_builtin_tool_ids, None)
     if session_custom_tool_ids is not None:
         ga_custom_tool_ids = session_custom_tool_ids
     # Integrations withheld because they hold a colleague's unshared personal
@@ -416,7 +417,7 @@ async def run_general_chat(
     system_parts = [ga_system_prompt]
     # The organization summary opens the prompt when the platform setting is on
     # (#11533; the general chat has no agent or assignment to override it).
-    from app.services.organization_context_injection import organization_summary_for
+    from app.services.organization.injection import organization_summary_for
 
     _organization_summary = await organization_summary_for(db)
     if _organization_summary:
@@ -659,7 +660,7 @@ async def run_general_chat(
         composite.add_tools(fb_defs, fb_exec)
 
     if "agent_builder" in ga_builtin_tool_ids:
-        from app.services.builtin_tool_wiring import caller_may_run
+        from app.services.builtin_tool_aliases import caller_may_run
         from app.services.builtin_tools import build_agent_builder_tool
 
         ab_defs, ab_exec = build_agent_builder_tool(
