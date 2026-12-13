@@ -262,53 +262,6 @@ async def list_attack_surface_providers(
     return AttackSurfaceProviders(providers=list(SUPPORTED_PROVIDERS))
 
 
-class TicketingSyncOptions(BaseModel):
-    #: The target's provider (jira, servicenow), ``None`` when no adapter (``reason`` says why).
-    provider: str | None = None
-    reason: str | None = None
-    #: The cause the card names and acts on: not_connected, not_authorized, no_site, integration_missing, unavailable, unread.
-    reason_code: str | None = None
-    #: Jira: the create-screen custom fields ``{id: {name, values}}`` (values ``None``: free field); ``None``: not read.
-    fields: dict[str, Any] | None = None
-    #: Jira: the assignable users matching ``q``, ``[{account_id, name}]``; ``None``: not read.
-    users: list[dict[str, str]] | None = None
-    #: Jira: the display name of the stored or given assignee, ``None`` when not found.
-    assignee_name: str | None = None
-
-
-@router.get("/ticketing/sync-options", response_model=TicketingSyncOptions)
-async def get_ticketing_sync_options(
-    integration: str | None = Query(default=None, max_length=100),
-    project: str | None = Query(default=None, max_length=200),
-    record_type: str | None = Query(default=None, max_length=80),
-    assignee: str | None = Query(default=None, max_length=128),
-    q: str = Query(default="", max_length=100),
-    db: AsyncSession = Depends(get_db),
-    _admin: User = Depends(require_admin),
-) -> TicketingSyncOptions:
-    """The Jira fields and assignable users the CTEM case sync card offers (#4899, administrators).
-
-    The target is the saved profile's, each query value given replacing its own (the card
-    reads the target being edited before it is saved).
-    """
-    from app.services.ctem_ticketing import sync_field_options
-
-    _row, profile = await org_context.current_profile(db)
-    target = profile.ticketing
-    sync_update: dict[str, Any] = {}
-    if record_type is not None:
-        sync_update["record_type"] = record_type
-    if assignee is not None:
-        sync_update["assignee"] = assignee
-    target_update: dict[str, Any] = {"sync": target.sync.model_copy(update=sync_update)}
-    if integration is not None:
-        target_update["integration"] = integration
-    if project is not None:
-        target_update["project"] = project
-    edited = profile.model_copy(update={"ticketing": target.model_copy(update=target_update)})
-    return TicketingSyncOptions(**await sync_field_options(db, edited, q))
-
-
 async def _checked_profile(
     db: AsyncSession,
     admin: User,
@@ -319,12 +272,10 @@ async def _checked_profile(
 ) -> org_context.OrganizationProfile:
     """The checks every hand save runs (form PUT, #1473): 422 on the first problem.
 
-    Links between lists (``check_links``), the #1367 lock on synced rows, the
-    ticketing target; then each PIR is stored with its OpenCTI name (#11589).
+    Links between lists (``check_links``), the #1367 lock on synced rows; then each PIR is stored with its OpenCTI name (#11589).
     *links_against* (#1752) is the profile whose asset rows the links are judged
     on: the records' rows once the profile API no longer writes them.
     """
-    from app.services.ctem_ticketing import target_problem
     from app.services.inventory.assets_import import check_links
     from app.services.inventory.locks import synced_edit_problems
     from app.services.organization.opencti_pirs import name_saved_pirs
@@ -336,9 +287,6 @@ async def _checked_profile(
     locked = synced_edit_problems(stored, profile.model_dump(mode="json"))
     if locked:
         raise HTTPException(status_code=422, detail=locked[0])
-    ticketing_problem = await target_problem(db, profile)
-    if ticketing_problem:
-        raise HTTPException(status_code=422, detail=ticketing_problem)
     run_as_problem = await _evidence_health_run_as_problem(db, profile, stored)
     if run_as_problem:
         raise HTTPException(status_code=422, detail=run_as_problem)
@@ -435,18 +383,6 @@ def _stored_rows(submitted: dict[str, Any], stored: dict[str, Any]) -> dict[str,
     return kept
 
 
-async def _rebind_ticketing(db: AsyncSession, before: Any, profile: Any) -> None:
-    """Rebind the fleets' Ticketing capability when the ticketing targets change (#5153); the caller commits."""
-    from app.services.ctem_ticketing_targets import rebind_ticketing_capability
-
-    after = profile.ticketing.model_dump(mode="json")
-    # The stored version may predate the ticketing section: read it through the model so a
-    # missing section equals the default one and a save that leaves it alone rebinds nothing.
-    if org_context.parse_profile(before or {}).ticketing.model_dump(mode="json") == after:
-        return
-    await rebind_ticketing_capability(db, profile.ticketing)
-
-
 async def _audit_default_owner(db: AsyncSession, admin: User, before: Any, profile: Any) -> None:
     """One audit entry when the default case owner changes (#4963); the caller commits.
 
@@ -509,7 +445,6 @@ async def patch_organization_context(
             db, profile, source="form", author_user_id=admin.id, expected_revision=body.revision
         )
         await _audit_default_owner(db, admin, stored, profile)
-        await _rebind_ticketing(db, stored, profile)
         await db.commit()
     except org_context.StaleRevisionError as exc:
         await db.rollback()
@@ -585,7 +520,6 @@ async def save_organization_context(
             db, profile, source=body.source, author_user_id=admin.id, expected_revision=body.revision
         )
         await _audit_default_owner(db, admin, before, profile)
-        await _rebind_ticketing(db, before, profile)
         await db.commit()
     except org_context.StaleRevisionError as exc:
         await db.rollback()
@@ -3277,7 +3211,7 @@ INVENTORY_PREFIX = "/api/v1/inventory"
 #: First path segments of the organization profile's routes ("" is the profile itself).
 _ORGANIZATION_SEGMENTS = frozenset({"", "injection", "enterprise-knowledge", "pirs", "intelligence-policy"})
 #: First path segments served by a settings domain; every other segment belongs to the inventory.
-_DOMAIN_SEGMENTS = {"attack-surface": "/api/v1/signals", "ticketing": "/api/v1/cases"}
+_DOMAIN_SEGMENTS = {"attack-surface": "/api/v1/signals"}
 
 
 def _segment(path: str) -> str:
