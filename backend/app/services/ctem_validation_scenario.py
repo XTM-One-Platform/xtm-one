@@ -1600,11 +1600,14 @@ async def complete_gate_ask(
     ask: Mapping[str, Any] | None,
     *,
     payload: object = None,
+    user_id: object = None,
 ) -> Mapping[str, Any] | None:
     """*ask* completed from its case when it is a validation card, else as given (#2468).
 
     Never fails a work item write: a case that cannot be read leaves the ask as given. The item's
-    *payload* says whether the gate re-tests one atomic test (:func:`is_atomic_gate`, #4913).
+    *payload* says whether the gate re-tests one atomic test (:func:`is_atomic_gate`, #4913). The scenario's
+    OpenAEV healthcheck, read as *user_id* (the item's user), moves a whole-scope recommendation onto the
+    sample when it reports an error and says so first (:mod:`ctem_validation_healthcheck`, #5302).
     """
     if not ask:
         return ask
@@ -1639,7 +1642,7 @@ async def complete_gate_ask(
     # the case title, which names the remediation (UX round 1 of #2485).
     threat = (package or {}).get("name") or (found or {}).get("name") or None
     checks_ran, version_check_failed = case_checks(getattr(case, "validations", None), events)
-    return complete_ask(
+    out = complete_ask(
         ask,
         found,
         package,
@@ -1649,3 +1652,9 @@ async def complete_gate_ask(
         version_check_failed=version_check_failed,
         atomic=atomic,
     )
+    if atomic or not found or not found.get("scenario_id"):
+        return out
+    from app.services import ctem_validation_healthcheck as healthcheck
+
+    errors = await healthcheck.scenario_errors(db, user_id, found["scenario_id"])
+    return healthcheck.apply_errors(out, errors)
