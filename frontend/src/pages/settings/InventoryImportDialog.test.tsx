@@ -289,13 +289,14 @@ describe("InventoryImportDialog (#11780)", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("opens the import step on its default Daily schedule, no Keep in sync switch (#5308), Remove the rows off", async () => {
+  it("opens the import step on its default Once schedule, no Keep in sync switch (#5308), Remove the rows off", async () => {
     open();
     await toSave();
     expect(screen.queryByRole("switch", { name: "Keep in sync" })).toBeNull();
     expect(screen.getByTestId("org-import-sync.schedule")).toBeTruthy();
     expect((document.getElementById("org-import-remove-gone") as HTMLElement).getAttribute("aria-checked")).toBe("false");
-    expect(screen.getByRole("button", { name: "Import and keep in sync" })).toBeTruthy();
+    expect(screen.getByText("Runs now, then stays listed: edit it later to repeat it.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Import" })).toBeTruthy();
   });
 
   it("starts the import in the background and closes at once, the removal policy picked, once Keep in sync is switched off (#5216)", async () => {
@@ -346,8 +347,8 @@ describe("InventoryImportDialog (#11780)", () => {
     put.mockResolvedValue({ id: "s-1" });
     open();
     await toSave();
-    // Daily by default: Import runs now, then the same sync repeats.
-    expect(screen.getByTestId("org-import-sync.schedule")).toBeTruthy();
+    // Once by default; set to Daily, Import runs now, then the same sync repeats.
+    await pickFrequency("Daily");
     fireEvent.click(screen.getByRole("button", { name: "Import and keep in sync" }));
     await waitFor(() =>
       expect(put).toHaveBeenCalledWith(
@@ -376,6 +377,7 @@ describe("InventoryImportDialog (#11780)", () => {
     });
     open();
     await toSave();
+    await pickFrequency("Daily");
     fireEvent.click(screen.getByRole("button", { name: "Import and keep in sync" }));
     expect(await screen.findByTestId("org-import.sync-error")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Import and keep in sync" }));
@@ -399,7 +401,7 @@ describe("InventoryImportDialog (#11780)", () => {
   it("names who the import reads as next to Import, and who the sync runs as once Keep in sync is on (#11994)", async () => {
     open();
     await toSave();
-    // Daily by default; set to Once, the import names who it reads as (#5308: Once replaces the Keep in sync switch).
+    // Once by default: the import names who it reads as (#5308: Once replaces the Keep in sync switch).
     await pickFrequency("Once");
     await waitFor(() => expect(screen.getByTestId("org-shared-context.actor").textContent).toBe("Reads as me.admin@example.com"));
     await pickFrequency("Daily");
