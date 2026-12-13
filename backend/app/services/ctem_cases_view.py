@@ -1710,13 +1710,33 @@ def open_detection_gap_count(gaps: list[dict[str, Any]]) -> int:
     return sum(1 for gap in gaps if not gap.get("answer"))
 
 
+#: A top-level ``title:`` / ``level:`` line of a rule's text (Sigma YAML), quotes stripped (#5363).
+_RULE_TITLE = re.compile(r"^title:[ \t]*(.+?)[ \t]*$", re.MULTILINE)
+_RULE_LEVEL = re.compile(r"^level:[ \t]*['\"]?(critical|high|medium|low)['\"]?[ \t]*$", re.MULTILINE | re.IGNORECASE)
+
+
+def rule_title_of(text: str) -> str | None:
+    """What a drafted rule detects, its own ``title:`` (#5363); ``None`` when its text names none. Pure."""
+    found = _RULE_TITLE.search(text or "")
+    title = found.group(1).strip().strip("'\"").strip() if found else ""
+    return title[:120] or None
+
+
+def rule_level_of(text: str) -> str | None:
+    """The severity a drafted rule declares (a Sigma ``level:``, critical to low), else ``None``. Pure."""
+    found = _RULE_LEVEL.search(text or "")
+    return found.group(1).lower() if found else None
+
+
 def detection_rules_of(gaps: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The detection rules the detection desk drafted on the case, one per gap that carries one (#5194).
 
-    Each names the rule (``filename``: the technique and the language's extension, unique on the
-    case), its language, text, gap key and root cause, when it was proposed and the answer's outcome
-    (``None`` while open). Read from :func:`detection_gaps_of`, so a reader sees exactly the rules
-    the case read gives them, with no chat round trip. Pure.
+    Each names the rule by what it detects (#5363: ``filename`` is the rule's own title then its
+    technique in brackets, "Ransomware encryption burst (T1486).sigma", the bare technique only when
+    the rule has no title; unique on the case), with its ``title`` and declared ``level``, language,
+    text, gap key and root cause, when it was proposed and the answer's outcome (``None`` while open).
+    Read from :func:`detection_gaps_of`, so a reader sees exactly the rules the case read gives them,
+    with no chat round trip. Pure.
     """
     rules: list[dict[str, Any]] = []
     taken: set[str] = set()
@@ -1727,11 +1747,17 @@ def detection_rules_of(gaps: list[dict[str, Any]]) -> list[dict[str, Any]]:
         language = str(gap.get("rule_language") or "").strip().lower()
         extension = _RULE_EXTENSIONS.get(language, "txt")
         technique = normalised_technique(gap.get("technique")) or "rule"
-        stem = re.sub(r"[^A-Za-z0-9.-]+", "-", technique).strip("-") or "rule"
+        title = rule_title_of(text)
+        if title:
+            # A file name a reader understands: no path separator, the technique kept in brackets.
+            readable = re.sub(r"[\\/:*?\"<>|\s]+", " ", title).strip(" .") or "rule"
+            stem = f"{readable} ({technique})" if technique != "rule" else readable
+        else:
+            stem = re.sub(r"[^A-Za-z0-9.-]+", "-", technique).strip("-") or "rule"
         name = f"{stem}.{extension}"
         n = 2
         while name in taken:
-            name = f"{stem}-{n}.{extension}"
+            name = f"{stem} {n}.{extension}" if title else f"{stem}-{n}.{extension}"
             n += 1
         taken.add(name)
         answer = gap.get("answer") or {}
@@ -1739,6 +1765,8 @@ def detection_rules_of(gaps: list[dict[str, Any]]) -> list[dict[str, Any]]:
             {
                 "key": gap.get("key"),
                 "filename": name,
+                "title": title,
+                "level": rule_level_of(text),
                 "language": language or None,
                 "text": text,
                 "technique": gap.get("technique"),
@@ -1914,30 +1942,6 @@ def scoping_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     relevance = loop.relevance_of(records[-1].evidence) if records else None
     headline = loop.scoping_headline(newest.reason, relevance)
     return {**headline, "at": at.isoformat()} if headline else None
-
-
-def exposure_read_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
-    """What the agent read for the newest exposure verdict (#5355): ``{recorded, sources, unreadable, at}``.
-
-    The ``exposure_read`` event written with the newest ``Verdict scoping:`` note, at the same
-    instant. A verdict with no such record (a case scoped before #5355) serves ``recorded`` false and
-    empty lists: the panel says the sources were not recorded, never reads them from the note.
-    ``None`` before any scoping verdict. A read path: nothing is written.
-    """
-    from app.services import ctem_case_loop as loop
-
-    notes = [row for row in events if row.kind == "note" and row.at is not None and loop.scoping_verdict(row.reason)]
-    newest = max(notes, key=lambda row: _aware(row.at), default=None)
-    if newest is None:
-        return None
-    at = _aware(newest.at)
-    records = [
-        row for row in events if row.kind == loop.EXPOSURE_READ_KIND and row.at is not None and _aware(row.at) == at
-    ]
-    record = loop.exposure_read_of(records[-1].evidence) if records else None
-    if record is None:
-        return {"recorded": False, "sources": [], "unreadable": [], "at": at.isoformat()}
-    return {"recorded": True, **record, "at": at.isoformat()}
 
 
 def _data_context_for(events: Any) -> dict[str, Any] | None:
@@ -2206,8 +2210,6 @@ def hydrate(
         "threat_package": threat_package_for(events, view, sla_due_at=case.sla_due_at),
         # The header's scoping verdict and relevance, read from the newest scoping note (#5128).
         "scoping": scoping_of(events),
-        # What the agent read for that verdict, the Exposure tile's panel (#5355).
-        "exposure_read": exposure_read_of(events),
         "scenario": case_scenario.scenario_for(events, view, case.validations),
     }
 

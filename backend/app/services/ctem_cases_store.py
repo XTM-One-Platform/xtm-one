@@ -656,7 +656,6 @@ async def update_case(
     accepted_until: datetime | None = None,
     note: str | None = None,
     relevance: dict[str, Any] | None = None,
-    exposure_read: dict[str, Any] | None = None,
     now: datetime | None = None,
     events: PendingEvents | None = None,
 ) -> CtemCase:
@@ -675,10 +674,6 @@ async def update_case(
     ``relevance`` event at the note's instant, which the case header reads instead of the note's words.
     It is refused without a ``Verdict scoping:`` note.
 
-    *exposure_read* (#5355) is what the agent read to state that verdict: the sources read and those
-    not readable, one ``exposure_read`` event at the note's instant, which the Exposure panel of the
-    case header reads. It is refused without a ``Verdict scoping:`` note too.
-
     The caller has checked that the actor sees the case and, for a new owner,
     that the owner sees it too (``ctem_cases_view.owner_sees``). Raises
     :class:`ctem_cases.CaseRuleError` when the state rules refuse it; nothing
@@ -696,15 +691,6 @@ async def update_case(
                 "relevance goes with the note that states the scoping verdict (Verdict scoping: ...)"
             )
         relevance_evidence = json.dumps(scoping.relevance_record(relevance), sort_keys=True)
-    exposure_evidence: str | None = None
-    if exposure_read is not None:
-        from app.services import ctem_case_loop as scoping
-
-        if scoping.scoping_verdict(note) is None:
-            raise rules.CaseRuleError(
-                "exposure_read goes with the note that states the scoping verdict (Verdict scoping: ...)"
-            )
-        exposure_evidence = json.dumps(scoping.exposure_read_record(exposure_read), sort_keys=True)
     previous_team = getattr(case, "owner_group_id", None)
     if clear_owner:
         new_owner, new_team = None, None
@@ -763,20 +749,25 @@ async def update_case(
                 raise rules.CaseRuleError(side.held_close_message(failed))
             side.merge_pending(events, outcomes)
     previous_owner = case.owner_user_id
-    if new_owner != case.owner_user_id or new_team != previous_team:
-        from app.services.ctem_case_owner import owner_value
+    from app.services.ctem_case_owner import owner_value
 
-        db.add(
-            _event(
-                case.id,
-                actor,
-                "owner",
-                # A person is their id, a team ``group:<id>`` (#5271).
-                from_value=owner_value(case.owner_user_id, previous_team),
-                to_value=owner_value(new_owner, new_team),
-                at=now,
+    owner_from = owner_value(case.owner_user_id, previous_team)
+    owner_to = owner_value(new_owner, new_team)
+    if new_owner != case.owner_user_id or new_team != previous_team:
+        # #5363: an owner event is written only when the owner it names changes (a person kept under the same
+        # team is no change a reader sees: never a "Samuel Hassine -> Samuel Hassine" row).
+        if owner_from != owner_to:
+            db.add(
+                _event(
+                    case.id,
+                    actor,
+                    "owner",
+                    # A person is their id, a team ``group:<id>`` (#5271).
+                    from_value=owner_from,
+                    to_value=owner_to,
+                    at=now,
+                )
             )
-        )
         case.owner_user_id = new_owner
         case.owner_group_id = new_team
         # #5151: the pending decision cards follow the new owner (damped), else its fallback chain.
@@ -810,9 +801,6 @@ async def update_case(
         if relevance_evidence is not None:
             # The figures the header shows (#5329), at the note's instant, never parsed from its words.
             db.add(_event(case.id, actor, loop.RELEVANCE_KIND, evidence=relevance_evidence, at=now))
-        if exposure_evidence is not None:
-            # What the agent read for its exposure verdict (#5355), at the note's instant.
-            db.add(_event(case.id, actor, loop.EXPOSURE_READ_KIND, evidence=exposure_evidence, at=now))
 
         # The SLA follows the newest scoping verdict (#4312): unproven keeps it indicative.
         loop.apply_scoping_verdict(case, loop.scoping_verdict(note))
