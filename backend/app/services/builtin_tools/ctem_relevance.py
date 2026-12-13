@@ -137,14 +137,14 @@ READ_CLEAN = "none"
 #: The ``result`` of an inventory read of a product class no connected source reads (an appliance,
 #: a hypervisor): nothing could be read; ``pointer`` names what read points at that class, if anything.
 READ_UNREADABLE = "unreadable"
-#: How an unreadable product class is weighed (#5297 open point, the owner chooses at review).
-#: ``literal``: every unreadable class holds the threat unsettled (the default until the owner chooses).
+#: How an unreadable product class is weighed (#5297 open point, settled by the owner: the narrow reading).
+#: ``literal``: every unreadable class holds the threat unsettled.
 #: ``narrow``: it holds only when a ``pointer`` says something read points at that class being present
 #: (an inventory asset of that type, a profile product, a name or CPE hit, the vendor on the read
-#: surface); without one it is a coverage gap written in the close reason, not a hold.
+#: surface); without one it is a coverage gap named in the close reason (:func:`unread_kinds`), not a hold.
 UNREAD_LITERAL = "literal"
 UNREAD_NARROW = "narrow"
-UNREAD_CLASS_READING = UNREAD_LITERAL
+UNREAD_CLASS_READING = UNREAD_NARROW
 
 
 def _pointer(read: dict[str, Any]) -> bool:
@@ -190,6 +190,34 @@ def exposure_reads_clean(threat: dict[str, Any], reading: str | None = None) -> 
         else:
             return False
     return discovery and bool(inventory) and products <= inventory
+
+
+def unread_kinds(threat: dict[str, Any]) -> list[str]:
+    """The product classes of *threat* no connected source reads and nothing read points at (#5297).
+
+    The ``unreadable`` inventory reads without a ``pointer``, in read order, each named once: under the
+    narrow reading they do not hold the settle, so the close reason names them as a coverage gap.
+    """
+    reads = threat.get("exposure_reads")
+    kinds: list[str] = []
+    for read in reads if isinstance(reads, list) else []:
+        if not isinstance(read, dict) or read.get("result") != READ_UNREADABLE:
+            continue
+        product = read.get("product")
+        if read.get("source") == READ_INVENTORY and not _pointer(read) and isinstance(product, str):
+            name = product.strip()
+            if name and name.lower() not in {k.lower() for k in kinds}:
+                kinds.append(name)
+    return kinds
+
+
+def unread_kinds_why(kinds: list[str]) -> str:
+    """The close reason sentence naming the unread *kinds* of a settled known-exploited threat (#5297)."""
+    return (
+        f"Not read: {', '.join(kinds)} (no connected source reads this kind of system and nothing read "
+        "points at it being present); a human check is suggested, or better coverage: an inventory or "
+        "integration bound to the loop that reads it."
+    )
 
 
 def settled_below_bar(threat: dict[str, Any], weights: dict[str, int], bar: int) -> bool | None:
@@ -258,6 +286,11 @@ def _state_corrections(threat: dict[str, Any], changes: dict[str, tuple[Any, Any
         old, new = changes["below_bar_settled"]
         if isinstance(old, bool) or "settled" in prose.lower():
             sentences.append(_settled_why(threat, new, bar))
+    if "unread_kinds" in changes:
+        # Not a correction: the coverage gap of a settled known-exploited threat, always named (#5297).
+        coverage = unread_kinds_why(changes["unread_kinds"][1])
+        prose = f"{prose.rstrip()} {coverage}" if prose.strip() else coverage
+        threat["reason"] = prose
     if not sentences:
         return
     correction = "Platform correction: " + " ".join(sentences)
@@ -300,6 +333,11 @@ def _correct_threat(threat: dict[str, Any], weights: dict[str, int], bar: int) -
         # A relevant threat is never settled below the bar: the flag is cleared, never left stale.
         changes["below_bar_settled"] = (threat["below_bar_settled"], None)
         threat["below_bar_settled"] = None
+    if threat.get("below_bar_settled") is True and threat.get("known_exploited") is True:
+        kinds = unread_kinds(threat)
+        reason = threat.get("reason")
+        if kinds and unread_kinds_why(kinds) not in (reason if isinstance(reason, str) else ""):
+            changes["unread_kinds"] = (None, kinds)
     if changes:
         _state_corrections(threat, changes, bar)
     return changes or None

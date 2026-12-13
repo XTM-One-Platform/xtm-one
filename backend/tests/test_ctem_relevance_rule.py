@@ -501,12 +501,38 @@ def test_a_known_exploited_threat_with_a_candidate_or_a_missing_read_is_not_sett
     assert _kev_below_bar(reads)["below_bar_settled"] is False
 
 
-def test_an_unreadable_class_holds_the_threat_unsettled_under_the_literal_reading() -> None:
+def test_the_narrow_reading_is_the_one_in_force() -> None:
     from app.services.builtin_tools import ctem_relevance
 
-    assert ctem_relevance.UNREAD_CLASS_READING == ctem_relevance.UNREAD_LITERAL
+    assert ctem_relevance.UNREAD_CLASS_READING == ctem_relevance.UNREAD_NARROW
+
+
+def test_an_unreadable_class_with_a_pointer_holds_the_threat_unsettled() -> None:
+    unread = {"product": "ESXi", "source": "inventory", "result": "unreadable", "pointer": "asset of type hypervisor"}
+    out = _kev_below_bar([_CLEAN_READS[0], unread, _CLEAN_READS[2]])
+    assert out["below_bar_settled"] is False
+    assert "Not read:" not in out["reason"]
+
+
+def test_an_unreadable_class_without_a_pointer_settles_and_the_reason_names_the_kind() -> None:
     unread = {"product": "ESXi", "source": "inventory", "result": "unreadable", "pointer": None}
-    assert _kev_below_bar([_CLEAN_READS[0], unread, _CLEAN_READS[2]])["below_bar_settled"] is False
+    out = _kev_below_bar([_CLEAN_READS[0], unread, _CLEAN_READS[2]])
+    assert out["relevant"] is False and out["below_bar_settled"] is True
+    assert "Not read: ESXi" in out["reason"]
+    assert "human check" in out["reason"] and "coverage" in out["reason"]
+    assert "blind_spot" not in json.dumps(out)
+
+
+def test_a_clean_settle_with_no_unread_kind_adds_no_coverage_sentence() -> None:
+    out = _kev_below_bar([dict(r) for r in _CLEAN_READS])
+    assert out["below_bar_settled"] is True and "Not read:" not in out["reason"]
+
+
+def test_the_literal_reading_holds_every_unreadable_class() -> None:
+    from app.services.builtin_tools.ctem_relevance import UNREAD_LITERAL, exposure_reads_clean
+
+    unread = {"product": "ESXi", "source": "inventory", "result": "unreadable", "pointer": None}
+    assert exposure_reads_clean({"exposure_reads": [_CLEAN_READS[0], unread, _CLEAN_READS[2]]}, UNREAD_LITERAL) is False
 
 
 def test_an_unreadable_class_under_the_narrow_reading_holds_only_with_a_pointer() -> None:
