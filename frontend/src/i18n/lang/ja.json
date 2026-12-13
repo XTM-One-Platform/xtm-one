@@ -24705,5 +24705,22 @@
   "Rule {id}": "ルール {id}",
   "Disable or delete rules {ids} in {system}": "{system} でルール {ids} を無効化または削除",
   "To undo: {revert}": "元に戻すには: {revert}",
-  "Deployed rules": "デプロイ済みのルール"
+  "Deployed rules": "デプロイ済みのルール",
+  "Execution settings saved": "実行設定を保存しました",
+  "Back to the product's value": "製品の値に戻しました",
+  "Execution settings of this built-in assignment": "この組み込みアサインメントの実行設定",
+  "What these settings are": "これらの設定について",
+  "Each release rewrites this assignment from the product and keeps your values of these settings. The prompt and the trigger stay the product's: duplicate the fleet to change them.": "リリースごとにこのアサインメントは製品から書き直されますが、これらの設定のお客様の値は保持されます。プロンプトとトリガーは製品のものです。変更するにはフリートを複製してください。",
+  "Every setting follows the product.": "すべての設定が製品に従っています。",
+  "{count, plural, one {# setting is yours, kept across releases} other {# settings are yours, kept across releases}}": "{count, plural, other {# 件の設定がお客様の値で、リリース後も保持されます}}",
+  "Product value": "製品の値",
+  "In effect": "適用中",
+  "Runs in parallel": "並列実行数",
+  "Wait policy": "待機ポリシー",
+  "Reset {setting} to the product's value": "{setting} を製品の値に戻す",
+  "Enter a whole number within the range shown on the field.": "フィールドに表示された範囲内の整数を入力してください。",
+  "Reset all to the product's values": "すべて製品の値に戻す",
+  "Every agent using this skill reads them after the product's instructions, never in their place. Each release keeps them. Up to 4,000 characters.": "このスキルを使うすべてのエージェントは、製品の指示の後にこれを読みます。指示を置き換えることはありません。リリース後も保持されます。最大 4,000 文字。",
+  "Added after the product's instructions, never in their place.": "製品の指示の後に追加され、置き換えることはありません。",
+  "Your conventions for this skill: naming, owners, what to leave alone": "このスキルに関する独自の規約：命名、担当者、触れてはいけないもの"
 }
