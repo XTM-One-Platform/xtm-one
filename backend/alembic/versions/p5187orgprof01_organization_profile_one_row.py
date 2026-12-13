@@ -23,7 +23,7 @@ of earlier versions, the proposals and the setup prompt answers are not
 restored (they were deleted by the upgrade).
 
 Revision ID: p5187orgprof01
-Revises: t5222tiles01
+Revises: u5243defview01
 Create Date: 2026-12-12 13:30:00.000000
 """
 
@@ -38,7 +38,7 @@ from app.core.migration_ddl import DEFAULT_LOCK_TIMEOUT, column_exists, set_lock
 revision: str = "p5187orgprof01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "t5222tiles01"
+down_revision: str | Sequence[str] | None = "u5243defview01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
