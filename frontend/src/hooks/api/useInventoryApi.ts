@@ -443,6 +443,25 @@ export interface AssetFinding {
   last_seen_at: string | null;
   asset_id: string | null;
   asset_name: string;
+  /** The rest of `exposure_findings.to_dict`, read by the finding detail dialog (#5293). */
+  asset_key?: string;
+  cvss?: number | null;
+  epss?: number | null;
+  kev?: boolean | null;
+  fix_available?: boolean | null;
+  installed_version?: string | null;
+  fixed_version?: string | null;
+  /** The affected software as its source names it (#5293). */
+  software_vendor?: string | null;
+  software_product?: string | null;
+  /** #5293: a package's ecosystem (`npm`, `pip`) and Package URL, when its source names them. */
+  software_ecosystem?: string | null;
+  software_purl?: string | null;
+  /** #5293: the software it hits, readable (`Google Chrome`); null: none named. */
+  software?: string | null;
+  cwes?: string[] | null;
+  identity_keys?: string[] | null;
+  trigger_path?: string | null;
 }
 
 export interface AssetFindingPage {

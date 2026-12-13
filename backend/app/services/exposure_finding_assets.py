@@ -54,6 +54,7 @@ UPDATE_CHUNK = 500
 #: The sortable columns of an asset's findings (the table's column keys).
 SORT_KEYS: tuple[str, ...] = (
     "finding",
+    "software",
     "kind",
     "severity",
     "state",
@@ -268,6 +269,11 @@ def _sort_column(key: str) -> Any:
         from app.services.exposure_findings import finding_sort_column
 
         return finding_sort_column()
+    if key == "software":
+        # #5293: the Software column, by the product its source names.
+        from app.services.exposure_findings import software_sort_column
+
+        return software_sort_column()
     return {
         "kind": F.kind,
         "source": F.source_provider,
@@ -313,6 +319,8 @@ async def list_for_assets(
                 func.lower(F.finding_key).like(like),
                 func.lower(func.coalesce(F.title, "")).like(like),
                 func.lower(func.coalesce(F.main_value, "")).like(like),
+                func.lower(func.coalesce(F.software_vendor, "")).like(like),
+                func.lower(func.coalesce(F.software_product, "")).like(like),
                 func.lower(F.source_provider).like(like),
             )
         )
