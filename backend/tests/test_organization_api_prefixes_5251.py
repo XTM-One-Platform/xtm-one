@@ -2,8 +2,8 @@
 
 Pinned here: every route of ``api/v1/organization_context.py`` is served under
 its domain's prefix (``/api/v1/organization`` for the profile, ``/api/v1/inventory``
-for assets and syncs, the settings domains for attack surface and ticketing
-options), the former ``/api/v1/organization-context`` prefix still serves every
+for assets and syncs, the signals domain for the attack surface providers;
+the ticket behaviours have their own routes since #5258), the former ``/api/v1/organization-context`` prefix still serves every
 one of them for one release, unpublished, and an answer under it carries
 ``Deprecation: true`` with a ``Link`` to the successor path.
 """
@@ -53,7 +53,6 @@ def test_every_route_is_served_under_its_domain_and_the_legacy_prefix():
         ("/changes", api.INVENTORY_PREFIX),
         ("/opencrq-sync", api.INVENTORY_PREFIX),
         ("/attack-surface/providers", "/api/v1/signals"),
-        ("/ticketing/sync-options", "/api/v1/cases"),
     ],
 )
 def test_each_route_has_its_domain(suffix, prefix):
@@ -94,7 +93,6 @@ def _client() -> TestClient:
         ("/api/v1/organization-context/assets/records/batch", "/api/v1/inventory/assets/records/batch"),
         ("/api/v1/organization-context/syncs", "/api/v1/inventory/syncs"),
         ("/api/v1/organization-context/attack-surface/providers", "/api/v1/signals/attack-surface/providers"),
-        ("/api/v1/organization-context/ticketing/sync-options", "/api/v1/cases/ticketing/sync-options"),
     ],
 )
 def test_an_answer_under_the_legacy_prefix_is_marked_deprecated(legacy, successor):

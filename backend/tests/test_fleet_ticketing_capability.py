@@ -1,25 +1,25 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""The fleet Ticketing capability follows the named ticketing targets (#5153).
+"""The fleet Ticketing capability follows the ticket behaviours (#5153, #5258).
 
 The Ticketing slot of every member that has one is always bound from the
-targets' integrations (the legacy single target counts as the default target),
-shown read-only on the fleet page (``managed_by``) and refused to a hand write;
-with no target at all it is managed with nothing bound (Not configured), never
-a free bind.
+behaviours' integrations (the Default first), shown read-only on the fleet page
+(``managed_by``) and refused to a hand write; with no configured behaviour it is
+managed with nothing bound (Not configured), never a free bind.
 """
 
 from __future__ import annotations
 
+import uuid
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from app.services import ctem_ticket_behaviors as tb
 from app.services import ctem_ticketing_targets as tt
 from app.services import fleet_capability_slots as slots
 from app.services.fleet_capability_slots import IntegrationRef, SlotBindingRefusedError
-from app.services.organization.profile import NamedTicketingTarget, TicketingRule, TicketingTarget
 
 _CATALOG = {
     "jira": {"integration_types": ["ticketing"]},
@@ -32,24 +32,38 @@ J2 = "22222222-2222-4222-8222-222222222222"
 GH = "33333333-3333-4333-8333-333333333333"
 
 
-def _ticketing(*targets: NamedTicketingTarget, legacy: str = "", rules: list[TicketingRule] | None = None) -> Any:
-    return TicketingTarget(
-        integration=legacy, project="OPS" if legacy else "", targets=list(targets), rules=rules or []
+def _team(*, id: str, integration: str, project: str = "", repository_mode: str = "fixed") -> tb.Behavior:
+    return tb.Behavior(
+        id=id,
+        row_id=uuid.uuid4(),
+        name=id,
+        is_default=False,
+        owner_group=str(uuid.uuid4()),
+        integration=integration,
+        project=project,
+        repository_mode=repository_mode,
     )
+
+
+def _ticketing(*targets: tb.Behavior, legacy: str = "") -> tb.TicketBehaviors:
+    default = tb.Behavior(
+        id=tb.DEFAULT_ID, row_id=uuid.uuid4(), name="Default", is_default=True, integration=legacy, project="OPS" if legacy else ""
+    )
+    return tb.TicketBehaviors(default_behavior=default, teams=tuple(targets))
 
 
 def _ref(iid: str, provider: str, *, company: bool = True) -> IntegrationRef:
     return IntegrationRef(integration_id=iid, provider=provider, name=f"{provider}-{iid[:4]}", company_managed=company)
 
 
-def test_the_legacy_target_alone_manages_the_slot_as_the_default_target() -> None:
+def test_the_default_alone_manages_the_slot() -> None:
     managed = slots.ticketing_managed(_ticketing(legacy=J1))["ticketing"]
     assert managed.by == slots.MANAGED_BY_TICKETING_TARGETS
     assert managed.integration_ids == (J1,)
     slots.check_not_managed("ticketing", {})
 
 
-@pytest.mark.parametrize("ticketing", [None, TicketingTarget()], ids=["no profile", "empty ticketing"])
+@pytest.mark.parametrize("ticketing", [None, tb.TicketBehaviors(), _ticketing()], ids=["no profile", "none", "empty default"])
 def test_no_target_no_rule_managed_by_ticketing_targets_bound_empty(ticketing: Any) -> None:
     managed = slots.ticketing_managed(ticketing)
     assert managed["ticketing"].by == slots.MANAGED_BY_TICKETING_TARGETS
@@ -69,11 +83,11 @@ def test_no_target_no_rule_managed_by_ticketing_targets_bound_empty(ticketing: A
     assert row.choice == [] and row.blocked == []
 
 
-def test_named_targets_manage_the_slot_with_their_integrations_legacy_first_once_each() -> None:
+def test_team_behaviours_manage_the_slot_with_their_integrations_default_first_once_each() -> None:
     ticketing = _ticketing(
-        NamedTicketingTarget(id="infra", integration=J2, project="INFRA"),
-        NamedTicketingTarget(id="code", integration=GH, repository_mode="finding"),
-        NamedTicketingTarget(id="infra-2", integration=J2, project="NET"),
+        _team(id="infra", integration=J2, project="INFRA"),
+        _team(id="code", integration=GH, repository_mode="finding"),
+        _team(id="infra-2", integration=J2, project="NET"),
         legacy=J1,
     )
     managed = slots.ticketing_managed(ticketing)["ticketing"]
@@ -82,7 +96,7 @@ def test_named_targets_manage_the_slot_with_their_integrations_legacy_first_once
 
 
 def test_a_hand_write_on_a_managed_slot_is_refused_and_others_are_not() -> None:
-    managed = slots.ticketing_managed(_ticketing(NamedTicketingTarget(id="infra", integration=J2)))
+    managed = slots.ticketing_managed(_ticketing(_team(id="infra", integration=J2)))
     with pytest.raises(SlotBindingRefusedError) as refused:
         slots.check_not_managed("ticketing", managed)
     assert refused.value.status_code == 409
@@ -92,7 +106,7 @@ def test_a_hand_write_on_a_managed_slot_is_refused_and_others_are_not() -> None:
 
 def test_the_managed_slot_shows_the_targets_bound_read_only_with_no_candidate() -> None:
     managed = slots.ticketing_managed(
-        _ticketing(NamedTicketingTarget(id="code", integration=GH), NamedTicketingTarget(id="ops", integration=J1))
+        _ticketing(_team(id="code", integration=GH), _team(id="ops", integration=J1))
     )
     bindings = {"github": [GH], "jira": [J1]}
     connected = [_ref(GH, "github"), _ref(J1, "jira"), _ref(J2, "jira")]
@@ -108,7 +122,7 @@ def test_the_managed_slot_shows_the_targets_bound_read_only_with_no_candidate() 
 
 
 def test_a_managed_slot_whose_member_holds_nothing_reads_unavailable_and_the_type_row_is_managed() -> None:
-    managed = slots.ticketing_managed(_ticketing(NamedTicketingTarget(id="ops", integration=J1)))
+    managed = slots.ticketing_managed(_ticketing(_team(id="ops", integration=J1)))
     states = slots.slot_states("Mobilization", {}, [_ref(J1, "jira")], _CATALOG, managed=managed)
     ticketing = next(s for s in states if s.capability == "ticketing")
     assert ticketing.state == slots.SLOT_UNAVAILABLE
@@ -122,7 +136,7 @@ def test_a_managed_slot_whose_member_holds_nothing_reads_unavailable_and_the_typ
 
 def test_a_personal_target_on_a_company_managed_agent_is_blocked_and_the_row_reads_not_usable() -> None:
     # UX r1 B3 of #5199: never a silent "None connected" when the targets' integrations are personal.
-    managed = slots.ticketing_managed(_ticketing(NamedTicketingTarget(id="ops", integration=J2)))
+    managed = slots.ticketing_managed(_ticketing(_team(id="ops", integration=J2)))
     connected = [_ref(J2, "jira", company=False)]
     states = slots.slot_states("Mobilization", {}, connected, _CATALOG, company_managed_only=True, managed=managed)
     ticketing = next(s for s in states if s.capability == "ticketing")
@@ -187,8 +201,8 @@ async def test_rebind_writes_every_ticketing_member_and_leaves_the_rest() -> Non
     agent = SimpleNamespace(id="a1", name="Mobilization", integration_bindings={"jira": [J1]}, is_company_managed=True)
     db = _Db(integrations, [mobilization, hunt], [agent])
     ticketing = _ticketing(
-        NamedTicketingTarget(id="infra", integration=J2, project="INFRA"),
-        NamedTicketingTarget(id="code", integration=GH, repository_mode="finding"),
+        _team(id="infra", integration=J2, project="INFRA"),
+        _team(id="code", integration=GH, repository_mode="finding"),
     )
     done = await tt.rebind_ticketing_capability(db, ticketing)
     assert agent.integration_bindings == {"jira": [J2]}
@@ -202,13 +216,13 @@ async def test_rebind_without_any_target_removes_the_ticketing_bindings_and_keep
     )
     # No target: no integration read, then the members and the agents.
     db = _Db([SimpleNamespace(role_label="Mobilization", agent_id="a1")], [agent])
-    done = await tt.rebind_ticketing_capability(db, TicketingTarget())
+    done = await tt.rebind_ticketing_capability(db, _ticketing())
     assert db.reads == 2
     assert agent.integration_bindings == {"chat": ["c1"]}
     assert done.agents == ["a1"]
 
 
-async def test_the_legacy_target_alone_rebinds_the_slot_to_it() -> None:
+async def test_the_default_alone_rebinds_the_slot_to_it() -> None:
     agent = SimpleNamespace(id="a1", name="M", integration_bindings={"jira": [J2]}, is_company_managed=False)
     db = _Db(
         [SimpleNamespace(id=J1, provider="jira", name="Ops", is_company_managed=False)],
@@ -220,49 +234,6 @@ async def test_the_legacy_target_alone_rebinds_the_slot_to_it() -> None:
     assert done.agents == ["a1"]
 
 
-async def test_a_rule_alone_manages_the_slot_from_the_legacy_target() -> None:
-    ticketing = _ticketing(legacy=J1, rules=[TicketingRule(target="default", asset_type="host")])
-    agent = SimpleNamespace(id="a1", name="M", integration_bindings={"jira": [J2]}, is_company_managed=False)
-    db = _Db(
-        [SimpleNamespace(id=J1, provider="jira", name="Ops", is_company_managed=False)],
-        [SimpleNamespace(role_label="Mobilization", agent_id="a1")],
-        [agent],
-    )
-    done = await tt.rebind_ticketing_capability(db, ticketing)
-    assert agent.integration_bindings == {"jira": [J1]}
-    assert done.agents == ["a1"]
-
-
-@pytest.mark.parametrize(
-    "before", [None, {}, {"owned_domains": []}, {"ticketing": TicketingTarget().model_dump(mode="json")}]
-)
-async def test_a_save_that_leaves_the_ticketing_alone_rebinds_nothing(
-    monkeypatch: pytest.MonkeyPatch, before: Any
-) -> None:
-    """A stored version with no ticketing section equals the default one: no rebind, no query."""
-    from app.api.v1 import organization_context as api
-    from app.services.organization import profile as oc
-
-    calls: list[Any] = []
-
-    async def rebind(_db: Any, ticketing: Any) -> None:
-        calls.append(ticketing)
-
-    monkeypatch.setattr(tt, "rebind_ticketing_capability", rebind)
-    await api._rebind_ticketing(object(), before, oc.parse_profile({"owned_domains": ["example.com"]}))
-    assert calls == []
-
-
-async def test_a_save_that_changes_the_ticketing_rebinds_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.api.v1 import organization_context as api
-    from app.services.organization import profile as oc
-
-    calls: list[Any] = []
-
-    async def rebind(_db: Any, ticketing: Any) -> None:
-        calls.append(ticketing)
-
-    monkeypatch.setattr(tt, "rebind_ticketing_capability", rebind)
-    profile = oc.parse_profile({}).model_copy(update={"ticketing": _ticketing(legacy=J1)})
-    await api._rebind_ticketing(object(), {}, profile)
-    assert len(calls) == 1
+def test_a_team_behaviour_without_integration_binds_nothing() -> None:
+    ticketing = _ticketing(_team(id="half", integration=""), legacy=J1)
+    assert slots.ticketing_managed(ticketing)["ticketing"].integration_ids == (J1,)
