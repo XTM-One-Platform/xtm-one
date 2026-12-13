@@ -114,7 +114,6 @@ const PLATFORM_EVENT_MEANINGS = {
   "work_item.release_exhausted": "A work item failed too many times and is no longer dispatched.",
   "work_item.past_due": "An open work item passed its due date.",
   "work_item.needs_human": "A work item started waiting for a person's decision.",
-  "work_item.needs_human_unseen": "A decision waiting for a person was not opened in time.",
   "work_item.wait_cycle": "Blocked work items waited on each other and one was released.",
   "run.completed": "A run finished.",
   "run.failed": "A run failed.",

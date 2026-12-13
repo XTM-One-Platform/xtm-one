@@ -24628,7 +24628,6 @@
   "A work item failed too many times and is no longer dispatched.": "A work item failed too many times and is no longer dispatched.",
   "An open work item passed its due date.": "An open work item passed its due date.",
   "A work item started waiting for a person's decision.": "A work item started waiting for a person's decision.",
-  "A decision waiting for a person was not opened in time.": "A decision waiting for a person was not opened in time.",
   "Blocked work items waited on each other and one was released.": "Blocked work items waited on each other and one was released.",
   "A run finished.": "A run finished.",
   "A run failed.": "A run failed.",

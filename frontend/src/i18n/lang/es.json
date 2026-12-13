@@ -24628,7 +24628,6 @@
   "A work item failed too many times and is no longer dispatched.": "Un elemento de trabajo falló demasiadas veces y ya no se distribuye.",
   "An open work item passed its due date.": "Un elemento de trabajo abierto superó su fecha límite.",
   "A work item started waiting for a person's decision.": "Un elemento de trabajo empezó a esperar la decisión de una persona.",
-  "A decision waiting for a person was not opened in time.": "Una decisión que espera a una persona no se abrió a tiempo.",
   "Blocked work items waited on each other and one was released.": "Varios elementos de trabajo bloqueados se esperaban entre sí y se liberó uno.",
   "A run finished.": "Una ejecución terminó.",
   "A run failed.": "Una ejecución falló.",
