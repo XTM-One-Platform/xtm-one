@@ -389,29 +389,30 @@ async def _serves(base_url: str, headers: Any, procedure: str) -> bool:
 
 async def _served(base_url: str, headers: Any) -> tuple[bool, bool]:
     """``(asset push served, evidence push served)`` of the connected OpenCRQ, one manifest read (fail closed)."""
-    assets, evidence, _weakness = await served_features(base_url, headers)
+    assets, evidence, _inputs = await served_features(base_url, headers)
     return assets, evidence
 
 
-async def served_features(base_url: str, headers: Any) -> tuple[bool, bool, bool]:
-    """``(asset push, evidence push, weakness evidence)`` the connected OpenCRQ serves, one manifest read.
+async def served_features(base_url: str, headers: Any) -> tuple[bool, bool, frozenset[str]]:
+    """``(asset push, evidence push, optional evidence inputs)`` the connected OpenCRQ serves, one manifest read.
 
-    Fail closed. The third is whether its evidence input takes a ``weakness`` (OpenCRQ-Platform/opencrq#762):
-    an older OpenCRQ refuses a finding without ``cveId``, and one refused item fails the whole batch.
+    Fail closed. The third is the optional inputs its evidence push names (``weakness``, opencrq#762; ``cwes`` and
+    the versions, opencrq#788): an older OpenCRQ refuses an input it does not know, and one refused item fails the
+    whole batch, so only those are sent.
     """
     from app.integrations.providers.opencrq.procedure_manifest import read_manifest
     from app.services.exposure_distribution_opencrq import (
         EVIDENCE_PROCEDURE,
         EVIDENCE_WITHDRAW_PROCEDURE,
-        accepts_weakness,
+        evidence_inputs,
     )
 
     manifest = await read_manifest(base_url, headers)
     if manifest is None:
-        return False, False, False
+        return False, False, frozenset()
     assets = manifest.serves(PUSH_PROCEDURE) and manifest.serves(WITHDRAW_PROCEDURE) and accepts_same_as(manifest)
     evidence = assets and manifest.serves(EVIDENCE_PROCEDURE) and manifest.serves(EVIDENCE_WITHDRAW_PROCEDURE)
-    return assets, evidence, evidence and accepts_weakness(manifest)
+    return assets, evidence, evidence_inputs(manifest) if evidence else frozenset()
 
 
 async def _read_supporting_assets(base_url: str, headers: Any, tenant: str) -> tuple[list[dict[str, Any]], str | None]:
