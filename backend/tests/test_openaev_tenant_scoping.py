@@ -1207,7 +1207,7 @@ async def test_a_denied_asset_group_keeps_the_tenant_hint(monkeypatch: pytest.Mo
 
 
 async def test_an_inventory_id_of_an_openaev_group_is_read_as_its_openaev_id(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import organization_inventory_query
+    from app.services.inventory import query as organization_inventory_query
 
     asked: list[tuple[str, str]] = []
 

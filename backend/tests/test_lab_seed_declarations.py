@@ -2355,7 +2355,7 @@ def test_the_lab_answers_the_opencti_organization_search_from_its_fixture(monkey
     """``acme`` lists fixture rows through the real ``search_identities``, ``zzz`` none, ``lab:error`` the real caller."""
     import asyncio
 
-    from app.services import organization_opencti
+    from app.services.organization import opencti as organization_opencti
 
     original = organization_opencti.opencti_gql
     module, _ = _lab_asgi_module(monkeypatch)
@@ -2450,7 +2450,9 @@ def test_the_lab_pir_stub_answers_the_shape_the_route_unpacks(monkeypatch):
     import typing
 
     from app.api.v1 import organization_context as route
-    from app.services import ctem_metrics_collector, organization_context, organization_opencti_pirs
+    from app.services import ctem_metrics_collector
+    from app.services.organization import opencti_pirs as organization_opencti_pirs
+    from app.services.organization import profile as organization_context
 
     original = organization_opencti_pirs.list_pirs
     arity = len(typing.get_args(typing.get_type_hints(original)["return"]))
@@ -2479,7 +2481,9 @@ def test_the_lab_answers_the_pir_picker_from_its_fixture(monkeypatch):
     import asyncio
     import types
 
-    from app.services import ctem_metrics_collector, organization_context, organization_opencti_pirs
+    from app.services import ctem_metrics_collector
+    from app.services.organization import opencti_pirs as organization_opencti_pirs
+    from app.services.organization import profile as organization_context
 
     original = organization_opencti_pirs.list_pirs
     module, _ = _lab_asgi_module(monkeypatch)
@@ -2536,7 +2540,8 @@ def test_the_lab_answers_the_opencrq_sync_plan_from_its_fixture(monkeypatch):
     import types
 
     from app.api.v1 import organization_context as route
-    from app.services import organization_context, organization_context_opencrq
+    from app.services.inventory import opencrq_primary_assets as organization_context_opencrq
+    from app.services.organization import profile as organization_context
 
     original = organization_context_opencrq.run_sync
     module, _ = _lab_asgi_module(monkeypatch)
@@ -2600,9 +2605,9 @@ def test_the_lab_seeds_a_fleet_run_estimate_with_a_figure_and_a_per_assignment_e
     import importlib.util
     from types import SimpleNamespace
 
-    from app.services import organization_opencti
     from app.services.opencti_trigger_provisioning import read_provision_spec
-    from app.services.organization_run_cap import estimate_runs, serves
+    from app.services.organization import opencti as organization_opencti
+    from app.services.organization.run_cap import estimate_runs, serves
 
     module, _ = _lab_asgi_module(monkeypatch)
     spec = importlib.util.spec_from_file_location("lab_seed_run_estimate", LAB.parent / "seed_run_estimate.py")
@@ -4466,7 +4471,7 @@ def test_the_generic_briefing_and_the_tailored_kev_are_read_back_on_their_labs()
 
 
 def test_lab_ctem_kev_tailored_saves_the_tech_stack_with_the_profile_only_when_on():
-    from app.services.organization_context import parse_profile
+    from app.services.organization.profile import parse_profile
 
     saved: list[dict] = []
 
