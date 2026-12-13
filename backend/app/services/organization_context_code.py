@@ -31,6 +31,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -569,17 +570,59 @@ def _headers(source: str, token: str) -> dict[str, str]:
     return {"PRIVATE-TOKEN": token, "Accept": "application/json"}
 
 
+#: #5286: what a refused list answers when it was rate limited, after the bounded waits.
+RATE_LIMITED = "rate limited"
+#: #5286: what a 403 answers when the feature is off on the repository ("Dependabot alerts are disabled for this
+#: repository"), never a missing permission.
+FEATURE_OFF = "feature off"
+_FEATURE_OFF_RE = re.compile(r"\bdisabled\b|\bnot enabled\b|must be enabled", re.IGNORECASE)
+
+
+def _header(resp: Any, name: str) -> str:
+    headers = resp.headers or {}
+    return str(headers.get(name) or headers.get(name.lower()) or "").strip()
+
+
+def _message(resp: Any) -> str:
+    """The ``message`` of an error answer, ``""`` when it has none (pure)."""
+    try:
+        data = resp.json()
+    except Exception:  # noqa: BLE001 - an unreadable body has no message
+        return ""
+    return _text(data.get("message"), 200) if isinstance(data, dict) else ""
+
+
+def rate_limited(resp: Any) -> bool:
+    """#5286: a 429, or a 403 that is GitHub's primary or secondary rate limit, never a permission (pure)."""
+    if resp.status_code == 429:
+        return True
+    if resp.status_code != 403:
+        return False
+    if _header(resp, "X-RateLimit-Remaining") == "0" or _header(resp, "Retry-After"):
+        return True
+    return "rate limit" in _message(resp).lower()
+
+
+def _wait_s(resp: Any, attempt: int) -> float:
+    """Seconds to wait before the next attempt: Retry-After, else X-RateLimit-Reset, else backoff; bounded."""
+    wait = float(2**attempt)
+    try:
+        if retry_after := _header(resp, "Retry-After"):
+            wait = float(retry_after)
+        elif reset := _header(resp, "X-RateLimit-Reset"):
+            wait = float(reset) - time.time()
+    except ValueError:
+        wait = float(2**attempt)
+    return min(max(wait, 0.5), _MAX_WAIT_S)
+
+
 async def _get(client: Any, url: str, headers: dict[str, str]) -> Any:
-    """GET *url*, waiting out 429 and 503 with Retry-After (bounded); answers the last response."""
+    """GET *url*, waiting out a rate limit (429, a rate-limited 403) and a 503 (bounded); the last response."""
     resp = None
     for attempt in range(_RETRIES + 1):
         resp = await client.get(url, headers=headers)
-        if resp.status_code in (429, 503) and attempt < _RETRIES:
-            try:
-                wait = float(resp.headers.get("Retry-After") or 2**attempt)
-            except ValueError:
-                wait = float(2**attempt)
-            await asyncio.sleep(min(max(wait, 0.5), _MAX_WAIT_S))
+        if (resp.status_code == 503 or rate_limited(resp)) and attempt < _RETRIES:
+            await asyncio.sleep(_wait_s(resp, attempt))
             continue
         return resp
     return resp
@@ -604,6 +647,11 @@ async def _paged(
     next_url: str | None = url
     while next_url:
         resp = await _get(client, next_url, headers)
+        label = LABELS.get(source, source)
+        if rate_limited(resp):
+            return items, False, f"{label}: {RATE_LIMITED} (HTTP {resp.status_code})"
+        if resp.status_code == 403 and _FEATURE_OFF_RE.search(message := _message(resp)):
+            return items, False, f"{label}: {FEATURE_OFF} (HTTP 403): {message}"
         if resp.status_code in (401, 403):
             return items, False, missing_scope_message(source, resp.status_code)
         if resp.status_code >= 400:
@@ -677,6 +725,28 @@ ALERTS_ACCESS_GAP = "alerts_not_readable"
 #: The code scanning answers that mean "no code scanning findings" for the repository, never an unread one:
 #: 404 (no analysis) and 403 (no Advanced Security on a private repository, or no code scanning scope).
 _NO_CODE_SCANNING: tuple[str, ...] = ("HTTP 404", "HTTP 403")
+#: #5286: the Dependabot answers that mean "no Dependabot findings": 404, and the 403 of a repository whose
+#: Dependabot alerts are disabled. Any other 401 or 403 is a permission the integration lacks.
+_NO_DEPENDABOT: tuple[str, ...] = ("HTTP 404", FEATURE_OFF)
+#: #5286: the GitHub permission the Dependabot alerts need, named when it is missing.
+DEPENDABOT_PERMISSION = "Dependabot alerts: read (security_events scope on a classic token)"
+
+
+def _no_findings(kind: str, err: str) -> bool:
+    """Whether *err* means the repository has no *kind* findings, never an unread repository (pure)."""
+    if not err or RATE_LIMITED in err:
+        return False
+    codes = _NO_CODE_SCANNING if kind == "code_scanning" else _NO_DEPENDABOT
+    return any(code in err for code in codes)
+
+
+def alerts_gap(kind: str, err: str) -> str:
+    """The reason a repository's *kind* alerts were not read, in words a person acts on (pure)."""
+    if RATE_LIMITED in err:
+        return f"{kind}: {RATE_LIMITED}"
+    if kind == "dependabot" and ("HTTP 401" in err or "HTTP 403" in err):
+        return f"{kind}: permission missing ({DEPENDABOT_PERMISSION})"
+    return f"{kind}: {err}"[:200]
 
 
 async def _github_alerts(
@@ -685,11 +755,12 @@ async def _github_alerts(
     """#5173: the open Dependabot and code scanning alerts of one GitHub repository, read whole.
 
     ``(alerts, gap)``: each alert as ``{kind, alert, repository}`` (the shape a webhook delivery carries, so
-    the listener's own builders map it); ``None`` and the reason when a list was not read whole (a 401 or
-    403 or a 404 on Dependabot, a cut list): the repository's stored findings are then left as they are. A
-    404 on code scanning is a repository with no analysis, and a 403 one without code scanning for this token
-    (a private repository without Advanced Security, a token without the code scanning scope): no code scanning
-    finding, its Dependabot alerts still kept.
+    the listener's own builders map it); ``None`` and the reason when a list was not read whole (a permission
+    the integration lacks, a rate limit still on after the bounded waits, a cut list): the repository's stored
+    findings are then left as they are. A 404 on code scanning is a repository with no analysis, and a 403 one
+    without code scanning for this token (a private repository without Advanced Security, a token without the
+    code scanning scope): no code scanning finding. #5286: a 404 on Dependabot, or its 403 "Dependabot alerts
+    are disabled for this repository", is no Dependabot finding the same way.
     """
     path = "/".join(quote(part, safe="") for part in row["name"].split("/", 1))
     repository = {"id": row["external_id"], "full_name": row["name"]}
@@ -697,10 +768,12 @@ async def _github_alerts(
     for kind, list_path in GITHUB_ALERT_LISTS:
         url = f"{api}/repos/{path}/{list_path}?state=open&per_page={_PAGE}"
         items, cut, err = await _paged(client, url, headers, GITHUB, MAX_DEPENDENCIES)
-        if err and kind == "code_scanning" and any(code in err for code in _NO_CODE_SCANNING):
+        if _no_findings(kind, err):
             continue
-        if err or cut:
-            return None, f"{kind}: {err or 'list cut'}"[:200]
+        if err:
+            return None, alerts_gap(kind, err)
+        if cut:
+            return None, f"{kind}: list cut"
         alerts.extend({"kind": kind, "alert": item, "repository": repository} for item in items)
     return alerts, ""
 
@@ -826,9 +899,10 @@ class CodeFindingsRead:
     """What the findings reader of a code source answered (#5219), apart from any repository sync.
 
     ``findings`` per repository (GitHub: its full name, the asset key its webhook deliveries write; GitLab: the
-    project id), every repository read whole listed (an empty list closes); ``unread`` the repositories whose
-    findings were not read whole, by reason (their stored findings stay as they are); ``software`` the GitLab
-    dependencies read with the findings (#4207: a finding gone while its package is still pinned is kept).
+    project id), every repository read whole listed (an empty list closes); ``unread`` the repositories (by
+    full name or path) whose findings were not read whole, by reason (their stored findings stay as they are);
+    ``software`` the GitLab dependencies read with the findings (#4207: a finding gone while its package is
+    still pinned is kept).
     """
 
     findings: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
@@ -897,7 +971,8 @@ async def read_code_findings(
                     findings, software, gap = await _gitlab_findings(http, api, headers, row)
             key = row["name"] if source == GITHUB else row["external_id"]
             if findings is None:
-                result.unread[key] = gap or ALERTS_ACCESS_GAP
+                # #5286: named by the repository's path (never a GitLab project id), as the run's error shows it.
+                result.unread[row["name"] or key] = gap or ALERTS_ACCESS_GAP
                 return
             result.findings[key] = findings
             if software:
