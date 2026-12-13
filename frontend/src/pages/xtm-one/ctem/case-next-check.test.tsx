@@ -4,7 +4,7 @@ import { screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
 import { renderWithProviders } from "@/testing/providers";
-import { CaseNextCheckCell, CaseNextCheckLine, caseNextCheck } from "./case-next-check";
+import { CaseNextCheckCell, CaseNextCheckLine, caseNextCheck, caseNextCheckSentence } from "./case-next-check";
 
 type Check = NonNullable<CtemCaseSummary["next_check"]>;
 
@@ -70,6 +70,27 @@ describe("CaseNextCheckLine (#4309)", () => {
     const lines = container.querySelectorAll("[data-testid='ctem-case-next-check']");
     expect(lines).toHaveLength(1);
     expect(lines[0].textContent).toMatch(/^Next check [^:]*\d{2}:\d{2}( [AP]M)?$/);
+  });
+});
+
+describe("caseNextCheckSentence host lists (UX r1 B1 on #5289)", () => {
+  const t = (id: string, values?: Record<string, string | number>) => `${id} ${JSON.stringify(values ?? {})}`;
+  const hosts = check({ action: "re-read fs-paris-01, fs-paris-02, fs-lyon-01, fs-lyon-02, fs-nice-01" });
+
+  it("cuts a list of more than three hosts on the line and keeps every host for the tooltip", () => {
+    const cut = caseNextCheckSentence(hosts, "10 Dec", t);
+    const whole = caseNextCheckSentence(hosts, "10 Dec", t, true);
+    expect(cut).not.toContain("fs-nice-01");
+    expect(whole).toContain("fs-paris-01, fs-paris-02, fs-lyon-01, fs-lyon-02, fs-nice-01");
+  });
+
+  it("the line opens a tooltip naming every host even when the box does not cut", () => {
+    renderWithProviders(<CaseNextCheckLine c={{ state: "analyzing", next_check: hosts }} />);
+    const line = screen.getByTestId("ctem-case-next-check");
+    expect(line.textContent).not.toContain("fs-nice-01");
+    const trigger = line.querySelector("[data-cut-text]");
+    expect(trigger).not.toBeNull();
+    expect(trigger?.getAttribute("tabindex")).toBe("0");
   });
 });
 

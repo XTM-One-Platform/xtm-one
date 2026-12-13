@@ -73,7 +73,16 @@ export function shortenNameLists(text: string, more: (count: number) => string):
  * `more(n)` says "and n more" in the viewer's language.
  */
 export function headerText(value: string | null | undefined, more: (count: number) => string): string | null {
+  const clean = headerFullText(value);
+  return clean === null ? null : shortenNameLists(clean, more);
+}
+
+/**
+ * The same header text with no list cut: what the tooltip of a cut line names whole (UX r1 B1 on #5289).
+ * Cleaned and an internal step dropped (null), as `headerText`.
+ */
+export function headerFullText(value: string | null | undefined): string | null {
   const clean = cleanHeaderText(value);
   if (!clean || isInternalStep(clean)) return null;
-  return shortenNameLists(clean, more);
+  return clean;
 }
