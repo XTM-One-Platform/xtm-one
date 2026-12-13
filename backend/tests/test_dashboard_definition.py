@@ -230,6 +230,18 @@ def _aev(widget_type: str) -> dict:
     return {"type": "platform", "options": {"source": "openaev", "integration_id": INTEGRATION, "native": {"widget_type": widget_type, "widget_config": config}}}
 
 
+def _views_migration():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "u5257dashviews01_rewrite_stored_legacy_dashboard_views.py"
+    spec = importlib.util.spec_from_file_location("u5257dashviews01", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 @pytest.mark.parametrize(
     ("legacy", "replacement"),
     [
@@ -240,41 +252,53 @@ def _aev(widget_type: str) -> dict:
         ("xtm.outcomegrid", "xtm.outcomematrix"),
     ],
 )
-def test_a_stored_invented_validation_view_is_read_as_its_replacement(legacy, replacement):
+def test_the_migration_rewrites_a_stored_legacy_validation_view(legacy, replacement):
     stored = _base(
         dataSources={"out": OUTCOMES},
         visualizations={"big": {"type": legacy, "title": "Posture", "dataSources": {"primary": "out"}, "options": {"link": {"label": "Open", "href": "/dashboards"}}}},
         defaults={"visualizations": {legacy: {"options": {}}, "global": {"options": {}}}},
     )
-    read = upgrade(stored)
-    assert read["visualizations"]["big"]["type"] == replacement
-    assert read["visualizations"]["big"]["options"] == stored["visualizations"]["big"]["options"]
-    assert set(read["defaults"]["visualizations"]) == {replacement, "global"}
-    # What is stored is left as it was; what is read validates.
-    assert stored["visualizations"]["big"]["type"] == legacy
-    assert validate_definition(read)["visualizations"]["big"]["type"] == replacement
+    migration = _views_migration()
+    moved = migration.migrate_spec(stored)
+    assert moved["visualizations"]["big"]["type"] == replacement
+    assert moved["visualizations"]["big"]["options"] == stored["visualizations"]["big"]["options"]
+    assert set(moved["defaults"]["visualizations"]) == {replacement, "global"}
+    assert validate_definition(moved)["visualizations"]["big"]["type"] == replacement
+    assert migration.migrate_spec(moved) is None  # idempotent
 
 
-def test_a_platform_widget_drawn_with_an_invented_view_takes_its_module_s_own():
+def test_a_legacy_view_is_no_longer_read_as_its_replacement():
+    stored = _base(dataSources={"out": OUTCOMES}, visualizations={"big": {"type": "xtm.outcomegrid", "dataSources": {"primary": "out"}}})
+    assert upgrade(stored)["visualizations"]["big"]["type"] == "xtm.outcomegrid"
+
+
+def test_the_migration_gives_a_platform_widget_its_module_s_own_view():
     stored = _base(
         dataSources={"path": _aev("attack-path"), "matrix": _aev("security-coverage")},
         visualizations={
             "path": {"type": "xtm.outcomegrid", "dataSources": {"primary": "path"}},
             "matrix": {"type": "xtm.outcomegrid", "dataSources": {"primary": "matrix"}},
-            # Each takes its module's view, whatever the invented one was.
             "gates": {"type": "xtm.validationgates", "dataSources": {"primary": "matrix"}},
         },
     )
-    read = upgrade(stored)
-    assert {vid: viz["type"] for vid, viz in read["visualizations"].items()} == {
+    moved = _views_migration().migrate_spec(stored)
+    assert {vid: viz["type"] for vid, viz in moved["visualizations"].items()} == {
         "path": "xtm.pathgraph",
         "matrix": "xtm.outcomematrix",
         "gates": "xtm.outcomematrix",
     }
 
 
-def test_a_version_1_platform_widget_with_an_invented_view_is_read_with_its_replacement():
+def test_the_migration_rewrites_a_version_1_platform_widget_and_a_manifest():
+    from app.services.dashboard_native import to_native
+
     widget = {"kind": "platform", "id": "path", "source": "openaev", "integration_id": INTEGRATION, "native": _aev("attack-path")["options"]["native"], "view": "outcomegrid"}
     gauge = {**widget, "id": "gauge", "view": "exposure", "native": _aev("exposure-score")["options"]["native"]}
-    read = upgrade({"title": "Old", "widgets": [widget, gauge]})
+    migration = _views_migration()
+    moved = migration.migrate_spec({"title": "Old", "widgets": [widget, gauge]})
+    read = upgrade(moved)
     assert {vid: viz["type"] for vid, viz in read["visualizations"].items()} == {"path": "xtm.pathgraph", "gauge": "xtm.scoregauge"}
+    manifest = to_native(_base(dataSources={"path": _aev("attack-path")}, visualizations={"path": {"type": "xtm.pathgraph", "dataSources": {"primary": "path"}}}))
+    manifest["x_xtm_one"]["widgets"]["path"]["visualization"]["type"] = "xtm.outcomegrid"
+    assert migration.migrate_spec(manifest)["x_xtm_one"]["widgets"]["path"]["visualization"]["type"] == "xtm.pathgraph"
+    assert migration.migrate_spec({"title": "Clean", "widgets": []}) is None
