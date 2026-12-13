@@ -880,6 +880,36 @@ def match_kind(ref: str, label: str) -> str:
     return "name"
 
 
+def names_product(ref: str, label: str) -> bool:
+    """Whether *label* carries the product name software *ref* gives, so a version may be compared (#5309).
+
+    A name match opens a case wide; a version verdict (verified below the fix, or proven not affected)
+    compares the label's installed version with the reference's range or the CVE's fix, so it needs the
+    same product on both sides. *label* carries it when every name word of *ref* is one of its words
+    (``Firefox`` in ``Mozilla Firefox``, ``Citrix Analytics`` in ``Citrix Analytics 2.1``), apart from
+    a leading word that is a vendor family (``Microsoft Office`` in ``Office 2019``), an ecosystem
+    prefix (``python3-requests`` in ``requests``) or a vendor before a product of two words or more
+    (``Cisco AnyConnect Secure Mobility Client``). A CPE needs its vendor and product words
+    (:func:`cpe_names_label`). One shared word never does: ``Automator`` is not ``Uncanny Automator``,
+    ``ninja`` not ``invoice ninja``, ``http`` not ``mattn http-server``.
+    """
+    text = str(ref or "").strip()
+    if not text or not label:
+        return False
+    if text.lower().startswith("cpe:"):
+        return cpe_names_label(text, label)
+    words = [w for w in _name_words(text)[0] if not w.isdigit()]
+    if not words:
+        return False
+    label_words = set(_TOKEN.findall(str(label).lower()))
+    if all(w in label_words for w in words):
+        return True
+    lead, rest = words[0], words[1:]
+    if not rest or not all(w in label_words for w in rest):
+        return False
+    return lead in FAMILY_WORDS or lead in PACKAGE_PREFIXES or len(rest) >= 2
+
+
 class ProductIndex:
     """Software names matched against references in either direction, by token (#2032).
 
@@ -1469,10 +1499,12 @@ def running_version_basis(reacher: Reacher, ref: str, *, fixed_version: str | Se
         return basis if basis == "below_fix" else ""
     if not ref or is_generic_word(ref):
         return ""
+    # #5309: a version is compared only on a label that carries the reference's product name.
     bases = [
         basis
         for label in reacher.versioned
         if product_matches(label, ref) or product_matches(ref, label, ref_exact=False)
+        if names_product(ref, label)
         if (basis := version_basis(label, reacher.versions.get(label), ref, fixed_version=fixed_version))
     ]
     return min(bases, key=lambda b: _BASIS_RANK.get(b, 9)) if bases else ""
@@ -1499,6 +1531,9 @@ def running_version_not_affected(
     if not labels:
         return False
     for label in labels:
+        if not names_product(ref, label):
+            # #5309: a label named by one shared word proves nothing about the product's version.
+            return False
         installed = reacher.versions.get(label)
         if label not in reacher.versioned or not installed:
             return False
