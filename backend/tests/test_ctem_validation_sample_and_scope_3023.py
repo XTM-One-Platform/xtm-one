@@ -92,7 +92,8 @@ def test_a_profile_filling_every_category_keeps_its_not_filled_line(monkeypatch:
     )
     text = inj.render_summary(row)
     assert len(text) <= inj.SUMMARY_MAX_CHARS and not text.endswith("...")
-    assert "- validation_sample_groups (validation sample groups): 1 row" in text
+    # #5331: the inventory categories are read with their domain tools, never listed in the index.
+    assert "- validation_sample_groups (" not in text
     assert "- tracked_organizations (tracked organizations): 1 row" in text
     assert "Not filled: " in text and "Never guess a missing field." in text
 
