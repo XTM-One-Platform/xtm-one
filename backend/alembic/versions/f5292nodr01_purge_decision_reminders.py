@@ -34,7 +34,7 @@ Downgrade is a no-op: the deleted reminders are not restored (they carried
 nothing to decide), and the payload marks drive nothing any more.
 
 Revision ID: f5292nodr01
-Revises: s5329relev01
+Revises: n5257legacy01
 Create Date: 2026-12-13 12:40:00.000000
 """
 
@@ -50,7 +50,7 @@ from app.core.migration_ddl import DEFAULT_LOCK_TIMEOUT
 revision: str = "f5292nodr01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "s5329relev01"
+down_revision: str | Sequence[str] | None = "n5257legacy01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
