@@ -116,20 +116,15 @@ def build_organization_context_tool(
                             )
                         )
                     found_category = cats.get(wanted)
-                    if found_category is None:
+                    # #5331: an inventory or CTEM category is read with its domain tool only, refused here.
+                    if found_category is None or found_category.name in cats.DOMAIN_CATEGORIES:
                         return (
                             f"No category {wanted!r}. One of: {', '.join(cats.available_names())} "
                             '(get_organization(category="*") lists them with their sizes).'
                         )
                     if found_category.name == cats.ENTERPRISE_KNOWLEDGE:
                         return await _enterprise_knowledge(db, profile, str(query or ""), _int(limit))
-                    # #5188: an inventory or CTEM category is read with its domain tool; for one release
-                    # the rows are still answered, under a line naming that tool.
-                    from .ctem_settings import moved_category_line
-
-                    moved = moved_category_line(found_category.name)
-                    answer = await _category_page(db, row, profile, tracked, found_category, query, offset, limit)
-                    return f"{moved}\n{answer}" if moved else answer
+                    return await _category_page(db, row, profile, tracked, found_category, query, offset, limit)
                 if not ref:
                     return await _primary_block(db)
                 if ref == orgs.EVERY_ORGANIZATION:
@@ -157,14 +152,6 @@ def build_organization_context_tool(
 
         rows = cats.tracked_rows(tracked) if not found_category.field else cats.agent_rows_of(profile, found_category)
         org_id = getattr(row, "organization_id", None)
-        if found_category.name == "assets_exposure" and isinstance(org_id, uuid.UUID):
-            merged = await _inventory_assets(db, org_id, str(query or ""), _int(offset), _int(limit))
-            if merged is not None:
-                return merged
-        if found_category.name == cats.SOFTWARE and isinstance(org_id, uuid.UUID):
-            paged = await _software_page(db, org_id, str(query or ""), _int(offset), _int(limit))
-            if paged is not None:
-                return paged
         if found_category.name == cats.PRIMARY_ASSETS and isinstance(org_id, uuid.UUID):
             rows = await _primary_asset_rows(db, org_id, rows)
         return cats.render_page(
@@ -191,59 +178,6 @@ def build_organization_context_tool(
             asset_counts=await agent_list_counts(db, primary.organization_id if primary else None),
         )
 
-    async def _inventory_assets(
-        db: AsyncSession, organization_id: uuid.UUID, query: str, offset: int, limit: int
-    ) -> str | None:
-        """The merged CTEM Inventory assets, paged by the store, ``field:value`` terms as filters (#1774).
-
-        ``None`` (the profile's rows answer) while the store is not built or cannot be read.
-        """
-        from app.services.inventory import asset_store as store
-        from app.services.organization import categories as cats
-
-        try:
-            async with db.begin_nested():
-                built = await store.ensure_built(db, organization_id)
-            if built is None:
-                return None
-            filters, text = cats.split_asset_query(query)
-            size = max(1, min(limit or cats.DEFAULT_PAGE, cats.MAX_PAGE))
-            page = await store.list_assets(db, built, q=text, offset=offset, limit=size, filters=filters)
-            held = await store.held_values(db, built, filters) if not page.total else None
-        except Exception:
-            logger.warning("Inventory asset read failed", exc_info=True)
-            return None
-        return cats.render_asset_page(
-            list(page.items), total=page.total, query=query, offset=offset, limit=size, held=held
-        )
-
-    async def _software_page(
-        db: AsyncSession, organization_id: uuid.UUID, query: str, offset: int, limit: int
-    ) -> str | None:
-        """One SQL page of the Software entities (#1495, #2443: never the whole list loaded).
-
-        ``None`` (the profile's typed rows answer) while the organization holds no Software entity.
-        """
-        from app.services.inventory import asset_store as store
-        from app.services.inventory import software_store
-        from app.services.organization import categories as cats
-
-        try:
-            async with db.begin_nested():
-                await store.ensure_built(db, organization_id)
-            size = max(1, min(limit or cats.DEFAULT_PAGE, cats.MAX_PAGE))
-            page = await software_store.list_software(db, organization_id, q=query, offset=offset, limit=size)
-            if not page.total and not query.strip():
-                return None
-        except Exception:  # the profile's typed rows still answer
-            logger.warning("Software read failed", exc_info=True)
-            return None
-        rows = [_software_row(item) for item in page.items]
-        found = cats.get(cats.SOFTWARE)
-        if found is None:
-            return None
-        return cats.render_rows_page(found, rows, total=page.total, query=query, offset=offset, limit=size)
-
     async def _primary_asset_rows(db: AsyncSession, organization_id: uuid.UUID, rows: list[Any]) -> list[Any]:
         """The profile's primary assets with the links rules, OpenCRQ and a person wrote (#3880).
 
@@ -259,15 +193,6 @@ def build_organization_context_tool(
             logger.warning("Primary asset link read failed", exc_info=True)
             return rows
         return cats.with_link_counts(rows, coverage)
-
-    def _software_row(item: dict[str, object]) -> dict[str, object]:
-        """One Software as an agent reads it: what identifies it and where it runs, no internal field."""
-        keep = ("name", "vendor", "product", "type", "cpe", "cpe_state", "purl", "origin", "sources")
-        return {
-            **{key: item.get(key) for key in keep},
-            "version_count": item.get("version_count", 0),
-            "asset_count": item.get("asset_count", 0),
-        }
 
     async def _enterprise_knowledge(db: AsyncSession, profile: OrganizationProfile, query: str, limit: int) -> str:
         from app.services.organization import enterprise_knowledge as ek
@@ -293,7 +218,7 @@ def build_organization_context_tool(
             "services, software, PIRs, risk appetite, loaded hourly rate and "
             "currency, ticketing target, and the fields not filled. Read it before ranking, "
             "scoping or estimating; cite the fields you used and name the missing ones, never guess them. "
-            'Long lists are categories: category="*" lists them with their sizes; category="software" (any listed name) '
+            'Long lists are categories: category="*" lists them with their sizes; category="pirs" (any listed name) '
             "reads one by page (query filters the rows, offset/limit page it, so a list of any length is read whole)."
         ),
         input_schema={
