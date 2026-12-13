@@ -26,7 +26,7 @@ import { ticketingDefaults, ticketingSyncOf } from "@/lib/organization-profile";
 import { REPOSITORY_MODE_LABELS, TicketBehaviorDialog } from "./TicketBehaviorDialog";
 
 /** The anchor the fleet's Ticketing row and the Response tab link to. */
-export const TICKET_BEHAVIORS_ANCHOR = "ticket-behaviors";
+const TICKET_BEHAVIORS_ANCHOR = "ticket-behaviors";
 
 const TicketGlyph = ({ className }: { className?: string }) => <Icon name="refresh-cw" size={16} className={className} aria-hidden />;
 
