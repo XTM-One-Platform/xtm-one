@@ -106,7 +106,7 @@ export function CaseRelevancePanel({
                     return (
                       <tr key={factor.name} data-testid={`ctem-case-relevance-factor-${factor.name}`} data-decisive={decisive || undefined}>
                         <th scope="row" className="py-1 text-left align-top font-normal">
-                          <span className="flex flex-wrap items-center gap-1.5">
+                          <span className="flex items-center gap-1.5 whitespace-nowrap">
                             <span className={cn(!factor.applicable && "text-default-secondary")}>{t_i18n(RELEVANCE_FACTOR_LABEL[factor.name] ?? factor.name)}</span>
                             {decisive && (
                               <ToneBadge tone="blue" data-testid="ctem-case-relevance-decisive">
