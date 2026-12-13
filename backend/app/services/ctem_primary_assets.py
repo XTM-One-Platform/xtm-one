@@ -889,15 +889,16 @@ def names_product(ref: str, label: str) -> bool:
     (``Firefox`` in ``Mozilla Firefox``, ``Citrix Analytics`` in ``Citrix Analytics 2.1``), apart from
     a leading word that is a vendor family (``Microsoft Office`` in ``Office 2019``), an ecosystem
     prefix (``python3-requests`` in ``requests``) or a vendor before a product of two words or more
-    (``Cisco AnyConnect Secure Mobility Client``). A CPE needs its vendor and product words
-    (:func:`cpe_names_label`). One shared word never does: ``Automator`` is not ``Uncanny Automator``,
-    ``ninja`` not ``invoice ninja``, ``http`` not ``mattn http-server``.
+    (``Cisco AnyConnect Secure Mobility Client``). A CPE keeps the rules of #4212 (its structured
+    vendor and product already scope the match): it is not narrowed here. One shared word never
+    does: ``Automator`` is not ``Uncanny Automator``, ``ninja`` not ``invoice ninja``, ``http`` not
+    ``mattn http-server``.
     """
     text = str(ref or "").strip()
     if not text or not label:
         return False
     if text.lower().startswith("cpe:"):
-        return cpe_names_label(text, label)
+        return True
     words = [w for w in _name_words(text)[0] if not w.isdigit()]
     if not words:
         return False

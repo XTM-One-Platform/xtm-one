@@ -88,7 +88,9 @@ def test_a_one_word_match_at_or_above_the_fix_is_never_proven_not_affected() -> 
         ("Citrix Analytics", "Citrix Analytics 2.1"),
         ("Microsoft Office", "Office 2019"),
         ("Google Chrome", "Google Chrome 120"),
+        # A CPE keeps the rules of #4212 (vm_virtualbox still verifies VirtualBox): not narrowed here.
         ("cpe:2.3:a:mozilla:firefox:*:*:*:*:*:*:*:*", "Mozilla Firefox"),
+        ("cpe:2.3:a:oracle:vm_virtualbox:*:*:*:*:*:*:*:*", "VirtualBox"),
     ],
 )
 def test_the_product_name_on_the_label_names_it(ref: str, label: str) -> None:
