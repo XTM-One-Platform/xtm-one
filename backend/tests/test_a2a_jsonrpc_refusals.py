@@ -344,7 +344,7 @@ class TestQuotaGateAtSubmission:
 
         r = _rpc(
             c,
-            method="message/send",
+            method="SendMessage",
             params={"message": {"messageId": "m1", "parts": [{"text": "hi"}]}},
         )
         body = r.json()
