@@ -85,7 +85,7 @@ def test_get_fleet_health_comes_with_the_platform_tools() -> None:
     "name", ["create_agent", "update_agent", "create_assignment", "create_skill", "get_fleet_health"]
 )
 def test_an_administrator_and_a_member_are_both_offered_the_builder_writes(name: str) -> None:
-    from app.services.builtin_tool_aliases import caller_may_run
+    from app.services.builtin_tool_wiring import caller_may_run
 
     assert caller_may_run(name, is_admin=True)
     assert caller_may_run(name, is_admin=False)

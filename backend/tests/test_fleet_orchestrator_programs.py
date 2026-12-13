@@ -9,9 +9,9 @@ import pytest
 from app.agents.builtin_agents import BUILTIN_AGENTS
 from app.agents.builtin_fleets import BUILTIN_FLEETS
 from app.services.builtin_tool_aliases import (
-    alias_scoped_functions,
+    sub_suite_functions,
     canonical_builtin_selection,
-    runtime_builtin_tool_ids,
+    builtin_wiring_keys,
 )
 from app.services.fleets import ORCHESTRATOR_PROGRAM_FUNCTIONS, grant_program_status
 
@@ -36,14 +36,14 @@ def test_no_coordination_gets_the_two_reads_alone():
     assert agent.builtin_tool_ids == ["web", "coordination"]
     assert agent.builtin_allowed_tools == {"coordination": ["list_programs", "get_program_status"]}
     # The runtime wires them through the work_items former id, nothing more.
-    assert "work_items" in runtime_builtin_tool_ids(agent.builtin_tool_ids, agent.builtin_allowed_tools)
+    assert "work_items" in builtin_wiring_keys(agent.builtin_tool_ids, agent.builtin_allowed_tools)
 
 
 def test_a_scoped_former_id_keeps_its_functions_and_adds_the_reads():
     agent = _agent(["shared_state"])
     assert grant_program_status(agent) is True
     kept = agent.builtin_allowed_tools["coordination"]
-    assert set(alias_scoped_functions("shared_state")) <= set(kept)
+    assert set(sub_suite_functions("shared_state")) <= set(kept)
     assert set(kept) >= PROGRAMS
     assert "create_work_item" not in kept
 

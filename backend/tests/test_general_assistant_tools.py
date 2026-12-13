@@ -78,12 +78,12 @@ def test_general_chat_wires_exactly_the_general_assistant_suites():
 
 def test_the_registry_offers_the_general_assistant_exactly_the_suites_it_runs():
     """The bug itself: the settings screen offered 8 of these 15."""
-    from app.services.builtin_tool_aliases import alias_group
+    from app.services.builtin_tool_wiring import sub_suite_group
 
     offered = {tool_id for tool_id, agent_only in _registry().items() if not agent_only}
     assert offered == set(GENERAL_ASSISTANT_BUILTIN_GROUP_IDS)
     # Every runtime id is a group or a [DEPRECATED] id of one.
-    assert {alias_group(t) or t for t in GENERAL_ASSISTANT_BUILTIN_TOOL_IDS} == offered
+    assert {sub_suite_group(t) or t for t in GENERAL_ASSISTANT_BUILTIN_TOOL_IDS} == offered
 
 
 def test_the_registry_offers_agents_every_selectable_suite_and_nothing_else():
@@ -614,12 +614,12 @@ def test_the_general_assistant_runs_no_suite_that_acts_as_an_agent():
 
 def test_the_registry_marks_agent_only_exactly_the_suites_that_act_as_the_agent():
     """``workset`` is one of them: an assignment or a chat wires it from the agent's own list."""
-    from app.services.builtin_tool_aliases import alias_group
+    from app.services.builtin_tool_wiring import sub_suite_group
     from app.services.builtin_tools import AGENT_KEYED_BUILTIN_TOOL_IDS
 
     agent_only = {tool_id for tool_id, is_agent_only in _registry().items() if is_agent_only}
     # The backend set also names coordination's [DEPRECATED] ids.
-    assert agent_only == {alias_group(t) or t for t in AGENT_KEYED_BUILTIN_TOOL_IDS} - NOT_OFFERED_BY_A_PICKER
+    assert agent_only == {sub_suite_group(t) or t for t in AGENT_KEYED_BUILTIN_TOOL_IDS} - NOT_OFFERED_BY_A_PICKER
 
 
 @pytest.mark.asyncio

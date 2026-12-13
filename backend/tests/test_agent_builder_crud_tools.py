@@ -27,7 +27,7 @@ import app.services.builtin_tools as builtin_tools_module
 from app.models.agent import Agent
 from app.models.knowledge_base import KnowledgeBase
 from app.services import custom_tool_versioning
-from app.services.builtin_tool_aliases import alias_scoped_functions
+from app.services.builtin_tool_wiring import sub_suite_functions
 from app.tools.base import ToolCall
 
 build_agent_builder_tool = builtin_tools_module.build_agent_builder_tool
@@ -3020,14 +3020,13 @@ async def test_update_agent_accepts_workset_and_refuses_unknown_builtin(monkeypa
     # ``workset`` is a [DEPRECATED] alias of ``coordination``: stored
     # as its group, scoped to the functions it granted.
     assert agent.builtin_tool_ids == ["coordination"]
-    assert agent.builtin_allowed_tools == {"coordination": list(alias_scoped_functions("workset"))}
+    assert agent.builtin_allowed_tools == {"coordination": list(sub_suite_functions("workset"))}
     assert any(c.commits == 1 for c in created)
 
 
-def test_every_registered_group_and_former_id_is_a_valid_builtin_tool_id():
+def test_every_registered_group_and_nothing_else_is_a_valid_builtin_tool_id():
     """The accepted ids are the registry, not a hand-kept tuple (#8827): every
-    group the settings picker sets and every [DEPRECATED] former id."""
-    from app.services.builtin_tool_aliases import BUILTIN_GROUP_ALIASES, RENAMED_BUILTIN_GROUPS
+    group the settings picker sets, and no former id (#5257)."""
     from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
     from app.services.builtin_tools.agent_builder import (
         _VALID_BUILTIN_TOOL_IDS,
@@ -3035,7 +3034,8 @@ def test_every_registered_group_and_former_id_is_a_valid_builtin_tool_id():
     )
 
     groups = {group.id for group in BUILTIN_TOOL_GROUPS}
-    assert set(_VALID_BUILTIN_TOOL_IDS) == groups | set(BUILTIN_GROUP_ALIASES) | set(RENAMED_BUILTIN_GROUPS)
+    assert set(_VALID_BUILTIN_TOOL_IDS) == groups
+    assert not {"web_fetch", "work_items", "agent_builder", "ctem_read", "concierge_orchestrator"} & groups
     assert {"files", "web", "cti", "design", "coordination"} <= set(_VALID_BUILTIN_TOOL_IDS)
     # Advertised: groups only, never a former id.
     assert set(_advertised_builtin_tool_ids()) <= groups
@@ -4534,9 +4534,9 @@ async def test_update_agent_accepts_all_platform_builtin_tool_ids(monkeypatch):
     # ``agent_builder`` is the platform group's builder sub-area.
     assert agent.builtin_tool_ids == ["web", "files", "cti", "platform"]
     assert agent.builtin_allowed_tools == {
-        "files": list(alias_scoped_functions("generate_file")),
+        "files": list(sub_suite_functions("generate_file")),
         "cti": ["stix_bundle_validator"],
-        "platform": list(alias_scoped_functions("agent_builder")),
+        "platform": list(sub_suite_functions("agent_builder")),
     }
 
 

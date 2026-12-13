@@ -37,7 +37,7 @@ from app.models.integration import Integration
 from app.models.knowledge_base import KnowledgeBase
 from app.models.user import User
 from app.services import sub_agent
-from app.services.builtin_tool_aliases import alias_scoped_functions
+from app.services.builtin_tool_wiring import sub_suite_functions
 from app.services.builtin_tools import build_agent_builder_tool, build_sub_agent_tools
 from app.services.builtin_tools.handover import owned_target_resolver, resolve_owned_delegation_target
 from app.services.integration_read_only import READ_ONLY_CONTEXT_KEY, read_only_integration_ids
@@ -208,8 +208,8 @@ async def test_one_create_agent_call_builds_the_complete_emt_agent() -> None:
         # but ``generate_image``.
         assert agent.builtin_tool_ids == ["web", "files"]
         assert agent.builtin_allowed_tools == {
-            "web": list(alias_scoped_functions("web_fetch")),
-            "files": list(alias_scoped_functions("generate_file")),
+            "web": list(sub_suite_functions("web_fetch")),
+            "files": list(sub_suite_functions("generate_file")),
         }
         assert (
             agent.memory_short_term_enabled,

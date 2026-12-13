@@ -92,15 +92,15 @@ def test_the_suite_has_every_tool():
 
 def test_the_suite_is_registered_where_every_builtin_is():
     from app.models.general_assistant_config import DEFAULT_GA_BUILTIN_TOOL_IDS, GENERAL_ASSISTANT_BUILTIN_TOOL_IDS
-    from app.services.builtin_tool_aliases import alias_group, alias_scoped_functions
+    from app.services.builtin_tool_wiring import sub_suite_group, sub_suite_functions
     from app.services.builtin_tool_catalog import build_builtin_tool_catalog
     from app.services.builtin_tools.agent_builder import _VALID_BUILTIN_TOOL_IDS
 
     # A sub-area of the platform group; ``fleets`` is its alias.
     catalog = build_builtin_tool_catalog(include_disabled=True)
     assert {d["name"] for d in catalog["platform"]} >= TOOLS
-    assert alias_group("fleets") == "platform"
-    assert set(alias_scoped_functions("fleets")) == TOOLS
+    assert sub_suite_group("fleets") == "platform"
+    assert set(sub_suite_functions("fleets")) == TOOLS
     assert "fleets" in _VALID_BUILTIN_TOOL_IDS
     assert "fleets" in GENERAL_ASSISTANT_BUILTIN_TOOL_IDS
     assert "fleets" in DEFAULT_GA_BUILTIN_TOOL_IDS

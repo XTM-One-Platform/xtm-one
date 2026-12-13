@@ -13,7 +13,7 @@ from app.models.general_assistant_config import (
     GENERAL_ASSISTANT_BUILTIN_TOOL_IDS,
     general_assistant_turn_tools,
 )
-from app.services.builtin_tool_aliases import PLATFORM_ADMIN_FUNCTIONS, alias_group, caller_may_run
+from app.services.builtin_tool_wiring import PLATFORM_ADMIN_FUNCTIONS, sub_suite_group, caller_may_run
 
 #: The default set as groups (the consolidation assessment, section 8, with
 #: Sam's decision 2: the platform group stays on by default).
@@ -33,7 +33,7 @@ PINNED_GROUPS = {
 
 
 def _groups(ids):
-    return {alias_group(tool_id) or tool_id for tool_id in ids}
+    return {sub_suite_group(tool_id) or tool_id for tool_id in ids}
 
 
 def _ctem():
@@ -74,7 +74,7 @@ def test_the_migration_adds_what_the_default_set_gained():
     migration = _migration()
     assert set(migration.ADDED_TOOL_IDS) <= set(DEFAULT_GA_BUILTIN_TOOL_IDS)
     for tool_id, group in migration.ADDED_TOOL_IDS.items():
-        assert (alias_group(tool_id) or tool_id) == group
+        assert (sub_suite_group(tool_id) or tool_id) == group
 
 
 def test_the_migration_appends_the_missing_tools_once():
