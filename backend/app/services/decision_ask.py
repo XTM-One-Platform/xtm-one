@@ -242,8 +242,9 @@ def keep_composed_ask_readable(
         out = with_full_context(out, readable_full)
     options = out.get("options")
     if isinstance(options, list):
-        theirs = {str(o.get("key")): o for o in given.get("options") or [] if isinstance(o, dict)}
+        theirs = [o for o in given.get("options") or [] if isinstance(o, dict)]
         kept_options: list[Any] = []
+        dropped: dict[str, str] = {}
         for option in options:
             if not isinstance(option, dict):
                 kept_options.append(option)
@@ -252,17 +253,46 @@ def keep_composed_ask_readable(
             if not found:
                 kept_options.append(option)
                 continue
-            own = theirs.get(str(option.get("key")))
+            own = _own_option(option, theirs)
             if own is not None and not unreadable_reasons(_option_text(own)):
                 _said("options", _option_text(option), found, "replaced by the option you wrote")
                 kept_options.append({**option, "label": own.get("label"), "effect": own.get("effect")})
             else:
                 _said("options", _option_text(option), found, "dropped")
+                dropped[str(option.get("key"))] = f"'{fit(_option_text(option), 80)}' held {'; '.join(found)}"
         out["options"] = kept_options
         keys = {str(o.get("key")) for o in kept_options if isinstance(o, dict)}
-        if out.get("recommendation") is not None and str(out["recommendation"]) not in keys:
+        recommended = out.get("recommendation")
+        if recommended is not None and str(recommended) not in keys:
             out.pop("recommendation", None)
+            if str(recommended) in dropped:
+                # The refusal that follows names this cause, never a missing recommendation (#5306).
+                warnings.append(f"{RECOMMENDATION_DROPPED_LEAD}: {dropped[str(recommended)]}")
     return out, warnings
+
+
+#: The warning :func:`keep_composed_ask_readable` writes when the option the ask recommends is left off the card.
+RECOMMENDATION_DROPPED_LEAD = "The recommended option was left off the card because the platform text it carried"
+
+_KEY_PREFIX = re.compile(r"^\s*\(?[A-Ha-h1-8][.):]\s+")
+
+
+def _label_key(value: object) -> str:
+    return " ".join(_KEY_PREFIX.sub("", str(value or "")).split()).casefold()
+
+
+def _own_option(option: dict[str, Any], theirs: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The agent's option a composed *option* was built from: same label, else same key (#5306).
+
+    A composer may rewrite the keys (a CTEM validation card renames them A, B, C...), so the key
+    alone finds the wrong option or none; the label survives the rewrite (a letter prefix dropped).
+    """
+    label = _label_key(option.get("label"))
+    same_label = [o for o in theirs if label and _label_key(o.get("label")) == label]
+    if len(same_label) == 1:
+        return same_label[0]
+    key = str(option.get("key"))
+    return next((o for o in theirs if str(o.get("key")) == key), None)
 
 
 def _refuse_unreadable(field: str, text: str) -> None:
