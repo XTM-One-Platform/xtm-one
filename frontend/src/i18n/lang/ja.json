@@ -3768,6 +3768,7 @@
   "Maximum wall-clock time for the entire evaluation job. The worker will kill the job if exceeded.": "評価ジョブ全体の最大実時間。超過した場合、ワーカーがジョブを強制終了します。",
   "Media Assets": "メディアアセット",
   "Medium": "中期",
+  "Medium severity": "中",
   "Medium (priority)": "中",
   "Medium and up": "中以上",
   "Medium-term Memory": "中期メモリ",
