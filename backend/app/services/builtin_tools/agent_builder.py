@@ -58,14 +58,6 @@ from app.core.utils import (
 from app.models.assignment import new_trigger_config
 from app.models.general_assistant_config import MAX_ITERATIONS_CEILING
 from app.services.assignment_activation_check import describe_check as _describe_gate_check
-from app.services.builtin_tool_aliases import (
-    BUILTIN_GROUP_ALIASES,
-    RENAMED_BUILTIN_GROUPS,
-    alias_group,
-    current_group_id,
-    describe_builtin_tool_id,
-    is_former_builtin_id,
-)
 from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
 from app.services.element_scope import ScopeEnforcementError, parse_scope_enforcement
 from app.services.handover_types import is_legacy_handover_map
@@ -2544,16 +2536,13 @@ def _registry_builtin_tool_ids() -> tuple[str, ...]:
     """Every built-in id an agent may carry, read from the registry.
 
     Each group of ``BUILTIN_TOOL_GROUPS`` (the ids the agent settings picker
-    sets and ``get_agent`` reports), then each [DEPRECATED] former id of
-    ``BUILTIN_GROUP_ALIASES`` and each renamed id of ``RENAMED_BUILTIN_GROUPS``
-    (still accepted, stored as its group, never advertised). Derived, never
-    hand-kept: a hand-kept tuple written before the built-in tools consolidation refused ``files``, ``web``, ``cti``,
+    sets and ``get_agent`` reports), nothing else (#5257: a former id is
+    refused). Derived, never hand-kept: a hand-kept tuple written before the
+    built-in tools consolidation refused ``files``, ``web``, ``cti``,
     ``design`` and ``coordination``, so an API caller could not set them and
     a ``builtin_tool_ids`` write silently dropped them (#8827).
     """
-    return tuple(
-        dict.fromkeys([*(group.id for group in BUILTIN_TOOL_GROUPS), *BUILTIN_GROUP_ALIASES, *RENAMED_BUILTIN_GROUPS])
-    )
+    return tuple(dict.fromkeys(group.id for group in BUILTIN_TOOL_GROUPS))
 
 
 # Built-in tool ids the platform recognizes: the single list update_agent,
@@ -2574,36 +2563,24 @@ _FEATURE_GATED_BUILTIN_TOOL_IDS: dict[str, FeatureFlag] = {
 }
 
 
-def _builtin_group(tool_id: str) -> str:
-    """*tool_id* as the group it stands for: a [DEPRECATED] former id names its group."""
-    return alias_group(tool_id) or current_group_id(tool_id)
-
-
 def _apply_builtin_binding_mode(current: list[str], given: list[str], mode: str) -> list[str]:
     """The built-in ids an agent carries once *given* is applied in *mode*.
 
-    ``replace`` makes *given* the set; ``add`` appends each id whose group the
-    agent does not already carry; ``remove`` drops every stored id whose group
-    *given* names (a former id removes its group).
+    ``replace`` makes *given* the set; ``add`` appends each id the agent does
+    not already carry; ``remove`` drops every stored id *given* names.
     """
     if mode == "add":
-        carried = {_builtin_group(t) for t in current}
-        out = list(current)
-        for tool_id in given:
-            if _builtin_group(tool_id) not in carried:
-                carried.add(_builtin_group(tool_id))
-                out.append(tool_id)
-        return out
+        return list(dict.fromkeys([*current, *given]))
     if mode == "remove":
-        dropped = {_builtin_group(t) for t in given}
-        return [t for t in current if _builtin_group(t) not in dropped]
+        dropped = set(given)
+        return [t for t in current if t not in dropped]
     return list(dict.fromkeys(given))
 
 
 def _describe_builtin_change(before: list[str], after: list[str]) -> str:
     """The built-in groups a write added and removed, as one read-back sentence."""
-    groups_before = list(dict.fromkeys(_builtin_group(t) for t in before))
-    groups_after = list(dict.fromkeys(_builtin_group(t) for t in after))
+    groups_before = list(dict.fromkeys(before))
+    groups_after = list(dict.fromkeys(after))
     added = [g for g in groups_after if g not in groups_before]
     removed = [g for g in groups_before if g not in groups_after]
     parts = []
@@ -2618,7 +2595,7 @@ def _describe_builtin_change(before: list[str], after: list[str]) -> str:
 
 
 def _advertised_builtin_tool_ids() -> tuple[str, ...]:
-    """``_VALID_BUILTIN_TOOL_IDS`` minus the former ids, Platform Health's internal group (#1943)
+    """``_VALID_BUILTIN_TOOL_IDS`` minus Platform Health's internal group (#1943)
     and the ids whose feature flag is off."""
     from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
 
@@ -2626,8 +2603,7 @@ def _advertised_builtin_tool_ids() -> tuple[str, ...]:
     return tuple(
         tool_id
         for tool_id in _VALID_BUILTIN_TOOL_IDS
-        if not is_former_builtin_id(tool_id)
-        and tool_id not in internal
+        if tool_id not in internal
         and (
             tool_id not in _FEATURE_GATED_BUILTIN_TOOL_IDS
             or is_feature_enabled(_FEATURE_GATED_BUILTIN_TOOL_IDS[tool_id])
@@ -5296,7 +5272,7 @@ def build_agent_builder_tool(
                 f"  • Integration lending: {_fmt_integration_lending()}",
                 f"  • Integration template bindings: {_fmt_list(_g('integration_template_bindings', None))}",
                 f"  • Integration template read-only: {_fmt_list(_g('integration_template_read_only', None))}",
-                f"  • Built-in tools: {_fmt_list([describe_builtin_tool_id(t) for t in (_g('builtin_tool_ids', None) or [])] or None)}",
+                f"  • Built-in tools: {_fmt_list(list(_g('builtin_tool_ids', None) or []) or None)}",
                 f"  • Tool deny list: {_fmt_list(_g('tool_deny_list', None))}",
                 f"  • Integration allowed tools: {_fmt_json(_g('integration_allowed_tools', None))}"
                 + (
@@ -7001,15 +6977,10 @@ def build_agent_builder_tool(
                 record_person_scope(agent, _ba_before)
                 updated.append("builtin_allowed_tools")
 
-            # A [DEPRECATED] built-in id is stored as its group.
             if {"builtin_tool_ids", "builtin_allowed_tools"}.intersection(updated):
                 from app.services.builtin_allowed_tools import not_enabled_written_or_pruned
-                from app.services.builtin_tool_aliases import canonical_builtin_selection, fold_builtin_selection
 
-                fold_builtin_selection(agent)
-                _ba_refusal = not_enabled_written_or_pruned(
-                    agent, canonical_builtin_selection(list(agent.builtin_tool_ids or []), _ba_stored)[1]
-                )
+                _ba_refusal = not_enabled_written_or_pruned(agent, _ba_stored or None)
                 if _ba_refusal:
                     return f"Error: {_ba_refusal}"
 
