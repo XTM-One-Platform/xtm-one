@@ -192,7 +192,10 @@ Common rules:
   with no open needs_human `ctem:` item of the case (a decision flagged stale
   by a retarget does not count), no armed `ctem-loop-reminder:` timer and no case event for
   `CTEM_CASE_STALL_HOURS` (default 6), once per stall window, and the owning
-  fleet re-runs its loop; every loop run ends on an ask to a named person with a
+  fleet re-runs its loop. A case no loop run worked for one window (in its
+  state for as long) is raised the same way whatever its case events, so a
+  run that ended on a refused gate card never leaves it silent while its
+  signals keep joining it; every loop run ends on an ask to a named person with a
   deadline, an armed reminder, or a terminal state. A deferred or not-validated
   answer records when to ask again and arms `ctem-loop-reminder:<case id>`. A
   case opened from a signal starts with an owner (`services/ctem_case_owner.py`):
@@ -757,19 +760,18 @@ the plan, `true` writes it) and the primary assets are reconciled with the
 company-managed OpenCRQ's supporting assets, read with a token minted for
 that administrator:
 
-- a primary asset of another source whose name matches exactly one OpenCRQ
-  primary asset (case-insensitive) IS that primary asset (#5263: one entity,
-  two sources, no link written); several matches are reported as `ambiguous`,
-  never picked;
+- a primary asset with no `opencrq_asset_id` whose name matches exactly one asset
+  (case-insensitive) is linked to it; several matches are reported as
+  `ambiguous`, never picked;
 - profile to OpenCRQ: a linked primary asset's criticality is written to the asset
   (`low`, `medium`, `high`, `critical` -> `very_high`) when they differ;
 - OpenCRQ to profile: a `very_high` asset no primary asset names joins the profile
   as a `critical` primary asset linked to it;
 - a primary asset whose asset OpenCRQ no longer holds is reported
   (`not_in_opencrq`) and kept;
-- a typed primary asset never becomes an OpenCRQ row: it keeps its `manual`
-  record next to the OpenCRQ one (#5263; `opencrq_asset_id` was removed, a row
-  saved before provenance with only that key migrated to an `opencrq` record);
+- a link never makes a typed primary asset an OpenCRQ row: it stays `manual` with
+  `opencrq_asset_id` as a link (only a row with no `source` at all, saved
+  before provenance, reads as an OpenCRQ row);
 - a synced primary asset whose pushed criticality falls below the primary-asset sync's
   `min_criticality` becomes a typed row linked to its asset
   (`kept_below_sync_threshold`), so the sync never removes a primary asset for a
