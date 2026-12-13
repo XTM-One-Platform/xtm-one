@@ -245,16 +245,35 @@ FILE_MARKER = re.compile(
 )
 
 
+_UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+
+#: A Markdown image of a platform file: ``![alt](/api/v1/chat/files/<id>/download)``
+#: (the relative path the screenshot and chart tools hand the agent) or
+#: ``![alt](file:<id>)``. A chat platform cannot load the relative path, so its
+#: reader saw the alt text alone: the image goes out as a file of the reply.
+FILE_IMAGE = re.compile(
+    r"!\[[^\]\n]*\]\(\s*<?(?:/api/v1/chat/files/(" + _UUID + r")/download"
+    r"|file:(" + _UUID + r"))>?(?:\s+\"[^\"\n]*\")?\s*\)",
+    re.IGNORECASE,
+)
+
+
 def split_file_markers(text: str) -> tuple[str, list[str]]:
-    """*text* without its ``[[FILE:id]]`` markers, and the ids they name in order, each once."""
+    """*text* without its file markers, and the ids they name in order, each once.
+
+    A marker is a ``[[FILE:id]]`` or a Markdown image of a platform file
+    (:data:`FILE_IMAGE`); both name a file sent with the reply.
+    """
     ids: list[str] = []
-    for match in FILE_MARKER.finditer(text or ""):
-        file_id = match.group(1).lower()
+    matches = [(m.start(), m.group(1)) for m in FILE_MARKER.finditer(text or "")]
+    matches += [(m.start(), m.group(1) or m.group(2)) for m in FILE_IMAGE.finditer(text or "")]
+    for _start, raw in sorted(matches):
+        file_id = raw.lower()
         if file_id not in ids:
             ids.append(file_id)
     if not ids:
         return text, []
-    stripped = FILE_MARKER.sub("", text)
+    stripped = FILE_IMAGE.sub("", FILE_MARKER.sub("", text))
     stripped = re.sub(r"[ \t]+\n", "\n", stripped)
     return re.sub(r"\n{3,}", "\n\n", stripped).strip(), ids
 
