@@ -11,6 +11,11 @@ describe("finding detail (#5293)", () => {
     expect(softwareName({ software_vendor: "google", software_product: "" })).toBe("");
   });
 
+  it("reads the server's readable software name first", () => {
+    expect(softwareName({ software: "Google Chrome", software_vendor: "google", software_product: "chrome" })).toBe("Google Chrome");
+    expect(softwareName({ software: " ", software_vendor: "google", software_product: "chrome" })).toBe("google chrome");
+  });
+
   it("links a CVE and a GitHub advisory to their public record, nothing else", () => {
     expect(advisoryHref("CVE-2026-74985")).toBe("https://www.cve.org/CVERecord?id=CVE-2026-74985");
     expect(advisoryHref("cve-2026-74985")).toBe("https://www.cve.org/CVERecord?id=CVE-2026-74985");

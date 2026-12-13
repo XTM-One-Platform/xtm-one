@@ -39,6 +39,8 @@ from typing import Any
 from sqlalchemy import and_, delete, false, func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.software_names import display_software
+
 logger = logging.getLogger(__name__)
 
 _CVE = re.compile(r"^CVE-\d{4}-\d{4,}$", re.IGNORECASE)
@@ -236,7 +238,7 @@ def main_value(finding: Mapping[str, Any]) -> str:
     if _CVE.match(key):
         # #5293: the affected software is named with its version, so a reader knows what the CVE hits.
         version = str(finding.get("installed_version") or "").strip()
-        product = str(finding.get("software_product") or "").strip()
+        product = display_software(finding.get("software_vendor"), finding.get("software_product"))
         return " ".join(part for part in (key, product, version) if part)
     if kind == "secret":
         # Never a server word for a secret without a title: the client labels the kind (UX A1 on #5245).
@@ -358,6 +360,7 @@ class FindingRow:
                 "kind": self.kind,
                 "title": self.title,
                 "installed_version": self.installed_version,
+                "software_vendor": self.software_vendor,
                 "software_product": self.software_product,
                 "secret_fingerprint": self.secret_fingerprint,
                 "identity_keys": list(self.identity_keys),
@@ -1024,6 +1027,8 @@ async def open_by_provider(db: AsyncSession, organization_id: uuid.UUID) -> dict
 def to_dict(row: Any) -> dict[str, Any]:
     out = _row_dict(row)
     out["main_value"] = main_value(out)  # #5242: the primary line of every findings list
+    # #5293: the software it hits, readable (Defender names it ``google`` / ``chrome``); null: none named.
+    out["software"] = display_software(out.get("software_vendor"), out.get("software_product")) or None
     out["title_bare"] = bare_title(out)  # #5245: the caption under it, never ending on the asset
     return out
 

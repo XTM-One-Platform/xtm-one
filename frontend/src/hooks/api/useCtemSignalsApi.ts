@@ -971,6 +971,8 @@ export interface ExposureFindingRow {
   /** The affected software as its source names it (#5293). */
   software_vendor?: string | null;
   software_product?: string | null;
+  /** #5293: the software it hits, readable (`Google Chrome`); null: none named. */
+  software?: string | null;
   cwes?: string[] | null;
   identity_keys?: string[] | null;
 }

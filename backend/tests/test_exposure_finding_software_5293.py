@@ -15,6 +15,7 @@ from typing import Any
 
 from app.services import ctem_code_findings as code
 from app.services import exposure_findings as ef
+from app.services.software_names import display_software
 
 
 def _defender_row(**over: Any) -> ef.FindingRow:
@@ -48,8 +49,8 @@ def test_a_defender_finding_keeps_the_vendor_and_software_it_hits() -> None:
 
 def test_the_main_value_names_the_cve_the_software_and_its_version() -> None:
     row = _defender_row()
-    assert row.stored_main_value() == "CVE-2026-74985 chrome 151.0.0.0"
-    assert row.values()["main_value"] == "CVE-2026-74985 chrome 151.0.0.0"
+    assert row.stored_main_value() == "CVE-2026-74985 Google Chrome 151.0.0.0"
+    assert row.values()["main_value"] == "CVE-2026-74985 Google Chrome 151.0.0.0"
 
 
 def test_a_cve_without_software_or_version_keeps_what_it_has() -> None:
@@ -77,7 +78,24 @@ def test_the_api_row_carries_the_software() -> None:
     out = ef.to_dict(stored)
     assert out["software_vendor"] == "google"
     assert out["software_product"] == "chrome"
-    assert out["main_value"] == "CVE-2026-74985 chrome 151.0.0.0"
+    assert out["main_value"] == "CVE-2026-74985 Google Chrome 151.0.0.0"
+    assert out["software"] == "Google Chrome"
+
+
+def test_a_lower_case_software_id_reads_as_its_name() -> None:
+    """Defender names software by lower-case ids: the Finding column reads them as words (Sam, 13 Dec 2026)."""
+    assert display_software("google", "chrome") == "Google Chrome"
+    assert display_software("videolan", "vlc_media_player") == "Videolan VLC Media Player"
+    assert display_software("microsoft", "microsoft_edge") == "Microsoft Edge"
+    assert display_software("oracle", "jdk") == "Oracle JDK"
+    assert display_software("Microsoft Corporation", "Microsoft Teams") == "Microsoft Teams"
+    assert display_software("Mozilla", "Firefox") == "Mozilla Firefox"
+
+
+def test_a_package_without_vendor_keeps_its_spelling() -> None:
+    assert display_software(None, "lodash") == "lodash"
+    assert display_software("", "@babel/core") == "@babel/core"
+    assert display_software("google", "") == ""
 
 
 def test_a_search_on_the_software_name_matches_the_finding() -> None:

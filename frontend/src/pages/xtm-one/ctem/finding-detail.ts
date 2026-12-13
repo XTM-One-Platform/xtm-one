@@ -25,6 +25,8 @@ export interface FindingDetailFields {
   fixed_version?: string | null;
   software_vendor?: string | null;
   software_product?: string | null;
+  /** The software it hits as the server names it, readable (`Google Chrome`); null: none named. */
+  software?: string | null;
   cwes?: string[] | null;
   source_link?: string | null;
   identity_keys?: string[] | null;
@@ -55,8 +57,13 @@ export function safeHref(link: string | null | undefined): string | null {
   return /^https?:\/\//i.test(value) ? value : null;
 }
 
-/** The software line of a finding: vendor and product, the vendor dropped when the product already starts with it. */
-export function softwareName(f: Pick<FindingDetailFields, "software_vendor" | "software_product">): string {
+/**
+ * The software line of a finding: the server's readable name (`Google Chrome` for Defender's `google` / `chrome`),
+ * else vendor and product, the vendor dropped when the product already starts with it.
+ */
+export function softwareName(f: Pick<FindingDetailFields, "software" | "software_vendor" | "software_product">): string {
+  const named = (f.software ?? "").trim();
+  if (named) return named;
   const product = (f.software_product ?? "").trim();
   const vendor = (f.software_vendor ?? "").trim();
   if (!product) return "";
