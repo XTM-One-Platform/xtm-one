@@ -46,6 +46,7 @@ import {
   caseWhyNowReasons,
   caseWhyTiles,
 } from "./case-why";
+import { CaseExposureTile } from "./CaseExposureRead";
 import { CtemWidgetHeader } from "./CtemWidgetHeader";
 import { FACT_TILE_CLASS } from "./fact-tile";
 import { useCaseAttentionWeights } from "./useCaseAttentionWeights";
@@ -229,15 +230,30 @@ export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseDetail; now
           <ul className="flex min-w-0 flex-wrap gap-2" aria-label={t_i18n("Facts")} data-testid="ctem-case-why-tiles">
             {tiles.map((fact) => {
               const tile = factTile(fact, t_i18n, intl.locale);
+              const face = (
+                <>
+                  <CaseIcon name={FACT_ICON[fact.key]} className="text-default-secondary" />
+                  <span className="content-caption text-default-secondary">{tile.label}</span>
+                  <span className="content-base font-medium">{tile.value}</span>
+                </>
+              );
+              // The Exposure tile opens what was read for its verdict (#5355).
+              if (fact.key === "exposure") {
+                return (
+                  <li key={fact.key} className="flex min-w-0" data-testid={`ctem-case-why-tile-${fact.key}`}>
+                    <CaseExposureTile read={c.exposure_read} label={tile.label}>
+                      {face}
+                    </CaseExposureTile>
+                  </li>
+                );
+              }
               return (
                 <li
                   key={fact.key}
                   className={cn("flex min-w-0 items-center gap-2 px-3 py-2", FACT_TILE_CLASS)}
                   data-testid={`ctem-case-why-tile-${fact.key}`}
                 >
-                  <CaseIcon name={FACT_ICON[fact.key]} className="text-default-secondary" />
-                  <span className="content-caption text-default-secondary">{tile.label}</span>
-                  <span className="content-base font-medium">{tile.value}</span>
+                  {face}
                 </li>
               );
             })}
