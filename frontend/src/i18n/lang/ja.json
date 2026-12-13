@@ -24722,6 +24722,8 @@
   "owner (PIR field)": "担当者",
   "review cadence (PIR field)": "レビュー頻度",
   "Not relevant by any rule: the score is under its bar and no intelligence requirement reaches its own.": "どのルールでも関連しません: スコアはしきい値未満で、しきい値に達するインテリジェンス要件もありません。",
+  "No qualifying rule recorded.": "該当ルールは記録されていません。",
+  "The analyst marked it relevant without recording the rule that qualified it.": "アナリストは該当ルールを記録せずに関連ありと判定しました。",
   "Why this threat is relevant to us": "この脅威が当社に関連する理由",
   "Relevance {score} against a bar of {bar}.": "関連度 {score}（しきい値 {bar}）。",
   "No relevance score recorded.": "関連度スコアは記録されていません。",
