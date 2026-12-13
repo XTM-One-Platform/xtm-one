@@ -140,7 +140,7 @@ _PARTIAL_READ = re.compile(
 _CLEANUP = re.compile(r"\b(?:reject|rejects|clean|cleanup|do not run|don't run|discard|abandon)\b", re.I)
 _MANUAL = re.compile(r"\b(?:manual|manually|by hand)\b", re.I)
 _COMPLETE = re.compile(r"\b(?:complete|completes|completion|build|builds|payloads?)\b", re.I)
-#: A plain launch of the scenario: never offered on a not-playable card (#2468), whoever wrote it.
+#: A plain launch of the scenario: kept on every validation card, a not-playable one included (#5322).
 _LAUNCH = re.compile(r"^\s*(?:launch|run|play|start)\b", re.I)
 #: An option that runs the scenario in any wording, read from its label and effect (#5091): "Swap in decoys,
 #: then validate", "Use local-only versions", "Validate the 6 safe steps only". A cleanup, a manual validation,
@@ -165,10 +165,10 @@ _NEGATED_RUN = re.compile(
 _DISABLED_SUFFIX = " (disabled)"
 _FREE_DISABLED = re.compile(r"\s*\(\s*disabled\b[^)]*\)\s*$", re.I)
 #: The intent each stock not-playable option carries, by its key in :data:`NOT_PLAYABLE_OPTIONS`.
-_STOCK_INTENT = {"A": "complete", "B": "manual", "C": "cleanup", "L": "launch"}
+_STOCK_INTENT = {"A": "complete", "B": "manual", "C": "cleanup", "L": "launch", "R": "launch"}
 #: Which stock option a card short of room keeps first (#4587): the exit that stops and cleans up, then the
 #: manual validation, then the completion that builds payloads, the least needed on a not-playable card.
-_STOCK_NEED = {"L": -1, "V": 0, "C": 1, "B": 2, "A": 3}
+_STOCK_NEED = {"L": -1, "V": 0, "C": 1, "R": 1.5, "B": 2, "A": 3}
 #: A letter an agent put before its label (``(C) Do not run``, ``B. Validate``): keys are rewritten by position.
 _LETTER_PREFIX = re.compile(r"^\s*(?:\(?[A-H]\)|[A-H][.:)])\s+")
 #: A sentence a shortened text keeps first: a figure or a request to the person deciding (#2749).
@@ -189,12 +189,20 @@ PARTIAL_LEAD = "Partial scenario:"
 PARTIAL_QUESTION = "The scenario tests part of the threat: how should the case be validated?"
 #: What a partial launch says it is (#4817): never a full validation of the threat.
 PARTIAL_RUN = "A run validates only the playable part, never the whole threat."
+#: The stock run of a scenario that is not playable (#5322): validation is advice, never a block, so the card
+#: always offers a run of the scenario as it stands (placeholders, the operator's own edits in OpenAEV included).
+RUN_AS_IS_LABEL = "Run the scenario as it is"
+#: What :data:`RUN_AS_IS_LABEL` does, before the untested part :func:`_launch_effect` adds (#5322).
+RUN_AS_IS_EFFECT = (
+    "Launch the scenario in OpenAEV as it stands now; a placeholder step tests nothing. The operator may "
+    "complete it by hand in OpenAEV before running."
+)
 #: An OpenAEV scenario page, with or without the tenant segment.
 _SCENARIO_URL = re.compile(
     r"^https?://[^\s/?#]+(?:/[A-Za-z0-9._-]+)*/scenarios/([0-9a-fA-F-]{36})(?:/[A-Za-z0-9._-]*)?$"
 )
 
-#: The options of a card whose scenario is not playable (#2468): never a plain launch.
+#: The options of a card whose scenario is not playable (#2468); the run as it is is added beside them (#5322).
 NOT_PLAYABLE_OPTIONS: tuple[dict[str, str], ...] = (
     {
         "key": "A",
@@ -938,6 +946,16 @@ def partial_launch_option(found: Mapping[str, Any]) -> dict[str, str]:
     }
 
 
+def run_as_is_option(found: Mapping[str, Any]) -> dict[str, str]:
+    """The stock run of a scenario that is not playable, as it stands (pure, #5322).
+
+    Offered on every not-playable card: after a completion pass that left placeholders, or once the
+    operator completed the scenario by hand in OpenAEV, a run is never out of reach. Its effect names
+    what it does not test (:func:`_launch_effect`).
+    """
+    return {"key": "R", "label": RUN_AS_IS_LABEL, "effect": _launch_effect(RUN_AS_IS_EFFECT, found)}
+
+
 def _launch_effect(effect: str, found: Mapping[str, Any]) -> str:
     """*effect* of a launch option, then what it does not test, said once (pure, #4817)."""
     from app.services.decision_ask import MAX_EFFECT_CHARS, fit
@@ -1201,7 +1219,8 @@ def _stock_launch_wanted(given: list[Mapping[str, Any]], ask: Mapping[str, Any],
     return not any(
         str(o.get("key")) == recommended and _runs(o)
         for o in (ask.get("options") or [])
-        if isinstance(o, Mapping) and recommended
+        # #5322: the stock run an earlier pass wrote and recommended is the platform's, never the agent's.
+        if isinstance(o, Mapping) and recommended and not _is_stock_launch(o)
     )
 
 
@@ -1290,8 +1309,11 @@ def _guarded_effect(steps: list[dict[str, str]], effect: str) -> str:
 
 
 def _is_stock_launch(option: Mapping[str, Any]) -> bool:
-    """Whether *option* is the partial launch the platform wrote on an earlier pass (pure, #4817)."""
-    return str(option.get("label") or "").startswith("Play the ") and PARTIAL_RUN in str(option.get("effect") or "")
+    """Whether *option* is a stock launch the platform wrote on an earlier pass (pure, #4817, #5322)."""
+    label = str(option.get("label") or "")
+    return (label.startswith("Play the ") or label == RUN_AS_IS_LABEL) and PARTIAL_RUN in str(
+        option.get("effect") or ""
+    )
 
 
 def can_complete(found: Mapping[str, Any] | None) -> bool:
@@ -1307,20 +1329,22 @@ def can_complete(found: Mapping[str, Any] | None) -> bool:
     return bool(gap["emulable"] or gap["disabled"])
 
 
-def _partial_given(options: list[Mapping[str, Any]], found: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    """The agent options a partial card keeps (pure, #4817): launches stay, a completion only while one can add."""
-    completable = can_complete(found)
-    return [o for o in options if not _is_stock_launch(o) and (completable or _intent(o) != "complete")]
+def _agent_given(options: list[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The agent options a validation card keeps (pure, #4817, #5322): every one but a stock launch an earlier
+    pass wrote. The agent's launches and its own completion stay whatever the scenario records: only the
+    stock completion depends on :func:`can_complete`, so the gate never loops by itself."""
+    return [o for o in options if not _is_stock_launch(o)]
 
 
-def _fallback(options: list[dict[str, Any]], partial: Mapping[str, Any] | None) -> str | None:
-    """The recommendation when the agent's is not on the card: never the cleanup (pure, #4817).
+def _fallback(options: list[dict[str, Any]], scenario: Mapping[str, Any] | None) -> str | None:
+    """The recommendation when the agent's is not on the card: never the cleanup (pure, #4817, #5322).
 
-    The completion when the card offers it (it is offered only while it can add a payload), else on a
-    partial card the launch of the playable part, then the manual validation, then the first option that is
-    no cleanup.
+    While a completion can still add a payload (:func:`can_complete`), the completion first (advice:
+    complete first), then the run, then the manual validation; after a completion pass, the run of the
+    scenario as it is first. Else the first option that is no cleanup.
     """
-    order = ["complete"] + (["launch"] if partial is not None else []) + ["manual"]
+    completable = scenario is None or can_complete(scenario)
+    order = ["complete", "launch", "manual"] if completable else ["launch", "manual", "complete"]
     for intent in order:
         found = next((str(o["key"]) for o in options if _intent(o) == intent), None)
         if found is not None:
@@ -1359,7 +1383,7 @@ def _patch_options(
 ) -> tuple[list[dict[str, Any]], str | None]:
     """The options of a not-playable card of a patch case and its recommendation.
 
-    Pure (#2683, #2749). Every agent option but a plain launch (#2468) is kept, in its order, its key
+    Pure (#2683, #2749). Every agent option, its launches included (#5322), is kept, in its order, its key
     rewritten A, B, C..., a letter prefix of its label dropped, and its effect
     saying whether its pass closes the case (remediation evidence such as a
     version read closes it; a cleanup or a validation does not). A stock
@@ -1393,35 +1417,28 @@ def _patch_options(
         for o in (ask.get("options") or [])
         if isinstance(o, Mapping)
         and (o.get("label"), o.get("effect")) not in standard
-        and (partial is not None or _intent(o) != "launch")
     ]
-    if partial is not None:
-        # #4817: a scenario playable in part keeps its launches; a completion only while one can add.
-        given = _partial_given(given, partial)
-    given = given[:MAX_OPTIONS]
+    # #4817, #5322: every agent option stays, its launches included, partial or not playable alike.
+    given = _agent_given(given)[:MAX_OPTIONS]
     covered = {_intent(o) for o in given}
     closing = any(_closes_patch_case(o) for o in given)
     # #4908: an agent option that already reads the installed version or build is the version check: the stock
     # one is never added beside it with the opposite outcome.
     reads = any(_reads_version(o) for o in given)
+    run = _stock_run(given, ask, scenario, partial)
     wanted = (
-        ([partial_launch_option(partial)] if partial is not None and _stock_launch_wanted(given, ask, partial) else [])
+        (run if partial is not None else [])
         + ([] if closing or reads else [VERSION_CHECK_OPTION])
-        + [
-            completion_option(scenario) if _STOCK_INTENT[o["key"]] == "complete" else o
-            for o in NOT_PLAYABLE_OPTIONS
-            if _STOCK_INTENT[o["key"]] not in covered
-            and (partial is None or _STOCK_INTENT[o["key"]] != "complete" or can_complete(partial))
-        ]
+        + _with_run(_stock_set(covered, scenario), [] if partial is not None else run)
     )
     stock = _fit_stock(wanted, MAX_OPTIONS - len(given))
     keys = iter("ABCDEFGH")
     options = [_agent_option(option, next(keys)) for option in given]
-    if partial is not None:
+    if scenario is not None:
         options = [
-            {**o, "effect": _launch_effect(o["effect"], partial)} if _intent(o) == "launch" else o for o in options
+            {**o, "effect": _launch_effect(o["effect"], scenario)} if _intent(o) == "launch" else o for o in options
         ]
-        options = [_guard_unsafe(o, source, partial) for source, o in zip(given, options, strict=True)]
+        options = [_guard_unsafe(o, source, scenario) for source, o in zip(given, options, strict=True)]
     recommended = str(ask.get("recommendation") or "")
     recommendation: str | None = None
     for source, option in zip(given, options, strict=True):
@@ -1450,7 +1467,70 @@ def _patch_options(
         elif _STOCK_INTENT[option["key"]] != "cleanup":
             effect = fit(effect.rstrip(".") + PATCH_NOT_CLOSING, MAX_EFFECT_CHARS)
         options.append({**option, "key": key, "effect": effect})
-    return options, recommendation or _fallback(options, partial)
+    # #2970: on a patch case the passive version read-back is advised before a payload build.
+    version = next(
+        (o["key"] for o in options if o["label"] == VERSION_CHECK_OPTION["label"] and not version_check_failed), None
+    )
+    return options, _complete_first(options, given, recommendation, scenario, partial, first=version) or _fallback(
+        options, scenario
+    )
+
+
+def _complete_first(
+    options: list[dict[str, Any]],
+    given: list[Mapping[str, Any]],
+    recommendation: str | None,
+    scenario: Mapping[str, Any] | None,
+    partial: Mapping[str, Any] | None,
+    *,
+    first: str | None = None,
+) -> str | None:
+    """*recommendation*, or *first* (a patch case's version check) else the completion, when it recommends a
+    run of a not-playable scenario a completion can still add payloads to (pure, #5322: advice, complete
+    first; the run stays on the card).
+
+    After a completion pass, on a partial card, or when the card offers no completion, the agent's choice wins.
+    """
+    if recommendation is None or partial is not None or scenario is None or not can_complete(scenario):
+        return recommendation
+    chosen = next((o for o in options if o["key"] == recommendation), None)
+    source = next((s for s, o in zip(given, options, strict=False) if o["key"] == recommendation), chosen)
+    if chosen is None or not (_runs(source or chosen) or _intent(chosen) == "launch"):
+        return recommendation
+    return first or next((str(o["key"]) for o in options if _intent(o) == "complete"), recommendation)
+
+
+def _stock_set(covered: set[str | None], scenario: Mapping[str, Any] | None) -> list[dict[str, str]]:
+    """The stock not-playable options no agent option covers, the completion only while it can add (pure)."""
+    return [
+        completion_option(scenario) if _STOCK_INTENT[o["key"]] == "complete" else dict(o)
+        for o in NOT_PLAYABLE_OPTIONS
+        if _STOCK_INTENT[o["key"]] not in covered
+        and (scenario is None or _STOCK_INTENT[o["key"]] != "complete" or can_complete(scenario))
+    ]
+
+
+def _with_run(stock: list[dict[str, str]], run: list[dict[str, str]]) -> list[dict[str, str]]:
+    """*stock* with the run as it is right after the completion, else first (pure, #5322): complete first."""
+    at = next((i + 1 for i, o in enumerate(stock) if _STOCK_INTENT.get(o["key"]) == "complete"), 0)
+    return stock[:at] + run + stock[at:]
+
+
+def _stock_run(
+    given: list[Mapping[str, Any]],
+    ask: Mapping[str, Any],
+    scenario: Mapping[str, Any] | None,
+    partial: Mapping[str, Any] | None,
+) -> list[dict[str, str]]:
+    """The stock run a validation card adds, as a one-item list, else ``[]`` (pure, #4817, #5322).
+
+    The launch of the playable part on a partial card, the run of the scenario as it is on a not-playable
+    one; never beside an agent option that runs the scenario, nor on a scenario with unsafe steps that
+    would run (:func:`_stock_launch_wanted`, #5091).
+    """
+    if scenario is None or not _stock_launch_wanted(given, ask, scenario):
+        return []
+    return [partial_launch_option(partial) if partial is not None else run_as_is_option(scenario)]
 
 
 def _threat_options(
@@ -1459,7 +1539,7 @@ def _threat_options(
     """The options of a not-playable card of a case that is no patch case and its recommendation (pure,
     #2970).
 
-    Every agent option that says what it does (an effect) and is no plain launch (#2468) is kept, in its
+    Every agent option that says what it does (an effect) is kept, its launches included (#5322), in its
     order, its key rewritten A, B, C... and a letter prefix of its label dropped; a stock not-playable
     option is added only when no agent option carries its intent, within
     :data:`~app.services.decision_ask.MAX_OPTIONS`, the reject and clean-up exit kept first when room is short
@@ -1482,37 +1562,31 @@ def _threat_options(
         if isinstance(o, Mapping)
         and (o.get("label"), o.get("effect")) not in standard
         and str(o.get("effect") or "").strip()
-        and (partial is not None or _intent(o) != "launch")
     ]
-    if partial is not None:
-        given = _partial_given(given, partial)
-    given = given[:MAX_OPTIONS]
+    # #4817, #5322: every agent option stays, its launches included, partial or not playable alike.
+    given = _agent_given(given)[:MAX_OPTIONS]
     covered = {_intent(o) for o in given}
-    # #5091: the stock launch is never added beside an agent option that runs the scenario in any wording,
+    # #5091: the stock run is never added beside an agent option that runs the scenario in any wording,
     # nor on a scenario with steps judged unsafe as built.
-    launch = partial is not None and _stock_launch_wanted(given, ask, partial)
-    wanted = ([partial_launch_option(partial)] if partial is not None and launch else []) + [
-        completion_option(scenario) if _STOCK_INTENT[o["key"]] == "complete" else o
-        for o in NOT_PLAYABLE_OPTIONS
-        if _STOCK_INTENT[o["key"]] not in covered
-        and (partial is None or _STOCK_INTENT[o["key"]] != "complete" or can_complete(partial))
-    ]
+    run = _stock_run(given, ask, scenario, partial)
+    stock_set = _stock_set(covered, scenario)
+    wanted = run + stock_set if partial is not None else _with_run(stock_set, run)
     stock = _fit_stock(wanted, MAX_OPTIONS - len(given))
     keys = iter("ABCDEFGH")
     options = [{**dict(o), "key": next(keys), "label": _label(o)} for o in given]
-    if partial is not None:
+    if scenario is not None:
         options = [
-            {**o, "effect": _launch_effect(str(o.get("effect") or ""), partial)} if _intent(o) == "launch" else o
+            {**o, "effect": _launch_effect(str(o.get("effect") or ""), scenario)} if _intent(o) == "launch" else o
             for o in options
         ]
-        options = [_guard_unsafe(o, source, partial) for source, o in zip(given, options, strict=True)]
+        options = [_guard_unsafe(o, source, scenario) for source, o in zip(given, options, strict=True)]
     recommended = str(ask.get("recommendation") or "")
     recommendation = next(
         (option["key"] for source, option in zip(given, options, strict=True) if str(source.get("key")) == recommended),
         None,
     )
     options.extend({**dict(o), "key": next(keys)} for o in stock)
-    return options, recommendation or _fallback(options, partial)
+    return options, _complete_first(options, given, recommendation, scenario, partial) or _fallback(options, scenario)
 
 
 def is_atomic_gate(payload: object) -> bool:
