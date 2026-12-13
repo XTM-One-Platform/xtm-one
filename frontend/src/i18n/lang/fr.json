@@ -13216,7 +13216,6 @@
   "Retest": "Nouveau test",
   "Shared state": "État partagé",
   "Its completion is routed to these agents too.": "Sa clôture est aussi transmise à ces agents.",
-  "Read from the follow-through section of its description: its completion is routed to its creator.": "Lu dans la section de suivi de sa description : sa clôture est transmise à son créateur.",
   "Untitled work item": "Élément de travail sans titre",
   "{waiting} waiting on dependencies, {action} needing an action": "{waiting} en attente de dépendances, {action} à traiter",
   "Reopens by itself when {count, plural, one {# item completes} other {# items complete}}: {titles}": "Reprend seul lorsque {count, plural, one {# élément se termine} other {# éléments se terminent}} : {titles}",
