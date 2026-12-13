@@ -102,7 +102,9 @@ def _runs_nothing(option: Mapping[str, Any]) -> bool:
 def apply_errors(ask: Mapping[str, Any], types: list[str]) -> dict[str, Any]:
     """*ask* with the healthcheck line first and its recommendation off the whole scope (pure, idempotent).
 
-    No failing type: *ask* as given. A recommendation that does not run the whole scope stays (the agent
+    The healthcheck line is re-written on every call: an existing one is removed first, so a re-completed
+    card is unchanged and a healthcheck that recovered leaves no stale line (#5302 review). No failing type:
+    *ask* as given, without that line. A recommendation that does not run the whole scope stays (the agent
     already chose a sample, a custom set or no run). One that does moves onto the first sample option, else
     onto the first option that runs nothing and is no cleanup (a completion, a manual validation); with
     neither, the recommendation stays and the line says what the run gives.
@@ -111,8 +113,13 @@ def apply_errors(ask: Mapping[str, Any], types: list[str]) -> dict[str, Any]:
     from app.services.decision_ask import full_context, lead_full_context
 
     out = dict(ask)
+    whole = full_context(out)
+    rest = _without_healthcheck_line(whole)
     if not types:
-        return out
+        if rest == whole:
+            return out
+        head, _, tail = rest.partition("\n")
+        return lead_full_context(out, head, tail, _MAX_CONTEXT_CHARS, keep=_keeps_sentence)
     options = [o for o in (out.get("options") or []) if isinstance(o, Mapping)]
     recommended = str(out.get("recommendation") or "")
     chosen = next((o for o in options if str(o.get("key")) == recommended), None)
@@ -122,10 +129,13 @@ def apply_errors(ask: Mapping[str, Any], types: list[str]) -> dict[str, Any]:
         )
         if better is not None:
             out["recommendation"] = str(better.get("key"))
-    rest = full_context(out)
-    if not rest.startswith(HEALTHCHECK_LEAD):
-        out = lead_full_context(out, healthcheck_line(types), rest, _MAX_CONTEXT_CHARS, keep=_keeps_sentence)
-    return out
+    return lead_full_context(out, healthcheck_line(types), rest, _MAX_CONTEXT_CHARS, keep=_keeps_sentence)
+
+
+def _without_healthcheck_line(context: str) -> str:
+    """*context* without the lines a previous :func:`apply_errors` wrote (pure)."""
+    lines = str(context or "").splitlines()
+    return "\n".join(line for line in lines if not line.strip().startswith(HEALTHCHECK_LEAD)).strip()
 
 
 async def scenario_errors(db: AsyncSession, user_id: object, scenario_id: object) -> list[str]:

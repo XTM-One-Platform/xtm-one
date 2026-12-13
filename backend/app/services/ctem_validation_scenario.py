@@ -1522,6 +1522,15 @@ def is_atomic_gate(payload: object) -> bool:
     return str(payload.get(ATOMIC_SCOPE_KEY) or "").strip().casefold() == ATOMIC_SCOPE
 
 
+def has_lead(context: str, lead: str) -> bool:
+    """Whether a line of *context* starts with the platform *lead* (pure, #5302).
+
+    A card can carry several platform lines (not playable or partial, then the healthcheck error), in
+    either order: a lead is found on any line, never on the first alone, so a re-completed card is unchanged.
+    """
+    return any(line.strip().startswith(lead) for line in str(context or "").splitlines())
+
+
 def complete_ask(
     ask: Mapping[str, Any],
     found: Mapping[str, Any] | None,
@@ -1574,7 +1583,7 @@ def complete_ask(
             )
         else:
             out["options"], out["recommendation"] = _threat_options(ask, found)
-        if not rest.startswith(PARTIAL_LEAD):
+        if not has_lead(rest, PARTIAL_LEAD):
             out = lead_full_context(out, head, rest, _MAX_CONTEXT_CHARS, keep=_keeps_sentence)
     elif found and found.get("techniques_total") is not None and not found.get("playable"):
         named_package = bool(package and package.get("name") and package.get("name") == threat)
@@ -1588,7 +1597,7 @@ def complete_ask(
             )
         else:
             out["options"], out["recommendation"] = _threat_options(ask, scenario=found)
-        if not rest.startswith(NOT_PLAYABLE_LEAD):
+        if not has_lead(rest, NOT_PLAYABLE_LEAD):
             keep = _keeps_sentence if patch_case else None
             out = lead_full_context(out, head, rest, _MAX_CONTEXT_CHARS, keep=keep)
     return out

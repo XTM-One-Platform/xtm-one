@@ -104,25 +104,32 @@ class _Db:
         return self.case
 
 
-def _scenario_event() -> SimpleNamespace:
+def _scenario_event(figures: str = "2/2") -> SimpleNamespace:
     return SimpleNamespace(
         kind="scenario",
         at=_NOW - timedelta(hours=1),
-        from_value="2/2",
+        from_value=figures,
         to_value=_SCENARIO_ID,
         reason="Desktop client exploitation",
         evidence=f"https://aev.example.com/admin/scenarios/{_SCENARIO_ID}",
     )
 
 
-async def _gate(monkeypatch: pytest.MonkeyPatch, answer: Any, user_id: object = "u-1") -> Any:
+async def _gate(
+    monkeypatch: pytest.MonkeyPatch,
+    answer: Any,
+    user_id: object = "u-1",
+    *,
+    figures: str = "2/2",
+    ask: Any = None,
+) -> Any:
     from app.services import ctem_cases_store as store
 
     case = SimpleNamespace(id=uuid.uuid4(), validations=[], remediation_kind=None)
     read: list[tuple[object, object]] = []
 
     async def _events_of(_db: Any, ids: list[Any]) -> dict[Any, list[Any]]:
-        return {ids[0]: [_scenario_event()]}
+        return {ids[0]: [_scenario_event(figures)]}
 
     async def _errors(_db: Any, user: object, scenario_id: object) -> list[str]:
         read.append((user, scenario_id))
@@ -135,7 +142,7 @@ async def _gate(monkeypatch: pytest.MonkeyPatch, answer: Any, user_id: object = 
     out = await scenario_mod.complete_gate_ask(
         _Db(case),  # type: ignore[arg-type]
         f"ctem:validation:{case.id}",
-        _BROAD,
+        _BROAD if ask is None else ask,
         user_id=user_id,
     )
     return out, read
@@ -152,6 +159,32 @@ async def test_the_gate_write_keeps_the_default_on_a_healthy_scenario(monkeypatc
     out, _ = await _gate(monkeypatch, [{"type": "smtp", "status": "WARNING"}])
     assert out["recommendation"] == "A"
     assert not str(out["context"]).startswith(healthcheck.HEALTHCHECK_LEAD)
+
+
+@pytest.mark.parametrize("figures", ["0/2", "1/2", "2/2"])
+async def test_a_re_completed_card_is_unchanged_whatever_its_platform_lines(
+    monkeypatch: pytest.MonkeyPatch, figures: str
+) -> None:
+    # Review of #5305: the healthcheck line in front of a not-playable or partial line made every
+    # completion add both lines again.
+    once, _ = await _gate(monkeypatch, _ERROR_ROWS, figures=figures)
+    twice, _ = await _gate(monkeypatch, _ERROR_ROWS, figures=figures, ask=once)
+    thrice, _ = await _gate(monkeypatch, _ERROR_ROWS, figures=figures, ask=twice)
+    assert twice["context"] == once["context"]
+    assert thrice == twice
+    full = str(twice.get("context_full") or twice["context"])
+    assert full.count(healthcheck.HEALTHCHECK_LEAD) == 1
+    assert full.count(scenario_mod.NOT_PLAYABLE_LEAD) <= 1
+    assert full.count(scenario_mod.PARTIAL_LEAD) <= 1
+
+
+@pytest.mark.parametrize("figures", ["1/2", "2/2"])
+async def test_a_recovered_healthcheck_drops_its_line(monkeypatch: pytest.MonkeyPatch, figures: str) -> None:
+    errored, _ = await _gate(monkeypatch, _ERROR_ROWS, figures=figures)
+    recovered, _ = await _gate(monkeypatch, [{"type": "smtp", "status": "OK"}], figures=figures, ask=errored)
+    full = str(recovered.get("context_full") or recovered["context"])
+    assert healthcheck.HEALTHCHECK_LEAD not in full
+    assert "85 workstations" in full
 
 
 async def test_scenario_errors_never_raises(monkeypatch: pytest.MonkeyPatch) -> None:
