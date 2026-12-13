@@ -28,6 +28,7 @@ import { readTableState, storedPageSize } from "@/lib/data-table-state";
 import { caseDetailPath } from "../cases-kanban";
 import { CASE_STATE_LABEL, CaseStateChip } from "../cases-shared";
 import { severityLabelKey } from "../ctem-viz";
+import { findingValue } from "../finding-value";
 import { nonEmptyColumns } from "./source-findings";
 import { FINDING_KIND_ONE_LABEL, findingKindOneLabel } from "./signals-sources-model";
 
@@ -108,9 +109,10 @@ export function SourceFindingsSection({
       // it, which painted the title under the next cells at 1080: UX r1 B1 on #5218).
       className: "min-w-[10rem]",
       headerClassName: "min-w-[10rem]",
-      sortValue: (f) => (f.title || f.finding_key).toLowerCase(),
-      csv: (f) => f.title || f.finding_key,
-      cell: (f) => <TruncatedText text={f.title || f.finding_key} className="block" />,
+      // #5242: what the finding is (its port, CVE, check), never the asset its title ends on.
+      sortValue: (f) => findingValue(f).toLowerCase(),
+      csv: (f) => findingValue(f),
+      cell: (f) => <TruncatedText text={findingValue(f)} className="block" />,
     },
     {
       key: "kind",
