@@ -328,7 +328,8 @@ async def test_add_to_inventory_saves_one_version_then_checks_the_signals_again(
 
 async def test_add_to_inventory_saves_nothing_when_every_subject_is_there(fake_io, monkeypatch):
     async def _current(_db, _org):
-        return SimpleNamespace(profile={"assets_exposure": [{"name": "langfuse.example.com"}]})
+        # Before the records' import: the stored list is the truth (#5251 S4a reads it through current_profile).
+        return SimpleNamespace(profile={"assets_exposure": [{"name": "langfuse.example.com"}]}, organization_id=None)
 
     async def _save(*_a, **_kw):
         raise AssertionError("no version to save")

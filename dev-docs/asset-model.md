@@ -533,14 +533,17 @@ and `asset_groups` into row writes (`apply_profile_lists`). Row API, administrat
   The page `/ctem/inventory/primary-assets/:name` reads it, opened from a row of the Business tab's primary assets
   table, from an asset page's "Primary assets it supports" and from a case's "Primary assets reached"; its open cases
   come from `GET /ctem-cases?primary_asset=<name>` (the cases one of whose visible issues reaches it).
-- The profile API never writes a row once the records are imported (#1752): `PUT /api/v1/organization-context`
+- The profile API never writes a row once the records are imported (#1752): `PUT /api/v1/organization`
   and `POST .../versions/{v}/restore` ignore `assets_exposure`, `asset_groups` and `ai_systems` (the stored
-  version's lists are kept, so `save_version` applies no row write and the synced-row lock never judges a
-  profile save), and name what they ignored in `ignored_row_fields`; a restore naming only row fields is a 422
+  lists are kept, so `save_version` applies no row write and the synced-row lock never judges a
+  profile save); a restore naming only row fields is a 422
   (the rows keep their own history, restored from `/changes/restore`). Links of primary assets and asset groups
   are judged against the records. `GET`, `PATCH`, `PUT` and the restore answer profile fields only, never the
-  `assets_exposure` or `asset_groups` list: `row_counts` (`{assets_exposure, asset_groups}`) names how many
-  there are, and a `PUT` that leaves a row list out keeps the stored one (before the import too). The payload
+  `assets_exposure` or `asset_groups` list nor their count (#5251 S4a: `row_counts` and `ignored_row_fields`
+  are gone; the counts are the Inventory API's), and a `PUT` that leaves a row list out keeps the stored one
+  (before the import too). Once the records are imported, the stored profile JSON holds no copy of the two
+  lists (#5251 S4a: `save_version` leaves them out, migration `s5251domset01` strips them, and the records'
+  catch-up never applies a stored profile that lacks them). The payload
   size does not grow with the inventory. Ignore, not 422: an older client or agent keeps saving its profile
   fields during a rollout. A sync holding the organization's row lock never blocks or refuses a profile save
   (`test_organization_context_save_during_sync_postgres.py`).
