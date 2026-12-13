@@ -530,7 +530,9 @@ async def _rebind_ticketing(db: AsyncSession, before: Any, profile: Any) -> None
     from app.services.ctem_ticketing_targets import rebind_ticketing_capability
 
     after = profile.ticketing.model_dump(mode="json")
-    if ((before or {}).get("ticketing") or None) == after:
+    # The stored version may predate the ticketing section: read it through the model so a
+    # missing section equals the default one and a save that leaves it alone rebinds nothing.
+    if org_context.parse_profile(before or {}).ticketing.model_dump(mode="json") == after:
         return
     await rebind_ticketing_capability(db, profile.ticketing)
 

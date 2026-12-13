@@ -231,3 +231,38 @@ async def test_a_rule_alone_manages_the_slot_from_the_legacy_target() -> None:
     done = await tt.rebind_ticketing_capability(db, ticketing)
     assert agent.integration_bindings == {"jira": [J1]}
     assert done.agents == ["a1"]
+
+
+@pytest.mark.parametrize(
+    "before", [None, {}, {"owned_domains": []}, {"ticketing": TicketingTarget().model_dump(mode="json")}]
+)
+async def test_a_save_that_leaves_the_ticketing_alone_rebinds_nothing(
+    monkeypatch: pytest.MonkeyPatch, before: Any
+) -> None:
+    """A stored version with no ticketing section equals the default one: no rebind, no query."""
+    from app.api.v1 import organization_context as api
+    from app.services import organization_context as oc
+
+    calls: list[Any] = []
+
+    async def rebind(_db: Any, ticketing: Any) -> None:
+        calls.append(ticketing)
+
+    monkeypatch.setattr(tt, "rebind_ticketing_capability", rebind)
+    await api._rebind_ticketing(object(), before, oc.parse_profile({"owned_domains": ["example.com"]}))
+    assert calls == []
+
+
+async def test_a_save_that_changes_the_ticketing_rebinds_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.api.v1 import organization_context as api
+    from app.services import organization_context as oc
+
+    calls: list[Any] = []
+
+    async def rebind(_db: Any, ticketing: Any) -> None:
+        calls.append(ticketing)
+
+    monkeypatch.setattr(tt, "rebind_ticketing_capability", rebind)
+    profile = oc.parse_profile({}).model_copy(update={"ticketing": _ticketing(legacy=J1)})
+    await api._rebind_ticketing(object(), {}, profile)
+    assert len(calls) == 1
