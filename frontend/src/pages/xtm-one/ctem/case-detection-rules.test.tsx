@@ -53,4 +53,29 @@ describe("CaseDetectionRules", () => {
     // Slice 9: the rule's dialog offers the Chat action.
     expect(screen.getByRole("button", { name: "Chat about T1003.kql" })).toBeTruthy();
   });
+
+  it("keeps two drafted rules that share a title distinguishable (#5368)", () => {
+    const generic = "title: suspicious process\ndetection:\n  condition: selection";
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseDetectionRules
+          rules={[
+            rule({ key: "h1:T1486:no_rule", filename: "T1486.sigma", technique: "T1486 Data Encrypted for Impact", text: generic }),
+            rule({ key: "h2:T1003:no_rule", filename: "T1003.sigma", technique: "T1003", text: generic }),
+            rule({ key: "h3:T1003:no_rule", filename: "T1003-2.sigma", technique: "T1003", text: generic }),
+            rule({}),
+          ]}
+        />
+      </MemoryRouter>,
+    );
+    const chips = screen.getAllByTestId("ctem-case-detection-rule");
+    // Title and technique: the technique tells them apart; both collide: the file name; a unique title is unchanged.
+    expect(chips.map((c) => c.textContent)).toEqual(["suspicious process (T1486)", "T1003.sigma", "T1003-2.sigma", "encoded powershell"]);
+    expect(chips.map((c) => c.getAttribute("aria-label"))).toEqual([
+      "Open suspicious process (T1486)",
+      "Open T1003.sigma",
+      "Open T1003-2.sigma",
+      "Open encoded powershell",
+    ]);
+  });
 });

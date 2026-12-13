@@ -16,7 +16,7 @@ import { useFormatter } from "@/i18n";
 import { EMPTY_ARTIFACTS, artifactsReducer } from "@/pages/chat/artifacts";
 import { useArtifactChat } from "@/pages/chat/useArtifactChat";
 import { CASE_SECTION_ICON, CaseFactChip } from "./case-icons";
-import { type DeployedRule, ruleTitle } from "./case-mobilization";
+import { type DeployedRule, ruleChipLabels, ruleTitle } from "./case-mobilization";
 import { CaseSeverityChip } from "./cases-shared";
 
 function useRuleDialog() {
@@ -38,7 +38,16 @@ function useRuleDialog() {
   return { open, dialog };
 }
 
-function RuleChip({ rule, onOpen }: { rule: CtemCaseDetectionRule; onOpen: (rule: CtemCaseDetectionRule) => void }) {
+function RuleChip({
+  rule,
+  label = ruleTitle(rule),
+  onOpen,
+}: {
+  rule: CtemCaseDetectionRule;
+  /** The name the chip and its accessible name read; the rule's title by default. */
+  label?: string;
+  onOpen: (rule: CtemCaseDetectionRule) => void;
+}) {
   const { t_i18n } = useFormatter();
   return (
     <Button
@@ -47,12 +56,12 @@ function RuleChip({ rule, onOpen }: { rule: CtemCaseDetectionRule; onOpen: (rule
       size="sm"
       className="gap-1.5"
       data-testid="ctem-case-detection-rule"
-      aria-label={t_i18n("Open {filename}", { filename: ruleTitle(rule) })}
+      aria-label={t_i18n("Open {filename}", { filename: label })}
       onClick={() => onOpen(rule)}
     >
       <Icon name={CASE_SECTION_ICON.detection_rules} size={16} aria-hidden />
       {/* What the rule detects (its own title), never the bare technique file name (Sam, 13 Dec 2026). */}
-      <span className="max-w-[20rem] truncate">{ruleTitle(rule)}</span>
+      <span className="max-w-[20rem] truncate">{label}</span>
     </Button>
   );
 }
@@ -62,11 +71,13 @@ export function CaseDraftedRules({ rules }: { rules: readonly CtemCaseDetectionR
   const { t_i18n } = useFormatter();
   const { open, dialog } = useRuleDialog();
   if (rules.length === 0) return null;
+  // Two drafted rules may share a title (a generic Sigma title): their chips add the technique, else the file name (#5368).
+  const labels = ruleChipLabels(rules);
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2" data-testid="ctem-case-detection-rules">
       <span className="text-default-secondary">{t_i18n("Drafted")}</span>
       {rules.map((rule) => (
-        <RuleChip key={rule.filename} rule={rule} onOpen={open} />
+        <RuleChip key={rule.filename} rule={rule} label={labels.get(rule.filename)} onOpen={open} />
       ))}
       {dialog}
     </div>

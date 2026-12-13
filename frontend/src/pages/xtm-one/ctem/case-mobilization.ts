@@ -155,6 +155,25 @@ export function ruleTitle(rule: Pick<CtemCaseDetectionRule, "filename" | "text">
   return rule.title?.trim() || ruleField(rule.text ?? "", "title") || rule.filename;
 }
 
+/**
+ * The chip label of each rule of one list, keyed by file name (the one unique name of a rule on a case; #5368): its
+ * title, followed by its technique ("<title> (T1486)") when another chip of the list shares the title, and its file
+ * name when title and technique both collide, so two chips never read the same while opening different rules.
+ */
+export function ruleChipLabels(
+  rules: readonly (Pick<CtemCaseDetectionRule, "filename" | "text" | "technique"> & { title?: string | null })[],
+): Map<string, string> {
+  const repeated = (labels: readonly string[], label: string) => labels.filter((other) => other === label).length > 1;
+  const titles = rules.map((rule) => ruleTitle(rule));
+  const withTechnique = rules.map((rule, index) => {
+    const technique = repeated(titles, titles[index]) ? techniqueOf(rule) : null;
+    return technique ? `${titles[index]} (${technique})` : titles[index];
+  });
+  return new Map(
+    rules.map((rule, index) => [rule.filename, repeated(withTechnique, withTechnique[index]) ? rule.filename : withTechnique[index]]),
+  );
+}
+
 /** The severity a rule's own text declares (a Sigma `level`; `informational` is no severity). */
 function ruleLevel(rule: Pick<CtemCaseDetectionRule, "text"> | null | undefined): RuleSeverity | null {
   const level = ruleField(rule?.text ?? "", "level")?.toLowerCase();
