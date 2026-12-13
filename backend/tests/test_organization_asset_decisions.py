@@ -7,10 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import organization_asset_identity as identity
-from app.services import organization_asset_store as store
-from app.services import organization_context as oc
-from app.services import organization_context_rows as rows
+from app.services.inventory import asset_identity as identity
+from app.services.inventory import asset_store as store
+from app.services.inventory import rows
+from app.services.organization import profile as oc
 
 
 def _row(kind: str, *records: tuple[str, str]) -> SimpleNamespace:

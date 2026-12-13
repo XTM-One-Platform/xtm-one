@@ -7,10 +7,10 @@ from typing import Any
 
 import pytest
 
-from app.services import organization_asset_identity as identity
-from app.services import organization_context_microsoft as microsoft
-from app.services.organization_context import AssetEntry
-from app.services.organization_context_import import SECTION_SOURCES, SOURCE_FILTERS
+from app.services.inventory import asset_identity as identity
+from app.services.inventory.connectors import microsoft
+from app.services.inventory.platform_import import SECTION_SOURCES, SOURCE_FILTERS
+from app.services.organization.profile import AssetEntry
 
 INTUNE_DEVICE = {
     "id": "8d3b-intune",
@@ -103,7 +103,7 @@ def test_every_import_source_has_a_mapping_in_the_dialog() -> None:
     import pathlib
 
     dialog = (
-        pathlib.Path(__file__).resolve().parents[2] / "frontend/src/pages/settings/OrganizationImportDialog.tsx"
+        pathlib.Path(__file__).resolve().parents[2] / "frontend/src/pages/settings/InventoryImportDialog.tsx"
     ).read_text(encoding="utf-8")
     for section, sources in SECTION_SOURCES.items():
         for source in sources:
@@ -512,7 +512,7 @@ LOGON_USERS = [
 
 
 def test_defender_filter_options_list_include_owner() -> None:
-    from app.services.organization_context_import import MICROSOFT_FILTER_VALUES
+    from app.services.inventory.platform_import import MICROSOFT_FILTER_VALUES
 
     assert "include_owner" in SOURCE_FILTERS[("assets", "defender")]
     assert MICROSOFT_FILTER_VALUES["defender"]["include_owner"] == ("true",)

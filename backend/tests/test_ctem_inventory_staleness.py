@@ -86,7 +86,8 @@ def test_an_inventory_past_the_cap_never_reads_nothing_past_threshold() -> None:
 
 
 async def test_a_failed_daily_pass_gives_its_slot_back(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import organization_context, organizations
+    from app.services import organizations
+    from app.services.organization import profile as organization_context
 
     released: list[bool] = []
 

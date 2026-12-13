@@ -333,7 +333,7 @@ async def reader_ids(db: AsyncSession, integration: Any) -> list[str | None]:
         return [owner]
     from app.models.ctem_signal_source import CtemSignalSource
     from app.models.user import User
-    from app.services.organization_pirs import ordered_identities
+    from app.services.organization.pirs import ordered_identities
 
     async def user(user_id: Any) -> Any:
         return await db.get(User, user_id) if user_id else None

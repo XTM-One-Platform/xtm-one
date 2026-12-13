@@ -14,8 +14,8 @@ from typing import Any
 import pytest
 
 from app.models.organization_asset_record import OrganizationPrimaryAssetLink
-from app.services import organization_context_opencrq_links as links
-from app.services import organization_context_sync as osync
+from app.services.inventory import sync as osync
+from app.services.inventory.connectors import opencrq_links as links
 
 
 class QueryCanceledError(Exception):

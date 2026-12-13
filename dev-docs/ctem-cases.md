@@ -1430,7 +1430,7 @@ points are set to 0 adds nothing and is not named (the age when its points per
 day or its cap is 0). Resolved cases and accepted risks score 0.
 
 The points are the organization's, profile field `case_attention`
-(`CaseAttentionWeights` in `services/organization_context.py`, an exposure
+(`CaseAttentionWeights` in `services/organization/profile.py`, an exposure
 field: never in the agent block or the legacy dump), set by an administrator
 with "Ranking points" on the band (a dialog, "Reset to defaults", saved with
 `PUT /organization-context`). Defaults, each from 0 to 100:

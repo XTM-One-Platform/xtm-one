@@ -242,12 +242,12 @@ class PlatformSettings(Base):
 
     # Organization summary in every agent's system prompt (#11533): the
     # platform default of the cascade assignment > agent > platform that
-    # ``services/organization_context_injection.py`` resolves. Default ON.
+    # ``services/organization/injection.py`` resolves. Default ON.
     organization_context_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="true"
     )
     # The categories every inheriting agent preloads after the basic block
-    # (#11533, ``services/organization_context_categories.py``); none by default.
+    # (#11533, ``services/organization/categories.py``); none by default.
     organization_context_categories: Mapped[list[str]] = mapped_column(
         JSON, nullable=False, default=list, server_default=text("'[]'::json")
     )

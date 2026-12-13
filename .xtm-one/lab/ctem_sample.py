@@ -424,7 +424,7 @@ SCREENS_TECH_STACK: tuple[dict, ...] = (
     {"vendor": "Apache", "product": "Tomcat", "cpe": ""},
     {"vendor": "Microsoft", "product": "Windows Server", "cpe": ""},
 )
-#: The asset records that run them (``POST /organization-context/assets/records/batch``, stable external ids).
+#: The asset records that run them (``POST /inventory/assets/records/batch``, stable external ids).
 SCREENS_ASSETS: tuple[dict, ...] = (
     {"name": "fw-paris-01", "category": "network_device", "criticality": "very_high", "internet_facing": "yes",
      "products": ["FortiOS"], "source": "lab", "external_id": "lab-screens-fw-paris-01"},
@@ -435,7 +435,7 @@ SCREENS_ASSETS: tuple[dict, ...] = (
     {"name": "fs-paris-01", "category": "host", "criticality": "very_high", "internet_facing": "no",
      "products": ["Windows Server"], "source": "lab", "external_id": "lab-screens-fs-paris-01"},
 )
-#: Primary asset -> the asset records that support it (``PUT /organization-context/primary-assets/{name}/links``,
+#: Primary asset -> the asset records that support it (``PUT /inventory/primary-assets/{name}/links``,
 #: #2316, gap lab-seed-primary-asset-links). The primary asset is added to the profile when it is missing.
 SCREENS_PRIMARY_ASSET_LINKS: dict[str, tuple[str, ...]] = {
     "Customer SaaS hosting": ("fw-paris-01", "vpn-gw-01", "app-portal-01"),

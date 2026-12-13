@@ -103,7 +103,7 @@ async def _heartbeat_loop() -> None:
 async def run_due_syncs_once() -> int:
     """The due organization syncs, in a session of their own; how many ran. Never raises."""
     from app.core.database import async_session
-    from app.services.organization_context_sync import run_due_syncs
+    from app.services.inventory.sync import run_due_syncs
 
     try:
         async with async_session() as db:

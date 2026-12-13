@@ -12,7 +12,7 @@ import pytest
 
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signal_sources as sources
-from app.services.organization_context import SignalSourcesSettings
+from app.services.organization.profile import SignalSourcesSettings
 
 PROD = str(uuid.uuid4())
 LAB = str(uuid.uuid4())

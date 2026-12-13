@@ -120,7 +120,7 @@ def _fleet_members(monkeypatch, *agents) -> None:
 
 
 def test_ctem_fleet_provenance_is_the_fleets_forked_from() -> None:
-    from app.services.organization_context import is_ctem_fleet
+    from app.services.organization.profile import is_ctem_fleet
 
     assert is_ctem_fleet(slug="ctem-loop", is_builtin=True, forked_from=None)
     assert is_ctem_fleet(slug="my-loop", is_builtin=False, forked_from={"is_builtin": True, "slug": "ctem-loop"})

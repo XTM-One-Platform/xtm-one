@@ -417,7 +417,7 @@ async def run_general_chat(
     system_parts = [ga_system_prompt]
     # The organization summary opens the prompt when the platform setting is on
     # (#11533; the general chat has no agent or assignment to override it).
-    from app.services.organization_context_injection import organization_summary_for
+    from app.services.organization.injection import organization_summary_for
 
     _organization_summary = await organization_summary_for(db)
     if _organization_summary:

@@ -15,7 +15,7 @@ import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { EntityPageHeader } from "@/components/ui/entity-page-header";
 import { NotFoundState } from "@/components/ui/not-found-state";
 import { TruncatedText } from "@/components/ui/truncated-text";
-import { useAssetGroup, useCanonicalAssets, useDeleteAssetGroups, type CanonicalAssetSummary } from "@/hooks/api/useOrganizationAssetsApi";
+import { useAssetGroup, useCanonicalAssets, useDeleteAssetGroups, type CanonicalAssetSummary } from "@/hooks/api/useInventoryApi";
 import { useToast } from "@/components/ui/toast";
 import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";

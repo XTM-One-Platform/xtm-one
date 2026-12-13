@@ -13,10 +13,10 @@ from typing import Any
 
 import pytest
 
-from app.services import organization_context as oc
-from app.services import organization_context_categories as cats
-from app.services import organization_context_injection as inj
-from app.services import organization_profile_changes as proposals
+from app.services.organization import categories as cats
+from app.services.organization import injection as inj
+from app.services.organization import profile as oc
+from app.services.organization import profile_changes as proposals
 
 PRIMARY = SimpleNamespace(role="primary")
 

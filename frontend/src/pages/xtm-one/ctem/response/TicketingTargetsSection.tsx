@@ -28,7 +28,7 @@ import { SettingsReadField, SettingsReadGrid } from "@/components/ui/settings-re
 import { useToast } from "@/components/ui/toast";
 import { useGroups } from "@/hooks/api/useGroupApi";
 import { useIntegrations } from "@/hooks/api/useIntegrationApi";
-import { useAssetGroups } from "@/hooks/api/useOrganizationAssetsApi";
+import { useAssetGroups } from "@/hooks/api/useInventoryApi";
 import { useOrganizationContext, usePatchOrganizationContext } from "@/hooks/api/useOrganizationContextApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useCtemSignalPaths } from "@/hooks/api/useCtemSignalsApi";
@@ -44,7 +44,7 @@ import {
   type TicketingProfile,
   type TicketingRule,
 } from "@/lib/organization-profile";
-import { OrganizationTicketingSync } from "@/pages/settings/OrganizationTicketingSync";
+import { CasesTicketingSync } from "@/pages/settings/CasesTicketingSync";
 import { BUILT_IN_SIGNAL_SOURCE_LABEL } from "@/components/ui/source-badge";
 import { signalProviderName } from "@/pages/xtm-one/ctem/loop/SignalLoopTrace";
 
@@ -386,7 +386,7 @@ export function TicketingTargetsSection({ id = TICKETING_TARGETS_ANCHOR }: { id?
           </Button>
         </div>
         {openSync === t.id && (
-          <OrganizationTicketingSync
+          <CasesTicketingSync
             idPrefix={`${fieldId}-sync`}
             sync={ticketingSyncOf(t.sync)}
             provider={provider}

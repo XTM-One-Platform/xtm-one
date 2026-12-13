@@ -5859,13 +5859,16 @@ async def _answerer_is_admin(db: Any, uid: uuid.UUID) -> bool:
 
 
 def accepts_risk_option(correlation_key: object, option: dict[str, Any]) -> bool:
-    """Whether *option* accepts the risk of a CTEM remediation decision keyed *correlation_key* (#5174). Pure."""
+    """Whether *option* accepts the risk of a CTEM accept decision keyed *correlation_key* (#5174, #5298). Pure.
+
+    The remediation decision and the dedicated ``ctem.accept_risk`` gate (``ctem_gate_answer.ACCEPT_GATES``).
+    """
     from app.services import ctem_gate_answer
 
     found = ctem_gate_answer.gate_key(correlation_key)
     return (
         found is not None
-        and found[0] == ctem_gate_answer.REMEDIATION_GATE
+        and found[0] in ctem_gate_answer.ACCEPT_GATES
         and ctem_gate_answer.accepts_risk(option.get("key"), option.get("label"))
     )
 
@@ -5910,7 +5913,9 @@ async def answer_work_item(
     *from_card*: the answer comes from the decision card (the API). An accept-risk option of a
     CTEM remediation decision answered there takes *text* as the reason and *accepted_until* as
     the review date, and moves the case to ``accepted_risk`` (#5174,
-    ``ctem_gate_answer.apply_answer``); either missing refuses the answer, nothing written.
+    ``ctem_gate_answer.apply_answer``); either missing refuses the answer, nothing written. On the
+    dedicated ``ctem.accept_risk`` gate what the person did not send is what the option carries
+    (``ctem_gate_answer.option_acceptance``, #5298): its effect or label, the days it names.
 
     Raises :class:`WorkItemNotWaitingError` when the item does not wait for
     a person (not ``needs_human``, or finished) and ``ValueError`` for an
@@ -5965,12 +5970,18 @@ async def answer_work_item(
                 # The option's answer is the typed value (#4794): never recorded without it.
                 raise ValueError(NEEDS_TEXT_MESSAGE)
             key, label = chosen["key"], chosen.get("label") or chosen["key"]
-            if from_card and accepts_risk_option(item.correlation_key, chosen):
-                from app.services.ctem_gate_answer import check_acceptance
-
-                # Accepting the risk on the card records it (#5174): a reason and a review date, from a person.
-                check_acceptance(by=uid, reason=words, accepted_until=accepted_until)
         accepting = from_card and chosen is not None and accepts_risk_option(item.correlation_key, chosen)
+        accept_reason: str | None = None
+        if accepting and chosen is not None:
+            from app.services.ctem_gate_answer import check_acceptance, gate_key, option_acceptance
+
+            # Accepting the risk on the card records it (#5174): a reason and a review date, from a person;
+            # on the ctem.accept_risk gate the option carries what the person did not type (#5298).
+            accept_gate = (gate_key(item.correlation_key) or ("", ""))[0]
+            accept_reason, accepted_until = option_acceptance(
+                accept_gate, chosen, text=words, accepted_until=accepted_until, now=now
+            )
+            check_acceptance(by=uid, reason=accept_reason, accepted_until=accepted_until)
         answer: dict[str, Any] = {"answered_at": now.isoformat()}
         if ask.get("question") or item.blocked_reason:
             answer["question"] = ask.get("question") or item.blocked_reason
@@ -6244,7 +6255,7 @@ async def answer_work_item(
                     label=label,
                     by=gate_by,
                     now=now,
-                    reason=words if accepting else None,
+                    reason=accept_reason if accepting else None,
                     accepted_until=accepted_until if accepting else None,
                     from_card=accepting,
                     pending=case_events,

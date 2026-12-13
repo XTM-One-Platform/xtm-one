@@ -261,7 +261,7 @@ async def _home_fleet(db: Any, agent: Any) -> Any:
 
 
 def _is_ctem(agent: Any, fleet: Any) -> bool:
-    from app.services.organization_context import holds_ctem_tools, is_ctem_fleet
+    from app.services.organization.profile import holds_ctem_tools, is_ctem_fleet
 
     return holds_ctem_tools(agent) or (
         fleet is not None and is_ctem_fleet(slug=fleet[0], is_builtin=fleet[1], forked_from=fleet[2])

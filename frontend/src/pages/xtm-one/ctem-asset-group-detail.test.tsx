@@ -6,7 +6,7 @@ import { screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
-import type { AssetGroupRecord, CanonicalAssetSummary } from "@/hooks/api/useOrganizationAssetsApi";
+import type { AssetGroupRecord, CanonicalAssetSummary } from "@/hooks/api/useInventoryApi";
 import CtemAssetGroupDetail from "./CtemAssetGroupDetail";
 
 const calls = vi.hoisted(() => [] as { q?: string; offset: number; limit: number; filters?: Record<string, readonly string[]> }[]);
@@ -32,8 +32,8 @@ const GROUP = {
 const asset = (id: string, name: string) =>
   ({ id, name, category: "server", subcategory: "", criticality: "high", internet_facing: "yes", sources: ["openaev"] }) as unknown as CanonicalAssetSummary;
 
-vi.mock("@/hooks/api/useOrganizationAssetsApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/hooks/api/useOrganizationAssetsApi")>()),
+vi.mock("@/hooks/api/useInventoryApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/api/useInventoryApi")>()),
   useAssetGroup: () =>
     state.missing
       ? { isLoading: false, isError: true, data: undefined }

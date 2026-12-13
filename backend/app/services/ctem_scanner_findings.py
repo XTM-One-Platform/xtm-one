@@ -996,7 +996,7 @@ async def read_defender(token: str, *, client: Any = None) -> ScannerRead:
     export records and closes nothing.
     """
     from app.core.egress import egress_client
-    from app.services import organization_context_microsoft as mde
+    from app.services.inventory.connectors import microsoft as mde
 
     result = ScannerRead()
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
@@ -1047,7 +1047,7 @@ READERS: dict[str, Reader] = {
 
 
 def _mde_token(token: str, integration_id: str) -> Awaitable[tuple[str | None, str]]:
-    from app.services.organization_context_microsoft import mde_token
+    from app.services.inventory.connectors.microsoft import mde_token
 
     return mde_token(token, integration_id)
 

@@ -19,8 +19,8 @@ from typing import Any, cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import organization_context as oc
-from app.services import organization_context_injection as inj
+from app.services.organization import injection as inj
+from app.services.organization import profile as oc
 
 APP_DIR = Path(__file__).resolve().parents[1] / "app"
 MODES = ("inherit", "always", "off")
@@ -103,7 +103,7 @@ def test_check_mode_refuses_an_unknown_value() -> None:
 
 
 def test_basic_block_names_the_identity_and_indexes_every_category() -> None:
-    from app.services import organization_context_categories as cats
+    from app.services.organization import categories as cats
 
     text = inj.render_summary(_row(PROFILE), tracked_count=3)
     assert text.startswith(inj.SUMMARY_HEADER)
@@ -129,7 +129,7 @@ def test_basic_block_names_the_identity_and_indexes_every_category() -> None:
 def test_the_index_is_generated_from_the_model() -> None:
     from typing import get_origin
 
-    from app.services import organization_context_categories as cats
+    from app.services.organization import categories as cats
 
     list_fields = {
         field
@@ -172,7 +172,7 @@ def test_the_basic_block_cap_holds_whatever_the_list_lengths() -> None:
 
 
 def test_check_categories_reads_lists_strings_and_refuses_unknown_names() -> None:
-    from app.services.organization_context_categories import check_categories
+    from app.services.organization.categories import check_categories
 
     assert check_categories(None) is None
     assert check_categories("inherit") is None
@@ -371,7 +371,7 @@ def test_every_prompt_builder_calls_the_one_resolver(source: str, callee: str) -
 def test_every_seeded_agent_resolves_on_with_the_tools() -> None:
     """Sam, 13 Nov 2026: organization context on for every seeded agent, the tools included."""
     from app.agents.builtin_agents import BUILTIN_AGENTS
-    from app.services.organization_context_categories import check_categories
+    from app.services.organization.categories import check_categories
 
     for agent in BUILTIN_AGENTS:
         assert "organization_context_mode" not in agent, agent["slug"]

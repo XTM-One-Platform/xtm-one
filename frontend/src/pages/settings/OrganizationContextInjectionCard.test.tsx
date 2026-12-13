@@ -18,7 +18,7 @@ const put = vi.mocked(api.put);
 beforeEach(() => {
   vi.clearAllMocks();
   get.mockImplementation(async (path: string) => {
-    if (path === "/organization-context/injection")
+    if (path === "/organization/injection")
       return { enabled: true, categories: [], available_categories: ["primary_assets", "software"] };
     throw new Error(`unexpected GET ${path}`);
   });
@@ -49,7 +49,7 @@ describe("OrganizationContextInjectionCard", () => {
     fireEvent.click(await screen.findByRole("switch", { name: /Use organization context in every agent/ }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
-      expect(put).toHaveBeenCalledWith("/organization-context/injection", { enabled: false }),
+      expect(put).toHaveBeenCalledWith("/organization/injection", { enabled: false }),
     );
     await waitFor(() => expect(screen.queryByRole("switch")).toBeNull());
   });

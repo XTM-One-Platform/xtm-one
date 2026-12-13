@@ -11,7 +11,7 @@ import { api, notFoundIsOrdinary } from "@/lib/api";
 import { REFETCH_INTERVAL_SLOW, type CtemStageKey } from "@/lib/constants";
 import { isNetworkError, retryQuery } from "@/lib/query-outage-policy";
 import { saveBlobAs } from "@/lib/utils";
-import type { AssetCrypto } from "./useOrganizationAssetsApi";
+import type { AssetCrypto } from "./useInventoryApi";
 
 /**
  * The statuses of a case in lifecycle order (backend models/ctem_case.CASE_STATES, #1503): the

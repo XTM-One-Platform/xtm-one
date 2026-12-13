@@ -14,8 +14,8 @@ from typing import Any
 import pytest
 
 from app.services import ctem_attack_surface as surface
-from app.services import organization_context
-from app.services.organization_context import DEFAULT_EXCLUDED_HOSTS, AttackSurfacePass
+from app.services.organization import profile as organization_context
+from app.services.organization.profile import DEFAULT_EXCLUDED_HOSTS, AttackSurfacePass
 
 ORG = uuid.uuid4()
 FIRST = datetime(2026, 11, 20, 6, 0, tzinfo=UTC)

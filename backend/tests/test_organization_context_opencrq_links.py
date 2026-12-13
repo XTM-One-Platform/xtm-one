@@ -6,7 +6,7 @@ import uuid
 from typing import Any
 
 from app.models.organization_asset_record import OrganizationPrimaryAssetLink
-from app.services import organization_context_opencrq_links as links
+from app.services.inventory.connectors import opencrq_links as links
 
 PRIMARY_ASSETS = {"pa-1": "Payments", "pa-2": "Customer data"}
 

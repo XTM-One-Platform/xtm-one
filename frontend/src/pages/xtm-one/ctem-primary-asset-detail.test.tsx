@@ -7,7 +7,7 @@ import { screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
-import type { PrimaryAssetPage, PrimaryAssetSupporter } from "@/hooks/api/useOrganizationAssetsApi";
+import type { PrimaryAssetPage, PrimaryAssetSupporter } from "@/hooks/api/useInventoryApi";
 import CtemPrimaryAssetDetail from "./CtemPrimaryAssetDetail";
 
 type Page = { q: string; offset: number; limit: number; through: string; source: string; sort: string; direction: string };
@@ -46,8 +46,8 @@ const PAGE = (empty: boolean): PrimaryAssetPage => ({
       },
 });
 
-vi.mock("@/hooks/api/useOrganizationAssetsApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/hooks/api/useOrganizationAssetsApi")>()),
+vi.mock("@/hooks/api/useInventoryApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/api/useInventoryApi")>()),
   usePrimaryAsset: (name: string | undefined, page: Page) => {
     calls.push({ name, page });
     return state.missing

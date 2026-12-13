@@ -16,7 +16,7 @@ import pytest
 from app.services import ctem_cases as cc
 from app.services import ctem_cases_source as source
 from app.services import ctem_fixed_version as fv
-from app.services.organization_context import SoftwareEntry
+from app.services.organization.profile import SoftwareEntry
 
 # ---------------------------------------------------------------------------
 # Versions

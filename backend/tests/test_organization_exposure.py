@@ -17,9 +17,9 @@ from typing import Any
 
 import pytest
 
-from app.services import organization_assets_import as imp
-from app.services import organization_context as oc
-from app.services import organization_enterprise_knowledge as ek
+from app.services.inventory import assets_import as imp
+from app.services.organization import enterprise_knowledge as ek
+from app.services.organization import profile as oc
 
 #: A profile as stored before #11543 (every field it had then).
 LEGACY = {
@@ -56,7 +56,7 @@ def _row(profile: dict, version: int = 4):
 
 def test_a_legacy_profile_reads_back_identical_through_the_legacy_dump():
     profile = oc.parse_profile(LEGACY)
-    assert oc.legacy_dump(profile) == LEGACY
+    assert oc.agent_dump(profile) == LEGACY
 
 
 def test_the_new_parts_default_to_nothing_on_a_legacy_profile():
@@ -99,13 +99,13 @@ def test_the_agent_block_of_a_legacy_profile_carries_no_new_text():
 def test_a_legacy_profile_has_no_posture_target_and_dumps_as_before():
     profile = oc.parse_profile(LEGACY)
     assert profile.posture_target is None
-    assert "posture_target" not in oc.legacy_dump(profile)
+    assert "posture_target" not in oc.agent_dump(profile)
 
 
 def test_the_posture_target_is_a_score_and_stays_out_of_the_agent_block():
     profile = oc.parse_profile({**LEGACY, "posture_target": 75})
     assert profile.posture_target == 75
-    assert oc.legacy_dump(profile) == LEGACY
+    assert oc.agent_dump(profile) == LEGACY
     assert "posture_target" not in oc.render_for_agent(_row({**LEGACY, "posture_target": 75}))
     assert "posture_target" not in dict(oc.CONTRACT_FIELDS)
     assert oc.missing_fields(profile) == oc.missing_fields(oc.parse_profile(LEGACY))
@@ -385,7 +385,7 @@ def test_the_csv_merge_upserts_by_name_keeps_other_rows_and_adds_the_links():
     assert merged.assets_exposure[1].owner == ""
     assert merged.primary_assets[0].asset_names == ["web-1"]
     assert imp.check_links(merged) == []
-    assert oc.legacy_dump(merged)["software"] == LEGACY["software"]
+    assert oc.agent_dump(merged)["software"] == LEGACY["software"]
 
 
 @pytest.mark.parametrize(
@@ -458,8 +458,8 @@ FILLED = {
 
 
 def test_the_three_categories_are_in_the_registry_with_their_counts() -> None:
-    from app.services import organization_context_categories as cats
-    from app.services import organization_context_injection as inj
+    from app.services.organization import categories as cats
+    from app.services.organization import injection as inj
 
     for name in ("assets_exposure", "prioritization_policy", "enterprise_knowledge"):
         assert cats.get(name) is not None, name
@@ -480,7 +480,7 @@ def test_the_three_categories_are_in_the_registry_with_their_counts() -> None:
 
 
 def test_the_basic_block_indexes_the_new_categories_by_one_line_and_keeps_its_cap() -> None:
-    from app.services import organization_context_injection as inj
+    from app.services.organization import injection as inj
 
     text = inj.render_summary(_row(FILLED), tracked_count=0)
     assert "- assets_exposure (assets and exposure): 120 rows;" in text
@@ -493,7 +493,7 @@ def test_the_basic_block_indexes_the_new_categories_by_one_line_and_keeps_its_ca
 
 
 def test_the_policy_rows_are_its_explicit_rules_only() -> None:
-    from app.services import organization_context_categories as cats
+    from app.services.organization import categories as cats
 
     rows = cats.policy_rows(oc.parse_profile(FILLED))
     assert rows[0] == {"rule": "cvss_min", "value": 7.0}
@@ -504,8 +504,8 @@ def test_the_policy_rows_are_its_explicit_rules_only() -> None:
 
 def test_the_agent_reads_the_ctem_bars_at_their_default_without_filling_the_policy() -> None:
     """#2862: a policy never edited still names the bars the CTEM loop applies, marked default."""
-    from app.services import organization_context_categories as cats
-    from app.services import organization_context_injection as inj
+    from app.services.organization import categories as cats
+    from app.services.organization import injection as inj
 
     category = cats.get("prioritization_policy")
     assert category is not None
@@ -522,7 +522,7 @@ def test_the_agent_reads_the_ctem_bars_at_their_default_without_filling_the_poli
 
 
 def test_a_bar_set_away_from_its_default_is_read_as_set_and_counted_once() -> None:
-    from app.services import organization_context_categories as cats
+    from app.services.organization import categories as cats
 
     category = cats.get("prioritization_policy")
     assert category is not None

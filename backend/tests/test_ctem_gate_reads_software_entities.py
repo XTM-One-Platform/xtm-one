@@ -21,8 +21,8 @@ import pytest
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
 from app.services import ctem_trigger_rules as rules
-from app.services import organization_context as oc
-from app.services import organization_software_store as software_store
+from app.services.inventory import software_store
+from app.services.organization import profile as oc
 
 ORG = uuid.uuid4()
 TODAY = date(2026, 11, 24)

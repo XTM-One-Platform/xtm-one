@@ -291,7 +291,7 @@ async def read_scenarios(
     if user_id is None:
         return gate.ScenarioIndex(note="OpenCRQ not read: re-evaluate the signal to read its recorder's risk scenarios")
     try:
-        from app.services.organization_context_opencrq import _opencrq_connection
+        from app.services.inventory.opencrq_primary_assets import _opencrq_connection
 
         connection = await _opencrq_connection(db, str(user_id))
         if isinstance(connection, str):
@@ -372,7 +372,7 @@ async def _scenario_index(base_url: str, headers: dict[str, str]) -> gate.Scenar
 
 
 async def _profile(db: AsyncSession, organization_id: uuid.UUID) -> Any:
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     # Assets from the records (#1543), software from the Software entities (#1495).
     _row, profile = await org_context.software_profile(db, organization_id)
@@ -530,8 +530,8 @@ async def repositories_left_out(db: AsyncSession) -> tuple[str, ...]:
     repositories may be imported, so their signals resolve or wait as any other. With no enabled
     GitHub assets sync, the sync defaults hold (both left out).
     """
-    from app.models.organization_context import OrganizationContextSync
-    from app.services.organization_context_code import left_out_kinds
+    from app.models.organization_profile import OrganizationContextSync
+    from app.services.inventory.connectors.code import left_out_kinds
 
     sync = OrganizationContextSync
     filters = (
@@ -547,7 +547,7 @@ async def repositories_left_out(db: AsyncSession) -> tuple[str, ...]:
 
 async def repository_kinds_included(db: AsyncSession) -> tuple[str, ...]:
     """#4205: the repository kinds some enabled GitHub assets sync imports, of those left out by default."""
-    from app.services.organization_context_code import left_out_kinds
+    from app.services.inventory.connectors.code import left_out_kinds
 
     left_out = set(await repositories_left_out(db))
     return tuple(sorted(set(left_out_kinds({})) - left_out))
@@ -567,7 +567,7 @@ async def left_out_repositories(db: AsyncSession) -> dict[str, str]:
     (:func:`repositories_left_out`). The fork-ness of a signal's repository is read from the repository
     the sync read, never from the delivery, whose payload may not say it.
     """
-    from app.models.organization_context import OrganizationContextSync
+    from app.models.organization_profile import OrganizationContextSync
 
     kinds = set(await repositories_left_out(db))
     if not kinds:
@@ -690,7 +690,7 @@ async def default_scenario_reader(db: AsyncSession) -> uuid.UUID | None:
     The owner of the enabled OpenCRQ primary-asset sync: the administrator who
     connected OpenCRQ for the organization. ``None`` when there is none.
     """
-    from app.models.organization_context import OrganizationContextSync
+    from app.models.organization_profile import OrganizationContextSync
 
     sync = OrganizationContextSync
     owner = (
@@ -1316,7 +1316,7 @@ async def read_opencrq_scores(
     try:
         from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
         from app.services.ctem_cve_software import MAX_CVES, read_timeout
-        from app.services.organization_context_opencrq import _opencrq_connection
+        from app.services.inventory.opencrq_primary_assets import _opencrq_connection
 
         timeout = read_timeout()
         if timeout is None:
@@ -1874,7 +1874,7 @@ async def _drop_inventory_held(db: AsyncSession, organization_id: uuid.UUID, rec
     merged source record. A value is "not in inventory" only when that inventory answers nothing for it
     (an address another record holds included, shared or not). An unreadable inventory leaves the list.
     """
-    from app.services import organization_asset_store as store
+    from app.services.inventory import asset_store as store
 
     reconcile = record.get("reconcile")
     if not isinstance(reconcile, dict):
@@ -2335,7 +2335,7 @@ async def recheck_parked(
     """
     from sqlalchemy import and_, or_
 
-    from app.models.organization_context import OrganizationProfileRecord
+    from app.models.organization_profile import OrganizationProfileRecord
 
     at = now or datetime.now(UTC)
     rules = [
@@ -3192,10 +3192,11 @@ async def add_to_inventory(
     here. ``ValueError`` when the profile would not validate (a list full).
     The caller commits.
     """
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
-    current = await org_context.current_version(db, organization_id)
-    profile = org_context.parse_profile(current.profile if current else {})
+    # The asset lists from the records (#1543): the stored profile JSON no longer holds them (#5251 S4a),
+    # and a save based on an empty list would read every record as removed.
+    _current, profile = await org_context.current_profile(db, organization_id)
     added = inventory_additions(profile, rows)
     version: int | None = None
     if any(added.values()):

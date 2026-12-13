@@ -1399,7 +1399,7 @@ export function useAddCtemSignalsToInventory() {
     mutationFn: (body) => api.post("/ctem-signals/add-to-inventory", body),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["ctem-signals"] });
-      void qc.invalidateQueries({ queryKey: ["organization-context"] });
+      void qc.invalidateQueries({ queryKey: ["organization"] });
     },
     meta: { suppressGlobalErrorToast: true },
   });

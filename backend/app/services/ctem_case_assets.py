@@ -246,7 +246,7 @@ async def enrich_owners(db: AsyncSession, rows: Iterable[Any] | None) -> None:
     if not wanted:
         return
     from app.models.organization_asset import OrganizationAsset
-    from app.services.organization_asset_store import owner_value
+    from app.services.inventory.asset_store import owner_value
 
     try:
         async with db.begin_nested():
@@ -431,7 +431,7 @@ async def inventory_names(
     more read the inventory's identifier index once, or use *index* when the caller already read it
     (#4152: a view build reads it beside its product reads). ``{}`` when the store cannot be read.
     """
-    from app.services import organization_asset_store as store
+    from app.services.inventory import asset_store as store
 
     wanted = list(dict.fromkeys(str(n).strip() for n in names if str(n or "").strip()))
     if not wanted or organization_id is None:

@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.services import ctem_attack_surface as surface
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 NOW = datetime(2026, 12, 5, 20, 0, tzinfo=UTC)
 SHODAN = "shodan|corp.example"

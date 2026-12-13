@@ -13,7 +13,7 @@ import { OverflowMenu } from "@/components/ui/overflow-menu";
 import { useToast } from "@/components/ui/toast";
 import { useAuth } from "@/hooks/useAuth";
 import { TruncatedText } from "@/components/ui/truncated-text";
-import { useAssetGroups, useDeleteAssetGroups, type AssetGroupRecord } from "@/hooks/api/useOrganizationAssetsApi";
+import { useAssetGroups, useDeleteAssetGroups, type AssetGroupRecord } from "@/hooks/api/useInventoryApi";
 import { useFormatter } from "@/i18n";
 import { formatCount } from "@/lib/number-format";
 import { assetFieldLabel, assetGroupPath, sourceLabel } from "./inventory";

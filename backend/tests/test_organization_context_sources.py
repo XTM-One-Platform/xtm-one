@@ -14,8 +14,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import organization_context as oc
-from app.services import organization_context_sources as osources
+from app.services.inventory import sources as osources
+from app.services.organization import profile as oc
 
 
 def _profile() -> oc.OrganizationProfile:

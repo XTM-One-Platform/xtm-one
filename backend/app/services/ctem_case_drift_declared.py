@@ -310,8 +310,8 @@ def signal_exposure(
 
 async def exposure_window(db: AsyncSession, organization_id: uuid.UUID) -> int:
     """``attack_surface.drift_exposure_max_age_days`` of *organization_id*, once per session (#4300)."""
-    from app.services import organization_context as org_context
     from app.services.ctem_scope_gate_store import _session_cached
+    from app.services.organization import profile as org_context
 
     async def load() -> int:
         try:
@@ -538,10 +538,10 @@ async def declared_index(db: AsyncSession, organization_id: uuid.UUID) -> Any:
 
     The profile index and the merged inventory (#4233); an unreadable inventory leaves the profile alone.
     """
-    from app.services import organization_asset_store as store
-    from app.services import organization_context as org_context
     from app.services.ctem_attack_surface import _declared
     from app.services.ctem_scope_gate_store import _session_cached
+    from app.services.inventory import asset_store as store
+    from app.services.organization import profile as org_context
 
     async def load() -> Any:
         _row, profile = await org_context.current_profile(db, organization_id)
