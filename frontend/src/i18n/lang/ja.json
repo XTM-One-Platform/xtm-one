@@ -24677,5 +24677,11 @@
   "CTEM cases": "CTEM ケース",
   "CTEM signals": "CTEM シグナル",
   "Timers": "タイマー",
-  "Training jobs": "トレーニングジョブ"
+  "Training jobs": "トレーニングジョブ",
+  "Fix available": "修正あり",
+  "Weaknesses (CWE)": "脆弱性の種類 (CWE)",
+  "Identity keys": "識別キー",
+  "Fixed on": "修正日時",
+  "Security advisory": "セキュリティ勧告",
+  "Affected software": "影響を受けるソフトウェア"
 }

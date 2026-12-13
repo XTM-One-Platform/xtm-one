@@ -310,6 +310,8 @@ async def list_for_assets(
                 func.lower(F.finding_key).like(like),
                 func.lower(func.coalesce(F.title, "")).like(like),
                 func.lower(func.coalesce(F.main_value, "")).like(like),
+                func.lower(func.coalesce(F.software_vendor, "")).like(like),
+                func.lower(func.coalesce(F.software_product, "")).like(like),
                 func.lower(F.source_provider).like(like),
             )
         )
