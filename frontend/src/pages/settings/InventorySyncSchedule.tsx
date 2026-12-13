@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The schedule of an organization profile sync (#11913): how often (hourly,
- * daily, weekly), at what time, on which day and in which time zone. Shared by
- * the import stepper's "Import and keep in sync" choice and the sync editor of
- * Settings > Organization, so a schedule reads and is set the same way in both.
+ * The schedule of an organization profile sync (#11913): how often (once,
+ * hourly, daily, weekly), at what time, on which day and in which time zone.
+ * Shared by the import stepper and the sync editor, so a schedule reads and is
+ * set the same way in both. Once (#5308) is an import run now, kept listed and
+ * editable to a repeating schedule: it has no time, day or zone.
  */
 import { useMemo } from "react";
 
@@ -18,6 +19,7 @@ import { browserTimeZone, pad2 as pad, weekdayName, type SyncSchedule } from "@/
 
 /** @i18n-keys */
 const FREQUENCY_LABELS = {
+  once: "Once",
   hourly: "Hourly",
   daily: "Daily",
   weekly: "Weekly",
@@ -52,7 +54,13 @@ export function SyncScheduleFields({ idPrefix, value, onChange, direction = "inb
       <SettingsField
         id={ids.frequency}
         label={t_i18n("Frequency")}
-        helper={direction === "outbound" ? t_i18n("How often the XTM One rows are pushed to the platform again.") : t_i18n("How often the platform is read again.")}
+        helper={
+          value.frequency === "once"
+            ? t_i18n("Runs now, then stays listed: edit it later to repeat it.")
+            : direction === "outbound"
+              ? t_i18n("How often the XTM One rows are pushed to the platform again.")
+              : t_i18n("How often the platform is read again.")
+        }
         info={
           direction === "outbound"
             ? t_i18n("Each run creates, updates and deletes only the platform rows this sync created.")
@@ -71,7 +79,7 @@ export function SyncScheduleFields({ idPrefix, value, onChange, direction = "inb
           className="w-full"
         />
       </SettingsField>
-      {value.frequency === "hourly" ? (
+      {value.frequency === "once" ? null : value.frequency === "hourly" ? (
         <SettingsField id={ids.minute} label={t_i18n("Minute past the hour")} helper={t_i18n("The run starts at this minute of every hour.")}>
           <SearchableSelect
             id={ids.minute}
@@ -116,7 +124,7 @@ export function SyncScheduleFields({ idPrefix, value, onChange, direction = "inb
           />
         </SettingsField>
       )}
-      {value.frequency !== "hourly" && (
+      {value.frequency !== "hourly" && value.frequency !== "once" && (
         <SettingsField id={ids.zone} label={t_i18n("Time zone")} helper={t_i18n("Your browser's time zone by default.")}>
           <SearchableSelect
             id={ids.zone}

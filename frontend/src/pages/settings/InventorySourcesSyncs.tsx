@@ -5,15 +5,14 @@
  * ONE table of who feeds the organization profile, used as is in Settings > Organization and
  * on the CTEM Inventory (scope "profile" / "inventory" / "" for every section).
  *
- * One row per sync (a platform reading or writing a section on a schedule) and one row per
- * source with no sync (an agent or a partner writing through the API, a CSV import, the API;
- * rows entered by hand are no source and draw no row, #5261): its kind in words, the sections it feeds with their row counts, the
- * direction, the filters, the schedule, the last run (counts or its error), the exact next run
- * (or why there is none) and the state. Row actions: Run now, Edit, Pause or Resume, View
- * history, Delete with the choice of what becomes of the rows it wrote (keep them owned by the
- * source, make them editable by hand, or purge them, with the dry-run counts); a source with no
- * sync offers Make editable and Purge (hand rows are never purged, the backend's rule,
- * #1940), and a platform whose rows outlived their sync also offers Set up a sync.
+ * One row per sync (a platform reading or writing a section Once or on a schedule; #5308: an import is a sync with
+ * the schedule Once, editable to a repeating one) and one row per source with no sync (an agent or a partner writing
+ * through the API, a CSV import, the API; rows entered by hand are no source and draw no row, #5261): no Kind column,
+ * the sections it feeds with their row counts, the direction, the filters, the schedule, the last run (counts or its
+ * error), the exact next run (or why there is none) and the state. Row actions: Run now, Edit, Pause or Resume, View
+ * history, Delete with the choice of what becomes of the rows it wrote (keep them owned by the source, or purge them,
+ * with the dry-run counts); a source with no sync offers the same Delete, which purges its rows (hand rows are never
+ * purged, the backend's rule, #1940). No row is ever handed over to people (#5308).
  */
 import { useState } from "react";
 import { Alert, Chip, Icon, Radio, RadioGroup, Spinner } from "@filigran/design-system";
@@ -46,7 +45,6 @@ import {
   useUpdateOrganizationSync,
   type OrganizationSource,
   type ImportSectionKey,
-  type ImportSourceKey,
   type OrganizationImportJob,
   type OrganizationSync,
   type OrganizationSyncScope,
@@ -57,7 +55,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
 import { filtersSummary } from "@/lib/organization-import-filters";
 import { IMPORT_SOURCE_NAMES, IMPORT_SOURCE_PROVIDER } from "@/lib/organization-profile";
-import { SOURCE_KIND_LABELS } from "@/lib/organization-provenance";
+import { SOURCE_KIND_LABELS, sourceKind } from "@/lib/organization-provenance";
 import { SOURCED_SECTION_LABELS, sourceSectionHref, type ChipSource, type SourcedSection } from "@/lib/organization-sources";
 import { useScheduleLabel } from "@/lib/organization-sync-schedule";
 import { formatCount } from "@/lib/number-format";
@@ -68,33 +66,27 @@ import { InventorySharedNotice } from "./InventorySharedNotice";
 import { bodyOf, DIRECTION_LABELS, directionOf, stateOf, SYNC_SECTION_LABELS, SyncEditDialog, type SyncState } from "./InventorySyncEditDialog";
 import { displayTimeZone } from "@/lib/display-time-zone";
 
-/** The kinds of source only this table names. @i18n-keys */
-const SYNC_KIND_NAMES = {
-  platform: "Platform sync",
-  agent: "Agent or partner",
-} as const;
-
 /**
- * The kinds of source in words (#1276: never "Typed", never a raw slug). CSV and API reuse the shared
- * SOURCE_KIND_LABELS, the names the Inventory lists and filters use (UX round 6 on #1254, B12). Rows entered by hand
- * are no source of this table (#5261): each tab filters them by its Origin or Source facet.
+ * How a source no sync feeds writes its rows, read off its key (#5308: there is no kind of source any more, an import
+ * is a sync with the schedule Once). Rows entered by hand are no source of this table (#5261).
  */
-const SOURCE_KIND_NAMES = {
-  ...SYNC_KIND_NAMES,
-  csv: SOURCE_KIND_LABELS.csv,
-  api: SOURCE_KIND_LABELS.api,
-} as const satisfies Record<OrganizationSource["kind"], string>;
+type Writer = "platform" | "agent" | "csv" | "api";
+const writerOf = (source: Pick<OrganizationSource, "key" | "written_by_agent">): Writer => {
+  if (source.written_by_agent) return "agent";
+  const kind = sourceKind(source.key);
+  return kind === "manual" ? "platform" : kind;
+};
 
 /** The state of a row: a sync's own state, running or queued (#5131), or "source" for a source with no sync. */
 type RowState = SyncState | "running" | "queued" | "failed" | "warning" | "source";
 
-/** What each kind of source with no sync waits for, in its own words (UX r1 B4). @i18n-keys */
+/** What a source with no sync waits for, in its own words (UX r1 B4). @i18n-keys */
 const SOURCE_SCHEDULE_LABELS = {
-  platform: "No sync scheduled",
+  platform: "Rows from an earlier sync, none scheduled",
   agent: "Writes when the agent sends rows",
   csv: "Writes at each CSV import",
   api: "Writes at each API call",
-} as const satisfies Record<OrganizationSource["kind"], string>;
+} as const satisfies Record<Writer, string>;
 
 /** The rows a plan touches, per section, as ICU plurals (UX r1 B6). @i18n-keys */
 const SECTION_COUNT_LABELS = {
@@ -184,25 +176,11 @@ const rowStateOf = (row: Row, job?: OrganizationImportJob): RowState => {
   return stateOf(row.sync);
 };
 
-/** The section of the import a profile field is fed by (the reverse of SECTION_FIELD). */
-const FIELD_IMPORT_SECTION: Record<SourcedSection, ImportSectionKey> = {
-  assets_exposure: "assets",
-  asset_groups: "asset_groups",
-  software: "software",
-  primary_assets: "primary_assets",
-};
-
 /**
- * Every source of the table can be purged or handed over (#1940): the hand rows are no row of it (#5261), and the
- * backend's plan_rows still refuses them, the one authority. A source with no row has nothing to change.
+ * A source no sync feeds can have its rows deleted (#1940; #5308: deleted, never handed to people): the hand rows are
+ * no row of it (#5261), and the backend's plan_rows still refuses them, the one authority.
  */
 const canPurgeSource = (source: OrganizationSource) => source.total > 0;
-
-/** What "Set up a sync" preselects in the import: the platform and the section its rows feed. */
-export interface SyncPreset {
-  section: ImportSectionKey;
-  source: ImportSourceKey;
-}
 
 interface Props {
   /**
@@ -212,11 +190,6 @@ interface Props {
   scope?: OrganizationSyncScope;
   /** Opens the step-by-step import (platform, section, filters with a live preview, schedule, review). */
   onAddSource?: () => void;
-  /**
-   * Opens the same import preselected on a platform and a section (#1940): offered as "Set up a sync" on a platform
-   * source with no sync. Without it the action is not drawn.
-   */
-  onSetUpSync?: (preset: SyncPreset) => void;
   /** The link of a section chip, the source's key and display label given; `null` renders the chip as plain text. */
   sectionHref?: (field: SourcedSection, source: ChipSource) => string | null;
   /** Actions are off while the host saves (the Prioritization policy card being saved). */
@@ -237,7 +210,6 @@ interface Props {
 export function InventorySourcesSyncs({
   scope = "",
   onAddSource,
-  onSetUpSync,
   sectionHref = sourceSectionHref,
   disabled = false,
   disabledReason,
@@ -269,7 +241,7 @@ export function InventorySourcesSyncs({
   /** Whether *job* is the import of a row's platform: of its section for a sync row, of any section for a source row. */
   const importMatches = (row: Row, job: OrganizationImportJob): boolean => {
     if (row.sync?.section === "all") return false;
-    const key = row.sync?.source ?? (row.source?.kind === "platform" ? row.source.key : "");
+    const key = row.sync?.source ?? (row.source && writerOf(row.source) === "platform" ? row.source.key : "");
     return !!key && job.source === key && (!row.sync || job.section === row.sync.section);
   };
   /** The newest import of a row's platform (the API lists them newest first). */
@@ -303,7 +275,7 @@ export function InventorySourcesSyncs({
     ...importOnlySources.map((key): Row => ({
       id: `source:${key}`,
       sync: null,
-      source: { key, kind: "platform", display_name: IMPORT_SOURCE_NAMES[key] ?? key, rows: {}, total: 0, written_by_agent: "", sync_ids: [] },
+      source: { key, display_name: IMPORT_SOURCE_NAMES[key] ?? key, rows: {}, total: 0, written_by_agent: "", sync_ids: [] },
     })),
   ];
 
@@ -315,19 +287,23 @@ export function InventorySourcesSyncs({
   const nameOf = (row: Row): string => {
     if (row.sync?.section === "all") return t_i18n("Every section sync");
     if (row.sync) return row.source?.display_name ?? IMPORT_SOURCE_NAMES[row.sync.source] ?? row.sync.source;
-    if (row.source.kind === "api") return t_i18n(SOURCE_KIND_NAMES.api);
-    if (row.source.kind === "csv") return t_i18n(SOURCE_KIND_NAMES.csv);
+    const writer = writerOf(row.source);
+    if (writer === "api") return t_i18n(SOURCE_KIND_LABELS.api);
+    if (writer === "csv") return t_i18n(SOURCE_KIND_LABELS.csv);
     // An agent or a partner row is named by the source it writes for (Microsoft Intune), its
     // agent on the subline; the agent names the row only when the source has no name of its own.
     const named = row.source.display_name && row.source.display_name !== row.source.key;
     return named ? row.source.display_name : row.source.written_by_agent || row.source.display_name;
   };
 
-  const kindOf = (row: Row): OrganizationSource["kind"] => (row.sync ? "platform" : row.source.kind);
+  /** How a row writes: a sync reads a platform; a source no sync feeds is named by its key (no Kind column, #5308). */
+  const writerOfRow = (row: Row): Writer => (row.sync ? "platform" : writerOf(row.source));
 
   /** The schedule words of a source with no sync: a platform with rows kept those of a deleted sync (#1940). */
-  const sourceScheduleText = (source: OrganizationSource): string =>
-    source.kind === "platform" && source.total > 0 ? t_i18n("Rows from an earlier sync, none scheduled") : t_i18n(SOURCE_SCHEDULE_LABELS[source.kind]);
+  const sourceScheduleText = (source: OrganizationSource): string => {
+    const writer = writerOf(source);
+    return writer === "platform" && source.total === 0 ? t_i18n("No sync scheduled") : t_i18n(SOURCE_SCHEDULE_LABELS[writer]);
+  };
 
   /** The sections a row feeds, with their row counts (a sync: its own section). */
   const fieldsOf = (row: Row): { field: SourcedSection; count: number }[] => {
@@ -408,13 +384,6 @@ export function InventorySourcesSyncs({
   const setEnabled = (sync: OrganizationSync, enabled: boolean) =>
     update.mutate({ id: sync.id, body: bodyOf(sync, { enabled }) }, { onError: reportFailure(t_i18n("The sync could not be saved")) });
 
-  /** The import a platform source with no sync is set up from: its platform and the first section its rows feed. */
-  const presetOf = (row: Row): SyncPreset | null => {
-    if (row.sync || row.source.kind !== "platform" || !(row.source.key in IMPORT_SOURCE_NAMES)) return null;
-    const [first] = fieldsOf(row);
-    return first ? { section: FIELD_IMPORT_SECTION[first.field], source: row.source.key as ImportSourceKey } : null;
-  };
-
   /** UX r1 B2 on #5221: Retry of a failed background import, in the row's actions menu as Run now is. */
   const retryItemOf = (row: Row): OverflowMenuItem | null => {
     const job = currentImport(row, importOf(row));
@@ -447,22 +416,9 @@ export function InventorySourcesSyncs({
         { id: "delete", label: t_i18n("Delete {name}", { name }), icon: TrashIcon, onSelect: () => setDeleting(row), destructive: true, separatorBefore: true, disabled: off, disabledReason: reason },
       ];
     }
-    const items: OverflowMenuItem[] = [];
-    if (!isAdmin) return items;
-    const preset = presetOf(row);
-    if (preset && onSetUpSync) items.push({ id: "set-up-sync", label: t_i18n("Set up a sync"), icon: PlusIcon, onSelect: () => onSetUpSync(preset), disabled });
-    if (canPurgeSource(row.source)) {
-      items.push({
-        id: "rows",
-        label: t_i18n("Remove or hand over the rows"),
-        icon: TrashIcon,
-        onSelect: () => setDeleting(row),
-        destructive: true,
-        separatorBefore: items.length > 0,
-        disabled,
-      });
-    }
-    return items;
+    // #5308: a source no sync feeds has one action, the same Delete as a sync (its rows purged, never handed over).
+    if (!isAdmin || !canPurgeSource(row.source)) return [];
+    return [{ id: "delete", label: t_i18n("Delete {name}", { name }), icon: TrashIcon, onSelect: () => setDeleting(row), destructive: true, disabled }];
   };
 
   const columns: DataTableColumn<Row>[] = [
@@ -470,7 +426,7 @@ export function InventorySourcesSyncs({
       key: "source",
       header: "Source",
       cell: (row) => {
-        const kind = kindOf(row);
+        const kind = writerOfRow(row);
         const platform = row.sync?.source || (kind === "platform" ? row.source?.key : "");
         return (
           <span className="flex min-w-0 items-center gap-2">
@@ -490,17 +446,6 @@ export function InventorySourcesSyncs({
       csv: (row) => row.sync?.source ?? row.source?.key ?? "",
     },
     {
-      key: "kind",
-      header: "Kind",
-      // The Kind filter and the source's icon keep the kind readable when the column steps aside.
-      hideable: true,
-      hideBelow: "4xl",
-      // Wraps on two lines: a long translation (es "Agente o socio") never widens the table.
-      cell: (row) => <span className="block max-w-[8rem]">{row.sync?.section === "all" ? t_i18n("Sync all") : t_i18n(SOURCE_KIND_NAMES[kindOf(row)])}</span>,
-      sortValue: (row) => kindOf(row),
-      csv: (row) => kindOf(row),
-    },
-    {
       key: "sections",
       header: "Sections fed",
       interactive: true,
@@ -511,7 +456,7 @@ export function InventorySourcesSyncs({
         const name = nameOf(row);
         // The profile tables filter on the label of their Source column (the platform name, else the kind), the
         // Inventory's Assets list on the source key (UX round 5 on #1254, B11).
-        const kind = kindOf(row);
+        const kind = writerOfRow(row);
         const chipSource: ChipSource = {
           key: row.sync?.source ?? row.source?.key ?? "",
           label: kind === "platform" ? name : t_i18n(SOURCE_KIND_LABELS[kind]),
@@ -669,12 +614,6 @@ export function InventorySourcesSyncs({
 
   const filters: DataTableFilter<Row>[] = [
     {
-      key: "kind",
-      label: "Kind",
-      values: (row) => [kindOf(row)],
-      options: (Object.keys(SOURCE_KIND_NAMES) as OrganizationSource["kind"][]).map((kind) => ({ value: kind, label: t_i18n(SOURCE_KIND_NAMES[kind]) })),
-    },
-    {
       key: "state",
       label: "State",
       values: (row) => [stateOfRow(row)],
@@ -789,7 +728,7 @@ export function InventorySourcesSyncs({
       layout="auto"
       rowKey={(row) => row.id}
       pinFirst={(row) => row.sync?.section === "all"}
-      searchFields={(row) => [nameOf(row), t_i18n(SOURCE_KIND_NAMES[kindOf(row)]), row.sync ? filtersLine(row.sync) : ""]}
+      searchFields={(row) => [nameOf(row), row.sync ? filtersLine(row.sync) : ""]}
       searchPlaceholder={t_i18n("Search...")}
       filters={filters}
       exportName="organization-sources"
@@ -888,7 +827,6 @@ const PencilIcon = () => <Icon name="pencil" size={16} aria-hidden />;
 const PauseIcon = () => <Icon name="circle-stop" size={16} aria-hidden />;
 const HistoryIcon = () => <Icon name="history" size={16} aria-hidden />;
 const TrashIcon = () => <Icon name="trash-2" size={16} aria-hidden />;
-const PlusIcon = () => <Icon name="plus" size={16} aria-hidden />;
 const RetryIcon = () => <Icon name="rotate-ccw" size={16} aria-hidden />;
 
 /** The rows a plan touches, per section, in one line: "1,186 assets, 2 asset groups". */
@@ -916,15 +854,15 @@ function DeleteRowsDialog({ row, name, onClose }: { row: Row | null; name: strin
   const { toast } = useToast();
   const planLine = usePlanLine();
   const isSync = row?.sync != null;
+  // #5308: a sync keeps its rows or purges them; a source no sync feeds is deleted with its rows. No hand-over.
   const [mode, setMode] = useState<SyncRowsMode>("leave");
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   if ((row?.id ?? null) !== loadedFor) {
     setLoadedFor(row?.id ?? null);
-    setMode(row?.sync ? "leave" : "release");
+    setMode(row?.sync ? "leave" : "purge");
   }
   const target = row ? (row.sync ? { sync: row.sync.id } : { source: row.source.key }) : null;
-  const purge = useOrganizationRowsPreview(target, "purge");
-  const release = useOrganizationRowsPreview(target, "release");
+  const purge = useOrganizationRowsPreview(target);
   const removeSync = useDeleteOrganizationSync();
   const applyRows = useApplyOrganizationSourceRows();
   const pending = removeSync.isPending || applyRows.isPending;
@@ -940,9 +878,9 @@ function DeleteRowsDialog({ row, name, onClose }: { row: Row | null; name: strin
         { id: row.sync.id, rows: mode },
         { onSuccess: () => (toast({ title: t_i18n("Sync deleted"), variant: "success" }), onClose()), onError: fail },
       );
-    } else if (mode !== "leave") {
+    } else {
       applyRows.mutate(
-        { source: row.source.key, mode },
+        { source: row.source.key },
         { onSuccess: (plan) => (toast({ title: t_i18n("{count, plural, one {# row changed} other {# rows changed}}", { count: plan.count }), variant: "success" }), onClose()), onError: fail },
       );
     }
@@ -952,7 +890,7 @@ function DeleteRowsDialog({ row, name, onClose }: { row: Row | null; name: strin
     <Dialog open={row !== null} onOpenChange={(next) => !next && onClose()}>
       <DialogContent size="md" data-testid="organization-sources.delete">
         <DialogHeader>
-          <DialogTitle>{isSync ? t_i18n("Delete the sync of {name}?", { name }) : t_i18n("Remove or hand over the rows of {name}?", { name })}</DialogTitle>
+          <DialogTitle>{isSync ? t_i18n("Delete the sync of {name}?", { name }) : t_i18n("Delete {name}?", { name })}</DialogTitle>
           <DialogDescription>
             {purge.isLoading
               ? t_i18n("Counting the rows it wrote...")
@@ -962,21 +900,24 @@ function DeleteRowsDialog({ row, name, onClose }: { row: Row | null; name: strin
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="space-y-4">
-          <RadioGroup aria-label={t_i18n("What becomes of its rows")} value={mode} onValueChange={(next) => setMode(next as SyncRowsMode)} data-testid="organization-sources.delete-mode">
-            {isSync && <Radio value="leave" label={t_i18n("Keep the rows as they are")} description={t_i18n("They stay marked as coming from {name}; a new sync of it takes them back.", { name })} />}
-            <Radio
-              value="release"
-              label={t_i18n("Keep the rows, editable by hand")}
-              description={t_i18n("{count, plural, =0 {No row changes.} one {# row becomes yours to edit.} other {# rows become yours to edit.}}", { count: release.data?.count ?? 0 })}
-            />
-            <Radio
-              value="purge"
-              label={t_i18n("Purge the rows it wrote")}
-              description={t_i18n("{count, plural, =0 {No row is removed.} one {# row is removed.} other {# rows are removed.}} Rows a person wrote or another source feeds are kept.", {
+          {isSync ? (
+            <RadioGroup aria-label={t_i18n("What becomes of its rows")} value={mode} onValueChange={(next) => setMode(next as SyncRowsMode)} data-testid="organization-sources.delete-mode">
+              <Radio value="leave" label={t_i18n("Keep the rows as they are")} description={t_i18n("They stay marked as coming from {name}; a new sync of it takes them back.", { name })} />
+              <Radio
+                value="purge"
+                label={t_i18n("Purge the rows it wrote")}
+                description={t_i18n("{count, plural, =0 {No row is removed.} one {# row is removed.} other {# rows are removed.}} Rows a person wrote or another source feeds are kept.", {
+                  count: purge.data?.count ?? 0,
+                })}
+              />
+            </RadioGroup>
+          ) : (
+            <p className="content-compact text-default-secondary">
+              {t_i18n("{count, plural, =0 {No row is removed.} one {# row is removed.} other {# rows are removed.}} Rows a person wrote or another source feeds are kept.", {
                 count: purge.data?.count ?? 0,
               })}
-            />
-          </RadioGroup>
+            </p>
+          )}
           {mode === "purge" && kept.length > 0 && (
             <Alert
               severity="info"
@@ -993,15 +934,13 @@ function DeleteRowsDialog({ row, name, onClose }: { row: Row | null; name: strin
           <Button variant="secondary" onClick={onClose}>
             {t_i18n("Cancel")}
           </Button>
-          <Button variant={mode === "purge" ? "destructive" : "default"} onClick={confirm} disabled={pending || (!isSync && mode === "leave")} aria-busy={pending || undefined}>
+          <Button variant={mode === "purge" ? "destructive" : "default"} onClick={confirm} disabled={pending} aria-busy={pending || undefined}>
             {pending && <Spinner size="sm" tone="inherit" label={t_i18n("Saving...")} />}
             {isSync
               ? mode === "purge"
                 ? t_i18n("Delete and purge {count, plural, one {# row} other {# rows}}", { count: purge.data?.count ?? 0 })
                 : t_i18n("Delete the sync")
-              : mode === "purge"
-                ? t_i18n("Purge {count, plural, one {# row} other {# rows}}", { count: purge.data?.count ?? 0 })
-                : t_i18n("Make the rows editable")}
+              : t_i18n("Purge {count, plural, one {# row} other {# rows}}", { count: purge.data?.count ?? 0 })}
           </Button>
         </DialogFooter>
       </DialogContent>

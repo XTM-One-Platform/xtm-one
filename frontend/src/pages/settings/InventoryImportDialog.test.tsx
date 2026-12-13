@@ -21,6 +21,7 @@ vi.mock("@/hooks/api/useAuthApi", async (importOriginal) => ({
 
 const get = vi.mocked(api.get);
 const post = vi.mocked(api.post);
+const put = vi.mocked(api.put);
 
 const SOURCES = {
   sections: [
@@ -77,7 +78,7 @@ const job = (extra: Record<string, unknown> = {}) => ({
   section: "assets",
   source: "opencti",
   state: "queued",
-  keep_in_sync: false,
+  sync_id: null,
   queued_at: "2026-12-12T17:00:00Z",
   started_at: null,
   ended_at: null,
@@ -97,6 +98,12 @@ async function choice(key: string) {
     expect(card).toBeTruthy();
   });
   return card as unknown as HTMLButtonElement;
+}
+
+/** #5308: the schedule of the import, Once or a repeating one (replaces the Keep in sync switch). */
+async function pickFrequency(label: "Once" | "Hourly" | "Daily" | "Weekly") {
+  fireEvent.click(screen.getByRole("combobox", { name: "Frequency" }));
+  fireEvent.click(await screen.findByRole("option", { name: label }));
 }
 
 /** Section, source, filters, mapping, then the last step (#3923: no preview). */
@@ -282,10 +289,10 @@ describe("InventoryImportDialog (#11780)", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("opens the import step with Keep in sync on and its default schedule, Remove the rows off", async () => {
+  it("opens the import step on its default Daily schedule, no Keep in sync switch (#5308), Remove the rows off", async () => {
     open();
     await toSave();
-    expect(screen.getByRole("switch", { name: "Keep in sync" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByRole("switch", { name: "Keep in sync" })).toBeNull();
     expect(screen.getByTestId("org-import-sync.schedule")).toBeTruthy();
     expect((document.getElementById("org-import-remove-gone") as HTMLElement).getAttribute("aria-checked")).toBe("false");
     expect(screen.getByRole("button", { name: "Import and keep in sync" })).toBeTruthy();
@@ -296,7 +303,7 @@ describe("InventoryImportDialog (#11780)", () => {
     const onOpenChange = vi.fn();
     open(onOpenChange);
     await toSave();
-    fireEvent.click(screen.getByRole("switch", { name: "Keep in sync" }));
+    await pickFrequency("Once");
     fireEvent.click(document.getElementById("org-import-remove-gone") as HTMLElement);
     fireEvent.click(screen.getByRole("button", { name: "Import" }));
     await waitFor(() =>
@@ -306,7 +313,6 @@ describe("InventoryImportDialog (#11780)", () => {
         filters: {},
         batch_type: "generic_asset",
         remove_gone: true,
-        keep_in_sync: false,
       }),
     );
     expect(post).toHaveBeenCalledTimes(1);
@@ -320,7 +326,7 @@ describe("InventoryImportDialog (#11780)", () => {
     const onOpenChange = vi.fn();
     open(onOpenChange);
     await toSave();
-    fireEvent.click(screen.getByRole("switch", { name: "Keep in sync" }));
+    await pickFrequency("Once");
     fireEvent.click(screen.getByRole("button", { name: "Import" }));
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(post).toHaveBeenCalledTimes(1);
@@ -332,40 +338,41 @@ describe("InventoryImportDialog (#11780)", () => {
     expect(screen.getByTestId("org-import.save").textContent).toContain("It runs in the background: this dialog closes at once");
   });
 
-  it("imports and keeps in sync: the same source, filters and removal policy saved with the schedule picked (#11913)", async () => {
+  it("imports on a schedule: the import's own Once sync gets the schedule picked, never a second sync (#5308)", async () => {
     post.mockImplementation(async (path: string) => {
-      if (path === "/inventory/import/jobs") return job({ keep_in_sync: true });
-      if (path === "/inventory/syncs") return { id: "s-1" };
+      if (path === "/inventory/import/jobs") return job({ sync_id: "s-1" });
       throw new Error(`unexpected POST ${path}`);
     });
+    put.mockResolvedValue({ id: "s-1" });
     open();
     await toSave();
-    // Keep in sync is on by default: Import creates the import and the sync in one click.
+    // Daily by default: Import runs now, then the same sync repeats.
     expect(screen.getByTestId("org-import-sync.schedule")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Import and keep in sync" }));
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith(
-        "/inventory/syncs",
+      expect(put).toHaveBeenCalledWith(
+        "/inventory/syncs/s-1",
         expect.objectContaining({ section: "assets", source: "opencti", filters: {}, batch_type: "generic_asset", remove_gone: false, frequency: "daily", hour: 6, minute: 0, enabled: true }),
       ),
     );
-    expect(post).toHaveBeenCalledWith("/inventory/import/jobs", expect.objectContaining({ section: "assets", source: "opencti", keep_in_sync: true }));
+    expect(post).not.toHaveBeenCalledWith("/inventory/syncs", expect.anything());
+    expect(post).toHaveBeenCalledWith("/inventory/import/jobs", expect.objectContaining({ section: "assets", source: "opencti" }));
   });
 
-  it("never starts the import twice when only the sync failed", async () => {
+  it("never starts the import twice when only the schedule failed", async () => {
     let syncCalls = 0;
     let applyCalls = 0;
     post.mockImplementation(async (path: string) => {
       if (path === "/inventory/import/jobs") {
         applyCalls += 1;
-        return job({ keep_in_sync: true });
-      }
-      if (path === "/inventory/syncs") {
-        syncCalls += 1;
-        if (syncCalls === 1) throw new Error("500");
-        return { id: "s-1" };
+        return job({ sync_id: "s-1" });
       }
       throw new Error(`unexpected POST ${path}`);
+    });
+    put.mockImplementation(async () => {
+      syncCalls += 1;
+      if (syncCalls === 1) throw new Error("500");
+      return { id: "s-1" };
     });
     open();
     await toSave();
@@ -392,13 +399,26 @@ describe("InventoryImportDialog (#11780)", () => {
   it("names who the import reads as next to Import, and who the sync runs as once Keep in sync is on (#11994)", async () => {
     open();
     await toSave();
-    // Keep in sync starts on: switched off, the one-time import names who it reads as.
-    fireEvent.click(screen.getByRole("switch", { name: "Keep in sync" }));
+    // Daily by default; set to Once, the import names who it reads as (#5308: Once replaces the Keep in sync switch).
+    await pickFrequency("Once");
     await waitFor(() => expect(screen.getByTestId("org-shared-context.actor").textContent).toBe("Reads as me.admin@example.com"));
-    fireEvent.click(screen.getByRole("switch", { name: "Keep in sync" }));
+    await pickFrequency("Daily");
     // #2650: a sync of a module asks who it acts as there instead of naming the importer.
     expect(screen.queryByTestId("org-shared-context.actor")).toBeNull();
     expect(screen.getAllByText("Act in OpenCTI as").length).toBeGreaterThan(0);
+  });
+
+  it("imports Once: one POST, no schedule written, the sync stays listed to edit later (#5308)", async () => {
+    post.mockResolvedValue(job({ sync_id: "s-1" }));
+    const onOpenChange = vi.fn();
+    open(onOpenChange);
+    await toSave();
+    await pickFrequency("Once");
+    expect(screen.getByText("Runs now, then stays listed: edit it later to repeat it.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Import" }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(put).not.toHaveBeenCalled();
   });
 
   it("says a refused start with the backend's reason and stays open, never '<platform> could not be read' (#1556, #3923, #5216)", async () => {
@@ -406,7 +426,7 @@ describe("InventoryImportDialog (#11780)", () => {
     post.mockRejectedValue(Object.assign(new Error("Request failed"), { status: 422, detail: reason }));
     open();
     await toSave();
-    fireEvent.click(screen.getByRole("switch", { name: "Keep in sync" }));
+    await pickFrequency("Once");
     fireEvent.click(screen.getByRole("button", { name: "Import" }));
     const block = await screen.findByTestId("org-import.apply-error");
     expect(block.textContent).toContain("The import was not started.");
