@@ -311,6 +311,26 @@ async def test_artifact_saved_is_emitted_for_text_files_only():
     assert [(f["event"], f["file_id"], f["language"]) for f in frames] == [(ARTIFACT_SAVED_EVENT, "f1", "csv")]
 
 
+async def test_edit_ended_is_emitted_with_the_named_file():
+    """#5249 review: an edit that stores nothing ends the panel's Updating state."""
+    from app.tools.artifact_stream import ARTIFACT_EDIT_ENDED_EVENT, report_artifact_edit_ended
+    from app.tools.tool_events import bind_tool_event_sink, reset_tool_event_sink
+
+    frames: list[dict] = []
+
+    async def sink(frame):
+        frames.append(frame)
+
+    binding = bind_tool_event_sink(sink, tool_name="edit_file_content", iteration=1, timeout=30)
+    try:
+        await report_artifact_edit_ended(" notes.md ")
+        await report_artifact_edit_ended("")
+        await report_artifact_edit_ended(None)
+    finally:
+        reset_tool_event_sink(binding)
+    assert [(f["event"], f["file"]) for f in frames] == [(ARTIFACT_EDIT_ENDED_EVENT, "notes.md")]
+
+
 def test_anthropic_streams_the_input_of_document_tools_eagerly():
     """#5248: without ``eager_input_streaming`` the API buffers a parameter
     and the panel got an 11 KB document in one burst after 37 s."""

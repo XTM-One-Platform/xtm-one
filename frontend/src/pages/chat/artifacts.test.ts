@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ARTIFACT_EDIT_ENDED_EVENT,
   ARTIFACT_PROGRESS_EVENT,
   EMPTY_ARTIFACTS,
   activeArtifact,
@@ -172,6 +173,19 @@ describe("artifactsReducer, edit and code tools", () => {
     expect(shown?.artifact.updating).toBe(false);
     expect(shown?.version.content).toBe("v2");
     expect(shown?.artifact.versions).toHaveLength(2);
+  });
+
+  it("clears updating when the edit returns without a new version, the shown version kept", () => {
+    let s = progress(EMPTY_ARTIFACTS, { filename: "notes.md", offset: 0, append: "v1", done: true });
+    s = artifactsReducer(s, { type: "loaded", fileId: "F1", filename: "notes.md", content: "v1", open: true });
+    s = progress(s, { tool: "edit_file_content", tool_call_id: "e1", kind: "updating", file: "f1", done: false });
+    s = progress(s, { tool: "edit_file_content", tool_call_id: "e1", kind: "updating", file: "f1", done: true });
+    expect(activeArtifact(s)?.artifact.updating).toBe(true);
+    s = progress(s, { event: ARTIFACT_EDIT_ENDED_EVENT, tool: "edit_file_content", file: "f1" });
+    const shown = activeArtifact(s);
+    expect(shown?.artifact.updating).toBe(false);
+    expect(shown?.version.content).toBe("v1");
+    expect(shown?.artifact.versions).toHaveLength(1);
   });
 
   it("ignores an edit of a file the panel does not hold", () => {

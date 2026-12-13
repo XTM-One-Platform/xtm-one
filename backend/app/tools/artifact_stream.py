@@ -77,6 +77,12 @@ UPDATING_KIND = "updating"
 #: The text is fetched by the panel from the file, never carried on the frame.
 ARTIFACT_SAVED_EVENT = "artifact_saved"
 
+#: The tool event ``edit_file_content`` emits when it returns WITHOUT storing a
+#: revision (an error, a ``find`` that does not match, "No change"): ``file``,
+#: the id or name the call named, as on its ``updating`` frames. The panel ends
+#: the Updating state it set, which only a stored version ends otherwise.
+ARTIFACT_EDIT_ENDED_EVENT = "artifact_edit_ended"
+
 #: The text formats shown as an artifact, by extension, with the language the
 #: panel renders them in. Images, PDF, DOCX, decks, videos and reports keep
 #: their own preview.
@@ -173,6 +179,20 @@ async def report_artifact_saved(file_id: object, filename: str | None, size: int
     from app.tools.tool_events import emit_tool_event
 
     await emit_tool_event(ARTIFACT_SAVED_EVENT, file_id=str(file_id), filename=filename, language=language, size=size)
+
+
+async def report_artifact_edit_ended(file: object) -> None:
+    """Tell the chat panel an edit of *file* returned without a new version.
+
+    Every exit of ``edit_file_content`` that stores nothing calls it, so an
+    Updating state never outlives its call; never raises (``emit_tool_event``).
+    """
+    name = str(file or "").strip()
+    if not name:
+        return
+    from app.tools.tool_events import emit_tool_event
+
+    await emit_tool_event(ARTIFACT_EDIT_ENDED_EVENT, file=name)
 
 
 def artifact_language(filename: str | None) -> str | None:

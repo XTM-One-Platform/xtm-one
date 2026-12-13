@@ -32,6 +32,9 @@ export const ARTIFACT_PROGRESS_EVENT = "artifact_progress";
 /** The `tool_progress` event of a text file a tool stored (`ARTIFACT_SAVED_EVENT`): the panel opens it at once. */
 export const ARTIFACT_SAVED_EVENT = "artifact_saved";
 
+/** The `tool_progress` event of an edit that returned without a new version (`ARTIFACT_EDIT_ENDED_EVENT`): it ends Updating. */
+export const ARTIFACT_EDIT_ENDED_EVENT = "artifact_edit_ended";
+
 /** The artifact of the code a tool is writing (`kind: "working"` frames): one version per call. */
 const WORKING_ARTIFACT_ID = "code_interpreter.py";
 
@@ -165,12 +168,24 @@ function upsertArtifact(artifacts: Artifact[], next: Artifact): Artifact[] {
   return copy;
 }
 
+/** The artifact an edit frame names (`file`: its id or a version's file id), if the panel holds it. */
+function editedArtifact(state: ArtifactsState, frame: ArtifactProgressFrame): Artifact | undefined {
+  const file = str(frame.file)?.trim();
+  if (!file) return undefined;
+  const key = file.toLowerCase();
+  return state.artifacts.find((a) => a.id === file || a.versions.some((v) => v.fileId === key));
+}
+
+/** An edit that returned without storing a version (an error, "No change"): Updating ends, the shown version stays. */
+function applyEditEnded(state: ArtifactsState, frame: ArtifactProgressFrame): ArtifactsState {
+  const target = editedArtifact(state, frame);
+  if (!target?.updating) return state;
+  return { ...state, artifacts: upsertArtifact(state.artifacts, { ...target, updating: false }) };
+}
+
 /** An edit running on an artifact (`kind: "updating"`): it shows Updating until the new version lands. */
 function applyUpdating(state: ArtifactsState, frame: ArtifactProgressFrame): ArtifactsState {
-  const file = str(frame.file)?.trim();
-  if (!file) return state;
-  const key = file.toLowerCase();
-  const target = state.artifacts.find((a) => a.id === file || a.versions.some((v) => v.fileId === key));
+  const target = editedArtifact(state, frame);
   if (!target) return state;
   // The tool's call closed; the version itself lands with `artifact_saved`, which clears the flag.
   if (frame.done === true && !target.updating) return state;
@@ -184,6 +199,7 @@ function applyUpdating(state: ArtifactsState, frame: ArtifactProgressFrame): Art
 }
 
 function applyProgress(state: ArtifactsState, frame: ArtifactProgressFrame): ArtifactsState {
+  if (frame.event === ARTIFACT_EDIT_ENDED_EVENT) return applyEditEnded(state, frame);
   if (frame.event !== ARTIFACT_PROGRESS_EVENT) return state;
   if (frame.kind === "updating") return applyUpdating(state, frame);
   const working = frame.kind === "working";

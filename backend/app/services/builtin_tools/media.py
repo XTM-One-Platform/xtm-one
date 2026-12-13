@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 from app.core.utils import format_exception_message, safe_uuid
 from app.services import docx_render, pdf_render
-from app.tools.artifact_stream import report_artifact_saved
+from app.tools.artifact_stream import report_artifact_edit_ended, report_artifact_saved
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult, register_produced_file
 
 from ._shared import (
@@ -2097,6 +2097,22 @@ def build_generate_file_tool(
         return ToolResult(tool_call_id="", content=f"{header}\n\n{text}")
 
     async def _edit_file_content(
+        file_id: str,
+        edits: list | None = None,
+        filename: str | None = None,
+        file_context: FileContext | None = None,
+    ) -> ToolResult:
+        """``edit_file_content``; an exit that stores no revision ends the panel's Updating state (#5248)."""
+        stored = False
+        try:
+            result = await _edit_file_content_once(file_id, edits, filename, file_context)
+            stored = not result.is_error and bool(result.files)
+            return result
+        finally:
+            if not stored:
+                await report_artifact_edit_ended(file_id)
+
+    async def _edit_file_content_once(
         file_id: str,
         edits: list | None = None,
         filename: str | None = None,
