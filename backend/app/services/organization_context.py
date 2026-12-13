@@ -2118,7 +2118,7 @@ async def save_version(
     from app.services.domain_settings import attach, remember, without_settings, write_from_profile
 
     # The whole stored profile, the settings tables' fields included (#5251 S2c): what the save is judged against.
-    stored = (await attach(db, row)).full_profile if row is not None else None
+    stored = profile_json(await attach(db, row)) if row is not None else None
     next_revision = (row.revision if row is not None else 0) + 1
     # Since #1543 the asset records are the source of truth: the asset and group lists of the saved
     # profile (an old client, an import or a sync still on this path) become row writes first, only
@@ -2180,7 +2180,7 @@ async def _audit_save(
     scheduled sync without an owner) is recorded as a system action anchored
     on nobody it could name, so it is skipped: the sync keeps its own run log.
     """
-    fields = changed_fields(before, row.full_profile)
+    fields = changed_fields(before, profile_json(row))
     if not fields or author_user_id is None:
         return
     from app.models.user import User
