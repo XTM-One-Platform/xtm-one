@@ -24708,5 +24708,19 @@
   "{total, plural, one {Not playable: {playable} of # technique can run} other {Not playable: {playable} of # techniques can run}}": "{total, plural, other {実行不可: # 件のテクニックのうち実行できるのは {playable} 件}}",
   "{count, plural, one {# without a payload} other {# without a payload}}": "{count, plural, other {ペイロードなし # 件}}",
   "{count, plural, one {# disabled for safety} other {# disabled for safety}}": "{count, plural, other {安全のため無効化 # 件}}",
-  "{count, plural, one {# no scoped platform can run} other {# no scoped platform can run}}": "{count, plural, other {対象プラットフォームで実行不可 # 件}}"
+  "{count, plural, one {# no scoped platform can run} other {# no scoped platform can run}}": "{count, plural, other {対象プラットフォームで実行不可 # 件}}",
+  "{label}: what was read": "{label}: 読み取った内容",
+  "What was read for exposure": "エクスポージャーのために読み取った内容",
+  "Sources not recorded: this verdict was written before the agent recorded what it read. The case notes say how it was reached.": "ソースは記録されていません: この判定はエージェントが読み取り内容を記録する前に書かれました。判定の経緯はケースのメモにあります。",
+  "Sources read": "読み取ったソース",
+  "{count, plural, one {# source read} other {# sources read}}": "{count, plural, other {読み取ったソース #件}}",
+  "over {window}": "対象期間 {window}",
+  "read {time}": "{time} に読み取り",
+  "Sources not readable": "読み取れないソース",
+  "{count, plural, one {# source not readable} other {# sources not readable}}": "{count, plural, other {読み取れないソース #件}}",
+  "Confidence high: proven on your side (a validation, an exploitation flag) or reported by three independent views": "信頼度 高: 自社環境で証明済み (検証、悪用フラグ)、または 3 つの独立した視点から報告",
+  "Confidence medium: reported by two independent views, nothing proves it on your side yet": "信頼度 中: 2 つの独立した視点から報告、自社環境ではまだ証明されていません",
+  "Confidence low: reported by one view only, nothing proves it on your side yet": "信頼度 低: 1 つの視点のみから報告、自社環境ではまだ証明されていません",
+  "In scope with no asset matched: an analyst hunts this threat for a PIR, so the case opened on the threat itself": "一致する資産なしでスコープ内: アナリストが PIR のためにこの脅威をハントしているため、ケースは脅威そのものに対して開かれました",
+  "In scope with no asset matched: it joined an open case already covering the same subject, which was in scope": "一致する資産なしでスコープ内: 同じ対象を既に扱うスコープ内の未完了ケースに統合されました"
 }
