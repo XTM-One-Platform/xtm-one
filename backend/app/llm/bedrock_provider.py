@@ -50,12 +50,14 @@ from app.llm.file_resolver import (
 from app.llm.model_capabilities import (
     is_claude_model,
     omit_temperature,
+    streams_tool_input_eagerly,
     supports_bedrock_structured_output,
 )
 from app.llm.tool_markup_recovery import (
     LeakedToolMarkupStream,
     recover_leaked_tool_calls,
 )
+from app.tools.artifact_stream import STREAMED_INPUT_TOOLS, report_tool_call_delta, tool_call_deltas_wanted
 from app.tools.base import ToolCall, ToolDefinition
 
 logger = logging.getLogger(__name__)
@@ -201,6 +203,33 @@ def _apply_structured_output(params: dict, model: str, structured_output: dict |
         model,
         interval=_NO_STRUCTURED_OUTPUT_NOTICE_INTERVAL_SECONDS,
     )
+
+
+# Anthropic's beta flag that streams a tool's input unbuffered: Converse has no
+# per-tool ``eager_input_streaming``, and the Bedrock edge drops an outer
+# ``anthropic-beta`` header, so it rides in ``additionalModelRequestFields``.
+_FINE_GRAINED_TOOL_STREAMING = "fine-grained-tool-streaming-2025-05-14"
+
+
+def _apply_tool_input_streaming(params: dict, model: str, tools: list[ToolDefinition] | None) -> None:
+    """Ask Claude to stream a document tool's input as it writes it (#5248).
+
+    Without it ConverseStream buffers each tool parameter, so an 11 KB
+    ``generate_file`` reached the chat panel in one burst at the end of the
+    call. Only for a Claude model that takes the flag on its tools
+    (:func:`~app.llm.model_capabilities.streams_tool_input_eagerly`) and only
+    when a document tool (:data:`~app.tools.artifact_stream.STREAMED_INPUT_TOOLS`)
+    is sent; any other request is left as it was.
+    """
+    if not tools or not is_claude_model(model) or not streams_tool_input_eagerly(model):
+        return
+    if not any(t.name in STREAMED_INPUT_TOOLS for t in tools):
+        return
+    extra = params.setdefault("additionalModelRequestFields", {})
+    betas = list(extra.get("anthropic_beta") or [])
+    if _FINE_GRAINED_TOOL_STREAMING not in betas:
+        betas.append(_FINE_GRAINED_TOOL_STREAMING)
+    extra["anthropic_beta"] = betas
 
 
 def _is_blank_text(block: dict) -> bool:
@@ -787,6 +816,7 @@ class BedrockProvider(BaseLLMProvider):
                     for t in tools
                 ]
             }
+            _apply_tool_input_streaming(params, model, tools)
         _apply_structured_output(params, model, kwargs.get("structured_output"))
 
         loop = asyncio.get_running_loop()
@@ -848,7 +878,10 @@ class BedrockProvider(BaseLLMProvider):
                                 await on_token(shown)
                 elif "toolUse" in delta:
                     if current_tool is not None:
-                        current_tool["arguments"].append(delta["toolUse"].get("input", ""))
+                        fragment = delta["toolUse"].get("input", "")
+                        current_tool["arguments"].append(fragment)
+                        if fragment and tool_call_deltas_wanted():
+                            await report_tool_call_delta(current_tool["id"], current_tool["name"], fragment)
 
             elif "contentBlockStop" in event:
                 if current_tool is not None:

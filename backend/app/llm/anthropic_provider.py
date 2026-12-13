@@ -53,6 +53,7 @@ from app.llm.model_capabilities import (
     defaults_to_adaptive_thinking,
     omit_temperature,
     requires_summarized_thinking_opt_in,
+    streams_tool_input_eagerly,
     supported_effort,
     supports_in_place_system_messages,
     thinking_always_on,
@@ -301,7 +302,7 @@ def _sanitize_input_schema(schema: dict) -> dict:
     }
 
 
-def _wire_tools(tools: list[ToolDefinition] | None) -> list[dict] | None:
+def _wire_tools(tools: list[ToolDefinition] | None, model: str | None = None) -> list[dict] | None:
     """The tool definitions as sent: deduplicated by name (last definition
     wins), schemas sanitized. ``None`` when there are none.
 
@@ -309,10 +310,12 @@ def _wire_tools(tools: list[ToolDefinition] | None) -> list[dict] | None:
     (:data:`~app.tools.artifact_stream.STREAMED_INPUT_TOOLS`) carries
     ``eager_input_streaming``: without it the API buffers and validates each
     parameter before streaming it, so an 11 KB ``content`` reached the chat
-    panel as one burst at the end of the call (#5248).
+    panel as one burst at the end of the call (#5248). Never for a *model*
+    that refuses the field (:func:`~app.llm.model_capabilities.streams_tool_input_eagerly`).
     """
     if not tools:
         return None
+    eager = streams_tool_input_eagerly(model)
     seen: dict[str, dict] = {}
     for t in tools:
         wire: dict = {
@@ -320,7 +323,7 @@ def _wire_tools(tools: list[ToolDefinition] | None) -> list[dict] | None:
             "description": t.description,
             "input_schema": _sanitize_input_schema(t.input_schema),
         }
-        if t.name in STREAMED_INPUT_TOOLS:
+        if eager and t.name in STREAMED_INPUT_TOOLS:
             wire["eager_input_streaming"] = True
         seen[t.name] = wire
     return list(seen.values())
@@ -1279,7 +1282,7 @@ class AnthropicProvider(BaseLLMProvider):
             )
 
         # --- tools (deduplicate by name — last definition wins) ---
-        wire_tools = _wire_tools(tools)
+        wire_tools = _wire_tools(tools, model)
         if wire_tools:
             params["tools"] = wire_tools
 
@@ -1571,7 +1574,7 @@ class AnthropicProvider(BaseLLMProvider):
             params["temperature"] = _normalize_temperature(model, temperature)
         if reasoning_effort := supported_effort(model, kwargs.get("reasoning_effort")):
             params.setdefault("output_config", {})["effort"] = reasoning_effort
-        wire_tools = _wire_tools(tools)
+        wire_tools = _wire_tools(tools, model)
         if wire_tools:
             params["tools"] = wire_tools
 
