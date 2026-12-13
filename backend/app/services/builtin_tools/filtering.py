@@ -250,16 +250,6 @@ def _split_builtin_scope(tool_defs: list[Any], allowed_map: dict[str, Any] | Non
     """*tool_defs* split into (kept, outside: name -> group) by the built-in allow lists."""
     if not allowed_map:
         return tool_defs, {}
-    # A list keyed by a [DEPRECATED] id applies to its group.
-    from app.services.builtin_tool_aliases import canonical_builtin_selection, current_function_name
-
-    allowed_map = canonical_builtin_selection((), allowed_map)[1]
-    if not allowed_map:
-        return tool_defs, {}
-    # A list naming a [DEPRECATED] function name keeps the renamed function.
-    allowed_map = {
-        group: [current_function_name(str(fn)) for fn in names] for group, names in allowed_map.items()
-    }
     kept = []
     outside: dict[str, str] = {}
     for td in tool_defs:
@@ -352,10 +342,7 @@ def apply_tool_deny_list(
     """
     if not deny_list:
         return tool_defs
-    from app.services.builtin_tool_aliases import current_function_name
-
-    # A [DEPRECATED] function name still denies the renamed function.
-    denied = set(deny_list) | {current_function_name(str(name)) for name in deny_list}
+    denied = {str(name) for name in deny_list}
     kept = []
     for td in tool_defs:
         if getattr(td, "core", False):

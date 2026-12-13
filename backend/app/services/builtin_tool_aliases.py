@@ -658,7 +658,7 @@ def platform_scoped_groups(
     return [str(g) for g, fns in (allowed_after or {}).items() if fns is not None and str(g) not in named]
 
 
-def runtime_builtin_tool_ids(
+def builtin_wiring_keys(
     tool_ids: Iterable[str] | None,
     allowed_map: Mapping[str, list[str] | None] | None,
 ) -> list[str]:

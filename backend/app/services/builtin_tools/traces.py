@@ -92,7 +92,7 @@ TRACE_PAYLOAD_TOOL_NAME = "get_trace_payload"
 
 #: The trace surfaces a turn wires, one per inspection function. They
 #: are the functions of the ``observability`` group (``builtin_tool_aliases``):
-#: ``runtime_builtin_tool_ids`` expands the group into the ones its scoping keeps,
+#: ``builtin_wiring_keys`` expands the group into the ones its scoping keeps,
 #: and the former ids of the same name are its [DEPRECATED] aliases.
 TRACE_SUITE_IDS: frozenset[str] = frozenset({"inspect_my_traces", "inspect_agent_traces"})
 

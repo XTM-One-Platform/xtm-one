@@ -69,7 +69,7 @@ async def rebuild_bound_builtin_groups(
     from app.core.database import async_session
     from app.models.agent import Agent
     from app.models.user import User
-    from app.services.builtin_tool_aliases import runtime_builtin_tool_ids
+    from app.services.builtin_tool_wiring import builtin_wiring_keys
     from app.services.builtin_tools import (
         CTEM_GROUP,
         SIGNALS_GROUP,
@@ -86,7 +86,7 @@ async def rebuild_bound_builtin_groups(
     if agent is None:
         return []
     is_admin = bool(getattr(person, "is_admin", False))
-    ids = runtime_builtin_tool_ids(list(agent.builtin_tool_ids or []), getattr(agent, "builtin_allowed_tools", None))
+    ids = builtin_wiring_keys(list(agent.builtin_tool_ids or []), getattr(agent, "builtin_allowed_tools", None))
     groups: list[tuple[list[ToolDefinition], ToolExecutor]] = []
     inventory = inventory_tile_tools_for(
         ids, user_id=user_id, caller_is_admin=is_admin, agent_name=agent.name, conversation_id=conversation_id

@@ -3225,7 +3225,7 @@ async def _activation_check_executor(
     for a check.
     """
     from app.services.assignment_activation_check import resolve_check_tool, withheld_for_check
-    from app.services.builtin_tool_aliases import runtime_builtin_tool_ids
+    from app.services.builtin_tool_wiring import builtin_wiring_keys
     from app.services.email_signature_settings import SIGNATURE_CONTEXT_KEY
     from app.services.integration_credentials import unavailable_integration_reasons
     from app.services.integration_live_writes import LIVE_WRITES_CONTEXT_KEY, live_writes_overrides
@@ -3241,7 +3241,7 @@ async def _activation_check_executor(
     # The ids the run wires from: a merged group (``coordination``) expands
     # into the former ids its allow list keeps, as the run's own tools do.
     builtin_ids = set(
-        runtime_builtin_tool_ids(agent.builtin_tool_ids or [], getattr(agent, "builtin_allowed_tools", None))
+        builtin_wiring_keys(agent.builtin_tool_ids or [], getattr(agent, "builtin_allowed_tools", None))
     )
     # The person the run acts for is an administrator: the check reads past
     # every governor's narrowing, as the run's own tools do (#2161).
@@ -5351,7 +5351,7 @@ async def execute_assignment_run(
         _run_replay = None
         if _resuming:
             from app.services import schedule_overlap
-            from app.services.builtin_tool_aliases import runtime_builtin_tool_ids as _resume_builtin_ids
+            from app.services.builtin_tool_wiring import builtin_wiring_keys as _resume_builtin_ids
             from app.services.code_interpreter import code_interpreter_callable
             from app.services.turn_checkpoint import file_reader_callable
 
@@ -7021,9 +7021,9 @@ async def execute_assignment_run(
             )
             # A merged group wires under the ids it had before the merge, and a
             # former id under its group (``builtin_tool_aliases``).
-            from app.services.builtin_tool_aliases import runtime_builtin_tool_ids
+            from app.services.builtin_tool_wiring import builtin_wiring_keys
 
-            agent_builtin_tool_ids = runtime_builtin_tool_ids(
+            agent_builtin_tool_ids = builtin_wiring_keys(
                 agent_builtin_tool_ids, getattr(agent, "builtin_allowed_tools", None)
             )
 
@@ -7517,7 +7517,7 @@ async def execute_assignment_run(
 
             if "agent_builder" in agent_builtin_tool_ids:
                 from app.models.user import User as _ActingUser
-                from app.services.builtin_tool_aliases import caller_may_run
+                from app.services.builtin_tool_wiring import caller_may_run
                 from app.services.builtin_tools import (
                     build_agent_builder_tool,
                     build_evaluation_tools,

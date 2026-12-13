@@ -79,11 +79,11 @@ def withhold_flow_builder_tools(catalog: dict[str, list[dict]]) -> dict[str, lis
     :func:`build_builtin_tool_member_catalog`).
     """
     from app.core.feature_flags import is_feature_enabled
-    from app.services.builtin_tool_aliases import alias_scoped_functions
+    from app.services.builtin_tool_wiring import sub_suite_functions
 
     if is_feature_enabled("FLOW_BUILDER"):
         return catalog
-    flow_functions = set(alias_scoped_functions("flow_builder"))
+    flow_functions = set(sub_suite_functions("flow_builder"))
     catalog.pop("flow_builder", None)
     if "platform" in catalog:
         catalog["platform"] = [d for d in catalog["platform"] if d["name"] not in flow_functions]
@@ -93,21 +93,20 @@ def withhold_flow_builder_tools(catalog: dict[str, list[dict]]) -> dict[str, lis
 def build_builtin_tool_catalog(*, include_disabled: bool = False) -> dict[str, list[dict]]:
     """Build sub-tool definitions for every built-in group, keyed by group id.
 
-    :func:`build_builtin_tool_member_catalog` lists every builder under the id
-    it had before the consolidation; a group that merged several former ids
-    (``builtin_tool_aliases.BUILTIN_GROUP_ALIASES``) is listed here
-    once, under its group id, with the functions of its former ids in
-    declaration order. A former id is never a key: it is a [DEPRECATED] alias
-    the readers resolve. Key order follows the member catalog (the group
-    takes the position of its first former id), so a tool's owner is still
-    the first group that lists it.
+    :func:`build_builtin_tool_member_catalog` lists every builder under its
+    wiring key; a group wired through several sub-suites
+    (``builtin_tool_wiring.GROUP_SUB_SUITES``) is listed here once, under its
+    group id, with the functions of its sub-suites in declaration order. A
+    sub-suite key is never a key of this catalog. Key order follows the member
+    catalog (the group takes the position of its first sub-suite), so a tool's
+    owner is still the first group that lists it.
     """
-    from app.services.builtin_tool_aliases import alias_group
+    from app.services.builtin_tool_wiring import sub_suite_group
 
     members = build_builtin_tool_member_catalog(include_disabled=include_disabled)
     catalog: dict[str, list[dict]] = {}
     for key, definitions in members.items():
-        group = alias_group(key)
+        group = sub_suite_group(key)
         if group is None:
             catalog.setdefault(key, []).extend(definitions)
             continue

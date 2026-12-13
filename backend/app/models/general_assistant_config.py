@@ -141,7 +141,7 @@ GENERAL_ASSISTANT_BUILTIN_TOOL_IDS: tuple[str, ...] = (
 
 # The same suites as the registry offers them: a former id merged
 # into a group is listed under its group. ``general_chat`` expands a group
-# back into the ids above (``runtime_builtin_tool_ids``), so a row naming
+# back into the ids above (``builtin_wiring_keys``), so a row naming
 # either form runs the same tools; the settings API accepts both.
 GENERAL_ASSISTANT_BUILTIN_GROUP_IDS: tuple[str, ...] = (
     # ``agent_builder``, ``fleets``, ``flow_builder`` and ``roi``.

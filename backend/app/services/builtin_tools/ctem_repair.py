@@ -46,15 +46,14 @@ _NOT_ADMIN = (
 def offers_ctem_repair_tools(agent: Any, builtin_tool_ids: Any) -> bool:
     """Whether a turn or run wires the passes read by slug: a built-in CTEM case agent, XTM One mode only.
 
-    An agent bound to ``ctem`` (or a former ``ctem_read`` / ``ctem_repair`` id) gets it from that group.
+    An agent bound to ``ctem`` gets it from that group.
     """
     from app.core.config import settings
-    from app.services.builtin_tool_aliases import current_group_id
 
     from .ctem import CTEM_GROUP
     from .ctem_cases import offers_ctem_case_tools
 
-    if settings.is_copilot_like or CTEM_GROUP in {current_group_id(str(g)) for g in builtin_tool_ids or ()}:
+    if settings.is_copilot_like or CTEM_GROUP in {str(g) for g in builtin_tool_ids or ()}:
         return False
     return offers_ctem_case_tools(getattr(agent, "slug", None), is_builtin=bool(getattr(agent, "is_builtin", False)))
 

@@ -1520,7 +1520,7 @@ def _add_platform_builder_tools(
     with the Platform Health principal's own. *run_id*: the delegated run the turn
     works in, whose Platform Health cycle books what the Platform Health tools spend.
     """
-    from app.services.builtin_tool_aliases import caller_may_run
+    from app.services.builtin_tool_wiring import caller_may_run
     from app.services.health.identity import health_acts_alone
 
     actor_id, read_only = _platform_builder_actor(user_id)
@@ -4705,9 +4705,9 @@ async def run_agent_chat(
         agent_builtin_tool_ids = ensure_deck_tools(agent_builtin_tool_ids)
         # A merged group wires under the ids it had before the merge, and a
         # former id under its group (``builtin_tool_aliases``).
-        from app.services.builtin_tool_aliases import runtime_builtin_tool_ids
+        from app.services.builtin_tool_wiring import builtin_wiring_keys
 
-        agent_builtin_tool_ids = runtime_builtin_tool_ids(
+        agent_builtin_tool_ids = builtin_wiring_keys(
             agent_builtin_tool_ids, getattr(agent, "builtin_allowed_tools", None)
         )
         if getattr(agent, "is_sandbox", False):
