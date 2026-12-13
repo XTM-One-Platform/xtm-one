@@ -1841,7 +1841,6 @@ async def hydrated_profile(
     *whole* asks for every record (an outbound sync pushes any estate size, #3923).
     """
     from app.services import organization_asset_records as records
-    from app.services.domain_settings import overlay as settings_overlay
     from app.services.organization_pirs import overlay_profile
 
     if row is None:

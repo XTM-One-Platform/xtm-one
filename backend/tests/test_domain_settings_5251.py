@@ -214,7 +214,8 @@ def test_the_stored_profile_json_keeps_no_settings_field():
     kept = ds.without_settings(dumped)
     assert kept["name"] == "Acme"
     assert not set(kept) & ds.SETTINGS_FIELDS
-    assert ds.SETTINGS_FIELDS == {f for fields in ds.DOMAIN_FIELDS.values() for f in fields}
+    every = {f for fields in ds.DOMAIN_FIELDS.values() for f in fields}
+    assert every == ds.SETTINGS_FIELDS
 
 
 def test_full_profile_lays_the_attached_settings_over_the_stored_json():
@@ -236,9 +237,7 @@ async def test_an_attached_row_is_read_without_another_query(monkeypatch):
     async def no_read(_db: Any, _org: object) -> dict[str, Any]:
         raise AssertionError("the attached row is read again")
 
-    row = OrganizationProfileRecord(
-        id=uuid.uuid4(), organization_id=uuid.uuid4(), revision=2, profile={"name": "Acme"}
-    )
+    row = OrganizationProfileRecord(id=uuid.uuid4(), organization_id=uuid.uuid4(), revision=2, profile={"name": "Acme"})
     ds.remember(row, {"posture_target": 55, "case_default_owner": "o@acme.io"})
     monkeypatch.setattr(ds, "stored_fields", no_read)
     profile = await oc.settings_profile(None, row)  # type: ignore[arg-type]
