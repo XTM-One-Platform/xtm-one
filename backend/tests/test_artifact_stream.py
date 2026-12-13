@@ -105,7 +105,7 @@ async def test_filename_is_used_only_once_its_string_closes():
         events.append(payload)
 
     tracker = ArtifactStreamTracker(sink, clock=clock)
-    args = json.dumps({"filename": "data.json", "content": '{"a": 1}'})
+    args = json.dumps({"filename": "data.json", "file_tag": "download_file", "content": '{"a": 1}'})
     cut = args.index("data.js") + len("data.js")
     for frag in (args[:cut], args[cut:]):  # the boundary falls after a known extension
         clock.now += 0.3
@@ -127,7 +127,7 @@ async def test_throttles_progress_between_redraws():
         events.append(payload)
 
     tracker = ArtifactStreamTracker(sink, clock=clock)
-    args = json.dumps({"filename": "a.md", "content": "x" * 2000})
+    args = json.dumps({"filename": "a.md", "file_tag": "download_file", "content": "x" * 2000})
     frags = _fragments(args)
     for frag in frags:  # the clock never moves: one event, then the final one
         await tracker.on_delta("c", "generate_file", frag)
@@ -160,7 +160,8 @@ async def test_decodes_escapes_and_unicode_split_across_fragments():
 
     tracker = ArtifactStreamTracker(sink)
     content = 'line "one"\n\tcafé \u2713 \\path'
-    args = json.dumps({"content": content, "filename": "n.txt"})
+    # The tag written last: the text so far goes in one frame once it closes.
+    args = json.dumps({"content": content, "filename": "n.txt", "file_tag": "download_file"})
     for frag in _fragments(args, 1):
         await tracker.on_delta("c", "generate_file", frag)
     await tracker.finish()
@@ -174,7 +175,14 @@ async def test_skips_nested_values_before_the_fields():
         events.append(payload)
 
     tracker = ArtifactStreamTracker(sink)
-    args = json.dumps({"file_context": {"a": [1, {"b": "}"}]}, "filename": "x.json", "content": '{"k": 1}'})
+    args = json.dumps(
+        {
+            "file_context": {"a": [1, {"b": "}"}]},
+            "filename": "x.json",
+            "file_tag": "download_file",
+            "content": '{"k": 1}',
+        }
+    )
     for frag in _fragments(args, 3):
         await tracker.on_delta("c", "generate_file", frag)
     await tracker.finish()
@@ -189,7 +197,7 @@ async def test_too_large_artifact_is_announced_without_its_text():
         events.append(payload)
 
     tracker = ArtifactStreamTracker(sink, clock=clock)
-    args = json.dumps({"filename": "big.log", "content": "a" * (ARTIFACT_MAX_CHARS + 10)})
+    args = json.dumps({"filename": "big.log", "file_tag": "download_file", "content": "a" * (ARTIFACT_MAX_CHARS + 10)})
     started = time.monotonic()
     for frag in _fragments(args, 50_000):
         clock.now += 1
@@ -213,7 +221,7 @@ async def test_a_long_value_streams_in_linear_time():
     tracker = ArtifactStreamTracker(sink, clock=clock)
     content = "b" * 300_000
     started = time.monotonic()
-    for frag in _fragments(json.dumps({"filename": "long.md", "content": content}), 50):
+    for frag in _fragments(json.dumps({"filename": "long.md", "file_tag": "download_file", "content": content}), 50):
         clock.now += 0.01
         await tracker.on_delta("c", "generate_file", frag)
     await tracker.finish()
@@ -229,7 +237,9 @@ async def test_openai_deltas_name_the_tool_once():
         events.append(payload)
 
     tracker = ArtifactStreamTracker(sink)
-    frags = _fragments(json.dumps({"filename": "q.kql", "content": "SigninLogs | take 10"}))
+    frags = _fragments(
+        json.dumps({"filename": "q.kql", "file_tag": "download_file", "content": "SigninLogs | take 10"})
+    )
     await tracker.on_delta("idx-0", "generate_file", frags[0])
     for frag in frags[1:]:
         await tracker.on_delta("idx-0", "", frag)
@@ -253,7 +263,8 @@ async def test_report_without_sink_is_a_no_op_and_sink_errors_never_raise():
     assert not tool_call_deltas_wanted()
 
 
-async def test_code_interpreter_code_streams_as_a_python_working_view():
+async def test_code_interpreter_never_reaches_the_panel():
+    """#5260: the code a tool runs is internal, it stays in the tool step."""
     events: list[dict] = []
     clock = _Clock()
 
@@ -266,13 +277,80 @@ async def test_code_interpreter_code_streams_as_a_python_working_view():
         clock.now += 0.3
         await tracker.on_delta("ci", "code_interpreter", frag)
     await tracker.finish()
+    assert events == []
 
+
+@pytest.mark.parametrize("tag", [None, "working_file"])
+async def test_a_working_file_never_reaches_the_panel(tag):
+    """#5260: only a file handed to the user (download_file) opens the panel."""
+    events: list[dict] = []
+    clock = _Clock()
+
+    async def sink(payload):
+        events.append(payload)
+
+    tracker = ArtifactStreamTracker(sink, clock=clock)
+    body: dict[str, Any] = {"filename": "scratch.md", "content": "# notes\n" * 50}
+    if tag is not None:
+        body["file_tag"] = tag
+    for frag in _fragments(json.dumps(body)):
+        clock.now += 0.3
+        await tracker.on_delta("g", "generate_file", frag)
+    await tracker.finish()
+    assert events == []
+
+
+async def test_a_download_file_carries_its_tag_on_every_frame():
+    events: list[dict] = []
+    clock = _Clock()
+
+    async def sink(payload):
+        events.append(payload)
+
+    tracker = ArtifactStreamTracker(sink, clock=clock)
+    for frag in _fragments(json.dumps({"filename": "plan.md", "file_tag": "download_file", "content": "step\n" * 40})):
+        clock.now += 0.3
+        await tracker.on_delta("g", "generate_file", frag)
+    await tracker.finish()
     assert events
-    assert {ev["kind"] for ev in events} == {"working"}
-    assert {ev["language"] for ev in events} == {"python"}
-    assert {ev["tool"] for ev in events} == {"code_interpreter"}
-    assert _rebuild(events) == code
-    assert events[-1]["done"] is True
+    assert {ev["file_tag"] for ev in events} == {"download_file"}
+    assert _rebuild(events) == "step\n" * 40
+
+
+def test_generate_file_declares_file_tag_before_content():
+    """#5260: the model writes the tag before the text, so a download file builds live."""
+    import inspect
+
+    from app.services.builtin_tools import media
+
+    source = inspect.getsource(media)
+    schema = source[source.index('name="generate_file"') :]
+    assert schema.index('"file_tag": {') < schema.index('"content": {')
+
+
+def test_code_interpreter_output_files_raise_no_saved_event():
+    """#5260: a file the code writes is a card, never pushed to the panel."""
+    import inspect
+
+    from app.services.builtin_tools import media
+
+    source = inspect.getsource(media)
+    start = source.index("Skipping code-interpreter output file")
+    end = source.index("The code wrote {len(produced)} file(s)")
+    assert "report_artifact_saved" not in source[start:end]
+
+
+def test_file_tool_descriptions_carry_no_panel_nudge():
+    """#5260: the panel is never sold to the model; the file_tag split decides."""
+    import inspect
+    import re
+
+    from app.services.builtin_tools import media
+
+    source = inspect.getsource(media)
+    described = source[source.index('name="generate_file"') :]
+    for phrase in ("side panel", "long chat answer", "build live", "builds live"):
+        assert not re.search(phrase, described, re.IGNORECASE), phrase
 
 
 async def test_edit_marks_the_named_file_updating_once_then_done():
@@ -347,7 +425,7 @@ def test_anthropic_streams_the_input_of_document_tools_eagerly():
         t["name"]: t
         for t in _wire_tools([ToolDefinition(name=n, description=n, input_schema=schema) for n in names]) or []
     }
-    assert {"generate_file", "edit_file_content", "code_interpreter"} <= STREAMED_INPUT_TOOLS
+    assert {"generate_file", "edit_file_content"} == STREAMED_INPUT_TOOLS
     for name in STREAMED_INPUT_TOOLS:
         assert wired[name]["eager_input_streaming"] is True
     assert "eager_input_streaming" not in wired["search_knowledge"]
