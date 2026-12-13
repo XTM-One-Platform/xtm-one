@@ -229,11 +229,12 @@ describe("The presentation library", () => {
     );
   });
 
-  it("reads the [DEPRECATED] ?visibility= alias of an old link", async () => {
+  it("ignores the former ?visibility= parameter: the page lands from its counts (#5257)", async () => {
     open("/presentations?visibility=company");
 
-    await waitFor(() => expect(requested("/presentations?vis=company&limit=25&offset=0")).toBe(true));
-    expect(await screen.findByRole("radio", { name: /Company/ })).toHaveAttribute("aria-checked", "true");
+    await waitFor(() => expect(requested("/presentations?vis=mine&limit=25&offset=0")).toBe(true));
+    expect(await screen.findByRole("radio", { name: /Mine/ })).toHaveAttribute("aria-checked", "true");
+    expect(requested("/presentations?vis=company&limit=25&offset=0")).toBe(false);
   });
 
   it("goes back to the last page when the one shown has emptied, never saying no deck matches meanwhile", async () => {

@@ -200,15 +200,22 @@ describe("useEntityFilter visibility", () => {
     expect(hook.result.current.filter.landingVisibilityFilter).toBe("mine");
   });
 
-  it("an explicit ?vis= or alias always wins, an empty Mine included", () => {
-    for (const [url, expected] of [["/agents?vis=mine", "mine"], ["/agents?visibility=shared", "shared"], ["/agents?ownership=shared", "all"]] as const) {
+  it("an explicit ?vis= always wins, an empty Mine included", () => {
+    for (const [url, expected] of [["/agents?vis=mine", "mine"], ["/agents?vis=shared", "shared"], ["/agents?vis=all", "all"]] as const) {
       const hook = mountMixed(url);
       expect(hook.result.current.visibilityFilter).toBe(expected);
     }
   });
 
-  it("a page with no control shows every row and ignores ?vis= and its aliases", () => {
-    for (const url of ["/datasets?vis=mine", "/datasets?visibility=mine", "/datasets?ownership=shared"]) {
+  it("a former ?visibility= / ?ownership= / ?owner= names no segment: the page lands as with none (#5257)", () => {
+    const landed = mountMixed("/agents").result.current.visibilityFilter;
+    for (const url of ["/agents?visibility=mine", "/agents?ownership=mine", "/agents?owner=mine"]) {
+      expect(mountMixed(url).result.current.visibilityFilter).toBe(landed);
+    }
+  });
+
+  it("a page with no control shows every row and ignores ?vis=", () => {
+    for (const url of ["/datasets?vis=mine", "/datasets?vis=shared"]) {
       const hook = mountMixed(url, false);
       expect(hook.result.current.visibilityFilter).toBe("all");
       expect(hook.result.current.filtered.map((row) => row.id)).toEqual(["a", "b"]);

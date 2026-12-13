@@ -1,8 +1,9 @@
 """The Operations "Mine" / "Shared" scope of work items, shared state and worksets.
 
 ``ownership_clause`` is the one helper the three list endpoints share; these
-tests pin what it compiles to for each value and each resource, and that the
-Executions vocabulary (``validate_run_ownership``) is the one the routes use.
+tests pin what it compiles to for each value and each resource. The routes
+map ``?vis=`` onto it (``resolve_list_ownership``); the former ``shared`` /
+``company_managed`` values are gone (#5257).
 """
 
 from __future__ import annotations
@@ -16,7 +17,6 @@ from sqlalchemy import select
 from sqlalchemy.dialects import postgresql
 
 from app.api.v1 import worksets as worksets_api
-from app.api.v1.helpers import validate_run_ownership
 from app.models.shared_state import SharedState
 from app.models.work_item import WorkItem
 from app.models.workset import Workset
@@ -56,12 +56,18 @@ def test_mine_is_my_user_id_or_an_agent_i_own():
     assert "not (" not in sql
 
 
-@pytest.mark.parametrize("value", ["shared", "company_managed"])
-def test_shared_is_the_negation_of_mine(value):
-    """Shared and company-managed agents, a workspace I read: the rest of what I see."""
-    sql = _sql(_clause(value))
+def test_shared_only_without_a_company_flag_is_the_negation_of_mine():
+    """Shared agents, a workspace I read: the rest of what I see."""
+    sql = _sql(_clause("shared_only"))
     assert sql.count("not (") == 1
     assert "agents.user_id = " in sql
+
+
+@pytest.mark.parametrize("former", ["shared", "company_managed"])
+def test_a_former_value_is_refused(former):
+    """#5257: the former "not mine" values filter nothing silently; they are refused."""
+    with pytest.raises(ValueError):
+        _clause(former)
 
 
 def test_every_term_is_null_guarded_so_shared_is_exactly_the_complement():
@@ -77,7 +83,7 @@ def test_an_anonymous_caller_owns_nothing():
         "mine", user_uuid=None, user_column=WorkItem.user_id, agent_columns=()
     )
     shared = ownership_clause(
-        "shared", user_uuid=None, user_column=WorkItem.user_id, agent_columns=()
+        "shared_only", user_uuid=None, user_column=WorkItem.user_id, agent_columns=()
     )
     assert "false" in _sql(mine)
     assert "not false" in _sql(shared) or "true" in _sql(shared)
@@ -86,14 +92,6 @@ def test_an_anonymous_caller_owns_nothing():
 def test_an_unknown_value_is_refused_not_widened():
     with pytest.raises(ValueError):
         _clause("min")
-
-
-def test_the_routes_validate_with_the_executions_vocabulary():
-    assert validate_run_ownership("mine") == "mine"
-    assert validate_run_ownership("all") is None
-    with pytest.raises(HTTPException) as exc:
-        validate_run_ownership("min")
-    assert exc.value.status_code == 422
 
 
 def test_work_items_mine_counts_owner_and_creator_agents():

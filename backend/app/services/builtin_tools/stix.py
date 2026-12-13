@@ -187,20 +187,6 @@ def _rewrite_refs_with_remap(node: object, id_remap: dict[str, str]) -> object:
     return node
 
 
-def _fix_bundle_uuid_errors(bundle: dict) -> tuple[dict, bool, list[str]]:
-    """Fix invalid STIX IDs in a bundle.
-
-    Deprecated: a thin wrapper over :func:`_rewrite_bundle_uuids`, which does
-    exactly this job.  No live caller — kept for one release for its historical
-    call signature and the facade re-export.
-
-    Returns:
-        (fixed_bundle, changed, warnings)
-    """
-    fixed, warnings = _rewrite_bundle_uuids(bundle)
-    return fixed, bool(warnings), warnings
-
-
 # ── TLP markings ────────────────────────────────────────────────────────────
 #
 # STIX 2.1 freezes both the id and the ``created`` date of the four TLP
