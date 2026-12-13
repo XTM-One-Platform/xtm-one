@@ -15281,8 +15281,6 @@
   "Fields not filled, reported by every agent that needs them:": "未入力の項目（必要とするすべてのエージェントが報告します）：",
   "Internal": "社内",
   "Link {name} to its OpenCRQ asset": "{name}をOpenCRQの資産にリンク",
-  "Linked to OpenCRQ": "OpenCRQにリンク済み",
-  "Not linked to OpenCRQ": "OpenCRQに未リンク",
   "Loaded hourly rate": "負担込み時間単価",
   "Model API": "モデルAPI",
   "No AI system yet: the AI security fleet has nothing to test.": "AIシステムがありません：AIセキュリティフリートがテストする対象がありません。",
