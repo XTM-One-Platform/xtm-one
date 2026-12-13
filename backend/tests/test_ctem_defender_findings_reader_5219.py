@@ -224,7 +224,11 @@ async def test_the_pass_reads_defender_with_no_asset_sync_and_keeps_its_run(monk
     ((findings, kw),) = recorded
     assert set(findings) == {UNLISTED} and kw["spec"] is ctem_code_findings.DEFENDER_TVM
     assert kw["integration_id"] == INTEGRATION and kw["layer_committed"] is True
-    (run,) = runs
+    assert kw["batch_size"] == ctem_scanner_findings.ROUTE_BATCH  # #5314: routed in committed batches
+    # #5314: the run is on the Sources row as running before the routing, then finalised.
+    started_run, run = runs
+    assert started_run["running"] is True and started_run["routed"] == 0 and started_run["read"] == 3
+    assert "running" not in run
     assert (run["provider"], run["read"], run["written"], run["skipped"], run["error"]) == ("defender", 3, 2, 0, "")
     assert (run["matched"], run["unmatched"], run["assets_created"]) == (1, 1, 0)
     assert run["started_at"] and run["finished_at"]
