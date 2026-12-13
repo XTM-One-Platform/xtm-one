@@ -20,9 +20,7 @@ upload passes, and the code each refusal answers, is the table of
 ``dev-docs/health-companion.md``. The platform stores the spritesheet it
 decoded and re-encoded itself, never the uploaded bytes. The built-in pets
 (:data:`BUILTIN_SLUGS`) ship as files, drawn by
-``backend/scripts/generate_butler_pet.py``; they have no row. A built-in
-slug renamed since (:data:`RENAMED_BUILTIN_PETS`) is still read as its
-current slug (:func:`canonical_slug`).
+``backend/scripts/generate_butler_pet.py``; they have no row.
 """
 
 from __future__ import annotations
@@ -76,15 +74,6 @@ BUILTIN_DIR: Final = Path(__file__).resolve().parents[2] / "agents" / "seed_data
 #: Shipped with the platform, listed first; the Butler is every user's default.
 BUILTIN_SLUGS: Final[tuple[str, ...]] = ("butler",)
 DEFAULT_PET: Final = "butler"
-#: Former built-in slug -> current slug (#101: "alfred" is the Butler). A stored
-#: preference or a cached spritesheet URL naming a former slug keeps working;
-#: migration ``h121healthpet`` rewrites the stored preferences.
-RENAMED_BUILTIN_PETS: Final[dict[str, str]] = {"alfred": "butler"}
-
-
-def canonical_slug(slug: str) -> str:
-    """*slug*, or the current slug of the built-in pet it formerly named."""
-    return RENAMED_BUILTIN_PETS.get(slug, slug)
 
 
 PetErrorCode = Literal[
@@ -323,7 +312,6 @@ async def list_pets(db: AsyncSession) -> list[PetInfo]:
 
 
 async def pet_exists(db: AsyncSession, slug: str) -> bool:
-    slug = canonical_slug(slug)
     if slug in BUILTIN_SLUGS:
         return True
     return (await db.execute(select(HealthPet.id).where(HealthPet.slug == slug))).scalar_one_or_none() is not None
@@ -331,7 +319,6 @@ async def pet_exists(db: AsyncSession, slug: str) -> bool:
 
 async def load_spritesheet(db: AsyncSession, slug: str) -> tuple[bytes, str] | None:
     """``(WebP bytes, sha256)`` of the pet *slug*, ``None`` when there is none."""
-    slug = canonical_slug(slug)
     if slug in BUILTIN_SLUGS:
         sheet = _builtin(slug)[1]
         return sheet, hashlib.sha256(sheet).hexdigest()

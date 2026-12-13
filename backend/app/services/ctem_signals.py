@@ -825,12 +825,12 @@ def case_progress(case: Any, events: list[Any]) -> dict[str, Any]:
     status of each stage, from its ``state`` events (``prioritize`` at the case's opening); a stage the
     case skipped has no time. Read-time only, nothing stored.
     """
-    from app.models.ctem_case import CLOSED_STATES, LEGACY_STATES
+    from app.models.ctem_case import CLOSED_STATES
 
-    state = LEGACY_STATES.get(case.state, case.state)
+    state = case.state
     reached: dict[str, str | None] = {"prioritize": _iso(getattr(case, "created_at", None))}
     for event in sorted((e for e in events if e.kind == "state"), key=lambda e: e.at):
-        target = LEGACY_STATES.get(event.to_value or "", event.to_value or "")
+        target = event.to_value or ""
         stage = "close" if target in CLOSED_STATES else CASE_STATE_STAGE.get(target)
         if stage is not None and stage not in reached:
             reached[stage] = _iso(event.at)

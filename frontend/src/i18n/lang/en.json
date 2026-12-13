@@ -13218,7 +13218,6 @@
   "Retest": "Retest",
   "Shared state": "Shared state",
   "Its completion is routed to these agents too.": "Its completion is routed to these agents too.",
-  "Read from the follow-through section of its description: its completion is routed to its creator.": "Read from the follow-through section of its description: its completion is routed to its creator.",
   "Untitled work item": "Untitled work item",
   "{waiting} waiting on dependencies, {action} needing an action": "{waiting} waiting on dependencies, {action} needing an action",
   "Reopens by itself when {count, plural, one {# item completes} other {# items complete}}: {titles}": "Reopens by itself when {count, plural, one {# item completes} other {# items complete}}: {titles}",

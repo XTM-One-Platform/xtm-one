@@ -6943,8 +6943,6 @@ export interface WorkItemFleetImpactRef {
   agents: (WorkItemAgentRef | null)[];
   kind: WorkItemFleetImpactKind | null;
   instructions: string | null;
-  /** Read from a legacy follow-through section of its description, not set by an agent. */
-  inferred: boolean;
 }
 
 /**
