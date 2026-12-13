@@ -47,6 +47,7 @@ const SOFTWARE_FACETS = {
   cpe_state: [{ value: 'unresolved', count: 1 }, { value: 'reported', count: 3 }],
 };
 
+// The shape of AssetGroupRecord (useInventoryApi.ts): the list reads products.length, tags and member_count.
 const GROUP = {
   id: '00000000-0000-4000-8000-000000005262',
   row_version: 1,
@@ -54,8 +55,14 @@ const GROUP = {
   description: '',
   environment: 'production',
   internet_facing: 'yes',
+  owner: '',
+  tags: [],
+  products: [],
   source: '',
-  asset_count: 2,
+  external_id: '',
+  member_count: 2,
+  unresolved_members: 0,
+  members_synced_at: null,
 };
 
 const GROUP_FACETS = {
