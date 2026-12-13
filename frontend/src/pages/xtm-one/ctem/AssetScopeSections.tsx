@@ -10,12 +10,13 @@ import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { type CtemCaseSummary, type CtemCasesScope, readEveryScopedCase, useCtemCasesForAsset } from "@/hooks/api/useCtemCasesApi";
-import { type AssetFinding, readEveryAssetFinding, useAssetFindings } from "@/hooks/api/useInventoryApi";
+import { type AssetFinding, readEveryAssetFinding, useAssetFindings } from "@/hooks/api/useOrganizationAssetsApi";
 import { useFormatter } from "@/i18n";
 import type { DataTableState } from "@/lib/data-table-state";
 import { AssetSection } from "./AssetOverview";
 import { CasePriorityChip, CaseStateChip } from "./cases-shared";
 import { severityLabelKey } from "./ctem-viz";
+import { findingStateColumn, findingStateFilter } from "./finding-state";
 import { findingCaption, findingValue } from "./finding-value";
 import { INVENTORY_PATH, sourceLabel } from "./inventory";
 import { SourceLogo } from "./inventory-icons";
@@ -32,9 +33,6 @@ const KIND_LABELS = {
   // Its own key: the generic "Exposure" reads 公開範囲 (asset exposure) in ja, a finding kind reads 露出 (UX r1 B3 on #5217).
   exposure: "Exposure (finding kind)",
 } as const satisfies Record<string, string>;
-
-/** The finding states as the filter and the chip name them. @i18n-keys */
-const STATE_LABELS = { open: "Open (status)", fixed: "Fixed" } as const satisfies Record<string, string>;
 
 const labelOf = (table: Record<string, string>, value: string) => table[value] ?? value;
 
@@ -153,6 +151,7 @@ export function ScopedFindingsSection({
       // cells on one line (Kind and State never break mid-word in ja or wrap in fr; UX r1 B1 and B2 on #5217).
       fill: true,
     },
+    findingStateColumn<AssetFinding>(t_i18n),
     ...(scope === "asset-groups"
       ? [
           {
@@ -177,13 +176,6 @@ export function ScopedFindingsSection({
       cell: (f) => t_i18n(severityLabelKey(f.severity)),
       csv: (f) => f.severity ?? "",
       sortValue: (f) => f.severity ?? "",
-    },
-    {
-      key: "state",
-      header: "State",
-      cell: (f) => <span className="whitespace-nowrap [word-break:keep-all]">{t_i18n(labelOf(STATE_LABELS, f.state))}</span>,
-      csv: (f) => f.state,
-      sortValue: (f) => f.state,
     },
     {
       key: "source",
@@ -228,18 +220,7 @@ export function ScopedFindingsSection({
         onStateChange={(state) => setPage(pageOf(state))}
         defaultPageSize={PAGE_SIZE}
         searchPlaceholder={t_i18n("Search findings")}
-        filters={[
-          {
-            key: "state",
-            label: "State",
-            options: [
-              { value: "open", label: t_i18n(STATE_LABELS.open) },
-              { value: "fixed", label: t_i18n(STATE_LABELS.fixed) },
-            ],
-            // Ordinal scale: open, then fixed (the lifecycle order).
-            ordered: true,
-          },
-        ]}
+        filters={[findingStateFilter<AssetFinding>(t_i18n)]}
         facetCounts={counts ? { state: { open: counts.open, fixed: counts.fixed } } : undefined}
         exportName={scope === "asset-groups" ? "ctem-asset-group-findings" : "ctem-asset-findings"}
         exportRows={() => (id ? readEveryAssetFinding(scope, id, query) : Promise.resolve([]))}
