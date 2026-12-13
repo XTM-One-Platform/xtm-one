@@ -44,6 +44,7 @@ COMPLETE = {
     "risk_appetite": {"annual_loss_threshold": 1_000_000, "approval_threshold": 50_000},
     "loaded_hourly_rate": 120,
     "currency": "EUR",
+    "ticketing": {"integration": "jira", "project": "SEC"},
 }
 
 

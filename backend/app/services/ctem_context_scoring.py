@@ -42,7 +42,7 @@ STAGE_CONTEXT_FIELDS: dict[str, tuple[str, ...]] = {
     "discovery": ("pir_ids", "sector", "regions"),
     "prioritization": ("software", "primary_assets", "pir_ids"),
     "validation": ("primary_assets", "software"),
-    "remediation": ("primary_assets", "risk_appetite.approval_threshold"),
+    "remediation": ("primary_assets", "risk_appetite.approval_threshold", "ticketing"),
 }
 
 #: Every field a stage reads, in contract order, for the "partial" notice.

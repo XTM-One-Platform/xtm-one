@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""The sync across ticket behaviours (#5153, #5258): one ticket per (case, behaviour), the move, the re-test."""
+"""The sync across named ticketing targets (#5153): one ticket per (case, target), the move, the re-test."""
 
 from __future__ import annotations
 
@@ -11,9 +11,9 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_ticket_behaviors as tb
 from app.services import ctem_ticketing as tk
 from app.services import ctem_ticketing_targets as tt
+from app.services.organization.profile import NamedTicketingTarget, OrganizationProfile, TicketingRule, TicketingTarget
 
 NOW = datetime(2026, 12, 12, 14, 0, tzinfo=UTC)
 LEGACY = "11111111-1111-1111-1111-111111111111"
@@ -91,18 +91,20 @@ def _case(**kw: Any) -> CtemCase:
     return CtemCase(**base)
 
 
-def _team(slug: str, group: str, project: str) -> tb.Behavior:
-    return tb.Behavior(
-        id=slug, row_id=uuid.uuid4(), name=slug.title(), is_default=False, owner_group=group, integration="jira-2", project=project
+def _profile() -> OrganizationProfile:
+    return OrganizationProfile(
+        ticketing=TicketingTarget(
+            integration=LEGACY,
+            project="SEC",
+            targets=[
+                NamedTicketingTarget(
+                    id="infra", name="Infra", integration="jira-2", project="INFRA", owner_group="g-i"
+                ),
+                NamedTicketingTarget(id="apps", name="Apps", integration="jira-2", project="APPS"),
+            ],
+            rules=[TicketingRule(target="apps", asset_type="web_application")],
+        )
     )
-
-
-def _profile() -> tb.TicketBehaviors:
-    """The Default on SEC, the infra team on INFRA, the apps team on APPS."""
-    default = tb.Behavior(
-        id=tb.DEFAULT_ID, row_id=uuid.uuid4(), name="Default", is_default=True, integration=LEGACY, project="SEC"
-    )
-    return tb.TicketBehaviors(default_behavior=default, teams=(_team("apps", "g-a", "APPS"), _team("infra", "g-i", "INFRA")))
 
 
 @pytest.fixture
@@ -110,7 +112,7 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     adapters: dict[str, FakeAdapter] = {}
     facts: list[tt.AssetFacts] = []
 
-    async def _adapter_for(db: Any, *, target: Any = None, repository: str = "") -> Any:
+    async def _adapter_for(db: Any, profile: Any, *, target: Any = None, repository: str = "") -> Any:
         tid = getattr(target, "id", "default")
         return adapters.setdefault(tid, FakeAdapter(tid.upper()))
 
@@ -129,7 +131,7 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 @pytest.mark.asyncio
 async def test_one_ticket_per_target_never_per_asset_with_182_assets(wired: dict[str, Any]) -> None:
     hosts = [tt.AssetFacts(f"host-{i:03}", owner_group="g-i", owner_label="Infra team") for i in range(170)]
-    apps = [tt.AssetFacts(f"app-{i:02}", owner_group="g-a") for i in range(12)]
+    apps = [tt.AssetFacts(f"app-{i:02}", asset_type="web_application") for i in range(12)]
     wired["facts"].extend([*hosts, *apps])
     db, case = FakeSession(), _case()
     out = await tk.sync_case_routed(db, case, _profile(), create=True, by_person=True, now=NOW)  # type: ignore[arg-type]
@@ -156,8 +158,8 @@ async def test_the_legacy_default_keeps_the_case_correlation_so_migration_opens_
     wired["facts"].append(tt.AssetFacts("laptop", asset_type="host"))
     db, case = FakeSession(), _case()
     legacy = FakeAdapter("SEC")
-    # A ticket opened before a team behaviour existed, found by the case's own correlation.
-    await legacy.create(tk.draft_of(case, _profile().default_behavior.sync))  # type: ignore[union-attr]
+    # A ticket opened before #5153 on the single target, found by the case's own correlation.
+    await legacy.create(tk.draft_of(case, _profile().ticketing.sync))
     wired["adapters"]["default"] = legacy
     out = await tk.sync_case_routed(db, case, _profile(), create=True, by_person=True, now=NOW)  # type: ignore[arg-type]
     assert not out.created and len(legacy.drafts) == 1
@@ -167,7 +169,7 @@ async def test_the_legacy_default_keeps_the_case_correlation_so_migration_opens_
 
 @pytest.mark.asyncio
 async def test_retest_waits_until_every_ticket_of_the_case_is_done(wired: dict[str, Any]) -> None:
-    wired["facts"].extend([tt.AssetFacts("db1", owner_group="g-i"), tt.AssetFacts("web", owner_group="g-a")])
+    wired["facts"].extend([tt.AssetFacts("db1", owner_group="g-i"), tt.AssetFacts("web", asset_type="web_application")])
     db, case = FakeSession(), _case()
     await tk.sync_case_routed(db, case, _profile(), create=True, by_person=True, now=NOW)  # type: ignore[arg-type]
     infra, apps = wired["adapters"]["infra"], wired["adapters"]["apps"]
@@ -186,8 +188,8 @@ async def test_an_owner_change_closes_the_old_ticket_as_moved_with_a_link_after_
     wired["facts"].append(tt.AssetFacts("db1", owner_group="g-i"))
     db, case = FakeSession(), _case()
     await tk.sync_case_routed(db, case, _profile(), create=True, by_person=True, now=NOW)  # type: ignore[arg-type]
-    # The asset's owner changed: it now routes to the apps team's behaviour.
-    wired["facts"][:] = [tt.AssetFacts("db1", owner_group="g-a")]
+    # The asset's owner changed: it now routes to the apps target.
+    wired["facts"][:] = [tt.AssetFacts("db1", asset_type="web_application")]
     soon = NOW + timedelta(hours=1)
     damped = await tk.sync_case_routed(db, case, _profile(), create=True, by_person=True, now=soon)  # type: ignore[arg-type]
     assert tk.managed_ticket(case, "infra") is not None, "within the damping the old ticket stays"
@@ -210,7 +212,7 @@ async def test_the_scheduled_pass_keeps_the_old_ticket_until_the_new_target_has_
     db, case = FakeSession(), _case()
     await tk.sync_case_routed(db, case, _profile(), create=True, by_person=True, now=NOW)  # type: ignore[arg-type]
     # The asset's owner changed; only scheduled passes (no create) run afterwards.
-    wired["facts"][:] = [tt.AssetFacts("db1", owner_group="g-a")]
+    wired["facts"][:] = [tt.AssetFacts("db1", asset_type="web_application")]
     later = NOW + tk.MOVE_DAMPING + timedelta(minutes=1)
     out = await tk.sync_case_routed(db, case, _profile(), now=later)  # type: ignore[arg-type]
     infra = wired["adapters"]["infra"]
@@ -232,14 +234,14 @@ async def test_no_create_without_the_gate_call(wired: dict[str, Any]) -> None:
     assert not out.created and tk.managed_tickets(case) == []
 
 
-def test_routing_applies_only_once_a_team_behaviour_exists() -> None:
-    assert not tt.uses_team_behaviors(tb.TicketBehaviors(default_behavior=_profile().default_behavior))
-    assert tt.uses_team_behaviors(_profile())
+def test_routing_applies_only_once_a_target_or_rule_exists() -> None:
+    assert not tt.uses_named_targets(TicketingTarget(integration=LEGACY, project="SEC"))
+    assert tt.uses_named_targets(_profile().ticketing)
 
 
 def test_targeted_draft_lists_the_routed_assets_and_its_own_correlation() -> None:
     case = _case()
-    draft = tk.draft_of(case, _profile().default_behavior.sync)  # type: ignore[union-attr]
+    draft = tk.draft_of(case, _profile().ticketing.sync)
     lines, _ = tt.assets_block([tt.AssetFacts("a", owner_label="Ops"), tt.AssetFacts("b")])
     out = tk.targeted_draft(case, draft, target="infra", asset_lines=lines)
     assert out.correlation == f"{tk.correlation_of(case)}-infra"

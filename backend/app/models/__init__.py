@@ -148,7 +148,6 @@ import app.models.sub_agent_task
 import app.models.support_code
 import app.models.task
 import app.models.template_container
-import app.models.ticket_behaviors
 import app.models.tool_approval
 import app.models.training
 import app.models.user

@@ -8,8 +8,7 @@ of every setting. Three domains move out of it, each to its table of
 
 - ``signals``: the sources that feed the signals and the outside lens passes;
 - ``exposure_policy``: how an exposure is prioritized and validated;
-- ``cases``: how the cases are scored, recomputed and owned (their ticket behaviours
-  have their own table, ``models/ticket_behaviors.py``, #5258).
+- ``cases``: how the cases are scored, recomputed, owned and ticketed.
 
 During the move (PR #5251, slice 1) a profile save writes each domain's fields
 to its table as well (:func:`write_from_profile`), so the tables hold the same
@@ -52,6 +51,7 @@ DOMAIN_FIELDS: dict[str, tuple[str, ...]] = {
         "cases_recompute",
         "case_default_owner",
         "case_decision_fallback",
+        "ticketing",
     ),
 }
 

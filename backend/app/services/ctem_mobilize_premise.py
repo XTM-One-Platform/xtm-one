@@ -15,7 +15,7 @@ setting.
   and the refusal code) when the settings refused the case's create (none since #5149).
 * :func:`recheck`: on one open Mobilize decision whose premise is recorded in
   its payload (never inferred from its text), re-read
-  the Default ticket behaviour's ``sync`` (#5258); when the settings no longer refuse the case, the
+  ``profile.ticketing.sync``; when the settings no longer refuse the case, the
   ticket is opened through ``sync_one`` (its ``find(correlation)`` and the
   adopted ticket of #3112 keep it to one), and once the case holds a managed
   ticket the obsolete card is cancelled with a note on the item and on the case
@@ -124,12 +124,7 @@ async def with_ticketing_premise(db: Any, correlation_key: object, payload: dict
         row = await oc.current_version(db, getattr(case, "organization_id", None)) if case is not None else None
         if case is None or row is None:
             return payload
-        from app.services import ctem_ticket_behaviors as tb
-
-        default = (await tb.load(db, row.organization_id)).default()
-        if default is None:
-            return payload
-        premise = premise_of(case, default.sync)
+        premise = premise_of(case, (await oc.settings_profile(db, row)).ticketing.sync)
     except Exception:  # the item is written whatever the reads answer
         logger.info("CTEM case %s: ticketing premise unreadable; decision filed without it", case_id, exc_info=True)
         return payload
