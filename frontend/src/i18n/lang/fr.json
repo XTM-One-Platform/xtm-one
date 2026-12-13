@@ -24679,5 +24679,12 @@
   "CTEM cases": "Cas CTEM",
   "CTEM signals": "Signaux CTEM",
   "Timers": "Minuteurs",
-  "Training jobs": "Jobs d'entraînement"
+  "Training jobs": "Jobs d'entraînement",
+  "Decision taken": "Décision prise",
+  "Fix chosen": "Correctif choisi",
+  "Alert only": "Alerte uniquement",
+  "Rule {id}": "Règle {id}",
+  "Disable or delete rules {ids} in {system}": "Désactiver ou supprimer les règles {ids} dans {system}",
+  "To undo: {revert}": "Pour annuler : {revert}",
+  "Deployed rules": "Règles déployées"
 }
