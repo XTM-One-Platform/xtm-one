@@ -12,6 +12,7 @@ import { CTEM_OPEN_CASE_STATES, type CtemCaseSummary } from "@/hooks/api/useCtem
 import { useFormatter } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { TruncatedText } from "@/components/ui/truncated-text";
+import { cleanHeaderText, headerFullText, headerText } from "./case-header-text";
 
 type Translate = (id: string, values?: Record<string, string | number>) => string;
 type EvidenceRead = NonNullable<CtemCaseSummary["evidence_read"]>;
@@ -27,21 +28,27 @@ export function caseEvidenceRead(c: Pick<CtemCaseSummary, "state" | "evidence_re
 /**
  * The sentence of an agent read: what is read, when it is tried next, and by which agent. Pure.
  * The next try comes first, as in the sibling "Next check {date}: {action}", so a cut card line still shows it.
+ * `whole` keeps every name of a long list, for the tooltip of the cut line (UX r1 B1 on #5289).
  */
-export function caseEvidenceReadSentence(read: EvidenceRead, date: string | null, t_i18n: Translate): string {
-  const what = (read.what ?? "").trim();
-  const agent = (read.agent ?? "").trim();
+export function caseEvidenceReadSentence(read: EvidenceRead, date: string | null, t_i18n: Translate, whole = false): string {
+  // The header guard (#5284): no id, no loop step, a long product or host list cut.
+  const what =
+    (whole
+      ? headerFullText(read.what)
+      : headerText(read.what, (count) => t_i18n("and {count, plural, one {# more} other {# more}}", { count }))) ?? "";
+  const agent = cleanHeaderText(read.agent);
+  if (!what) return agent ? t_i18n("Agent read by {agent}", { agent }) : t_i18n("Agent read (list cell)");
   if (agent && date) return t_i18n("Agent read, next try {date}, {agent}: {what}", { agent, date, what });
   if (agent) return t_i18n("Agent read by {agent}: {what}", { agent, what });
   if (date) return t_i18n("Agent read, next try {date}: {what}", { date, what });
   return t_i18n("Agent read: {what}", { what });
 }
 
-function useSentence(read: EvidenceRead | null): string | null {
+function useSentence(read: EvidenceRead | null, whole = false): string | null {
   const { t_i18n, intl } = useFormatter();
   if (!read) return null;
   const date = read.next_try_at ? intl.formatDate(read.next_try_at, DATE_TIME) : null;
-  return caseEvidenceReadSentence(read, date, t_i18n);
+  return caseEvidenceReadSentence(read, date, t_i18n, whole);
 }
 
 /**
@@ -59,6 +66,7 @@ export function CaseEvidenceReadLine({
 }) {
   const read = caseEvidenceRead(c);
   const sentence = useSentence(read);
+  const full = useSentence(read, true);
   if (!read || !sentence) return null;
   return (
     <span
@@ -66,7 +74,7 @@ export function CaseEvidenceReadLine({
       data-testid="ctem-case-evidence-read"
     >
       <Icon name="clock" size={16} className="shrink-0" aria-hidden />
-      <TruncatedText text={sentence} lines={lines} />
+      <TruncatedText text={sentence} lines={lines} full={full ?? undefined} />
     </span>
   );
 }
@@ -75,7 +83,7 @@ export function CaseEvidenceReadLine({
 export function CaseEvidenceReadCell({ c }: { c: Pick<CtemCaseSummary, "state" | "evidence_read"> }) {
   const { t_i18n } = useFormatter();
   const read = caseEvidenceRead(c);
-  const sentence = useSentence(read);
+  const sentence = useSentence(read, true);
   if (!read || !sentence) return null;
   return (
     <span className="block max-w-[8rem]" data-testid="ctem-case-evidence-read-cell">

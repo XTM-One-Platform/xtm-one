@@ -229,6 +229,10 @@ async def record(
         await ctem_openaev_events.stamp_reachability_assertion(
             event_key, payload, integration_id=str(integration_id), verified=verified
         )
+        # #5318: a degraded scenario's inject targets, so its regression resolves on them.
+        await ctem_openaev_events.stamp_scenario_targets(
+            event_key, payload, integration_id=str(integration_id), verified=verified
+        )
         # #3208: a finding's host, IP and assets, so the scope gate resolves it on them.
         await ctem_openaev_events.stamp_finding_facts(
             event_key, payload, integration_id=str(integration_id), verified=verified

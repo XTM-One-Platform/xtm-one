@@ -1883,6 +1883,8 @@ _V2_MANIFEST = {
         ({"entries": [{"position": 0, "files": [["f0"]]}]}, "manifest entries[0]: files.0: Input should be a valid string"),
         ({"files": [{"path": "files/f0_a.txt"}]}, "manifest files[0]: id: Field required"),
         ({"files": [{"id": 0, "path": "files/f0_a.txt"}]}, "manifest files[0]: id: Input should be a valid string"),
+        # The former MD5 checksum is refused, never checked (#5257).
+        ({"files": [{"id": "f0", "path": "files/f0_a.txt", "md5": "0" * 32}]}, "md5 is no longer accepted"),
         (
             {"files": [{"id": "f0", "path": "files/f0_a.txt", "filename": "a" * 501}]},
             "filename must be at most 500 characters",
@@ -1928,6 +1930,7 @@ _V2_MANIFEST = {
         "unhashable-file-reference",
         "file-without-id",
         "non-string-file-id",
+        "former-md5-checksum",
         "filename-past-its-column",
         "content-type-past-its-column",
         "label-outside-vocabulary",

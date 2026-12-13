@@ -184,7 +184,11 @@ from app.services.builtin_tool_groups import schema_chars
 #: group entry; the profile write group is retired (total 511,282 on 12 Dec 2026, no new function).
 #: Raised to 512_400 for ``update_ctem_signals_settings`` and ``update_ctem_cases_settings`` (#5222 S3: the
 #: CTEM settings writes of the signals and ctem tiles, total 512,278 on 12 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 512_400
+#: Raised to 513_000 for ``list_ctem_case_header_texts`` and ``rewrite_ctem_case_header_texts`` (#5284: the
+#: CTEM orchestrator rewrites the header texts of existing cases, total 512,860 on 13 Dec 2026).
+#: Raised to 513_600 for ``manage_ctem_ticket_behaviors`` (#5258: one ticket behaviour per team, the
+#: ``ticketing`` cases field retired; total 513,535 on 13 Dec 2026 with #5284).
+TOTAL_SCHEMA_CHARS_CEILING = 513_600
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity

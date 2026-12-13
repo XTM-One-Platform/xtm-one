@@ -164,7 +164,7 @@ def _split_groups(conn) -> None:
         rows = conn.execute(
             sa.text(
                 f"SELECT id, {select_ids} AS ids, builtin_allowed_tools AS allowed FROM {table} "  # noqa: S608 - table fixed
-                f"WHERE CAST({select_ids} AS TEXT) LIKE :marker OR CAST(builtin_allowed_tools AS TEXT) LIKE :marker"
+                f"WHERE CAST({select_ids} AS TEXT) LIKE CAST(:marker AS text) OR CAST(builtin_allowed_tools AS TEXT) LIKE CAST(:marker AS text)"
             ),
             {"marker": f"%{_PROFILE_GROUP}%"},
         ).fetchall()

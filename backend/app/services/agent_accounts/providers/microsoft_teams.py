@@ -32,7 +32,7 @@ subscription per application and chat or channel: a channel listened to for
 mentions only keeps its mention filter, which the agent's own answers never
 match, and the answers posted there are checked periodically instead
 (``reactions_pushed``). A reaction is read back from the message's
-``reactions``, its legacy names (``like``, ``heart``...) turned into Unicode.
+``reactions`` as Graph answers them; a former reaction name (``like``...) is never translated.
 """
 
 from __future__ import annotations

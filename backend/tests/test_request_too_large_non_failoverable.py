@@ -1,14 +1,14 @@
 """Tests for request-too-large (HTTP 413) non-failoverable handling and
-is_chat_capable_model classification of legacy/gateway-prefixed completion-only
+is_chat_capable_model classification of gateway-prefixed completion-only
 models.
 
 Covers two root causes:
 1. Anthropic HTTP 413 "request_too_large" errors were not recognised as
    non-failoverable, causing the system to burn through all fallback providers
    with the same oversized payload before surfacing the error.
-2. Legacy OpenAI completion-only models (``text-davinci-003``) absent from the
-   current LiteLLM catalog were classified as chat-capable, causing failover to
-   land on them and 404 with "This is not a chat model".
+2. Completion-only models of the catalog must not be classified as
+   chat-capable. The static list of retired OpenAI completion-only ids is
+   gone (#5257): the catalog alone decides.
 """
 
 from __future__ import annotations
@@ -72,45 +72,15 @@ def test_500_internal_server_error_remains_failoverable():
 
 
 # ---------------------------------------------------------------------------
-# 2.  is_chat_capable_model — legacy completion-only models
+# 2.  The static list of retired completion-only ids is gone (#5257)
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "model_id",
-    [
-        "text-davinci-003",
-        "text-davinci-002",
-        "text-davinci-001",
-        "text-curie-001",
-        "text-babbage-001",
-        "text-ada-001",
-        "code-davinci-002",
-        "code-cushman-001",
-    ],
-)
-def test_legacy_completion_models_not_chat_capable(model_id: str):
-    """Legacy OpenAI completion-only models must return False from
-    is_chat_capable_model, even though they are absent from the current
-    LiteLLM catalog."""
-    from app.llm.router import is_chat_capable_model
+def test_the_retired_completion_only_list_is_absent() -> None:
+    """No hard-coded list of retired OpenAI ids: the catalog decides alone."""
+    import app.llm.router as router
 
-    assert is_chat_capable_model(model_id) is False
-
-
-@pytest.mark.parametrize(
-    "model_id",
-    [
-        "openai/text-davinci-003",
-        "azure/text-davinci-003",
-        "openrouter/text-davinci-003",
-    ],
-)
-def test_gateway_prefixed_legacy_completion_models_not_chat_capable(model_id: str):
-    """Gateway-prefixed legacy completion-only models must also return False."""
-    from app.llm.router import is_chat_capable_model
-
-    assert is_chat_capable_model(model_id) is False
+    assert not hasattr(router, "_LEGACY_COMPLETION_ONLY_MODELS")
 
 
 # ---------------------------------------------------------------------------

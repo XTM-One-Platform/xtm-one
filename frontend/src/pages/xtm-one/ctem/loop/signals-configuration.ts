@@ -8,6 +8,7 @@
  * (one row per integration and its intake switch, #4642), Paths (the trigger paths and the sources each one routes,
  * the former page) and Destinations (OpenCRQ, OpenCTI and OpenAEV, off by default, their state read live, #4787). The former `/ctem/signals/sources` link opens the Paths tab with its query kept.
  */
+import type { HotTone } from "@/components/ui/tone-badge";
 import type { CtemSignalPath, ExposureIntakeIntegration } from "@/hooks/api/useCtemSignalsApi";
 import { pathStatus, sourceState, connectedProviders } from "./signal-sources";
 
@@ -78,6 +79,19 @@ export const DESTINATION_STATE_LABEL = {
   on: "On",
   paused: "Paused",
 } as const;
+
+/**
+ * The tone of each destination state on a chip (#5284, Sam 13 Dec 2026: "on" or "off" should be
+ * colour, green or grey): On green, Off and Not supported grey, Paused yellow, a broken link red.
+ */
+export const DESTINATION_STATE_TONE: Record<keyof typeof DESTINATION_STATE_LABEL, HotTone> = {
+  not_connected: "neutral",
+  unreachable: "red",
+  not_supported: "neutral",
+  off: "neutral",
+  on: "green",
+  paused: "yellow",
+};
 
 /** What each destination receives (#4639 S2 to S4). @i18n-keys */
 export const DESTINATION_PURPOSE = {

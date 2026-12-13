@@ -846,7 +846,6 @@ def _sandbox(monkeypatch):
         }
         for name, value in {**defaults, **values}.items():
             monkeypatch.setattr(settings, name, value)
-        monkeypatch.delenv("CUSTOM_TOOL_DOCKER", raising=False)
 
     return configure
 

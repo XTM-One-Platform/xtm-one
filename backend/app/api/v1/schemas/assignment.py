@@ -40,6 +40,12 @@ from app.services.element_scope import parse_scope_enforcement
 from app.services.run_outcome import run_outcome
 
 
+def _refuse_former_event_key(trigger_type: str | None, trigger_config: dict | None) -> None:
+    """An integration-event trigger names its event under ``event``; ``event_type`` is refused (#5257)."""
+    if trigger_type == "integration_event" and isinstance(trigger_config, dict) and "event_type" in trigger_config:
+        raise ValueError("trigger_config key 'event_type' is no longer accepted, use 'event'")
+
+
 def _validate_cron_in_trigger_config(trigger_config: dict | None) -> None:
     """Validate a `cron` key in a partial trigger_config update.
 
@@ -309,6 +315,11 @@ class CreateAssignmentRequest(BaseModel):
         return self
 
     @model_validator(mode="after")
+    def _refuse_former_event_key(self) -> CreateAssignmentRequest:
+        _refuse_former_event_key(self.trigger_type, self.trigger_config)
+        return self
+
+    @model_validator(mode="after")
     def _validate_platform_event(self) -> CreateAssignmentRequest:
         # A platform_event trigger names known events.
         from app.services.platform_events import trigger_config_error
@@ -446,6 +457,12 @@ class UpdateAssignmentRequest(BaseModel):
         # Only the types a provider enforces: a switch that does nothing is
         # refused instead of stored.
         return parse_scope_enforcement(value)
+
+    @model_validator(mode="after")
+    def _refuse_former_event_key(self) -> UpdateAssignmentRequest:
+        if self.trigger_type in (None, "integration_event"):
+            _refuse_former_event_key("integration_event", self.trigger_config)
+        return self
 
     @model_validator(mode="after")
     def _validate_cron(self) -> UpdateAssignmentRequest:

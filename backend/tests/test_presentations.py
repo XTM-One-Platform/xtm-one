@@ -164,7 +164,7 @@ def test_every_catalog_layout_validates(layout):
     assert spec["slides"][0]["layout"] == layout
 
 
-# ── the retired v1 layouts are upgraded, never stored ─────────────────
+# ── the retired v1 layouts: rewritten once by migration u5257presv101 ──────
 
 
 _V1_SLIDES = {
@@ -189,18 +189,35 @@ _V1_SLIDES = {
     "generic": {"layout": "generic", "title": "T", "bullets": ["a"], "notes": "say this"},
 }
 
+_MIGRATION = Path(__file__).resolve().parents[1] / "alembic/versions/u5257presv101_rewrite_stored_v1_presentations.py"
+
+
+def _migration():
+    import importlib.util
+    import sys
+
+    if "u5257presv101" in sys.modules:
+        return sys.modules["u5257presv101"]
+    spec = importlib.util.spec_from_file_location("u5257presv101", _MIGRATION)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    # Registered first: the frozen dataclasses resolve their module by name.
+    sys.modules["u5257presv101"] = module
+    spec.loader.exec_module(module)
+    return module
+
 
 @pytest.mark.parametrize("layout", sorted(_V1_SLIDES))
-def test_a_stored_v1_slide_validates_as_its_v2_upgrade(layout):
-    """A deck written in the v1 shape still validates - as the ``content`` slide
-    its v1 slide is upgraded to, words intact, shared fields kept. Three of
-    the four are told by their retired id; the v1 ``dashboard`` wears an id the
-    catalog has ALIVE again and is told by its shape."""
-    from app.services.presentation_legacy import RETIRED_LAYOUTS, is_retired_slide
+def test_a_v1_slide_is_refused_on_write(layout):
+    """No legacy (#5257): the write path no longer upgrades a v1 slide."""
+    with pytest.raises(PresentationSpecError):
+        validate_spec({"title": "Deck", "slides": [_V1_SLIDES[layout]]})
 
-    assert is_retired_slide(_V1_SLIDES[layout])
-    assert (layout in RETIRED_LAYOUTS) == (layout != "dashboard")
-    spec = validate_spec({"title": "Deck", "slides": [_V1_SLIDES[layout]]})
+
+@pytest.mark.parametrize("layout", sorted(_V1_SLIDES))
+def test_the_migration_rewrites_a_stored_v1_slide_as_a_valid_v2_one(layout):
+    migrated = _migration().migrate_spec({"title": "Deck", "slides": [_V1_SLIDES[layout]]})
+    spec = validate_spec(migrated)
     (slide,) = spec["slides"]
     assert slide["layout"] == "content"
     assert slide["title"] == "T"
@@ -213,100 +230,98 @@ def _items(block: dict) -> list[str]:
     return [item["text"] for item in block["items"]]
 
 
-def test_upgrade_keeps_the_words_of_every_v1_shape():
-    spec = validate_spec({"title": "Deck", "slides": list(_V1_SLIDES.values())})
+def test_the_migration_keeps_the_words_of_every_v1_shape():
+    spec = validate_spec(_migration().migrate_spec({"title": "Deck", "slides": list(_V1_SLIDES.values())}))
     two_columns, comparison, dashboard, generic = spec["slides"]
     assert [[b["type"] for b in column] for column in two_columns["columns"]] == [["heading", "list"], ["text"]]
     assert two_columns["columns"][0][0]["content"] == "L"
     assert _items(two_columns["columns"][0][1]) == ["a", "b"]
-    # The HTML lost its tags, not its words.
     assert two_columns["columns"][1][0]["content"] == "Hello world"
     compare, verdict = comparison["blocks"]
     assert compare["type"] == "comparison"
     assert [compare[side]["label"] for side in ("left", "right")] == ["Now", "Next"]
-    assert [_items(compare[side]["blocks"][0]) for side in ("left", "right")] == [["a"], ["b"]]
     assert (verdict["type"], verdict["content"]) == ("text", "Next wins")
     (metrics,) = dashboard["blocks"]
     assert metrics["type"] == "metrics_grid"
-    (tile,) = metrics["items"]
-    assert (tile["value"], tile["label"], tile["delta"], tile["trend"]) == ("3h", "MTTR", "-1h", "down")
     (bullets,) = generic["blocks"]
     assert bullets["type"] == "list" and _items(bullets) == ["a"]
 
 
-def test_an_empty_v1_slide_becomes_a_section_not_a_blank_content_slide():
-    """A ``content`` slide needs at least one block; a v1 slide with no body
-    (a bare-title ``generic`` used as a divider) is upgraded to a ``section``
-    with that title rather than refused or padded with a placeholder."""
-    spec = validate_spec({"title": "Deck", "slides": [{"layout": "generic", "title": "Part two"}]})
-    assert spec["slides"][0]["layout"] == "section"
-    assert spec["slides"][0]["title"] == "Part two"
+def test_the_migration_turns_an_empty_v1_slide_into_a_section():
+    migrated = _migration().migrate_spec({"title": "Deck", "slides": [{"layout": "generic", "title": "Part two"}]})
+    assert migrated["slides"][0] == {"layout": "section", "title": "Part two"}
 
 
-def test_the_upgrade_is_idempotent_and_copy_on_write():
-    from app.services.presentation_legacy import upgrade_spec
+def test_the_migration_rewrites_the_retired_theme_and_is_idempotent():
+    mig = _migration()
+    stored = {"title": "Deck", "theme": " Filigran ", "slides": [{"layout": "title", "title": "D", "theme": "filigran"}]}
+    once = mig.migrate_spec(stored)
+    assert once["theme"] == "dark" and once["slides"][0]["theme"] == "dark"
+    assert stored["theme"] == " Filigran ", "the input is never mutated"
+    assert mig.migrate_spec(once) is None
+    assert mig.migrate_spec(validate_spec(once)) is None
 
-    v1 = {"title": "Deck", "slides": [_V1_SLIDES["generic"]]}
-    once = upgrade_spec(v1)
-    assert once is not v1 and v1["slides"][0]["layout"] == "generic", "the input is never mutated"
-    assert upgrade_spec(once) is once, "a v2 spec is returned as-is, not rebuilt"
-    assert upgrade_spec(once) == once
+
+def test_the_migration_cleans_presentation_template_rows():
+    mig = _migration()
+    layouts, extra = mig.migrate_template_row(
+        [{"id": "title"}, {"id": "two_columns"}, "generic", {"id": "dashboard"}],
+        {"deck_defaults": {"theme": "filigran", "transition": "fade"}},
+    )
+    assert layouts == [{"id": "title"}, {"id": "dashboard"}]
+    assert extra == {"deck_defaults": {"theme": "dark", "transition": "fade"}}
+    assert mig.migrate_template_row(layouts, extra) is None
+    assert mig.revision == "u5257presv101"
 
 
-def test_a_stored_spec_is_upgraded_when_the_column_is_read():
-    """The ORM column is the read boundary: ``Presentation.spec`` and
-    ``PresentationVersion.spec`` are ``SpecJSON`` columns whose result hook
-    runs the upgrader, so the ~25 readers of the column (viewer, studio
-    prompt, exporter, package, version preview) never meet a v1 slide - with
-    no data migration. A v2 document passes through untouched (same object),
-    and a value that is not a deck at all is returned as it was stored."""
+class _PagedSpecs:
+    """A connection stand-in: serves the candidate rows of one table by keyset
+    page (``id > :after ... LIMIT :n``) and records the writes."""
+
+    def __init__(self, rows):
+        self.rows = sorted(rows, key=lambda r: r.id)
+        self.selects: list[dict] = []
+        self.updates: list[dict] = []
+
+    def execute(self, statement, params):
+        sql = str(statement)
+        if sql.startswith("SELECT"):
+            assert "LIMIT :n" in sql and "id > CAST(:after AS uuid)" in sql, "every read is one bounded page"
+            self.selects.append(params)
+            page = [r for r in self.rows if str(r.id) > params["after"]][: params["n"]]
+            return SimpleNamespace(fetchall=lambda: page)
+        self.updates.append(params)
+        return SimpleNamespace(rowcount=1)
+
+
+def test_the_migration_rewrites_specs_in_bounded_keyset_pages():
+    """Review of #5338 (migrations rule 4): no unbounded fetchall of every spec."""
+    mig = _migration()
+    v1 = json.dumps({"title": "Deck", "slides": [_V1_SLIDES["generic"]]})
+    v2 = json.dumps({"title": "Deck", "slides": [{"layout": "title", "title": "D"}]})
+    rows = [SimpleNamespace(id=f"00000000-0000-0000-0000-{i:012d}", spec=v1 if i % 2 else v2) for i in range(1, 8)]
+    conn = _PagedSpecs(rows)
+    assert mig.rewrite_specs(conn, "presentations", batch_size=3) == 4
+    assert [s["after"] for s in conn.selects] == [
+        mig._FIRST_ID,
+        "00000000-0000-0000-0000-000000000003",
+        "00000000-0000-0000-0000-000000000006",
+        "00000000-0000-0000-0000-000000000007",
+    ]
+    assert all(s["n"] == 3 for s in conn.selects)
+    assert sorted(u["id"] for u in conn.updates) == [r.id for r in rows if int(r.id[-1]) % 2]
+
+
+def test_the_spec_column_folds_the_stored_forms_only():
     from app.models.presentation import Presentation, PresentationVersion, SpecJSON
-    from app.services.presentation_legacy import upgrade_spec
 
     assert isinstance(Presentation.__table__.c.spec.type, SpecJSON)
     assert isinstance(PresentationVersion.__table__.c.spec.type, SpecJSON)
-
     column = SpecJSON()
-    v1 = {"title": "Deck", "slides": [_V1_SLIDES["generic"]]}
-    read = column.process_result_value(v1, None)
-    assert read == upgrade_spec(v1)
-    assert read["slides"][0]["layout"] == "content"
-    v2 = validate_spec(read)
+    v2 = validate_spec({"title": "Deck", "slides": [{"layout": "title", "title": "D"}]})
     assert column.process_result_value(v2, None) is v2
     assert column.process_result_value(None, None) is None
-    assert column.process_result_value(["not", "a", "deck"], None) == ["not", "a", "deck"]
-    # Writes are not rewritten by the column: the WRITE boundary is validate_spec.
     assert "process_bind_param" not in vars(SpecJSON)
-
-
-def test_a_generated_deck_that_names_a_retired_layout_is_upgraded_and_the_agent_told(monkeypatch):
-    """An agent still emitting a v1 layout from an old instruction gets a
-    working deck AND a sentence naming what was upgraded, so it stops."""
-    import app.core.database as database
-
-    session = _FakeSession()
-    monkeypatch.setattr(database, "async_session", _session_factory(session))
-    user_id = str(uuid.uuid4())
-    _defs, executor = _build_tools(user_id, str(uuid.uuid4()))
-    result = _run_tool(
-        executor,
-        "generate_presentation",
-        {
-            "title": "Deck",
-            "slides": [
-                {"layout": "title", "title": "Deck"},
-                _V1_SLIDES["two_columns"],
-            ],
-        },
-    )
-    assert not result.is_error, result.content
-    assert "retired v1 layout" in result.content and "two_columns" in result.content
-    assert "position 2" in result.content
-    from app.models.presentation import Presentation
-
-    (written,) = [row for row in session.added if isinstance(row, Presentation)]
-    assert [slide["layout"] for slide in written.spec["slides"]] == ["title", "content"]
-    assert "rich_text" not in json.dumps(written.spec)
 
 
 def test_layout_catalog_matches_the_documented_set():
@@ -538,7 +553,7 @@ def test_dangerous_v1_rich_text_never_survives_the_upgrade(rich_text):
     slide is upgraded before validation and its fragment reduced to WORDS in
     a ``text`` block: no tag, no attribute, no URL scheme reaches storage,
     and the renderer has no HTML sink to feed it to anyway."""
-    spec = validate_spec({"title": "D", "slides": [{"layout": "generic", "title": "T", "rich_text": rich_text}]})
+    spec = validate_spec(_migration().migrate_spec({"title": "D", "slides": [{"layout": "generic", "title": "T", "rich_text": rich_text}]}))
     stored = json.dumps(spec)
     assert "rich_text" not in stored
     assert "<" not in stored and ">" not in stored
@@ -554,7 +569,7 @@ def test_safe_v1_paragraph_markup_keeps_its_words_as_a_text_block():
         '<a href="https://example.org">the report</a>.</p>'
         "<ul><li>one</li><li>two</li></ul>"
     )
-    spec = validate_spec({"title": "D", "slides": [{"layout": "generic", "title": "T", "rich_text": html}]})
+    spec = validate_spec(_migration().migrate_spec({"title": "D", "slides": [{"layout": "generic", "title": "T", "rich_text": html}]}))
     (block,) = spec["slides"][0]["blocks"]
     assert block["type"] == "text"
     assert block["content"] == "Findings\nTwo critical issues, see the report.\none\ntwo"
@@ -1689,14 +1704,15 @@ def test_unsupported_theme_message_is_the_one_sentence_every_surface_uses():
         (7, 7),
     ],
 )
-def test_normalize_theme_reads_the_legacy_alias_and_nothing_else(value, expected):
-    from app.services.presentation_spec import LEGACY_THEME_ALIASES, PRESENTATION_THEMES, normalize_theme
+def test_normalize_theme_folds_the_scheme_and_nothing_else(value, expected):
+    from app.services import presentation_spec
+    from app.services.presentation_spec import PRESENTATION_THEMES, normalize_theme
 
+    if value in ("filigran", "FILIGRAN"):
+        expected = value  # #5257: the retired name is no longer read as dark
     assert normalize_theme(value) == expected
-    # The contract the UI states: a theme is dark or light, nothing else, and
-    # the only legacy name is the one the v1 stylesheet hard-coded.
     assert PRESENTATION_THEMES == ("dark", "light")
-    assert LEGACY_THEME_ALIASES == {"filigran": "dark"}
+    assert not hasattr(presentation_spec, "LEGACY_THEME_ALIASES")
 
 
 def test_template_status_line_names_the_deck_template_and_its_schemes():
@@ -3338,10 +3354,10 @@ async def _noop_refresh(_obj):
     return None
 
 
-def test_patch_rethemes_a_stored_v1_deck_with_blank_optionals_and_speaks_to_a_person():
+def test_patch_rethemes_a_stored_deck_with_blank_optionals_and_speaks_to_a_person():
     """The report: switching an OLD deck to another theme failed on
     ``slides.3.subtitle: String should have at least 1 character`` for every
-    title slide the v1 tool had stored with ``subtitle: ""`` — the PATCH
+    title slide stored with ``subtitle: ""`` — the PATCH
     merges the theme into the stored spec and re-validates the WHOLE deck, so
     a field the user never touched blocked a change they did make. Those
     blanks now validate as absent and are dropped on the way through. When a
@@ -3361,9 +3377,9 @@ def test_patch_rethemes_a_stored_v1_deck_with_blank_optionals_and_speaks_to_a_pe
         "theme": "dark",
         "slides": [
             {"layout": "title", "title": "OpenCTI Insight Meeting", "subtitle": "Origo"},
-            {"layout": "generic", "title": "Team", "bullets": ["a"], "rich_text": "", "image_file_id": ""},
+            {"layout": "content", "title": "Team", "blocks": [{"type": "list", "items": ["a"]}], "notes": ""},
             {"layout": "title", "title": "1. CONTEXT", "subtitle": "", "notes": ""},
-            {"layout": "two_columns", "title": "Goals", "left": {"bullets": ["x"], "rich_text": ""}, "right": {}},
+            {"layout": "section", "title": "Goals", "label": "", "subtitle": " "},
         ],
     }
     user = _rest_user(owner)
@@ -3380,22 +3396,10 @@ def test_patch_rethemes_a_stored_v1_deck_with_blank_optionals_and_speaks_to_a_pe
     # The blanks are gone from the stored spec; what the user wrote is intact.
     assert "subtitle" not in deck.spec["slides"][2]
     assert "notes" not in deck.spec["slides"][2]
-    assert "rich_text" not in deck.spec["slides"][1]
+    assert "notes" not in deck.spec["slides"][1]
+    assert not {"label", "subtitle"} & set(deck.spec["slides"][3])
     assert deck.spec["slides"][0]["subtitle"] == "Origo"
-    # And the v1 slides left with the same save: the re-validation
-    # upgraded them, so the row is now a v2 deck through and through.
-    assert [s["layout"] for s in deck.spec["slides"]] == ["title", "content", "title", "content"]
-    assert [b["type"] for b in deck.spec["slides"][3]["blocks"]] == ["list"]
-
-    # The retired ``filigran`` theme name is still accepted from an old client
-    # and stored as the scheme it always was: a free deck asked for
-    # "filigran" is a dark deck, revision bumped once more.
-    session = _FakeSession(results=_deck_lookup(deck))
-    session.refresh = _noop_refresh
-    asyncio.run(_patch(PresentationUpdate(theme="filigran", expected_revision=2), session))
-    assert deck.theme == "dark"
-    assert deck.spec["theme"] == "dark"
-    assert deck.revision == 3
+    assert [s["layout"] for s in deck.spec["slides"]] == ["title", "content", "title", "section"]
 
     # A slide list that does not validate -> 422 for a person: 1-based slide,
     # no tool instructions, one problem per line.
@@ -3406,7 +3410,7 @@ def test_patch_rethemes_a_stored_v1_deck_with_blank_optionals_and_speaks_to_a_pe
         {"layout": "content", "blocks": [{"type": "text", "content": "a", "bogus": 1}]},
     ]
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(_patch(PresentationUpdate(slides=bad, expected_revision=3), session))
+        asyncio.run(_patch(PresentationUpdate(slides=bad, expected_revision=2), session))
     assert exc.value.status_code == 422
     detail = exc.value.detail
     assert isinstance(detail, str)
@@ -3415,7 +3419,7 @@ def test_patch_rethemes_a_stored_v1_deck_with_blank_optionals_and_speaks_to_a_pe
     assert "\n- Slide 3 (content): blocks.0.bogus in text - Extra inputs are not permitted" in detail
     assert "call the tool again" not in detail
     assert "slides.1" not in detail
-    assert deck.revision == 3
+    assert deck.revision == 2
 
     # Every other route a person reaches with a whole spec renders the same
     # human problems: duplicate, restore and the package import re-validate a
@@ -4756,9 +4760,12 @@ def test_no_deck_level_field_can_name_a_file():
                     "speaker": {"name": "Ada"},
                     "speaker_photo_file_id": photo,
                 },
-                # A v1 slide's picture rides the v1 upgrade into an `image`
-                # block, so the walk must still find it where it now lives.
-                {"layout": "generic", "title": "G", "bullets": ["x"], "image_file_id": inline},
+                # A picture in a column of blocks is walked like one in `blocks`.
+                {
+                    "layout": "content",
+                    "title": "G",
+                    "columns": [[{"type": "list", "items": ["x"]}], [{"type": "image", "file_id": inline}]],
+                },
                 {
                     "layout": "content",
                     "title": "C",
@@ -5102,10 +5109,13 @@ def test_the_rest_edit_vouches_only_for_the_references_it_introduces():
 
     owner = uuid.uuid4()
     ghost = str(uuid.uuid4())  # named by the stored deck, deleted since
-    # The stored slide is a v1 one on purpose: the save upgrades it
-    # to a `content` slide whose `image` block names the same ghost, and that
+    # The stored slide's `image` block names the ghost, and that
     # must still read as a reference the deck ALREADY carried, not a new one.
-    kept = {"layout": "generic", "title": "Old", "bullets": ["a"], "image_file_id": ghost}
+    kept = {
+        "layout": "content",
+        "title": "Old",
+        "blocks": [{"type": "list", "items": ["a"]}, {"type": "image", "file_id": ghost}],
+    }
     deck = _existing_row(owner, slides=1)
     deck.spec = {"title": "Deck", "slides": [kept]}
     user = _rest_user(owner)

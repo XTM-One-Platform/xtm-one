@@ -947,9 +947,12 @@ async def _load_pipeline_tool_unbound(
             defs, executor = build_fimi_analytics_composite()
             return (defs, executor) if defs else None
         if tool_name == "ctem_relevance_score":
-            from app.services.builtin_tools.ctem_relevance import build_ctem_relevance_score_tool
+            from app.services.builtin_tools.ctem_relevance import build_ctem_relevance_score_tool, search_bound
 
-            defs, executor = build_ctem_relevance_score_tool()
+            # A bound Search engine makes the web KEV check mandatory (#5344).
+            defs, executor = build_ctem_relevance_score_tool(
+                search=search_bound(getattr(agent, "integration_bindings", None))
+            )
             return (defs, executor) if defs else None
         logger.warning("Pipeline: unsupported builtin tool '%s'", tool_name)
         return None

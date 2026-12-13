@@ -45,8 +45,7 @@ def test_an_updated_message_is_named_from_the_notification_alone(resource, chang
 @pytest.mark.parametrize(
     ("reaction_type", "expected"),
     [
-        pytest.param("like", UP, id="legacy-like"),
-        pytest.param("Heart", "❤️", id="legacy-heart"),
+        pytest.param(UP, UP, id="emoji"),
         pytest.param("\U0001f44e", "\U0001f44e", id="unicode"),
         pytest.param("custom", None, id="custom"),
         pytest.param("", None, id="empty"),
@@ -111,7 +110,7 @@ async def test_the_reactions_are_read_back_from_the_chat_message_or_the_channel_
     reacted = {
         "id": "171",
         "reactions": [
-            {"reactionType": "like", "user": {"user": {"id": "alice"}}},
+            {"reactionType": UP, "user": {"user": {"id": "alice"}}},
             {"reactionType": "\U0001f44e", "user": {"user": {"id": "bob"}}},
             {"reactionType": "custom", "user": {"user": {"id": "carol"}}},
             {"reactionType": "like", "user": {"application": {"id": "bot"}}},

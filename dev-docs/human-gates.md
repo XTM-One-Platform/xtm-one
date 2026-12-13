@@ -797,8 +797,8 @@ item's writes are refused by `_refuse_scheduled`, so it needs its own answer
 function) and a Playwright e2e of the router (S3, with the card).
 
 S9b as built: `app/services/decision_answer_links.py` mints and reads the
-token (HMAC-SHA256 under a key derived from `SECRET_KEY`, the previous keys of
-`DECISION_LINK_PREVIOUS_SECRETS` still read after a rotation; decision row,
+token (HMAC-SHA256 under a key derived from `SECRET_KEY` alone: a link signed
+with a former key is refused after a rotation; decision row,
 option or `text`, one recipient, surface, expiry = deadline else 7 days) and
 builds the link card (`Action.OpenUrl` only, accepted by `parse_card`), the
 plain-text form and the decided card. `GET /api/v1/decisions/links/{token}`

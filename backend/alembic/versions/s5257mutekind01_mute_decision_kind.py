@@ -54,7 +54,7 @@ REWRITE = sa.text(
        SET muted_kinds = (
            SELECT coalesce(json_agg(DISTINCT s.kind ORDER BY s.kind), '[]'::json)
              FROM (
-                 SELECT CASE WHEN v = ANY(:former) THEN :decision ELSE v END AS kind
+                 SELECT CASE WHEN v = ANY(CAST(:former AS text[])) THEN CAST(:decision AS text) ELSE v END AS kind
                    FROM json_array_elements_text(d.muted_kinds) AS v
              ) AS s
        )
@@ -62,7 +62,7 @@ REWRITE = sa.text(
          SELECT c.id FROM mobile_devices AS c
           WHERE json_typeof(c.muted_kinds) = 'array'
             AND EXISTS (
-                SELECT 1 FROM json_array_elements_text(c.muted_kinds) AS e WHERE e = ANY(:former)
+                SELECT 1 FROM json_array_elements_text(c.muted_kinds) AS e WHERE e = ANY(CAST(:former AS text[]))
             )
           LIMIT :batch
      )

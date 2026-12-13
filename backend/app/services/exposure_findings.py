@@ -39,6 +39,8 @@ from typing import Any
 from sqlalchemy import and_, delete, false, func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.software_names import display_software
+
 logger = logging.getLogger(__name__)
 
 _CVE = re.compile(r"^CVE-\d{4}-\d{4,}$", re.IGNORECASE)
@@ -54,7 +56,16 @@ PATH_KINDS: dict[str, str] = {
     "control_decay": "misconfiguration",
     "mitigation_regression": "misconfiguration",
 }
-_MAX = {"key": 300, "title": 300, "version": 200, "link": 1000}
+_MAX = {
+    "key": 300,
+    "title": 300,
+    "version": 200,
+    "link": 1000,
+    "vendor": 200,
+    "product": 300,
+    "ecosystem": 50,
+    "purl": 500,
+}
 #: #5230: the CWE ids one finding keeps (OpenCRQ's ``REPORTED_CWE_IDS_MAX``, opencrq#788, takes as many).
 CWES_MAX = 10
 _CWE = re.compile(r"(?:^|/)cwe-0*(\d{1,7})$", re.IGNORECASE)
@@ -222,10 +233,12 @@ def _without_asset(title: str, assets: Iterable[str]) -> str:
 def main_value(finding: Mapping[str, Any]) -> str:
     """#5242: what one finding is, its asset aside: the primary line of every findings list (pure).
 
-    A vulnerability: its CVE (or advisory) and the installed version; a secret: its type and a short
-    fingerprint; any other kind: the source's own words without the ``on <asset>`` it appends and the type
-    word it starts with (``135.148.64.35:443 (http)``), else the check, rule or location of its key. Never
-    the asset key, unless the finding names nothing else. *finding* is a :func:`to_dict` row.
+    A vulnerability: its CVE (or advisory), with its installed version only when no software is named (the
+    Software column names the software and its version, #5293: never twice on one row); a
+    secret: its type and a short fingerprint; any other kind: the source's own words without the
+    ``on <asset>`` it appends and the type word it starts with (``135.148.64.35:443 (http)``), else the
+    check, rule or location of its key. Never the asset key, unless the finding names nothing else.
+    *finding* is a :func:`to_dict` row.
     """
     key = str(finding.get("finding_key") or "").strip()
     asset = str(finding.get("asset_key") or "").strip()
@@ -233,8 +246,11 @@ def main_value(finding: Mapping[str, Any]) -> str:
     title = _without_asset(str(finding.get("title") or ""), assets)
     kind = str(finding.get("kind") or "")
     if _CVE.match(key):
+        # #5293: the Software column names the software and its version; the value keeps the CVE alone then.
+        if display_software(finding.get("software_vendor"), finding.get("software_product")):
+            return key
         version = str(finding.get("installed_version") or "").strip()
-        return f"{key} {version}".strip()
+        return " ".join(part for part in (key, version) if part)
     if kind == "secret":
         # Never a server word for a secret without a title: the client labels the kind (UX A1 on #5245).
         stamp = str(finding.get("secret_fingerprint") or "")[:8]
@@ -243,11 +259,12 @@ def main_value(finding: Mapping[str, Any]) -> str:
         bare = _TYPE_WORD.sub("", title).strip()
         return bare or title
     for prefix in _KEY_PREFIXES:
-        if key.startswith(prefix) and prefix != "id:":
+        if key.startswith(prefix) and prefix != SOURCE_ID_PREFIX:
             return key[len(prefix) :]
-    if key and key.lower() != asset.lower() and not key.startswith("id:"):
+    if key and key.lower() != asset.lower() and not key.startswith(SOURCE_ID_PREFIX):
         return key
-    return key or asset
+    # #5284: a key built from the source's own id (``id:1418672846``) is never the value: the asset it sits on is.
+    return asset or ("" if key.startswith(SOURCE_ID_PREFIX) else key)
 
 
 def bare_title(finding: Mapping[str, Any]) -> str:
@@ -312,6 +329,12 @@ class FindingRow:
     fix_available: bool | None = None
     installed_version: str = ""
     fixed_version: str = ""
+    #: #5293: the affected software as its source names it (Defender's vendor and software, a package name).
+    software_vendor: str = ""
+    software_product: str = ""
+    #: #5293: a package's ecosystem (``npm``, ``pip``) and Package URL, when the source names them.
+    software_ecosystem: str = ""
+    software_purl: str = ""
     cwes: tuple[str, ...] = ()
     title: str = ""
     source_link: str = ""
@@ -332,6 +355,10 @@ class FindingRow:
             "fix_available": self.fix_available,
             "installed_version": self.installed_version or None,
             "fixed_version": self.fixed_version or None,
+            "software_vendor": self.software_vendor or None,
+            "software_product": self.software_product or None,
+            "software_ecosystem": self.software_ecosystem or None,
+            "software_purl": self.software_purl or None,
             "cwes": list(self.cwes) or None,
             "title": self.title or None,
             "source_link": self.source_link or None,
@@ -350,6 +377,8 @@ class FindingRow:
                 "kind": self.kind,
                 "title": self.title,
                 "installed_version": self.installed_version,
+                "software_vendor": self.software_vendor,
+                "software_product": self.software_product,
                 "secret_fingerprint": self.secret_fingerprint,
                 "identity_keys": list(self.identity_keys),
             }
@@ -393,6 +422,10 @@ def from_signal_fields(fields: Mapping[str, Any], *, asset_key: str, trigger_pat
         fix_available=fix_flag if fix_flag is not None else (True if fixed else None),
         installed_version=_text(evidence.get("installed_version"), _MAX["version"]),
         fixed_version=fixed,
+        software_vendor=_text(evidence.get("vendor"), _MAX["vendor"]),
+        software_product=software_product(evidence),
+        software_ecosystem=software_ecosystem(evidence),
+        software_purl=_text(evidence.get("purl"), _MAX["purl"]),
         cwes=cwe_ids(evidence.get("cwes")),
         title=_text(fields.get("label") or evidence.get("summary") or evidence.get("check_name"), _MAX["title"]),
         source_link=_text(evidence.get("finding_url") or evidence.get("link") or evidence.get("url"), _MAX["link"]),
@@ -400,6 +433,25 @@ def from_signal_fields(fields: Mapping[str, Any], *, asset_key: str, trigger_pat
         identity_keys=identity,
         trigger_path=trigger_path,
     )
+
+
+def software_product(evidence: Mapping[str, Any]) -> str:
+    """#5293: the software a finding's evidence names (pure): Defender's ``software``, else the affected package."""
+    named = evidence.get("software")
+    first = named[0] if isinstance(named, list | tuple) and named else named
+    name = first if isinstance(first, str) and first.strip() else evidence.get("affected_package")
+    return _text(name, _MAX["product"])
+
+
+def software_ecosystem(evidence: Mapping[str, Any]) -> str:
+    """#5293: a package's ecosystem (pure): the source's own word (GitHub ``npm``, ``pip``), else its purl's type."""
+    named = _text(evidence.get("ecosystem"), _MAX["ecosystem"]).lower()
+    if named:
+        return named
+    from app.services.ctem_product_identity import purl_fields
+
+    found = purl_fields(str(evidence.get("purl") or ""))
+    return found[0][: _MAX["ecosystem"]] if found else ""
 
 
 def rows_of_read(
@@ -498,11 +550,16 @@ def run_status(
     error: str = "",
     finished: str = "",
     reconciled: Mapping[str, Any] | None = None,
+    running: bool = False,
+    routed: int | None = None,
 ) -> dict[str, Any]:
     """The last run of a findings reader on one integration, as the Sources row shows it (#5219, pure).
 
     *reconciled* (S4): the findings matched on an inventory asset, those on none, and the assets the source's
     "Assets from findings" option created and removed; absent when the run did not reach the inventory step.
+    #5314: *running* marks a run still routing (written before the routing, then once per batch with *routed*);
+    its ``finished_at`` is then the time of its last batch, and :func:`last_runs` shows a running run that
+    stopped moving past :data:`RUN_STALE_SECONDS` as an error, never as a healthy read.
     """
     out: dict[str, Any] = {
         "started_at": started,
@@ -512,6 +569,10 @@ def run_status(
         "skipped": max(0, int(skipped)),
         "error": _text(error, 300),
     }
+    if running:
+        out["running"] = True
+    if routed is not None:
+        out["routed"] = max(0, int(routed))
     if reconciled is not None:
         out.update({k: max(0, int(reconciled.get(k) or 0)) for k in RECONCILE_COUNTS})
     return out
@@ -543,8 +604,33 @@ async def record_run(db: AsyncSession, integration_id: Any, provider: str, run: 
             logger.debug("rollback after a lost reader run failed", exc_info=True)
 
 
+#: #5314: a run still marked running whose last batch is older than this was cut (a worker killed for memory, a
+#: rollout): the Sources row says "reader interrupted". The scanner reader renews its slot on the same lease.
+RUN_STALE_SECONDS = 3600
+INTERRUPTED_ERROR = "reader interrupted: the run stopped before it finished; it is read again after the backoff"
+
+
+def shown_run(run: Mapping[str, Any], *, now: datetime | None = None) -> dict[str, Any]:
+    """The run as the Sources row shows it (#5314, pure): a running run gone quiet is an interrupted read."""
+    out = dict(run)
+    if not out.get("running") or out.get("error"):
+        return out
+    try:
+        last = datetime.fromisoformat(str(out.get("finished_at") or out.get("started_at")))
+    except ValueError:
+        last = None
+    if last is not None and last.tzinfo is None:
+        last = last.replace(tzinfo=UTC)
+    if last is None or (now or _now()) - last > timedelta(seconds=RUN_STALE_SECONDS):
+        out["error"] = INTERRUPTED_ERROR
+    return out
+
+
 async def last_runs(db: AsyncSession) -> dict[str, dict[str, Any]]:
-    """Integration id to the last run its findings reader kept (#5219); an integration never read is absent."""
+    """Integration id to the last run its findings reader kept (#5219); an integration never read is absent.
+
+    #5314: a run left running past :data:`RUN_STALE_SECONDS` comes back with the interrupted error.
+    """
     from app.models.exposure_finding import ExposureIntake
 
     try:
@@ -556,7 +642,7 @@ async def last_runs(db: AsyncSession) -> dict[str, dict[str, Any]]:
     for iid, state in rows:
         run = state.get("last_run") if isinstance(state, dict) else None
         if isinstance(run, dict):
-            out[str(iid).lower()] = run
+            out[str(iid).lower()] = shown_run(run)
     return out
 
 
@@ -974,6 +1060,8 @@ def filter_clauses(organization_id: uuid.UUID, flt: FindingFilter) -> list[Any]:
                 func.lower(F.asset_key).like(like),
                 func.lower(func.coalesce(F.title, "")).like(like),
                 func.lower(func.coalesce(F.main_value, "")).like(like),
+                func.lower(func.coalesce(F.software_vendor, "")).like(like),
+                func.lower(func.coalesce(F.software_product, "")).like(like),
             )
         )
     return clauses
@@ -1003,6 +1091,8 @@ async def open_by_provider(db: AsyncSession, organization_id: uuid.UUID) -> dict
 def to_dict(row: Any) -> dict[str, Any]:
     out = _row_dict(row)
     out["main_value"] = main_value(out)  # #5242: the primary line of every findings list
+    # #5293: the software it hits, readable (Defender names it ``google`` / ``chrome``); null: none named.
+    out["software"] = display_software(out.get("software_vendor"), out.get("software_product")) or None
     out["title_bare"] = bare_title(out)  # #5245: the caption under it, never ending on the asset
     return out
 
@@ -1023,6 +1113,10 @@ def _row_dict(row: Any) -> dict[str, Any]:
         "fix_available": row.fix_available,
         "installed_version": row.installed_version,
         "fixed_version": row.fixed_version,
+        "software_vendor": row.software_vendor,
+        "software_product": row.software_product,
+        "software_ecosystem": row.software_ecosystem,
+        "software_purl": row.software_purl,
         "cwes": list(row.cwes or []),
         "state": row.state,
         "title": row.title,
@@ -1071,6 +1165,7 @@ async def list_findings(
 #: The sortable columns of the source page's Findings table (its column keys).
 SOURCE_SORT_KEYS: tuple[str, ...] = (
     "finding",
+    "software",
     "kind",
     "trigger_path",
     "severity",
@@ -1091,6 +1186,26 @@ def finding_sort_column() -> Any:
     return func.lower(func.coalesce(func.nullif(F.main_value, ""), F.title, F.finding_key))
 
 
+def software_sort_column() -> Any:
+    """#5293: the Software column's sort, on the name the column shows, a finding without software last ascending.
+
+    :func:`display_software` leads with the vendor (``google`` / ``chrome`` -> ``Google Chrome``), so the key is
+    the vendor then the product, the product alone when no vendor is named (a package), and a finding with no
+    product (a vendor alone names no software) last.
+    """
+    from sqlalchemy import case as sql_case
+
+    from app.models.exposure_finding import ExposureFinding as F
+
+    product = func.nullif(func.trim(F.software_product), "")
+    vendor = func.nullif(func.trim(F.software_vendor), "")
+    return sql_case(
+        (product.is_(None), "\uffff"),
+        (vendor.is_(None), func.lower(product)),
+        else_=func.lower(vendor + " " + product),
+    )
+
+
 def _source_order(sort: str, direction: str) -> list[Any]:
     """The ORDER BY of one sort key of :data:`SOURCE_SORT_KEYS`, ``id`` last so a page is stable."""
     from sqlalchemy import case as sql_case
@@ -1104,6 +1219,8 @@ def _source_order(sort: str, direction: str) -> list[Any]:
     column: Any = {
         # #5245: what the Finding column shows, so a sort reads in the order of the values on screen.
         "finding": finding_sort_column(),
+        # #5293: the Software column, by the product its source names (a finding without one last ascending).
+        "software": software_sort_column(),
         "kind": F.kind,
         "trigger_path": func.coalesce(F.trigger_path, ""),
         # Ascending reads most severe first: the rank, never the word.

@@ -278,10 +278,9 @@ def _format_alertmanager_config(body: dict[str, Any], datasource: str) -> str:
 # Unified alerting (Grafana 9+, the only engine from Grafana 11): the
 # Prometheus-compatible rules API carries each rule's evaluation state and its
 # alert instances. The ruler API (/api/ruler/grafana/api/v1/rules) answers an
-# object keyed by folder with no state, and the legacy /api/alerts endpoint is
-# gone once legacy alerting is removed: it is only a fallback on a 404.
+# object keyed by folder with no state. Legacy alerting (/api/alerts) is not
+# read: an instance without unified alerting gets the 404 as an error.
 _UNIFIED_RULES_PATH = "/api/prometheus/grafana/api/v1/rules"
-_LEGACY_ALERTS_PATH = "/api/alerts"
 # One Grafana-managed rule by uid (Grafana 9.1+): the uids the unified rules
 # API lists. /api/v1/rule/grafana/{uid} is not a Grafana route (it 404s).
 _PROVISIONING_RULES_PATH = "/api/v1/provisioning/alert-rules"
@@ -304,11 +303,11 @@ def _parse_rule_json(rule_json: str, *, require_create_fields: bool) -> tuple[di
     return rule, None
 
 
-# Caller-facing state filter -> (unified rule state, legacy alert state).
-_ALERT_STATE_FILTERS: dict[str, tuple[str, str]] = {
-    "firing": ("firing", "alerting"),
-    "pending": ("pending", "pending"),
-    "normal": ("inactive", "ok"),
+# Caller-facing state filter -> unified rule state.
+_ALERT_STATE_FILTERS: dict[str, str] = {
+    "firing": "firing",
+    "pending": "pending",
+    "normal": "inactive",
 }
 _ALERT_STATE_ALIASES = {"alerting": "firing", "inactive": "normal", "ok": "normal"}
 
@@ -348,7 +347,7 @@ def _parse_unified_rules(payload: Any, wanted: str) -> list[dict[str, Any]]:
     """Alert rules of a ``/api/prometheus/grafana/api/v1/rules`` answer."""
     data = payload.get("data", {}) if isinstance(payload, dict) else {}
     groups = data.get("groups", []) if isinstance(data, dict) else []
-    target = _ALERT_STATE_FILTERS[wanted][0] if wanted else ""
+    target = _ALERT_STATE_FILTERS[wanted] if wanted else ""
     rules_out: list[dict[str, Any]] = []
     for group in groups or []:
         if not isinstance(group, dict):
@@ -399,30 +398,6 @@ def _format_provisioned_rule(rule: Any, uid: str) -> str:
             lines.append(f"{title}:")
             lines.extend(f"  {k}: {v}" for k, v in values.items())
     return "\n".join(lines)
-
-
-def _parse_legacy_alerts(payload: Any, wanted: str) -> list[dict[str, Any]]:
-    """Alert rules of a legacy ``/api/alerts`` answer (pre-unified alerting)."""
-    target = _ALERT_STATE_FILTERS[wanted][1] if wanted else ""
-    rules_out: list[dict[str, Any]] = []
-    for alert in payload if isinstance(payload, list) else []:
-        if not isinstance(alert, dict):
-            continue
-        alert_state = str(alert.get("state", "")).lower()
-        if target and alert_state != target:
-            continue
-        rules_out.append(
-            {
-                "name": alert.get("name", "?"),
-                "uid": str(alert.get("id", "N/A")),
-                "state": alert_state or "N/A",
-                "health": "N/A",
-                "folder": alert.get("dashboardUid") or "N/A",
-                "group": "legacy",
-                "firing": 1 if alert_state == "alerting" else 0,
-            }
-        )
-    return rules_out
 
 
 def _format_alert_rules(rules: list[dict[str, Any]], limit: int, wanted: str) -> str:
@@ -1623,9 +1598,8 @@ def build_tools(
         """List alert rules with their evaluation state.
 
         Reads the unified-alerting Prometheus-compatible rules API (Grafana
-        10+), which carries each rule's state and its alert instances. Falls
-        back to the legacy ``/api/alerts`` endpoint only when the unified
-        endpoint answers 404 (legacy alerting instances).
+        10+), which carries each rule's state and its alert instances. Legacy
+        alerting (``/api/alerts``) is not read.
         """
         try:
             wanted = _normalise_alert_state(state)
@@ -1641,22 +1615,9 @@ def build_tools(
                 headers=headers,
                 expected_statuses=set(),
             )
-            if err and resp is not None and resp.status_code == 404:
-                resp, err = await _grafana_request(
-                    client,
-                    "get",
-                    f"{base_url}{_LEGACY_ALERTS_PATH}",
-                    _PROVIDER,
-                    "list legacy alert rules",
-                    headers=headers,
-                )
-                if err:
-                    return err
-                rules_out = _parse_legacy_alerts(resp.json(), wanted)
-            elif err:
-                return err
-            else:
-                rules_out = _parse_unified_rules(resp.json(), wanted)
+            if err or resp is None:
+                return err or "Error: Grafana answered nothing for the alert rules."
+            rules_out = _parse_unified_rules(resp.json(), wanted)
         return _format_alert_rules(rules_out, limit, wanted)
 
     async def read_grafana_alert(alert_uid: str) -> str:

@@ -101,7 +101,6 @@ async def _burst(monkeypatch: pytest.MonkeyPatch, deliveries: int) -> tuple[_Poo
     monkeypatch.setattr("app.services.ctem_signal_inbox_metrics.note_accepted", noop)
     monkeypatch.setattr(webhooks, "_signed_with_webhook_secret", lambda _enc: True)
     monkeypatch.setattr(webhooks, "_try_verify_webhook_signature", lambda *_a, **_kw: None)
-    monkeypatch.setattr(webhooks, "_verify_opencti_token_header", lambda *_a, **_kw: None)
     monkeypatch.setattr(webhooks, "_claim_webhook_dedup_slot", claim)
     monkeypatch.setattr(webhooks, "_finalize_dedup", finalize)
     monkeypatch.setattr(webhooks, "_extract_event_key", lambda *_a: "update")
