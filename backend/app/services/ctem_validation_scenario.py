@@ -942,7 +942,7 @@ def partial_launch_option(found: Mapping[str, Any]) -> dict[str, str]:
     return {
         "key": "L",
         "label": fit(label, MAX_LABEL_CHARS),
-        "effect": _launch_effect("Launch the scenario as it is.", found),
+        "effect": _launch_effect(_STOCK_LAUNCH_BASE["L"], found),
     }
 
 
@@ -954,6 +954,10 @@ def run_as_is_option(found: Mapping[str, Any]) -> dict[str, str]:
     what it does not test (:func:`_launch_effect`).
     """
     return {"key": "R", "label": RUN_AS_IS_LABEL, "effect": _launch_effect(RUN_AS_IS_EFFECT, found)}
+
+
+#: The base effect of each stock launch, before the untested part :func:`_launch_effect` adds (#4817, #5322).
+_STOCK_LAUNCH_BASE = {"L": "Launch the scenario as it is.", "R": RUN_AS_IS_EFFECT}
 
 
 def _launch_effect(effect: str, found: Mapping[str, Any]) -> str:
@@ -1462,6 +1466,10 @@ def _patch_options(
                 effect = VERSION_CHECK_FAILED_EFFECT
             else:
                 recommendation = recommendation or key
+        elif _STOCK_INTENT[option["key"]] == "launch" and scenario is not None:
+            # #5322 review: the case-closing rule comes first and the untested part is fitted after it, so the
+            # cap never cuts the "Not tested" and PARTIAL_RUN sentences of a launch.
+            effect = _launch_effect(f"{PATCH_AGENT_NOT_CLOSING.strip()} {_STOCK_LAUNCH_BASE[option['key']]}", scenario)
         elif _STOCK_INTENT[option["key"]] == "launch":
             effect = f"{PATCH_AGENT_NOT_CLOSING.strip()} {effect}"
         elif _STOCK_INTENT[option["key"]] != "cleanup":

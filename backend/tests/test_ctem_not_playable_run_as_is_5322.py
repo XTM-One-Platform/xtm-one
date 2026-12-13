@@ -125,6 +125,29 @@ def test_patch_case_offers_the_run_and_never_closes_the_case_on_it() -> None:
     assert _recommended(out)["label"] == scenario_mod.VERSION_CHECK_OPTION["label"]
 
 
+def test_patch_case_run_keeps_its_untested_part_within_the_cap_on_a_long_list() -> None:
+    # Review of #5327: the case-closing prefix is fitted before the untested part, so a long list of named
+    # techniques never pushes "Not tested" and PARTIAL_RUN past the cap.
+    missing = ["T1003.001", "T1059.001", "T1218.011", "T1547.001", "T1562.001", "T1070.004"]
+    found = _found({"techniques_total": 6, "techniques_playable": 0, "missing_techniques": missing})
+    for raw in (
+        found,
+        _found(
+            {"techniques_total": 6, "techniques_playable": 0, "missing_techniques": missing, "completion_ran": True}
+        ),
+    ):
+        once = scenario_mod.complete_ask(_STOCK_ASK, raw, None, "APT-X", patch_case=True)
+        run = _by_label(once, scenario_mod.RUN_AS_IS_LABEL)
+        assert len(run["effect"]) <= MAX_EFFECT_CHARS
+        assert run["effect"].startswith(scenario_mod.PATCH_AGENT_NOT_CLOSING.strip())
+        assert "Not tested: " in run["effect"] and run["effect"].endswith(scenario_mod.PARTIAL_RUN)
+        normalized = normalize_ask(once)
+        assert normalized is not None
+        assert _by_label(normalized, scenario_mod.RUN_AS_IS_LABEL)["effect"] == run["effect"]
+        twice = scenario_mod.complete_ask(once, raw, None, "APT-X", patch_case=True)
+        assert twice["options"] == once["options"]
+
+
 def test_the_16_of_18_shape_is_a_partial_launch_card() -> None:
     # The partner shape: 16 playable, 2 not runnable on the scoped platforms, after a completion.
     found = _found(
