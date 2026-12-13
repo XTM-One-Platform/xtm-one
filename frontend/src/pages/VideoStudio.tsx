@@ -521,8 +521,8 @@ function VideosTab({ onNew }: { onNew: () => void }) {
     search: search || undefined,
     render: renderFilter === "all" ? undefined : renderFilter,
   });
-  // The URL's segment (the former `?visibility=` read as a [DEPRECATED] alias),
-  // else the first one holding a video once the counts are in.
+  // The URL's segment (`?vis=`), else the first one holding a video once the
+  // counts are in.
   const [visibility, setVisibility, landing] = useVisibilityParam(undefined, undefined, { counts: segmentCounts });
   const isDefaultSort = sortKey === DEFAULT_VIDEO_SORT && sortDir === DEFAULT_DIR;
   // The server searches, filters, sorts and pages the whole library; the last changed first by default.

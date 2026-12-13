@@ -34,9 +34,7 @@ throughout — it is storage owned by this primitive, not a collection.
 The list, its count and the bulk delete take ``vis``: ``mine``
 (created for me, or owned by an agent I own), ``shared`` (the rest, not
 company-managed), ``company`` (company-managed, not mine) or ``all`` (the
-default). The [DEPRECATED] ``ownership`` (``mine``, ``shared`` = not mine,
-alias ``company_managed``) is read when ``vis`` is absent. Operations >
-Worksets opens on Mine.
+default); an unknown value is a 422. Operations > Worksets opens on Mine.
 """
 
 from __future__ import annotations
@@ -70,7 +68,6 @@ class WorksetResolveRequest(BaseModel):
 class WorksetBulkDeleteRequest(BaseModel):
     ids: list[str] | None = None
     resolved_only: bool = False
-    ownership: str | None = None
     vis: str | None = None
 
 
@@ -89,13 +86,10 @@ def _visible(user: User):
     )
 
 
-def _owned(user: User, ownership: str | None, vis: str | None = None) -> list:
-    """The Operations Mine | Shared | Company split of the visible worksets.
-
-    ``vis`` first, else the [DEPRECATED] ``ownership`` (``resolve_list_ownership``).
-    """
+def _owned(user: User, vis: str | None) -> list:
+    """The Operations Mine | Shared | Company split of the visible worksets, read from ``vis``."""
     clause = ownership_clause(
-        resolve_list_ownership(vis, ownership),
+        resolve_list_ownership(vis),
         user_uuid=user.id,
         user_column=Workset.user_id,
         agent_columns=(Workset.owner_agent_id,),
@@ -240,7 +234,6 @@ async def list_worksets(
     status_filter: str | None = None,
     scope: str | None = None,
     scope_ref: str | None = None,
-    ownership: str | None = None,
     vis: str | None = None,
     workspace: str | None = None,
     fleet: str | None = None,
@@ -265,7 +258,7 @@ async def list_worksets(
     """
     query = select(Workset).where(
         _visible(user),
-        *_owned(user, ownership, vis),
+        *_owned(user, vis),
         *_in_workspace(workspace, fleet),
         *_narrowed(search, status_filter, scope, scope_ref),
     )
@@ -287,7 +280,6 @@ async def count_worksets(
     status_filter: str | None = None,
     scope: str | None = None,
     scope_ref: str | None = None,
-    ownership: str | None = None,
     vis: str | None = None,
     workspace: str | None = None,
     fleet: str | None = None,
@@ -300,7 +292,7 @@ async def count_worksets(
         .select_from(Workset)
         .where(
             _visible(user),
-            *_owned(user, ownership, vis),
+            *_owned(user, vis),
             *_in_workspace(workspace, fleet),
             *_narrowed(search, status_filter, scope, scope_ref),
         )
@@ -330,7 +322,7 @@ async def workset_segment_counts(
             .select_from(Workset)
             .where(
                 _visible(user),
-                *_owned(user, None, segment),
+                *_owned(user, segment),
                 *_in_workspace(workspace, fleet),
                 *_narrowed(search, status_filter, scope, scope_ref),
             )
@@ -478,7 +470,7 @@ async def bulk_delete_worksets(
     db: AsyncSession = Depends(get_db),
     _ai_gate: None = Depends(require_ai_enabled),
 ) -> dict:
-    query = select(Workset).where(_visible(user), *_owned(user, body.ownership, body.vis))
+    query = select(Workset).where(_visible(user), *_owned(user, body.vis))
     if body.ids:
         parsed: list[uuid.UUID] = []
         for raw in body.ids:

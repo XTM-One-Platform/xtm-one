@@ -52,7 +52,6 @@ def _rows_sql(**query) -> str:
     params = {
         "search": None,
         "vis": None,
-        "visibility": None,
         "limit": 24,
         "offset": 0,
         "sort": "updated_at",

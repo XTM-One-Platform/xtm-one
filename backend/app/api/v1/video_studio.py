@@ -250,11 +250,6 @@ async def list_projects(
         default=None,
         description="Visibility segment: `mine`, `shared`, `company` or `all` (default `all`). See services/visibility.",
     ),
-    visibility: library.VideoVisibility | None = Query(
-        default=None,
-        deprecated=True,
-        description="[DEPRECATED] alias of `vis`, read when `vis` is absent.",
-    ),
     limit: int = Query(default=library.PROJECT_PAGE_SIZE, ge=1, le=library.MAX_PAGE_SIZE),
     offset: int = Query(default=0, ge=0),
     sort: str = Query(
@@ -289,7 +284,7 @@ async def list_projects(
     order_by = [order] if sort == "updated_at" else [order, VideoProject.updated_at.desc()]
     order_by.append(VideoProject.id.desc())
     groups = await get_user_group_ids(db, user.id)
-    where = library.project_filters(user, groups, search=search, visibility=resolve_visibility(vis, visibility))
+    where = library.project_filters(user, groups, search=search, visibility=resolve_visibility(vis))
     if render_clause is not None:
         where.append(render_clause)
     total = (await db.execute(select(func.count()).select_from(VideoProject).where(*where))).scalar_one()

@@ -12,7 +12,7 @@
  * navigating away and pressing back restores the filter state.
  *
  * The visibility segment follows the one convention of `lib/visibility.ts`:
- * Mine | Company | Shared | All, the [DEPRECATED] parameters read as aliases.
+ * Mine | Company | Shared | All, read from `?vis=` only.
  * When the URL names no segment, the page lands on the first one holding an
  * item (`landingVisibility`: Mine, else Company, else Shared, else All) once
  * the items are loaded, and writes it to `?vis=` so a link reproduces it.
@@ -108,8 +108,7 @@ interface UseEntityFilterOptions<T> {
 
   /**
    * `false` on a page that draws no visibility control (Datasets, Evaluations,
-   * Variables): every row is shown and a `?vis=` or [DEPRECATED] alias in the
-   * URL is ignored, since nothing on the page could undo it.
+   * Variables): every row is shown and a `?vis=` in the URL is ignored, since nothing on the page could undo it.
    */
   withVisibility?: boolean;
 

@@ -969,7 +969,6 @@ class BulkDeleteRunsRequest(BaseModel):
     search: str | None = None
     notifications: bool = False
     digests: bool = False
-    ownership: str | None = None
     vis: str | None = None
     agent_id: str | None = None
     # The feed the filters were read from: "all" is an admin's entity Activity

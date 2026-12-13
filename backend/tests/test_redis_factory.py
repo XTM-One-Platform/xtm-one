@@ -120,7 +120,7 @@ def test_sentinel_mode_builds_sentinel_client():
     assert kwargs["decode_responses"] is True
     assert kwargs["max_connections"] == s.redis_max_connections
     instance.master_for.assert_called_once_with(
-        "copilot-master", redis_class=redis_module.Redis
+        "copilot-master", redis_class=redis_module.redis_asyncio.Redis
     )
     assert redis_module._sentinel is instance
 

@@ -2,8 +2,7 @@
 // Work Items, Shared State and Worksets draw the shared VisibilityFilter
 // (Mine | Company | Shared | All, a radio group), land on the first segment
 // holding a row when the URL names none, keep the segment in ?vis=
-// and send it to the API as vis=. The [DEPRECATED]
-// ?ownership= is still read once as an alias.
+// and send it to the API as vis=. The former ?ownership= is not read (#5257).
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -102,7 +101,7 @@ describe.each(TABS)("$name tab", ({ Tab, prefix }) => {
     });
   });
 
-  it("reads ?vis= and the [DEPRECATED] ?ownership= alias", async () => {
+  it("reads ?vis=", async () => {
     renderWithProviders(
       <MemoryRouter initialEntries={["/operations?vis=shared"]}>
         <Tab />
@@ -145,16 +144,17 @@ describe.each(TABS)("$name tab", ({ Tab, prefix }) => {
     expect(listCalls(prefix).every((url) => url.includes("vis=mine"))).toBe(true);
   });
 
-  it("opens an old ?ownership=company_managed link (shared + company) on All", async () => {
+  it("ignores a former ?ownership= link: it lands as with no segment and never sends ownership", async () => {
     renderWithProviders(
       <MemoryRouter initialEntries={["/operations?ownership=company_managed"]}>
         <Tab />
       </MemoryRouter>,
     );
     await waitFor(() => expect(listCalls(prefix).length).toBeGreaterThan(0));
-    expect(listCalls(prefix).every((url) => !url.includes("vis="))).toBe(true);
+    // Mine holds rows (the default counts): the landing rule picks it.
+    expect(listCalls(prefix).every((url) => url.includes("vis=mine") && !url.includes("ownership"))).toBe(true);
     const group = await screen.findByRole("radiogroup", { name: "Visibility" });
-    expect(within(group).getByRole("radio", { name: /All/ })).toHaveAttribute("aria-checked", "true");
+    expect(within(group).getByRole("radio", { name: /Mine/ })).toHaveAttribute("aria-checked", "true");
   });
 });
 
