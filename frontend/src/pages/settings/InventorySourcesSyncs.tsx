@@ -6,13 +6,13 @@
  * on the CTEM Inventory (scope "profile" / "inventory" / "" for every section).
  *
  * One row per sync (a platform reading or writing a section on a schedule) and one row per
- * source with no sync (an agent or a partner writing through the API, a CSV import, the API,
- * rows entered by hand): its kind in words, the sections it feeds with their row counts, the
+ * source with no sync (an agent or a partner writing through the API, a CSV import, the API;
+ * rows entered by hand are no source and draw no row, #5261): its kind in words, the sections it feeds with their row counts, the
  * direction, the filters, the schedule, the last run (counts or its error), the exact next run
  * (or why there is none) and the state. Row actions: Run now, Edit, Pause or Resume, View
  * history, Delete with the choice of what becomes of the rows it wrote (keep them owned by the
  * source, make them editable by hand, or purge them, with the dry-run counts); a source with no
- * sync offers Make editable and Purge for every kind but rows entered by hand (the backend's rule,
+ * sync offers Make editable and Purge (hand rows are never purged, the backend's rule,
  * #1940), and a platform whose rows outlived their sync also offers Set up a sync.
  */
 import { useState } from "react";
@@ -859,7 +859,7 @@ export function InventorySourcesSyncs({
         data-testid="organization-sources"
         title={t_i18n("Sources and syncs")}
         description={t_i18n(
-          "Who feeds these sections: the platforms each sync reads or writes on a schedule, the agents and partners writing through the API, CSV imports and rows entered by hand.",
+          "Who feeds these sections: the platforms each sync reads or writes on a schedule, the agents and partners writing through the API and CSV imports. Rows entered by hand are not a source: the filters of each inventory tab show them.",
         )}
         action={actions}
       >
