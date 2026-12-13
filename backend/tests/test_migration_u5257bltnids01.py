@@ -108,7 +108,7 @@ def test_no_migration_imports_the_removed_runtime_fold() -> None:
         text = path.read_text(encoding="utf-8")
         for symbol in ("canonical_builtin_selection", "BUILTIN_GROUP_ALIASES", "runtime_builtin_tool_ids"):
             assert f"builtin_tool_aliases import {symbol}" not in text, path.name
-        assert "from app.services.builtin_tool_aliases import (" not in text or "organization" in text, path.name
+        assert "from app.services.builtin_tool_aliases import" not in text, path.name
 
 
 def test_the_runtime_never_imports_the_frozen_fold() -> None:
