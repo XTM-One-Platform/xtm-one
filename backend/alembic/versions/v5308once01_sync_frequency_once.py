@@ -48,7 +48,8 @@ def downgrade() -> None:
     # A one-off sync has no repeating schedule to fall back on: it becomes a disabled daily sync.
     op.get_bind().execute(
         sa.text(
-            f"UPDATE {_TABLE} SET frequency = 'daily', enabled = false, next_run_at = NULL WHERE frequency = 'once'"
+            "UPDATE organization_context_syncs SET frequency = 'daily', enabled = false, next_run_at = NULL "
+            "WHERE frequency = 'once'"
         )
     )
     _swap("frequency IN ('hourly', 'daily', 'weekly')")
