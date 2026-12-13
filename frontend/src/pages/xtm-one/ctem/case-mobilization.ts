@@ -155,16 +155,16 @@ export function ruleTitle(rule: Pick<CtemCaseDetectionRule, "filename" | "text">
   return rule.title?.trim() || ruleField(rule.text ?? "", "title") || rule.filename;
 }
 
-/** A drafted rule's chip label: its title, and the suffix that tells it apart from a chip of the same title. */
+/**
+ * A drafted rule's chip label: its title, and the values of the suffix that tells it apart from a chip of the same
+ * title. The suffix's brackets, comma and spacing are catalog copy (UX r2 B1 on #5370): only these values come from code.
+ */
 export interface RuleChipLabel {
   title: string;
-  /** "(T1486)" when another chip shares the title; "(T1003, 2)" when title and technique both collide; else null. */
-  suffix: string | null;
-}
-
-/** The whole label a chip and its accessible name read: the title, then its suffix. */
-export function ruleChipText(label: RuleChipLabel): string {
-  return label.suffix ? `${label.title} ${label.suffix}` : label.title;
+  /** The technique, when another chip shares the title. */
+  technique: string | null;
+  /** The rank among the chips whose title and technique both collide, from 1; else null. */
+  ordinal: number | null;
 }
 
 /**
@@ -185,11 +185,10 @@ export function ruleChipLabels(
   return new Map(
     rules.map((rule, index) => {
       const title = titles[index];
-      if (count(title, titles) < 2) return [rule.filename, { title, suffix: null }];
-      const technique = techniques[index];
+      if (count(title, titles) < 2) return [rule.filename, { title, technique: null, ordinal: null }];
+      const technique = techniques[index] || null;
       const ordinal = count(keys[index], keys) > 1 ? count(keys[index], keys.slice(0, index + 1)) : null;
-      const parts = [technique, ordinal === null ? null : String(ordinal)].filter((part): part is string => Boolean(part));
-      return [rule.filename, { title, suffix: parts.length > 0 ? `(${parts.join(", ")})` : null }];
+      return [rule.filename, { title, technique, ordinal }];
     }),
   );
 }

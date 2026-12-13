@@ -17,7 +17,7 @@ import { useFormatter } from "@/i18n";
 import { EMPTY_ARTIFACTS, artifactsReducer } from "@/pages/chat/artifacts";
 import { useArtifactChat } from "@/pages/chat/useArtifactChat";
 import { CASE_SECTION_ICON, CaseFactChip } from "./case-icons";
-import { type DeployedRule, type RuleChipLabel, ruleChipLabels, ruleChipText, ruleTitle } from "./case-mobilization";
+import { type DeployedRule, type RuleChipLabel, ruleChipLabels, ruleTitle } from "./case-mobilization";
 import { CaseSeverityChip } from "./cases-shared";
 
 function useRuleDialog() {
@@ -41,7 +41,7 @@ function useRuleDialog() {
 
 function RuleChip({
   rule,
-  label = { title: ruleTitle(rule), suffix: null },
+  label = { title: ruleTitle(rule), technique: null, ordinal: null },
   onOpen,
 }: {
   rule: CtemCaseDetectionRule;
@@ -50,6 +50,16 @@ function RuleChip({
   onOpen: (rule: CtemCaseDetectionRule) => void;
 }) {
   const { t_i18n } = useFormatter();
+  const { technique, ordinal } = label;
+  // The brackets, comma and spacing of the suffix are catalog copy, so a locale writes its own (UX r2 B1 on #5370).
+  const suffix =
+    technique && ordinal !== null
+      ? t_i18n("({technique}, {ordinal})", { technique, ordinal })
+      : technique
+        ? t_i18n("({technique})", { technique })
+        : ordinal !== null
+          ? t_i18n("({ordinal})", { ordinal })
+          : null;
   return (
     <Button
       type="button"
@@ -57,16 +67,18 @@ function RuleChip({
       size="sm"
       className="gap-1.5"
       data-testid="ctem-case-detection-rule"
-      aria-label={t_i18n("Open {filename}", { filename: ruleChipText(label) })}
+      aria-label={
+        suffix ? t_i18n("Open {title} {suffix}", { title: label.title, suffix }) : t_i18n("Open {filename}", { filename: label.title })
+      }
       onClick={() => onOpen(rule)}
     >
       <Icon name={CASE_SECTION_ICON.detection_rules} size={16} aria-hidden />
       {/* What the rule detects (its own title), never the bare technique file name (Sam, 13 Dec 2026). Only the title
           is cut, with its tooltip; the suffix that tells two chips apart never shrinks (UX r1 B1 on #5370). */}
       <TruncatedText text={label.title} className="max-w-[20rem]" />
-      {label.suffix && (
+      {suffix && (
         <span className="shrink-0" data-testid="ctem-case-detection-rule-suffix">
-          {label.suffix}
+          {suffix}
         </span>
       )}
     </Button>
