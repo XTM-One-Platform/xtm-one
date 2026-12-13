@@ -142,14 +142,14 @@ def test_every_lab_sets_the_switch_unless_a_declaration_says_otherwise():
 def test_the_seed_saves_both_syncs_pauses_one_reads_back_and_logs_it():
     helper = _source("seed_org_syncs")
     for part in (
-        "'/organization-context/syncs'",
+        "'/inventory/syncs'",
         "ORG_SYNC_OWNER_EMAIL",
         "'role': 'admin'",
         "/role",
         "{'role': 'user'}",
         "/run",
         "paused_reason",
-        "/organization-context/import/sources",
+        "/inventory/import/sources",
         "seeded organization syncs:",
         "/settings/organization",
     ):
