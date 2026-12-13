@@ -41,7 +41,7 @@ Reader = Callable[[str, str, str], Awaitable[Any]]
 
 
 def _default_reader(source: str, token: str, api: str) -> Awaitable[Any]:
-    from app.services.inventory.connectors.code import read_code_findings
+    from app.services.organization_context_code import read_code_findings
 
     return read_code_findings(source, token, api)
 
@@ -49,9 +49,26 @@ def _default_reader(source: str, token: str, api: str) -> Awaitable[Any]:
 READER: dict[str, Reader] = {"read": _default_reader}
 
 
+#: #5286: the repositories named per reason in the run's error.
+_NAMED = 3
+
+
 def unread_error(unread: dict[str, str]) -> str:
-    """The run's error for the repositories whose findings were not read whole (pure): ``""`` when none."""
-    return f"findings of {len(unread)} repository(ies) not readable by the integration" if unread else ""
+    """The run's error for the repositories whose findings were not read whole (pure): ``""`` when none.
+
+    #5286: each reason with its count and the first repositories, most frequent first, so the Sources row
+    says what to fix (a permission to grant, a rate limit) rather than a bare count.
+    """
+    if not unread:
+        return ""
+    by_reason: dict[str, list[str]] = {}
+    for repository, reason in sorted(unread.items()):
+        by_reason.setdefault(reason or "not readable", []).append(repository)
+    parts = []
+    for reason, repositories in sorted(by_reason.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        named = ", ".join(repositories[:_NAMED]) + (", ..." if len(repositories) > _NAMED else "")
+        parts.append(f"{reason} on {len(repositories)} ({named})")
+    return f"findings of {len(unread)} repository(ies) not readable by the integration: " + "; ".join(parts)
 
 
 async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.UUID) -> dict[str, int]:
@@ -62,7 +79,7 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
     from app.services import ctem_code_findings, exposure_finding_inventory, exposure_findings
     from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
     from app.services.integration_tools import _get_token
-    from app.services.inventory.connectors.code import token_api
+    from app.services.organization_context_code import token_api
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
     spec = ctem_code_findings.spec_of(provider)

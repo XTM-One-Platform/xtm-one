@@ -9,9 +9,9 @@ from typing import Any
 
 import pytest
 
-from app.services.inventory import asset_identity as ident
-from app.services.inventory.connectors import code
-from app.services.organization.profile import AssetEntry
+from app.services import organization_asset_identity as ident
+from app.services import organization_context_code as code
+from app.services.organization_context import AssetEntry
 
 GITHUB_REPO = {
     "id": 4242,
@@ -268,7 +268,8 @@ def test_gitlab_findings_reader_carries_the_findings_of_a_whole_list_only() -> N
         }
     )
     read = asyncio.run(code.read_code_findings("gitlab", "t", api, client=off_tier))
-    assert read.findings == {} and read.unread == {"77": code.SBOM_TIER}  # not read: nothing closes
+    # Not read: nothing closes. #5286: named by its path, as the run's error shows it, never its raw id.
+    assert read.findings == {} and read.unread == {"acme/platform/web": code.SBOM_TIER}
 
 
 def test_gitlab_repository_sync_reads_no_finding() -> None:
@@ -308,8 +309,8 @@ def test_dependencies_can_be_switched_off() -> None:
 
 @pytest.mark.parametrize("source", ["github", "gitlab"])
 def test_code_sources_are_asset_sources(source: str) -> None:
-    from app.services.inventory import asset_store as store
-    from app.services.inventory import platform_import as imp
+    from app.services import organization_asset_store as store
+    from app.services import organization_context_import as imp
 
     assert source in imp.SECTION_SOURCES["assets"]
     assert imp.SOURCE_FILTERS[("assets", source)]
