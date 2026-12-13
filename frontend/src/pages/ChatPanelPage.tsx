@@ -87,7 +87,7 @@ import { ConversationFilesPanel } from "@/pages/chat/ConversationFilesPanel";
 import { ArtifactSurface } from "@/components/chat-panel/ArtifactPanel";
 import { ArtifactShareDialog } from "@/components/chat-panel/ArtifactShareDialog";
 import { SharedArtifactsSection } from "@/pages/chat-panel/SharedArtifactsSection";
-import { ArtifactOpenerProvider, artifactSiblings, useChatArtifacts } from "@/pages/chat/artifacts-context";
+import { ArtifactOpenerProvider, artifactSiblings, useArtifactsTurnStart, useChatArtifacts } from "@/pages/chat/artifacts-context";
 import { activeArtifact, artifactEditable, type ArtifactVersion } from "@/pages/chat/artifacts";
 import { ARTIFACT_PIN_PARAM, useArtifactChat } from "@/pages/chat/useArtifactChat";
 import { ContinueInChannelDialog } from "@/pages/chat/ContinueInChannelDialog";
@@ -184,6 +184,8 @@ export default function ChatPanelPage() {
   // The text files the agent writes open live in the artifact panel (#5194).
   const artifacts = useChatArtifacts(conversationId);
   const frames = useTurnFrames(conversationId, { onToolProgress: artifacts.onProgress });
+  // A close holds for its own turn only: the next turn may open the panel again (#5260).
+  useArtifactsTurnStart(frames.working, artifacts.dispatch);
   const conversationQuery = useConversation(conversationId ?? "", {
     notFoundIsOrdinary: true,
     followTurn: !frames.working,
