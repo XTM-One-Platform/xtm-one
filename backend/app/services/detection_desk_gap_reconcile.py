@@ -141,8 +141,6 @@ RECONCILE_PASS_SECONDS = 600
 _RECONCILE_SLOT = "ctem:detection-desk-gap-reconcile:pass"
 #: #5107 reopen: a pass that changed nothing still logs its counts once per this many seconds.
 QUIET_LOG_SECONDS = 3600.0
-#: The legacy fields an entry's remediation item id is folded out of into ``item_id``.
-_LEGACY_ITEM_FIELDS = ("item", "remediation_item", "remediation_item_id", "work_item_id")
 #: What a refused write is told: the one shape of an entry.
 WRITE_SHAPE = (
     f"each {OPEN_GAPS} entry of {STATE_KEY} carries key (the gap key: {GAP_KEY_SHAPE}; the root cause one "
@@ -412,15 +410,15 @@ def _parsed_time(raw: Any) -> datetime | None:
 def with_item_id(entry: dict[str, Any], item: str) -> dict[str, Any]:
     """*entry* with its remediation item under ``item_id`` alone (#5107 reopen). Pure.
 
-    A legacy field holding the same uuid (``item``, ``remediation_item``, ...) is dropped; a legacy
-    field holding anything else (a gap key under ``item``) is kept.
+    Another item field holding the same uuid (``item``, ``remediation_item``, ...) is dropped; one
+    holding anything else (a gap key under ``item``) is kept.
     """
     if not item:
         return entry
     out = {
         name: value
         for name, value in entry.items()
-        if not (name in _LEGACY_ITEM_FIELDS and isinstance(value, str) and value.strip().lower() == item)
+        if not (name in _ITEM_FIELDS[1:] and isinstance(value, str) and value.strip().lower() == item)
     }
     out["item_id"] = item
     return out
