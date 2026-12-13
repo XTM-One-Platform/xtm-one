@@ -82,7 +82,6 @@ MAX_FILES_PAGE_SIZE = 200
 #: ``other`` bucket in ``chat.py``: an unclassified row must stay visible.
 FileContext = Literal["conversation", "run", "other"]
 FileOrigin = Literal["uploaded", "generated", "other"]
-FileOwnership = Literal["mine", "shared"]
 
 
 class FileItem(BaseModel):
@@ -418,18 +417,12 @@ async def list_files(
     search: str | None = Query(default=None, max_length=200),
     context: FileContext | None = Query(default=None, description="Where the file lives (omit for everywhere)."),
     origin: FileOrigin | None = Query(default=None, description="How the file got there (omit for any)."),
-    ownership: FileOwnership | None = Query(
-        default=None,
-        description=(
-            "[DEPRECATED] use `vis`. `mine` = uploaded by me, in my conversations or from my runs; "
-            "`shared` = everything else I can read. Omit for both."
-        ),
-    ),
     vis: str | None = Query(
         default=None,
         description=(
-            "`mine` | `shared` (not mine, not from a company-managed run) | "
-            "`company` (from a company-managed run, not mine) | `all`. Wins over `ownership`."
+            "`mine` (uploaded by me, in my conversations or from my runs) | "
+            "`shared` (not mine, not from a company-managed run) | "
+            "`company` (from a company-managed run, not mine) | `all` (the default)."
         ),
     ),
     conversation_id: str | None = Query(default=None),
@@ -450,10 +443,7 @@ async def list_files(
     """
     where = _file_filters(
         user,
-        segment=resolve_visibility(vis, ownership, default="all"),
-        # The [DEPRECATED] `ownership=shared` meant every file not mine; the
-        # Shared segment leaves the company-managed run files to Company.
-        shared_excludes_company=vis is not None and bool(vis.strip()),
+        segment=resolve_visibility(vis, default="all"),
         search=search,
         context=context,
         origin=origin,
@@ -493,7 +483,6 @@ def _file_filters(
     user: User,
     *,
     segment: Visibility,
-    shared_excludes_company: bool,
     search: str | None,
     context: FileContext | None,
     origin: FileOrigin | None,
@@ -517,8 +506,8 @@ def _file_filters(
         where.append(company_files_filter(user.id))
     elif segment == "shared":
         where.append(~mine_files_filter(user.id))
-        if shared_excludes_company:
-            where.append(~company_files_filter())
+        # The Shared segment leaves the company-managed run files to Company.
+        where.append(~company_files_filter())
     if conversation_id:
         where.append(FileAttachment.conversation_id == parse_uuid(conversation_id, label="conversation ID"))
     if assignment_run_id:
@@ -542,7 +531,6 @@ async def file_segment_counts(
         where = _file_filters(
             user,
             segment=segment,
-            shared_excludes_company=True,
             search=search,
             context=context,
             origin=origin,

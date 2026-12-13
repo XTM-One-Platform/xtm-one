@@ -18,14 +18,14 @@ def _api(calls: list, existing: list | None = None, store: dict | None = None):
 
     def api(method, path, token=None, body=None):
         calls.append((method, path, body))
-        if path == "/organization-context/syncs" and method == "GET":
+        if path == "/inventory/syncs" and method == "GET":
             return list(existing or [])
-        if path == "/organization-context/syncs" and method == "POST":
+        if path == "/inventory/syncs" and method == "POST":
             return {"id": f"sync-{next(counter)}", **body}
-        if path == "/organization-context" and method == "PUT":
+        if path == "/organization" and method == "PUT":
             store["profile"] = body["profile"]
             return {"revision": 2}
-        if path == "/organization-context" and method == "GET":
+        if path == "/organization" and method == "GET":
             return {"revision": 1, "profile": store["profile"]}
         return {}
 
@@ -41,7 +41,7 @@ def test_saves_one_disabled_sync_per_section_and_synced_rows_with_their_sync_id(
     answer = ns["seed_org_synced"]("t", BASE)
     assert answer == {"id": "revision 2, 4 synced rows in 2 sections", "url": f"{BASE}/settings/organization"}
 
-    posted = [c[2] for c in calls if c[:2] == ("POST", "/organization-context/syncs")]
+    posted = [c[2] for c in calls if c[:2] == ("POST", "/inventory/syncs")]
     assert [(p["section"], p["source"]) for p in posted] == [
         ("primary_assets", "opencrq"),
         ("software", "openaev"),
@@ -65,7 +65,7 @@ def test_keeps_an_existing_sync_of_the_section_and_source():
     existing = [{"id": "kept-1", "section": "primary_assets", "source": "opencrq"}]
     ns = _lab_namespace(*NAMES, api=_api(calls, existing))
     ns["seed_org_synced"]("t", BASE)
-    posted = [c[2]["section"] for c in calls if c[:2] == ("POST", "/organization-context/syncs")]
+    posted = [c[2]["section"] for c in calls if c[:2] == ("POST", "/inventory/syncs")]
     assert posted == ["software"]
     (profile,) = [c[2]["profile"] for c in calls if c[0] == "PUT"]
     assert {r.get("sync_id") for r in profile["primary_assets"] if r.get("external_id")} == {"kept-1"}
@@ -85,7 +85,7 @@ def test_raises_when_the_read_back_lost_the_sync_ids():
         return answer
 
     ns = _lab_namespace(*NAMES, api=lossy)
-    with pytest.raises(RuntimeError, match="GET /organization-context answers primary_assets"):
+    with pytest.raises(RuntimeError, match="GET /organization answers primary_assets"):
         ns["seed_org_synced"]("t", BASE)
 
 

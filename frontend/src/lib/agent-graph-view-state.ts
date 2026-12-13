@@ -72,17 +72,15 @@ const P = {
 } as const;
 
 const VIEW_KEYS: readonly string[] = Object.values(P);
-// The [DEPRECATED] aliases `readVisibility` still reads count as a view key.
-const VISIBILITY_ALIASES: readonly string[] = ["visibility", "ownership", "scope"];
 const ENABLED: readonly EnabledFilter[] = ["all", "enabled", "disabled"];
 
 /**
  * True when the URL names at least one key of the view. On a page with no
- * segment (a fleet), `vis` and its aliases belong to the lists of its other
- * tabs, so they do not count.
+ * segment (a fleet), `vis` belongs to the lists of its other tabs, so it
+ * does not count.
  */
 export function urlHasView(params: URLSearchParams, defaults: GraphViewState): boolean {
-  const keys = defaults.visibility !== undefined ? [...VIEW_KEYS, ...VISIBILITY_ALIASES] : VIEW_KEYS.filter((k) => k !== P.vis);
+  const keys = defaults.visibility !== undefined ? VIEW_KEYS : VIEW_KEYS.filter((k) => k !== P.vis);
   return keys.some((k) => params.has(k));
 }
 
@@ -222,8 +220,7 @@ export function serializeView(view: GraphViewState): string {
 }
 
 /**
- * Whether the URL names the map's segment: `?vis=` (or a [DEPRECATED] alias)
- * or a focus link, opened on All. Otherwise the map lands with `builtinLanding`
+ * Whether the URL names the map's segment: `?vis=` or a focus link, opened on All. Otherwise the map lands with `builtinLanding`
  * on every visit, Graph and Schedule, as the Agents and Fleets lists do.
  */
 export function mapSegmentNamed(params: URLSearchParams): boolean {

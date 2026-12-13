@@ -211,9 +211,8 @@ export default function BackgroundTasks({
     { status: statusParam || undefined, search: debouncedSearch || undefined, fleet, liveness: livenessParam },
     { enabled: !fleetPending, refetchInterval: REFETCH_INTERVAL_FAST },
   );
-  // Mine | Company | Shared | All (`?vis=`; the [DEPRECATED] `?scope=` read as
-  // an alias); with none named, the first segment holding a task once the
-  // counts are in. All when locked on a fleet, as the fleet page's
+  // Mine | Company | Shared | All (`?vis=`); with none named, the first
+  // segment holding a task once the counts are in. All when locked on a fleet, as the fleet page's
   // other lists.
   const [visibility, setVisibility, landingVisibility] = useVisibilityParam(undefined, lockedFleet ? "all" : undefined, {
     counts: segmentCounts,

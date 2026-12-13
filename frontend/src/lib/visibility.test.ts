@@ -66,15 +66,14 @@ describe("the visibility convention", () => {
     expect(namedVisibility(params(""))).toBeNull();
     expect(namedVisibility(params("vis=nonsense"))).toBeNull();
     expect(namedVisibility(params("vis=mine"))).toBe("mine");
-    expect(namedVisibility(params("ownership=shared"))).toBe("all");
     expect(namedVisibility(params("vis=company"), ["mine", "all"])).toBeNull();
   });
 
-  it("reads a segment, the [DEPRECATED] values, and nothing else", () => {
+  it("reads a segment and nothing else: the former values are not read (#5257)", () => {
     expect(toVisibility("Company")).toBe("company");
-    expect(toVisibility("company_managed")).toBe("company");
-    expect(toVisibility("own")).toBe("mine");
-    expect(toVisibility("everyone")).toBe("all");
+    expect(toVisibility("company_managed")).toBeNull();
+    expect(toVisibility("own")).toBeNull();
+    expect(toVisibility("everyone")).toBeNull();
     expect(toVisibility("min")).toBeNull();
     expect(toVisibility("")).toBeNull();
     expect(toVisibility(null)).toBeNull();
@@ -85,39 +84,22 @@ describe("the visibility convention", () => {
     expect(readVisibility(params("vis=nonsense"))).toBe("mine");
   });
 
-  it("reads ?vis= first, then the [DEPRECATED] aliases in order", () => {
+  it("reads ?vis= only: the former ?visibility= ?ownership= ?owner= ?scope= name no segment (#5257)", () => {
     expect(readVisibility(params("vis=all&visibility=mine"))).toBe("all");
-    expect(readVisibility(params("visibility=shared"))).toBe("shared");
-    expect(readVisibility(params("ownership=mine"))).toBe("mine");
-    expect(readVisibility(params("scope=all"))).toBe("all");
-  });
-
-  it("opens an old ?ownership=shared|company_managed link (shared + company) on All, hiding none of its rows", () => {
-    expect(readVisibility(params("ownership=shared"))).toBe("all");
-    expect(readVisibility(params("ownership=company_managed"))).toBe("all");
-    // The other aliases keep their one-segment meaning.
-    expect(readVisibility(params("visibility=company_managed"))).toBe("company");
-    expect(readVisibility(params("visibility=shared"))).toBe("shared");
-  });
-
-  it("opens an old ?owner=shared link (Shared with me: shared + company) on All on every page", () => {
-    expect(readVisibility(params("owner=shared"))).toBe("all");
-    expect(readVisibility(params("owner=SHARED"))).toBe("all");
-    expect(readVisibility(params("owner=mine"))).toBe("mine");
-    expect(readVisibility(params("owner=company"))).toBe("company");
-    expect(readVisibility(params("owner=all"))).toBe("all");
-    // ?vis= still wins over the alias.
-    expect(readVisibility(params("vis=mine&owner=shared"))).toBe("mine");
+    for (const query of ["visibility=shared", "ownership=shared", "owner=company", "scope=all"]) {
+      expect(namedVisibility(params(query))).toBeNull();
+      expect(readVisibility(params(query))).toBe("mine");
+    }
   });
 
   it("falls back when the page does not offer the segment asked for", () => {
     expect(readVisibility(params("vis=company"), ["mine", "shared", "all"])).toBe("mine");
   });
 
-  it("writes ?vis= and drops every [DEPRECATED] alias", () => {
-    const next = writeVisibility(params("visibility=shared&ownership=all&owner=shared&scope=mine&q=x"), "company");
+  it("writes ?vis= and keeps the other keys", () => {
+    const next = writeVisibility(params("q=x&vis=mine"), "company");
     expect(next.toString()).toBe("q=x&vis=company");
-    expect(visibilityUpdate("mine")).toEqual({ vis: "mine", visibility: null, ownership: null, owner: null, scope: null });
+    expect(visibilityUpdate("mine")).toEqual({ vis: "mine" });
   });
 
   it("puts every item in one segment, a stranger's private row in All only", () => {
