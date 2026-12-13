@@ -21,7 +21,11 @@ included) writes nothing twice. Bounded: one committed statement at a time, per
 organization (rule 4); the CREATE TABLEs run under ``terminate_lock_holders``
 and ``set_lock_timeout`` (rule 5).
 
-Downgrade drops the two tables; ``inventory_entries`` still holds the rows.
+From #5263 S2 the store (``services/inventory/primary_asset_store.py``) reads and writes these
+tables alone; the ``inventory_entries`` rows of kind ``primary_asset`` are left as they were and no
+longer read. Downgrade first writes each organization's primary assets back over those rows (one
+row per primary asset, its merged fields and its lead record's provenance, in its order), then
+drops the two tables, so a rollback keeps every write made since the upgrade.
 
 Revision ID: p5263pasrc01
 Revises: r5251toolnames01
@@ -221,7 +225,7 @@ def copy_primary_assets(conn: sa.engine.Connection) -> int:
     return written
 
 
-def _org_column(table: str) -> sa.Column:
+def _org_column(table: str) -> sa.Column[Any]:
     return sa.Column(
         "organization_id",
         postgresql.UUID(as_uuid=True),
@@ -289,8 +293,71 @@ def upgrade() -> None:
         copy_primary_assets(op.get_bind())
 
 
+def entry_of(asset: dict[str, Any], records: list[dict[str, Any]]) -> dict[str, Any]:
+    """One primary asset (its columns) and its records as the ``inventory_entries`` row the release before reads."""
+    lead = next((r for r in records if not _is_module(r["source"])), records[0] if records else None)
+    row: dict[str, Any] = {
+        "name": asset["name"],
+        "business_service": asset["business_service"],
+        "owner": asset["owner"],
+        "criticality": asset["criticality"],
+        "asset_names": list(asset["asset_names"] or []),
+        "source": lead["source"] if lead else "manual",
+        "external_id": lead["external_id"] if lead else "",
+        "sync_id": lead["sync_id"] if lead else "",
+    }
+    if row["source"] == "opencrq" and row["external_id"]:
+        row["opencrq_asset_id"] = row["external_id"][:100]
+    return row
+
+
+def _copy_back(conn: sa.engine.Connection) -> None:
+    orgs = conn.execute(sa.text("SELECT DISTINCT organization_id FROM inventory_primary_assets ORDER BY 1")).all()
+    for (org,) in orgs:
+        assets = (
+            conn.execute(
+                sa.text(
+                    "SELECT id, name, business_service, owner, criticality, asset_names FROM inventory_primary_assets"
+                    " WHERE organization_id = :org ORDER BY position, name_key"
+                ),
+                {"org": org},
+            )
+            .mappings()
+            .all()
+        )
+        records: dict[Any, list[dict[str, Any]]] = {}
+        for r in conn.execute(
+            sa.text(
+                "SELECT primary_asset_id, source, external_id, sync_id FROM inventory_primary_asset_records"
+                " WHERE organization_id = :org ORDER BY created_at, id"
+            ),
+            {"org": org},
+        ).mappings():
+            records.setdefault(r["primary_asset_id"], []).append(dict(r))
+        conn.execute(
+            sa.text("DELETE FROM inventory_entries WHERE organization_id = :org AND kind = 'primary_asset'"),
+            {"org": org},
+        )
+        for position, asset in enumerate(assets, start=1):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO inventory_entries (id, organization_id, kind, position, name, data)"
+                    " VALUES (:id, :org, 'primary_asset', :position, :name, CAST(:data AS jsonb))"
+                ),
+                {
+                    "id": uuid.uuid4(),
+                    "org": org,
+                    "position": position,
+                    "name": asset["name"][:200],
+                    "data": json.dumps(entry_of(dict(asset), records.get(asset["id"], []))),
+                },
+            )
+
+
 def downgrade() -> None:
     conn = op.get_bind()
+    if _has_table(conn, _ASSETS) and _has_table(conn, _RECORDS) and _has_table(conn, _ENTRIES):
+        _copy_back(conn)
     for table in (_RECORDS, _ASSETS):
         if _has_table(conn, table):
             terminate_lock_holders(conn, table)

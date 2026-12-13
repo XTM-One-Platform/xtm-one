@@ -95,20 +95,32 @@ async def test_a_profile_save_rewrites_only_the_lists_that_changed(monkeypatch):
         return stored
 
     monkeypatch.setattr(entries, "stored_lists", stored_lists)
+    written: list[list[str]] = []
+
+    async def write_rows(_db: Any, _org: object, rows: Any) -> bool:
+        written.append([r["name"] for r in rows])
+        return True
+
+    from app.services.inventory import primary_asset_store
+
+    monkeypatch.setattr(primary_asset_store, "write_rows", write_rows)
     profile = oc.parse_profile(
-        {"software": [{"product": "nginx"}], "primary_assets": [{"name": "Billing"}, {"name": "Mail"}]}
+        {
+            "software": [{"product": "nginx"}],
+            "shipped_products": [{"product": "Acme Agent"}],
+            "primary_assets": [{"name": "Billing"}, {"name": "Mail"}],
+        }
     )
-    # The stored software row as the model dumps it: unchanged; the primary assets are new.
+    # The stored software row as the model dumps it: unchanged; the rest is new.
     stored["software"] = profile.model_dump(mode="json")["software"]
     session = _Session()
     org = uuid.uuid4()
     changed = await entries.write_from_profile(session, org, profile)  # type: ignore[arg-type]
-    assert changed == ["primary_assets"]
+    assert changed == ["primary_assets", "shipped_products"]
+    # #5263 S2: the primary assets go to the entity store, never to inventory_entries.
+    assert written == [["Billing", "Mail"]]
     assert session.deleted == 1 and session.flushed == 1
-    assert [(e.kind, e.position, e.name) for e in session.added] == [
-        ("primary_asset", 1, "Billing"),
-        ("primary_asset", 2, "Mail"),
-    ]
+    assert [(e.kind, e.position, e.name) for e in session.added] == [("shipped_product", 1, "Acme Agent")]
     assert all(e.organization_id == org for e in session.added)
 
 

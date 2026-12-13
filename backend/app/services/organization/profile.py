@@ -255,6 +255,8 @@ class PrimaryAsset(BaseModel):
     external_id: str = Field(default="", max_length=200)
     #: The sync that last wrote the row (empty: typed, a one-off import or an agent).
     sync_id: str = Field(default="", max_length=64)
+    #: Every source holding a record of this primary asset (#5263), served by the store; ignored on a save.
+    sources: list[str] = Field(default_factory=list, max_length=50)
 
     @model_validator(mode="before")
     @classmethod
@@ -2430,6 +2432,9 @@ def legacy_dump(profile: OrganizationProfile) -> dict[str, Any]:
     for pa_row in dumped.get("primary_assets") or []:
         if not pa_row.get("asset_names"):
             pa_row.pop("asset_names", None)
+        # #5263: one source that is the row's own says nothing more than its provenance.
+        if pa_row.get("sources") in ([], [pa_row.get("source") or "manual"]):
+            pa_row.pop("sources", None)
     for entry in dumped.get("software") or []:
         if not entry.get("version"):
             entry.pop("version", None)
