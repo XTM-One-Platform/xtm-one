@@ -17,6 +17,13 @@ from tests.a2a_chat_gate import stub_chat_gate
 from tests.a2a_server_stubs import partner_client
 
 TASK_ID = uuid.uuid4()
+
+# The v1.0 method names: the v0.3 ``tasks/pushNotificationConfig/*`` names
+# are refused as unsupported operations since #5257.
+PUSH_set = "CreateTaskPushNotificationConfig"
+PUSH_get = "GetTaskPushNotificationConfig"
+PUSH_list = "ListTaskPushNotificationConfigs"
+PUSH_delete = "DeleteTaskPushNotificationConfig"
 CONTEXT_ID = uuid.uuid4()
 
 
@@ -157,16 +164,14 @@ class TestEveryMethodReachesItsTask:
         monkeypatch.setattr(push_svc, "register", _register)
         r = _rpc(
             client,
-            "tasks/pushNotificationConfig/set",
+            PUSH_set,
             {
                 "taskId": str(TASK_ID),
                 "pushNotificationConfig": {"url": "https://partner.example/hook"},
             },
         )
         assert r.status_code == 200, r.text
-        assert r.json()["result"]["pushNotificationConfig"]["url"] == (
-            "https://partner.example/hook"
-        )
+        assert r.json()["result"]["url"] == "https://partner.example/hook"
 
     def test_listing_callbacks_succeeds(self, client, monkeypatch):
         import app.a2a.push as push_svc
@@ -176,7 +181,7 @@ class TestEveryMethodReachesItsTask:
 
         monkeypatch.setattr(push_svc, "list_for_task", _list)
         r = _rpc(
-            client, "tasks/pushNotificationConfig/list", {"taskId": str(TASK_ID)}
+            client, PUSH_list, {"taskId": str(TASK_ID)}
         )
         assert r.status_code == 200, r.text
         assert r.json()["result"] == []
@@ -195,7 +200,7 @@ class TestEveryMethodReachesItsTask:
         monkeypatch.setattr(push_svc, "assert_allowed_async", _refuse)
         r = _rpc(
             client,
-            "tasks/pushNotificationConfig/set",
+            PUSH_set,
             {
                 "taskId": str(TASK_ID),
                 "pushNotificationConfig": {"url": "http://169.254.169.254/"},
@@ -209,7 +214,7 @@ class TestTasksThisClientDoesNotOwn:
     def test_another_clients_task_is_not_found(self, client):
         r = _rpc(
             client,
-            "tasks/pushNotificationConfig/list",
+            PUSH_list,
             {"taskId": str(uuid.uuid4())},
         )
         assert r.status_code == 200, r.text
@@ -218,12 +223,12 @@ class TestTasksThisClientDoesNotOwn:
     def test_a_malformed_task_id_is_not_found_rather_than_a_500(self, client):
         """A partner-supplied string reaches the id parse; an exception there is
         a 500 where the uniform not-found belongs."""
-        r = _rpc(client, "tasks/pushNotificationConfig/list", {"taskId": "nope"})
+        r = _rpc(client, PUSH_list, {"taskId": "nope"})
         assert r.status_code == 200, r.text
         assert r.json()["error"]["code"] == -32001
 
     def test_a_missing_task_id_is_not_found(self, client):
-        r = _rpc(client, "tasks/pushNotificationConfig/list", {})
+        r = _rpc(client, PUSH_list, {})
         assert r.status_code == 200, r.text
         assert r.json()["error"]["code"] == -32001
 
@@ -237,7 +242,7 @@ class TestPartnerSuppliedShapesReachAProtocolError:
         for shape in ("a-string", ["a", "list"], 7):
             r = _rpc(
                 client,
-                "tasks/pushNotificationConfig/set",
+                PUSH_set,
                 {"pushNotificationConfig": shape},
             )
             assert r.status_code == 200, r.text
@@ -261,7 +266,7 @@ class TestTheTaskIdIsSpelledAsTheRestOfTheSurfaceSpellsIt:
             return []
 
         monkeypatch.setattr(push_svc, "list_for_task", _list)
-        r = _rpc(client, "tasks/pushNotificationConfig/list", {"id": str(TASK_ID)})
+        r = _rpc(client, PUSH_list, {"id": str(TASK_ID)})
         assert r.status_code == 200, r.text
         assert r.json()["result"] == []
 
@@ -280,7 +285,7 @@ class TestTheTaskIdIsSpelledAsTheRestOfTheSurfaceSpellsIt:
         monkeypatch.setattr(push_svc, "delete", _delete)
         r = _rpc(
             client,
-            "tasks/pushNotificationConfig/delete",
+            PUSH_delete,
             {"id": str(TASK_ID), "pushNotificationConfigId": "cfg-1"},
         )
         assert r.status_code == 200, r.text
@@ -300,8 +305,6 @@ class TestTheTaskIdIsSpelledAsTheRestOfTheSurfaceSpellsIt:
             ]
 
         monkeypatch.setattr(push_svc, "list_for_task", _list)
-        r = _rpc(client, "tasks/pushNotificationConfig/get", {"id": str(TASK_ID)})
+        r = _rpc(client, PUSH_get, {"id": str(TASK_ID)})
         assert r.status_code == 200, r.text
-        assert r.json()["result"]["pushNotificationConfig"]["url"] == (
-            "https://partner.example/hook"
-        )
+        assert r.json()["result"]["url"] == "https://partner.example/hook"

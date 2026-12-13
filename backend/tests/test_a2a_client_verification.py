@@ -64,12 +64,11 @@ class TestGoodCard:
         assert verdict.agreed_version == "1.0"
 
     @pytest.mark.asyncio
-    async def test_a_legacy_only_partner_is_reachable_on_the_older_version(self):
-        # FR-051: refusing it would refuse a partner for a reason no operator
-        # can act on — a customer cannot make their vendor serve a newer one.
+    async def test_a_legacy_only_partner_is_refused(self):
+        # v0.3 is removed: a partner that offers only it has no common version.
         verdict = await _verify(legacy_only_partner())
-        assert verdict.usability == USABILITY_USABLE
-        assert verdict.agreed_version == "0.3"
+        assert verdict.usability != USABILITY_USABLE
+        assert verdict.unusable_reason == "no_common_protocol_version"
 
 
 class TestDefectiveCards:
