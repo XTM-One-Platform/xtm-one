@@ -74,8 +74,10 @@ def _key(secret: str) -> bytes:
 
 
 def _secrets() -> list[str]:
-    """The current platform secret alone: a link signed with a former one is refused."""
-    return [settings.secret_key] if settings.secret_key else []
+    """The current platform secret first, then the previous ones (key rotation)."""
+    keys = [settings.secret_key]
+    keys += [k.strip() for k in (settings.decision_link_previous_secrets or "").split(",") if k.strip()]
+    return [k for k in keys if k]
 
 
 def _b64(data: bytes) -> str:

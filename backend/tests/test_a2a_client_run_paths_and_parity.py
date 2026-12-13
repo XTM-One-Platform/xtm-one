@@ -125,7 +125,7 @@ class TestBothRunPaths:
 
 class TestProtocolParity:
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("version", ["1.0"])
+    @pytest.mark.parametrize("version", ["1.0", "0.3"])
     async def test_the_same_delegation_works_on_either_version(
         self, monkeypatch, version
     ):
@@ -155,7 +155,7 @@ class TestProtocolParity:
         assert all(v == version for v in seen)
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("version", ["1.0"])
+    @pytest.mark.parametrize("version", ["1.0", "0.3"])
     async def test_failures_are_identical_across_versions(self, monkeypatch, version):
         monkeypatch.setattr(
             httpx, "AsyncClient", client_for(lambda _r: httpx.Response(401))
@@ -171,5 +171,5 @@ class TestProtocolParity:
         # would surface as a card we publish contradicting one we consume.
         from app.a2a import protocol
 
-        assert set(protocol.SUPPORTED_VERSIONS) == {"1.0"}
+        assert set(protocol.SUPPORTED_VERSIONS) == {"1.0", "0.3"}
         assert "app.a2a.client.sdk" in (protocol.__doc__ or "")

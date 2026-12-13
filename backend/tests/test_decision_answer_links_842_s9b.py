@@ -29,6 +29,7 @@ BOB = uuid.UUID("99999999-8888-4777-8666-555555555555")
 @pytest.fixture(autouse=True)
 def _secret(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "secret_key", "s9b-test-secret-key-0123456789abcdef")
+    monkeypatch.setattr(settings, "decision_link_previous_secrets", "")
     monkeypatch.setattr(settings, "frontend_url", "https://one.example.test/")
 
 
@@ -89,14 +90,13 @@ def test_a_forwarded_link_answers_nothing() -> None:
     assert exc.value.status_code == 403
 
 
-def test_a_link_signed_with_a_former_secret_key_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No legacy: former SECRET_KEY values are not accepted after a rotation."""
+def test_a_link_signed_before_a_key_rotation_still_reads(monkeypatch: pytest.MonkeyPatch) -> None:
     token = _token()
     monkeypatch.setattr(settings, "secret_key", "the-new-secret-key-after-rotation-xyz")
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(HTTPException):
         links.read_token(token)
-    assert exc.value.status_code == 404
-    assert not hasattr(settings, "decision_link_previous_secrets")
+    monkeypatch.setattr(settings, "decision_link_previous_secrets", "s9b-test-secret-key-0123456789abcdef")
+    assert links.read_token(token).option == "A"
 
 
 def test_no_secret_refuses_to_mint(monkeypatch: pytest.MonkeyPatch) -> None:
