@@ -233,10 +233,11 @@ export function useCaseActionDialogs({
   const apply = (change: CtemCaseUpdate) =>
     bulk.mutate({ ...change, case_ids: cases.map((c) => c.id) }, { onSuccess: (result) => report(result), onError: (err) => setFormError(err.message) });
 
-  // Start keeps an owner already set and gives the caller the unowned ones (the case page rule).
+  // Start keeps an owner already set, a team or a person (#5271), and gives the caller the unowned ones (the case page rule).
   const start = () => {
-    const unowned = cases.filter((c) => !c.owner_user_id).map((c) => c.id);
-    const owned = cases.filter((c) => c.owner_user_id).map((c) => c.id);
+    const isOwned = (c: (typeof cases)[number]) => Boolean(c.owner_user_id || c.owner_group_id);
+    const unowned = cases.filter((c) => !isOwned(c)).map((c) => c.id);
+    const owned = cases.filter(isOwned).map((c) => c.id);
     const runs: Promise<CtemCaseBulkResult>[] = [];
     if (unowned.length) runs.push(bulk.mutateAsync({ case_ids: unowned, state: "remediating", owner_user_id: me?.id }));
     if (owned.length) runs.push(bulk.mutateAsync({ case_ids: owned, state: "remediating" }));

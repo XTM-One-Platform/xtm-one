@@ -236,13 +236,16 @@ async def test_domain_info_normalizes_page_in_more_hint(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_search_hosts_with_fields_never_sends_minify(monkeypatch):
-    # Shodan answers 400 "Fields and minify are mutually exclusive" (#5283).
+async def test_search_hosts_with_fields_sends_minify_false(monkeypatch):
+    # Shodan answers 400 "Fields and minify are mutually exclusive" (#5283)
+    # and reads a missing minify as true, so fields goes with minify=false.
     captured = _patch(monkeypatch, {"total": 1, "matches": [{"ip_str": "10.0.0.1", "port": 80}]})
     handler = _handlers()["search_shodan_hosts"]
     await handler(query="hostname:example.com", fields="ip_str,port")
     assert captured["params"]["fields"] == "ip_str,port"
-    assert "minify" not in captured["params"]
+    assert captured["params"]["minify"] == "false"
+    await handler(query="hostname:example.com", fields="ip_str,port", minify=True)
+    assert captured["params"]["minify"] == "false"
 
 
 @pytest.mark.asyncio

@@ -133,10 +133,12 @@ class CtemCase(Base):
             name="ck_ctem_cases_state_valid",
         ),
         CheckConstraint(
-            "state <> 'accepted_risk' OR (owner_user_id IS NOT NULL"
+            "state <> 'accepted_risk' OR ((owner_user_id IS NOT NULL OR owner_group_id IS NOT NULL)"
             " AND accepted_reason IS NOT NULL AND accepted_until IS NOT NULL)",
             name="ck_ctem_cases_accepted_risk_complete",
         ),
+        # One owner (#5271): a team or a person, never both.
+        CheckConstraint("owner_user_id IS NULL OR owner_group_id IS NULL", name="ck_ctem_cases_one_owner"),
         Index("ix_ctem_cases_org_vertical_state", "organization_id", "vertical", "state"),
     )
 
@@ -164,8 +166,8 @@ class CtemCase(Base):
     owner_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
-    #: The platform group owning the case as a team (#2577), routed from an asset group or primary asset
-    #: owned by that group; ``owner_user_id`` is then the team's lead. ``None`` when a person owns it.
+    #: The platform group owning the case as a team (#2577); ``owner_user_id`` is then ``None`` (#5271,
+    #: ``ck_ctem_cases_one_owner``). ``None`` when a person owns it.
     owner_group_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("groups.id", ondelete="SET NULL"), nullable=True
     )

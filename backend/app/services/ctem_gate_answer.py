@@ -309,7 +309,8 @@ async def _accept_risk(
         actor=str(person),
         actor_kind="user",
         state="accepted_risk",
-        owner_user_id=case.owner_user_id or person,
+        # The case's owner kept (a team or a person, #5271); the answering person when it has none.
+        owner_user_id=None if (case.owner_user_id or case.owner_group_id) else person,
         reason=reason,
         accepted_until=accepted_until,
         now=now,

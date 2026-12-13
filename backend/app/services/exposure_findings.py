@@ -1109,7 +1109,8 @@ def _source_order(sort: str, direction: str) -> list[Any]:
         # Ascending reads most severe first: the rank, never the word.
         "severity": severity_rank,
         "asset": func.lower(F.asset_key),
-        "state": F.state,
+        # #5287: open first when ascending (the lifecycle order), as every findings table sorts its state.
+        "state": sql_case((F.state == "open", 0), else_=1),
         "first_seen": F.first_seen_at,
         "last_seen": F.last_seen_at,
     }.get(sort, F.last_seen_at)

@@ -29,10 +29,11 @@ The owner comes, in order (Sam, 12 Dec 2026):
    grants ``decide`` with notify on, the case is that group's, as a team (#4963);
 4. else none (an instance with no active administrator).
 
-A group owner is the case's team (``ctem_cases.owner_group_id``, #2577) and
-keeps a person owner, the team's first active manager, else its first active
-member by account creation; a group with no active member, or a deactivated
-user, never owns a case. The reason (``asset group: All MacOS x86_64 (12 of 15
+A case has ONE owner (#5271): a team (``ctem_cases.owner_group_id``, #2577,
+``owner_user_id`` NULL) or a person (``owner_user_id``, ``owner_group_id``
+NULL), never both (``ck_ctem_cases_one_owner``). No team lead is stored: the
+team's active managers and members act for it. A group with no active manager
+or member, or a deactivated user, never owns a case. The reason (``asset group: All MacOS x86_64 (12 of 15
 affected assets)``, ``asset owner (3 of 4 affected assets)``, ``fallback: CTEM
 decider (administrator)``) is the ``reason`` of the ``owner`` case event, the
 contributors and the routing version its ``evidence`` (JSON), so a wrong
@@ -113,21 +114,38 @@ def _key(value: object) -> str:
 
 @dataclass(frozen=True)
 class Team:
-    """A platform group an owner text names (#2577): its id, name and the person who leads its cases."""
+    """A platform group with an active manager or member (#2577): it can own a case as a team."""
 
     id: uuid.UUID
     name: str
-    lead: uuid.UUID
+
+
+#: A contributor of a route: ``("user" | "group", id, via)``, a person or a team owning some of the case's assets.
+Contributor = tuple[str, uuid.UUID, str]
+
+
+def owner_value(user_id: object, group_id: object) -> str | None:
+    """The ``from_value`` / ``to_value`` of an ``owner`` case event (pure, #5271).
+
+    A person owner is their user id, a team owner ``group:<id>``, nobody ``None``.
+    """
+    if group_id:
+        return f"group:{group_id}"
+    return str(user_id) if user_id else None
 
 
 @dataclass(frozen=True)
 class Route:
-    """Where a case goes: the owner (``None``: nobody), why, the contributors and the owning team (#2577)."""
+    """Where a case goes: a person (*owner*) or a team (*team*), never both; why, and the contributors."""
 
     owner: uuid.UUID | None = None
     reason: str | None = None
-    contributors: tuple[tuple[uuid.UUID, str], ...] = field(default_factory=tuple)
+    contributors: tuple[Contributor, ...] = field(default_factory=tuple)
     team: Team | None = None
+
+    def __post_init__(self) -> None:
+        if self.owner is not None and self.team is not None:
+            raise ValueError("a case route names a person or a team, never both (#5271)")
 
     def evidence(self) -> str:
         """The ``evidence`` of the ``owner`` case event: the routing version, the basis and the contributors (JSON)."""
@@ -139,10 +157,15 @@ class Route:
                 "route": ROUTE_VERSION,
                 "fallback": self.fallback,
                 "basis": basis,
-                "contributors": [{"user_id": str(user), "via": via} for user, via in self.contributors],
+                "contributors": [{f"{kind}_id": str(ref), "via": via} for kind, ref, via in self.contributors],
             },
             sort_keys=True,
         )
+
+    @property
+    def empty(self) -> bool:
+        """Whether the route names nobody (no person and no team)."""
+        return self.owner is None and self.team is None
 
     @property
     def team_id(self) -> uuid.UUID | None:
@@ -351,32 +374,36 @@ def _reason(holding: Holding, affected: int) -> str:
     return FROM_DEFAULT
 
 
-def _person(owner: OwnerRef, teams: Mapping[uuid.UUID, Team]) -> tuple[uuid.UUID | None, Team | None]:
-    """The person and, for a group owner, the team an owner names; ``(None, None)`` for a group with no member."""
+def _ref(owner: OwnerRef, teams: Mapping[uuid.UUID, Team]) -> tuple[str, uuid.UUID] | None:
+    """``("user", id)`` or ``("group", id)`` of an owner; ``None`` for a group with no active member."""
     if owner.group_id is not None:
-        team = teams.get(owner.group_id)
-        return (team.lead, team) if team is not None else (None, None)
-    return owner.user_id, None
+        return ("group", owner.group_id) if owner.group_id in teams else None
+    return ("user", owner.user_id) if owner.user_id is not None else None
 
 
 def route_of(choice: CaseOwner | None, teams: Mapping[uuid.UUID, Team], *, affected: int) -> Route:
     """The :class:`Route` of a :func:`pick_case_owner` choice (pure); an empty one when nobody can take it.
 
-    A group owner is the case's team, led by its first active manager, else its first active member
-    (*teams*, by group id); a group with no active member takes nothing, so the case falls back.
+    A group owner gives a team-only route (*teams*, by group id, holds the groups with an active
+    manager or member); a group with no active member takes nothing, so the case falls back. A
+    person owner gives a person-only route. The contributors follow the same rule (#5271).
     """
     if choice is None:
         return Route()
-    user, team = _person(choice.owner.owner, teams)
-    if user is None:
+    winner = _ref(choice.owner.owner, teams)
+    if winner is None:
         return Route()
-    contributors: dict[uuid.UUID, str] = {}
+    contributors: dict[tuple[str, uuid.UUID], str] = {}
     for other in choice.contributors:
-        person, _team = _person(other.owner, teams)
-        if person is not None and person != user and person not in contributors:
+        ref = _ref(other.owner, teams)
+        if ref is not None and ref != winner and ref not in contributors:
             via = f"{FROM_GROUP}: {other.via}" if other.origin == ASSET_FROM_GROUP and other.via else FROM_ASSET
-            contributors[person] = via
-    return Route(user, _reason(choice.owner, affected), tuple(contributors.items()), team)
+            contributors[ref] = via
+    found = tuple((kind, ref, via) for (kind, ref), via in contributors.items())
+    reason = _reason(choice.owner, affected)
+    if winner[0] == "group":
+        return Route(None, reason, found, teams[winner[1]])
+    return Route(winner[1], reason, found)
 
 
 def pick_decider(
@@ -418,7 +445,7 @@ async def decider_owner(db: AsyncSession) -> tuple[Any, ...]:
     """The person who decides CTEM, by :func:`pick_decider`, and the decide team (#4963) when one group decides.
 
     ``(user id, reason, team)``; ``(None, None)`` when the read fails. With one decide group the
-    case is that group's: the owner is its lead (first active manager, else first active member).
+    case is that group's, as a team: ``(None, reason, team)`` (#5271, no lead).
     """
     from app.core.config import settings
     from app.models.group import Group, GroupMember
@@ -455,7 +482,7 @@ async def decider_owner(db: AsyncSession) -> tuple[Any, ...]:
         str(settings.admin_email or ""),
     )
     if team is not None and owner is not None:
-        return team.lead, how, team
+        return None, how, team
     return owner, how, None
 
 
@@ -506,15 +533,17 @@ async def route_case(
                 groups = {h.owner.group_id for h in ((choice.owner, *choice.contributors) if choice else ())}
                 teams = await teams_by_id(db, [g for g in groups if g is not None])
                 route = route_of(choice, teams, affected=len(names))
-            if route.owner is None and _key(default):
+            if route.empty and _key(default):
                 route = await _default_route(db, default)
     except Exception:  # the inventory never breaks a case opening or a sweep
         logger.info("CTEM case owner routing unavailable", exc_info=True)
-    if route.owner is not None:
+    if not route.empty:
         return route
     owner, how, *rest = decider if decider is not None else await decider_owner(db)
     team = rest[0] if rest and isinstance(rest[0], Team) else None
-    return Route(owner, how, team=team) if owner is not None else Route()
+    if team is not None:
+        return Route(None, how, team=team)
+    return Route(owner, how) if owner is not None else Route()
 
 
 async def _default_route(db: AsyncSession, default: str) -> Route:
@@ -525,9 +554,10 @@ async def _default_route(db: AsyncSession, default: str) -> Route:
     ref = match_text(default, users, groups)
     if ref is None:
         return Route()
-    teams = await teams_by_id(db, [ref.group_id]) if ref.group_id is not None else {}
-    person, team = _person(ref, teams)
-    return Route(person, FROM_DEFAULT, team=team) if person is not None else Route()
+    if ref.group_id is not None:
+        team = (await teams_by_id(db, [ref.group_id])).get(ref.group_id)
+        return Route(None, FROM_DEFAULT, team=team) if team is not None else Route()
+    return Route(ref.user_id, FROM_DEFAULT) if ref.user_id is not None else Route()
 
 
 async def route_for_signal(db: AsyncSession, signal: Any, case: Any = None) -> Route:
@@ -540,13 +570,17 @@ async def route_for_signal(db: AsyncSession, signal: Any, case: Any = None) -> R
 
 def _team_rows(rows: Iterable[tuple[Any, Any, Any]]) -> dict[Any, Team]:
     found: dict[Any, Team] = {}
-    for group_id, name, user_id in rows:
-        found.setdefault(group_id, Team(group_id, str(name), user_id))
+    for group_id, name, _user_id in rows:
+        found.setdefault(group_id, Team(group_id, str(name)))
     return found
 
 
-async def _leads(db: AsyncSession, where: Any) -> list[tuple[Any, Any, Any]]:
-    """``(group id, group name, user id)`` of the active managers, then the active members, of the groups *where* selects."""
+async def team_people(db: AsyncSession, where: Any) -> list[tuple[Any, Any, Any]]:
+    """``(group id, group name, user id)`` of the active managers, then the active members, of the groups *where* selects.
+
+    The people who act for a team owner (#5271): its managers first, then its members, each by
+    account creation then id.
+    """
     from app.models.group import Group, GroupManager, GroupMember
     from app.models.user import User
 
@@ -565,43 +599,41 @@ async def _leads(db: AsyncSession, where: Any) -> list[tuple[Any, Any, Any]]:
 
 
 async def teams_by_id(db: AsyncSession, group_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, Team]:
-    """Group id -> :class:`Team`, for the platform groups *group_ids* with an active member (#5148).
+    """Group id -> :class:`Team`, for the platform groups *group_ids* with an active manager or member (#5148).
 
-    The lead is the group's first active manager, else its first active member, by account creation
-    then id. ``{}`` when no id is given (no read).
+    ``{}`` when no id is given (no read).
     """
     from app.models.group import Group
 
     if not group_ids:
         return {}
-    return _team_rows(await _leads(db, Group.id.in_(sorted(set(group_ids)))))
+    return _team_rows(await team_people(db, Group.id.in_(sorted(set(group_ids)))))
 
 
 async def team_of(db: AsyncSession, group_id: uuid.UUID) -> Team | None:
-    """The :class:`Team` of one platform group, by the routing rule (#5246): a case given to it by hand.
+    """The :class:`Team` of one platform group a person gives a case to (#5246); ``None`` when it cannot own one.
 
-    Its lead is the first active manager, else the first active member (:func:`teams_by_id`, the same
-    rule as a routed team). ``None`` for a group with no active member or no group at all.
+    ``None`` for a group with no active manager or member, or no group at all.
     """
     return (await teams_by_id(db, [group_id])).get(group_id)
 
 
-async def in_team(db: AsyncSession, group_id: uuid.UUID, user_id: uuid.UUID) -> bool:
-    """Whether *user_id* is an active manager or member of the platform group *group_id* (#5246)."""
+async def teams_of_person(db: AsyncSession, user_id: uuid.UUID) -> list[str]:
+    """The ids of the groups *user_id* manages or belongs to (#5271): the teams whose cases are theirs too."""
+    from app.models.group import GroupManager, GroupMember
+
+    found: dict[str, None] = {}
+    for link in (GroupManager, GroupMember):
+        result = await db.execute(select(link.group_id).where(link.user_id == user_id))
+        found.update((str(gid), None) for gid in result.scalars().all())
+    return list(found)
+
+
+async def team_member_ids(db: AsyncSession, group_id: uuid.UUID) -> list[uuid.UUID]:
+    """The active managers, then the active members, of *group_id*, each once (#5271): who acts for a team owner."""
     from app.models.group import Group
 
-    return any(row[2] == user_id for row in await _leads(db, Group.id == group_id))
-
-
-def manual_evidence(team: Team | None) -> str | None:
-    """The ``evidence`` of an ``owner`` event a person wrote (#5246): the team the case keeps, else nothing.
-
-    :func:`owner_details` reads it as the basis ``{"kind": "person", "team": {id, name}}``, so the case
-    page names the team a person gave the case to, as it names a routed team.
-    """
-    if team is None:
-        return None
-    return json.dumps({"basis": {"kind": "person", "team": {"id": str(team.id), "name": team.name}}}, sort_keys=True)
+    return list(dict.fromkeys(row[2] for row in await team_people(db, Group.id == group_id)))
 
 
 async def team_owners(db: AsyncSession, names: Sequence[str]) -> dict[str, Team]:
@@ -613,7 +645,9 @@ async def team_owners(db: AsyncSession, names: Sequence[str]) -> dict[str, Team]
 
     if not names:
         return {}
-    return {_key(t.name): t for t in _team_rows(await _leads(db, func.lower(Group.name).in_(list(names)))).values()}
+    return {
+        _key(t.name): t for t in _team_rows(await team_people(db, func.lower(Group.name).in_(list(names)))).values()
+    }
 
 
 async def _case_assets(
@@ -676,8 +710,11 @@ async def _case_assets(
                     exclude.setdefault(asset_id, set()).add(g)
     return list(dict.fromkeys(asset_of.values())), rank, exclude
 
-def owner_event(case_id: uuid.UUID, route: Route, *, now: Any, actor: str, previous: uuid.UUID | None = None) -> Any:
-    """The ``owner`` case event a routing writes: the reason, and the routing version and contributors as evidence."""
+def owner_event(case_id: uuid.UUID, route: Route, *, now: Any, actor: str, previous: str | None = None) -> Any:
+    """The ``owner`` case event a routing writes: the reason, and the routing version and contributors as evidence.
+
+    *previous* is the :func:`owner_value` of the owner before the routing.
+    """
     from app.models.ctem_case import CtemCaseEvent
 
     return CtemCaseEvent(
@@ -685,8 +722,8 @@ def owner_event(case_id: uuid.UUID, route: Route, *, now: Any, actor: str, previ
         actor=actor,
         kind="owner",
         at=now,
-        from_value=str(previous) if previous else None,
-        to_value=str(route.owner) if route.owner else None,
+        from_value=previous,
+        to_value=owner_value(route.owner, route.team_id),
         reason=route.reason,
         evidence=route.evidence(),
     )
@@ -711,7 +748,7 @@ def owner_details(events: Iterable[Any], *, system_actor: str = "system") -> dic
     for event in events:
         if getattr(event, "kind", None) != "owner":
             continue
-        contributors: list[dict[str, str]] = []
+        contributors: list[dict[str, Any]] = []
         basis: Any = None
         try:
             value = json.loads(getattr(event, "evidence", None) or "")
@@ -720,13 +757,15 @@ def owner_details(events: Iterable[Any], *, system_actor: str = "system") -> dic
         if isinstance(value, Mapping):
             contributors = [
                 {
-                    "user_id": str(c.get("user_id")),
+                    # A person (user_id) or a team (group_id) owning some of the case's assets (#5271).
+                    "user_id": str(c["user_id"]) if c.get("user_id") else None,
+                    "group_id": str(c["group_id"]) if c.get("group_id") else None,
                     "via": str(c.get("via") or ""),
                     # The asset group as data (#2571): the UI never shows the stored sentence.
                     "group": _contributor_group(c.get("via")),
                 }
                 for c in value.get("contributors") or []
-                if isinstance(c, Mapping) and c.get("user_id")
+                if isinstance(c, Mapping) and (c.get("user_id") or c.get("group_id"))
             ]
             basis = value.get("basis") if isinstance(value.get("basis"), Mapping) else None
         reason = getattr(event, "reason", None)
@@ -924,17 +963,19 @@ async def route_open_cases(db: AsyncSession, *, now: Any, actor: str = "system",
         if org not in defaults_by_org:
             defaults_by_org[org] = await default_owner(db, org)
         route = await route_case(db, org, names, decider=decider, default=defaults_by_org[org])
-        if route.owner is None:  # nobody to route to: the current owner stays (none included).
-            route = Route(case.owner_user_id, FROM_KEPT)
         mark = marks.get(org)
+        if route.empty:  # nobody to route to: the current owner stays (none included).
+            case.owner_routed = routed_mark(Route(reason=FROM_KEPT), mark.split(":", 1)[1] if mark else "unread")
+            continue
         case.owner_routed = routed_mark(route, mark.split(":", 1)[1]) if mark else routed_mark(route, "unread")
-        team = getattr(case, "owner_group_id", None) if route.reason == FROM_KEPT else route.team_id
-        same = route.owner == case.owner_user_id and team == getattr(case, "owner_group_id", None)
-        if same and (route.reason == FROM_KEPT or not await _basis_changed(db, case.id, route.reason, actor)):
-            continue  # the same owner, team and reason: nothing changed, nothing recorded.
-        db.add(owner_event(case.id, route, now=now, actor=actor, previous=case.owner_user_id))
+        team_before = getattr(case, "owner_group_id", None)
+        same = route.owner == case.owner_user_id and route.team_id == team_before
+        if same and not await _basis_changed(db, case.id, route.reason, actor):
+            continue  # the same owner and reason: nothing changed, nothing recorded.
+        previous = owner_value(case.owner_user_id, team_before)
+        db.add(owner_event(case.id, route, now=now, actor=actor, previous=previous))
         case.owner_user_id = route.owner
-        case.owner_group_id = team
+        case.owner_group_id = route.team_id
         # #5151: the pending decision cards follow the routed owner (damped).
         from app.services import ctem_decision_routing as decision_routing
 

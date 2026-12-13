@@ -61,7 +61,8 @@ export function readCaseGroupBy(param: string | null): CaseGroupBy {
 
 /** The group of a case; an unowned case, or one with no phase yet, is "" (listed last). */
 export function caseGroupValue(groupBy: Exclude<CaseGroupBy, "none">, c: CtemCaseSummary): string {
-  if (groupBy === "owner") return c.owner_user_id ?? "";
+  // One owner (#5271): the team that owns the case, else the person.
+  if (groupBy === "owner") return c.owner_group_id ?? c.owner_user_id ?? "";
   if (groupBy === "state") return c.state;
   if (groupBy === "phase") return c.phase ?? NO_PHASE;
   if (groupBy === "priority") return c.priority;
