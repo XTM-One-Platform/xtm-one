@@ -1,13 +1,13 @@
 // The OpenCRQ treatment plan on a case (CTEM-18-UI, #1068): the plan's name
 // linked to OpenCRQ, a restricted line for a viewer who does not read OpenCRQ,
-// and the card left out of the page while no plan is attached (#2786), unless
-// OpenCRQ is not connected.
+// and nothing while no plan is attached; one Risk card with the loss figures since #5346.
 
 import { describe, expect, it } from "vitest";
 import { screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { renderWithProviders } from "@/testing/providers";
 import { CaseLoopProvider } from "./CaseSectionReason";
+import { CaseRisk } from "./CaseRisk";
 import { CaseTreatmentPlan } from "./CaseTreatmentPlan";
 
 const URL = "https://crq.example.test/t1/treatment-plans/4f1c2a8e-6b7d-4e1a-9c3b-2d5e8f7a1b90";
@@ -48,15 +48,18 @@ describe("CaseTreatmentPlan", () => {
     expect(screen.queryByTestId("ctem-case-treatment-plan")).toBeNull();
   });
 
-  it("says when a plan appears, with Connect, when OpenCRQ is not connected (#2786)", () => {
+  it("is one card with the loss figures: the Risk card holds the plan line (#5346)", () => {
     renderWithProviders(
       <MemoryRouter>
-        <CaseLoopProvider value={{ sources: { opencrq: false, opencti: true, openaev: true } }}>
-          <CaseTreatmentPlan plan={null} />
-        </CaseLoopProvider>
+        <CaseRisk
+          risk={{ restricted: false, currency: "USD", expected_loss_before: 576, expected_loss_planned: 568, expected_loss_after: null, loss_avoided: null }}
+          plan={{ restricted: false, id: "4f1c", name: "Endpoint detection upgrade", url: URL, at: "2026-12-12T03:00:00Z" }}
+        />
       </MemoryRouter>,
     );
-    expect(screen.getByText(/writes in OpenCRQ/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Connect OpenCRQ" })).toBeInTheDocument();
+    const card = screen.getByTestId("ctem-case-risk");
+    expect(card).toContainElement(screen.getByTestId("ctem-case-treatment-plan-link"));
+    expect(card).toContainElement(screen.getByTestId("ctem-case-risk-before"));
+    expect(screen.queryByText("Expected loss")).toBeNull();
   });
 });

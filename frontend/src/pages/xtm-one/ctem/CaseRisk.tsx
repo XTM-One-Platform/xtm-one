@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * "Expected loss" on a case page (#3068): what risk quantification priced for
+ * "Risk" on a case page (#3068, one card with the treatment plan since #5346): what risk quantification priced for
  * the case before the fix, the treatment plan's simulated after, the figure
  * re-priced once the re-test passed, and the loss avoided, in the one currency
  * OpenCRQ priced them in (never relabelled). A viewer who does not read
@@ -11,12 +11,13 @@
 import { Icon } from "@filigran/design-system";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CompactFigure } from "@/components/ui/compact-figure";
-import type { CtemCaseRisk } from "@/hooks/api/useCtemCasesApi";
+import type { CtemCaseRisk, CtemCaseTreatmentPlan } from "@/hooks/api/useCtemCasesApi";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { safeExternalUrl } from "@/lib/utils";
 import { CASE_SECTION_ICON, CaseCardTitleText } from "./case-icons";
 import { CaseSectionReason, useHideEmptySection } from "./CaseSectionReason";
+import { CaseTreatmentPlan } from "./CaseTreatmentPlan";
 
 function Figure({ label, value, exact, hint, testId }: { label: string; value: string; exact: string; hint: string | null; testId: string }) {
   return (
@@ -30,11 +31,11 @@ function Figure({ label, value, exact, hint, testId }: { label: string; value: s
   );
 }
 
-export function CaseRisk({ risk }: { risk: CtemCaseRisk | null | undefined }) {
+export function CaseRisk({ risk, plan }: { risk: CtemCaseRisk | null | undefined; plan?: CtemCaseTreatmentPlan | null }) {
   const { t_i18n, intl } = useFormatter();
   const currency = risk && !risk.restricted ? risk.currency : undefined;
   const fmt = useNumberFormat(currency || "USD");
-  if (useHideEmptySection(!risk, "opencrq")) return null;
+  if (useHideEmptySection(!risk && !plan, "opencrq")) return null;
 
   const priced = risk && !risk.restricted ? risk : null;
   const repriced = priced?.expected_loss_after != null;
@@ -45,11 +46,12 @@ export function CaseRisk({ risk }: { risk: CtemCaseRisk | null | undefined }) {
     <Card data-testid="ctem-case-risk">
       <CardHeader>
         <CardTitle>
-          <CaseCardTitleText icon={CASE_SECTION_ICON.risk}>{t_i18n("Expected loss")}</CaseCardTitleText>
+          <CaseCardTitleText icon={CASE_SECTION_ICON.risk}>{t_i18n("Risk")}</CaseCardTitleText>
         </CardTitle>
       </CardHeader>
       <CardContent className="content-base flex flex-col gap-3">
-        {!risk ? (
+        <CaseTreatmentPlan plan={plan} />
+        {!risk && plan ? null : !risk ? (
           <CaseSectionReason
             own={t_i18n("The expected loss risk quantification prices for the case before the fix, after its treatment plan and once the re-test passed.")}
             source="opencrq"
