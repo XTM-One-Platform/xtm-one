@@ -213,7 +213,6 @@ async def default_owner(db: AsyncSession, organization_id: uuid.UUID | None) -> 
 
     Its own savepoint: a failed read answers the seed and never fails a case opening or a sweep.
     """
-    from app.services.domain_settings import stored_profile
     from app.services.organization_context import current_version
 
     try:
@@ -222,7 +221,7 @@ async def default_owner(db: AsyncSession, organization_id: uuid.UUID | None) -> 
     except Exception:
         logger.info("CTEM default case owner unavailable", exc_info=True)
         return default_owner_email()
-    profile = await stored_profile(db, row)
+    profile = getattr(row, "profile", None) or {}
     return default_owner_of(profile.get("case_default_owner") if isinstance(profile, Mapping) else None)
 
 
@@ -578,6 +577,33 @@ async def teams_by_id(db: AsyncSession, group_ids: Sequence[uuid.UUID]) -> dict[
     return _team_rows(await _leads(db, Group.id.in_(sorted(set(group_ids)))))
 
 
+async def team_of(db: AsyncSession, group_id: uuid.UUID) -> Team | None:
+    """The :class:`Team` of one platform group, by the routing rule (#5246): a case given to it by hand.
+
+    Its lead is the first active manager, else the first active member (:func:`teams_by_id`, the same
+    rule as a routed team). ``None`` for a group with no active member or no group at all.
+    """
+    return (await teams_by_id(db, [group_id])).get(group_id)
+
+
+async def in_team(db: AsyncSession, group_id: uuid.UUID, user_id: uuid.UUID) -> bool:
+    """Whether *user_id* is an active manager or member of the platform group *group_id* (#5246)."""
+    from app.models.group import Group
+
+    return any(row[2] == user_id for row in await _leads(db, Group.id == group_id))
+
+
+def manual_evidence(team: Team | None) -> str | None:
+    """The ``evidence`` of an ``owner`` event a person wrote (#5246): the team the case keeps, else nothing.
+
+    :func:`owner_details` reads it as the basis ``{"kind": "person", "team": {id, name}}``, so the case
+    page names the team a person gave the case to, as it names a routed team.
+    """
+    if team is None:
+        return None
+    return json.dumps({"basis": {"kind": "person", "team": {"id": str(team.id), "name": team.name}}}, sort_keys=True)
+
+
 async def team_owners(db: AsyncSession, names: Sequence[str]) -> dict[str, Team]:
     """Lower-cased group name -> :class:`Team`, for the platform groups *names* name with an active member (#2577).
 
@@ -764,10 +790,8 @@ async def routing_overview(db: AsyncSession, organization_id: uuid.UUID | None) 
     groups = (
         await db.execute(select(Group.name).where(Group.id.in_(deciding)).order_by(func.lower(Group.name)))
     ).scalars()
-    from app.services.domain_settings import stored_profile
-
     row = await current_version(db, organization_id)
-    profile = await stored_profile(db, row)
+    profile = getattr(row, "profile", None) or {}
     stored = str(profile.get("case_default_owner") or "").strip() if isinstance(profile, Mapping) else ""
     return {
         "default_owner": stored,

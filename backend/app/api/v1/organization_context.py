@@ -462,7 +462,9 @@ async def _rebind_ticketing(db: AsyncSession, before: Any, profile: Any) -> None
     from app.services.ctem_ticketing_targets import rebind_ticketing_capability
 
     after = profile.ticketing.model_dump(mode="json")
-    if ((before or {}).get("ticketing") or None) == after:
+    # The stored version may predate the ticketing section: read it through the model so a
+    # missing section equals the default one and a save that leaves it alone rebinds nothing.
+    if org_context.parse_profile(before or {}).ticketing.model_dump(mode="json") == after:
         return
     await rebind_ticketing_capability(db, profile.ticketing)
 
@@ -814,12 +816,12 @@ async def read_asset_identity(
     Saved with the profile (``asset_identity``, administrators, ``PUT /organization-context``).
     """
     from app.services import organization_asset_identity as identity
-    from app.services.domain_settings import stored_profile
     from app.services.organization_asset_store import identity_settings
     from app.services.organization_context import current_version
 
     version = await current_version(db, None)
-    key_order, precedence = identity_settings(await stored_profile(db, version))
+    profile = (version.profile if version is not None else None) or {}
+    key_order, precedence = identity_settings(profile)
     return {
         "saved": {"key_order": list(key_order), "precedence": {k: list(v) for k, v in precedence.items()}},
         "defaults": {
