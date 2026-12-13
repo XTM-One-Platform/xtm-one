@@ -1086,6 +1086,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         reason: str = "",
         evidence: str = "",
         note: str = "",
+        relevance: dict[str, Any] | None = None,
         resolution_kind: str = "",
         exploitation: list[dict[str, Any]] | None = None,
         attack_path: dict[str, Any] | None = None,
@@ -1275,6 +1276,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     reason=reason or None,
                     evidence=evidence or None,
                     note=note or None,
+                    relevance=relevance,
                     events=owner_events,
                 )
                 if exploitation is not None:
@@ -1382,6 +1384,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                     ("owner_user_id", owner_user_id),
                                     ("due_at", due_at),
                                     ("note", note),
+                                    ("relevance", relevance),
                                     ("exploitation", exploitation),
                                     ("attack_path", attack_path),
                                     ("gate", gate),
@@ -3163,6 +3166,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "reason": {"type": "string"},
                     "evidence": {"type": "string"},
                     "note": {"type": "string"},
+                    "relevance": {"type": "object"},
                     "resolution_kind": {
                         "type": "string",
                         "description": "resolved: not_relevant = out of scope.",

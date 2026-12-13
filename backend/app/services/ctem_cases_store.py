@@ -18,6 +18,7 @@ confirmed closed, so a narrower view never closes or shrinks a case.
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
@@ -654,6 +655,7 @@ async def update_case(
     evidence: str | None = None,
     accepted_until: datetime | None = None,
     note: str | None = None,
+    relevance: dict[str, Any] | None = None,
     now: datetime | None = None,
     events: PendingEvents | None = None,
 ) -> CtemCase:
@@ -668,6 +670,10 @@ async def update_case(
     alone (no person); *owner_user_id* gives it to that person alone (the team is cleared); *clear_owner*
     clears both. Any other change keeps the owner as it is.
 
+    *relevance* (#5329) is the analyst's relevance record of the scoping verdict *note* states: one
+    ``relevance`` event at the note's instant, which the case header reads instead of the note's words.
+    It is refused without a ``Verdict scoping:`` note.
+
     The caller has checked that the actor sees the case and, for a new owner,
     that the owner sees it too (``ctem_cases_view.owner_sees``). Raises
     :class:`ctem_cases.CaseRuleError` when the state rules refuse it; nothing
@@ -676,6 +682,15 @@ async def update_case(
     now = now or datetime.now(UTC)
     due_at = rules.as_utc(due_at)
     accepted_until = rules.as_utc(accepted_until)
+    relevance_evidence: str | None = None
+    if relevance is not None:
+        from app.services import ctem_case_loop as scoping
+
+        if scoping.scoping_verdict(note) is None:
+            raise rules.CaseRuleError(
+                "relevance goes with the note that states the scoping verdict (Verdict scoping: ...)"
+            )
+        relevance_evidence = json.dumps(scoping.relevance_record(relevance), sort_keys=True)
     previous_team = getattr(case, "owner_group_id", None)
     if clear_owner:
         new_owner, new_team = None, None
@@ -777,6 +792,10 @@ async def update_case(
             text_ = readable_note(text_, now=now) or text_
         db.add(_event(case.id, actor, "note", reason=text_, at=now))
         from app.services import ctem_case_loop as loop
+
+        if relevance_evidence is not None:
+            # The figures the header shows (#5329), at the note's instant, never parsed from its words.
+            db.add(_event(case.id, actor, loop.RELEVANCE_KIND, evidence=relevance_evidence, at=now))
 
         # The SLA follows the newest scoping verdict (#4312): unproven keeps it indicative.
         loop.apply_scoping_verdict(case, loop.scoping_verdict(note))
