@@ -1058,11 +1058,7 @@ def build_organization_context_write_tools(
                     },
                     "direction": {"type": "string", "enum": ["inbound", "outbound"]},
                     "run_as": {"type": "string", "description": "Module source: who to act as, me or a user id."},
-                    "frequency": {
-                        "type": "string",
-                        "enum": list(FREQUENCIES),
-                        "description": "once: run now, kept and editable.",
-                    },
+                    "frequency": {"type": "string", "enum": list(FREQUENCIES)},
                     "hour": {"type": "integer"},
                     "minute": {"type": "integer"},
                     "weekday": {"type": "integer", "description": "0 Monday to 6 Sunday."},
