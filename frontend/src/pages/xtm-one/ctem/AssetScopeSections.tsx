@@ -154,10 +154,10 @@ export function ScopedFindingsSection({
       // The Finding column takes the width the others leave and cuts with its ellipsis; every other column keeps its
       // cells on one line (Kind and State never break mid-word in ja or wrap in fr; UX r1 B1 and B2 on #5217).
       fill: true,
-      // Its floor holds a whole CVE and version ("CVE-2026-55555 7.4.2"): a long software name shrinks the Software
-      // column first, never the finding (UX r1 B1 on #5299).
-      className: "min-w-[12rem]",
-      headerClassName: "min-w-[12rem]",
+      // Its floor holds a whole CVE (the version lives in Software): a long software name shrinks the Software column
+      // first, never the finding, and the table fits its 810 px card at 1080 in every language (UX r1 B1 on #5299).
+      className: "min-w-[9.5rem]",
+      headerClassName: "min-w-[9.5rem]",
     },
     findingSoftwareColumn<AssetFinding>(),
     findingStateColumn<AssetFinding>(t_i18n),
@@ -210,7 +210,9 @@ export function ScopedFindingsSection({
       hideable: true,
       hideBelow: "6xl",
     },
-    { key: "last_seen", header: "Last seen", cell: (f) => <DateTimeCell value={f.last_seen_at} />, csv: (f) => f.last_seen_at, sortValue: (f) => f.last_seen_at },
+    // The short column header (fr "Dernière vue", es "Última vez"): the sentence of "Last seen" pushed the table past
+    // its card at 1080 once Software joined it (#5299).
+    { key: "last_seen", header: "Last seen (column)", cell: (f) => <DateTimeCell value={f.last_seen_at} />, csv: (f) => f.last_seen_at, sortValue: (f) => f.last_seen_at },
   ];
   return (
     <AssetSection

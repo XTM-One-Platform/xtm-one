@@ -29,7 +29,7 @@ export function findingSoftwareColumn<T extends SoftwareFields>(): DataTableColu
       const ecosystem = (f.software_ecosystem ?? "").trim();
       return (
         // Narrower than the Finding column's floor: a long name cuts with its tooltip, never the CVE (UX r1 B1 on #5299).
-        <div className="min-w-0 max-w-[12rem]">
+        <div className="min-w-0 max-w-[9.5rem]">
           <TruncatedText text={line} className="block" />
           {ecosystem && <TruncatedText text={ecosystem} className="block content-caption text-default-secondary" />}
         </div>
