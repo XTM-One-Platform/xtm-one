@@ -1534,6 +1534,9 @@ def _wiz_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | N
         label = f"{_text(body.get('name')) or 'Secret'} on {ref}" if ref else None
     else:
         rule = next((r for r in (body.get("rule"), body.get("sourceRule")) if isinstance(r, dict)), {})
+        # #5228: the rule (control) the issue violates keys its exposure finding, the resource stays its asset.
+        if _text(rule.get("id")):
+            evidence["rule_id"] = _text(rule.get("id"))[:200]
         title = _text(body.get("title") or body.get("name") or rule.get("name"))
         ref = resource_name or _text(resource.get("id"))
         label = f"{title} on {ref}" if title and ref else (title or None)
@@ -2121,6 +2124,10 @@ async def _close_at_source(provider: str, external_id: str, *, note: str | None 
                 events=pending,
                 note=note,
             )
+            # #5229: the exposure finding the source closed is fixed too, so a destination withdraws it.
+            from app.services.exposure_findings import mark_fixed_at_source
+
+            await mark_fixed_at_source(db, organization_id=primary.id, provider=provider, external_ids=[external_id])
             await db.commit()
             await ctem_case_loop.publish_pending(pending)
             return closed
