@@ -3216,7 +3216,7 @@ async def _activation_check_executor(
     """The agent's tools an activation check may call, as the run would build them.
 
     The built-in coordination tools the agent holds (the ``coordination``
-    group or its former ids ``work_items`` / ``shared_state``), then - only when the
+    group), then - only when the
     check's tool is not among them - the integration tools of the bindings the
     run resolves for its person (``resolve_run_integration_bindings``),
     read-only bindings and the enforced Scope(s) applied; when the tool is
@@ -3238,8 +3238,8 @@ async def _activation_check_executor(
 
     composite = CompositeToolExecutor()
     file_owner_id = _resolve_run_file_owner_id(run) or ""
-    # The ids the run wires from: a merged group (``coordination``) expands
-    # into the former ids its allow list keeps, as the run's own tools do.
+    # The keys the run wires from: ``coordination`` adds the sub-suites its
+    # allow list keeps (``builtin_tool_wiring``), as the run's own tools do.
     builtin_ids = set(
         builtin_wiring_keys(agent.builtin_tool_ids or [], getattr(agent, "builtin_allowed_tools", None))
     )
@@ -7019,8 +7019,7 @@ async def execute_assignment_run(
             agent_builtin_tool_ids: list[str] = ensure_deck_tools(
                 list(agent.builtin_tool_ids or [])
             )
-            # A merged group wires under the ids it had before the merge, and a
-            # former id under its group (``builtin_tool_aliases``).
+            # A group wired function by function adds its sub-suite keys (``builtin_tool_wiring``).
             from app.services.builtin_tool_wiring import builtin_wiring_keys
 
             agent_builtin_tool_ids = builtin_wiring_keys(

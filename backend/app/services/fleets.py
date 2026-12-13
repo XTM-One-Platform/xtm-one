@@ -845,8 +845,7 @@ ORCHESTRATOR_PROGRAM_FUNCTIONS: tuple[str, ...] = ("list_programs", "get_program
 def grant_program_status(agent: Agent) -> bool:
     """Give *agent* the program reads of the ``coordination`` group; whether it changed.
 
-    The selection is made canonical first (a former id such as ``shared_state``
-    becomes ``coordination`` scoped to what it granted), then: an unscoped
+    An unscoped
     ``coordination`` already offers them; a scoped one gets them added to its
     allow list; none gets ``coordination`` scoped to these two functions alone.
     Nothing else of the agent's selection changes. Idempotent.
@@ -1631,8 +1630,7 @@ async def gate_fleet_refusal(db: AsyncSession, check: object) -> str | None:
 def grant_health_check_tools(agent: Agent) -> bool:
     """Give *agent*, which holds a weekly health check, the tools its gate and run call (#1428).
 
-    Its built-in selection is made canonical (a former id such as
-    ``work_items`` becomes its group), then the ``platform`` group gets
+    The ``platform`` group gets
     :data:`FLEET_HEALTH_FUNCTIONS`: scoped to those alone when the agent did
     not enable it, added to a scoped list, an unscoped group left as is. An
     allow-list entry left for a group the agent does not enable is dropped.

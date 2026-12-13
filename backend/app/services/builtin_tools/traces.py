@@ -91,9 +91,8 @@ if TYPE_CHECKING:
 TRACE_PAYLOAD_TOOL_NAME = "get_trace_payload"
 
 #: The trace surfaces a turn wires, one per inspection function. They
-#: are the functions of the ``observability`` group (``builtin_tool_aliases``):
-#: ``builtin_wiring_keys`` expands the group into the ones its scoping keeps,
-#: and the former ids of the same name are its [DEPRECATED] aliases.
+#: are the sub-suites of the ``observability`` group (``builtin_tool_wiring``):
+#: ``builtin_wiring_keys`` expands the group into the ones its scoping keeps.
 TRACE_SUITE_IDS: frozenset[str] = frozenset({"inspect_my_traces", "inspect_agent_traces"})
 
 #: What Platform Health is told for another agent's traces: these tools apply no

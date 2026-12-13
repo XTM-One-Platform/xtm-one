@@ -19,9 +19,8 @@ the signals per path, for an administrator (the route's scope, re-read at each
 call). The ``ctem`` group serves it; a built-in CTEM case agent carries it by
 its slug. XTM One mode only.
 
-One CTEM group (#2443): the former ``ctem_repair`` group is a [DEPRECATED] id of
-``ctem`` (``RENAMED_BUILTIN_GROUPS``). Its two one-off data repairs (#1498,
-#1547/#1552) left the agent surface; they stay administrator REST routes.
+One CTEM group (#2443). The two one-off data repairs (#1498, #1547/#1552) are
+not on the agent surface; they stay administrator REST routes.
 """
 
 from __future__ import annotations

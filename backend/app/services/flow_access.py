@@ -70,11 +70,9 @@ from app.services.flow_catalog import (
 # no other backend surface serves humanized names. Read by the Tool node's
 # select below and by the fleet datasheet (services/fleet_datasheet.py).
 BUILTIN_TOOL_CATALOG: tuple[tuple[str, str, str, str], ...] = (
-    ("web_fetch", "Web fetch", "Globe", "Fetch and read a web page."),
-    ("browser", "Browser", "Globe", "Drive a headless browser."),
+    ("web", "Web", "Globe", "Fetch and read web pages, and drive a headless browser."),
     ("code_interpreter", "Code interpreter", "Terminal", "Run Python in a sandbox."),
-    ("generate_image", "Generate image", "Image", "Create an image from a prompt."),
-    ("generate_file", "Generate file", "FileText", "Produce a downloadable file."),
+    ("files", "Files", "FileText", "Produce, read and edit files, and create images."),
     ("generate_presentation", "Generate presentation", "Presentation", "Build a slide deck."),
     ("generate_report", "Generate report", "FileText", "Compose a structured report."),
     ("custom_dashboards", "Custom dashboards", "LayoutDashboard", "Build a dashboard of widgets for the user."),
@@ -82,21 +80,13 @@ BUILTIN_TOOL_CATALOG: tuple[tuple[str, str, str, str], ...] = (
     ("video_studio", "Video Studio", "Clapperboard", "Record demos and produce videos."),
     ("computer_use", "Computer use", "MonitorSmartphone", "Operate an enrolled machine's desktop."),
     ("deep_investigation", "Deep investigation", "Telescope", "Run a sourced, multi-step investigation."),
-    ("stix_bundle_validator", "STIX bundle validator", "ShieldCheck", "Validate a STIX 2.1 bundle."),
-    ("fimi_analytics", "FIMI analytics", "ChartBar", "Analyse influence-operation data."),
-    ("work_items", "Work items", "ListChecks", "Create and manage work items."),
-    ("shared_state", "Shared state", "Boxes", "Read and write shared run state."),
-    ("workset", "Workset", "Library", "Build and query a large working corpus."),
-    ("template_search", "Template search", "Search", "Find remediation templates."),
-    ("template_authoring", "Template authoring", "PenLine", "Author remediation templates."),
-    ("document_vision", "Document vision", "ScanEye", "Look at a source PDF or PowerPoint."),
-    ("agent_builder", "Agent builder", "Bot", "Create and edit agents."),
-    ("flow_builder", "Flow builder", "Workflow", "Create and run flows."),
-    # One trace group; a flow saved with a former trace id keeps
-    # running through its [DEPRECATED] alias (``builtin_tool_aliases``).
+    ("cti", "CTI", "ShieldCheck", "Validate STIX 2.1 bundles and analyse influence-operation data."),
+    ("coordination", "Coordination", "ListChecks", "Work items, shared run state and a working corpus."),
+    ("design", "Design", "Search", "Find and author templates, look at a source PDF or PowerPoint."),
+    ("platform", "Platform", "Bot", "Create and edit agents, fleets and flows."),
+    # Group ids only (#5257): a stored ``builtin:<former id>`` was rewritten by ``u5257bltnids01``.
     ("observability", "Traces", "Activity", "Review this agent's runs, and other agents' where supervision allows."),
     ("platform_insights", "Platform insights", "ChartLine", "Read the platform's usage, objects and audit trail."),
-    ("fleets", "Fleets", "Boxes", "Create and manage fleets of agents."),
 )
 
 

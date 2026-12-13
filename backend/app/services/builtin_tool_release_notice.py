@@ -36,8 +36,8 @@ release never names it again for that agent, and the bell entries about the
 agent are marked read once nothing they name is left to act on
 (:func:`resolve_notices`). A function a later release ships is told as before.
 
-A group whose list the platform wrote, not a person (#39: a former id folded
-into its group, a group a fleet role granted scoped; the agent's ``config``
+A group whose list the platform wrote, not a person (#39: a seeded agent's
+group scoped to sub-suites, a group a fleet role granted scoped; the agent's ``config``
 names it under ``IMPLICIT_SCOPE_CONFIG_KEY``), is no restriction anybody
 chose: the release adds its new functions to the list itself
 (:func:`grant_implicit`) and tells nobody.

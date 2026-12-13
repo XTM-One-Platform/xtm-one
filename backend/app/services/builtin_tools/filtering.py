@@ -368,10 +368,6 @@ def apply_tool_deny_list(
 AGENT_KEYED_BUILTIN_TOOL_IDS: frozenset[str] = frozenset(
     {
         "coordination",
-        # [DEPRECATED] ids of ``coordination``, still accepted on a session.
-        "work_items",
-        "shared_state",
-        "workset",
         "observability",
         "deep_investigation",
         # The grounded STIX extraction: its own group, for agents built to extract.
@@ -391,9 +387,9 @@ AGENT_KEYED_BUILTIN_TOOL_IDS: frozenset[str] = frozenset(
     }
 )
 
-#: The trace group and its [DEPRECATED] ids: read the agent's
-#: conversations, so decided on every turn, not by configuring the agent.
-_TRACE_GROUP_IDS: frozenset[str] = frozenset({"observability", "inspect_my_traces", "inspect_agent_traces"})
+#: The trace group: reads the agent's conversations, so decided on every
+#: turn, not by configuring the agent.
+_TRACE_GROUP_IDS: frozenset[str] = frozenset({"observability"})
 
 
 def agent_keyed_session_additions(

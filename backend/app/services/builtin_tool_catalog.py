@@ -278,8 +278,7 @@ def build_builtin_tool_member_catalog(*, include_disabled: bool = False) -> dict
     ua_defs, _ = build_user_admin_tools(user_id=None, caller_is_admin=False)
     catalog["user_admin"] = _extract(ua_defs)
 
-    # CTEM signal and case tools on any agent (#1748), from the real builder; the
-    # former ctem_read / ctem_repair groups are renamed into it (#2443).
+    # CTEM signal and case tools on any agent (#1748), from the real builder (#2443).
     # Two tiles by domain (#5222): signals, and ctem (cases).
     from app.services.builtin_tools import CTEM_GROUP, SIGNALS_GROUP, build_ctem_group_tools
 
@@ -475,10 +474,10 @@ def build_builtin_tool_member_catalog(*, include_disabled: bool = False) -> dict
     )
     trace_tools = _extract(trace_defs)
 
-    # One ``observability`` group owns the trace functions; its former
-    # ids ``inspect_my_traces`` / ``inspect_agent_traces`` are [DEPRECATED]
-    # aliases (``builtin_tool_aliases``). Listed BEFORE ``agent_builder``,
-    # which grants them too, so that the group, not the alias, owns them.
+    # One ``observability`` group owns the trace functions; its sub-suites
+    # ``inspect_my_traces`` / ``inspect_agent_traces`` are wiring keys
+    # (``builtin_tool_wiring``). Listed BEFORE ``agent_builder``, which grants
+    # them too, so that the group owns them.
     catalog["observability"] = trace_tools
 
     # Agent-builder tools come from the real builder as well.  It is pure at
@@ -497,14 +496,14 @@ def build_builtin_tool_member_catalog(*, include_disabled: bool = False) -> dict
     )
     catalog["agent_builder"] = _extract(ab_defs)
 
-    # The platform built-in alias (agent_builder) also grants the trace and
-    # evaluation sub-tools, so the alias lists them too (built above).
+    # The ``agent_builder`` sub-suite of ``platform`` also grants the trace and
+    # evaluation sub-tools, so it lists them too (built above).
     catalog["agent_builder"].extend(trace_tools)
     catalog["agent_builder"].extend(_extract(ev_defs))
 
     # The fleets, flow builder and ROI members are sub-areas of the ``platform``
     # group with ``agent_builder``. A group takes the position of its
-    # first former id, and a tool's owner is the first group listing it: kept
+    # first sub-suite, and a tool's owner is the first group listing it: kept
     # after ``agent_builder``, the group stays after ``observability``, which
     # owns the trace functions the builder also grants.
     for key in ("fleets", "flow_builder", "roi"):

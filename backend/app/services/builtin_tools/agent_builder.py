@@ -6696,8 +6696,7 @@ def build_agent_builder_tool(
 
             # builtin_tool_ids — CSV of the supported builtin tools, or clear.
             # Follows binding_mode like a binding: 'replace' (default) makes
-            # the list the set, 'add' merges it in, 'remove' takes it out (a
-            # group and its [DEPRECATED] former ids compare as one), so a
+            # the list the set, 'add' merges it in, 'remove' takes it out, so a
             # caller adding one group never rewrites the groups it did not name.
             _builtin_change = ""
             if (builtin_tool_ids or "").strip():
