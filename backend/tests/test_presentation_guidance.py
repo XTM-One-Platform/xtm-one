@@ -19,6 +19,7 @@ import pytest
 
 from app.services import presentation_guidance as guidance
 from app.services.presentation_layout import FindingKind, Severity
+
 #: The v1 layout ids retired by #5257 (migration u5257presv101 rewrote the stored ones).
 RETIRED_LAYOUTS: tuple[str, ...] = ("two_columns", "comparison", "generic")
 from app.services.presentation_spec import (

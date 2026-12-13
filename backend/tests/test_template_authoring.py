@@ -514,18 +514,18 @@ def test_a_retired_layout_id_is_dropped_without_a_word(monkeypatch):
     """The four v1 ids are a stored value the platform outgrew, not an
     author's mistake: an agent re-saving an older template's catalog is not
     told off for them, they just stop being advertised."""
-    RETIRED_LAYOUTS = ("two_columns", "comparison", "generic")
+    retired_layouts = ("two_columns", "comparison", "generic")
 
     executor, harness = _build(monkeypatch)
     out = _call(
         executor,
         "create_template",
-        {"name": "Acme", "layouts": [{"id": "title"}, *({"id": retired} for retired in RETIRED_LAYOUTS)]},
+        {"name": "Acme", "layouts": [{"id": "title"}, *({"id": retired} for retired in retired_layouts)]},
     )
 
     (written,) = harness.session.added
     assert [layout["id"] for layout in written.layouts] == ["title"]
-    for retired in RETIRED_LAYOUTS:
+    for retired in retired_layouts:
         assert retired not in out
 
 

@@ -23,6 +23,7 @@ from app.services.presentation_icons import (
     normalize_icon_name,
     suggest_icon_names,
 )
+
 #: The v1 layout ids retired by #5257 (migration u5257presv101 rewrote the stored ones).
 RETIRED_LAYOUTS: tuple[str, ...] = ("two_columns", "comparison", "generic")
 from app.services.presentation_markup import (
