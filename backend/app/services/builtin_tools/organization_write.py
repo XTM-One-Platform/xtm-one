@@ -1041,9 +1041,8 @@ def build_organization_context_write_tools(
         ToolDefinition(
             name=ORGANIZATION_CREATE_SYNC_TOOL,
             description=(
-                "Keep one section in sync with a platform on a schedule (import rules: hand rows kept), or "
-                "section all for every section. Runs with your admin's token. Preview "
-                "with run_inventory_import first." + SHARED_CONTEXT_CLAUSE
+                "Sync one section from a platform, once or on a schedule (hand rows kept), or section "
+                "all. Runs with your admin's token. Preview with run_inventory_import." + SHARED_CONTEXT_CLAUSE
             ),
             input_schema={
                 "type": "object",
