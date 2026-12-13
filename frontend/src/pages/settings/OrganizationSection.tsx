@@ -155,9 +155,9 @@ const MISSING_TARGET: Record<string, string> = {
  * The fixed columns of the primary assets table, read and edit (UX r2 B1 and B2 on #1174). Below a
  * 72rem card (1080) Assets and Source step aside, so Business service and Owner keep about 150 px
  * each, their headers whole and their inputs usable on a synced row. Business service and Owner
- * share what is left.
+ * share what is left. Source holds 144 px so a hand row's "Introducido a mano" (es, 108 px) reads whole (#5263).
  */
-export const PRIMARY_ASSET_WIDTHS = { select: 32, name: 240, criticality: 120, assets: 200, source: 112, actions: 96 } as const;
+export const PRIMARY_ASSET_WIDTHS = { select: 32, name: 240, criticality: 120, assets: 200, source: 144, actions: 96 } as const;
 /** The card width below which Assets and Source of the primary assets table go to the Columns pill. */
 const PRIMARY_ASSET_STEP_ASIDE = "6xl" as const;
 /** The Linked assets filter of the primary assets table (#5263): whether a primary asset runs on any asset. @i18n-keys */
