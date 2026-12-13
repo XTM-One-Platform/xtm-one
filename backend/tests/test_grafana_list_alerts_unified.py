@@ -1,23 +1,25 @@
-"""``list_grafana_alerts`` reads unified alerting and falls back on a 404.
+"""``list_grafana_alerts`` reads unified alerting only.
 
 Before the fix the tool called the ruler API, whose answer is an object keyed
 by folder, and parsed it as ``data.groups``: every Grafana 10+ instance got
 "No alert rules found." while hundreds of alert instances were firing. These
 tests pin the unified Prometheus-compatible endpoint, the state filter, the
-firing instance totals and the legacy ``/api/alerts`` fallback.
+firing instance totals, and that legacy ``/api/alerts`` is never read.
 """
 
 from __future__ import annotations
 
 import pytest
 
+import app.integrations.providers.grafana as grafana_provider
 from app.api.v1.integration_catalog import build_dummy_token
 from app.integrations.providers.grafana import (
-    _LEGACY_ALERTS_PATH,
     _UNIFIED_RULES_PATH,
     build_tools,
 )
 from app.tools.base import CallableToolExecutor
+
+_LEGACY_ALERTS_PATH = "/api/alerts"
 
 
 class _FakeResponse:
@@ -175,12 +177,9 @@ async def test_limit_caps_the_listing_and_says_so(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_legacy_endpoint_is_used_only_on_a_404(monkeypatch):
+async def test_legacy_alerts_endpoint_is_never_read(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
-    legacy = [
-        {"id": 7, "name": "OldCpu", "state": "alerting", "dashboardUid": "d1"},
-        {"id": 8, "name": "OldDisk", "state": "ok", "dashboardUid": "d2"},
-    ]
+    legacy = [{"id": 7, "name": "OldCpu", "state": "alerting", "dashboardUid": "d1"}]
     fn = _executor(
         monkeypatch,
         {
@@ -192,9 +191,11 @@ async def test_legacy_endpoint_is_used_only_on_a_404(monkeypatch):
 
     out = await fn(state="firing")
 
-    assert calls == [_UNIFIED_RULES_PATH, _LEGACY_ALERTS_PATH]
-    assert "OldCpu | UID: 7 | State: alerting" in out
-    assert "OldDisk" not in out
+    assert calls == [_UNIFIED_RULES_PATH]
+    assert "404" in out
+    assert "OldCpu" not in out
+    assert not hasattr(grafana_provider, "_LEGACY_ALERTS_PATH")
+    assert not hasattr(grafana_provider, "_parse_legacy_alerts")
 
 
 @pytest.mark.asyncio

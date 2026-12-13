@@ -1630,7 +1630,6 @@ async def list_asset_groups(
     source: list[str] = Query(default_factory=list, max_length=50),
     environment: list[str] = Query(default_factory=list, max_length=50),
     internet_facing: list[str] = Query(default_factory=list, max_length=10),
-    owner: list[str] = Query(default_factory=list, max_length=50),
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
@@ -1638,7 +1637,7 @@ async def list_asset_groups(
     from app.services.inventory import asset_records as records
 
     org = await _built_store(db)
-    filters = {"source": source, "environment": environment, "internet_facing": internet_facing, "owner": owner}
+    filters = {"source": source, "environment": environment, "internet_facing": internet_facing}
     return {"items": await records.groups_out(db, org, filters=filters) if org is not None else []}
 
 
@@ -1647,7 +1646,6 @@ async def read_asset_group_facets(
     source: list[str] = Query(default_factory=list, max_length=50),
     environment: list[str] = Query(default_factory=list, max_length=50),
     internet_facing: list[str] = Query(default_factory=list, max_length=10),
-    owner: list[str] = Query(default_factory=list, max_length=50),
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
 ) -> dict[str, list[dict[str, Any]]]:
@@ -1657,7 +1655,7 @@ async def read_asset_group_facets(
     org = await _built_store(db)
     if org is None:
         return {name: [] for name in records.GROUP_FACET_FIELDS}
-    filters = {"source": source, "environment": environment, "internet_facing": internet_facing, "owner": owner}
+    filters = {"source": source, "environment": environment, "internet_facing": internet_facing}
     return await records.group_facets(db, org, filters=filters)
 
 
@@ -2139,6 +2137,25 @@ async def effective_asset_owners(
         return {"items": {}}
     found = await owners.effective_owners(db, org, asset_ids)
     return {"items": await owners.labelled_owners(db, found)}
+
+
+@router.post("/asset-groups/owners")
+async def asset_group_owners(
+    group_ids: list[uuid.UUID] = Body(..., embed=True, max_length=500),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """The owner set on each asset group of a list page (#5310), with its name; ``null`` for a group with none.
+
+    The Asset groups list reads it in one call, so its Owner column says what the group page says, never the
+    owner text a source synced (that text is only a suggestion). Every inventory reader reads it.
+    """
+    from app.services.inventory import asset_owners as owners
+
+    org = await _built_store(db)
+    if org is None:
+        return {"items": {}}
+    return {"items": await owners.group_owners(db, org, group_ids)}
 
 
 @router.get("/asset-groups/{group_id}/owner")

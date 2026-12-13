@@ -78,7 +78,7 @@ def test_the_owner_holding_most_assets_takes_the_case_and_the_others_contribute(
     route = owner_of.route_of(choice, {}, affected=7)
     assert route.owner == IT
     assert route.reason == "asset group: All endpoints (5 of 7 affected assets)"
-    assert route.contributors == ((CLOUD, "asset group: OVHCloud Servers"),)
+    assert route.contributors == (("user", CLOUD, "asset group: OVHCloud Servers"),)
     assert route.fallback is False
     evidence = json.loads(route.evidence())
     assert evidence["route"] == owner_of.ROUTE_VERSION == 7 and evidence["fallback"] is False
@@ -112,13 +112,14 @@ def test_assets_with_no_owner_count_for_nobody() -> None:
     assert owner_of.pick_case_owner({uuid.uuid4(): _eff(None, None)}, {}) is None
 
 
-def test_a_group_owner_is_the_team_led_by_its_lead_and_a_group_with_no_member_takes_nothing() -> None:
-    team = owner_of.Team(PAYMENTS_REF.group_id, "Payments team", CLOUD)  # type: ignore[arg-type]
+def test_a_group_owner_is_the_team_alone_and_a_group_with_no_member_takes_nothing() -> None:
+    team = owner_of.Team(PAYMENTS_REF.group_id, "Payments team")  # type: ignore[arg-type]
     owners = {uuid.uuid4(): _eff(PAYMENTS_REF, "asset_group", "Payments servers") for _ in range(3)}
     owners[uuid.uuid4()] = _eff(IT_REF, "asset")
     choice = owner_of.pick_case_owner(owners, {})
     route = owner_of.route_of(choice, {team.id: team}, affected=4)
-    assert route.owner == CLOUD and route.team == team and route.contributors == ((IT, owner_of.FROM_ASSET),)
+    # One owner (#5271): the team, no person stored next to it.
+    assert route.owner is None and route.team == team and route.contributors == (("user", IT, owner_of.FROM_ASSET),)
     basis = json.loads(route.evidence())["basis"]
     assert basis["kind"] == "asset_group" and basis["team"] == {"id": str(team.id), "name": "Payments team"}
     # No active member: the group takes nothing, the case falls back.
@@ -279,14 +280,23 @@ def test_the_seed_account_decides_only_when_it_is_alone() -> None:
 
 
 def test_owner_details_read_the_newest_owner_event() -> None:
-    route = owner_of.Route(IT, "asset group: All endpoints (3 of 4 affected assets)", ((CLOUD, "asset group: DNS"),))
+    team = uuid.uuid4()
+    route = owner_of.Route(
+        IT,
+        "asset group: All endpoints (3 of 4 affected assets)",
+        (("user", CLOUD, "asset group: DNS"), ("group", team, "asset group: Mail")),
+    )
     newest = SimpleNamespace(kind="owner", reason=route.reason, evidence=route.evidence())
     older = SimpleNamespace(kind="owner", reason="fallback: CTEM decider (administrator)", evidence=None)
     note = SimpleNamespace(kind="note", reason="x", evidence=None)
     assert owner_of.owner_details([note, newest, older]) == {
         "owner_reason": "asset group: All endpoints (3 of 4 affected assets)",
         "owner_basis": {"kind": "asset_group", "name": "All endpoints", "assets": 3, "affected": 4},
-        "owner_contributors": [{"user_id": str(CLOUD), "via": "asset group: DNS", "group": "DNS"}],
+        # #5271: a team contributor is its group id, never a person.
+        "owner_contributors": [
+            {"user_id": str(CLOUD), "group_id": None, "via": "asset group: DNS", "group": "DNS"},
+            {"user_id": None, "group_id": str(team), "via": "asset group: Mail", "group": "Mail"},
+        ],
     }
     assert owner_of.owner_details([older]) == {
         "owner_reason": "fallback: CTEM decider (administrator)",
@@ -403,29 +413,37 @@ async def test_the_repair_writes_nothing_when_no_case_is_left() -> None:
 
 # --- #2577: a platform group as the owning team ---------------------------------------
 
-PAYMENTS = owner_of.Team(uuid.uuid4(), "Payments team", CLOUD)
+PAYMENTS = owner_of.Team(uuid.uuid4(), "Payments team")
 
 
 @pytest.mark.asyncio
-async def test_team_owners_take_a_manager_before_a_member_and_read_nothing_for_no_name() -> None:
+async def test_team_owners_find_a_group_with_a_manager_or_a_member_and_read_nothing_for_no_name() -> None:
     gid = uuid.uuid4()
     db = Session([(gid, "Payments team", SAM)], [(gid, "Payments team", BOB)])  # managers, then members
     assert await owner_of.team_owners(cast("Any", db), ["payments team"]) == {
-        "payments team": owner_of.Team(gid, "Payments team", SAM)
+        "payments team": owner_of.Team(gid, "Payments team")
     }
     members_only = Session([], [(gid, "Payments team", BOB)])
     found = await owner_of.team_owners(cast("Any", members_only), ["payments team"])
-    assert found["payments team"].lead == BOB
+    assert found["payments team"] == owner_of.Team(gid, "Payments team")
     none = Session(fail=True)
     assert await owner_of.team_owners(cast("Any", none), []) == {}
 
 
 @pytest.mark.asyncio
-async def test_teams_by_id_read_the_lead_of_each_group() -> None:
+async def test_teams_by_id_read_each_group_with_an_active_member() -> None:
     gid = uuid.uuid4()
     db = Session([], [(gid, "Payments team", BOB)])
-    assert await owner_of.teams_by_id(cast("Any", db), [gid]) == {gid: owner_of.Team(gid, "Payments team", BOB)}
+    assert await owner_of.teams_by_id(cast("Any", db), [gid]) == {gid: owner_of.Team(gid, "Payments team")}
     assert await owner_of.teams_by_id(cast("Any", Session(fail=True)), []) == {}
+
+
+def test_a_route_names_a_person_or_a_team_never_both() -> None:
+    # #5271: the routing never stores a team lead next to its team.
+    with pytest.raises(ValueError, match="never both"):
+        owner_of.Route(BOB, "asset group: Payments servers (1 of 1 affected assets)", team=PAYMENTS)
+    assert owner_of.owner_value(None, PAYMENTS.id) == f"group:{PAYMENTS.id}"
+    assert owner_of.owner_value(BOB, None) == str(BOB) and owner_of.owner_value(None, None) is None
 
 
 @pytest.mark.asyncio
@@ -444,27 +462,32 @@ async def test_route_case_names_the_team_of_a_group_owner(monkeypatch: pytest.Mo
     _patch_reads(monkeypatch, assets, effective)
     db = Session([], [(gid, "Payments team", BOB)])  # team managers, then members
     route = await owner_of.route_case(cast("Any", db), uuid.uuid4(), ["pay-01"])
-    assert route.owner == BOB and route.team == owner_of.Team(gid, "Payments team", BOB)
+    assert route.owner is None and route.team == owner_of.Team(gid, "Payments team")
 
 
 @pytest.mark.asyncio
-async def test_the_repair_sets_the_team_and_a_kept_owner_keeps_its_team(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_the_repair_gives_the_case_to_the_team_alone_and_a_kept_owner_keeps_its_team(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from datetime import UTC, datetime
 
-    _sweep(
-        monkeypatch, owner_of.Route(CLOUD, "asset group: Payments servers (1 of 1 affected assets)", team=PAYMENTS), []
-    )
+    from app.models.ctem_case import CtemCaseEvent
+
+    _sweep(monkeypatch, owner_of.Route(None, "asset group: Payments servers (1 of 1 affected assets)", team=PAYMENTS), [])
     case = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4(), owner_user_id=SAM, owner_group_id=None)
     db = Session([case], [])
     assert await owner_of.route_open_cases(cast("Any", db), now=datetime.now(UTC)) == 1
-    assert case.owner_user_id == CLOUD and case.owner_group_id == PAYMENTS.id
+    # One owner (#5271): the team, the person cleared.
+    assert case.owner_user_id is None and case.owner_group_id == PAYMENTS.id
+    events = [r for r in db.added if isinstance(r, CtemCaseEvent)]
+    assert [(e.from_value, e.to_value) for e in events] == [(str(SAM), f"group:{PAYMENTS.id}")]
 
     _sweep(monkeypatch, owner_of.Route(), [])
     team = uuid.uuid4()
-    kept = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4(), owner_user_id=SAM, owner_group_id=team)
+    kept = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4(), owner_user_id=None, owner_group_id=team)
     db = Session([kept], [])
     assert await owner_of.route_open_cases(cast("Any", db), now=datetime.now(UTC)) == 0
-    assert kept.owner_group_id == team and db.added == []
+    assert kept.owner_group_id == team and kept.owner_user_id is None and db.added == []
 
 
 # --- #3892: no owner event when nothing changed -----------------------------------------

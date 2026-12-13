@@ -104,7 +104,7 @@ def test_an_inferred_primary_asset_link_caps_a_coverage_gap_at_p3() -> None:
 def test_the_case_view_skips_coverage_members_for_cve_enrichment() -> None:
     source = inspect.getsource(cases_source)
     assert "s.trigger_path not in COVERAGE_PATHS" in source
-    assert "{} if s.trigger_path in COVERAGE_PATHS else signal_own_facts(s.evidence)" in source
+    assert "{} if s.trigger_path in COVERAGE_PATHS else signal_own_facts(s.evidence, s.decision)" in source
 
 
 # ── fix 6: a signal source named as a missing inventory source ──

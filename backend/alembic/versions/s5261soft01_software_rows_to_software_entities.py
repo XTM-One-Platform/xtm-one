@@ -26,7 +26,7 @@ pass finds no typed row and changes nothing. No lock-taking DDL on a live
 table: the one table created is new, with no foreign key.
 
 Revision ID: s5261soft01
-Revises: u5251orggrp01
+Revises: s5329relev01
 Create Date: 2026-12-13 09:40:00.000000
 """
 
@@ -46,7 +46,7 @@ from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 revision: str = "s5261soft01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "u5251orggrp01"
+down_revision: str | Sequence[str] | None = "s5329relev01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -226,7 +226,8 @@ def upgrade() -> None:
             elif plan["action"] == "cpe":
                 conn.execute(
                     sa.text(
-                        "UPDATE organization_software SET cpe_override = :cpe, cpe = :cpe, cpe_state = 'override', "
+                        "UPDATE organization_software SET cpe_override = CAST(:cpe AS VARCHAR), "
+                        "cpe = CAST(:cpe AS VARCHAR), cpe_state = 'override', "
                         "updated_at = now() WHERE id = :id AND cpe_override = '' AND cpe = ''"
                     ),
                     {"id": plan["software_id"], "cpe": plan["cpe"]},
@@ -267,9 +268,10 @@ def downgrade() -> None:
         conn.execute(
             sa.text(
                 "INSERT INTO inventory_entries (id, organization_id, kind, position, name, data, created_at, "
-                "updated_at) SELECT :id, :org, 'software', :position, :name, CAST(:data AS JSONB), now(), now() "
-                "WHERE NOT EXISTS (SELECT 1 FROM inventory_entries WHERE organization_id = :org "
-                "AND kind = 'software' AND position = :position)"
+                "updated_at) SELECT CAST(:id AS UUID), CAST(:org AS UUID), 'software', CAST(:position AS INTEGER), "
+                "CAST(:name AS VARCHAR), CAST(:data AS JSONB), now(), now() "
+                "WHERE NOT EXISTS (SELECT 1 FROM inventory_entries WHERE organization_id = CAST(:org AS UUID) "
+                "AND kind = 'software' AND position = CAST(:position AS INTEGER))"
             ),
             {
                 "id": str(uuid.uuid4()),

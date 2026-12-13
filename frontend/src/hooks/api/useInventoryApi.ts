@@ -187,7 +187,7 @@ export interface SoftwareDetail extends SoftwareSummary {
 export type SoftwareFilterKey = "type" | "origin" | "source" | "cpe_state";
 
 /** The server filters of the asset group list, each a facet of its filter panel (`GET /asset-groups/facets`, #5261). */
-export type AssetGroupFilterKey = "source" | "environment" | "internet_facing" | "owner";
+export type AssetGroupFilterKey = "source" | "environment" | "internet_facing";
 
 const KEY = ["organization-assets"] as const;
 
@@ -435,6 +435,8 @@ export interface AssetFinding {
   kind: string;
   severity: string | null;
   state: "open" | "fixed";
+  /** When its source stopped reporting it (#5287); null while open. */
+  fixed_at: string | null;
   title: string | null;
   source_link: string | null;
   first_seen_at: string | null;

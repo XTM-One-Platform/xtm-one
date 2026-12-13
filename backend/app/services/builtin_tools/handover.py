@@ -1851,7 +1851,7 @@ def format_self_fanout_prompt(*, has_peers: bool) -> str:
 
 #: The tag of a peer in a legacy handover map: no peer has a type, so each
 #: one runs every handover type the turn offers.
-LEGACY_HANDOVER_TAG = "ANY"
+EVERY_TYPE_TAG = "ANY"
 
 #: The tool the model reaches a peer of each handover type through.
 HANDOVER_TOOL_NAMES: Mapping[str, str] = {
@@ -1862,7 +1862,7 @@ HANDOVER_TOOL_NAMES: Mapping[str, str] = {
 TOOL_HANDOVER_TYPES: tuple[str, ...] = tuple(HANDOVER_TOOL_NAMES)
 
 #: The order a legacy peer's tools are named in.
-_LEGACY_TOOL_ORDER: tuple[str, ...] = ("consult", "delegate", "transfer")
+_TOOL_ORDER: tuple[str, ...] = ("consult", "delegate", "transfer")
 
 
 def offered_handover_types(
@@ -1909,7 +1909,7 @@ def peer_handover_type(type_map: Mapping[str, str] | None, agent_id: str) -> str
     for a peer of several types, ``peer_handover_types``).
     """
     types = peer_handover_types(type_map, agent_id)
-    return next((h_type for h_type in _LEGACY_TOOL_ORDER if h_type in types), None)
+    return next((h_type for h_type in _TOOL_ORDER if h_type in types), None)
 
 
 def peer_tool_types(
@@ -1997,12 +1997,12 @@ def handover_peer_tag(
         types = peer_tool_types(type_map, agent_id, offered) or (
             frozenset(TOOL_HANDOVER_TYPES) if legacy else peer_handover_types(type_map, agent_id)
         )
-        tools = [f"`{HANDOVER_TOOL_NAMES[h_type]}`" for h_type in _LEGACY_TOOL_ORDER if h_type in types]
+        tools = [f"`{HANDOVER_TOOL_NAMES[h_type]}`" for h_type in _TOOL_ORDER if h_type in types]
         listed = ", ".join(tools[:-1])
         tag = (
-            LEGACY_HANDOVER_TAG
+            EVERY_TYPE_TAG
             if legacy or len(types) == len(TOOL_HANDOVER_TYPES)
-            else "|".join(h_type.upper() for h_type in _LEGACY_TOOL_ORDER if h_type in types)
+            else "|".join(h_type.upper() for h_type in _TOOL_ORDER if h_type in types)
         )
         return tag, f"Use {listed} or {tools[-1]}." if listed else f"Use {tools[-1]}."
     h_type = peer_handover_type(type_map, agent_id) or "delegate"

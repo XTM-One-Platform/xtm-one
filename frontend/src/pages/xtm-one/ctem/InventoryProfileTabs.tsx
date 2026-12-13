@@ -16,6 +16,7 @@ import { useToast } from "@/components/ui/toast";
 import { useAuth } from "@/hooks/useAuth";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useAssetGroupFacets, useAssetGroups, useDeleteAssetGroups, type AssetGroupFilterKey, type AssetGroupRecord } from "@/hooks/api/useInventoryApi";
+import { useAssetGroupOwners } from "@/hooks/api/useAssetOwnersApi";
 import { useMediaQuery } from "@/hooks/useCompactToolbar";
 import { useFormatter } from "@/i18n";
 import { readTableState } from "@/lib/data-table-state";
@@ -26,6 +27,7 @@ import { assetFieldLabel, assetGroupPath, sourceLabel } from "./inventory";
 import { deletableRows, isSyncedRow } from "./inventory-entries";
 import { InventoryEntryDialog, type EntryDialogMode } from "./InventoryEntryDialog";
 import { SourceLogo } from "./inventory-icons";
+import { ownerDetail, ownerName } from "./AssetOwner";
 
 /** The page header's Add of the Assets and Asset groups tabs (UX round 1 on #1375, B1): one add request the tab answers. */
 export type AddRequest = { open: boolean; onClose: () => void };
@@ -41,11 +43,12 @@ const label = (labels: Record<string, string>, value: string) => labels[value] ?
 
 const GROUPS_URL_KEY = "g_";
 
-/** The facets of the filter panel, in its order (`GET /asset-groups/facets`, #5261). */
-const GROUP_FACET_KEYS: readonly AssetGroupFilterKey[] = ["source", "environment", "internet_facing", "owner"];
+/** The facets of the filter panel, in its order (`GET /asset-groups/facets`, #5261). No Owner facet: the Owner
+ * column shows the owner set on the group (#5310), never the synced owner text a facet would count. */
+const GROUP_FACET_KEYS: readonly AssetGroupFilterKey[] = ["source", "environment", "internet_facing"];
 
 /** The headings of the panel's facets. @i18n-keys */
-const GROUP_FACET_LABELS = { source: "Source", environment: "Environment", internet_facing: "Exposure", owner: "Owner" } as const satisfies Record<AssetGroupFilterKey, string>;
+const GROUP_FACET_LABELS = { source: "Source", environment: "Environment", internet_facing: "Exposure" } as const satisfies Record<AssetGroupFilterKey, string>;
 
 export function AssetGroupsTab({ add }: { add: AddRequest }) {
   const { t_i18n, intl } = useFormatter();
@@ -79,6 +82,10 @@ export function AssetGroupsTab({ add }: { add: AddRequest }) {
   const [toDelete, setToDelete] = useState<string[] | null>(null);
   const keyOf = (g: AssetGroupRecord) => g.id;
   const selectedGroups = groups.filter((g) => selected.includes(g.id));
+  // The owner set on each group (#5310), read in one call for the page: the group page's owner, never the text a
+  // source synced (that text is only a suggestion, in the Suggested owners card).
+  const owners = useAssetGroupOwners(groups.map((g) => g.id));
+  const ownerOf = (g: AssetGroupRecord) => ownerName(owners.data?.items[g.id] ?? null, t_i18n);
 
   const onDelete = () => {
     if (!toDelete) return;
@@ -126,9 +133,15 @@ export function AssetGroupsTab({ add }: { add: AddRequest }) {
     {
       key: "owner",
       header: "Owner",
-      cell: (g) => <TruncatedText text={g.owner} className="max-w-[12rem]" />,
-      csv: (g) => g.owner,
-      sortValue: (g) => g.owner.toLowerCase(),
+      cell: (g) => {
+        if (owners.isError) return <span className="text-default-secondary">{t_i18n("Owner unknown")}</span>;
+        if (owners.isLoading) return null;
+        const name = ownerOf(g);
+        if (!name) return <span className="text-default-secondary">{t_i18n("No owner")}</span>;
+        return <TruncatedText text={name} tip={ownerDetail(owners.data?.items[g.id], t_i18n) || undefined} className="max-w-[12rem]" />;
+      },
+      csv: (g) => ownerOf(g),
+      sortValue: (g) => ownerOf(g).toLowerCase(),
       hideable: true,
       hideBelow: "4xl",
     },
@@ -228,7 +241,7 @@ export function AssetGroupsTab({ add }: { add: AddRequest }) {
             }
           : undefined
       }
-      searchFields={(g) => [g.name, g.description, g.owner, ...g.tags]}
+      searchFields={(g) => [g.name, g.description, ownerOf(g), ...g.tags]}
       searchPlaceholder={t_i18n("Search...")}
       noFilters="the asset group facets beside the table (or behind the Filters button) are the filter"
       urlKey={GROUPS_URL_KEY}

@@ -1168,6 +1168,11 @@ def _cvss_origin(issue: rules.SourceIssue) -> dict[str, str]:
     }
 
 
+def _epss_origin(issue: rules.SourceIssue) -> dict[str, str]:
+    """#5323: the source of an issue row's EPSS (opencti, advisory, opencrq), only when it knows one and has a score."""
+    return {"epss_source": issue.epss_source} if issue.epss is not None and issue.epss_source else {}
+
+
 def _closed_case_member(out: dict[str, Any], state: str | None) -> dict[str, Any]:
     """A member of a closed case reads ``open: false`` (#5169), its source's word kept as ``open_at_source``.
 
@@ -1208,6 +1213,7 @@ def _visible_issue(
                         "cvss": issue.cvss,
                         **_cvss_origin(issue),
                         "epss": issue.epss,
+                        **_epss_origin(issue),
                     }
                 )
         return out
@@ -1221,6 +1227,7 @@ def _visible_issue(
         "cvss": issue.cvss,
         **_cvss_origin(issue),
         "epss": issue.epss,
+        **_epss_origin(issue),
         "kev": issue.kev,
         "assets": list(issue.assets),
         # #4295: the other names of each inventory asset, folded to its one row.
@@ -1428,7 +1435,7 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "state": case.state,
         "state_since": case.state_since.isoformat() if case.state_since else None,
         "owner_user_id": str(case.owner_user_id) if case.owner_user_id else None,
-        # The platform group owning the case as a team (#2577); the person owner is its lead.
+        # The platform group owning the case as a team (#2577); ``owner_user_id`` is then None (#5271).
         "owner_group_id": str(gid) if (gid := getattr(case, "owner_group_id", None)) else None,
         "due_at": case.due_at.isoformat() if case.due_at else None,
         "accepted_reason": case.accepted_reason,
@@ -1466,6 +1473,8 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "max_cvss_version": agg["max_cvss_version"] if agg["max_cvss"] is not None else None,
         "max_cvss_source": agg["max_cvss_source"] if agg["max_cvss"] is not None else None,
         "max_epss": agg["max_epss"],
+        # #5323: where max_epss was read (opencti, advisory, opencrq), null with it.
+        "max_epss_source": agg["max_epss_source"] if agg["max_epss"] is not None else None,
         # #4362: the highest advisory severity of the members (low ... critical), shown when no CVSS is
         # known, and whether every member is a development dependency; null with restricted details.
         "max_severity": None if without_details else agg["max_severity"],
@@ -2251,6 +2260,7 @@ def list_for_viewer(
     owner_group_ids: Iterable[str] = (),
     asset_names: Iterable[str] | None = None,
     open_only: bool = False,
+    owner_group_id: str | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """One page of the cases this viewer sees and their counts by state.
 
@@ -2263,6 +2273,7 @@ def list_for_viewer(
     trigger paths, ``none`` the cases with no visible signal (#2556); like *state*,
     it narrows the page, not the counts by state. *owner_user_id* also keeps the
     cases a team owns when *owner_group_ids* (that person's groups) holds the team (#2577).
+    *owner_group_id* keeps the cases that team owns (#5271).
     A demo case (#3475) is on the page when the caller listed it, never in the counts.
     *asset_names* (#5204) keeps the cases one of whose visible issues names one of those assets: the cases of
     an asset group, each case once, the counts included. *open_only* keeps every case not resolved; like
@@ -2290,6 +2301,8 @@ def list_for_viewer(
         rows = [r for r in rows if r["state"] != "resolved"]
     if owner_user_id:
         rows = [r for r in rows if r["owner_user_id"] == owner_user_id or r.get("owner_group_id") in teams]
+    if owner_group_id:
+        rows = [r for r in rows if r.get("owner_group_id") == owner_group_id]
     if priority:
         rows = [r for r in rows if r["priority"] == priority]
     if signal_type:

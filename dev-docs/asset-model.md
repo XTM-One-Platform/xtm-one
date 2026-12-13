@@ -149,7 +149,10 @@ the readers move to the references.
 Reading and setting it: `POST /organization-context/assets/owners/effective` `{asset_ids}` (at most 500, any
 inventory reader) answers each asset's effective owner with its origin (`asset`, `asset_group` with `via_group`,
 `default`) and its contributors, each named (a person's full name and email, a team's name and member count);
-`GET /organization-context/asset-groups/{id}/owner` answers the owner set on a group. An administrator sets or clears
+`GET /organization-context/asset-groups/{id}/owner` answers the owner set on a group, and
+`POST /organization-context/asset-groups/owners` `{group_ids}` (at most 500, any inventory reader) the owner set on
+each group of a list page (`null` when none), which the Asset groups list shows, exports, sorts and searches (#5310):
+the owner text a source synced on a group is a suggestion only, never shown as its owner. An administrator sets or clears
 one with `PUT /organization-context/assets/{id}/owner` (the asset by its id) or
 `PUT /organization-context/owners/{asset|asset_group}/{key}`, body `{user_id}` or `{group_id}` (empty clears). CTEM >
 Inventory shows the effective owner and its origin in the Owner column and on the asset and asset group pages for
@@ -532,8 +535,9 @@ and `asset_groups` into row writes (`apply_profile_lists`). Row API, administrat
   `cpe_state` as `{value, count}` lists, each count applying the search `q` and every other facet picked
   (OR within a facet, AND across), the filters `GET .../software` takes (`source` repeatable since #5261).
   `GET /api/v1/organization-context/asset-groups/facets` answers `source` (empty reads `manual`), `environment`,
-  `internet_facing` (none stored reads `unknown`) and `owner` the same way, and `GET .../asset-groups` takes them as
-  filters. The Software and Asset groups tabs draw these facets in the Assets tab's left panel, the top filter
+  and `internet_facing` (none stored reads `unknown`) the same way, and `GET .../asset-groups` takes them as
+  filters. No `owner` facet: the Owner column shows the owner set on the group (#5310), never the synced
+  `fields.owner` text. The Software and Asset groups tabs draw these facets in the Assets tab's left panel, the top filter
   dropdowns gone. A software import (OpenAEV security platforms) creates declared Software (`origin` `manual`,
   `sources` `[openaev]`), never a profile row. `POST .../software` (Add a software, administrators) takes an optional
   `version`, stored as a version of the new software; the same vendor and product twice answers 409, and the form

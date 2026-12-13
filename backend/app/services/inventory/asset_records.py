@@ -2190,8 +2190,10 @@ async def group_detail(db: AsyncSession, organization_id: uuid.UUID, group: Orga
     return {**group_out(group), "member_count": int(count or 0)}
 
 
-#: The facets of the Asset groups tab's filter panel (#5261): the column or ``fields`` key of each.
-GROUP_FACET_FIELDS: tuple[str, ...] = ("source", "environment", "internet_facing", "owner")
+#: The facets of the Asset groups tab's filter panel (#5261): the column or ``fields`` key of each. No ``owner``:
+#: the tab's Owner column shows the owner set on the group (#5310), never the synced ``fields.owner`` text, so a
+#: facet on that text would offer values the column never shows.
+GROUP_FACET_FIELDS: tuple[str, ...] = ("source", "environment", "internet_facing")
 
 
 def _group_facet_column(name: str) -> Any:

@@ -33,7 +33,7 @@ organization's profile JSON (the settings win over a key the profile still
 holds), then drops the four tables.
 
 Revision ID: s5251domset01
-Revises: s5257mutekind01
+Revises: u5271oneowner01
 Create Date: 2026-12-13 01:55:00.000000
 """
 
@@ -48,7 +48,7 @@ from app.core.migration_ddl import DEFAULT_LOCK_TIMEOUT, set_lock_timeout, termi
 revision: str = "s5251domset01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "s5257mutekind01"
+down_revision: str | Sequence[str] | None = "u5271oneowner01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -121,21 +121,24 @@ _ENTRIES = "inventory_entries"
 # The rows of one profile list become entries of its kind, in order, unless that kind is already there.
 _COPY_ENTRIES = """
     INSERT INTO inventory_entries (id, organization_id, kind, position, name, data, created_at, updated_at)
-    SELECT gen_random_uuid(), p.organization_id, :kind, e.ord,
-           left(btrim(COALESCE(e.value ->> :name_key, '')), 200), e.value, p.created_at, p.updated_at
+    SELECT gen_random_uuid(), p.organization_id, CAST(:kind AS text), e.ord,
+           left(btrim(COALESCE(e.value ->> CAST(:name_key AS text), '')), 200), e.value, p.created_at, p.updated_at
     FROM organization_profiles p,
-         jsonb_array_elements(CASE WHEN jsonb_typeof(p.profile -> :field) = 'array'
-                                   THEN p.profile -> :field ELSE '[]'::jsonb END) WITH ORDINALITY AS e(value, ord)
+         jsonb_array_elements(CASE WHEN jsonb_typeof(p.profile -> CAST(:field AS text)) = 'array'
+                                   THEN p.profile -> CAST(:field AS text) ELSE '[]'::jsonb END)
+         WITH ORDINALITY AS e(value, ord)
     WHERE p.organization_id = :org AND jsonb_typeof(e.value) = 'object'
-      AND NOT EXISTS (SELECT 1 FROM inventory_entries x WHERE x.organization_id = p.organization_id AND x.kind = :kind)
+      AND NOT EXISTS (SELECT 1 FROM inventory_entries x
+                      WHERE x.organization_id = p.organization_id AND x.kind = CAST(:kind AS text))
 """
 
 # Then the list leaves the profile JSON: once its entries exist, or when it holds nothing.
 _STRIP_ENTRIES = """
     UPDATE organization_profiles p SET profile = p.profile - CAST(:field AS text)
-    WHERE p.organization_id = :org AND jsonb_typeof(p.profile -> :field) = 'array'
-      AND (jsonb_array_length(p.profile -> :field) = 0
-           OR EXISTS (SELECT 1 FROM inventory_entries x WHERE x.organization_id = p.organization_id AND x.kind = :kind))
+    WHERE p.organization_id = :org AND jsonb_typeof(p.profile -> CAST(:field AS text)) = 'array'
+      AND (jsonb_array_length(p.profile -> CAST(:field AS text)) = 0
+           OR EXISTS (SELECT 1 FROM inventory_entries x
+                      WHERE x.organization_id = p.organization_id AND x.kind = CAST(:kind AS text)))
 """
 
 # Downgrade: the entries of one kind written back as the profile list, in order.
@@ -143,9 +146,10 @@ _COPY_ENTRIES_BACK = """
     UPDATE organization_profiles p
     SET profile = p.profile || jsonb_build_object(CAST(:field AS text), (
         SELECT jsonb_agg(x.data ORDER BY x.position) FROM inventory_entries x
-        WHERE x.organization_id = p.organization_id AND x.kind = :kind))
+        WHERE x.organization_id = p.organization_id AND x.kind = CAST(:kind AS text)))
     WHERE p.organization_id = :org
-      AND EXISTS (SELECT 1 FROM inventory_entries x WHERE x.organization_id = p.organization_id AND x.kind = :kind)
+      AND EXISTS (SELECT 1 FROM inventory_entries x
+                  WHERE x.organization_id = p.organization_id AND x.kind = CAST(:kind AS text))
 """
 
 # Downgrade: the settings row merged back over its organization's profile.

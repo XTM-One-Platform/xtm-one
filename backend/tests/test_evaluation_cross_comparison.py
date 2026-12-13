@@ -534,7 +534,7 @@ async def test_every_evaluation_page_read_follows_the_cost_data_setting(monkeypa
 
 @pytest.mark.parametrize(
     ("key", "hidden"),
-    [("performance.cost.llm", True), ("cost_usd", True), ("performance.latency.wall_clock", False), (MICRO, False)],
+    [("performance.cost.llm", True), ("cost_usd", False), ("performance.latency.wall_clock", False), (MICRO, False)],
 )
 def test_only_cost_amounts_follow_the_cost_data_setting(monkeypatch, key, hidden):
     monkeypatch.setattr(app_settings, "observability_cost_data_enabled", False)
@@ -542,8 +542,8 @@ def test_only_cost_amounts_follow_the_cost_data_setting(monkeypatch, key, hidden
 
 
 @pytest.mark.parametrize("shown", [True, False], ids=["cost_data_shown", "cost_data_hidden"])
-def test_a_legacy_top_level_cost_follows_the_cost_data_setting(monkeypatch, shown):
+def test_a_top_level_cost_follows_the_cost_data_setting(monkeypatch, shown):
     monkeypatch.setattr(app_settings, "observability_cost_data_enabled", shown)
-    details = {"cost_usd": 0.4, "agent_duration_ms": 1200}
-    assert served_execution_details(details) == {"cost_usd": 0.4 if shown else None, "agent_duration_ms": 1200}
-    assert details["cost_usd"] == 0.4
+    details = {"performance.cost.llm": 0.4, "agent_duration_ms": 1200}
+    assert served_execution_details(details) == {"performance.cost.llm": 0.4 if shown else None, "agent_duration_ms": 1200}
+    assert details["performance.cost.llm"] == 0.4

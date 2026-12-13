@@ -349,7 +349,7 @@ async def test_a_read_shows_the_message_whole_with_everything_around_it(graph):
         ],
         mentions=[{"id": 0, "mentionText": "Bob", "mentioned": {"user": {"id": "user-bob", "displayName": "Bob"}}}],
         reactions=[
-            {"reactionType": "like", "user": {"user": {"id": "user-bob", "displayName": "Bob"}}},
+            {"reactionType": "\U0001f44d", "user": {"user": {"id": "user-bob", "displayName": "Bob"}}},
             {"reactionType": "\U0001f44d", "user": {"user": {"id": "user-carol", "displayName": None}}},
         ],
     )

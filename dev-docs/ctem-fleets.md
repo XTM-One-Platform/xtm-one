@@ -192,7 +192,10 @@ Common rules:
   with no open needs_human `ctem:` item of the case (a decision flagged stale
   by a retarget does not count), no armed `ctem-loop-reminder:` timer and no case event for
   `CTEM_CASE_STALL_HOURS` (default 6), once per stall window, and the owning
-  fleet re-runs its loop; every loop run ends on an ask to a named person with a
+  fleet re-runs its loop. A case no loop run worked for one window (in its
+  state for as long) is raised the same way whatever its case events, so a
+  run that ended on a refused gate card never leaves it silent while its
+  signals keep joining it; every loop run ends on an ask to a named person with a
   deadline, an armed reminder, or a terminal state. A deferred or not-validated
   answer records when to ask again and arms `ctem-loop-reminder:<case id>`. A
   case opened from a signal starts with an owner (`services/ctem_case_owner.py`):
