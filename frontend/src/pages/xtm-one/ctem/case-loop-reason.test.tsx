@@ -9,7 +9,7 @@ import type { CtemCaseRun } from "@/hooks/api/useCtemCasesApi";
 import { loopFleetOf, noSignalOrigin } from "./case-loop-reason";
 import { caseAutomations, caseSources, caseWork, filterTakesCase, listensToCases } from "./case-workers";
 import { CaseLoopProvider, CaseSectionReason } from "./CaseSectionReason";
-import { CaseTreatmentPlan } from "./CaseTreatmentPlan";
+import { CaseRisk } from "./CaseRisk";
 
 const SEEDED = { id: "f-loop", slug: "ctem-loop", is_builtin: true, is_archived: false, forked_from: null };
 
@@ -179,7 +179,7 @@ describe("CaseSectionReason", () => {
     renderWithProviders(
       <MemoryRouter>
         <CaseLoopProvider value={{ sources: { ...ALL, opencrq: false } }}>
-          <CaseTreatmentPlan plan={null} />
+          <CaseRisk risk={null} />
         </CaseLoopProvider>
       </MemoryRouter>,
     );
