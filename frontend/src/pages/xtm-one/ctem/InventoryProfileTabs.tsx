@@ -2,10 +2,12 @@
 
 /**
  * The Asset groups tab of CTEM > Inventory (#1178). The asset groups are rows of their own table since #1543 (`GET /asset-groups`, written one
- * row API call per group). The list is short, so search, filters and export run in the page. A row opens the group's
- * page (#1556): its fields and its member assets; the Assets column counts them from the membership index.
+ * row API call per group). The list is short, so search and export run in the page; its filters are the Assets tab's
+ * left filter panel (#5261), counted and applied on the server. A row opens the group's page (#1556): its fields and
+ * its member assets; the Assets column counts them from the membership index.
  */
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DataTable, TOOLBAR_CONTROL_HEIGHT, type DataTableColumn } from "@/components/ui/data-table";
@@ -13,10 +15,14 @@ import { OverflowMenu } from "@/components/ui/overflow-menu";
 import { useToast } from "@/components/ui/toast";
 import { useAuth } from "@/hooks/useAuth";
 import { TruncatedText } from "@/components/ui/truncated-text";
-import { useAssetGroups, useDeleteAssetGroups, type AssetGroupRecord } from "@/hooks/api/useInventoryApi";
+import { useAssetGroupFacets, useAssetGroups, useDeleteAssetGroups, type AssetGroupFilterKey, type AssetGroupRecord } from "@/hooks/api/useInventoryApi";
 import { useAssetGroupOwners } from "@/hooks/api/useAssetOwnersApi";
+import { useMediaQuery } from "@/hooks/useCompactToolbar";
 import { useFormatter } from "@/i18n";
+import { readTableState } from "@/lib/data-table-state";
 import { formatCount } from "@/lib/number-format";
+import { FACETS_BESIDE_QUERY } from "./AssetFacetSidebar";
+import { ListFacetSidebar, ListFacetsButton, type ListFacet } from "./ListFacetSidebar";
 import { assetFieldLabel, assetGroupPath, sourceLabel } from "./inventory";
 import { deletableRows, isSyncedRow } from "./inventory-entries";
 import { InventoryEntryDialog, type EntryDialogMode } from "./InventoryEntryDialog";
@@ -35,11 +41,39 @@ const GROUP_EXPOSURE_LABELS = { yes: "Internet-facing", no: "Not internet-facing
 /** A known value's label (translated by the caller), else the value as stored. */
 const label = (labels: Record<string, string>, value: string) => labels[value] ?? value;
 
+const GROUPS_URL_KEY = "g_";
+
+/** The facets of the filter panel, in its order (`GET /asset-groups/facets`, #5261). */
+const GROUP_FACET_KEYS: readonly AssetGroupFilterKey[] = ["source", "environment", "internet_facing", "owner"];
+
+/** The headings of the panel's facets. @i18n-keys */
+const GROUP_FACET_LABELS = { source: "Source", environment: "Environment", internet_facing: "Exposure", owner: "Owner" } as const satisfies Record<AssetGroupFilterKey, string>;
+
 export function AssetGroupsTab({ add }: { add: AddRequest }) {
   const { t_i18n, intl } = useFormatter();
   const { toast } = useToast();
   const { isAdmin } = useAuth();
-  const { data, isLoading, isError, refetch } = useAssetGroups();
+  const [searchParams] = useSearchParams();
+  const table = readTableState(searchParams, GROUPS_URL_KEY, { sort: null, pageSize: 50 });
+  const picked = Object.fromEntries(GROUP_FACET_KEYS.map((key) => [key, table.filters[key] ?? []])) as Record<AssetGroupFilterKey, string[]>;
+  const { data, isLoading, isError, refetch } = useAssetGroups({ filters: picked });
+  const counts = useAssetGroupFacets(picked);
+  // Beside the table only where both fit, as on the Assets tab; below, behind a Filters button of the toolbar.
+  const facetsBeside = useMediaQuery(FACETS_BESIDE_QUERY, true);
+  const facets: ListFacet[] = GROUP_FACET_KEYS.map((key) => ({
+    key,
+    label: GROUP_FACET_LABELS[key],
+    valueLabel: (value: string) =>
+      key === "source"
+        ? sourceLabel(t_i18n, value)
+        : key === "internet_facing"
+          ? t_i18n(label(GROUP_EXPOSURE_LABELS, value))
+          : key === "environment"
+            ? assetFieldLabel(t_i18n, "environment", value)
+            : value,
+    leading: key === "source" ? (value: string) => <SourceLogo source={value} /> : undefined,
+  }));
+  const panel = { facets, counts: counts.data, picked, prefix: GROUPS_URL_KEY, testId: "ctem-inventory-group-facets" };
   const remove = useDeleteAssetGroups();
   const groups = (data?.items ?? []).filter((g) => g.name.trim());
   const [selected, setSelected] = useState<string[]>([]);
@@ -155,7 +189,11 @@ export function AssetGroupsTab({ add }: { add: AddRequest }) {
 
   return (
     <>
+    <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
+    {facetsBeside && <ListFacetSidebar {...panel} fitBeside />}
+    <div className="min-w-0 flex-1">
     <DataTable<AssetGroupRecord>
+      toolbarLead={facetsBeside ? undefined : <ListFacetsButton {...panel} />}
       rows={groups}
       columns={columns}
       rowKey={keyOf}
@@ -204,11 +242,8 @@ export function AssetGroupsTab({ add }: { add: AddRequest }) {
       }
       searchFields={(g) => [g.name, g.description, ownerOf(g), ...g.tags]}
       searchPlaceholder={t_i18n("Search...")}
-      filters={[
-        { key: "exposure", label: "Exposure", values: (g: AssetGroupRecord) => [t_i18n(label(GROUP_EXPOSURE_LABELS, g.internet_facing))] },
-        { key: "environment", label: "Environment", values: (g: AssetGroupRecord) => (g.environment ? [assetFieldLabel(t_i18n, "environment", g.environment)] : []) },
-      ]}
-      urlKey="g_"
+      noFilters="the asset group facets beside the table (or behind the Filters button) are the filter"
+      urlKey={GROUPS_URL_KEY}
       storageKey="ctem-inventory-asset-groups"
       exportName="ctem-inventory-asset-groups"
       isLoading={isLoading && !data}
@@ -217,6 +252,8 @@ export function AssetGroupsTab({ add }: { add: AddRequest }) {
       emptyLabel={t_i18n("No asset group yet. Add a source to the inventory to fill it.")}
       rowTestId="ctem-inventory-group-row"
     />
+    </div>
+    </div>
     <InventoryEntryDialog
       section="asset_groups"
       mode={dialog ?? (add.open ? { kind: "add" } : null)}
