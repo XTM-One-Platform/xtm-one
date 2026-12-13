@@ -16,7 +16,6 @@ import {
   isInventoryTab,
   parseProfileCard,
   parseProfileTab,
-  profileCardHref,
   profileFieldHref,
   profileTabOfPath,
   profileTabPath,
@@ -51,7 +50,7 @@ describe("organization profile tabs", () => {
     expect(PROFILE_CARD_TAB.context_injection).toBe("organization");
     expect(PROFILE_CARD_TAB.identity).toBe("organization");
     expect(PROFILE_CARD_TAB.risk_appetite).toBe("risk");
-    expect(PROFILE_CARD_TAB.ticketing_targets).toBe("risk");
+    expect(PROFILE_CARD_TAB.ticketing).toBe("risk");
   });
 
   it("puts every tab to use and every field on a known card", () => {
@@ -63,8 +62,7 @@ describe("organization profile tabs", () => {
   it("reads a contract path or a form key", () => {
     expect(tabOfField("risk_appetite.approval_threshold")).toBe("risk");
     expect(tabOfField("approval_threshold")).toBe("risk");
-    // #5258: the ticket behaviours are no profile field.
-    expect(tabOfField("ticketing.project")).toBeNull();
+    expect(tabOfField("ticketing.project")).toBe("risk");
     expect(tabOfField("sector")).toBe("organization");
     // The PIRs are the Intelligence policy's of CTEM > Inventory (#2435).
     expect(tabOfField("pir_ids")).toBe("exposure");
@@ -105,7 +103,7 @@ describe("organization profile tabs", () => {
     expect(profileFieldHref("sector")).toBe("/settings/organization?card=identity");
     // Risk and response moved to CTEM > Cases > Configuration (#5131), split in Risk and Response (#5151).
     expect(profileFieldHref("risk_appetite.approval_threshold")).toBe("/ctem/cases/configuration/risk?card=risk_appetite");
-    expect(profileCardHref("ticketing_targets")).toBe("/ctem/cases/configuration/response?card=ticketing_targets");
+    expect(profileFieldHref("ticketing.project")).toBe("/ctem/cases/configuration/response?card=ticketing");
     expect(RETIRED_RISK_PATH).toBe("/settings/organization/profile/risk");
     expect(profileFieldHref("enterprise_knowledge")).toBe("/settings/organization?card=enterprise_knowledge");
     expect(profileFieldHref("nope")).toBe("/settings/organization");

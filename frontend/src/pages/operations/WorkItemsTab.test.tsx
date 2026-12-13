@@ -431,7 +431,7 @@ describe("Work Items list rows", () => {
       base({
         id: "impact",
         title: "Ship the switch",
-        context: context({ agents: [ea], kind: "skill", instructions: null }),
+        context: context({ agents: [ea], kind: "skill", instructions: null, inferred: false }),
       } as Partial<WorkItem>),
       base({ id: "plain", title: "Plain item", context: context(null) } as Partial<WorkItem>),
     ];

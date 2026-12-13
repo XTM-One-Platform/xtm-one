@@ -68,7 +68,7 @@ For deployments where XTM One and the platforms share an internal network, you c
 |---|---|
 | `OPENCTI_API_URL` | Call the OpenCTI API, fetch its signing keys and send its callbacks on this internal URL instead of the registered public URL |
 | `OPENAEV_API_URL` | Same, for OpenAEV |
-| `OPENCRQ_API_URL` | Same, for OpenCRQ. The pre-rename name `OPENGRC_API_URL` is no longer read - see [Upgrade](upgrade.md#removed-environment-variables) |
+| `OPENCRQ_API_URL` | Same, for OpenCRQ. The pre-rename name `OPENGRC_API_URL` is still read, with a deprecation warning in the logs, until 2026-12-31 - see [Upgrade](upgrade.md#deprecated-environment-variables) |
 
 !!! note "Links stay on the public URL"
     The override is only where XTM One calls the platform. Every link a person is given - the "Open in ..." links of the platform tools, the platform URL the agents build their links from, the links in their answers, `trigger.platform_url` in an assignment prompt - is on the registered public URL, the one a browser reaches. A link the agent writes on the internal URL (from a conversation older than the upgrade, for example) is shown on the public URL too, except inside code blocks, which are left as written. With `URL_GUARD_ENABLED=false` the answers are left as written.

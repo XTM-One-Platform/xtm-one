@@ -1212,6 +1212,7 @@ const AUDIT_ENTITY_LABELS = {
   agent_account: "Agent account",
   agent_config_version: "Agent config version",
   agent_delegations: "Agent delegations",
+  agent_group: "Flow", // legacy alias for historical audit entries
   agent_memory: "Agent memory",
   agent_persona_version: "Persona version",
   agent_skill: "Agent skill",
@@ -1223,6 +1224,9 @@ const AUDIT_ENTITY_LABELS = {
   browser_profile: "Browser profile",
   channel_bot: "Channel Bot",
   chat_tool_calls: "Chat tool calls",
+  concierge_cycle: "Platform Health cycle", // legacy alias for historical audit entries
+  concierge_pet: "Platform Health pet", // legacy alias for historical audit entries
+  concierge_settings: "Platform Health settings", // legacy alias for historical audit entries
   health_cycle: "Platform Health cycle",
   health_pet: "Platform Health pet",
   health_settings: "Platform Health settings",

@@ -14,7 +14,7 @@ One dedicated MCP endpoint per platform:
 | `https://<your-xtm-one>/mcp/openaev` | OpenAEV | Adversarial exposure validation: scenarios, simulations, payloads, injects, atomic tests, expectations, findings, vulnerabilities, assets, media content, lessons learned, reports |
 | `https://<your-xtm-one>/mcp/opencrq` | OpenCRQ | Governance, risk & compliance: frameworks, requirements, control capabilities, compliance assessments, risk scenarios, attack outcomes, CRQ financial summaries, assets, vulnerability findings and posture, CVE search, threats, treatment plans, budget reviews, risk dashboard |
 
-All endpoints use the MCP **Streamable HTTP** transport, the modern standard supported by all major MCP clients, and speak the protocol revision 2026-07-28 only: a request naming an earlier revision (2025-11-25, 2025-06-18, 2025-03-26), an `initialize` handshake or a JSON-RPC batch is refused. A call from a web page is accepted only from the platform's own address or one listed in `CORS_ORIGINS`; desktop, command-line and hosted clients send no such origin and are not concerned.
+All endpoints use the MCP **Streamable HTTP** transport, the modern standard supported by all major MCP clients, and speak the protocol revisions 2026-07-28, 2025-11-25, 2025-06-18 and 2025-03-26: your client gets the revision it asks for. A call from a web page is accepted only from the platform's own address or one listed in `CORS_ORIGINS`; desktop, command-line and hosted clients send no such origin and are not concerned.
 
 ## Availability
 

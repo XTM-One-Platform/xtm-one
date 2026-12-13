@@ -2,8 +2,8 @@
 
 /**
  * The Jira-only part of Settings > Organization > CTEM case sync (#4899): the project's own fields
- * set per case severity (`sync.field_map`, #4483) and the default assignee of new tickets
- * (`sync.assignee`). Read view: two tiles. Edit view: one row per mapped field (the
+ * set per case severity (`ticketing.sync.field_map`, #4483) and the default assignee of new tickets
+ * (`ticketing.sync.assignee`). Read view: two tiles. Edit view: one row per mapped field (the
  * create-screen custom fields the backend reads from the project, each severity a pick among the
  * field's values, or text for a free field) and a searchable picker of the project's assignable
  * users. Part of the whole-profile form: nothing is written until the profile is saved; a refusal

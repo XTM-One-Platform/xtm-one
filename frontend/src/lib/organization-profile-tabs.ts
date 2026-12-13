@@ -41,10 +41,11 @@ export const CASES_RESPONSE_PATH = `${CASES_CONFIGURATION_PATH}/response`;
 export const RISK_TAB_CARDS = ["risk_appetite"] as const satisfies readonly ProfileCard[];
 
 /**
- * The cards of the Response tab of CTEM > Cases > Configuration (#5151, #5258): the ticket behaviours, one per team
- * and the Default (TicketBehaviorsSection, no profile field: the key is the link a fleet's Ticketing row lands on).
+ * The cards of the Response tab of CTEM > Cases > Configuration (#5151): who owns a case and who decides it, and how
+ * its tickets behave. The ticket behaviour is the profile form's `ticketing` card, moved from Risk and response; the
+ * named ticketing targets and their routing (#5153) follow it as their own card.
  */
-export const RESPONSE_TAB_CARDS = ["ticketing_targets"] as const satisfies readonly ProfileCard[];
+export const RESPONSE_TAB_CARDS = ["ticketing", "ticketing_targets"] as const satisfies readonly ProfileCard[];
 
 /** The tab names (at most three words). @i18n-keys */
 export const PROFILE_TAB_LABELS = {
@@ -59,7 +60,8 @@ export const PROFILE_TAB_LABELS = {
 export const PROFILE_CARD_TAB = {
   identity: "organization",
   risk_appetite: "risk",
-  // The ticket behaviours (#5258, formerly the ticketing targets of #5153): a link lands on the Response tab.
+  ticketing: "risk",
+  // The named ticketing targets and their routing (#5153): their own card, so a link lands on it (UX r1 B2 of #5199).
   ticketing_targets: "risk",
   primary_assets: "business",
   shipped_products: "business",
@@ -95,6 +97,7 @@ export const INVENTORY_CARD_PATH: Partial<Record<ProfileCard, string>> = {
   evidence_health: CASES_CONFIGURATION_PATH,
   // Risk and response moved from Settings to CTEM > Cases > Configuration (#5131), then split in Risk and Response (#5151).
   risk_appetite: CASES_RISK_PATH,
+  ticketing: CASES_RESPONSE_PATH,
   ticketing_targets: CASES_RESPONSE_PATH,
   asset_groups: "/ctem/inventory/asset-groups",
 };
@@ -124,6 +127,7 @@ export const PROFILE_FIELD_CARD = {
   risk_appetite: "risk_appetite",
   annual_loss_threshold: "risk_appetite",
   approval_threshold: "risk_appetite",
+  ticketing: "ticketing",
   pir_ids: "intelligence_policy",
   pir_names: "intelligence_policy",
   primary_assets: "primary_assets",
@@ -142,13 +146,13 @@ export const PROFILE_FIELD_CARD = {
   tracked_organizations: "tracked_organizations",
 } as const satisfies Record<string, ProfileCard>;
 
-/** The card of a field, by form key or contract path ("risk_appetite.approval_threshold"); null when unknown. */
+/** The card of a field, by form key or contract path ("risk_appetite.approval_threshold", "ticketing.project"); null when unknown. */
 function cardOfField(path: string): ProfileCard | null {
   const fields = PROFILE_FIELD_CARD as Record<string, ProfileCard>;
   return fields[path] ?? fields[path.split(".").pop() ?? ""] ?? fields[path.split(".")[0]] ?? null;
 }
 
-/** The tab of a field, by form key or contract path ("risk_appetite.approval_threshold"); null when unknown. */
+/** The tab of a field, by form key or contract path ("risk_appetite.approval_threshold", "ticketing.project"); null when unknown. */
 export function tabOfField(path: string): ProfileTab | null {
   const card = cardOfField(path);
   return card ? PROFILE_CARD_TAB[card] : null;

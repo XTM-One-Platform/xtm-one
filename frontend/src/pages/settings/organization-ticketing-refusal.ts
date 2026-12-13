@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The save refusal of the ticketing project (#2887 UX B1): a ticket behaviour save (#5258) answers 422 with
- * `detail: {field: "project", code, project, message}` (backend ctem_ticketing.target_problem). The
- * dialog draws it on the Project field in the reader's language, by its code, never the backend English,
- * the field path or the Jira permission names.
+ * The save refusal of the ticketing project (#2887 UX B1): the organization profile PUT answers 422 with
+ * `detail: {field: "ticketing.project", code, project, message}` (backend ctem_ticketing.target_problem).
+ * The form draws it on the Ticketing project field in the reader's language, by its code, never the
+ * backend English, the field path or the Jira permission names.
  */
 import type { useFormatter } from "@/i18n";
 
@@ -20,13 +20,13 @@ export function ticketingRefusalOf(error: unknown): TicketingRefusal | null {
   const detail = (error as { detail?: unknown } | null)?.detail;
   if (!detail || typeof detail !== "object") return null;
   const { field, code, project } = detail as { field?: unknown; code?: unknown; project?: unknown };
-  if (field !== "project" && field !== "repository") return null;
+  if (field !== "ticketing.project") return null;
   return { code: typeof code === "string" ? code : "", project: typeof project === "string" ? project : "" };
 }
 
 /**
- * A save refusal of the CTEM case sync's Jira field map or assignee (#4899, #5258): `detail.field` is
- * `sync.field_map.<field id>[.<severity>]` or `sync.assignee` (backend
+ * A save refusal of the CTEM case sync's Jira field map or assignee (#4899): `detail.field` is
+ * `ticketing.sync.field_map.<field id>[.<severity>]` or `ticketing.sync.assignee` (backend
  * ctem_ticketing._jira_field_problem). Drawn on that control, by its code, in the reader's language.
  */
 export interface TicketingSyncRefusal {
@@ -46,8 +46,8 @@ export function ticketingSyncRefusalOf(error: unknown): TicketingSyncRefusal | n
   const { field, code } = detail as { field?: unknown; code?: unknown };
   if (typeof field !== "string") return null;
   const kind = typeof code === "string" ? code : "";
-  if (field === "sync.assignee") return { code: kind, setting: "assignee", fieldId: "", severity: "" };
-  const prefix = "sync.field_map.";
+  if (field === "ticketing.sync.assignee") return { code: kind, setting: "assignee", fieldId: "", severity: "" };
+  const prefix = "ticketing.sync.field_map.";
   if (!field.startsWith(prefix)) return null;
   const [fieldId = "", severity = ""] = field.slice(prefix.length).split(".");
   return { code: kind, setting: "field_map", fieldId, severity };

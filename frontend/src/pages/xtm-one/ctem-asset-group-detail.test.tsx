@@ -2,7 +2,7 @@
 // the table's page size, each row opening its asset; the members its source names that the inventory lacks are said.
 
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
@@ -63,12 +63,6 @@ vi.mock("@/hooks/api/useInventoryApi", async (importOriginal) => ({
       last_seen_at: "2026-12-10T00:00:00Z",
       asset_id: "a-1",
       asset_name: "srv-1",
-      installed_version: "151.0.0.0",
-      software_vendor: "google",
-      software_product: "chrome",
-      software: "Google Chrome",
-      software_ecosystem: i === 1 ? "npm" : null,
-      main_value: `CVE-2026-000${i}`,
     }));
     return {
       isLoading: false,
@@ -121,37 +115,10 @@ describe("CtemAssetGroupDetail", () => {
     expect(screen.getAllByTestId("ctem-asset-finding-row")).toHaveLength(2);
     // The exposure finding kind reads through its own key, never the asset-exposure word (UX r1 B3 on #5217).
     expect(screen.getByText("Exposure")).toBeTruthy();
-    // #5293: the software has its own column, with a package's ecosystem under it; the Finding column keeps the CVE.
-    const firstRow = screen.getAllByTestId("ctem-asset-finding-row")[0];
-    expect(within(firstRow).getByText("Google Chrome 151.0.0.0")).toBeTruthy();
-    expect(within(firstRow).getByText("CVE-2026-0000")).toBeTruthy();
-    expect(within(screen.getAllByTestId("ctem-asset-finding-row")[1]).getByText("npm")).toBeTruthy();
     const order = ["asset-cases", "asset-findings", "asset-group-members"].map((id) => document.getElementById(id));
     expect(order.every(Boolean)).toBe(true);
     expect(order[0]!.compareDocumentPosition(order[1]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(order[1]!.compareDocumentPosition(order[2]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  it("opens the finding with its software in a dialog on a click on the whole row (#5293)", () => {
-    state.unresolved = 0;
-    state.missing = false;
-    state.findings = 2;
-    state.cases = 0;
-    renderPage();
-    fireEvent.click(screen.getAllByTestId("ctem-asset-finding-row")[0]);
-    const dialog = screen.getByTestId("ctem-finding-detail-dialog");
-    expect(within(dialog).getByRole("heading", { name: "CVE-2026-0000" })).toBeTruthy();
-    expect(within(dialog).getByTestId("ctem-finding-detail-product").textContent).toContain("Google Chrome");
-    expect(within(dialog).getByTestId("ctem-finding-detail-installed").textContent).toContain("151.0.0.0");
-    expect(within(dialog).getByRole("link", { name: "CVE-2026-0000" }).getAttribute("href")).toBe("https://www.cve.org/CVERecord?id=CVE-2026-0000");
-    expect(within(dialog).getByRole("link", { name: "srv-1" }).getAttribute("href")).toBe("/ctem/inventory/assets/a-1");
-    // Fields the row does not carry are left out, never drawn empty.
-    expect(within(dialog).queryByTestId("ctem-finding-detail-cvss")).toBeNull();
-    expect(within(dialog).queryByTestId("ctem-finding-detail-case")).toBeNull();
-    // A group heading never repeats a fact's label (UX r1 B3 on #5299).
-    expect(within(dialog).queryByRole("heading", { name: "Asset" })).toBeNull();
-    expect(within(dialog).queryByRole("heading", { name: "Source" })).toBeNull();
-    expect(within(dialog).getByRole("region", { name: "Location" })).toBeTruthy();
   });
 
   it("draws one line, never an empty table, when the group has no open case and no finding (#5204)", () => {

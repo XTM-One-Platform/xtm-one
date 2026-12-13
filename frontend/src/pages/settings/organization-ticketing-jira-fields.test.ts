@@ -22,25 +22,25 @@ const echo = (text: string) => text;
 
 describe("ticketing sync refusals (#4899)", () => {
   it("names the refused field and severity of a field_map value", () => {
-    const refusal = ticketingSyncRefusalOf({ detail: { field: "sync.field_map.customfield_10049.P1", code: "fix_ticketing_field" } });
+    const refusal = ticketingSyncRefusalOf({ detail: { field: "ticketing.sync.field_map.customfield_10049.P1", code: "fix_ticketing_field" } });
     expect(refusal).toEqual({ code: "fix_ticketing_field", setting: "field_map", fieldId: "customfield_10049", severity: "P1" });
     expect(ticketingSyncRefusalText(refusal!, echo)).toContain("does not offer this value");
   });
 
   it("names a refused field without a severity", () => {
-    const refusal = ticketingSyncRefusalOf({ detail: { field: "sync.field_map.customfield_1", code: "x" } });
+    const refusal = ticketingSyncRefusalOf({ detail: { field: "ticketing.sync.field_map.customfield_1", code: "x" } });
     expect(refusal).toMatchObject({ setting: "field_map", fieldId: "customfield_1", severity: "" });
     expect(ticketingSyncRefusalText(refusal!, echo)).toContain("has no such field");
   });
 
   it("names a refused assignee", () => {
-    const refusal = ticketingSyncRefusalOf({ detail: { field: "sync.assignee", code: "x" } });
+    const refusal = ticketingSyncRefusalOf({ detail: { field: "ticketing.sync.assignee", code: "x" } });
     expect(refusal).toMatchObject({ setting: "assignee" });
     expect(ticketingSyncRefusalText(refusal!, echo)).toContain("cannot be assigned");
   });
 
   it("leaves the project refusal and any other error to their own handlers", () => {
-    const project = { detail: { field: "project", code: "fix_ticketing_project", project: "SEC" } };
+    const project = { detail: { field: "ticketing.project", code: "fix_ticketing_project", project: "SEC" } };
     expect(ticketingSyncRefusalOf(project)).toBeNull();
     expect(ticketingRefusalOf(project)).not.toBeNull();
     expect(ticketingSyncRefusalOf(new Error("boom"))).toBeNull();

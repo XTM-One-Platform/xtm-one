@@ -522,6 +522,10 @@ export interface CtemCaseScenario {
   techniques_total?: number | null;
   techniques_playable?: number | null;
   techniques_missing?: number | null;
+  /** #5355: each kind of untested technique apart; `techniques_missing` sums them. */
+  techniques_no_payload?: number | null;
+  techniques_disabled?: number | null;
+  techniques_incompatible?: number | null;
   playable?: boolean | null;
   playable_tests?: string | null;
   at?: string | null;
