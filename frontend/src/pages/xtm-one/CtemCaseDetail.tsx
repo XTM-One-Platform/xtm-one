@@ -836,7 +836,8 @@ export default function CtemCaseDetail() {
 
   const confirm = () => {
     if (dialog === "split") splitOut();
-    else if (dialog === "start") submit({ state: "remediating", owner_user_id: kase.owner_user_id ?? me?.id });
+    // The case's owner is kept (a team or a person, #5271); the caller owns an unowned one.
+    else if (dialog === "start") submit({ state: "remediating", owner_user_id: kase.owner_user_id || kase.owner_group_id ? undefined : me?.id });
     else if (dialog === "resolve") submit({ state: "resolved", evidence: evidence.trim() });
     else if (dialog === "reopen") submit({ state: "new", reason: reason.trim() });
     else if (dialog === "accept")

@@ -564,7 +564,8 @@ export default function CtemCases() {
           {
             key: "owner",
             label: "Owner",
-            values: (c) => [c.owner_user_id ? "assigned" : "unassigned"],
+            // A team-owned case is assigned (#5271), as the Unassigned quick filter reads it.
+            values: (c) => [c.owner_user_id || c.owner_group_id ? "assigned" : "unassigned"],
             options: [
               { value: "assigned", label: t_i18n("Assigned") },
               { value: "unassigned", label: t_i18n("Unassigned") },
