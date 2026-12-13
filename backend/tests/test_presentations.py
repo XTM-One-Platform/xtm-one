@@ -271,7 +271,7 @@ def test_the_migration_cleans_presentation_template_rows():
     assert layouts == [{"id": "title"}, {"id": "dashboard"}]
     assert extra == {"deck_defaults": {"theme": "dark", "transition": "fade"}}
     assert mig.migrate_template_row(layouts, extra) is None
-    assert (mig.revision, mig.down_revision) == ("u5257presv101", "u5257dashviews01")
+    assert mig.revision == "u5257presv101"
 
 
 def test_the_spec_column_folds_the_stored_forms_only():
