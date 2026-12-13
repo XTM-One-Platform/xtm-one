@@ -71,7 +71,8 @@ describe("the Exposure tile (#5355)", () => {
     const sources = within(panel).getAllByTestId("ctem-case-exposure-source");
     expect(sources).toHaveLength(2);
     expect(sources[0]).toHaveTextContent("Endpoint hunt: no hit");
-    expect(sources[0]).toHaveTextContent("over 30 days");
+    // One catalog sentence joins the period and the read time (UX round 1, B1): never a hard-coded comma.
+    expect(sources[0]).toHaveTextContent(/over 30 days, read \S/);
     expect(sources[1]).toHaveTextContent("Asset inventory: no asset runs the targeted software");
     expect(within(panel).getByText("2 sources read")).toBeInTheDocument();
     expect(within(panel).getByTestId("ctem-case-exposure-unreadable")).toHaveTextContent("Mail tables: not collected by the endpoint product");

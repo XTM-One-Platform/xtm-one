@@ -24715,6 +24715,8 @@
   "Sources read": "Fuentes leídas",
   "{count, plural, one {# source read} other {# sources read}}": "{count, plural, one {# fuente leída} other {# fuentes leídas}}",
   "over {window}": "en {window}",
+  "over {window}, read {time}": "en {window}, leída el {time}",
+  "{source}: {detail}": "{source}: {detail}",
   "read {time}": "leída el {time}",
   "Sources not readable": "Fuentes no legibles",
   "{count, plural, one {# source not readable} other {# sources not readable}}": "{count, plural, one {# fuente no legible} other {# fuentes no legibles}}",

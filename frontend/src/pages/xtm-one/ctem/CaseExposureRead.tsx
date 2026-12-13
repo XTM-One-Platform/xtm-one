@@ -22,6 +22,15 @@ export function CaseExposureTile({ read, label, children }: { read: CtemCaseExpo
   const sources = read?.sources ?? [];
   const unreadable = read?.unreadable ?? [];
   const when = (iso: string | null) => (iso ? formatShortDateTimeIntl(intl, iso) : null);
+  // Separators come from the catalog (#5355 UX round 1): fr puts a no-break space before the colon,
+  // ja joins the period and the read time with its own comma.
+  const sourceLine = (name: string, detail: ReactNode) =>
+    intl.formatMessage({ id: "{source}: {detail}", defaultMessage: "{source}: {detail}" }, { source: <span className="font-medium">{name}</span>, detail });
+  const freshnessOf = (window: string | null, at: string | null) => {
+    if (window && at) return t_i18n("over {window}, read {time}", { window, time: at });
+    if (window) return t_i18n("over {window}", { window });
+    return at ? t_i18n("read {time}", { time: at }) : "";
+  };
   return (
     <InfoPopover
       label={t_i18n("{label}: what was read", { label })}
@@ -57,15 +66,10 @@ export function CaseExposureTile({ read, label, children }: { read: CtemCaseExpo
               {sources.length > 0 && (
                 <ul className="flex flex-col gap-1.5">
                   {sources.map((s, i) => {
-                    const at = when(s.read_at);
-                    const freshness = [s.window ? t_i18n("over {window}", { window: s.window }) : null, at ? t_i18n("read {time}", { time: at }) : null].filter(Boolean).join(", ");
+                    const freshness = freshnessOf(s.window, when(s.read_at));
                     return (
                       <li key={`${s.name}-${i}`} className="flex min-w-0 flex-col" data-testid="ctem-case-exposure-source">
-                        <span className="min-w-0 break-words">
-                          <span className="font-medium">{s.name}</span>
-                          {": "}
-                          {s.result}
-                        </span>
+                        <span className="min-w-0 break-words">{sourceLine(s.name, s.result)}</span>
                         {freshness && <span className="content-caption text-default-secondary">{freshness}</span>}
                       </li>
                     );
@@ -79,9 +83,7 @@ export function CaseExposureTile({ read, label, children }: { read: CtemCaseExpo
                 <ul className="flex flex-col gap-1.5">
                   {unreadable.map((u, i) => (
                     <li key={`${u.name}-${i}`} className="min-w-0 break-words" data-testid="ctem-case-exposure-unreadable">
-                      <span className="font-medium">{u.name}</span>
-                      {": "}
-                      <span className="text-default-secondary">{u.reason}</span>
+                      {sourceLine(u.name, <span className="text-default-secondary">{u.reason}</span>)}
                     </li>
                   ))}
                 </ul>
