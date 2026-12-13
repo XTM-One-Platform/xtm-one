@@ -216,6 +216,21 @@ export function caseAutomations(
     );
 }
 
+/**
+ * The automations in the order of the work they did on the case (#5355): the agent that wrote the most
+ * events to it first (`workers`, served most active first), then the rest in their own order. Without a
+ * worker read the order is kept, so an older API changes nothing.
+ */
+export function byCaseActivity(automations: CaseAutomation[], workers: readonly { agent_id: string }[] | undefined): CaseAutomation[] {
+  if (!workers?.length) return automations;
+  const rank = new Map(workers.map((w, i) => [w.agent_id, i]));
+  const at = (a: CaseAutomation) => rank.get(a.agentId) ?? Number.MAX_SAFE_INTEGER;
+  return automations
+    .map((a, i) => ({ a, i }))
+    .sort((x, y) => Number(y.a.enabled) - Number(x.a.enabled) || at(x.a) - at(y.a) || x.i - y.i)
+    .map(({ a }) => a);
+}
+
 /** What works the case now. */
 export type CaseWork =
   /** Not read yet, unreadable or not licensed: the page claims nothing. */

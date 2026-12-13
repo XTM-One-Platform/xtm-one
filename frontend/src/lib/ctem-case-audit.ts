@@ -209,7 +209,7 @@ export const COUNTED_AUTONOMY_CLASSES: readonly AutonomyClass[] = AUTONOMY_CLASS
 export interface ChangeWords {
   /** A state, validation result or ticket status in words; null when it has no label. */
   word: (kind: string, value: string) => string | null;
-  /** A person's name from their user id. */
+  /** A person's name from their user id; a team owner (`group:<id>`, #5271) by its team name. */
   person: (id: string) => string;
   /** A date: the user's locale on screen, an ISO date in the CSV. */
   date: (iso: string) => string;
@@ -231,11 +231,15 @@ const CHANGE_KIND: Record<string, "word" | "person" | "date" | "raw"> = {
  * name, the due date as a date, a state by its label. A kind with no way to say its
  * values, or a value without a label, gives no change at all.
  */
-export function auditChange(e: Pick<CtemCaseEvent, "kind" | "from" | "to">, words: ChangeWords): { from: string; to: string } | null {
+export function auditChange(
+  e: Pick<CtemCaseEvent, "kind" | "from" | "to" | "from_name" | "to_name">,
+  words: ChangeWords,
+): { from: string; to: string } | null {
   const how = CHANGE_KIND[e.kind];
   if (!how || !e.from || !e.to) return null;
   const say = (v: string): string | null => {
-    if (how === "person") return words.person(v);
+    // #5355: the owner as the server named it (a person or a team), else the page's own lookup.
+    if (how === "person") return (v === e.from ? e.from_name : e.to_name) || words.person(v);
     if (how === "date") return Number.isNaN(Date.parse(v)) ? null : words.date(v);
     if (how === "word") return words.word(e.kind, v);
     return v;

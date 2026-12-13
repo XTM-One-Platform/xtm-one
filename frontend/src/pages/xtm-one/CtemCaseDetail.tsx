@@ -96,7 +96,7 @@ import { CaseOwnedBy } from "./ctem/CaseOwnedBy";
 import { CaseChatButton } from "./ctem/CaseChatButton";
 import { CaseLoopProvider } from "./ctem/CaseSectionReason";
 import { loopFleetOf } from "./ctem/case-loop-reason";
-import { caseAutomations, caseLoopWait, caseSources, caseWork } from "./ctem/case-workers";
+import { byCaseActivity, caseAutomations, caseLoopWait, caseSources, caseWork } from "./ctem/case-workers";
 import { caseCatchUp } from "./ctem/case-catch-up";
 import { CaseWorkCard } from "./ctem/CaseWorkCard";
 import { CaseDecisionDialogProvider } from "./ctem/CaseDecisionDialog";
@@ -290,7 +290,8 @@ export default function CtemCaseDetail() {
         automations:
           assignments.isError || assignments.data === undefined || !kase
             ? undefined
-            : caseAutomations(assignments.data, agents.data, { id: kase.id, trigger_path: kase.trigger_path }),
+            : // #5355: the agents that worked the case most come first, as the server counted their writes.
+              byCaseActivity(caseAutomations(assignments.data, agents.data, { id: kase.id, trigger_path: kase.trigger_path }), kase.workers),
         runs: caseRuns?.runs,
       }),
     [agenticLicensed, assignments.data, assignments.isError, agents.data, caseRuns, kase],
@@ -389,7 +390,9 @@ export default function CtemCaseDetail() {
         const word = changeWord(kind, value);
         return word === null ? null : t_i18n(word);
       },
-      person: (personId) => personName(personId) ?? t_i18n("a person"),
+      person: (personId) =>
+        (personId.startsWith("group:") ? teamName(personId.slice("group:".length)) : personName(personId)) ??
+        t_i18n(personId.startsWith("group:") ? "Deleted team" : "a person"),
       date: (iso) => (forCsv ? iso.slice(0, 10) : intl.formatDate(iso, { dateStyle: "medium" })),
     });
   const riskDay = (iso: string) => intl.formatDate(iso, { dateStyle: "medium", timeZone: "UTC" });
@@ -868,7 +871,7 @@ export default function CtemCaseDetail() {
             <CaseToValidateChip unverified={kase.version_unverified} state={kase.state} />
             <span className="flex min-w-0 items-center gap-1">
               <CaseOwner name={ownerName} team={ownerTeam?.name} />
-              <CaseOwnerWhy basis={kase.owner_basis} contributors={kase.owner_contributors} personName={personName} teamName={teamName} team={ownerTeam} />
+              <CaseOwnerWhy basis={kase.owner_basis} contributors={kase.owner_contributors} personName={personName} teamName={teamName} team={ownerTeam} route={kase.owner_route} />
               {/* #5151: the owner cannot answer the case decisions; they go down the Response tab's fallback chain. */}
               {kase.owner_cannot_decide && (
                 <Badge variant="warning" className="shrink-0" data-testid="ctem-case.owner-cannot-decide">
