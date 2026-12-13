@@ -22175,7 +22175,6 @@
   "{count, plural, one {# unread notification} other {# unread notifications}}": "{count, plural, one {# notification non lue} other {# notifications non lues}}",
   "{count, plural, one {See the # decision waiting for you} other {See all # decisions waiting for you}}": "{count, plural, one {Voir la # décision qui vous attend} other {Voir les # décisions qui vous attendent}}",
   "Open scenario": "Ouvrir le scénario",
-  "{total, plural, one {Not playable: {missing} of # technique has no payload} other {Not playable: {missing} of # techniques have no payload}}": "{total, plural, one {Non jouable : {missing} sur # technique n’a pas de charge utile} other {Non jouable : {missing} sur # techniques n’ont pas de charge utile}}",
   "Recorded the validation scenario": "A enregistré le scénario de validation",
   "Indicator sighting": "Observation d’indicateur",
   "Code scanning": "Analyse de code",
@@ -24705,5 +24704,9 @@
   "Rule {id}": "Règle {id}",
   "Disable or delete rules {ids} in {system}": "Désactiver ou supprimer les règles {ids} dans {system}",
   "To undo: {revert}": "Pour annuler : {revert}",
-  "Deployed rules": "Règles déployées"
+  "Deployed rules": "Règles déployées",
+  "{total, plural, one {Not playable: {playable} of # technique can run; {reasons}} other {Not playable: {playable} of # techniques can run; {reasons}}}": "{total, plural, one {Non jouable : {playable} sur # technique peut s’exécuter ; {reasons}} other {Non jouable : {playable} sur # techniques peuvent s’exécuter ; {reasons}}}",
+  "{count, plural, one {# without a payload} other {# without a payload}}": "{count, plural, one {# sans charge utile} other {# sans charge utile}}",
+  "{count, plural, one {# disabled for safety} other {# disabled for safety}}": "{count, plural, one {# désactivée par sécurité} other {# désactivées par sécurité}}",
+  "{count, plural, one {# no scoped platform can run} other {# no scoped platform can run}}": "{count, plural, one {# qu’aucune plateforme du périmètre ne peut exécuter} other {# qu’aucune plateforme du périmètre ne peut exécuter}}"
 }
