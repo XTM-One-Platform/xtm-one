@@ -307,7 +307,7 @@ class TestAGoogleTokenReachesATask:
     def test_the_v0_3_dialect_is_refused_after_the_same_auth(self, monkeypatch):
         # #5257: the v0.3 method is no longer served; an authenticated caller
         # using it gets UnsupportedOperationError, never a task.
-        client, task, _o = _harness(monkeypatch, pins=[_pins_for()])
+        client, _task, _o = _harness(monkeypatch, pins=[_pins_for()])
         response = client.post(
             "/a2a/tok/jsonrpc",
             json={
