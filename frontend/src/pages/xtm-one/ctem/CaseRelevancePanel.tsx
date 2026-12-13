@@ -24,7 +24,7 @@ import { ToneBadge } from "@/components/ui/tone-badge";
 import type { CtemCaseRelevance, CtemRelevanceRule } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
 import { formatList } from "@/lib/format-list";
-import { formatCount } from "@/lib/number-format";
+import { exactCount, formatCount } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
 import { RELEVANCE_FACTOR_LABEL } from "./relevance-factor-label";
 
@@ -133,11 +133,11 @@ export function CaseRelevancePanel({
             >
               {relevance.sum_matches
                 ? t_i18n("Weighted sum {sum}, rounded half up to {score}. A factor marked not applicable is left out and the others are reweighted.", {
-                    sum: intl.formatNumber(relevance.weighted_sum, { maximumFractionDigits: 1 }),
+                    sum: exactCount(intl.locale, relevance.weighted_sum),
                     score: n(score),
                   })
                 : t_i18n("The weighted sum is {sum}, which does not round to the recorded score {score}: re-run scoping.", {
-                    sum: intl.formatNumber(relevance.weighted_sum, { maximumFractionDigits: 1 }),
+                    sum: exactCount(intl.locale, relevance.weighted_sum),
                     score: n(score),
                   })}
             </p>
