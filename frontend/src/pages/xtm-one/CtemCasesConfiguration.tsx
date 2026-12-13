@@ -6,9 +6,9 @@
  *   moved from CTEM > Inventory (#1511), each card's own Edit for administrators.
  * - Risk: the risk appetite and costs and the reference rates, moved from Settings > Organization (#1975), edited
  *   with the whole profile form (version line, Draft, Edit), the same save path and the same profile versioning.
- * - Response (#5151): who owns a case (the owner routing and the default case owner), who decides it (the decision
- *   routing and its fallback) and how its tickets behave (the profile form's ticket behaviour card). The ticketing
- *   targets and the ticket routing of #5153 mount in the slot below the ticket behaviour.
+ * - Response (#5151, #5258): who owns a case (the owner routing and the default case owner), who decides it (the
+ *   decision routing and its fallback) and how its tickets behave: "Tickets behaviors", one behaviour per team and
+ *   the Default (TicketBehaviorsSection). No organization profile block on this tab.
  * Every person who sees Cases reads every tab; a non-administrator reads them only (no Edit, Draft, Save, Add or
  * delete rendered), the writes stay administrators only on the API.
  */
@@ -19,11 +19,12 @@ import { ListPageHeader } from "@/components/ui/list-page-header";
 import { useAuth } from "@/hooks/useAuth";
 import { useTabParam } from "@/hooks/useTabParam";
 import { useFormatter } from "@/i18n";
-import { CASES_CONFIGURATION_PATH, CASES_RESPONSE_PATH, CASES_RISK_PATH, PROFILE_TAB_LABELS, RESPONSE_TAB_CARDS, RISK_TAB_CARDS } from "@/lib/organization-profile-tabs";
+import { CASES_CONFIGURATION_PATH, CASES_RESPONSE_PATH, CASES_RISK_PATH, PROFILE_TAB_LABELS, RISK_TAB_CARDS } from "@/lib/organization-profile-tabs";
 import { OrganizationSection } from "@/pages/settings/OrganizationSection";
 import { CaseRoutingCard } from "./ctem/CaseRoutingCard";
 import { DecisionRoutingCard } from "./ctem/DecisionRoutingCard";
 import { EXPOSURE_TAB_CARDS } from "./ctem/inventory-tabs";
+import { TicketBehaviorsSection } from "./ctem/response/TicketBehaviorsSection";
 
 export type CasesConfigurationTab = "exposure" | "risk" | "response";
 
@@ -41,7 +42,7 @@ export function casesConfigurationTabOf(raw: string | null | undefined): CasesCo
 
 /**
  * The former Settings > Organization > Profile > Risk and response path (#1975): it lands on the Risk tab here, its
- * query (`?card=`) kept; a link to the ticket behaviour card (`?card=ticketing`) lands on Response (#5151). Routed
+ * query (`?card=`) kept; a link to the ticket behaviours (`?card=ticketing`) lands on Response (#5151). Routed
  * outside the administrators-only Settings routes, so any reader's old link works.
  */
 export function RetiredRiskRedirect() {
@@ -78,9 +79,8 @@ export default function CtemCasesConfiguration() {
           <CaseRoutingCard id="ctem-cases-configuration-ownership" />
           {/* Decision routing (#5151): every decision of a case goes to its owner, then the fallback chain. */}
           <DecisionRoutingCard id="ctem-cases-configuration-decision-routing" />
-          {/* Ticket behaviour: the profile form's ticketing card, moved from Risk and response (#5151), then the named
-              ticketing targets and their routing (#5153), the `ticketing_targets` card of RESPONSE_TAB_CARDS. */}
-          <OrganizationSection key="response" embed={{ cards: RESPONSE_TAB_CARDS, readOnly: !isAdmin, header: true }} />
+          {/* Tickets behaviors (#5258): the Default, then one behaviour per team, each edited in the same dialog. */}
+          <TicketBehaviorsSection id="ctem-cases-configuration-ticket-behaviors" />
         </div>
       ) : (
         // Read for everyone; each card's Edit is drawn for administrators only (#1511).

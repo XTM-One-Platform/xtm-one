@@ -152,19 +152,20 @@ export function sameTicketingTarget(previousKey: readonly unknown[], targetKey: 
 }
 
 /**
- * The Jira fields and assignable users of the target being edited (#4899): an optional side read of the
- * CTEM case sync card, so a failure is said inline by the card, never the page's error boundary.
+ * The Jira fields and assignable users of the ticket behaviour being edited (#4899, #5258): an optional side
+ * read of the behaviour dialog, so a failure is said inline by the dialog, never the page's error boundary.
+ * POST /cases/ticket-behaviors/sync-options reads the behaviour as typed, before it is saved.
  */
 export function useTicketingSyncOptions(
   target: { integration: string; project: string; record_type: string; assignee: string },
   query: string,
   enabled: boolean,
 ) {
-  const params = new URLSearchParams({ ...target, q: query });
   const queryKey = [...KEY, "ticketing-sync-options", target.integration, target.project, target.record_type, target.assignee, query];
+  const body = { integration: target.integration, project: target.project, sync: { record_type: target.record_type, assignee: target.assignee } };
   return useQuery<TicketingSyncOptions>({
     queryKey,
-    queryFn: () => api.get(`/cases/ticketing/sync-options?${params.toString()}`),
+    queryFn: () => api.post(`/cases/ticket-behaviors/sync-options?${new URLSearchParams({ q: query }).toString()}`, body),
     enabled: enabled && Boolean(target.integration && target.project),
     // A new user search or a new assignee keeps the fields and users of the same target on screen until
     // it answers (review and UX r4 B1 of #4918); another target never shows the previous target's options.
