@@ -898,6 +898,44 @@ def asset_evidence(meta: Mapping[str, Any]) -> dict[str, list[str]]:
     return out
 
 
+#: #5318: the evidence flag saying whether a degraded scenario's injects were read for their targets.
+SCENARIO_TARGETS_READ = "scenario_targets_read"
+#: #5318: the most target keys one scenario signal carries per evidence key.
+SCENARIO_TARGET_KEYS_KEPT = 50
+
+
+def scenario_target_evidence(meta: Mapping[str, Any]) -> dict[str, Any]:
+    """#5318: the scope gate's keys of the assets and asset groups a degraded scenario targets (pure).
+
+    Each targeted asset read (``scenario_target_assets``) gives its keys as :func:`asset_evidence`
+    does; the OpenAEV asset and asset group ids are ``external_references`` (the id an OpenAEV
+    asset sync stores as the row's external id), the group names ``assets``. The IPs are never
+    carried. ``scenario_targets_read`` is kept when the receiver tried the read.
+    """
+    out: dict[str, list[str]] = {}
+
+    def add(key: str, values: list[str]) -> None:
+        merged = list(dict.fromkeys([*out.get(key, []), *(v for v in values if v)]))
+        if merged:
+            out[key] = merged[:SCENARIO_TARGET_KEYS_KEPT]
+
+    targets = meta.get("scenario_target_assets")
+    for facts in targets if isinstance(targets, list) else []:
+        if isinstance(facts, Mapping):
+            for key, values in asset_evidence(facts).items():
+                add(key, values)
+    for name in ("scenario_target_asset_ids", "scenario_target_group_ids"):
+        ids = meta.get(name)
+        add("external_references", [_text(v)[:300] for v in ids] if isinstance(ids, list) else [])
+    names = meta.get("scenario_target_group_names")
+    add("assets", [_text(v)[:300] for v in names] if isinstance(names, list) else [])
+    result: dict[str, Any] = dict(out)
+    read = meta.get(SCENARIO_TARGETS_READ)
+    if isinstance(read, bool):
+        result[SCENARIO_TARGETS_READ] = read
+    return result
+
+
 #: #4307: the OpenAEV categories that are never attack-surface drift when created: code-platform
 #: objects, identities, SaaS tenants, AI targets, security platforms, container workloads, phones.
 ASSET_NOT_SURFACE: frozenset[str] = frozenset(
@@ -1072,6 +1110,10 @@ def _openaev_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
         # ports of one host would otherwise fold into one row keyed on the host.
         evidence["source_finding_id"] = external_id[:280]
         ref = finding_subject(evidence, meta.get("finding_asset_names")) or ref
+    if kind == "scenario" and not assertion:
+        # #5318: a mitigation regression is about the assets the scenario's injects target, written by
+        # ctem_openaev_events.stamp_scenario_targets; the dedupe key stays the scenario id.
+        evidence.update(scenario_target_evidence(meta))
     if kind == "asset":
         # #3509: the asset's name, hostname, MACs and external reference, so the scope gate matches
         # the inventory row another source holds for the same machine; the dedupe key stays the id.
