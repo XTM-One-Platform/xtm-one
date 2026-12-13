@@ -238,6 +238,27 @@ def _kept_hops(hops: list[dict[str, Any]]) -> list[dict[str, Any]]:
 IDENTITY_EVIDENCE_KEYS: tuple[str, ...] = ("macs", "external_references")
 
 
+#: #5318: the reason code of an OpenAEV scenario regression (path 8) whose inject targets resolve nowhere.
+REGRESSION_TARGETS_UNRESOLVED_CODE = "regression_targets_unresolved"
+#: #5318: the evidence flag the receiver writes once it tried to read a degraded scenario's injects
+#: (``ctem_signal_listeners.SCENARIO_TARGETS_READ``, the same key).
+SCENARIO_TARGETS_READ = "scenario_targets_read"
+
+
+def regression_targets_unresolved(facts: SignalFacts) -> bool:
+    """#5318: whether *facts* is an OpenAEV scenario's mitigation regression (the subject is a scenario id).
+
+    Its subject never names an asset: the scope gate reaches the inventory through the scenario's inject
+    targets only, so when they resolve nowhere the signal is watched with a stated reason, never left
+    ``subject_unresolved``. A reachability assertion is path 5 and is not concerned.
+    """
+    return (
+        facts.trigger_path == "mitigation_regression"
+        and facts.source_provider == "openaev"
+        and str(facts.subject_ref or "").lower().startswith("openaev scenario ")
+    )
+
+
 def evidence_identity_keys(evidence: dict[str, Any]) -> set[str]:
     """#3509: the identity keys of *evidence*: ``mac:<normalized MAC>`` and the external references."""
     from app.services.inventory.asset_identity import normalize_identifier
@@ -1072,7 +1093,7 @@ def resolve(
     # CTEM-29: the primary assets a tracked organization's services support, named in the evidence.
     named = {n.strip().lower() for n in _evidence_list(facts.evidence, "primary_assets")}
     for pa in profile.primary_assets:
-        names = {stable_key(pa.name), stable_key(pa.external_id)} - {""}
+        names = {stable_key(pa.name), stable_key(pa.opencrq_asset_id)} - {""}
         if names & wanted or pa.name.lower() in named:
             out.named_primary_assets.append(pa.name)
             narrow = narrow or bool(names & evidence_keys) or pa.name.lower() in named
@@ -1264,7 +1285,7 @@ def _unmatched_evidence_assets(
     for group in profile.asset_groups:
         known |= {stable_key(group.name), stable_key(group.external_id)}
     for pa in profile.primary_assets:
-        known |= {stable_key(pa.name), stable_key(pa.external_id)}
+        known |= {stable_key(pa.name), stable_key(pa.opencrq_asset_id)}
     reacher_keys: frozenset[str] = frozenset()
     if primary_assets is not None:
         # #4409 fifth reopen: the union of the inventory keys is built once per index, never per signal.
@@ -1896,6 +1917,26 @@ def decide(
                 "hits alone open no case",
                 code=PIR_DESK_HITS_NO_CASE_CODE,
             )
+        if regression_targets_unresolved(facts):
+            # #5318: an OpenAEV scenario's regression names no asset by construction; its inject targets were
+            # read at delivery (ctem_openaev_events.stamp_scenario_targets) and none is in the inventory.
+            targets = _evidence_list(facts.evidence, *ASSET_EVIDENCE_KEYS, *IDENTITY_EVIDENCE_KEYS)
+            read = facts.evidence.get(SCENARIO_TARGETS_READ) is True
+            return done(
+                "watchlist",
+                f"OpenAEV scenario {facts.source_external_id}: "
+                + (
+                    "its inject targets resolve to no asset of the inventory"
+                    if read
+                    else "its inject targets were not read"
+                ),
+                code=REGRESSION_TARGETS_UNRESOLVED_CODE,
+                params={
+                    "scenario": str(facts.source_external_id or ""),
+                    "targets": len(dict.fromkeys(targets)),
+                    "read": "yes" if read else "no",
+                },
+            )
         if facts.subject_kind == "third_party":
             # CTEM-29: a third party no primary asset depends on is watched, never a case.
             return done(
@@ -1976,9 +2017,7 @@ def decide(
         {"from": "owned_domain", "name": d, "criticality": policy.identity_criticality} for d in resolution.domains
     ]
     pa_row_ids = [
-        j.external_id
-        for j in profile.primary_assets
-        if j.name in {n for n, _ in pa_rows} and j.source == "opencrq" and j.external_id
+        j.opencrq_asset_id for j in profile.primary_assets if j.name in {n for n, _ in pa_rows} and j.opencrq_asset_id
     ]
     asset_ids = [a.external_id for a in resolution.assets if a.source == "opencrq" and a.external_id] + pa_row_ids
     # CTEM-29: the OpenCRQ supporting assets a tracked organization's services are.
