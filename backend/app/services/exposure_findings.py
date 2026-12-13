@@ -243,11 +243,12 @@ def main_value(finding: Mapping[str, Any]) -> str:
         bare = _TYPE_WORD.sub("", title).strip()
         return bare or title
     for prefix in _KEY_PREFIXES:
-        if key.startswith(prefix) and prefix != "id:":
+        if key.startswith(prefix) and prefix != SOURCE_ID_PREFIX:
             return key[len(prefix) :]
-    if key and key.lower() != asset.lower() and not key.startswith("id:"):
+    if key and key.lower() != asset.lower() and not key.startswith(SOURCE_ID_PREFIX):
         return key
-    return key or asset
+    # #5284: a key built from the source's own id (``id:1418672846``) is never the value: the asset it sits on is.
+    return asset or ("" if key.startswith(SOURCE_ID_PREFIX) else key)
 
 
 def bare_title(finding: Mapping[str, Any]) -> str:
