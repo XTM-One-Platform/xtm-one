@@ -40,7 +40,7 @@ from app.core.config import settings
 from app.core.feature_flags import FeatureFlag
 from app.models.agent_skill import INTERNAL_SKILL_TAG
 from app.models.general_assistant_config import DEFAULT_GA_BUILTIN_TOOL_IDS, DEFAULT_MAX_ITERATIONS
-from app.services.builtin_tool_wiring import seed_selection
+from app.services.builtin_tools.ctem_settings import INVENTORY_SUMMARY_TOOL
 from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
 
 logger = logging.getLogger(__name__)
@@ -284,8 +284,10 @@ _EXPOSURE_BRIEFING_PROMPT = (
     "fraud (phishing, brand abuse, leaked credentials/cards, takedowns). Frame "
     "the entire briefing for THAT vertical.\n\n"
     "Then call `get_organization` once: rank findings and next steps by "
-    "the sector, regions, primary assets, software and PIRs it returns, and say "
-    "which fields you used. When a field is not filled, do not guess it: the "
+    "the sector, regions, primary assets and PIRs it returns, and say "
+    "which fields you used. The software and assets are read with "
+    "search_software, find_assets_running and search_assets when offered. "
+    "When a field is not filled, do not guess it: the "
     "briefing stays generic on that point (an administrator fills the profile in "
     "Settings > Organization).\n\n"
     "Gather the period's exposure signal using your available OpenCTI and/or "
@@ -462,7 +464,7 @@ _STAGE_DEFS: list[dict] = [
         "name": "CTEM Prioritization Analyst",
         "icon": "Target",
         "focus": "whether attention is focused on what matters most",
-        "cyber": "which exposures to fix FIRST: weigh known-exploited (CISA KEV) and high-EPSS CVEs, indicator sightings (threats actually observed vs merely theoretical) and Priority Intelligence Requirements, and judge each against the organization's software inventory (get_organization) - a critical CVE in software they don't run is not a priority",
+        "cyber": "which exposures to fix FIRST: weigh known-exploited (CISA KEV) and high-EPSS CVEs, indicator sightings (threats actually observed vs merely theoretical) and Priority Intelligence Requirements, and judge each against the organization's software inventory (search_software, find_assets_running) - a critical CVE in software they don't run is not a priority",
         "fimi": "attribution focus - the share of channels attributed to a threat actor, narratives targeting imminent high-stakes events, and amplification",
         "fraud": "containment - live phishing infrastructure, leaked card/credential volume, and how much fraud is neutralized vs. still active",
     },
@@ -551,13 +553,17 @@ _STAGE_SIGNALS_TOOLS: dict[str, tuple[str, ...]] = {
 
 
 def _stage_tool_ids(d: dict) -> list[str]:
-    """The tiles bound to the analyst of stage *d*: ``ctem``, plus ``signals`` for discovery."""
-    return ["ctem", "signals"] if d["key"] in _STAGE_SIGNALS_TOOLS else ["ctem"]
+    """The tiles bound to the analyst of stage *d*: ``ctem`` and ``inventory``, plus ``signals`` for discovery."""
+    tiles = ["ctem", "inventory"]
+    return [*tiles, "signals"] if d["key"] in _STAGE_SIGNALS_TOOLS else tiles
 
 
 def _stage_allowed_tools(d: dict) -> dict[str, list[str]]:
-    """The allowlist per tile seeded on the analyst of stage *d* (#5222)."""
-    allowed: dict[str, list[str]] = {"ctem": [_STAGE_ASSESSMENT_READ]}
+    """The allowlist per tile seeded on the analyst of stage *d* (#5222); the inventory reads, no write (#5331)."""
+    allowed: dict[str, list[str]] = {
+        "ctem": [_STAGE_ASSESSMENT_READ],
+        "inventory": [*INVENTORY_QUERY_TOOLS, INVENTORY_SUMMARY_TOOL],
+    }
     if d["key"] in _STAGE_SIGNALS_TOOLS:
         allowed["signals"] = list(_STAGE_SIGNALS_TOOLS[d["key"]])
     return allowed
@@ -635,12 +641,14 @@ def _stage_prompt(d: dict) -> str:
         f"- fimi: {d['fimi']}.\n"
         f"- fraud: {d['fraud']}.\n\n"
         "Ground the analysis in the ORGANIZATION CONTEXT: call "
-        "get_organization (the profile saved in Settings, the only "
-        "source of company context) for the software, primary assets, sector, "
-        "PIRs and risk appetite, and judge what is actually relevant (e.g. "
-        "whether a tracked CVE affects software they run, which assets matter "
-        "most, which narratives/brands are in scope). Name the fields it "
-        "reports as not filled instead of assuming them. Which assets support a "
+        "get_organization (the profile saved in Settings) for the sector, "
+        "regions, primary assets, PIRs and risk appetite, and name the fields it "
+        "reports as not filled instead of assuming them. Read the inventory with "
+        "its own tools: get_inventory_summary for its size, search_software and "
+        "find_assets_running for whether a tracked CVE affects software they "
+        "run and on which assets, search_assets and get_asset for the assets. "
+        "Judge what is actually relevant (which assets matter most, which "
+        "narratives/brands are in scope). Which assets support a "
         "primary asset is read from list_primary_assets, get_asset or the "
         "linked_records of each primary_assets row, never from asset_names alone "
         "(the names a person typed; rules and OpenCRQ link the rest).\n\n"
@@ -767,7 +775,7 @@ _STAGE_ASSIGNMENTS: list[dict] = [
 #: specialist, and the assistant ``global.assistant`` resolves to on each
 #: vertical - what the embedded chat of OpenCTI, OpenAEV and OpenCRQ talks to.
 #: Each turns the data it reads into a report, a deck or a video out of the box:
-#: it carries :data:`DEFAULT_ASSISTANT_MEDIA_GROUPS`, and the skills that
+#: it carries :data:`DEFAULT_ASSISTANT_MEDIA_TOOL_IDS`, and the skills that
 #: teach those tools are bound to these slugs (``BUILTIN_SKILLS``).
 DEFAULT_ASSISTANT_SLUGS: tuple[str, ...] = (
     "ctem-assistant",
@@ -779,15 +787,16 @@ DEFAULT_ASSISTANT_SLUGS: tuple[str, ...] = (
 )
 
 #: What a default assistant makes from data: files, images, reports, decks and
-#: videos (whole groups; ``files`` unscoped, #2327), and the template lookup
-#: that dresses them in the brand (the ``template_search`` sub-suite of ``design``).
-DEFAULT_ASSISTANT_MEDIA_GROUPS: tuple[str, ...] = (
-    "files",
+#: videos, and the template lookup that dresses them in the brand. Both former
+#: ids of ``files`` are named, so the seed stores that group unscoped (#2327).
+DEFAULT_ASSISTANT_MEDIA_TOOL_IDS: tuple[str, ...] = (
+    "generate_file",
+    "generate_image",
     "generate_report",
     "generate_presentation",
+    "template_search",
     "video_studio",
 )
-DEFAULT_ASSISTANT_MEDIA_SUB_SUITES: tuple[str, ...] = ("template_search",)
 
 #: What every default assistant builds the platform with, in place: agents,
 #: assignments, skills and knowledge bases (``agent_builder``) and fleets with
@@ -796,16 +805,7 @@ DEFAULT_ASSISTANT_MEDIA_SUB_SUITES: tuple[str, ...] = ("template_search",)
 #: is answered there, never transferred. The administrator-only functions are
 #: wired for an administrator alone (``caller_may_run``); an A2A partner's task
 #: gets the read half only (``agent_chat._platform_builder_actor``).
-DEFAULT_ASSISTANT_PLATFORM_SUB_SUITES: tuple[str, ...] = ("agent_builder", "fleets")
-
-
-def default_assistant_tools(*groups: str, sub_suites: tuple[str, ...] = ()) -> dict:
-    """A default assistant's built-in selection in current group ids (``seed_selection``):
-    *groups* and *sub_suites*, the web reader, the platform builder and the media tools."""
-    return seed_selection(
-        (*groups, *DEFAULT_ASSISTANT_MEDIA_GROUPS),
-        sub_suites=("web_fetch", *sub_suites, *DEFAULT_ASSISTANT_PLATFORM_SUB_SUITES, *DEFAULT_ASSISTANT_MEDIA_SUB_SUITES),
-    )
+DEFAULT_ASSISTANT_PLATFORM_TOOL_IDS: tuple[str, ...] = ("agent_builder", "fleets")
 
 #: The skills every default assistant carries (#12343): the fleet practices and
 #: the fleet health advisory (until now an orchestrator's alone) and the craft
@@ -890,7 +890,7 @@ BUILTIN_AGENTS: list[dict] = [
             "opencrq-assistant": "transfer",
             "ctem-assistant": "transfer",
         },
-        **default_assistant_tools(),
+        "builtin_tool_ids": ["web_fetch", *DEFAULT_ASSISTANT_PLATFORM_TOOL_IDS, *DEFAULT_ASSISTANT_MEDIA_TOOL_IDS],
         "integration_template_bindings": [],
         "supported_intents": {
             "global.assistant": 1,
@@ -986,7 +986,7 @@ BUILTIN_AGENTS: list[dict] = [
         "disable_chat": True,
         "max_iterations": 100,
         "tags": ["builtin", "opencti"],
-        **seed_selection(sub_suites=("web_fetch",)),
+        "builtin_tool_ids": ["web_fetch"],
         "integration_template_bindings": ["opencti"],
         # Delegated by the Threat Hunt Creator: converts rules, never changes a
         # platform setting (#2660).
@@ -1018,7 +1018,8 @@ BUILTIN_AGENTS: list[dict] = [
             "ctem-assistant": "transfer",
         },
         # The inventory reads the persona cites (search_software), no write (#5222).
-        **seed_selection(sub_suites=("web_fetch",), allowed={"inventory": list(INVENTORY_QUERY_TOOLS)}),
+        "builtin_tool_ids": ["web_fetch", "inventory"],
+        "builtin_allowed_tools": {"inventory": list(INVENTORY_QUERY_TOOLS)},
         "integration_template_bindings": ["opencti"],
         # A hunt package is knowledge, staged in a draft for review; a platform
         # setting (vocabulary, entity setting, workflow status, decay, retention,
@@ -1059,7 +1060,7 @@ BUILTIN_AGENTS: list[dict] = [
             "ctem-assistant": "transfer",
             "xtm-one-assistant": "transfer",
         },
-        **default_assistant_tools(),
+        "builtin_tool_ids": ["web_fetch", *DEFAULT_ASSISTANT_PLATFORM_TOOL_IDS, *DEFAULT_ASSISTANT_MEDIA_TOOL_IDS],
         "integration_template_bindings": ["opencti"],
         "supported_intents": {
             "global.assistant": {"cti": 5},
@@ -1105,7 +1106,13 @@ BUILTIN_AGENTS: list[dict] = [
             "ctem-assistant": "transfer",
             "fimi-infrastructure-investigator": "consult",
         },
-        **default_assistant_tools(sub_suites=("fimi_analytics", "workset")),
+        "builtin_tool_ids": [
+            "fimi_analytics",
+            "web_fetch",
+            "workset",
+            *DEFAULT_ASSISTANT_PLATFORM_TOOL_IDS,
+            *DEFAULT_ASSISTANT_MEDIA_TOOL_IDS,
+        ],
         "integration_template_bindings": ["opencti"],
         # The workset holds what a large source read returns (``to_workset``),
         # one corpus per conversation and per user: a company-managed agent's
@@ -1159,7 +1166,7 @@ BUILTIN_AGENTS: list[dict] = [
         "memory_medium_term_enabled": False,
         "memory_persistent_enabled": False,
         "memory_user_enabled": False,
-        **seed_selection(sub_suites=("stix_bundle_validator",)),
+        "builtin_tool_ids": ["stix_bundle_validator"],
         "integration_template_bindings": ["opencti"],
         # Scoped to the fimi vertical; the generic ``cti-stix-transformer``
         # stays bound to cti, so a playbook resolves the transformer that
@@ -1187,7 +1194,7 @@ BUILTIN_AGENTS: list[dict] = [
         "disable_chat": True,
         "max_iterations": 100,
         "tags": ["builtin", "opencti", "fimi", "infrastructure"],
-        **seed_selection(sub_suites=("web_fetch",)),
+        "builtin_tool_ids": ["web_fetch"],
         "integration_template_bindings": ["opencti"],
         # Stateless like the analyst it serves: every pivot is read again.
         "memory_short_term_enabled": False,
@@ -1373,7 +1380,7 @@ BUILTIN_AGENTS: list[dict] = [
         # The orchestrator coordinates a durable run: shared-state blackboard for
         # evolving attack state and the work-item queue for the target/technique
         # backlog. web_fetch/generate_file support recon and the case-file report.
-        **seed_selection(sub_suites=("shared_state", "work_items", "web_fetch", "generate_file")),
+        "builtin_tool_ids": ["shared_state", "work_items", "web_fetch", "generate_file"],
         "integration_template_bindings": ["openaev"],
         # Hard gate: an autonomous attack-path run must build EVERY technique as a
         # chained workflow step via author_openaev_attack_path_step, which runs it
@@ -1510,7 +1517,7 @@ BUILTIN_AGENTS: list[dict] = [
             "ctem-assistant": "transfer",
             "xtm-one-assistant": "transfer",
         },
-        **default_assistant_tools(),
+        "builtin_tool_ids": ["web_fetch", *DEFAULT_ASSISTANT_PLATFORM_TOOL_IDS, *DEFAULT_ASSISTANT_MEDIA_TOOL_IDS],
         "integration_template_bindings": ["openaev"],
         "supported_intents": {
             "global.assistant": {"aev": 5},
@@ -1550,7 +1557,7 @@ BUILTIN_AGENTS: list[dict] = [
             "ctem-assistant": "transfer",
             "xtm-one-assistant": "transfer",
         },
-        **default_assistant_tools(),
+        "builtin_tool_ids": ["web_fetch", *DEFAULT_ASSISTANT_PLATFORM_TOOL_IDS, *DEFAULT_ASSISTANT_MEDIA_TOOL_IDS],
         "integration_template_bindings": ["opencrq"],
         "supported_intents": {
             "global.assistant": {"crq": 5},
@@ -1902,7 +1909,7 @@ BUILTIN_AGENTS: list[dict] = [
         "memory_persistent_enabled": False,
         "memory_user_enabled": False,
         "temperature": 0.0,
-        **seed_selection(sub_suites=("stix_bundle_validator",)),
+        "builtin_tool_ids": ["stix_bundle_validator"],
         "integration_template_bindings": ["opencti"],
         "supported_intents": {"cti.stix_harvester": {"cti": 5}},
         # When stix_bundle_validator returns valid=true, return the bundle
@@ -1981,7 +1988,7 @@ BUILTIN_AGENTS: list[dict] = [
         "memory_medium_term_enabled": False,
         "memory_persistent_enabled": False,
         "memory_user_enabled": False,
-        **seed_selection(sub_suites=("stix_bundle_validator",)),
+        "builtin_tool_ids": ["stix_bundle_validator"],
         "integration_template_bindings": ["opencti"],
         "supported_intents": {"cti.stix_transformer": {"cti": 0}},
         # Patch output mode: the input bundle is ``$input`` and the agent
@@ -2250,7 +2257,11 @@ BUILTIN_AGENTS: list[dict] = [
         # single turn without the agent running out mid-preview.
         "max_iterations": 100,
         "tags": ["builtin", "templates", "presentation", "design"],
-        **seed_selection(("generate_presentation",), sub_suites=("template_search", "template_authoring")),
+        "builtin_tool_ids": [
+            "template_search",
+            "template_authoring",
+            "generate_presentation",
+        ],
         "integration_template_bindings": [],
         # No intent binding: this agent is chosen deliberately, never routed to.
         # "make me a deck" is generate_presentation's job on whatever agent the
@@ -2284,7 +2295,13 @@ BUILTIN_AGENTS: list[dict] = [
         # (capture, measure, fix, regenerate) — each round is four calls.
         "max_iterations": 100,
         "tags": ["builtin", "templates", "presentation", "import"],
-        **seed_selection(("design", "generate_presentation"), sub_suites=("generate_file",)),
+        "builtin_tool_ids": [
+            "document_vision",
+            "generate_file",
+            "template_search",
+            "template_authoring",
+            "generate_presentation",
+        ],
         "integration_template_bindings": [],
         # Chosen deliberately, never routed to: an uploaded PDF is not by itself
         # a request to build a template out of it.
@@ -2316,7 +2333,7 @@ BUILTIN_AGENTS: list[dict] = [
         "tags": ["builtin", "opencti", "cti", "decay"],
         "handover_agent_slugs": ["indicator-decay-judge"],
         "handover_type_slugs": {"indicator-decay-judge": "consult"},
-        **seed_selection(sub_suites=("workset",)),
+        "builtin_tool_ids": ["workset"],
         "integration_template_bindings": ["opencti"],
         # Stateless between runs: the workset is the record, not memory.
         "memory_short_term_enabled": False,
@@ -2387,7 +2404,7 @@ BUILTIN_AGENTS: list[dict] = [
             "ctem-risk-quantifier": "delegate",
             "ctem-remediation-coordinator": "delegate",
         },
-        **seed_selection(sub_suites=("shared_state", "work_items")),
+        "builtin_tool_ids": ["shared_state", "work_items"],
         "integration_template_bindings": ["opencti", "openaev", "opencrq"],
         # A company-managed CTEM seed keeps no per-user memory (#1837).
         "memory_user_enabled": False,
@@ -2510,7 +2527,7 @@ CTEM_FLEET_AGENTS: list[dict] = [
         # (ctem:f1:<id> work items, needs_human for every environment write).
         # The CTEM tiles (signals, inventory and findings, cases) are bound
         # unscoped to every CTEM fleet member below (#5222).
-        **seed_selection(sub_suites=("shared_state", "work_items", "generate_file")),
+        "builtin_tool_ids": ["shared_state", "work_items", "generate_file"],
         # EDR and device-management coverage and protection state (onboarding,
         # health, antivirus status: #2863) are read from the organization inventory
         # those sources sync into (#2354), never through a template binding here:
@@ -2693,7 +2710,7 @@ BUILTIN_AGENTS.append(
         # shared_state: the refresh debounce and the fleets' counters
         # (``ctem:fN:state``); ctem: the CTEM cases the board report counts
         # (#1832), within the acting person's CTEM right (one CTEM group, #2443).
-        **seed_selection(("ctem",), sub_suites=("shared_state",)),
+        "builtin_tool_ids": ["shared_state", "ctem"],
         "integration_template_bindings": ["opencti", "openaev", "opencrq"],
         "memory_short_term_enabled": True,
         "memory_medium_term_enabled": False,
@@ -3985,7 +4002,7 @@ CTEM_RELEVANCE_WEIGHTS: dict[str, int] = {
 #: the threat signal run (event field pir_floor_met, services/ctem_trigger_rules.pir_floor_met).
 CTEM_RELEVANCE_RULE = (
     "A threat is relevant when its relevance score reaches the prioritization policy's "
-    "relevance_min_score_threat (read live in the organization context, never a remembered value), or when an "
+    "relevance_min_score_threat (read live with `get_ctem_cases_settings`, never a remembered value), or when an "
     "organization PIR flags it with a PIR score at or above the prioritization policy's "
     "pir_min_score_threat; a PIR flag below that threshold is one factor of the score, never "
     "relevance by itself. A vulnerability known to be exploited (in CISA KEV or reported exploited in "

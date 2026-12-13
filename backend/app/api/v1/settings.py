@@ -3508,17 +3508,30 @@ async def get_general_assistant_config(
 
 
 def _refuse_suites_the_ga_cannot_run(requested: list[str], stored: list | None) -> None:
-    """Refuse a built-in id that is no group ``general_chat`` wires.
+    """Refuse to add a built-in suite ``general_chat`` does not wire.
 
-    Every id the write names is checked, a stored one included (#5257: a former
-    id is refused; migration ``u5257bltnids01`` rewrote every stored row).
-    *stored* is kept for the callers' shared signature with the other gates.
+    Only what the write ADDS is checked: an id saved before this gate existed
+    stays until someone removes it, so an unrelated edit never fails on it.
+    The three gates below compare with the configuration this request read, so
+    two administrators saving at once can at worst keep an entry that was
+    stored a moment before, never add one a gate refuses.
     """
-    from app.models.general_assistant_config import GENERAL_ASSISTANT_BUILTIN_GROUP_IDS
+    from app.models.general_assistant_config import (
+        GENERAL_ASSISTANT_BUILTIN_GROUP_IDS,
+        GENERAL_ASSISTANT_BUILTIN_TOOL_IDS,
+    )
 
-    del stored
-    runnable = set(GENERAL_ASSISTANT_BUILTIN_GROUP_IDS)
-    refused = sorted({str(tool_id) for tool_id in requested if str(tool_id) not in runnable})
+    kept = {str(tool_id) for tool_id in stored or []}
+    # A group and its [DEPRECATED] former ids are both accepted.
+    runnable = set(GENERAL_ASSISTANT_BUILTIN_TOOL_IDS) | set(GENERAL_ASSISTANT_BUILTIN_GROUP_IDS)
+    refused = sorted(
+        {
+            str(tool_id)
+            for tool_id in requested
+            if str(tool_id) not in kept
+            and tool_id not in runnable
+        }
+    )
     if refused:
         raise HTTPException(
             status_code=422,
@@ -4077,18 +4090,14 @@ async def update_general_assistant_config(
             else None
         )
     if body.image_model is not None:
-        # Auto-remap deprecated OpenAI image model IDs (``dall-e-3`` etc.)
-        # at save time so the persisted value stays in sync with what the
-        # provider will actually call. Without this, the deprecated ID is
-        # silently remapped at runtime in ``OpenAIProvider.generate_image``,
-        # which used to spam a WARNING on every image request — and the
-        # admin UI would still show the broken value forever because nothing
-        # ever rewrote it.
+        # A retired DALL-E id is refused, never rewritten.
         from app.llm.openai_provider import OpenAIProvider
 
-        ps.image_model = OpenAIProvider.canonical_image_model(
-            body.image_model or None
-        )
+        try:
+            OpenAIProvider.refuse_retired_image_model(body.image_model or None)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        ps.image_model = body.image_model or None
     if body.video_provider is not None:
         ps.video_provider = body.video_provider or None
     if "video_provider_id" in body.model_fields_set:
@@ -4872,8 +4881,6 @@ async def update_preferences(
     # When the key is present in the request, update the column.
     # The frontend sends the value (or null to reset to platform defaults).
     if "ga_builtin_tool_ids" in body.model_fields_set:
-        if body.ga_builtin_tool_ids is not None:
-            _refuse_suites_the_ga_cannot_run(list(body.ga_builtin_tool_ids), None)
         user.ga_builtin_tool_ids = body.ga_builtin_tool_ids
     if "ga_custom_tool_ids" in body.model_fields_set:
         user.ga_custom_tool_ids = body.ga_custom_tool_ids
