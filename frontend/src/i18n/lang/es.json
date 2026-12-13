@@ -24715,15 +24715,20 @@
   "What these settings are": "Qué son estos ajustes",
   "Each release rewrites this assignment from the product and keeps your values of these settings. The prompt and the trigger stay the product's: duplicate the fleet to change them.": "Cada versión reescribe esta asignación desde el producto y conserva sus valores de estos ajustes. El prompt y el disparador siguen siendo del producto: duplique la flota para cambiarlos.",
   "Every setting follows the product.": "Todos los ajustes siguen al producto.",
-  "{count, plural, one {# setting is yours, kept across releases} other {# settings are yours, kept across releases}}": "{count, plural, one {# ajuste es suyo, conservado entre versiones} other {# ajustes son suyos, conservados entre versiones}}",
+  "{count, plural, one {# setting set by your organization, kept across releases} other {# settings set by your organization, kept across releases}}": "{count, plural, one {# ajuste definido por su organización, conservado entre versiones} other {# ajustes definidos por su organización, conservados entre versiones}}",
   "Product value": "Valor del producto",
   "In effect": "En vigor",
   "Runs in parallel": "Ejecuciones en paralelo",
   "Wait policy": "Política de espera",
   "Reset {setting} to the product's value": "Restablecer {setting} al valor del producto",
-  "Enter a whole number within the range shown on the field.": "Introduzca un número entero dentro del rango indicado en el campo.",
+  "Enter a whole number within the range shown under the field.": "Introduzca un número entero dentro del rango indicado bajo el campo.",
   "Reset all to the product's values": "Restablecer todo a los valores del producto",
   "Every agent using this skill reads them after the product's instructions, never in their place. Each release keeps them. Up to 4,000 characters.": "Cada agente que usa esta habilidad las lee después de las instrucciones del producto, nunca en su lugar. Cada versión las conserva. Hasta 4000 caracteres.",
   "Added after the product's instructions, never in their place.": "Se añaden después de las instrucciones del producto, nunca en su lugar.",
-  "Your conventions for this skill: naming, owners, what to leave alone": "Sus convenciones para esta habilidad: nombres, responsables, qué no tocar"
+  "Your conventions for this skill: naming, owners, what to leave alone": "Sus convenciones para esta habilidad: nombres, responsables, qué no tocar",
+  "Inherited value": "Heredado",
+  "Set by your organization": "Definido por su organización",
+  "{min} to {max} at a time": "{min} a {max} a la vez",
+  "In seconds, {min} to {max}; 0 = no limit": "En segundos, de {min} a {max}; 0 = sin límite",
+  "{min} to {max}, empty = inherited": "{min} a {max}, vacío = heredado"
 }

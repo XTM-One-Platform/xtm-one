@@ -62,6 +62,20 @@ const FIELD_LABELS: Record<string, string> = {
   wait_policy: "Wait policy",
 };
 
+/**
+ * One grid for the header and every row: the last column has a fixed width so a
+ * row's Reset button never narrows the other columns (UX round 1, B1).
+ */
+const ROW_GRID = "grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.4fr)_7.5rem] gap-3";
+
+/** The range and unit help line shown under each number field (UX round 1, B2). */
+const HELP_LINES: Record<string, string> = {
+  max_concurrent_runs: "{min} to {max} at a time",
+  timeout_seconds: "In seconds, {min} to {max}; 0 = no limit",
+  max_iterations: "{min} to {max}, empty = inherited",
+  max_retries: "{min} to {max}",
+};
+
 interface BuiltinOverridesCardProps {
   assignment: Assignment;
   /** Whoever may manage the built-in agent sets and resets the overrides; everyone else reads them. */
@@ -90,7 +104,7 @@ export function BuiltinOverridesCard({ assignment, canEdit, onUpdate }: BuiltinO
     // Absent is the serial default of a trigger (`inboxSlots`).
     if (name === "max_concurrent_runs" && (value === null || value === undefined)) return "1";
     if (value === null || value === undefined) {
-      return name === "max_iterations" || name === "wait_policy" ? t_i18n("Inherited") : "—";
+      return name === "max_iterations" || name === "wait_policy" ? t_i18n("Inherited value") : "—";
     }
     if (typeof value === "boolean") return value ? t_i18n("On") : t_i18n("Off");
     if (name === "timeout_seconds" && value === 0) return t_i18n("No limit");
@@ -186,9 +200,9 @@ export function BuiltinOverridesCard({ assignment, canEdit, onUpdate }: BuiltinO
         <p className="content-compact text-default-secondary">
           {count === 0
             ? t_i18n("Every setting follows the product.")
-            : t_i18n("{count, plural, one {# setting is yours, kept across releases} other {# settings are yours, kept across releases}}", { count })}
+            : t_i18n("{count, plural, one {# setting set by your organization, kept across releases} other {# settings set by your organization, kept across releases}}", { count })}
         </p>
-        <div className="grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.4fr)_auto] gap-3 content-caption text-default-secondary" aria-hidden>
+        <div className={`${ROW_GRID} content-caption text-default-secondary`} aria-hidden>
           <span>{t_i18n("Setting")}</span>
           <span>{t_i18n("Product value")}</span>
           <span>{t_i18n("In effect")}</span>
@@ -201,32 +215,47 @@ export function BuiltinOverridesCard({ assignment, canEdit, onUpdate }: BuiltinO
             const yours = isOverridden(field);
             const label = t_i18n(FIELD_LABELS[name] ?? name);
             const max = wholeNumberMax(name, assignment.trigger_type);
+            const helpId = `override-help-${name}`;
+            const help =
+              max != null && WHOLE_NUMBER_FIELDS[name]
+                ? t_i18n(HELP_LINES[name] ?? "{min} to {max}", { min: WHOLE_NUMBER_FIELDS[name].min, max })
+                : null;
             return (
-              <li key={name} className="grid min-h-11 border-t border-elevation-subtle-soft grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.4fr)_auto] items-center gap-3 py-2" data-testid={`override-row-${name}`}>
+              <li key={name} className={`${ROW_GRID} min-h-11 border-t border-elevation-subtle-soft items-center py-2`} data-testid={`override-row-${name}`}>
                 <span className="font-medium">{label}</span>
                 <span className="text-default-secondary">
-                  <span className="sr-only">{t_i18n("Product value")}: </span>
+                  <span className="sr-only">{t_i18n("Product value")} </span>
                   {display(name, field?.seeded)}
                 </span>
                 <span>
                   {editing && WHOLE_NUMBER_FIELDS[name] ? (
-                    <Input
-                      aria-label={label}
-                      inputMode="numeric"
-                      className="h-9 w-28"
-                      value={drafts[name] ?? ""}
-                      placeholder={name === "max_iterations" ? t_i18n("Inherited") : undefined}
-                      aria-invalid={parsed[name] === null}
-                      title={max != null ? t_i18n("From {min} to {max}", { min: WHOLE_NUMBER_FIELDS[name].min, max }) : undefined}
-                      onChange={(event) => setDrafts((prev) => ({ ...prev, [name]: event.target.value }))}
-                    />
+                    <span className="flex flex-col gap-1 py-1">
+                      <span className="flex items-center gap-2">
+                        <Input
+                          aria-label={label}
+                          aria-describedby={help ? helpId : undefined}
+                          inputMode="numeric"
+                          className="h-9 w-28"
+                          value={drafts[name] ?? ""}
+                          placeholder={name === "max_iterations" ? t_i18n("Inherited value") : undefined}
+                          aria-invalid={parsed[name] === null}
+                          onChange={(event) => setDrafts((prev) => ({ ...prev, [name]: event.target.value }))}
+                        />
+                        {name === "timeout_seconds" && <span className="text-default-secondary">{t_i18n("seconds")}</span>}
+                      </span>
+                      {help && (
+                        <span id={helpId} className="content-caption text-default-secondary">
+                          {help}
+                        </span>
+                      )}
+                    </span>
                   ) : editing && name === "retry_on_failure" ? (
                     <Switch aria-label={label} checked={retry} onCheckedChange={setRetry} />
                   ) : (
                     <span className="flex items-center gap-2">
-                      <span className="sr-only">{t_i18n("In effect")}: </span>
+                      <span className="sr-only">{t_i18n("In effect")} </span>
                       <span className="font-semibold">{display(name, field?.effective)}</span>
-                      {yours && <Badge variant="secondary">{t_i18n("Yours")}</Badge>}
+                      {yours && <Badge variant="secondary">{t_i18n("Set by your organization")}</Badge>}
                     </span>
                   )}
                 </span>
@@ -253,7 +282,7 @@ export function BuiltinOverridesCard({ assignment, canEdit, onUpdate }: BuiltinO
         </ul>
         {editing && invalid && (
           <p role="alert" className="content-caption text-feedback-error-primary">
-            {t_i18n("Enter a whole number within the range shown on the field.")}
+            {t_i18n("Enter a whole number within the range shown under the field.")}
           </p>
         )}
         {canEdit && count > 1 && !editing && (

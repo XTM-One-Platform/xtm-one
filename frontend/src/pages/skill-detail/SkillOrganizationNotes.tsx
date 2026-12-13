@@ -21,9 +21,8 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 import { useState } from "react";
 import { Textarea } from "@filigran/design-system";
 
-import { AiDisabledTip } from "@/components/ui/ai-disabled";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CardEditActions } from "@/components/ui/card-edit-actions";
 import { InfoTip } from "@/components/ui/info-tip";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/components/ui/toast";
@@ -84,15 +83,17 @@ export function SkillOrganizationNotes({ skill, canEdit }: { skill: AgentSkill; 
               onChange={(event) => setDraft(event.target.value)}
             />
             {changed && (
-              <div className="flex justify-end gap-2">
-                <Button type="button" variant="secondary" size="sm" onClick={() => setDraft(null)} disabled={update.isPending}>
-                  {t_i18n("Cancel")}
-                </Button>
-                <AiDisabledTip>
-                  <Button type="button" size="sm" onClick={save} disabled={aiOff || update.isPending}>
-                    {t_i18n("Save")}
-                  </Button>
-                </AiDisabledTip>
+              // The shared card save pair (Cancel, then Save), as the execution settings card renders it (UX round 1, B4).
+              <div className="flex justify-end">
+                <CardEditActions
+                  editing
+                  aiGated
+                  onEdit={() => undefined}
+                  onCancel={() => setDraft(null)}
+                  onSave={save}
+                  saveDisabled={aiOff || update.isPending}
+                  testIds={{ cancel: "skill-notes-cancel", save: "skill-notes-save" }}
+                />
               </div>
             )}
           </>
