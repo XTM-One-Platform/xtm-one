@@ -86,6 +86,10 @@ describe("case attention (#1176)", () => {
     it("no owner", () => {
       expect(kinds({ owner_user_id: null }, { ...W, noOwner: 0 })).not.toContain("no_owner");
     });
+    it("a team-owned case has an owner (#5271)", () => {
+      expect(kinds({ owner_user_id: null, owner_group_id: "g1" }, W)).not.toContain("no_owner");
+      expect(caseAttention(kase({ owner_user_id: null, owner_group_id: "g1", due_at: null }), NOW).next).not.toBe("assign");
+    });
     it("age, per day or cap", () => {
       const old = { created_at: new Date(NOW - 5 * DAY).toISOString() };
       expect(kinds(old, { ...W, agePerDay: 0 })).not.toContain("age");

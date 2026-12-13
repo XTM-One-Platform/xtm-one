@@ -121,7 +121,7 @@ type AttentionInput = Pick<
   | "created_at"
   | "first_seen_at"
 > &
-  Partial<Pick<CtemCaseSummary, "max_cvss" | "max_cvss_version" | "max_severity" | "development_only" | "waiting_on">>;
+  Partial<Pick<CtemCaseSummary, "max_cvss" | "max_cvss_version" | "max_severity" | "development_only" | "waiting_on" | "owner_group_id">>;
 
 function isOpenCase(c: Pick<CtemCaseSummary, "state">): boolean {
   return isOpenCaseState(c.state);
@@ -171,7 +171,9 @@ export function caseAttention(c: AttentionInput, now: number, weights: CaseAtten
     // The view says it with the case countdown (case-loop.slaCountdown), the chip's words (#2633).
     reasons.push({ kind: "due_soon", due: due as string });
   }
-  if (!c.owner_user_id && weights.noOwner > 0) {
+  // A case is owned by a person or by a team (#5271): a team-owned case has an owner.
+  const owned = Boolean(c.owner_user_id || c.owner_group_id);
+  if (!owned && weights.noOwner > 0) {
     score += weights.noOwner;
     reasons.push({ kind: "no_owner" });
   }
@@ -183,7 +185,7 @@ export function caseAttention(c: AttentionInput, now: number, weights: CaseAtten
     score += agePoints;
     reasons.push({ kind: "age", days });
   }
-  const next: CaseNextAction = !c.owner_user_id ? "assign" : !due ? "set_due" : "open_case";
+  const next: CaseNextAction = !owned ? "assign" : !due ? "set_due" : "open_case";
   return { score, reasons, next };
 }
 

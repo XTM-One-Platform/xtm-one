@@ -893,6 +893,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         offset: int = 0,
         asset: str = "",
         signal_type: list[str] | str | None = None,
+        owner_group_id: str = "",
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_cases_store as store
@@ -927,6 +928,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     state=state or None,
                     priority=priority or None,
                     owner_user_id=str(owner) if owner else None,
+                    # A team owns a case alone (#5271): the cases of one team.
+                    owner_group_id=str(team) if (team := _uuid(owner_group_id)) else None,
                     # The cases on one asset (#2103): a duplicate check reads them all in one call.
                     asset=str(asset or "").strip() or None,
                     signal_type=signal_types or None,
@@ -1369,6 +1372,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             "title": case.title,
                             "state": case.state,
                             "owner_user_id": str(case.owner_user_id) if case.owner_user_id else None,
+                            # A team owns a case alone (#5271): its group id, the person then null.
+                            "owner_group_id": str(gid) if (gid := getattr(case, "owner_group_id", None)) else None,
                             "due_at": case.due_at,
                             "changed": sorted(
                                 name
@@ -3083,6 +3088,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "state": state_enum,
                     "priority": {"type": "string", "enum": ["critical", "high", "medium", "low"]},
                     "owner_user_id": {"type": "string", "description": "Cases this user owns."},
+                    "owner_group_id": {"type": "string", "description": "Cases this team (group id) owns."},
                     "asset": {"type": "string", "description": "Cases with an issue on this asset."},
                     "signal_type": {
                         "type": "array",

@@ -22297,7 +22297,6 @@
   "Without a resync, the cases recompute is held for one interval: the list stays empty until you resync or run a recompute.": "再同期しない場合、ケースの再計算は 1 間隔のあいだ保留されます。再同期するか再計算を実行するまで、一覧は空のままです。",
   "Value (ROI) restarts from now": "価値 (ROI) は今から再計測されます",
   "Measured since {date} (reset)": "{date} から計測 (リセット)",
-  "The person shown leads the case for the team, and every member of the team sees it as theirs.": "表示されている担当者がチームを代表してケースを主導し、チームの全メンバーが自分のケースとして確認できます。",
   "The team {team} owns the asset group {group}, which holds {assets} of the {affected, plural, one {# affected asset} other {# affected assets}}.": "チーム {team} が資産グループ {group} を担当しており、{affected, plural, other {影響を受ける # 件の資産}}のうち {assets} 件を含みます。",
   "The team {team} is set as the owner of {assets} of the {affected, plural, one {# affected asset} other {# affected assets}}.": "チーム {team} が、{affected, plural, other {影響を受ける # 件の資産}}のうち {assets} 件の担当者として設定されています。",
   "The team {team} is set as the owner of {assets, plural, one {# affected asset} other {# affected assets}}.": "チーム {team} が、{assets, plural, other {影響を受ける # 件の資産}}の担当者として設定されています。",

@@ -117,7 +117,9 @@ def _opening_on(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
         return ["laptop-042", "LAPTOP-077"] if case.remediation_kind == "upgrade" else []
 
     async def route(*_a: object, **_k: object) -> SimpleNamespace:
-        return SimpleNamespace(owner=None, team_id=None)
+        from app.services.ctem_case_owner import Route
+
+        return Route()  # nobody to route to (#5271: a real empty route)
 
     from app.services import ctem_case_owner
 
