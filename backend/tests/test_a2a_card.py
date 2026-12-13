@@ -33,7 +33,7 @@ class _Exposure:
         self.run_as_user_id = uuid.uuid4()
 
 
-def _card(agent=None, exposure=None, version="0.3"):
+def _card(agent=None, exposure=None, version="1.0"):
     return build_agent_card(
         agent or _Agent(),
         exposure or _Exposure(),
@@ -44,14 +44,14 @@ def _card(agent=None, exposure=None, version="0.3"):
 
 
 class TestCapabilities:
-    @pytest.mark.parametrize("version", ["1.0", "0.3"])
+    @pytest.mark.parametrize("version", ["1.0"])
     def test_push_notifications_declared_supported(self, version):
         """A task can stay open while delegated work runs, which is the case
         the protocol defines push notifications for. Both versions spell the
         field identically, so neither needs its own branch."""
         assert _card(version=version)["capabilities"]["pushNotifications"] is True
 
-    @pytest.mark.parametrize("version", ["1.0", "0.3"])
+    @pytest.mark.parametrize("version", ["1.0"])
     def test_streaming_declared_unsupported(self, version):
         """A partner reads this before it decides how to call, and consuming an
         event stream is not built — declaring it would have partners open one
@@ -71,7 +71,7 @@ class TestPartnerDiscoveryExtension:
     negotiated one.
     """
 
-    @pytest.mark.parametrize("version", ["1.0", "0.3"])
+    @pytest.mark.parametrize("version", ["1.0"])
     def test_declared_in_capabilities_under_both_versions(self, version):
         # ``extensions`` is spelled identically in v0.3 and v1.0, which is why
         # the projection needs no per-version branch for it — pinned here so a
@@ -81,7 +81,7 @@ class TestPartnerDiscoveryExtension:
         declared = _card(version=version)["capabilities"]["extensions"]
         assert [e["uri"] for e in declared] == [PARTNER_DISCOVERY_URI]
 
-    @pytest.mark.parametrize("version", ["1.0", "0.3"])
+    @pytest.mark.parametrize("version", ["1.0"])
     def test_it_is_never_required(self, version):
         """A client that ignores it loses a convenience, not interoperability.
 
@@ -91,24 +91,6 @@ class TestPartnerDiscoveryExtension:
         """
         declared = _card(version=version)["capabilities"]["extensions"][0]
         assert declared["required"] is False
-
-    def test_it_survives_a_v03_partner_parsing_the_card(self):
-        """Asserting on our own dict cannot catch a field a partner drops.
-
-        Round-tripped through the SDK's own v0.3 model, like the security
-        requirement above, so a mis-shaped extension entry fails here rather
-        than being silently discarded by the partner that reads it.
-        """
-        from a2a.compat.v0_3 import types as v03
-
-        from app.a2a.extensions import PARTNER_DISCOVERY_PATH, PARTNER_DISCOVERY_URI
-
-        parsed = v03.AgentCard.model_validate(_card(version="0.3"))
-        extension = parsed.capabilities.extensions[0]
-        assert extension.uri == PARTNER_DISCOVERY_URI
-        assert extension.required is False
-        assert extension.params == {"path": PARTNER_DISCOVERY_PATH}
-        assert extension.description
 
     def test_extensions_is_a_real_field_of_the_v1_card(self):
         """The v1.0 counterpart, checked against the SDK's descriptor — the
@@ -131,7 +113,7 @@ class TestPartnerDiscoveryExtension:
                 _Agent(),
                 _Exposure(),
                 base_url=base,
-                version="0.3",
+                version="1.0",
                 app_version="1.2.3",
             )["capabilities"]["extensions"][0]["uri"]
 
@@ -219,35 +201,16 @@ class TestSkills:
 
 
 class TestVersionShaping:
-    def test_legacy_uses_url_preferred_transport_and_additional_interfaces(self):
-        card = _card(version="0.3")
-        # ``preferredTransport`` is REQUIRED in v0.3 — Foundry's parser
-        # rejects the whole card when it is absent.
-        assert card["preferredTransport"] == "JSONRPC"
-        assert card["additionalInterfaces"][0]["transport"] == "JSONRPC"
-        assert "supportedInterfaces" not in card
-
     def test_v1_uses_supported_interfaces_and_protocol_binding(self):
         card = _card(version="1.0")
         assert "supportedInterfaces" in card
         assert card["supportedInterfaces"][0]["protocolBinding"] == "JSONRPC"
 
-    def test_the_undeclared_card_carries_both_spellings(self):
-        # Both platforms fetch without a header and require different names,
-        # so one document has to carry both.
+    def test_the_card_carries_no_v03_names(self):
+        # #5257: no legacy. The v0.3 spellings are gone from every card.
         card = _card(version="1.0")
-        assert card["url"] == card["supportedInterfaces"][0]["url"]
-        assert card["preferredTransport"] == "JSONRPC"
-        assert card["additionalInterfaces"] == [
-            {"url": card["url"], "transport": "JSONRPC"}
-        ]
-        assert card["security"] == card["securityRequirements"]
-
-    def test_a_declared_v03_fetch_gets_v03_names_alone(self):
-        # Declared, so there is nothing to satisfy but that version.
-        card = _card(version="0.3")
-        assert "supportedInterfaces" not in card
-        assert "securityRequirements" not in card
+        for removed in ("url", "preferredTransport", "additionalInterfaces", "security"):
+            assert removed not in card
 
     def test_endpoint_is_built_from_the_card_token(self):
         card = _card(version="1.0")
@@ -255,41 +218,16 @@ class TestVersionShaping:
 
 
 class TestSecurityAndForwardCompatibility:
-    @pytest.mark.parametrize("version", ["1.0", "0.3"])
+    @pytest.mark.parametrize("version", ["1.0"])
     def test_declares_oauth_client_credentials(self, version):
         flows = _card(version=version)["securitySchemes"][
             "oauth2ClientCredentials"
         ]["flows"]
         assert "clientCredentials" in flows
 
-    def test_v03_spells_the_requirement_list_security(self):
-        """Each version carries its own name for the list, and only that one.
-
-        A reader handed the other version's name does not see an unknown
-        field - it sees NO security requirement, i.e. it is told the agent
-        needs no credential, and registers the partner unauthenticated.
-        """
-        card = _card(version="0.3")
-        assert card["security"] == [{"oauth2ClientCredentials": []}]
-        assert "securityRequirements" not in card
-
     def test_v1_spells_it_security_requirements(self):
         card = _card(version="1.0")
         assert card["securityRequirements"] == [{"oauth2ClientCredentials": []}]
-
-    def test_v03_requirement_survives_a_partner_parsing_the_card(self):
-        """Asserting on our own key name cannot catch a wrong key name.
-
-        This round-trips the v0.3 card through the SDK's own model, so a field
-        the partner's parser silently drops fails here. It is the regression
-        test for the bug this replaced: ``securityRequirements`` parsed as
-        ``security=None`` and vanished on round-trip.
-        """
-        from a2a.compat.v0_3 import types as v03
-
-        parsed = v03.AgentCard.model_validate(_card(version="0.3"))
-        assert parsed.security == [{"oauth2ClientCredentials": []}]
-        assert "security" in parsed.model_dump(by_alias=True, exclude_none=True)
 
     def test_v1_requirement_key_is_a_real_field_of_the_v1_card(self):
         """The v1.0 counterpart, checked against the SDK's descriptor.
@@ -322,12 +260,9 @@ class TestSecurityAndForwardCompatibility:
         allowed = {
             "name", "description", "version", "protocolVersion", "capabilities",
             "defaultInputModes", "defaultOutputModes", "skills",
-            "securitySchemes", "securityRequirements", "security",
-            "additionalInterfaces", "preferredTransport",
-            "supportedInterfaces", "url",
+            "securitySchemes", "securityRequirements", "supportedInterfaces",
         }
-        for version in ("1.0", "0.3"):
-            assert set(_card(version=version)) <= allowed
+        assert set(_card(version="1.0")) <= allowed
         # Nothing from the internal model leaked through.
         assert "output_schema" not in _card()
         assert "builtin_tool_ids" not in _card()

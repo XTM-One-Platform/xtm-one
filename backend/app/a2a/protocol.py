@@ -43,10 +43,7 @@ from typing import Any, Final
 from urllib.parse import quote
 
 # --- the containment boundary: a2a_sdk imports appear ONLY below this line ---
-from a2a.compat.v0_3.versions import (
-    PROTOCOL_VERSION_0_3,
-    PROTOCOL_VERSION_1_0,
-)
+from a2a.compat.v0_3.versions import PROTOCOL_VERSION_1_0
 from a2a.types import TaskState as _SdkTaskState
 
 # --- and nowhere else in the file, or the codebase ---------------------------
@@ -54,11 +51,11 @@ from a2a.types import TaskState as _SdkTaskState
 #: Header a caller uses to declare which protocol version it speaks.
 VERSION_HEADER: Final = "A2A-Version"
 
-SUPPORTED_VERSIONS: Final = (PROTOCOL_VERSION_1_0, PROTOCOL_VERSION_0_3)
+#: v1.0 only: the v0.3 wire was removed with no compatibility path (#5257);
+#: a caller declaring 0.3 is refused like any other unknown version.
+SUPPORTED_VERSIONS: Final = (PROTOCOL_VERSION_1_0,)
 
-#: An absent version header means v1.0: both target platforms speak v1.0 and
-#: neither declares a version when it fetches a card. A v0.3 partner asks by
-#: header, and on the task surface by its method names.
+#: An absent version header means v1.0.
 DEFAULT_VERSION: Final = PROTOCOL_VERSION_1_0
 
 
@@ -235,10 +232,6 @@ def negotiate_version(declared: str | None) -> str:
     )
 
 
-def is_legacy(version: str) -> bool:
-    return version == PROTOCOL_VERSION_0_3
-
-
 # --- Method vocabulary ---------------------------------------------------
 # The two versions do not share a JSON-RPC method namespace: v0.3 uses
 # path-style names, v1.0 renamed every method to its gRPC service method.
@@ -250,9 +243,6 @@ def is_legacy(version: str) -> bool:
 
 #: method name -> (canonical operation, the version whose wire it belongs to)
 _OPS_BY_METHOD: Final[dict[str, tuple[str, str]]] = {
-    "message/send": ("send", PROTOCOL_VERSION_0_3),
-    "tasks/get": ("get", PROTOCOL_VERSION_0_3),
-    "tasks/cancel": ("cancel", PROTOCOL_VERSION_0_3),
     "SendMessage": ("send", PROTOCOL_VERSION_1_0),
     "GetTask": ("get", PROTOCOL_VERSION_1_0),
     "CancelTask": ("cancel", PROTOCOL_VERSION_1_0),
@@ -263,10 +253,6 @@ _OPS_BY_METHOD: Final[dict[str, tuple[str, str]]] = {
 #: declaring ``pushNotifications: true`` must answer these, and the four
 #: operations are the same four whichever namespace a partner speaks.
 _PUSH_OPS_BY_METHOD: Final[dict[str, tuple[str, str]]] = {
-    "tasks/pushNotificationConfig/set": ("push_set", PROTOCOL_VERSION_0_3),
-    "tasks/pushNotificationConfig/get": ("push_get", PROTOCOL_VERSION_0_3),
-    "tasks/pushNotificationConfig/list": ("push_list", PROTOCOL_VERSION_0_3),
-    "tasks/pushNotificationConfig/delete": ("push_delete", PROTOCOL_VERSION_0_3),
     "CreateTaskPushNotificationConfig": ("push_set", PROTOCOL_VERSION_1_0),
     "GetTaskPushNotificationConfig": ("push_get", PROTOCOL_VERSION_1_0),
     "ListTaskPushNotificationConfigs": ("push_list", PROTOCOL_VERSION_1_0),
@@ -401,8 +387,6 @@ _TRANSPORT_ALIASES: Final[dict[str, str]] = {
 # three axes - the field name, the discriminator, the role spelling - move
 # independently, and each time one was inferred from another it was wrong.
 
-DIALECT_JSONRPC_V03: Final = "jsonrpc/0.3"
-DIALECT_PROTO_V03: Final = "proto/0.3"
 DIALECT_PROTO_V10: Final = "proto/1.0"
 
 
@@ -412,11 +396,7 @@ def dialect_for(transport: str | None, version: str) -> str:
     v1.0's JSON-RPC binding is proto-JSON too, so it shares a dialect with the
     proto bindings: there are four combinations and three answers.
     """
-    if not is_legacy(version):
-        return DIALECT_PROTO_V10
-    if transport == TRANSPORT_JSONRPC:
-        return DIALECT_JSONRPC_V03
-    return DIALECT_PROTO_V03
+    return DIALECT_PROTO_V10
 
 
 def outbound_message(
@@ -441,16 +421,7 @@ def outbound_message(
     every time one of these three fields was inferred from another the answer
     was wrong for some real partner.
     """
-    if dialect == DIALECT_JSONRPC_V03:
-        message: dict[str, Any] = {
-            "kind": "message",
-            "role": "user",
-            "parts": [{"kind": "text", "text": text}],
-        }
-    elif dialect == DIALECT_PROTO_V03:
-        message = {"role": "ROLE_USER", "content": [{"text": text}]}
-    else:
-        message = {"role": "ROLE_USER", "parts": [{"text": text}]}
+    message: dict[str, Any] = {"role": "ROLE_USER", "parts": [{"text": text}]}
 
     message["messageId"] = message_id
     if task_id:
@@ -492,8 +463,6 @@ def outbound_configuration(dialect: str) -> dict[str, Any] | None:
     ADK's client never polls. Both halves of the reference implementation
     assume blocking; polling is the fallback, not the norm.
     """
-    if dialect in (DIALECT_JSONRPC_V03, DIALECT_PROTO_V03):
-        return {"blocking": True}
     return None
 
 
@@ -510,10 +479,6 @@ def outbound_push_field(dialect: str) -> str:
     unknown field and registers nothing while this side has already minted a
     secret and told its calling agent the answer will arrive by itself.
     """
-    if dialect == DIALECT_JSONRPC_V03:
-        return "pushNotificationConfig"
-    if dialect == DIALECT_PROTO_V03:
-        return "pushNotification"
     return "taskPushNotificationConfig"
 
 
@@ -562,12 +527,12 @@ def transport_supported(transport: str | None) -> bool:
 
 
 def rest_prefix(version: str) -> str:
-    return "/v1" if is_legacy(version) else ""
+    return ""
 
 
 def rest_alternate_prefix(version: str) -> str:
     """The other convention, for the one-shot retry."""
-    return "" if is_legacy(version) else "/v1"
+    return "/v1"
 
 
 def rest_send_path(version: str, *, prefix: str | None = None) -> str:
@@ -611,8 +576,6 @@ def blocking_requested(configuration: Any, version: str) -> bool:
     parsers accept both; emitters use camelCase.
     """
     cfg = configuration if isinstance(configuration, dict) else {}
-    if is_legacy(version):
-        return bool(cfg.get("blocking"))
     return not (cfg.get("returnImmediately") or cfg.get("return_immediately"))
 
 
@@ -670,8 +633,6 @@ def state_wire(state: A2AState, version: str) -> str:
     the authority, and a string it does not accept fails the partner's
     deserialization of every response.
     """
-    if is_legacy(version):
-        return state.value
     return _SdkTaskState.Name(_SDK_STATE_BY_A2A[state])
 
 
@@ -732,14 +693,10 @@ def read_state(value: Any) -> A2AState | None:
 
 
 def text_part(value: str, version: str) -> dict[str, Any]:
-    if is_legacy(version):
-        return {"kind": "text", "text": value}
     return {"text": value}
 
 
 def file_part(uri: str, name: str | None, version: str) -> dict[str, Any]:
-    if is_legacy(version):
-        return {"kind": "file", "file": {"uri": uri, "name": name}}
     part: dict[str, Any] = {"url": uri}
     if name:
         part["filename"] = name
@@ -747,8 +704,6 @@ def file_part(uri: str, name: str | None, version: str) -> dict[str, Any]:
 
 
 def data_part(value: dict[str, Any], version: str) -> dict[str, Any]:
-    if is_legacy(version):
-        return {"kind": "data", "data": value}
     return {"data": value}
 
 
@@ -773,7 +728,7 @@ def agent_message(
     (:func:`outbound_message`) rather than by version.
     """
     message: dict[str, Any] = {
-        "role": "agent" if is_legacy(version) else "ROLE_AGENT",
+        "role": "ROLE_AGENT",
         "parts": parts,
         "messageId": message_id,
     }
@@ -781,10 +736,6 @@ def agent_message(
         message["taskId"] = task_id
     if context_id is not None:
         message["contextId"] = context_id
-    if is_legacy(version):
-        # v0.3's Message carries the same REQUIRED ``kind`` discriminator as
-        # Task and the parts — see the part-shaping note above.
-        message["kind"] = "message"
     return message
 
 
@@ -808,8 +759,6 @@ def send_result(task: dict[str, Any], version: str) -> dict[str, Any]:
     response. ``GetTask``/``CancelTask`` results are a bare ``Task`` in both
     versions and need no envelope.
     """
-    if is_legacy(version):
-        return task
     return {"task": task}
 
 
