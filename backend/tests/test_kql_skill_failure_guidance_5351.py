@@ -23,7 +23,7 @@ def test_unfamiliar_columns_are_checked_once_per_table():
 
 def test_a_missing_table_in_defender_wording_is_untested_and_never_retried():
     text = _content()
-    assert "Failed to resolve table" in text
+    assert '"Failed to resolve table") marks the query "untested" once: never retry it' in text
     assert "could not be resolved" in text
     assert "untested (table absent)" in text
 
@@ -39,3 +39,4 @@ def test_datetime_and_parser_errors_are_covered():
     assert "format_datetime" in text
     assert "bin(Timestamp, 1h)" in text
     assert "Query operator expected" in text
+    assert "comment line between two pipes" not in text
