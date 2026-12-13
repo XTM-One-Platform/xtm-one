@@ -24707,12 +24707,14 @@
   "Disable or delete rules {ids} in {system}": "Desactivar o eliminar las reglas {ids} en {system}",
   "To undo: {revert}": "Para deshacer: {revert}",
   "Deployed rules": "Reglas desplegadas",
+  "Routed by the case routing (version {version}), as a fallback": "Asignado por el enrutamiento de casos (versión {version}), como alternativa",
+  "Routed by the case routing (version {version})": "Asignado por el enrutamiento de casos (versión {version})",
+  "Routed by the case routing, as a fallback": "Asignado por el enrutamiento de casos, como alternativa",
+  "Routed by the case routing": "Asignado por el enrutamiento de casos",
   "{total, plural, one {Not playable: {playable} of # technique can run} other {Not playable: {playable} of # techniques can run}}": "{total, plural, one {No ejecutable: {playable} de # técnica puede ejecutarse} other {No ejecutable: {playable} de # técnicas pueden ejecutarse}}",
   "{count, plural, one {# without a payload} other {# without a payload}}": "{count, plural, one {# sin carga útil} other {# sin carga útil}}",
   "{count, plural, one {# disabled for safety} other {# disabled for safety}}": "{count, plural, one {# desactivada por seguridad} other {# desactivadas por seguridad}}",
   "{count, plural, one {# no scoped platform can run} other {# no scoped platform can run}}": "{count, plural, one {# que ninguna plataforma del alcance puede ejecutar} other {# que ninguna plataforma del alcance puede ejecutar}}",
-  "Routed by the case routing (version {version}), as a fallback": "Asignado por el enrutamiento de casos (versión {version}), como alternativa",
-  "Routed by the case routing (version {version})": "Asignado por el enrutamiento de casos (versión {version})",
-  "Routed by the case routing, as a fallback": "Asignado por el enrutamiento de casos, como alternativa",
-  "Routed by the case routing": "Asignado por el enrutamiento de casos"
+  "Wrote to this case, most active first:": "Escribieron en este caso, del más activo al menos activo:",
+  "{count, plural, one {(# event)} other {(# events)}}": "{count, plural, one {(# evento)} other {(# eventos)}}"
 }

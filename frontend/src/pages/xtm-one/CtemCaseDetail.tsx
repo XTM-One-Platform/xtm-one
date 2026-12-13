@@ -972,6 +972,7 @@ export default function CtemCaseDetail() {
             wait={loopWait}
             loopFleetId={loopFleet?.id ?? null}
             onStart={primaryKind === "start" ? () => open("start") : undefined}
+            writers={kase.workers}
           />
         )}
 

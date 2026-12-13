@@ -19,7 +19,7 @@
  * Calls to action are DS buttons; no inline link in the secondary colour.
  */
 import { useLayoutEffect, useRef, useState, type ComponentProps } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link as RouterLink, useNavigate } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { AiDisabledTip } from "@/components/ui/ai-disabled";
 import { Badge } from "@/components/ui/badge";
@@ -55,6 +55,15 @@ interface CaseWorkCardProps {
   loopFleetId: string | null;
   /** Start the case by hand; absent when the case is not waiting to start. */
   onStart?: () => void;
+  /** #5355: the agents that wrote to the case, most active first, as the case read serves them. */
+  writers?: readonly CaseWriter[];
+}
+
+/** An agent that wrote to the case (#5355): its name and how many events it wrote. */
+interface CaseWriter {
+  agent_id: string;
+  name: string;
+  events: number;
 }
 
 function workerLabel(a: Pick<CaseAutomation, "agentName" | "fleetName">, unknownAgent: string): string {
@@ -62,11 +71,31 @@ function workerLabel(a: Pick<CaseAutomation, "agentName" | "fleetName">, unknown
   return a.fleetName ? `${agent} (${a.fleetName})` : agent;
 }
 
-export function CaseWorkCard({ work, wait = NO_WAIT, loopFleetId, onStart }: CaseWorkCardProps) {
+export function CaseWorkCard({ work, wait = NO_WAIT, loopFleetId, onStart, writers = [] }: CaseWorkCardProps) {
   if (work.kind === "unknown") return null;
   if (work.kind === "none") return <NothingWorksCase loopFleetId={loopFleetId} onStart={onStart} />;
   if (work.kind === "off") return <AutomationsOff automations={work.automations} loopFleetId={loopFleetId} onStart={onStart} />;
-  return <WorkedBy work={work} wait={wait} />;
+  return <WorkedBy work={work} wait={wait} writers={writers} />;
+}
+
+/** The agents that wrote to the case, most active first, each a link to its page with its event count (#5355). */
+function CaseWriters({ writers }: { writers: readonly CaseWriter[] }) {
+  const { t_i18n } = useFormatter();
+  if (writers.length === 0) return null;
+  return (
+    <span className="flex flex-wrap items-center gap-x-2 gap-y-1 content-compact text-default-secondary" data-testid="ctem-case-work-writers">
+      <span>{t_i18n("Wrote to this case, most active first:")}</span>
+      {writers.map((w, i) => (
+        <span key={w.agent_id} className="inline-flex items-center gap-1">
+          <RouterLink to={`/agents/${w.agent_id}`} className="font-medium text-accent hover:underline" data-testid="ctem-case-work-writer">
+            {w.name}
+          </RouterLink>
+          <span>{t_i18n("{count, plural, one {(# event)} other {(# events)}}", { count: w.events })}</span>
+          {i < writers.length - 1 && <span aria-hidden>,</span>}
+        </span>
+      ))}
+    </span>
+  );
 }
 
 const NO_WAIT: CaseLoopWait = { kind: "unknown" };
@@ -423,7 +452,15 @@ function LoopState({ wait, last, unknownAgent }: { wait: CaseLoopWait; last: Cte
 }
 
 /** A run works the case, failed on it, or the loop owns it between runs: what it did and what it waits on. */
-function WorkedBy({ work, wait }: { work: Extract<CaseWork, { kind: "running" | "failed" | "on" }>; wait: CaseLoopWait }) {
+function WorkedBy({
+  work,
+  wait,
+  writers,
+}: {
+  work: Extract<CaseWork, { kind: "running" | "failed" | "on" }>;
+  wait: CaseLoopWait;
+  writers: readonly CaseWriter[];
+}) {
   const { t_i18n, intl } = useFormatter();
   const unknownAgent = t_i18n("An agent you cannot see");
   const run = work.kind === "on" ? null : work.run;
@@ -480,6 +517,7 @@ function WorkedBy({ work, wait }: { work: Extract<CaseWork, { kind: "running" | 
                   {catchUpAsked ? `${catchUpHint} ${catchUpAsked}.` : catchUpHint}
                 </span>
               )}
+              <CaseWriters writers={writers} />
             </span>
           </span>
         </div>
