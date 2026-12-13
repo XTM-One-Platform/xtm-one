@@ -4,7 +4,7 @@
  * Validation sample groups and the scope of a validation (#3023): the pure helpers the settings card and the case
  * page read, kept apart from the components so fast refresh keeps working.
  */
-import type { AssetGroupRecord } from "@/hooks/api/useOrganizationAssetsApi";
+import type { AssetGroupRecord } from "@/hooks/api/useInventoryApi";
 import { VALIDATION_SAMPLE_PLATFORMS, type ValidationSampleGroup } from "@/lib/organization-profile";
 
 export type SamplePlatform = ValidationSampleGroup["platform"];

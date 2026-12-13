@@ -63,9 +63,9 @@ import { useScheduleLabel } from "@/lib/organization-sync-schedule";
 import { formatCount } from "@/lib/number-format";
 import { formatTimeAgo } from "@/lib/relative-time";
 import { isRunAsModule } from "@/components/module-run-as/ModuleRunAsField";
-import { OrganizationImportJobLine, useImportJobSummary } from "./OrganizationImportJobLine";
+import { InventoryImportJobLine, useImportJobSummary } from "./InventoryImportJobLine";
 import { InventorySharedNotice } from "./InventorySharedNotice";
-import { bodyOf, DIRECTION_LABELS, directionOf, stateOf, SYNC_SECTION_LABELS, SyncEditDialog, type SyncState } from "./OrganizationSyncEditDialog";
+import { bodyOf, DIRECTION_LABELS, directionOf, stateOf, SYNC_SECTION_LABELS, SyncEditDialog, type SyncState } from "./InventorySyncEditDialog";
 import { displayTimeZone } from "@/lib/display-time-zone";
 
 /** The kinds of source only this table names. @i18n-keys */
@@ -235,7 +235,7 @@ interface Props {
   description?: string;
 }
 
-export function OrganizationSourcesSyncs({
+export function InventorySourcesSyncs({
   scope = "",
   onAddSource,
   onSetUpSync,
@@ -604,7 +604,7 @@ export function OrganizationSourcesSyncs({
       cell: (row) => {
         // #5216, UX r1 B2 and B5 on #5221: the background import of the row, live, in the column that carries the runs.
         const job = currentImport(row, importOf(row));
-        if (job) return <OrganizationImportJobLine job={job} />;
+        if (job) return <InventoryImportJobLine job={job} />;
         if (!row.sync) return null;
         const sync = row.sync;
         // A running or queued sync says so in the neutral tone, never with the last run's error or warning (UX r1 B1 on

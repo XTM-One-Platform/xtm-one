@@ -45,9 +45,9 @@ import { outboundSections, outboundSources } from "@/lib/organization-outbound-f
 import { IMPORT_SOURCE_NAMES } from "@/lib/organization-profile";
 import { defaultSchedule, type SyncSchedule } from "@/lib/organization-sync-schedule";
 import { InventorySharedNotice } from "./InventorySharedNotice";
-import { OrganizationSourceCatalog } from "./OrganizationSourceCatalog";
-import { SyncFilterFields, type SyncFilters } from "./OrganizationSyncFilters";
-import { SyncScheduleFields } from "./OrganizationSyncSchedule";
+import { InventorySourceCatalog } from "./InventorySourceCatalog";
+import { SyncFilterFields, type SyncFilters } from "./InventorySyncFilters";
+import { SyncScheduleFields } from "./InventorySyncSchedule";
 
 /** A library glyph handed to OptionCard, which takes a glyph component (no direct lucide-react import). */
 const glyph = (name: IconName): ElementType => {
@@ -760,7 +760,7 @@ interface Props {
  */
 export const INVENTORY_IMPORT_SECTIONS = ["assets", "asset_groups", "software", "primary_assets"] as const satisfies readonly ImportSectionKey[];
 
-export function OrganizationImportDialog({ open, onOpenChange, sections: offered, initialSection, initialSource }: Props) {
+export function InventoryImportDialog({ open, onOpenChange, sections: offered, initialSection, initialSource }: Props) {
   const { t_i18n, intl } = useFormatter();
   const { toast } = useToast();
   const sources = useOrganizationImportSources(open);
@@ -1057,7 +1057,7 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
       )}
       {sources.isError && <p className="content-compact text-feedback-error-primary">{t_i18n("The connected platforms could not be listed. Try again in a moment.")}</p>}
       {sources.data && (
-        <OrganizationSourceCatalog
+        <InventorySourceCatalog
           entries={sourceEntries}
           selected={source}
           onSelect={pickSource}

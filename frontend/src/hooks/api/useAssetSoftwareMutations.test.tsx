@@ -5,7 +5,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, screen } from "@testing-library/react";
 
-import { useAttachAssetSoftware, useDetachAssetSoftware } from "@/hooks/api/useOrganizationAssetsApi";
+import { useAttachAssetSoftware, useDetachAssetSoftware } from "@/hooks/api/useInventoryApi";
 import { api } from "@/lib/api";
 import { testQueryClient, withProviders } from "@/testing/providers";
 

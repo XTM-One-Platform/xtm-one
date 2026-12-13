@@ -15,8 +15,8 @@ import { DEFAULT_TICKETING_SYNC, ticketingSyncOf } from "@/lib/organization-prof
 
 import { ticketingRefusalOf, ticketingSyncRefusalOf, ticketingSyncRefusalText, ticketingSyncUnreadCause } from "./organization-ticketing-refusal";
 
-const SOURCE = readFileSync(resolve(__dirname, "OrganizationTicketingJiraFields.tsx"), "utf8");
-const CARD = readFileSync(resolve(__dirname, "OrganizationTicketingSync.tsx"), "utf8");
+const SOURCE = readFileSync(resolve(__dirname, "CasesTicketingJiraFields.tsx"), "utf8");
+const CARD = readFileSync(resolve(__dirname, "CasesTicketingSync.tsx"), "utf8");
 const HOOKS = readFileSync(resolve(__dirname, "../../hooks/api/useOrganizationContextApi.ts"), "utf8");
 const echo = (text: string) => text;
 
@@ -108,7 +108,7 @@ describe("ticketing sync form values (#4899)", () => {
   });
 });
 
-describe("OrganizationTicketingJiraFields form standard (#4899)", () => {
+describe("CasesTicketingJiraFields form standard (#4899)", () => {
   it("gives every field an info bubble in edit and read mode", () => {
     const fields = SOURCE.match(/<SettingsField\b[\s\S]*?>/g) ?? [];
     expect(fields.length).toBe(3);

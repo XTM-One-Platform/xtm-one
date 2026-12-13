@@ -18,7 +18,7 @@ import { SettingsCard, SettingsSaveBar } from "@/components/ui/settings-form";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
-import { useAssetIdentity } from "@/hooks/api/useOrganizationAssetsApi";
+import { useAssetIdentity } from "@/hooks/api/useInventoryApi";
 import { useOrganizationContext, usePatchOrganizationContext } from "@/hooks/api/useOrganizationContextApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
@@ -33,8 +33,8 @@ import {
   savedOf,
 } from "@/lib/asset-identity";
 import { PLATFORM_NAMES, fromForm, toForm } from "@/lib/organization-profile";
-import { INVENTORY_IMPORT_SECTIONS, OrganizationImportDialog } from "@/pages/settings/OrganizationImportDialog";
-import { OrganizationSourcesSyncs, type SyncPreset } from "@/pages/settings/OrganizationSourcesSyncs";
+import { INVENTORY_IMPORT_SECTIONS, InventoryImportDialog } from "@/pages/settings/InventoryImportDialog";
+import { InventorySourcesSyncs, type SyncPreset } from "@/pages/settings/InventorySourcesSyncs";
 
 /**
  * The Sources page: the inventory's syncs, nothing below them. Administrators add a source (platform, section, filters,
@@ -48,9 +48,9 @@ export function InventorySourcesCard() {
   const preset = typeof adding === "object" ? adding : undefined;
   return (
     <div data-testid="ctem-inventory.sources">
-      <OrganizationSourcesSyncs scope="inventory" onAddSource={isAdmin ? () => setAdding(true) : undefined} onSetUpSync={isAdmin ? setAdding : undefined} />
+      <InventorySourcesSyncs scope="inventory" onAddSource={isAdmin ? () => setAdding(true) : undefined} onSetUpSync={isAdmin ? setAdding : undefined} />
       {adding !== false && (
-        <OrganizationImportDialog
+        <InventoryImportDialog
           open
           onOpenChange={(next) => !next && setAdding(false)}
           sections={INVENTORY_IMPORT_SECTIONS}

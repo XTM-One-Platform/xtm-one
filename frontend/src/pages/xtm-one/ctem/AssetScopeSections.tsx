@@ -10,7 +10,7 @@ import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { type CtemCaseSummary, type CtemCasesScope, readEveryScopedCase, useCtemCasesForAsset } from "@/hooks/api/useCtemCasesApi";
-import { type AssetFinding, readEveryAssetFinding, useAssetFindings } from "@/hooks/api/useOrganizationAssetsApi";
+import { type AssetFinding, readEveryAssetFinding, useAssetFindings } from "@/hooks/api/useInventoryApi";
 import { useFormatter } from "@/i18n";
 import type { DataTableState } from "@/lib/data-table-state";
 import { AssetSection } from "./AssetOverview";

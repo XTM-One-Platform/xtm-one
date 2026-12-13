@@ -9,7 +9,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { OrganizationSync } from "@/hooks/api/useOrganizationContextApi";
 import { api } from "@/lib/api";
 import { renderWithProviders } from "@/testing/providers";
-import { SyncEditDialog } from "./OrganizationSyncEditDialog";
+import { SyncEditDialog } from "./InventorySyncEditDialog";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),

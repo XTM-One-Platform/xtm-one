@@ -33,7 +33,7 @@ import {
   isAssetNotFound,
   type RowPatch,
   type RowsOutcome,
-} from "@/hooks/api/useOrganizationAssetsApi";
+} from "@/hooks/api/useInventoryApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
 import { ASSET_CATEGORY_LABELS, ASSET_CRITICALITY_LABELS, parseTypeValue, typeOptions, typeValue } from "@/lib/asset-taxonomy";

@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SettingsCard, SettingsSaveBar } from "@/components/ui/settings-form";
 import { useToast } from "@/components/ui/toast";
-import { useAssetGroups } from "@/hooks/api/useOrganizationAssetsApi";
+import { useAssetGroups } from "@/hooks/api/useInventoryApi";
 import { useOrganizationContext, usePatchOrganizationContext, useRefreshOpenAevAssetGroups } from "@/hooks/api/useOrganizationContextApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useModuleBaseUrls } from "@/hooks/useModuleBaseUrls";

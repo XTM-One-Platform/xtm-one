@@ -46,7 +46,7 @@ interface Props {
   onOpenChange: (open: boolean) => void;
 }
 
-export function OrganizationAssetsImportDialog({ open, onOpenChange }: Props) {
+export function InventoryAssetsImportDialog({ open, onOpenChange }: Props) {
   const { t_i18n } = useFormatter();
   const importMutation = useImportOrganizationAssets();
   const inputRef = useRef<HTMLInputElement | null>(null);

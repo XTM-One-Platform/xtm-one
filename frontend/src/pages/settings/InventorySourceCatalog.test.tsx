@@ -8,7 +8,7 @@ import type { ImportSourceKey } from "@/hooks/api/useOrganizationContextApi";
 import { IMPORT_SOURCE_CATEGORY, IMPORT_SOURCE_NAMES, importSourceCategory, importSourceMatches } from "@/lib/organization-profile";
 import { MemoryRouter } from "react-router-dom";
 import { renderWithProviders } from "@/testing/providers";
-import { OrganizationSourceCatalog, type CatalogSourceEntry } from "./OrganizationSourceCatalog";
+import { InventorySourceCatalog, type CatalogSourceEntry } from "./InventorySourceCatalog";
 
 /** 10 real sources plus 18 more of every kind: the catalog at the size the inventory roadmap brings (25+). */
 const REAL: CatalogSourceEntry[] = Object.keys(IMPORT_SOURCE_NAMES).map((source, i) => ({
@@ -25,13 +25,13 @@ const FIXTURE: CatalogSourceEntry[] = [
 
 const choiceId = (key: string) => `org-import-choice-${key}`;
 
-function renderCatalog(overrides: Partial<Parameters<typeof OrganizationSourceCatalog>[0]> = {}) {
+function renderCatalog(overrides: Partial<Parameters<typeof InventorySourceCatalog>[0]> = {}) {
   const onSelect = vi.fn();
   const onClear = vi.fn();
   const onConfirm = vi.fn();
   renderWithProviders(
     <MemoryRouter>
-      <OrganizationSourceCatalog
+      <InventorySourceCatalog
         entries={FIXTURE}
         selected={null}
         onSelect={onSelect}
@@ -65,7 +65,7 @@ describe("import source categories (#3942)", () => {
   });
 });
 
-describe("OrganizationSourceCatalog (#3942)", () => {
+describe("InventorySourceCatalog (#3942)", () => {
   it("shows the readable sources grouped by category, and the others collapsed under Not connected (N)", () => {
     renderCatalog();
     const readable = screen.getByRole("radiogroup", { name: "Source" });

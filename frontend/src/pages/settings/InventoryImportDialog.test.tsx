@@ -7,7 +7,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { api } from "@/lib/api";
 import { MemoryRouter } from "react-router-dom";
 import { renderWithProviders } from "@/testing/providers";
-import { OrganizationImportDialog } from "./OrganizationImportDialog";
+import { InventoryImportDialog } from "./InventoryImportDialog";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
@@ -66,7 +66,7 @@ const OLD_OPENCTI = {
 function open(onOpenChange: (next: boolean) => void = () => {}) {
   renderWithProviders(
     <MemoryRouter>
-      <OrganizationImportDialog open onOpenChange={onOpenChange} />
+      <InventoryImportDialog open onOpenChange={onOpenChange} />
     </MemoryRouter>,
   );
 }
@@ -123,7 +123,7 @@ beforeEach(() => {
   window.localStorage.removeItem("xtm-one:org-import:shared-context-folded");
 });
 
-describe("OrganizationImportDialog (#11780)", () => {
+describe("InventoryImportDialog (#11780)", () => {
   it("lists a platform that is not connected under the collapsed Not connected group, never as a choice, and picks the readable one (#3942)", async () => {
     open();
     fireEvent.click(await choice("assets"));

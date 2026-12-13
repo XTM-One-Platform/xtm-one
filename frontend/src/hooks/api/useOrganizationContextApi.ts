@@ -272,7 +272,7 @@ export function useSaveOrganizationContext({ quietErrors = false }: { quietError
     ...(quietErrors ? { meta: { suppressGlobalErrorToast: true } } : {}),
     onSuccess: (saved) => {
       qc.setQueryData(KEY, saved);
-      // The Inventory Assets tab and the asset page read the canonical assets (useOrganizationAssetsApi):
+      // The Inventory Assets tab and the asset page read the canonical assets (useInventoryApi):
       // a saved profile adds, updates or deletes rows there, and a stale list maps row positions
       // onto the fresh profile (#1375 review).
       void qc.invalidateQueries({ queryKey: ["organization-assets"] });

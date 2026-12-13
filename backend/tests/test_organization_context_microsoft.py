@@ -103,7 +103,7 @@ def test_every_import_source_has_a_mapping_in_the_dialog() -> None:
     import pathlib
 
     dialog = (
-        pathlib.Path(__file__).resolve().parents[2] / "frontend/src/pages/settings/OrganizationImportDialog.tsx"
+        pathlib.Path(__file__).resolve().parents[2] / "frontend/src/pages/settings/InventoryImportDialog.tsx"
     ).read_text(encoding="utf-8")
     for section, sources in SECTION_SOURCES.items():
         for source in sources:

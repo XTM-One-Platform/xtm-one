@@ -8,7 +8,7 @@
  * inventory reads unmanaged, is left off the ticket and stays a member of the case.
  * An agent's ticket with no device left, or with no step when steps are required, is
  * not opened and kept for a person. Every rule is off by default; a person's own
- * create is never refused. Part of the whole-profile form, as OrganizationTicketingSync.
+ * create is never refused. Part of the whole-profile form, as CasesTicketingSync.
  */
 import { Input } from "@/components/ui/input";
 import { SettingsField, SettingsFieldGrid, SettingsSwitchField, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
@@ -38,7 +38,7 @@ interface Props {
   idPrefix: string;
 }
 
-export function OrganizationTicketingPolicy({ sync, editing, set, idPrefix }: Props) {
+export function CasesTicketingPolicy({ sync, editing, set, idPrefix }: Props) {
   const { t_i18n } = useFormatter();
   const info = (key: keyof typeof POLICY_INFO) => t_i18n(POLICY_INFO[key]);
   const onOff = (value: boolean) => t_i18n(value ? "On" : "Off");

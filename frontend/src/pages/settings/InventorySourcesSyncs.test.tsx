@@ -7,7 +7,7 @@ import { MemoryRouter } from "react-router-dom";
 import { api } from "@/lib/api";
 import { renderWithProviders } from "@/testing/providers";
 import type { OrganizationImportJob, OrganizationSource, OrganizationSync } from "@/hooks/api/useOrganizationContextApi";
-import { OrganizationSourcesSyncs, type SyncPreset } from "./OrganizationSourcesSyncs";
+import { InventorySourcesSyncs, type SyncPreset } from "./InventorySourcesSyncs";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
@@ -72,7 +72,7 @@ function serve(syncs: OrganizationSync[], sources: OrganizationSource[], jobs: O
 function render(scope: "" | "profile" | "inventory" = "", onSetUpSync?: (preset: SyncPreset) => void) {
   renderWithProviders(
     <MemoryRouter>
-      <OrganizationSourcesSyncs scope={scope} onAddSource={() => {}} onSetUpSync={onSetUpSync} />
+      <InventorySourcesSyncs scope={scope} onAddSource={() => {}} onSetUpSync={onSetUpSync} />
     </MemoryRouter>,
   );
 }
@@ -104,7 +104,7 @@ const importJob = (patch: Partial<OrganizationImportJob> = {}): OrganizationImpo
   ...patch,
 });
 
-describe("OrganizationSourcesSyncs, background imports (#5216, UX r1 on #5221)", () => {
+describe("InventorySourcesSyncs, background imports (#5216, UX r1 on #5221)", () => {
   it("B1: a first import of a platform with no row and no sync gets its own row, running", async () => {
     serve([], [], [importJob()]);
     render("inventory");
@@ -147,7 +147,7 @@ describe("OrganizationSourcesSyncs, background imports (#5216, UX r1 on #5221)",
   });
 });
 
-describe("OrganizationSourcesSyncs (#1276)", () => {
+describe("InventorySourcesSyncs (#1276)", () => {
   it("reads only its location's syncs and sources when given a scope", async () => {
     serve([sync()], [source()]);
     render("inventory");
@@ -333,7 +333,7 @@ describe("OrganizationSourcesSyncs (#1276)", () => {
     serve([sync({ running_since: "2026-12-12T05:10:00Z" })], [source()]);
     renderWithProviders(
       <MemoryRouter>
-        <OrganizationSourcesSyncs scope="inventory" />
+        <InventorySourcesSyncs scope="inventory" />
       </MemoryRouter>,
     );
     const [row] = await rows();

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The filter fields of one organization sync (#1982 S4), shared by the add stepper (OrganizationImportDialog) and the
- * Edit dialog of a saved sync (OrganizationSyncEditDialog), so a filter reads and saves the same way in both.
+ * The filter fields of one organization sync (#1982 S4), shared by the add stepper (InventoryImportDialog) and the
+ * Edit dialog of a saved sync (InventorySyncEditDialog), so a filter reads and saves the same way in both.
  * Inbound: the filters the source supports, their values read live from it (GET /inventory/import/options).
  * Outbound: the XTM One row fields an outbound run filters on, with the profile's own values (no platform read).
  */

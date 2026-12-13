@@ -42,7 +42,7 @@ export interface CatalogSourceEntry {
 
 type StatusFilter = "all" | "connected" | "not_connected";
 
-interface OrganizationSourceCatalogProps {
+interface InventorySourceCatalogProps {
   entries: CatalogSourceEntry[];
   selected: ImportSourceKey | null;
   onSelect: (source: ImportSourceKey) => void;
@@ -80,7 +80,7 @@ function typesIntoSearch(event: KeyboardEvent<HTMLElement>): boolean {
   return event.key === "/" || (event.key.length === 1 && event.key !== " ");
 }
 
-export function OrganizationSourceCatalog({ entries, selected, onSelect, onClear, onConfirm, outbound, choiceId, label }: OrganizationSourceCatalogProps) {
+export function InventorySourceCatalog({ entries, selected, onSelect, onClear, onConfirm, outbound, choiceId, label }: InventorySourceCatalogProps) {
   const { t_i18n } = useFormatter();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<StatusFilter>("all");

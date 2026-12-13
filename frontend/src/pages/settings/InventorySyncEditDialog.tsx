@@ -6,7 +6,7 @@
  * can be written), its filters (#1982 S4: the same fields as the add stepper, saved as they are,
  * #3923), its schedule and its switch; a Sync all saved before #1548 its schedule alone (none is created). Saving a
  * paused sync resumes it with the token of the administrator who saves it. Mounted by the one
- * Sources and syncs table (OrganizationSourcesSyncs), with the labels the table shares.
+ * Sources and syncs table (InventorySourcesSyncs), with the labels the table shares.
  */
 import { useState } from "react";
 import { Alert, Radio, RadioGroup, Spinner } from "@filigran/design-system";
@@ -28,9 +28,9 @@ import { useFormatter } from "@/i18n";
 import { IMPORT_SOURCE_NAMES } from "@/lib/organization-profile";
 import { defaultSchedule, type SyncSchedule } from "@/lib/organization-sync-schedule";
 import { InventorySharedNotice } from "./InventorySharedNotice";
-import { SyncFilterFields, type SyncFilters } from "./OrganizationSyncFilters";
-import { reasonLabel } from "./OrganizationSyncPreviewParts";
-import { SyncScheduleFields } from "./OrganizationSyncSchedule";
+import { SyncFilterFields, type SyncFilters } from "./InventorySyncFilters";
+import { reasonLabel } from "./InventorySyncPreviewParts";
+import { SyncScheduleFields } from "./InventorySyncSchedule";
 
 /** @i18n-keys */
 export const SYNC_SECTION_LABELS = {

@@ -63,7 +63,7 @@ interface Props {
   wideTiles?: ReactNode;
 }
 
-export function OrganizationTicketingJiraFields({ sync, target, editing, set, idPrefix, refusal = null, onRefusalClear, wideTiles }: Props) {
+export function CasesTicketingJiraFields({ sync, target, editing, set, idPrefix, refusal = null, onRefusalClear, wideTiles }: Props) {
   const { t_i18n } = useFormatter();
   const { count } = useNumberFormat();
   // The Jira options are an administrators-only read (#4899): a reader of CTEM > Cases > Configuration (#5131) sees

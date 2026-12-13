@@ -112,7 +112,7 @@ const TONE_CLASSES: Record<ImportJobTone, string> = {
  * The background import of a row in the Last run column (#5216; UX r1 B2 on #5221): ONE line, cut with its whole
  * wording and the platform's detail in the tooltip, a spinner while it runs. Retry is in the row's actions menu.
  */
-export function OrganizationImportJobLine({ job }: { job: OrganizationImportJob }) {
+export function InventoryImportJobLine({ job }: { job: OrganizationImportJob }) {
   const { t_i18n } = useFormatter();
   const summary = useImportJobSummary()(job);
   return (

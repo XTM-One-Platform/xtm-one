@@ -7,7 +7,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { api } from "@/lib/api";
 import { MemoryRouter } from "react-router-dom";
 import { renderWithProviders } from "@/testing/providers";
-import { OrganizationImportDialog } from "./OrganizationImportDialog";
+import { InventoryImportDialog } from "./InventoryImportDialog";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
@@ -69,11 +69,11 @@ beforeEach(() => {
   });
 });
 
-describe("OrganizationImportDialog, Push to a platform (#1982 S4)", () => {
+describe("InventoryImportDialog, Push to a platform (#1982 S4)", () => {
   it("offers only the sections and platforms an outbound sync takes", async () => {
     renderWithProviders(
       <MemoryRouter>
-        <OrganizationImportDialog open onOpenChange={() => {}} />
+        <InventoryImportDialog open onOpenChange={() => {}} />
       </MemoryRouter>,
     );
     fireEvent.click(await choice("outbound"));
@@ -90,7 +90,7 @@ describe("OrganizationImportDialog, Push to a platform (#1982 S4)", () => {
   it("filters on the profile's own values, then saves an outbound sync with no preview", async () => {
     renderWithProviders(
       <MemoryRouter>
-        <OrganizationImportDialog open onOpenChange={() => {}} />
+        <InventoryImportDialog open onOpenChange={() => {}} />
       </MemoryRouter>,
     );
     fireEvent.click(await choice("outbound"));
@@ -114,7 +114,7 @@ describe("OrganizationImportDialog, Push to a platform (#1982 S4)", () => {
   it("lists OpenCRQ as a target of an Assets push and saves an outbound sync to it (#4230)", async () => {
     renderWithProviders(
       <MemoryRouter>
-        <OrganizationImportDialog open onOpenChange={() => {}} />
+        <InventoryImportDialog open onOpenChange={() => {}} />
       </MemoryRouter>,
     );
     fireEvent.click(await choice("outbound"));
@@ -137,7 +137,7 @@ describe("OrganizationImportDialog, Push to a platform (#1982 S4)", () => {
     });
     renderWithProviders(
       <MemoryRouter>
-        <OrganizationImportDialog open onOpenChange={() => {}} />
+        <InventoryImportDialog open onOpenChange={() => {}} />
       </MemoryRouter>,
     );
     fireEvent.click(await choice("outbound"));
@@ -156,7 +156,7 @@ describe("OrganizationImportDialog, Push to a platform (#1982 S4)", () => {
   it("keeps the import alone when no section of the surface can be pushed", async () => {
     renderWithProviders(
       <MemoryRouter>
-        <OrganizationImportDialog open onOpenChange={() => {}} sections={["primary_assets"]} />
+        <InventoryImportDialog open onOpenChange={() => {}} sections={["primary_assets"]} />
       </MemoryRouter>,
     );
     await choice("primary_assets");

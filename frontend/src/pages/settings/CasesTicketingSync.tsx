@@ -14,8 +14,8 @@
  * from the SLA). Part of the whole-profile form: nothing
  * is written until the profile is saved, and the next sync reads it with no
  * restart. On a Jira target, the project fields by severity and the default
- * assignee (#4899) come from OrganizationTicketingJiraFields; the ticket eligibility
- * policy (#4904) from OrganizationTicketingPolicy.
+ * assignee (#4899) come from CasesTicketingJiraFields; the ticket eligibility
+ * policy (#4904) from CasesTicketingPolicy.
  */
 import { Icon } from "@filigran/design-system";
 import type * as React from "react";
@@ -42,8 +42,8 @@ import {
   ticketingSyncOf,
 } from "@/lib/organization-profile";
 
-import { OrganizationTicketingJiraFields } from "./OrganizationTicketingJiraFields";
-import { OrganizationTicketingPolicy } from "./OrganizationTicketingPolicy";
+import { CasesTicketingJiraFields } from "./CasesTicketingJiraFields";
+import { CasesTicketingPolicy } from "./CasesTicketingPolicy";
 import type { TicketingSyncRefusal } from "./organization-ticketing-refusal";
 
 /** @i18n-keys */
@@ -111,7 +111,7 @@ interface Props {
   onSyncRefusalClear?: () => void;
 }
 
-export function OrganizationTicketingSync({ sync: stored, provider, editing, onChange, idPrefix, target, syncRefusal = null, onSyncRefusalClear }: Props) {
+export function CasesTicketingSync({ sync: stored, provider, editing, onChange, idPrefix, target, syncRefusal = null, onSyncRefusalClear }: Props) {
   const { t_i18n } = useFormatter();
   const info = (key: keyof typeof FIELD_INFO) => t_i18n(FIELD_INFO[key]);
   const sync = ticketingSyncOf(stored);
@@ -123,7 +123,7 @@ export function OrganizationTicketingSync({ sync: stored, provider, editing, onC
   const jiraTarget = provider === "jira" && Boolean(target?.integration && target.project);
   const jiraFields = (mode: boolean, wideTiles?: React.ReactNode) =>
     jiraTarget && target ? (
-      <OrganizationTicketingJiraFields
+      <CasesTicketingJiraFields
         sync={sync}
         target={target}
         editing={mode}
@@ -191,7 +191,7 @@ export function OrganizationTicketingSync({ sync: stored, provider, editing, onC
         <SettingsReadField label={t_i18n("Case reopened")} info={info("on_reopen")} value={t_i18n(ON_REOPEN_LABELS[sync.on_reopen])} />
         {!jiraTarget && dueTile}
         {jiraTarget ? jiraFields(false, wideTiles) : wideTiles}
-        <OrganizationTicketingPolicy sync={sync} editing={false} set={set} idPrefix={idPrefix} />
+        <CasesTicketingPolicy sync={sync} editing={false} set={set} idPrefix={idPrefix} />
       </SettingsReadGrid>
     );
   }
@@ -409,7 +409,7 @@ export function OrganizationTicketingSync({ sync: stored, provider, editing, onC
         onCheckedChange={(checked) => set({ due_date_from_sla: checked })}
       />
 
-      <OrganizationTicketingPolicy sync={sync} editing set={set} idPrefix={idPrefix} />
+      <CasesTicketingPolicy sync={sync} editing set={set} idPrefix={idPrefix} />
     </div>
   );
 }
