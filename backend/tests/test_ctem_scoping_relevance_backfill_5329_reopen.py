@@ -55,6 +55,12 @@ def test_the_wordings_read_the_relevance_figures(note: str, score: int, bar: int
         "Verdict scoping: unproven. Scored under the bar of 50.",
         "Verdict scoping: unproven. rescored at 144, bar 50.",
         "A plain note, rescored at 44, bar 50.",
+        # A move between two figures never reads the figure the score moved from (review of #5347).
+        "Verdict scoping: unproven. Lumma rescored from 48 to 44, bar 50.",
+        "Verdict scoping: unproven. The score rose from 40 to 44 (bar 50).",
+        "Verdict scoping: unproven. Rescored 48 to 44, bar 50.",
+        "Verdict scoping: unproven. Scored Lumma from 48 to 44, bar 50.",
+        "Verdict scoping: unproven. score 48 -> 44, bar 50.",
     ],
 )
 def test_an_uncertain_note_gets_no_record(note: str) -> None:
@@ -64,8 +70,9 @@ def test_an_uncertain_note_gets_no_record(note: str) -> None:
 
 def test_it_revises_the_first_backfill_and_writes_data_in_batches() -> None:
     module = _module()
+    # down_revision is re-pointed onto main's head whenever main gains a migration: the chain
+    # is guarded by test_single_head and the migration-integrity tests, never pinned here.
     assert module.revision == "t5329relev02"
-    assert module.down_revision == "s5329relev01"
     assert module.BATCH == 5000
     source = _MIGRATION.read_text()
     assert "autocommit_block" in source

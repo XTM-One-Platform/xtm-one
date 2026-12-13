@@ -7,7 +7,10 @@ figure: "rescored at 44, under the bar of 50" (a ``re`` prefix and an ``at``) an
 HackBrowserData 44 against the bar of 50" (the threat's name between the verb and the number).
 
 This migration runs the same backfill once more with a parser that also reads those wordings:
-``re``-prefixed verbs, and up to three words between the verb and the number. The rest is
+``re``-prefixed verbs, and between the verb and the number at most one threat name (a word
+written with a capital, "HackBrowserData", "APT28") and one connector ("at", "is", "of",
+"to"). A move between two figures ("rescored from 48 to 44", "rescored 48 to 44") reads no
+score: the note gets no record rather than the figure the score moved from. The rest is
 unchanged: the relevance score is the one named "relevance score" when the note names one,
 else the first one that is not a PIR score; the bar is the first non-PIR bar after it; a note
 read without certainty (no score, no bar, a figure out of 0 to 100) gets no record. A case
@@ -51,9 +54,13 @@ BATCH = 5000
 #: Written out: a migration never imports a pattern later releases may change.
 _VERDICT = re.compile(r"verdict\s+scoping\s*:\s*`?\s*(proven not affected|proven affected|unproven)", re.I)
 _NUMBER = r"(\d+(?:\.\d+)?)(?![\w])"
-#: Up to three words between the verb and the number ("at", "is", "of", a threat's name such as
-#: "HackBrowserData" or "APT28"), never the word "bar": "scored X 44", "rescored at 44".
-_GAP = r"(?:\s+(?!bar\b)[A-Za-z][\w-]*(?![\w-])){0,3}"
+#: Between the verb and the number: at most one threat name (a capitalised word such as
+#: "HackBrowserData" or "APT28", never "bar") then at most one connector ("at", "is", "of",
+#: "to"): "scored X 44", "rescored at 44". Never any other word, so "rescored from 48 to 44"
+#: or "score rose from 40 to 44" reads no score.
+_GAP = r"(?:\s+(?!bar\b)(?-i:[A-Z])[\w-]*(?![\w-]))?(?:\s+(?:at|is|of|to)\b)?"
+#: A figure followed by another one it moved to ("48 to 44", "48 -> 44"): not a score.
+_MOVED_TO = re.compile(r"\s*(?:to|->|\u2192)\s*\d", re.I)
 #: "score 44", "scores 44", "scored 44", "rescored at 44", "re-scored 44", "score is 46",
 #: "score of 44", "score: 44", "scored HackBrowserData 44".
 _SCORE = re.compile(
@@ -86,6 +93,8 @@ def figures(note: str | None) -> dict[str, Any] | None:
     if not candidates:
         return None
     chosen = candidates[0]
+    if _MOVED_TO.match(text, chosen.end()):
+        return None
     bars = [
         m for m in _BAR.finditer(text, chosen.end()) if not _PIR_BEFORE.search(text[max(0, m.start() - 24) : m.start()])
     ]
