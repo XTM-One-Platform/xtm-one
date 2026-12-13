@@ -228,37 +228,6 @@ async def owned_conversation(
     return conv
 
 
-# The run-ownership vocabulary shared by the Executions feeds (assignment runs
-# and flow runs). "all" is the documented default and means no filter.
-RUN_OWNERSHIP_FILTERS = frozenset({"all", "mine", "shared", "company_managed"})
-
-
-def validate_run_ownership(ownership: str | None) -> str | None:
-    """Return the ownership filter to apply, or None for "no filter".
-
-    An unknown value is a 422, never a silently dropped filter: ``?ownership=min``
-    must not read as "everybody's runs", and a "delete all matching" must not
-    widen to every visible run over a typo.
-    """
-    # An empty value (``?ownership=``) is an omitted one, not a typo.
-    if not ownership or ownership == "all":
-        return None
-    if ownership not in RUN_OWNERSHIP_FILTERS:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"Unknown ownership filter `{ownership}`. Use one of: "
-                + ", ".join(sorted(RUN_OWNERSHIP_FILTERS))
-                + "."
-            ),
-        )
-    return ownership
-
-
-#: The internal values ``resolve_list_ownership`` adds to the [DEPRECATED]
-#: vocabulary; never accepted from the ``ownership`` parameter itself.
-LIST_OWNERSHIP_SEGMENTS = frozenset({"shared_only", "company"})
-
 #: ``?vis=`` segment -> the internal ownership value of ``ownership_scope``.
 _VIS_TO_OWNERSHIP: dict[str, str | None] = {
     "mine": "mine",
@@ -268,25 +237,22 @@ _VIS_TO_OWNERSHIP: dict[str, str | None] = {
 }
 
 
-def resolve_list_ownership(vis: str | None, ownership: str | None) -> str | None:
-    """The ownership filter of an Operations list: ``vis`` first, else the [DEPRECATED] ``ownership``.
+def resolve_list_ownership(vis: str | None) -> str | None:
+    """The ownership filter of an Operations list, read from ``vis``.
 
     ``vis`` is the one visibility convention of the list pages
     (``app.services.visibility``): ``mine``, ``shared`` (shared with me, not
     company-managed), ``company`` (company-managed, not mine) or ``all``. It
     is turned into the value ``ownership_clause`` and the run feeds read:
-    ``mine``, ``shared_only``, ``company`` or ``None`` (no filter).
-
-    Without ``vis`` the [DEPRECATED] ``ownership`` keeps its exact meaning
-    (``shared`` and ``company_managed`` = not mine), validated by
-    :func:`validate_run_ownership`. An unknown value of either is a 422.
+    ``mine``, ``shared_only``, ``company`` or ``None`` (no filter, also when
+    ``vis`` is omitted). An unknown value is a 422, never a dropped filter:
+    a "delete all matching" must not widen to every visible row over a typo.
+    The former ``ownership`` parameter is gone (#5257).
     """
     from app.services.visibility import to_visibility
 
     segment = to_visibility(vis)
-    if segment is not None:
-        return _VIS_TO_OWNERSHIP[segment]
-    return validate_run_ownership(ownership)
+    return None if segment is None else _VIS_TO_OWNERSHIP[segment]
 
 
 def parse_uuid_list(ids: list[str] | None, label: str) -> list[uuid.UUID]:
