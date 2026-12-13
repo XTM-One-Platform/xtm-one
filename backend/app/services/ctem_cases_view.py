@@ -1168,6 +1168,11 @@ def _cvss_origin(issue: rules.SourceIssue) -> dict[str, str]:
     }
 
 
+def _epss_origin(issue: rules.SourceIssue) -> dict[str, str]:
+    """#5323: the source of an issue row's EPSS (opencti, advisory, opencrq), only when it knows one and has a score."""
+    return {"epss_source": issue.epss_source} if issue.epss is not None and issue.epss_source else {}
+
+
 def _closed_case_member(out: dict[str, Any], state: str | None) -> dict[str, Any]:
     """A member of a closed case reads ``open: false`` (#5169), its source's word kept as ``open_at_source``.
 
@@ -1208,6 +1213,7 @@ def _visible_issue(
                         "cvss": issue.cvss,
                         **_cvss_origin(issue),
                         "epss": issue.epss,
+                        **_epss_origin(issue),
                     }
                 )
         return out
@@ -1221,6 +1227,7 @@ def _visible_issue(
         "cvss": issue.cvss,
         **_cvss_origin(issue),
         "epss": issue.epss,
+        **_epss_origin(issue),
         "kev": issue.kev,
         "assets": list(issue.assets),
         # #4295: the other names of each inventory asset, folded to its one row.
@@ -1466,6 +1473,8 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "max_cvss_version": agg["max_cvss_version"] if agg["max_cvss"] is not None else None,
         "max_cvss_source": agg["max_cvss_source"] if agg["max_cvss"] is not None else None,
         "max_epss": agg["max_epss"],
+        # #5323: where max_epss was read (opencti, advisory, opencrq), null with it.
+        "max_epss_source": agg["max_epss_source"] if agg["max_epss"] is not None else None,
         # #4362: the highest advisory severity of the members (low ... critical), shown when no CVSS is
         # known, and whether every member is a development dependency; null with restricted details.
         "max_severity": None if without_details else agg["max_severity"],
