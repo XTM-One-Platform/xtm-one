@@ -510,6 +510,10 @@ class Settings(BaseSettings):
     log_level: str = ""  # "debug" | "info" | "warning" | "error" | "critical" — empty = auto (debug→DEBUG, else INFO)
     log_format: str = ""  # "json" | "console" — empty = auto (json in prod, console when debug)
     secret_key: str = ""
+    # Former SECRET_KEY values, comma-separated, still accepted when a decision
+    # answer link (``/decide/<token>``, #842) signed before a key rotation is
+    # opened; new links are always signed with SECRET_KEY. Empty: none.
+    decision_link_previous_secrets: str = ""
 
     # --- Vault references ---
     # How long a secret read from a vault (``vault://<provider>/<path>#<key>``)
@@ -2826,10 +2830,6 @@ class Settings(BaseSettings):
     #     never, or the seed admin account) is named in a warning at the write
     #     and in the fleet health finding decision_recipient_inactive (#2390).
     work_item_recipient_inactive_days: int = 7
-    #   - A decision gate nobody opened for this many hours reminds its
-    #     recipient once (the administrators only when nobody can answer it,
-    #     one summary per tick) and raises work_item.needs_human_unseen.
-    work_item_decision_unseen_hours: int = 24
     #   - Comma-separated targets a TEST work item (correlation key starting
     #     with ``retest:`` or ``test:``, title starting with ``Notify retest``)
     #     may notify: an address (``payload.notify.user``), a Teams chat
@@ -3187,7 +3187,11 @@ class Settings(BaseSettings):
     #                opensandbox Python SDK. Requires OPENSANDBOX_DOMAIN,
     #                OPENSANDBOX_PROTOCOL, and OPENSANDBOX_API_KEY to be set.
     #                The container image is controlled by OPENSANDBOX_IMAGES.
-    # The former CUSTOM_TOOL_DOCKER env var is not read (#5257).
+    # Backward compatibility: the legacy CUSTOM_TOOL_DOCKER=true env var is
+    # honoured as "docker" only when this setting is not provided at all; an
+    # explicitly configured value — including an explicit "auto" — always
+    # wins. A deprecation warning is logged once per process (see
+    # services/custom_tool_executor.py).
     custom_tool_sandbox: str = "auto"
 
     # --- Custom tool subprocess hardening: Node.js permission model ---
