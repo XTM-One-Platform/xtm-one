@@ -940,6 +940,16 @@ export interface ExposureFindingRow {
   last_seen_at: string | null;
   /** The case its signal joined, else null. */
   case: { id: string; title: string; state: string } | null;
+  /** The rest of `exposure_findings.to_dict`, read by the finding detail dialog (#5293). */
+  epss?: number | null;
+  fix_available?: boolean | null;
+  installed_version?: string | null;
+  fixed_version?: string | null;
+  /** The affected software as its source names it (#5293). */
+  software_vendor?: string | null;
+  software_product?: string | null;
+  cwes?: string[] | null;
+  identity_keys?: string[] | null;
 }
 
 /** The query of one source's Findings table: its filter, its server sort and its page. */
