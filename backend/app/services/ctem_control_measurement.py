@@ -268,7 +268,7 @@ def case_id_of(correlation_key: object) -> uuid.UUID | None:
 
 
 async def _max_age_days(db: AsyncSession, organization_id: uuid.UUID | None) -> int:
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     row = await org_context.current_version(db, organization_id)
     return (await org_context.settings_profile(db, row)).evidence_health.max_age_days

@@ -200,7 +200,7 @@ async def decision_fallback(db: Any, organization_id: uuid.UUID | None) -> Fallb
     from collections.abc import Mapping
 
     from app.services.domain_settings import stored_profile
-    from app.services.organization_context import current_version
+    from app.services.organization.profile import current_version
 
     try:
         async with db.begin_nested():

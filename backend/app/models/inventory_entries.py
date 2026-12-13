@@ -7,10 +7,10 @@ Before #5251 these lists were fields of the organization profile JSON
 ``shipped_products``). They belong to the inventory: each entry is one row of
 ``inventory_entries``, its ``kind`` naming the list, its ``position`` the order
 the list keeps, its ``data`` the validated row as the profile model dumps it
-(``services/organization_context.PrimaryAsset``, ``SoftwareEntry``,
+(``services/organization/profile.PrimaryAsset``, ``SoftwareEntry``,
 ``ShippedProduct``) and ``name`` its name or product, for a lookup by name.
 
-The read and write helpers live in ``services/inventory_entries.py``.
+The read and write helpers live in ``services/inventory/entries.py``.
 """
 
 import uuid

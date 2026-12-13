@@ -117,7 +117,7 @@ async def with_ticketing_premise(db: Any, correlation_key: object, payload: dict
     if case_id is None:
         return payload
     from app.models.ctem_case import CtemCase
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     try:
         case = await db.get(CtemCase, case_id)
@@ -168,7 +168,7 @@ async def recheck(
     from app.models.ctem_case import CtemCase, CtemCaseEvent
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES
     from app.services import ctem_ticketing
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
     from app.services.work_item import stamped_note
 
     now = now or datetime.now(UTC)

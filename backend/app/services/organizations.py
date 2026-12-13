@@ -4,7 +4,7 @@
 
 Design: ``dev-docs/ctem-fleets.md`` section 9.2. The primary organization
 holds the full profile contract of section 6
-(``services/organization_context.OrganizationProfile``); a tracked
+(``services/organization/profile.OrganizationProfile``); a tracked
 organization (a provider, a customer, a partner, a subsidiary) holds a
 smaller one, :class:`TrackedOrganizationProfile`: its sector, its regions,
 the services it supplies to or consumes from the primary, and the internal
@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization import ORGANIZATION_CRITICALITIES, ORGANIZATION_RELATIONSHIPS, Organization
 from app.models.organization_context import OrganizationProfileRecord
-from app.services import organization_context as org_context
+from app.services.organization import profile as org_context
 
 #: The argument of ``get_organization`` that lists the tracked organizations.
 EVERY_ORGANIZATION = "*"

@@ -158,8 +158,8 @@ async def rescope_signals(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Re-scope the case-less ``stale_asset`` signals; see the module rule. ``ValueError`` on a bad cursor."""
-    from app.services import organization_context as org_context
     from app.services.ctem_inventory_staleness import DEFAULT_STALE_DAYS
+    from app.services.organization import profile as org_context
 
     after = rules._cursor(cursor)
     size = max(1, min(int(limit or PAGE), PAGE))

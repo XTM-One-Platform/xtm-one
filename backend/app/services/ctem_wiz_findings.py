@@ -153,7 +153,7 @@ async def read_findings(
     token: str, *, limit: int = MAX_FINDINGS, client: Any = None
 ) -> tuple[list[dict[str, Any]], str]:
     """The open and resolved findings, paged up to *limit*: ``(nodes, "")`` or ``(read so far, the error)``."""
-    from app.services.organization_context_wiz import _Graph
+    from app.services.inventory.connectors.wiz import _Graph
 
     nodes: list[dict[str, Any]] = []
     graph = _Graph(token, client)
@@ -308,7 +308,7 @@ async def read_and_record(
     :data:`MAX_FINDINGS`); a read Wiz refused holds it :data:`ERROR_RETRY_SECONDS` and keeps the cursor.
     """
     from app.services import ctem_case_loop
-    from app.services.organization_context_wiz import _Graph
+    from app.services.inventory.connectors.wiz import _Graph
 
     out: dict[str, Any] = {"recorded": 0, "closed": 0, "failed": 0, "read": 0, "complete": False}
     graph = _Graph(token, client)

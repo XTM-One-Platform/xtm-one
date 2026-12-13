@@ -2,7 +2,7 @@
 
 """The signals, exposure policy and cases settings, each in its own table (#5251).
 
-The organization profile (``services/organization_context.py``) was the one JSON
+The organization profile (``services/organization/profile.py``) was the one JSON
 of every setting. Three domains move out of it, each to its table of
 ``models/domain_settings.py``, one row per organization:
 
@@ -156,10 +156,10 @@ async def held_fields(db: Any, organization_id: object) -> dict[str, Any]:
     """Every profile field stored outside the profile JSON for *organization_id*.
 
     The settings tables' fields (:func:`stored_fields`) and the inventory lists of
-    ``services/inventory_entries`` (#5251 S4b): what :func:`attach` and :func:`overlay` lay over
+    ``services/inventory/entries.py`` (#5251 S4b): what :func:`attach` and :func:`overlay` lay over
     the stored profile JSON. ``{}`` when none.
     """
-    from app.services.inventory_entries import stored_lists
+    from app.services.inventory.entries import stored_lists
 
     return {**await stored_fields(db, organization_id), **await stored_lists(db, organization_id)}
 
@@ -198,7 +198,7 @@ def without_settings(values: Mapping[str, Any]) -> dict[str, Any]:
 
     What ``organization_profiles`` stores: the organization's own fields.
     """
-    from app.services.inventory_entries import ENTRY_FIELDS
+    from app.services.inventory.entries import ENTRY_FIELDS
 
     return {key: value for key, value in values.items() if key not in SETTINGS_FIELDS and key not in ENTRY_FIELDS}
 

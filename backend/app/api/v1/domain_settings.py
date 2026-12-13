@@ -32,7 +32,7 @@ from app.api.v1 import organization_context as profile_api
 from app.core.database import get_db
 from app.models.user import User
 from app.services import domain_settings as ds
-from app.services import organization_context as org_context
+from app.services.organization import profile as org_context
 from app.services.organizations import get_primary as get_primary_organization
 
 signals_router = APIRouter()

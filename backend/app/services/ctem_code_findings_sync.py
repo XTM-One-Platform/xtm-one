@@ -41,7 +41,7 @@ Reader = Callable[[str, str, str], Awaitable[Any]]
 
 
 def _default_reader(source: str, token: str, api: str) -> Awaitable[Any]:
-    from app.services.organization_context_code import read_code_findings
+    from app.services.inventory.connectors.code import read_code_findings
 
     return read_code_findings(source, token, api)
 
@@ -62,7 +62,7 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
     from app.services import ctem_code_findings, exposure_finding_inventory, exposure_findings
     from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
     from app.services.integration_tools import _get_token
-    from app.services.organization_context_code import token_api
+    from app.services.inventory.connectors.code import token_api
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
     spec = ctem_code_findings.spec_of(provider)

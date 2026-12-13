@@ -230,7 +230,7 @@ def _correct_threat(threat: dict[str, Any], weights: dict[str, int], bar: int) -
 async def live_relevance_bar() -> int:
     """The policy's ``relevance_min_score_threat`` (#2798), ``CTEM_RELEVANCE_MIN_SCORE`` when unreadable."""
     from app.core.database import async_session
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     default = _weights()[1]
     try:

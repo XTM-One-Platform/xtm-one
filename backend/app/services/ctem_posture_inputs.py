@@ -150,9 +150,9 @@ async def posture_inputs_stamp(db: AsyncSession | None) -> str | None:
     """
     if db is None:
         return None
-    from app.services import organization_asset_records as records
-    from app.services import organization_context as org_context
-    from app.services import organization_software_store as software_store
+    from app.services.inventory import asset_records as records
+    from app.services.inventory import software_store
+    from app.services.organization import profile as org_context
 
     try:
         row = await org_context.current_version(db)

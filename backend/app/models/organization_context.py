@@ -5,7 +5,7 @@
 One row per organization (sector, regions, primary assets, software, PIRs,
 risk appetite, ROI rate, ticketing target: the contract of
 ``dev-docs/ctem-fleets.md`` section 6, validated by
-``services/organization_context.py``), edited in place (#5187). ``revision``
+``services/organization/profile.py``), edited in place (#5187). ``revision``
 rises by one on every save; a save that names the revision it read is refused
 (409) when another save came in between. Each save is written to the audit
 log with its author and the fields it changed: the profile keeps no copy of
@@ -43,7 +43,7 @@ class OrganizationProfileRecord(Base):
     )
     #: 1 at the first save, +1 at each save: the optimistic lock of a hand save (#5187).
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
-    #: The validated profile (``services.organization_context.OrganizationProfile``).
+    #: The validated profile (``services/organization/profile.OrganizationProfile``).
     profile: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb"))
     #: Who wrote the last save.
     source: Mapped[str] = mapped_column(String(16), nullable=False, default="form", server_default=text("'form'"))
@@ -90,7 +90,7 @@ ORGANIZATION_SYNC_FREQUENCIES: tuple[str, ...] = ("hourly", "daily", "weekly")
 class OrganizationContextSync(Base):
     """A saved import of one profile section from one platform, run on a schedule (#11913).
 
-    The import of ``services/organization_context_import.py`` with its source,
+    The import of ``services/inventory/platform_import.py`` with its source,
     filters, batch type and removal policy kept, so the scheduler tick runs it
     again. Section ``all`` is the global schedule: it runs every other enabled
     sync in order. A run reads with the token of ``owner_user_id`` (the

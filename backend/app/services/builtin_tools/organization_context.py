@@ -20,7 +20,7 @@ names the fields that are not filled instead of guessing them (#8987). The
 one thing that removes it is an explicit ``organization_context_mode`` off on
 the agent or the assignment (``organization_context_injection.tools_enabled``,
 #11533). Read-only; the profile and its rules are
-``services/organization_context.py``'s.
+``services/organization/profile.py``'s.
 
 One tool rather than a sibling (#11533): the categories the prompt announces
 are read with the same call the agent already knows. ``category`` names one
@@ -48,7 +48,7 @@ from ._shared import logger
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from app.services.organization_context import OrganizationProfile
+    from app.services.organization.profile import OrganizationProfile
 
 ORGANIZATION_CONTEXT_TOOL = "get_organization"
 #: [DEPRECATED] (#5188): the former name of the read, answered by the same handler for one release.
@@ -92,10 +92,10 @@ def build_organization_context_tool(
         limit: int = 0,
     ) -> str:
         from app.core.database import async_session
-        from app.services import organization_context_categories as cats
         from app.services import organizations as orgs
-        from app.services.organization_context import agent_list_counts, current_version, hydrated_profile
-        from app.services.organization_context_injection import category_counts
+        from app.services.organization import categories as cats
+        from app.services.organization.injection import category_counts
+        from app.services.organization.profile import agent_list_counts, current_version, hydrated_profile
 
         ref = str(organization or "").strip()
         wanted = str(category or "").strip().lower()
@@ -155,7 +155,7 @@ def build_organization_context_tool(
         db: Any, row: Any, profile: Any, tracked: list[Any], found_category: Any, query: Any, offset: Any, limit: Any
     ) -> str:
         """One page of *found_category* of the primary profile."""
-        from app.services import organization_context_categories as cats
+        from app.services.organization import categories as cats
 
         rows = cats.tracked_rows(tracked) if not found_category.field else cats.agent_rows_of(profile, found_category)
         org_id = getattr(row, "organization_id", None)
@@ -179,7 +179,7 @@ def build_organization_context_tool(
 
     async def _primary_block(db: AsyncSession) -> str:
         """The primary profile as an agent reads it, its asset and group counts from the records (#1543)."""
-        from app.services.organization_context import (
+        from app.services.organization.profile import (
             agent_list_counts,
             ctem_work_for,
             current_version,
@@ -200,8 +200,8 @@ def build_organization_context_tool(
 
         ``None`` (the profile's rows answer) while the store is not built or cannot be read.
         """
-        from app.services import organization_asset_store as store
-        from app.services import organization_context_categories as cats
+        from app.services.inventory import asset_store as store
+        from app.services.organization import categories as cats
 
         try:
             async with db.begin_nested():
@@ -226,9 +226,9 @@ def build_organization_context_tool(
 
         ``None`` (the profile's typed rows answer) while the organization holds no Software entity.
         """
-        from app.services import organization_asset_store as store
-        from app.services import organization_context_categories as cats
-        from app.services import organization_software_store as software_store
+        from app.services.inventory import asset_store as store
+        from app.services.inventory import software_store
+        from app.services.organization import categories as cats
 
         try:
             async with db.begin_nested():
@@ -251,8 +251,8 @@ def build_organization_context_tool(
 
         A failed read leaves the rows as they are: the profile still answers.
         """
-        from app.services import organization_asset_records as records
-        from app.services import organization_context_categories as cats
+        from app.services.inventory import asset_records as records
+        from app.services.organization import categories as cats
 
         try:
             async with db.begin_nested():
@@ -272,7 +272,7 @@ def build_organization_context_tool(
         }
 
     async def _enterprise_knowledge(db: AsyncSession, profile: OrganizationProfile, query: str, limit: int) -> str:
-        from app.services import organization_enterprise_knowledge as ek
+        from app.services.organization import enterprise_knowledge as ek
         from app.services.vector import make_search_knowledge_fn
 
         links = await ek.linked_knowledge_bases(db, profile, user_id=caller, is_admin=is_admin)
