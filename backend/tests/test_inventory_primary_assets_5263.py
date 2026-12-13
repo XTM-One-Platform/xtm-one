@@ -110,7 +110,8 @@ def test_the_migration_ids_are_stable_across_runs_and_its_inserts_skip_rows_alre
     assert module.asset_id_of(org, "payments") != module.asset_id_of(uuid.uuid4(), "payments")
     source = _MIGRATION.read_text()
     assert source.count("ON CONFLICT") == 2
-    assert module.down_revision == "u5251orggrp01"
+    # One parent, whichever head main has when the migration lands (it is re-pointed, never pinned here).
+    assert isinstance(module.down_revision, str) and module.down_revision
 
 
 def test_a_row_with_no_name_is_left_out():

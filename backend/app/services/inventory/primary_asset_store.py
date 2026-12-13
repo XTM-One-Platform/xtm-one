@@ -77,6 +77,12 @@ def served_row(asset: StoredAsset) -> dict[str, Any]:
     row["source"] = lead.source if lead else "manual"
     row["external_id"] = lead.external_id if lead else ""
     row["sync_id"] = lead.sync_id if lead else ""
+    # Each source's id, so a reader of a module's id finds it whichever record leads the provenance.
+    ids: dict[str, str] = {}
+    for record in asset.records:
+        if record.external_id:
+            ids.setdefault(record.source, record.external_id)
+    row["external_ids"] = ids
     return row
 
 

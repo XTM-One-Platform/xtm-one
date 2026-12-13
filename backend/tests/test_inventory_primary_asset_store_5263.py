@@ -33,6 +33,11 @@ def test_a_merged_primary_asset_is_served_with_its_sources_and_its_hand_record_p
     row = store.served_row(asset)
     assert row["sources"] == ["opencrq", "manual"]
     assert (row["source"], row["external_id"]) == ("manual", "")
+    # The OpenCRQ id is kept on the merged row although the typed record leads its provenance.
+    assert row["external_ids"] == {"opencrq": "x1"}
+    served = oc.PrimaryAsset.model_validate(row)
+    assert served.id_in("opencrq") == "x1" and served.known_ids == ["x1"]
+    assert served.id_in("manual") == ""
     assert (row["criticality"], row["owner"]) == ("critical", "Finance")
     # The served row is a valid profile row, its sources kept.
     assert oc.PrimaryAsset.model_validate(row).sources == ["opencrq", "manual"]
@@ -96,6 +101,14 @@ def test_the_compact_profile_dump_keeps_its_text_for_a_single_source_row():
     assert "sources" not in oc.agent_dump(profile)["primary_assets"][0]
     two = oc.parse_profile({"primary_assets": [{"name": "Billing", "sources": ["opencrq", "manual"]}]})
     assert oc.agent_dump(two)["primary_assets"][0]["sources"] == ["opencrq", "manual"]
+    own = oc.parse_profile(
+        {
+            "primary_assets": [
+                {"name": "Mail", "source": "opencrq", "external_id": "x2", "external_ids": {"opencrq": "x2"}}
+            ]
+        }
+    )
+    assert "external_ids" not in oc.agent_dump(own)["primary_assets"][0]
 
 
 def test_the_downgrade_writes_each_primary_asset_back_as_one_entry():

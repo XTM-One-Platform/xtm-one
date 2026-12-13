@@ -251,6 +251,20 @@ class PrimaryAsset(BaseModel):
     sync_id: str = Field(default="", max_length=64)
     #: Every source holding a record of this primary asset (#5263), served by the store; ignored on a save.
     sources: list[str] = Field(default_factory=list, max_length=50)
+    #: Each source's id of this primary asset (#5263), ``{source: external_id}``, served by the store so a
+    #: merged row whose lead is a typed record keeps every module id; ignored on a save.
+    external_ids: dict[str, str] = Field(default_factory=dict, max_length=50)
+
+    @property
+    def known_ids(self) -> list[str]:
+        """Every id a source gives this primary asset: its lead record's, then each source's (#5263)."""
+        return [i for i in dict.fromkeys([self.external_id, *self.external_ids.values()]) if i]
+
+    def id_in(self, source: str) -> str:
+        """The id *source* gives this primary asset, or ``""`` when it holds no record of it."""
+        if self.source == source and self.external_id:
+            return self.external_id
+        return self.external_ids.get(source, "")
 
     @model_validator(mode="before")
     @classmethod
@@ -2427,6 +2441,9 @@ def agent_dump(profile: OrganizationProfile) -> dict[str, Any]:
         # #5263: one source that is the row's own says nothing more than its provenance.
         if pa_row.get("sources") in ([], [pa_row.get("source") or "manual"]):
             pa_row.pop("sources", None)
+        own = {pa_row.get("source") or "manual": pa_row.get("external_id")} if pa_row.get("external_id") else {}
+        if pa_row.get("external_ids") in ({}, own):
+            pa_row.pop("external_ids", None)
     for entry in dumped.get("software") or []:
         if not entry.get("version"):
             entry.pop("version", None)
