@@ -37,6 +37,8 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services import exposure_finding_inventory as _assets
+
 logger = logging.getLogger(__name__)
 
 #: OpenCRQ's evidence push and its withdrawal (OpenCRQ-Platform/opencrq#713).
@@ -54,8 +56,6 @@ MAX_PAGES = 100
 #: The kinds read when the sync names none (#5062: every kind but a secret, which never leaves); what a
 #: destination cannot receive yet is a counted skip with its reason, not a finding left unread.
 DEFAULT_KINDS: tuple[str, ...] = ("vulnerability", "code_flaw", "misconfiguration", "exposure")
-#: Row fields whose value names an asset the way a finding's ``asset_key`` does.
-_ASSET_KEY_FIELDS: tuple[str, ...] = ("cloud_resource_id", "hostname", "fqdn", "serial", "device_id", "external_id")
 _CVE = re.compile(r"^CVE-\d{4}-\d{4,}$", re.IGNORECASE)
 _SOURCE_CHARS = re.compile(r"[^a-z0-9_.-]+")
 #: OpenCRQ's cap on a pushed weakness (OpenCRQ-Platform/opencrq#762).
@@ -169,36 +169,10 @@ def finding_filter(filters: Mapping[str, Any] | None) -> Any:
     )
 
 
-def _norm(value: Any) -> str:
-    return str(value or "").strip().casefold().rstrip(".")
-
-
-def asset_key_index(assets: Mapping[str, Sequence[Mapping[str, Any]]]) -> dict[str, str]:
-    """``{normalised key: XTM One asset id}`` of every asset's identity values; a key two assets share is dropped."""
-    seen: dict[str, set[str]] = {}
-    for asset_id, rows in assets.items():
-        for row in rows:
-            for name in _ASSET_KEY_FIELDS:
-                raw = row.get(name)
-                for value in raw if isinstance(raw, list) else [raw]:
-                    key = _norm(value)
-                    if key:
-                        seen.setdefault(key, set()).add(asset_id)
-    return {k: next(iter(v)) for k, v in seen.items() if len(v) == 1}
-
-
-def match_asset(finding: Mapping[str, Any], index: Mapping[str, str]) -> tuple[str, str]:
-    """``(XTM One asset id, "")`` of the one asset *finding* sits on, else ``("", skip reason)`` (pure).
-
-    The finding's asset key and identity keys are matched on *index* (:func:`asset_key_index`); no match is
-    ``asset_unresolved``, two assets ``asset_ambiguous``. Every findings push resolves its asset this way, so a
-    finding lands on the asset the inventory push writes (#5082).
-    """
-    keys = [str(finding.get("asset_key") or ""), *[str(k) for k in finding.get("identity_keys") or []]]
-    matches = {index[n] for n in (_norm(k) for k in keys) if n in index}
-    if len(matches) != 1:
-        return "", ("asset_unresolved" if not matches else "asset_ambiguous")
-    return next(iter(matches)), ""
+# #5219: one matcher for every findings push and the inventory reconciliation (``exposure_finding_inventory``).
+_norm = _assets.norm
+asset_key_index = _assets.asset_key_index
+match_asset = _assets.match_asset
 
 
 def source_name(provider: str) -> str:

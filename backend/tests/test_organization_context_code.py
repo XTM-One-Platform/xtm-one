@@ -248,7 +248,31 @@ def test_gitlab_dependency_vulnerabilities_become_findings_on_the_repository() -
     assert f["repository"] == "acme/platform/web" and f["identity_key"] == "gitlab.acme.io:repository:77"
 
 
-def test_gitlab_read_carries_the_findings_of_a_whole_list_only() -> None:
+def test_gitlab_findings_reader_carries_the_findings_of_a_whole_list_only() -> None:
+    """#5219: the GitLab findings are read by the findings reader, with no repository sync configured."""
+    api = "https://gitlab.acme.io/api/v4"
+    project = {**GITLAB_PROJECT, "archived": False}
+    client = _Client(
+        {
+            f"{api}/projects?membership=true": _Resp(200, [project]),
+            f"{api}/projects/77/dependencies": _Resp(200, GITLAB_DEPS),
+        }
+    )
+    read = asyncio.run(code.read_code_findings("gitlab", "t", api, client=client))
+    assert [f["external_id"] for f in read.findings["77"]] == ["77:9001"]
+    assert {s["product"] for s in read.software["77"]}  # the pinned packages, for the #4207 close guard
+    off_tier = _Client(
+        {
+            f"{api}/projects?membership=true": _Resp(200, [project]),
+            f"{api}/projects/77/dependencies": _Resp(403, {}),
+        }
+    )
+    read = asyncio.run(code.read_code_findings("gitlab", "t", api, client=off_tier))
+    assert read.findings == {} and read.unread == {"77": code.SBOM_TIER}  # not read: nothing closes
+
+
+def test_gitlab_repository_sync_reads_no_finding() -> None:
+    """#5219: the GitLab asset sync keeps the dependency list as software, never its vulnerabilities."""
     api = "https://gitlab.acme.io/api/v4"
     project = {**GITLAB_PROJECT, "archived": False}
     client = _Client(
@@ -260,31 +284,7 @@ def test_gitlab_read_carries_the_findings_of_a_whole_list_only() -> None:
     read = asyncio.run(
         code.read_repositories("gitlab", "t", api, {"groups": ["acme/platform"]}, limit=100, client=client)
     )
-    assert [f["external_id"] for f in read.findings["77"]] == ["77:9001"]
-    off_tier = _Client(
-        {
-            f"{api}/groups/acme%2Fplatform/projects": _Resp(200, [project]),
-            f"{api}/projects/77/dependencies": _Resp(403, {}),
-        }
-    )
-    read = asyncio.run(
-        code.read_repositories("gitlab", "t", api, {"groups": ["acme/platform"]}, limit=100, client=off_tier)
-    )
-    assert read.findings == {}  # not read: nothing closes
-
-
-def test_github_reads_no_findings_from_the_sbom() -> None:
-    api = code.GITHUB_API
-    client = _Client(
-        {
-            f"{api}/orgs/acme/repos": _Resp(200, [GITHUB_REPO]),
-            f"{api}/repos/acme/api/dependency-graph/sbom": _Resp(200, GITHUB_SBOM),
-        }
-    )
-    read = asyncio.run(
-        code.read_repositories("github", "t", api, {"organizations": ["acme"]}, limit=100, client=client)
-    )
-    assert read.findings == {}  # Dependabot alerts come as deliveries (slice 2)
+    assert read.software["77"] and not hasattr(read, "findings")
 
 
 def test_a_refused_listing_names_the_scope_to_grant() -> None:

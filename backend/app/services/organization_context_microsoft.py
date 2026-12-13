@@ -9,11 +9,9 @@ Microsoft integration:
   Entra device id) and ``detectedApps`` (software with versions);
 - ``defender``: Defender for Endpoint ``/api/machines`` (machines, OS build,
   exposure level, Entra device id) and ``/api/machines/SoftwareInventoryByMachine``
-  (software with versions, one export for the whole tenant), then
-  ``/api/machines/SoftwareVulnerabilitiesByMachine`` (Defender Vulnerability Management, #3927):
-  each device's CVEs with the installed version, recorded as CTEM ``new_vulnerability`` signals
-  after the sync is saved (``ctem_code_findings.DEFENDER_TVM``). Without ``Vulnerability.Read.All``
-  the devices and software still sync and no vulnerability is recorded or closed.
+  (software with versions, one export for the whole tenant). #5219: the asset sync reads no finding;
+  ``/api/machines/SoftwareVulnerabilitiesByMachine`` (Defender Vulnerability Management) is read by the
+  findings reader of ``ctem_scanner_findings`` on its own schedule, whatever the inventory imported.
 
 The mapping is pure (no I/O) and tested on fixtures: a device becomes an asset
 row carrying its identity keys (serial, Entra device id, hostname, MAC, IP),
@@ -349,27 +347,33 @@ MAX_VULNERABILITY_ROWS = 2_000_000
 
 
 def defender_vulnerabilities_by_machine(
-    entries: list[dict[str, Any]], machines: dict[str, dict[str, Any]]
+    entries: list[dict[str, Any]], machines: dict[str, dict[str, Any]], *, keep_unlisted: bool = False
 ) -> dict[str, list[dict[str, Any]]]:
     """The ``SoftwareVulnerabilitiesByMachine`` export as findings per machine id (#3927, pure).
 
-    *machines* maps each machine read in this sync to its asset row: every one of them is listed,
+    *machines* maps each machine read to its asset row (its identity): every one of them is listed,
     with no finding when Defender reports none, so a clean rescan closes its cases. One finding per
     (device, CVE, software), keyed ``<deviceId>:<cveId>:<vendor>/<software>``: an upgrade that leaves
-    the CVE open keeps its key and carries the new installed version.
+    the CVE open keeps its key and carries the new installed version. *keep_unlisted* (#5219, the
+    findings reader): a device of the export missing from *machines* is kept with the name the export
+    gives, never dropped; the findings never depend on which devices an inventory imported.
     """
     out: dict[str, dict[str, dict[str, Any]]] = {machine: {} for machine in machines}
     for entry in entries:
         machine = _text(entry.get("deviceId") or entry.get("machineId"))
         cve = _text(entry.get("cveId"), 40).upper()
         product = _text(entry.get("softwareName"), 300)
-        if machine not in out or not cve or not product:
+        if not machine or not cve or not product:
             continue
+        if machine not in out:
+            if not keep_unlisted:
+                continue
+            out[machine] = {}
         vendor = _text(entry.get("softwareVendor"), 200)
         key = f"{machine}:{cve}:{vendor.lower()}/{product.lower()}"
         if key in out[machine]:
             continue
-        row = machines[machine]
+        row = machines.get(machine) or {}
         out[machine][key] = {
             "external_id": key,
             "cve_id": cve,
@@ -503,7 +507,6 @@ async def access_token(db: Any, user_id: str, source: str) -> tuple[str | None, 
 
     provider = INTUNE if source == INTUNE else DEFENDER
     integ = await _integration(db, user_id, provider)
-    label = "Microsoft Intune" if source == INTUNE else "Microsoft Defender"
     if integ is None:
         return None, not_connected_message(source)
     token = await it._get_token(db, str(integ.id), provider, user_id=user_id)
@@ -511,8 +514,20 @@ async def access_token(db: Any, user_id: str, source: str) -> tuple[str | None, 
         return None, no_token_message(source)
     if source == INTUNE:
         return token, ""
+    return await mde_token(token, str(integ.id))
+
+
+async def mde_token(token: str, integration_id: str) -> tuple[str | None, str]:
+    """A Defender for Endpoint bearer from a Defender integration's stored credential, or the reason (#5219).
+
+    The credential is the delegated marker (an OAuth integration: its consent is exchanged for the ``.default``
+    scope of the Defender for Endpoint API) or the app credentials (``tenant||client_id||secret``).
+    """
+    from app.services import integration_tools as it
+
+    label = "Microsoft Defender"
     if token == "__oauth__":  # noqa: S105 - the delegated marker of integration_tools, not a secret
-        mde = await it._acquire_azure_delegated_token(str(integ.id), MDE_SCOPE)
+        mde = await it._acquire_azure_delegated_token(integration_id, MDE_SCOPE)
         return (mde, "") if mde else (None, f"no token for the {label} integration: authorize it again")
     from app.integrations.providers import defender as mde_provider
 
@@ -554,10 +569,7 @@ class EndpointRead:
     software_unread: set[str] = field(default_factory=set)
     #: The first reason a software read failed (said in the run status, never a silent zero).
     software_error: str = ""
-    #: Defender vulnerabilities per machine read whole (#3927), recorded as CTEM signals at save.
-    findings: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
-    #: Why the vulnerability export was not read (a missing ``Vulnerability.Read.All``), "" when it was.
-    findings_error: str = ""
+    # #5219: no findings field: the findings reader of ``ctem_scanner_findings`` reads the vulnerabilities, apart.
     #: Machines whose logged-on users could not be read for the owner (#4911): no owner, tag ``owner:unread``.
     owner_unread: set[str] = field(default_factory=set)
     #: The first reason an owner read failed (a missing ``User.Read.All``), "" when none did.
@@ -708,26 +720,6 @@ async def read_intune(token: str, filters: dict[str, Any], *, limit: int, client
             await http.__aexit__(None, None, None)
 
 
-async def _read_vulnerabilities(http: Any, headers: dict[str, str], result: EndpointRead) -> None:
-    """The machines' vulnerabilities into ``result.findings`` (#3927); a failed or cut export records nothing."""
-    entries, cut, err = await _paged(
-        http, VULNERABILITIES_URL, headers, DEFENDER, MAX_VULNERABILITY_ROWS, phase="vulnerabilities"
-    )
-    if err or cut:
-        # Never taken for "no vulnerability": an unread export closes no case.
-        result.findings_error = err or f"{DEFENDER}: vulnerability export cut at {MAX_VULNERABILITY_ROWS} rows"
-        logger.info("Defender vulnerability export unread: %s", result.findings_error)
-        return
-    machines = {r["external_id"]: r for r in result.rows if r["external_id"]}
-    result.findings = defender_vulnerabilities_by_machine(entries, machines)
-    logger.info(
-        "Defender vulnerability export read: %d rows, %d findings on %d machines",
-        len(entries),
-        sum(len(v) for v in result.findings.values()),
-        sum(1 for v in result.findings.values() if v),
-    )
-
-
 async def _read_owners(
     http: Any, headers: dict[str, str], machines: list[dict[str, Any]], result: EndpointRead
 ) -> None:
@@ -826,9 +818,7 @@ async def read_defender(token: str, filters: dict[str, Any], *, limit: int, clie
                 if machine_id in wanted:
                     result.software[machine_id] = software
                     result.software_rows += len(software)
-        # #5136: the vulnerability export is its own read (Vulnerability.Read.All), read whatever the software
-        # inventory answered: an unreadable inventory no longer leaves the findings layer empty.
-        await _read_vulnerabilities(http, headers, result)
+        # #5219: no vulnerability read here: the findings reader (ctem_scanner_findings) owns it.
         return result
     except Exception as exc:
         logger.warning("Defender read failed: %s", format_exception_message(exc))
