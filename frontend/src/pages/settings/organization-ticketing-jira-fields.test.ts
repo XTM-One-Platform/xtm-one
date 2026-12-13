@@ -67,7 +67,7 @@ describe("ticketing sync options key inputs (UX r4 B1 of #4918)", () => {
   // [...prefix, integration, project, record_type, assignee, user search]
   const key = (over: Partial<Record<"integration" | "project" | "record_type" | "assignee" | "q", string>> = {}) => {
     const k = { integration: "jira-1", project: "SEC", record_type: "Bug", assignee: "", q: "", ...over };
-    return ["organization-context", "ticketing-sync-options", k.integration, k.project, k.record_type, k.assignee, k.q];
+    return ["organization", "ticketing-sync-options", k.integration, k.project, k.record_type, k.assignee, k.q];
   };
 
   it("keeps the previous answer when only the assignee changes", () => {

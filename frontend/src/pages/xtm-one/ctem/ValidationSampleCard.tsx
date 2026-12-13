@@ -3,7 +3,7 @@
 /**
  * Validation sample groups (#3023): the OpenAEV asset group each platform's validation sample runs on. A broad case's
  * validation offers it as the Sample scope ("N assets: names"); a platform without one keeps the agent's pick of three
- * assets. The groups offered are the OpenAEV groups the inventory syncs (`GET /organization-context/asset-groups`),
+ * assets. The groups offered are the OpenAEV groups the inventory syncs (`GET /inventory/asset-groups`),
  * each with its member count and a link to OpenAEV. Read for everyone; Edit and Save for administrators, the field
  * patched alone (#1752). While editing, Refresh from OpenAEV imports the OpenAEV asset groups now (#3051), so a group
  * created in OpenAEV since the last sync is offered at once.

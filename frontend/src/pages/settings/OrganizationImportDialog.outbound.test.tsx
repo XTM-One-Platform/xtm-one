@@ -58,13 +58,13 @@ async function choice(key: string) {
 beforeEach(() => {
   vi.clearAllMocks();
   get.mockImplementation(async (path: string) => {
-    if (path === "/organization-context/import/sources") return SOURCES;
-    if (path === "/organization-context/syncs/directions") return DIRECTIONS;
+    if (path === "/inventory/import/sources") return SOURCES;
+    if (path === "/inventory/syncs/directions") return DIRECTIONS;
     if (path === "/auth/me") return { id: "u-1", email: "me.admin@example.com", full_name: "Me Admin" };
     throw new Error(`unexpected GET ${path}`);
   });
   post.mockImplementation(async (path: string) => {
-    if (path === "/organization-context/syncs") return { id: "s-1" };
+    if (path === "/inventory/syncs") return { id: "s-1" };
     throw new Error(`unexpected POST ${path}`);
   });
 });
@@ -99,7 +99,7 @@ describe("OrganizationImportDialog, Push to a platform (#1982 S4)", () => {
     fireEvent.click(await choice("opencti"));
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     // No platform read for the filter values: the import options endpoint is never called.
-    expect(get.mock.calls.some(([path]) => String(path).startsWith("/organization-context/import/options"))).toBe(false);
+    expect(get.mock.calls.some(([path]) => String(path).startsWith("/inventory/import/options"))).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     // The last step is the schedule: no Preview step, and nothing is read from OpenCTI before Save.
     expect(screen.getByTestId("org-import.step").textContent).toBe("Step 4 of 4: Schedule");
@@ -107,7 +107,7 @@ describe("OrganizationImportDialog, Push to a platform (#1982 S4)", () => {
     expect(post).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole("button", { name: "Save the sync" }));
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith("/organization-context/syncs", expect.objectContaining({ section: "assets", source: "opencti", direction: "outbound", remove_gone: false })),
+      expect(post).toHaveBeenCalledWith("/inventory/syncs", expect.objectContaining({ section: "assets", source: "opencti", direction: "outbound", remove_gone: false })),
     );
   });
 
@@ -127,7 +127,7 @@ describe("OrganizationImportDialog, Push to a platform (#1982 S4)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     fireEvent.click(await screen.findByRole("button", { name: "Save the sync" }));
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith("/organization-context/syncs", expect.objectContaining({ section: "assets", source: "opencrq", direction: "outbound", remove_gone: false })),
+      expect(post).toHaveBeenCalledWith("/inventory/syncs", expect.objectContaining({ section: "assets", source: "opencrq", direction: "outbound", remove_gone: false })),
     );
   });
 

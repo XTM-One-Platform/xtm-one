@@ -44,8 +44,8 @@ beforeEach(() => {
   get.mockReset();
   patch.mockReset();
   get.mockImplementation(async (path: string) => {
-    if (path.startsWith("/organization-context/intelligence-policy")) return { pirs: [PIR, GONE], total: 2 };
-    if (path === "/organization-context") return { profile: { primary_assets: [{ name: "Payment platform" }] }, version: 3 };
+    if (path.startsWith("/organization/intelligence-policy")) return { pirs: [PIR, GONE], total: 2 };
+    if (path === "/organization") return { profile: { primary_assets: [{ name: "Payment platform" }] }, version: 3 };
     if (path === "/integrations") return [];
     throw new Error(`unexpected GET ${path}`);
   });
@@ -79,14 +79,14 @@ describe("OrganizationIntelligencePolicyCard", () => {
     expect(within(card).getByText("40")).toBeTruthy();
     // An empty Primary assets cell reads "-" as the shared cells do (UX r1 A1 on #2444).
     expect(within(card).getAllByText("-").length).toBeGreaterThan(0);
-    expect(get).not.toHaveBeenCalledWith(expect.stringMatching(/^\/organization-context\/syncs/));
+    expect(get).not.toHaveBeenCalledWith(expect.stringMatching(/^\/inventory\/syncs/));
   });
 
   it("disables a PIR in signals from its row switch", async () => {
     patch.mockResolvedValue({ ...PIR, enabled: false });
     renderWithProviders(<MemoryRouter><OrganizationIntelligencePolicyCard id="ip" /></MemoryRouter>);
     fireEvent.click(await screen.findByRole("switch", { name: "Enable Ransomware on energy in signals" }));
-    await waitFor(() => expect(patch).toHaveBeenCalledWith("/organization-context/intelligence-policy/row-1", { enabled: false }));
+    await waitFor(() => expect(patch).toHaveBeenCalledWith("/organization/intelligence-policy/row-1", { enabled: false }));
   });
 
   it("saves a minimum score of 80 from the edit dialog, the other fields kept", async () => {
@@ -96,7 +96,7 @@ describe("OrganizationIntelligencePolicyCard", () => {
     const dialog = await screen.findByTestId("settings.organization.intelligence-policy.dialog");
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Minimum score" }), { target: { value: "80" } });
     fireEvent.click(within(dialog).getByTestId("settings.organization.intelligence-policy.save"));
-    await waitFor(() => expect(patch).toHaveBeenCalledWith("/organization-context/intelligence-policy/row-1", { min_score: 80 }));
+    await waitFor(() => expect(patch).toHaveBeenCalledWith("/organization/intelligence-policy/row-1", { min_score: 80 }));
   });
 
   it("reads the policy with no switch, no refresh and no Save for a reader", async () => {

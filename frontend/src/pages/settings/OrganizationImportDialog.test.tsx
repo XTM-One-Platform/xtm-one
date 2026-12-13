@@ -114,10 +114,10 @@ async function toSave() {
 beforeEach(() => {
   vi.clearAllMocks();
   get.mockImplementation(async (path: string) => {
-    if (path === "/organization-context/import/sources") return SOURCES;
-    if (path.startsWith("/organization-context/import/options")) return OPTIONS;
+    if (path === "/inventory/import/sources") return SOURCES;
+    if (path.startsWith("/inventory/import/options")) return OPTIONS;
     if (path === "/auth/me") return { id: "u-1", email: "me.admin@example.com", full_name: "Me Admin" };
-    if (path === "/organization-context/syncs") return [];
+    if (path === "/inventory/syncs") return [];
     throw new Error(`unexpected GET ${path}`);
   });
   window.localStorage.removeItem("xtm-one:org-import:shared-context-folded");
@@ -214,18 +214,18 @@ describe("OrganizationImportDialog (#11780)", () => {
     for (const label of ["Labels", "Markings", "Author", "Creator", "Category", "Subcategory", "Criticality", "Exposure", "Environment", "Platform or OS", "Created on or after"]) {
       expect(screen.getByText(label)).toBeTruthy();
     }
-    await waitFor(() => expect(get).toHaveBeenCalledWith("/organization-context/import/options?section=assets&source=opencti"));
+    await waitFor(() => expect(get).toHaveBeenCalledWith("/inventory/import/options?section=assets&source=opencti"));
     expect(screen.queryByTestId("org-import.no-taxonomy")).toBeNull();
   });
 
   it("reads every OpenCRQ level for Assets when the lowest criticality is empty, never a High default (#4193 UX round 1)", async () => {
     const crq = { source: "opencrq", available: true, reason: "", filters: ["min_criticality", "tenant_id"] };
     get.mockImplementation(async (path: string) => {
-      if (path === "/organization-context/import/sources")
+      if (path === "/inventory/import/sources")
         return { sections: [{ section: "assets", field: "assets_exposure", sources: [crq] }, { section: "primary_assets", field: "primary_assets", sources: [crq] }] };
-      if (path.startsWith("/organization-context/import/options")) return { options: {}, unavailable: {} };
+      if (path.startsWith("/inventory/import/options")) return { options: {}, unavailable: {} };
       if (path === "/auth/me") return { id: "u-1", email: "me.admin@example.com", full_name: "Me Admin" };
-      if (path === "/organization-context/syncs") return [];
+      if (path === "/inventory/syncs") return [];
       throw new Error(`unexpected GET ${path}`);
     });
     open();
@@ -244,8 +244,8 @@ describe("OrganizationImportDialog (#11780)", () => {
 
   it("hides the taxonomy filters of an OpenCTI before #19943 and says why", async () => {
     get.mockImplementation(async (path: string) => {
-      if (path === "/organization-context/import/sources") return SOURCES;
-      if (path.startsWith("/organization-context/import/options")) return OLD_OPENCTI;
+      if (path === "/inventory/import/sources") return SOURCES;
+      if (path.startsWith("/inventory/import/options")) return OLD_OPENCTI;
       throw new Error(`unexpected GET ${path}`);
     });
     open();
@@ -300,7 +300,7 @@ describe("OrganizationImportDialog (#11780)", () => {
     fireEvent.click(document.getElementById("org-import-remove-gone") as HTMLElement);
     fireEvent.click(screen.getByRole("button", { name: "Import" }));
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith("/organization-context/import/jobs", {
+      expect(post).toHaveBeenCalledWith("/inventory/import/jobs", {
         section: "assets",
         source: "opencti",
         filters: {},
@@ -312,7 +312,7 @@ describe("OrganizationImportDialog (#11780)", () => {
     expect(post).toHaveBeenCalledTimes(1);
     // The dialog closes as soon as the job is started: the run goes on on the server.
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    expect(post).not.toHaveBeenCalledWith("/organization-context/import/apply", expect.anything());
+    expect(post).not.toHaveBeenCalledWith("/inventory/import/apply", expect.anything());
   });
 
   it("closes on a run of the same source already in progress, never a second import (#5216)", async () => {
@@ -334,8 +334,8 @@ describe("OrganizationImportDialog (#11780)", () => {
 
   it("imports and keeps in sync: the same source, filters and removal policy saved with the schedule picked (#11913)", async () => {
     post.mockImplementation(async (path: string) => {
-      if (path === "/organization-context/import/jobs") return job({ keep_in_sync: true });
-      if (path === "/organization-context/syncs") return { id: "s-1" };
+      if (path === "/inventory/import/jobs") return job({ keep_in_sync: true });
+      if (path === "/inventory/syncs") return { id: "s-1" };
       throw new Error(`unexpected POST ${path}`);
     });
     open();
@@ -345,22 +345,22 @@ describe("OrganizationImportDialog (#11780)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Import and keep in sync" }));
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith(
-        "/organization-context/syncs",
+        "/inventory/syncs",
         expect.objectContaining({ section: "assets", source: "opencti", filters: {}, batch_type: "generic_asset", remove_gone: false, frequency: "daily", hour: 6, minute: 0, enabled: true }),
       ),
     );
-    expect(post).toHaveBeenCalledWith("/organization-context/import/jobs", expect.objectContaining({ section: "assets", source: "opencti", keep_in_sync: true }));
+    expect(post).toHaveBeenCalledWith("/inventory/import/jobs", expect.objectContaining({ section: "assets", source: "opencti", keep_in_sync: true }));
   });
 
   it("never starts the import twice when only the sync failed", async () => {
     let syncCalls = 0;
     let applyCalls = 0;
     post.mockImplementation(async (path: string) => {
-      if (path === "/organization-context/import/jobs") {
+      if (path === "/inventory/import/jobs") {
         applyCalls += 1;
         return job({ keep_in_sync: true });
       }
-      if (path === "/organization-context/syncs") {
+      if (path === "/inventory/syncs") {
         syncCalls += 1;
         if (syncCalls === 1) throw new Error("500");
         return { id: "s-1" };

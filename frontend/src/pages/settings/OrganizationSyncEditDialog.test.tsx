@@ -49,7 +49,7 @@ const sync = (patch: Partial<OrganizationSync> = {}): OrganizationSync => ({
 beforeEach(() => {
   vi.clearAllMocks();
   get.mockImplementation(async (path: string) => {
-    if (path === "/organization-context/syncs/directions") return [{ section: "assets", source: "openaev", directions: ["inbound", "outbound"], reason: "" }];
+    if (path === "/inventory/syncs/directions") return [{ section: "assets", source: "openaev", directions: ["inbound", "outbound"], reason: "" }];
     if (path === "/auth/me") return { id: "u-1", email: "me.admin@example.com", full_name: "Me Admin" };
     return {};
   });
@@ -82,10 +82,10 @@ describe("SyncEditDialog, filters (#1982 S4)", () => {
 
   it("keeps the outbound filters usable after the platform's own values could not be read inbound", async () => {
     get.mockImplementation(async (path: string) => {
-      if (path === "/organization-context/syncs/directions") return [{ section: "assets", source: "opencti", directions: ["inbound", "outbound"], reason: "" }];
-      if (path === "/organization-context/import/sources")
+      if (path === "/inventory/syncs/directions") return [{ section: "assets", source: "opencti", directions: ["inbound", "outbound"], reason: "" }];
+      if (path === "/inventory/import/sources")
         return { sections: [{ section: "assets", field: "assets_exposure", sources: [{ source: "opencti", available: true, reason: "", filters: ["labels", "category"] }] }] };
-      if (path.startsWith("/organization-context/import/options")) return { options: {}, unavailable: { labels: "not_connected", category: "not_connected" } };
+      if (path.startsWith("/inventory/import/options")) return { options: {}, unavailable: { labels: "not_connected", category: "not_connected" } };
       if (path === "/auth/me") return { id: "u-1", email: "me.admin@example.com", full_name: "Me Admin" };
       return {};
     });

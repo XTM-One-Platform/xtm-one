@@ -222,7 +222,7 @@ export function useCanonicalAssets(query: {
   const qs = pageQuery({ q: query.q?.trim(), offset: query.offset, limit: query.limit, ...query.filters });
   return useQuery<Page<CanonicalAssetSummary>>({
     queryKey: [...KEY, "list", qs],
-    queryFn: () => api.get(`/organization-context/assets?${qs}`),
+    queryFn: () => api.get(`/inventory/assets?${qs}`),
     placeholderData: keepPreviousData,
   });
 }
@@ -235,7 +235,7 @@ export function useAssetFacets(query: { q?: string; filters?: Partial<Record<Ass
   const qs = pageQuery({ q: query.q?.trim(), ...query.filters });
   return useQuery<AssetFacets>({
     queryKey: [...KEY, "facets", qs],
-    queryFn: () => api.get(`/organization-context/assets/facets${qs ? `?${qs}` : ""}`),
+    queryFn: () => api.get(`/inventory/assets/facets${qs ? `?${qs}` : ""}`),
     placeholderData: keepPreviousData,
     throwOnError: false,
   });
@@ -249,7 +249,7 @@ export function useCanonicalAsset(id: string | undefined, software: { offset: nu
   const qs = pageQuery({ software_offset: software.offset, software_limit: software.limit, software_q: software.q?.trim() });
   return useQuery<CanonicalAssetDetail>({
     queryKey: [...KEY, "detail", id, qs],
-    queryFn: () => api.get(`/organization-context/assets/${id}?${qs}`),
+    queryFn: () => api.get(`/inventory/assets/${id}?${qs}`),
     enabled: Boolean(id),
     placeholderData: keepPreviousData,
     // An asset a sync, a merge or a split replaced answers 404: the page draws its not-found state, never the
@@ -283,7 +283,7 @@ export interface AssetIdentityResponse {
 export function useAssetIdentity() {
   return useQuery<AssetIdentityResponse>({
     queryKey: [...KEY, "identity"],
-    queryFn: () => api.get("/organization-context/assets/identity"),
+    queryFn: () => api.get("/inventory/assets/identity"),
     throwOnError: false,
     meta: { suppressGlobalErrorToast: true },
   });
@@ -307,7 +307,7 @@ export function useImportAssetSbom(assetId: string | undefined) {
     mutationFn: (file) => {
       const form = new FormData();
       form.append("file", file);
-      return api.postForm(`/organization-context/assets/${assetId}/sbom`, form);
+      return api.postForm(`/inventory/assets/${assetId}/sbom`, form);
     },
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: KEY }),
   });
@@ -329,10 +329,10 @@ export function useAttachAssetSoftware(assetId: string | undefined, options?: { 
       let softwareId: string;
       if ("softwareId" in input) softwareId = input.softwareId;
       else {
-        softwareId = (await api.post<{ id: string }>("/organization-context/software", { vendor: input.vendor, product: input.product })).id;
+        softwareId = (await api.post<{ id: string }>("/inventory/software", { vendor: input.vendor, product: input.product })).id;
         options?.onSoftwareCreated?.(softwareId, { vendor: input.vendor, product: input.product });
       }
-      return api.post(`/organization-context/software/${softwareId}/installations`, { asset_id: assetId, version: input.version });
+      return api.post(`/inventory/software/${softwareId}/installations`, { asset_id: assetId, version: input.version });
     },
     // The Add dialog shows the server reason inline: no second, global toast.
     meta: { suppressGlobalErrorToast: true },
@@ -345,7 +345,7 @@ export function useDetachAssetSoftware(assetId: string | undefined) {
   const qc = useQueryClient();
   return useMutation<void, Error, { softwareId: string; version: string }>({
     mutationFn: ({ softwareId, version }) =>
-      api.delete(`/organization-context/software/${softwareId}/installations/${assetId}?${new URLSearchParams({ version })}`),
+      api.delete(`/inventory/software/${softwareId}/installations/${assetId}?${new URLSearchParams({ version })}`),
     // The asset page toasts the failure itself: no second, global toast.
     meta: { suppressGlobalErrorToast: true },
     onSettled: () => invalidateAssets(qc),
@@ -373,7 +373,7 @@ export interface AssetDecision {
 export function useRecordAssetDecision() {
   const queryClient = useQueryClient();
   return useMutation<AssetDecision, Error, { kind: "merge" | "split"; records: AssetRecordRef[]; reason?: string }>({
-    mutationFn: (body) => api.post("/organization-context/assets/decisions", body),
+    mutationFn: (body) => api.post("/inventory/assets/decisions", body),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: KEY }),
   });
 }
@@ -471,7 +471,7 @@ function findingsPath(scope: "assets" | "asset-groups", id: string, query: Asset
     order: query.sort ? query.order : undefined,
     state: query.state,
   });
-  return `/organization-context/${scope}/${id}/findings?${qs}`;
+  return `/inventory/${scope}/${id}/findings?${qs}`;
 }
 
 /**
@@ -507,7 +507,7 @@ export async function readEveryAssetFinding(
 export function useAssetGroup(id: string | undefined) {
   return useQuery<AssetGroupRecord>({
     queryKey: [...GROUPS_KEY, "one", id],
-    queryFn: () => api.get(`/organization-context/asset-groups/${id}`),
+    queryFn: () => api.get(`/inventory/asset-groups/${id}`),
     enabled: Boolean(id),
     retry: (failureCount, error) => !isAssetNotFound(error) && failureCount < 2,
     throwOnError: false,
@@ -521,7 +521,7 @@ export function useAssetGroup(id: string | undefined) {
 export function useAssetGroups(options: { throwOnError?: false } = {}) {
   return useQuery<{ items: AssetGroupRecord[] }>({
     queryKey: GROUPS_KEY,
-    queryFn: () => api.get("/organization-context/asset-groups"),
+    queryFn: () => api.get("/inventory/asset-groups"),
     ...options,
   });
 }
@@ -547,7 +547,7 @@ export function primaryAssetLinkKey(name: string): string {
 export function usePrimaryAssetLinkCounts() {
   return useQuery<{ items: Record<string, PrimaryAssetLinkCount> }>({
     queryKey: [...KEY, "primary-asset-link-counts"],
-    queryFn: () => api.get("/organization-context/primary-assets/link-counts"),
+    queryFn: () => api.get("/inventory/primary-assets/link-counts"),
     throwOnError: false,
   });
 }
@@ -607,7 +607,7 @@ export function usePrimaryAsset(
   });
   return useQuery<PrimaryAssetPage>({
     queryKey: [...KEY, "primary-asset", name, page.q, page.offset, page.limit, page.through, page.source, page.sort, page.direction],
-    queryFn: () => api.get(`/organization-context/primary-assets/${encodeURIComponent(name ?? "")}?${params.toString()}`),
+    queryFn: () => api.get(`/inventory/primary-assets/${encodeURIComponent(name ?? "")}?${params.toString()}`),
     enabled: Boolean(name),
     placeholderData: (previous) => previous,
     retry: (failureCount, error) => !isAssetNotFound(error) && failureCount < 2,
@@ -619,7 +619,7 @@ export function usePrimaryAsset(
 export function useAssetRecord(id: string | undefined) {
   return useQuery<AssetRecord>({
     queryKey: [...KEY, "record", id],
-    queryFn: () => api.get(`/organization-context/assets/records/${id}`),
+    queryFn: () => api.get(`/inventory/assets/records/${id}`),
     enabled: Boolean(id),
     // A record a sync or another admin removed since the list loaded answers 404: the update dialog draws its own
     // error state (Retry, Close), never the section error boundary, and a retry would not bring it back (UX round 1
@@ -654,7 +654,7 @@ export function useRefreshAssets(): () => void {
 export function useCreateAssetRecord() {
   const qc = useQueryClient();
   return useMutation<AssetRecord, Error, RowPatch>({
-    mutationFn: (row) => api.post("/organization-context/assets", { ...row, source: "manual" }),
+    mutationFn: (row) => api.post("/inventory/assets", { ...row, source: "manual" }),
     onSuccess: () => invalidateAssets(qc),
   });
 }
@@ -670,10 +670,10 @@ export function useUpdateAssetRecords() {
   return useMutation<RowsOutcome, Error, { ids: string[]; patch: RowPatch }, { details: [readonly unknown[], CanonicalAssetDetail | undefined][] }>({
     mutationFn: async ({ ids, patch }) => {
       if (ids.length === 1) {
-        const settled = await Promise.allSettled([api.patch(`/organization-context/assets/records/${ids[0]}`, patch)]);
+        const settled = await Promise.allSettled([api.patch(`/inventory/assets/records/${ids[0]}`, patch)]);
         return outcome(ids, settled);
       }
-      const answer = await api.post<{ written: number; refused: { id: string; reason: string }[] }>("/organization-context/assets/bulk-update", { ids, patch });
+      const answer = await api.post<{ written: number; refused: { id: string; reason: string }[] }>("/inventory/assets/bulk-update", { ids, patch });
       return { written: answer.written, refused: answer.refused };
     },
     onMutate: async ({ ids, patch }) => {
@@ -702,7 +702,7 @@ export function useUpdateAssetRecords() {
 export function useDeleteAssetRecords() {
   const qc = useQueryClient();
   return useMutation<{ removed: string[] }, Error, { ids: string[]; assetIds: string[] }, { pages: [readonly unknown[], Page<CanonicalAssetSummary> | undefined][] }>({
-    mutationFn: ({ ids }) => api.post("/organization-context/assets/bulk-delete", { ids }),
+    mutationFn: ({ ids }) => api.post("/inventory/assets/bulk-delete", { ids }),
     onMutate: async ({ assetIds }) => {
       const listKey = [...KEY, "list"];
       await qc.cancelQueries({ queryKey: listKey });
@@ -722,7 +722,7 @@ export function useDeleteAssetRecords() {
 export function useCreateAssetGroup() {
   const qc = useQueryClient();
   return useMutation<AssetGroupRecord, Error, RowPatch>({
-    mutationFn: (row) => api.post("/organization-context/asset-groups", { ...row, source: "manual" }),
+    mutationFn: (row) => api.post("/inventory/asset-groups", { ...row, source: "manual" }),
     onSuccess: () => invalidateAssets(qc),
   });
 }
@@ -731,7 +731,7 @@ export function useCreateAssetGroup() {
 export function useUpdateAssetGroups() {
   const qc = useQueryClient();
   return useMutation<RowsOutcome, Error, { ids: string[]; patch: RowPatch }>({
-    mutationFn: async ({ ids, patch }) => outcome(ids, await Promise.allSettled(ids.map((id) => api.patch(`/organization-context/asset-groups/${id}`, patch)))),
+    mutationFn: async ({ ids, patch }) => outcome(ids, await Promise.allSettled(ids.map((id) => api.patch(`/inventory/asset-groups/${id}`, patch)))),
     onSettled: () => invalidateAssets(qc),
   });
 }
@@ -740,7 +740,7 @@ export function useUpdateAssetGroups() {
 export function useDeleteAssetGroups() {
   const qc = useQueryClient();
   return useMutation<RowsOutcome, Error, string[], { groups?: { items: AssetGroupRecord[] } }>({
-    mutationFn: async (ids) => outcome(ids, await Promise.allSettled(ids.map((id) => api.delete(`/organization-context/asset-groups/${id}`)))),
+    mutationFn: async (ids) => outcome(ids, await Promise.allSettled(ids.map((id) => api.delete(`/inventory/asset-groups/${id}`)))),
     onMutate: async (ids) => {
       await qc.cancelQueries({ queryKey: GROUPS_KEY });
       const groups = qc.getQueryData<{ items: AssetGroupRecord[] }>(GROUPS_KEY);
@@ -757,7 +757,7 @@ export function useDeleteAssetGroups() {
 export function useDeleteSoftware() {
   const qc = useQueryClient();
   return useMutation<RowsOutcome, Error, string[]>({
-    mutationFn: async (ids) => outcome(ids, await Promise.allSettled(ids.map((id) => api.delete(`/organization-context/software/${id}`)))),
+    mutationFn: async (ids) => outcome(ids, await Promise.allSettled(ids.map((id) => api.delete(`/inventory/software/${id}`)))),
     onSettled: () => invalidateAssets(qc),
   });
 }
@@ -777,7 +777,7 @@ export function useSoftwareList(query: {
   const qs = pageQuery({ q: query.q?.trim(), offset: query.offset, limit: query.limit, ...query.filters });
   return useQuery<Page<SoftwareSummary>>({
     queryKey: [...KEY, "software", qs],
-    queryFn: () => api.get(`/organization-context/software?${qs}`),
+    queryFn: () => api.get(`/inventory/software?${qs}`),
     placeholderData: keepPreviousData,
   });
 }
@@ -791,7 +791,7 @@ export function useSoftware(id: string | undefined, installations: { offset: num
   });
   return useQuery<SoftwareDetail>({
     queryKey: [...KEY, "software-detail", id, qs],
-    queryFn: () => api.get(`/organization-context/software/${id}?${qs}`),
+    queryFn: () => api.get(`/inventory/software/${id}?${qs}`),
     enabled: Boolean(id),
     placeholderData: keepPreviousData,
     // A software a rebuild removed answers 404: the page draws its not-found state, never the error boundary.

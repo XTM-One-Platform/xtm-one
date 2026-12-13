@@ -58,12 +58,12 @@ const plan = { source: "opencti", mode: "purge", count: 1186, counts: { assets_e
 
 function serve(syncs: OrganizationSync[], sources: OrganizationSource[], jobs: OrganizationImportJob[] = []) {
   get.mockImplementation(async (path: string) => {
-    if (path.startsWith("/organization-context/import/jobs")) return jobs;
-    if (path.startsWith("/organization-context/syncs/directions")) return [];
+    if (path.startsWith("/inventory/import/jobs")) return jobs;
+    if (path.startsWith("/inventory/syncs/directions")) return [];
     if (path.includes("/history")) return [{ at: "2026-11-14T05:00:00Z", action: "run", by: null, summary: "", trigger: "schedule", added: 3, updated: 1, removed: 0, version: 9, error: null }];
     if (path.includes("rows-preview")) return path.includes("mode=release") ? { ...plan, mode: "release" } : plan;
-    if (path.startsWith("/organization-context/syncs")) return syncs;
-    if (path.startsWith("/organization-context/sources")) return sources;
+    if (path.startsWith("/inventory/syncs")) return syncs;
+    if (path.startsWith("/inventory/sources")) return sources;
     if (path.startsWith("/auth/me")) return { email: "admin@example.com" };
     return [];
   });
@@ -135,7 +135,7 @@ describe("OrganizationSourcesSyncs, background imports (#5216, UX r1 on #5221)",
     expect(row.textContent).not.toContain("3 added");
     fireEvent.pointerDown(within(row).getByRole("button", { name: "Actions on OpenCTI" }), { button: 0, ctrlKey: false });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Retry the import" }));
-    await waitFor(() => expect(post).toHaveBeenCalledWith("/organization-context/import/jobs/assets/opencti/retry", {}));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/inventory/import/jobs/assets/opencti/retry", {}));
   });
 
   it("B5: an import older than the sync's last run leaves the sync's own outcome", async () => {
@@ -152,8 +152,8 @@ describe("OrganizationSourcesSyncs (#1276)", () => {
     serve([sync()], [source()]);
     render("inventory");
     await rows();
-    expect(get).toHaveBeenCalledWith("/organization-context/syncs?scope=inventory");
-    expect(get).toHaveBeenCalledWith("/organization-context/sources?scope=inventory");
+    expect(get).toHaveBeenCalledWith("/inventory/syncs?scope=inventory");
+    expect(get).toHaveBeenCalledWith("/inventory/sources?scope=inventory");
   });
 
   it("lists one row per sync and per source with no sync, kinds in words, never a raw slug or Typed", async () => {
@@ -191,7 +191,7 @@ describe("OrganizationSourcesSyncs (#1276)", () => {
     fireEvent.click(within(dialog).getByRole("radio", { name: /Purge the rows it wrote/ }));
     expect((await within(dialog).findByTestId("organization-sources.delete-kept")).textContent).toContain("web-01");
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete and purge 1,186 rows" }));
-    await waitFor(() => expect(del).toHaveBeenCalledWith("/organization-context/syncs/s-1?rows=purge"));
+    await waitFor(() => expect(del).toHaveBeenCalledWith("/inventory/syncs/s-1?rows=purge"));
   });
 
   it("keeps the rows by default when a sync is deleted", async () => {
@@ -203,7 +203,7 @@ describe("OrganizationSourcesSyncs (#1276)", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "Delete OpenCTI" }));
     const dialog = await screen.findByTestId("organization-sources.delete");
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete the sync" }));
-    await waitFor(() => expect(del).toHaveBeenCalledWith("/organization-context/syncs/s-1?rows=leave"));
+    await waitFor(() => expect(del).toHaveBeenCalledWith("/inventory/syncs/s-1?rows=leave"));
   });
 
   it("purges the rows of an agent source with no sync, and offers nothing on hand rows", async () => {
@@ -226,7 +226,7 @@ describe("OrganizationSourcesSyncs (#1276)", () => {
     const dialog = await screen.findByTestId("organization-sources.delete");
     fireEvent.click(within(dialog).getByRole("radio", { name: /Purge the rows it wrote/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: /^Purge/ }));
-    await waitFor(() => expect(post).toHaveBeenCalledWith("/organization-context/sources/ciso-office/rows", { mode: "purge" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/inventory/sources/ciso-office/rows", { mode: "purge" }));
   });
 
   it.each([
@@ -248,7 +248,7 @@ describe("OrganizationSourcesSyncs (#1276)", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "Remove or hand over the rows" }));
     const dialog = await screen.findByTestId("organization-sources.delete");
     fireEvent.click(within(dialog).getByRole("button", { name: "Make the rows editable" }));
-    await waitFor(() => expect(post).toHaveBeenCalledWith(`/organization-context/sources/${key}/rows`, { mode: "release" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith(`/inventory/sources/${key}/rows`, { mode: "release" }));
   });
 
   it("offers no action on a connected platform with no row and no sync (#1940)", async () => {
@@ -270,7 +270,7 @@ describe("OrganizationSourcesSyncs (#1276)", () => {
     const dialog = await screen.findByTestId("organization-sources.delete");
     fireEvent.click(within(dialog).getByRole("radio", { name: /Purge the rows it wrote/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: /^Purge/ }));
-    await waitFor(() => expect(post).toHaveBeenCalledWith("/organization-context/sources/api/rows", { mode: "purge" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/inventory/sources/api/rows", { mode: "purge" }));
   });
 
   it("queues a sync with Run now; the row says Queued, no toast repeats it (#5131)", async () => {
@@ -279,7 +279,7 @@ describe("OrganizationSourcesSyncs (#1276)", () => {
     render();
     const [row] = await rows();
     fireEvent.click(within(row).getByRole("button", { name: "Run OpenCTI now" }));
-    await waitFor(() => expect(post).toHaveBeenCalledWith("/organization-context/syncs/s-1/run", {}));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/inventory/syncs/s-1/run", {}));
     expect(screen.queryByText("The sync ran and failed")).toBeNull();
     expect(screen.queryByText("Sync run")).toBeNull();
   });
@@ -353,7 +353,7 @@ describe("OrganizationSourcesSyncs (#1276)", () => {
     const [row] = await rows();
     fireEvent.pointerDown(within(row).getByRole("button", { name: "Actions on OpenCTI" }), { button: 0, ctrlKey: false });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Disable" }));
-    await waitFor(() => expect(put).toHaveBeenCalledWith("/organization-context/syncs/s-1", expect.objectContaining({ enabled: false })));
+    await waitFor(() => expect(put).toHaveBeenCalledWith("/inventory/syncs/s-1", expect.objectContaining({ enabled: false })));
   });
 
   it("names a disabled sync with one word: state, next run and menu (UX r1 B5 on #1294)", async () => {
@@ -520,7 +520,7 @@ describe("OrganizationSourcesSyncs (#1276)", () => {
     post.mockImplementation(async (path: string) => sync({ id: path.split("/")[3], last_run_at: "2026-11-23T14:00:00Z" }));
     render(scope);
     await rows();
-    expect(get).toHaveBeenCalledWith(`/organization-context/syncs?scope=${scope}`);
+    expect(get).toHaveBeenCalledWith(`/inventory/syncs?scope=${scope}`);
     const header = screen.getByTestId("organization-sources");
     const runAll = within(header).getByRole("button", { name: /Run all syncs/ });
     // "Run all syncs" (secondary) before "Add a sync" (primary), and no button creates a Sync all.
@@ -529,11 +529,11 @@ describe("OrganizationSourcesSyncs (#1276)", () => {
     expect(screen.queryByText(/Add a Sync all schedule|Add Sync all/)).toBeNull();
     fireEvent.click(runAll);
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
-    expect(post).toHaveBeenNthCalledWith(1, "/organization-context/syncs/s-1/run", {});
-    expect(post).toHaveBeenNthCalledWith(2, "/organization-context/syncs/s-2/run", {});
-    expect(post).not.toHaveBeenCalledWith("/organization-context/syncs", expect.anything());
+    expect(post).toHaveBeenNthCalledWith(1, "/inventory/syncs/s-1/run", {});
+    expect(post).toHaveBeenNthCalledWith(2, "/inventory/syncs/s-2/run", {});
+    expect(post).not.toHaveBeenCalledWith("/inventory/syncs", expect.anything());
     // The list is read again once the syncs are queued, so their rows follow.
-    await waitFor(() => expect(get.mock.calls.filter(([path]) => path === `/organization-context/syncs?scope=${scope}`).length).toBeGreaterThanOrEqual(2));
+    await waitFor(() => expect(get.mock.calls.filter(([path]) => path === `/inventory/syncs?scope=${scope}`).length).toBeGreaterThanOrEqual(2));
   });
 
   it("says only the syncs Run all syncs could not queue, never a busy failure (#5131)", async () => {

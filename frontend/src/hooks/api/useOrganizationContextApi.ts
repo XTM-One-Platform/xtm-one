@@ -103,12 +103,12 @@ export interface OrganizationContextResponse {
   row_counts?: { assets_exposure?: number; asset_groups?: number } | null;
 }
 
-const KEY = ["organization-context"] as const;
+const KEY = ["organization"] as const;
 
 export function useOrganizationContext() {
   return useQuery<OrganizationContextResponse>({
     queryKey: KEY,
-    queryFn: () => api.get("/organization-context"),
+    queryFn: () => api.get("/organization"),
   });
 }
 
@@ -164,7 +164,7 @@ export function useTicketingSyncOptions(
   const queryKey = [...KEY, "ticketing-sync-options", target.integration, target.project, target.record_type, target.assignee, query];
   return useQuery<TicketingSyncOptions>({
     queryKey,
-    queryFn: () => api.get(`/organization-context/ticketing/sync-options?${params.toString()}`),
+    queryFn: () => api.get(`/cases/ticketing/sync-options?${params.toString()}`),
     enabled: enabled && Boolean(target.integration && target.project),
     // A new user search or a new assignee keeps the fields and users of the same target on screen until
     // it answers (review and UX r4 B1 of #4918); another target never shows the previous target's options.
@@ -180,7 +180,7 @@ export function useTicketingSyncOptions(
 export function useAttackSurfaceProviders() {
   return useQuery<{ providers: string[] }>({
     queryKey: [...KEY, "attack-surface-providers"],
-    queryFn: () => api.get("/organization-context/attack-surface/providers"),
+    queryFn: () => api.get("/signals/attack-surface/providers"),
     staleTime: 5 * 60_000,
   });
 }
@@ -198,14 +198,14 @@ export interface OrganizationContextInjection {
 export function useOrganizationContextInjection() {
   return useQuery<OrganizationContextInjection>({
     queryKey: [...KEY, "injection"],
-    queryFn: () => api.get("/organization-context/injection"),
+    queryFn: () => api.get("/organization/injection"),
   });
 }
 
 export function useSaveOrganizationContextInjection() {
   const qc = useQueryClient();
   return useMutation<OrganizationContextInjection, Error, { enabled: boolean; categories?: string[] }>({
-    mutationFn: (body) => api.put("/organization-context/injection", body),
+    mutationFn: (body) => api.put("/organization/injection", body),
     onSuccess: (saved) => qc.setQueryData([...KEY, "injection"], saved),
   });
 }
@@ -268,7 +268,7 @@ interface SaveOrganizationContextBody {
 export function useSaveOrganizationContext({ quietErrors = false }: { quietErrors?: boolean } = {}) {
   const qc = useQueryClient();
   return useMutation<OrganizationContextResponse, Error, SaveOrganizationContextBody>({
-    mutationFn: (body) => api.put("/organization-context", body),
+    mutationFn: (body) => api.put("/organization", body),
     ...(quietErrors ? { meta: { suppressGlobalErrorToast: true } } : {}),
     onSuccess: (saved) => {
       qc.setQueryData(KEY, saved);
@@ -295,7 +295,7 @@ interface PatchOrganizationContextBody {
 export function usePatchOrganizationContext() {
   const qc = useQueryClient();
   return useMutation<OrganizationContextResponse, Error, PatchOrganizationContextBody>({
-    mutationFn: (body) => api.patch("/organization-context", body),
+    mutationFn: (body) => api.patch("/organization", body),
     meta: { suppressGlobalErrorToast: true },
     onSuccess: (saved) => {
       qc.setQueryData(KEY, saved);
@@ -318,7 +318,7 @@ export interface OrganizationPirsResponse {
 export function useOrganizationPirs(enabled: boolean) {
   return useQuery<OrganizationPirsResponse>({
     queryKey: [...KEY, "pirs"],
-    queryFn: () => api.get("/organization-context/pirs"),
+    queryFn: () => api.get("/organization/pirs"),
     enabled,
     staleTime: 5 * 60_000,
   });
@@ -370,7 +370,7 @@ const INTELLIGENCE_POLICY_KEY = [...KEY, "intelligence-policy"] as const;
 export function useIntelligencePolicy() {
   return useQuery<IntelligencePolicyResponse>({
     queryKey: INTELLIGENCE_POLICY_KEY,
-    queryFn: () => api.get("/organization-context/intelligence-policy?limit=200"),
+    queryFn: () => api.get("/organization/intelligence-policy?limit=200"),
     staleTime: 60_000,
   });
 }
@@ -379,7 +379,7 @@ export function useIntelligencePolicy() {
 export function usePatchIntelligencePolicyPir() {
   const qc = useQueryClient();
   return useMutation<IntelligencePolicyPir, Error, { id: string; patch: IntelligencePolicyPatch }>({
-    mutationFn: ({ id, patch }) => api.patch(`/organization-context/intelligence-policy/${id}`, patch),
+    mutationFn: ({ id, patch }) => api.patch(`/organization/intelligence-policy/${id}`, patch),
     meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: KEY });
@@ -391,7 +391,7 @@ export function usePatchIntelligencePolicyPir() {
 export function useRefreshIntelligencePolicy() {
   const qc = useQueryClient();
   return useMutation<IntelligencePolicyResponse, Error, void>({
-    mutationFn: () => api.post("/organization-context/intelligence-policy/refresh", {}),
+    mutationFn: () => api.post("/organization/intelligence-policy/refresh", {}),
     meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: KEY });
@@ -442,7 +442,7 @@ export interface ImportSourcesResponse {
 export function useOrganizationImportSources(enabled: boolean) {
   return useQuery<ImportSourcesResponse>({
     queryKey: [...KEY, "import-sources"],
-    queryFn: () => api.get("/organization-context/import/sources"),
+    queryFn: () => api.get("/inventory/import/sources"),
     enabled,
   });
 }
@@ -478,7 +478,7 @@ export interface ImportFilterOptionsResponse {
 export function useOrganizationImportOptions(section: ImportSectionKey | null, source: ImportSourceKey | null, enabled: boolean) {
   return useQuery<ImportFilterOptionsResponse>({
     queryKey: [...KEY, "import-options", section, source],
-    queryFn: () => api.get(`/organization-context/import/options?section=${section}&source=${source}`),
+    queryFn: () => api.get(`/inventory/import/options?section=${section}&source=${source}`),
     enabled: enabled && section !== null && source !== null,
     // An optional side read: a failure is said inline by the filters, never the page's error boundary.
     throwOnError: false,
@@ -521,7 +521,7 @@ export interface ImportPreviewResponse {
 export function useApplyOrganizationImport() {
   const qc = useQueryClient();
   return useMutation<ImportPreviewResponse, Error, ImportRequestBody>({
-    mutationFn: (body) => api.post("/organization-context/import/apply", body),
+    mutationFn: (body) => api.post("/inventory/import/apply", body),
     onSuccess: (result) => {
       if (result.applied) qc.invalidateQueries({ queryKey: KEY });
     },
@@ -579,7 +579,7 @@ export const IMPORT_FOLLOW_MS = 3000;
 export function useStartOrganizationImport() {
   const qc = useQueryClient();
   return useMutation<OrganizationImportJob, Error, ImportRequestBody & { keep_in_sync?: boolean }>({
-    mutationFn: (body) => api.post("/organization-context/import/jobs", body),
+    mutationFn: (body) => api.post("/inventory/import/jobs", body),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: IMPORT_JOBS });
     },
@@ -591,7 +591,7 @@ export function useStartOrganizationImport() {
 export function useRetryOrganizationImport() {
   const qc = useQueryClient();
   return useMutation<OrganizationImportJob, Error, Pick<OrganizationImportJob, "section" | "source">>({
-    mutationFn: ({ section, source }) => api.post(`/organization-context/import/jobs/${section}/${source}/retry`, {}),
+    mutationFn: ({ section, source }) => api.post(`/inventory/import/jobs/${section}/${source}/retry`, {}),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: IMPORT_JOBS });
     },
@@ -610,7 +610,7 @@ export function useOrganizationImportJobs(enabled = true) {
     queryKey: IMPORT_JOBS,
     queryFn: async () => {
       const before = qc.getQueryData<OrganizationImportJob[]>(IMPORT_JOBS) ?? [];
-      const jobs = await api.get<OrganizationImportJob[]>("/organization-context/import/jobs");
+      const jobs = await api.get<OrganizationImportJob[]>("/inventory/import/jobs");
       const ended = jobs.some((job) => !isImportJobActive(job) && before.some((was) => was.id === job.id && isImportJobActive(was)));
       if (ended) void qc.invalidateQueries({ queryKey: KEY, predicate: (query) => query.queryKey[1] !== "import-jobs" });
       return jobs;
@@ -723,7 +723,7 @@ export type OrganizationSyncScope = "profile" | "inventory" | "";
 export function useOrganizationSyncs(scope: OrganizationSyncScope = "", enabled = true) {
   return useQuery<OrganizationSync[]>({
     queryKey: [...SYNCS, scope],
-    queryFn: () => api.get(scope ? `/organization-context/syncs?scope=${scope}` : "/organization-context/syncs"),
+    queryFn: () => api.get(scope ? `/inventory/syncs?scope=${scope}` : "/inventory/syncs"),
     enabled,
     refetchInterval: (query) => (Array.isArray(query.state.data) && query.state.data.some(isSyncBusy) ? SYNC_FOLLOW_MS : false),
     // The list says its own failure with a retry; it never takes the page down.
@@ -736,7 +736,7 @@ export function useOrganizationSyncs(scope: OrganizationSyncScope = "", enabled 
 export function useOrganizationSyncDirections(enabled: boolean) {
   return useQuery<SyncDirectionSupport[]>({
     queryKey: [...SYNCS, "directions"],
-    queryFn: () => api.get("/organization-context/syncs/directions"),
+    queryFn: () => api.get("/inventory/syncs/directions"),
     enabled,
     staleTime: Infinity,
     throwOnError: false,
@@ -747,7 +747,7 @@ export function useOrganizationSyncDirections(enabled: boolean) {
 export function useCreateOrganizationSync() {
   const qc = useQueryClient();
   return useMutation<OrganizationSync, Error, OrganizationSyncBody>({
-    mutationFn: (body) => api.post("/organization-context/syncs", body),
+    mutationFn: (body) => api.post("/inventory/syncs", body),
     onSuccess: () => qc.invalidateQueries({ queryKey: SYNCS }),
     meta: { suppressGlobalErrorToast: true },
   });
@@ -756,7 +756,7 @@ export function useCreateOrganizationSync() {
 export function useUpdateOrganizationSync() {
   const qc = useQueryClient();
   return useMutation<OrganizationSync, Error, { id: string; body: OrganizationSyncBody }>({
-    mutationFn: ({ id, body }) => api.put(`/organization-context/syncs/${id}`, body),
+    mutationFn: ({ id, body }) => api.put(`/inventory/syncs/${id}`, body),
     onSuccess: () => qc.invalidateQueries({ queryKey: SYNCS }),
     meta: { suppressGlobalErrorToast: true },
   });
@@ -773,7 +773,7 @@ export function useDeleteOrganizationSync() {
   const qc = useQueryClient();
   return useMutation<void, Error, string | { id: string; rows: SyncRowsMode }>({
     mutationFn: (target) =>
-      typeof target === "string" ? api.delete(`/organization-context/syncs/${target}`) : api.delete(`/organization-context/syncs/${target.id}?rows=${target.rows}`),
+      typeof target === "string" ? api.delete(`/inventory/syncs/${target}`) : api.delete(`/inventory/syncs/${target.id}?rows=${target.rows}`),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: SYNCS });
       qc.invalidateQueries({ queryKey: KEY });
@@ -798,7 +798,7 @@ export interface OrganizationSource {
 export function useOrganizationSources(scope: OrganizationSyncScope = "") {
   return useQuery<OrganizationSource[]>({
     queryKey: [...KEY, "sources", scope],
-    queryFn: () => api.get(scope ? `/organization-context/sources?scope=${scope}` : "/organization-context/sources"),
+    queryFn: () => api.get(scope ? `/inventory/sources?scope=${scope}` : "/inventory/sources"),
     throwOnError: false,
     meta: { suppressGlobalErrorToast: true },
   });
@@ -818,9 +818,9 @@ export interface RowsPlan {
 /** The dry run of the delete dialog: a sync's rows (target.sync) or a source's rows (target.source). */
 export function useOrganizationRowsPreview(target: { sync?: string; source?: string } | null, mode: "release" | "purge") {
   const path = target?.sync
-    ? `/organization-context/syncs/${target.sync}/rows-preview?mode=${mode}`
+    ? `/inventory/syncs/${target.sync}/rows-preview?mode=${mode}`
     : target?.source
-      ? `/organization-context/sources/${encodeURIComponent(target.source)}/rows-preview?mode=${mode}`
+      ? `/inventory/sources/${encodeURIComponent(target.source)}/rows-preview?mode=${mode}`
       : "";
   return useQuery<RowsPlan>({
     queryKey: [...KEY, "rows-preview", path],
@@ -835,7 +835,7 @@ export function useOrganizationRowsPreview(target: { sync?: string; source?: str
 export function useApplyOrganizationSourceRows() {
   const qc = useQueryClient();
   return useMutation<RowsPlan, Error, { source: string; mode: "release" | "purge" }>({
-    mutationFn: ({ source, mode }) => api.post(`/organization-context/sources/${encodeURIComponent(source)}/rows`, { mode }),
+    mutationFn: ({ source, mode }) => api.post(`/inventory/sources/${encodeURIComponent(source)}/rows`, { mode }),
     onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
     meta: { suppressGlobalErrorToast: true },
   });
@@ -858,7 +858,7 @@ export interface SyncHistoryEntry {
 export function useOrganizationSyncHistory(id: string | null) {
   return useQuery<SyncHistoryEntry[]>({
     queryKey: [...SYNCS, "history", id],
-    queryFn: () => api.get(`/organization-context/syncs/${id}/history`),
+    queryFn: () => api.get(`/inventory/syncs/${id}/history`),
     enabled: id !== null,
     throwOnError: false,
     meta: { suppressGlobalErrorToast: true },
@@ -872,7 +872,7 @@ export function useOrganizationSyncHistory(id: string | null) {
 export function useRunOrganizationSync() {
   const qc = useQueryClient();
   return useMutation<OrganizationSync, Error, string>({
-    mutationFn: (id) => api.post(`/organization-context/syncs/${id}/run`, {}),
+    mutationFn: (id) => api.post(`/inventory/syncs/${id}/run`, {}),
     onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
     meta: { suppressGlobalErrorToast: true },
   });
@@ -897,7 +897,7 @@ export function useRunOrganizationSyncs() {
       let refused = 0;
       for (const id of ids) {
         try {
-          await api.post(`/organization-context/syncs/${id}/run`, {});
+          await api.post(`/inventory/syncs/${id}/run`, {});
           queued += 1;
         } catch {
           refused += 1;
@@ -921,7 +921,7 @@ export interface EnterpriseKnowledgeLink {
 export function useEnterpriseKnowledge(enabled: boolean) {
   return useQuery<EnterpriseKnowledgeLink[]>({
     queryKey: [...KEY, "enterprise-knowledge"],
-    queryFn: () => api.get("/organization-context/enterprise-knowledge"),
+    queryFn: () => api.get("/organization/enterprise-knowledge"),
     enabled,
   });
 }
@@ -944,7 +944,7 @@ export function useImportOrganizationAssets() {
       const form = new FormData();
       form.append("file", file, file.name);
       form.append("apply", String(apply));
-      return api.postForm("/organization-context/assets/import", form);
+      return api.postForm("/inventory/assets/import", form);
     },
     onSuccess: (result) => {
       if (result.applied) qc.invalidateQueries({ queryKey: KEY });

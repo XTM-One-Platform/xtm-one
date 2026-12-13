@@ -7,7 +7,7 @@
  * B7). Asset matching opens in a view of its own from the page header: the identifiers that merge
  * the records of several sources into one asset, most reliable first, and per field the order of
  * the sources it is taken from. Read for everyone; Edit and Save for administrators, like
- * `PUT /organization-context`; the IP address never merges by itself.
+ * `PUT /organization`; the IP address never merges by itself.
  */
 import { useState } from "react";
 import { Icon, Spinner } from "@filigran/design-system";

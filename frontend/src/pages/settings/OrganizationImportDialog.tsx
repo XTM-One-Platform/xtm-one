@@ -8,7 +8,7 @@
  * Steps: the section, the source (the product's own logo; a platform not
  * connected or not readable for this administrator is shown disabled with the
  * reason), the filters that source supports as pickers fed live from it
- * (GET /organization-context/import/options), the mapping of each profile field
+ * (GET /inventory/import/options), the mapping of each profile field
  * with its source attribute and its fallback, then the last step: "Import" reads
  * the source whole and saves the next profile version (rows typed by hand are
  * never overwritten), "Keep in sync" also saves the import as a scheduled sync
