@@ -24473,7 +24473,7 @@
   "Ticket opened": "チケットを作成しました",
   "No ticket was opened": "チケットは作成されませんでした",
   "Open a ticket": "チケットを作成",
-  "Set in ticketing targets": "チケット送信先で設定",
+  "Set in CTEM settings > Response > Ticketing targets": "CTEM 設定 > 回答 > チケット送信先で設定",
   "This repository": "このリポジトリ",
   "The repository the finding is on": "検出事項のあるリポジトリ",
   "CTEM case sync target": "CTEM ケース同期の送信先",
