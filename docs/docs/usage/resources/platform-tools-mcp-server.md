@@ -12,7 +12,7 @@ The typical use: an agent misbehaved, so you read its traces from your client, s
 | --- | --- |
 | `https://<your-xtm-one>/mcp/xtm` | XTM One's own tools: agent traces, agents, assignments, runs, knowledge bases (including semantic search), prompts, skills, custom tools, integrations, MCP servers, variables, workspaces |
 
-The transport is MCP **Streamable HTTP**, the same as every other XTM One MCP endpoint, in the protocol revisions 2026-07-28, 2025-11-25, 2025-06-18 and 2025-03-26.
+The transport is MCP **Streamable HTTP**, the same as every other XTM One MCP endpoint, the protocol revision 2026-07-28 only: a request naming an earlier revision (2025-11-25, 2025-06-18, 2025-03-26), an `initialize` handshake or a JSON-RPC batch is refused.
 
 ### Observability
 
