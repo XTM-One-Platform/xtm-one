@@ -70,6 +70,8 @@ const REASON_SENTENCE = {
   below_scope_threshold: "Criticality {criticality} below the scope threshold {threshold}",
   in_scope: "In scope: criticality {criticality} (threshold {threshold}), confidence {confidence}",
   no_dependency: "No primary asset depends on this organization",
+  // #5318: an OpenAEV scenario's mitigation regression whose inject targets are in no inventory row.
+  regression_targets_unresolved: "Mitigation regression of an OpenAEV scenario whose targets are not in your inventory",
   account_disabled: "Not exposed: the account is disabled",
   repository_not_imported: "Not in scope: the GitHub asset sync leaves out {reason, select, archived {archived repositories} other {forks}}",
   advisory_fork: "Not in scope: a temporary private fork GitHub opens for a security advisory",
@@ -113,6 +115,7 @@ const NEXT_STEP = {
   criticality_unknown: "Becomes a case once an asset at or above {threshold} holds it",
   below_scope_threshold: "Becomes a case if criticality rises to {threshold}",
   no_dependency: "Becomes a case once a primary asset depends on this organization",
+  regression_targets_unresolved: "Becomes a case once your inventory holds an asset the scenario targets",
   account_disabled: "Becomes a case if the account is enabled again",
   repository_not_imported: "Decided again once the GitHub asset sync includes {reason, select, archived {archived repositories} other {forks}}",
   version_not_verified: "Becomes a case once an asset reports the affected product with its version",
