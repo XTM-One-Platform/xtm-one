@@ -1027,8 +1027,8 @@ def is_fleet_health_answered(assignment: object) -> bool:
 def fleet_past_due_trigger() -> dict[str, object]:
     """The work items of the fleet's members that crossed their due date (#1662).
 
-    An open decision is left out (#3085): the platform reminded its recipient
-    and its own card is the decision, so the listener has nothing to ask. So is an
+    An open decision is left out (#3085): its own card, raised once at filing,
+    is the decision and nobody is reminded (#5292), so the listener has nothing to ask. So is an
     item that waits on an open decision of its CTEM case alone (#4388): that
     decision got the note, and a card would ask the same person twice.
     """
