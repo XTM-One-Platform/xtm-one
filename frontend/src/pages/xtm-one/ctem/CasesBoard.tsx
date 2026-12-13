@@ -20,6 +20,7 @@ import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useUserDirectoryByIds } from "@/hooks/api/useAuthApi";
+import { useGroups } from "@/hooks/api/useGroupApi";
 import { useNow } from "@/hooks/useTick";
 import { CTEM_CASE_STATES, isOpenCaseState, useCtemCases, type CtemCaseState, type CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
@@ -73,7 +74,7 @@ function AgeingBar({ cases, now }: { cases: CtemCaseSummary[]; now: number }) {
   );
 }
 
-function TopCase({ c, owner, now }: { c: CtemCaseSummary; owner: string | null; now: number }) {
+function TopCase({ c, owner, team, now }: { c: CtemCaseSummary; owner: string | null; team: string | null; now: number }) {
   const { t_i18n, intl } = useFormatter();
   const age = daysSince(c.state_since, now);
   return (
@@ -91,7 +92,7 @@ function TopCase({ c, owner, now }: { c: CtemCaseSummary; owner: string | null; 
           </span>
           {age !== null && <span className="whitespace-nowrap">{t_i18n("{days} d", { days: formatCount(intl.locale, age) })}</span>}
           <span className="ml-auto min-w-0 max-w-[9rem]">
-            <CaseOwner name={owner} />
+            <CaseOwner name={owner} team={team} />
           </span>
         </span>
         <CaseNextCheckLine c={c} />
@@ -142,6 +143,9 @@ export function CasesBoard() {
   );
   const { data: owners } = useUserDirectoryByIds(ownerIds);
   const ownerName = (id: string | null) => (id ? (owners?.find((o) => o.id === id)?.full_name ?? null) : null);
+  // A team owns a case alone (#5271): its name instead of a person.
+  const { data: groups } = useGroups();
+  const teamName = (id: string | null | undefined) => (id ? (groups?.find((g) => g.id === id)?.name ?? null) : null);
 
   const openCases = cases.filter((c) => isOpenCaseState(c.state));
   const openIssues = openCases.reduce((s, c) => s + c.open_issue_count, 0);
@@ -248,7 +252,7 @@ export function CasesBoard() {
                   {open && list.length > 0 && (
                     <ul className="-mx-2 space-y-0.5">
                       {topCases(list).map((c) => (
-                        <TopCase key={c.id} c={c} owner={ownerName(c.owner_user_id)} now={now} />
+                        <TopCase key={c.id} c={c} owner={ownerName(c.owner_user_id)} team={teamName(c.owner_group_id)} now={now} />
                       ))}
                     </ul>
                   )}

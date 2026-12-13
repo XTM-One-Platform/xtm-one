@@ -98,8 +98,10 @@ def _opening_on(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     async def lock(_db: object, _org: object, _vertical: str, key: str) -> None:
         locks.append(key)
 
-    async def route(*_a: object, **_k: object) -> SimpleNamespace:
-        return SimpleNamespace(owner=None, team_id=None)
+    async def route(*_a: object, **_k: object) -> object:
+        from app.services.ctem_case_owner import Route
+
+        return Route()  # nobody to route to (#5271: a real empty route)
 
     async def not_resolved(*_a: object, **_k: object) -> bool:
         return False

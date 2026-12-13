@@ -60,26 +60,31 @@ describe("the owning team (#2586)", () => {
     expect(owningTeam(null, "g-1")).toBeNull();
   });
 
-  it("is the team a person gave the case to by hand (#5246), worded for the team and its lead", () => {
+  it("names a team owner by its live group name whatever the basis (#5271)", () => {
+    expect(owningTeam({ kind: "person" }, "g-1", "CTEM Operators")).toEqual({ id: "g-1", name: "CTEM Operators" });
+    expect(owningTeam(null, "g-1", "CTEM Operators")).toEqual({ id: "g-1", name: "CTEM Operators" });
+    expect(owningTeam(group, null, "CTEM Operators")).toBeNull();
+  });
+
+  it("is the team a person gave the case to by hand (#5246), worded for the team alone (#5271)", () => {
     const byHand = { kind: "person" as const, team };
     expect(owningTeam(byHand, "g-1")).toEqual(team);
     expect(owningTeam(byHand, null)).toBeNull();
     const sentences = ownerBasisSentences(byHand, t, team);
-    expect(sentences[0]).toBe("A person gave this case to the team Payments team.");
-    expect(sentences).toHaveLength(2);
+    expect(sentences).toEqual(["A person gave this case to the team Payments team."]);
     expect(ownerBasisSentences(byHand, t, null)).toEqual(["Set by a person."]);
   });
 
-  it("words the team as the owner and the person shown as its lead", () => {
+  it("words the team as the owner, with no lead line (#5271)", () => {
     const sentences = ownerBasisSentences(group, t, team);
     expect(sentences[0]).toContain("The team Payments team owns the asset group Payments servers");
-    expect(sentences[1]).toContain("leads the case for the team");
+    expect(sentences).toHaveLength(1);
     const primary = ownerBasisSentences({ kind: "primary_asset", name: "portal", team }, t, team);
     expect(primary[0]).toContain("The team Payments team is accountable for the primary asset portal");
-    expect(primary).toHaveLength(2);
+    expect(primary).toHaveLength(1);
     const asset = ownerBasisSentences({ kind: "asset", assets: 2, affected: 4, team }, t, team);
     expect(asset[0]).toContain("The team Payments team is set as the owner of 2 of the");
-    expect(asset).toHaveLength(2);
+    expect(asset).toHaveLength(1);
   });
 
   it("keeps the person sentences without a team", () => {

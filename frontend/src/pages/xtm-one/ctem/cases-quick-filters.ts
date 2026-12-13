@@ -114,7 +114,7 @@ function inCaseScope(scope: CaseScope, c: Pick<CtemCaseSummary, "state">): boole
   return c.state === scope;
 }
 
-type ToggleCase = Pick<CtemCaseSummary, "state" | "owner_user_id" | "due_at" | "accepted_until" | "priority" | "sla_breached_at" | "sla_provisional">;
+type ToggleCase = Pick<CtemCaseSummary, "state" | "owner_user_id" | "owner_group_id" | "due_at" | "accepted_until" | "priority" | "sla_breached_at" | "sla_provisional">;
 
 /** True when an open case waits on nobody: the sweep found no gate and no reminder, and nothing moved it since (#1736). */
 export function isStalledCase(c: Pick<CtemCaseSummary, "state" | "stalled_since">): boolean {
@@ -136,10 +136,13 @@ export function caseWaitFacet(
   return facets;
 }
 
-/** True when the case passes the toggle; `me` is the caller's user id. */
-function passesCaseToggle(toggle: CaseToggle, c: ToggleCase, now: number, me: string | null): boolean {
-  if (toggle === "mine") return me !== null && c.owner_user_id === me;
-  if (toggle === "unassigned") return !c.owner_user_id;
+/**
+ * True when the case passes the toggle; `me` is the caller's user id, `myTeams` the groups they
+ * manage or belong to: a case one of them owns is theirs too ("Mine", #5271).
+ */
+function passesCaseToggle(toggle: CaseToggle, c: ToggleCase, now: number, me: string | null, myTeams: readonly string[]): boolean {
+  if (toggle === "mine") return (me !== null && c.owner_user_id === me) || (!!c.owner_group_id && myTeams.includes(c.owner_group_id));
+  if (toggle === "unassigned") return !c.owner_user_id && !c.owner_group_id;
   // An unproven case's SLA is indicative (#4312): a breach recorded before the verdict never counts.
   if (toggle === "overdue") return Boolean(c.sla_breached_at && !c.sla_provisional && isOpenCaseState(c.state)) || caseDueFlags(c, now).includes("overdue");
   return c.priority === "critical" || c.priority === "high";
@@ -152,8 +155,9 @@ export function applyCaseQuickFilters<T extends ToggleCase>(
   toggles: readonly CaseToggle[],
   now: number,
   me: string | null,
+  myTeams: readonly string[] = [],
 ): T[] {
-  return cases.filter((c) => inCaseScope(scope, c) && toggles.every((t) => passesCaseToggle(t, c, now, me)));
+  return cases.filter((c) => inCaseScope(scope, c) && toggles.every((t) => passesCaseToggle(t, c, now, me, myTeams)));
 }
 
 /**
@@ -169,12 +173,13 @@ export function caseQuickFilterCount<T extends ToggleCase & { demo?: boolean }>(
   toggles: readonly CaseToggle[],
   now: number,
   me: string | null,
+  myTeams: readonly string[] = [],
 ): number {
   const cases = all.filter((c) => !c.demo);
   if ((CASE_SCOPES as readonly string[]).includes(chip)) {
-    return applyCaseQuickFilters(cases, chip as CaseScopeChip, toggles, now, me).length;
+    return applyCaseQuickFilters(cases, chip as CaseScopeChip, toggles, now, me, myTeams).length;
   }
   const toggle = chip as CaseToggle;
   const next = toggles.includes(toggle) ? toggles : [...toggles, toggle];
-  return applyCaseQuickFilters(cases, scope, next, now, me).length;
+  return applyCaseQuickFilters(cases, scope, next, now, me, myTeams).length;
 }
