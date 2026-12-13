@@ -29,9 +29,7 @@ from app.services.presentation_layout_switch import (
     layout_label,
     switch_slide_layout,
 )
-
-#: The v1 layout ids retired by #5257 (migration u5257presv101 rewrote the stored ones).
-RETIRED_LAYOUTS: tuple[str, ...] = ("two_columns", "comparison", "generic")
+from app.services.presentation_legacy import RETIRED_LAYOUTS
 from app.services.presentation_spec import (
     SLIDE_LAYOUTS,
     slide_model,
@@ -233,6 +231,10 @@ SAMPLES: dict[str, dict] = {
     "takeaways": _takeaways_slide(),
     "dashboard": _dashboard_slide(),
     "closing": _closing_slide(),
+    "generic": _generic_slide(),
+    "two_columns": _two_columns_slide(),
+    "comparison": _comparison_slide(),
+    "v1_dashboard": _v1_dashboard_slide(),
 }
 
 #: Conversions that MUST refuse: a slide with nothing to list cannot become a
@@ -624,15 +626,43 @@ def test_a_content_slide_with_only_a_subtitle_becomes_a_text_block_and_an_empty_
     assert "nothing for a body" in str(excinfo.value)
 
 
-# ── 3. Retired v1 layouts: unknown on both sides (#5257) ──────────────
+# ── 3. Retired v1 layouts: upgraded as sources, refused as targets ───
 
 
 @pytest.mark.parametrize("retired", RETIRED_LAYOUTS)
-def test_retired_layouts_are_unknown_on_both_sides(retired: str):
-    with pytest.raises(LayoutSwitchError, match=f"Unknown layout '{retired}'"):
+def test_retired_layouts_are_refused_as_targets(retired: str):
+    with pytest.raises(LayoutSwitchError) as excinfo:
         switch_slide_layout(_content_slide(), retired)
-    with pytest.raises(LayoutSwitchError, match="is not one the platform knows"):
-        switch_slide_layout({"layout": retired, "title": "x"}, "content")
+    message = str(excinfo.value)
+    assert "retired v1 layout" in message and "A slide can be moved to:" in message
+    for current in SLIDE_LAYOUTS:
+        assert current in message
+    assert retired not in message.split("A slide can be moved to:")[1]
+
+
+@pytest.mark.parametrize("retired", RETIRED_LAYOUTS)
+def test_a_retired_source_is_upgraded_first_and_the_account_says_so(retired: str):
+    """A draft still wearing a v1 layout is upgraded to the v2 slide that
+    says the same thing before it is moved - so the SAME target picked for the
+    same words gives the same slide whether the draft was v1 or already v2,
+    and the account names the step."""
+    step = f"Upgraded from the retired '{retired}' layout to a content slide first"
+    # Asking for the layout the upgrade lands on is the upgrade alone.
+    outcome = switch_slide_layout(SAMPLES[retired], "content")
+    assert outcome.slide["layout"] == "content"
+    assert outcome.slide["id"] == SAMPLES[retired]["id"]
+    assert outcome.kept == () and outcome.derived == (step,)
+    assert "rich_text" not in json.dumps(outcome.slide)
+    if "rich_text" in json.dumps(SAMPLES[retired]):
+        assert any("formatting" in note and "plain text" in note for note in outcome.dropped)
+    else:
+        assert outcome.dropped == ()
+    # Any other target is the upgrade, then the ordinary move from a content slide.
+    moved = switch_slide_layout(SAMPLES[retired], "section")
+    assert moved.slide["layout"] == "section"
+    assert moved.slide["title"] == SAMPLES[retired]["title"]
+    assert moved.derived[0] == step
+    assert moved.slide == switch_slide_layout(outcome.slide, "section").slide
 
 
 def test_unknown_layouts_are_refused_on_both_sides():
@@ -642,6 +672,85 @@ def test_unknown_layouts_are_refused_on_both_sides():
         switch_slide_layout({"layout": "poster", "title": "x"}, "content")
     with pytest.raises(LayoutSwitchError, match="must be an object"):
         switch_slide_layout(["not", "a", "slide"], "content")  # type: ignore[arg-type]
+
+
+def test_generic_to_content_keeps_the_words_of_the_rich_text_as_plain_text():
+    outcome = switch_slide_layout(SAMPLES["generic"], "content")
+    types = [block["type"] for block in outcome.slide["blocks"]]
+    assert types == ["list", "text", "image"]
+    text = outcome.slide["blocks"][1]["content"]
+    assert "Some bold words & a link" in text and "Second paragraph" in text
+    assert "<" not in text, "no HTML reaches a v2 block"
+    assert any("plain text block" in note for note in outcome.dropped)
+    _block(outcome.slide, 2, type="image", file_id=SAMPLES["generic"]["image_file_id"])
+
+
+def test_script_capable_rich_text_never_reaches_a_block():
+    """The request body is the panel's DRAFT, not a stored (guarded) slide: a
+    v1 rich text carrying what the guard refuses is flattened to its words
+    before the target model sees it, so no tag, handler or scheme survives."""
+    hostile = {
+        "layout": "generic",
+        "title": "Old notes",
+        "rich_text": (
+            '<p onmouseover="alert(1)">Quarter <script>alert(1)</script>review</p>'
+            '<a href="javascript:alert(1)">link</a>'
+        ),
+    }
+    outcome = switch_slide_layout(hostile, "content")
+    text = outcome.slide["blocks"][0]
+    assert text["type"] == "text"
+    assert "<" not in text["content"] and ">" not in text["content"]
+    assert "onmouseover" not in text["content"] and "javascript:" not in text["content"]
+    assert "Quarter" in text["content"] and "review" in text["content"] and "link" in text["content"]
+    validate_spec({"title": "Deck", "slides": [outcome.slide]})
+
+
+def test_two_columns_to_content_keeps_the_two_sides_as_columns():
+    outcome = switch_slide_layout(_two_columns_slide(), "content")
+    assert not outcome.slide.get("blocks")
+    columns = outcome.slide["columns"]
+    assert len(columns) == 2
+    assert columns[0][0]["type"] == "heading" and columns[0][0]["content"] == "Before"
+    assert columns[0][0]["level"] == 3
+    assert [item["text"] for item in columns[0][1]["items"]] == ["Manual", "Slow"]
+    assert columns[1][-1]["type"] == "text" and columns[1][-1]["content"] == "Details"
+
+
+def test_comparison_and_dashboard_become_their_v2_blocks():
+    compared = switch_slide_layout(_comparison_slide(), "content")
+    _block(compared.slide, 0, type="comparison")
+    assert compared.slide["blocks"][0]["left"]["label"] == "Build"
+    _block(compared.slide, -1, type="text", content="Buy, then extend.")
+
+    measured = switch_slide_layout(_v1_dashboard_slide(), "content")
+    grid = _block(measured.slide, 0, type="metrics_grid")
+    assert [tile["label"] for tile in grid["items"]] == ["MTTD", "Coverage"]
+    assert grid["items"][0]["delta"] == "-30%" and grid["items"][0]["trend"] == "down"
+    _block(measured.slide, 1, type="text", content="Quarter to date")
+
+
+def test_a_v1_dashboard_is_recognised_by_shape_and_upgraded_first():
+    """``dashboard`` is a live layout again, so the v1 slide wearing
+    that id is told apart by its SHAPE (``metrics`` / ``rich_text``, no
+    ``tiles`` and no ``panels``) - and the account says which it was."""
+    from app.services.presentation_legacy import is_retired_layout, is_retired_slide
+
+    assert not is_retired_layout("dashboard")
+    assert is_retired_slide(_v1_dashboard_slide()) and not is_retired_slide(_dashboard_slide())
+    step = "Upgraded from the retired v1 'dashboard' shape to a content slide first"
+    outcome = switch_slide_layout(_v1_dashboard_slide(), "content")
+    assert outcome.slide["layout"] == "content" and outcome.slide["id"] == "s-dash"
+    assert outcome.derived == (step,)
+    moved = switch_slide_layout(_v1_dashboard_slide(), "section")
+    assert moved.derived[0] == step and moved.slide["title"] == "KPIs"
+    # A v2 dashboard is never "upgraded": the same layout is a normalised no-op.
+    same = switch_slide_layout(_dashboard_slide(), "dashboard")
+    assert (same.kept, same.derived, same.dropped) == ((), (), ())
+    assert same.slide["panels"][0]["block"]["kind"] == "line"
+    # ...and a v1 shape cannot become a v2 dashboard: it has no figure to panel.
+    with pytest.raises(LayoutSwitchError, match="no chart or table"):
+        switch_slide_layout(_v1_dashboard_slide(), "dashboard")
 
 
 def test_dashboard_to_content_lays_the_tiles_and_panels_out_as_blocks():

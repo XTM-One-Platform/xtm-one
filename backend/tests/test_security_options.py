@@ -1064,12 +1064,11 @@ def test_every_trigger_matches_exactly_with_the_stored_switch(env):
         matcher = _assignment_matcher("github", "a1", "g1", "integration_event", legacy)
         return _matcher_admits(matcher, "github", "pull_request_review.submitted")
 
-    # No legacy (#5257): a bare selection never runs on a sibling event, whatever the switch says.
-    assert not uses_exact_event_matching(legacy) and not _runs_on_a_sibling()
+    assert not uses_exact_event_matching(legacy) and _runs_on_a_sibling()  # as before
     so.publish_stored({"webhook_exact_event_matching": True})
     assert uses_exact_event_matching(legacy) and not _runs_on_a_sibling()
     env("WEBHOOK_EXACT_EVENT_MATCHING", "false")
-    assert not uses_exact_event_matching(legacy) and not _runs_on_a_sibling()
+    assert not uses_exact_event_matching(legacy) and _runs_on_a_sibling()
 
 
 def test_notification_verification_follows_the_stored_switch(env):

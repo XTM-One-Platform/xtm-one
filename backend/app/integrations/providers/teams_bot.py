@@ -683,12 +683,17 @@ def build_tools(
 ) -> list[ToolDefinition]:
     """Build Teams Bot channel tools.
 
-    *token* has the form ``tenant_id||client_id||client_secret`` (an empty
-    tenant_id reads the ``botframework.com`` tenant endpoint). The former
-    two-part ``client_id||client_secret`` form is refused; stored ones are
-    moved to the current form by migration ``u5257teamscred01``.
+    *token* has the form ``tenant_id||client_id||client_secret``.
+
+    For backwards compatibility, the old ``client_id||client_secret``
+    format is also accepted (tenant_id defaults to empty → falls back to
+    the legacy ``botframework.com`` tenant endpoint).
     """
     tenant_id, client_id, client_secret = parse_compound_token(token, 3)
+    if not client_secret:
+        # Legacy format: client_id||client_secret (no tenant)
+        client_id, client_secret = tenant_id, client_id
+        tenant_id = ""
     if not client_id or not client_secret:
         logger.warning(
             "teams_bot token format invalid — expected tenant_id||client_id||client_secret"

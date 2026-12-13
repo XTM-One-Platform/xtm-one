@@ -48,6 +48,7 @@ from app.services.image_geometry import (
 from app.services.presentation_export import EXTRACT_PRIMITIVES_JS, LAYOUT_AUDIT_JS
 from app.services.presentation_guidance import BLOCK_EXAMPLES
 from app.services.presentation_layout import LOGO_MIN_COVERAGE, LOGO_MIN_HEIGHT_PX, findings_from_observations
+from app.services.presentation_legacy import keep_stored_logo_labels
 from app.services.presentation_spec import (
     LOGO_HEIGHT_PX,
     LOGO_TILE_HEIGHT_MAX_PX,
@@ -55,7 +56,6 @@ from app.services.presentation_spec import (
     MAX_LOGO_WALL_GROUP_LOGOS,
     MAX_LOGO_WALL_GROUPS,
     PresentationSpecError,
-    keep_stored_logo_labels,
     logo_file_ids,
     spec_reference,
     validate_spec,

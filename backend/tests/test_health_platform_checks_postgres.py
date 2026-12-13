@@ -563,29 +563,23 @@ async def test_newer_releases_are_info_then_warning_and_resolve(monkeypatch: pyt
 
 @pytest.mark.asyncio
 async def test_a_ticketing_project_the_integration_cannot_use_is_a_finding(monkeypatch: pytest.MonkeyPatch) -> None:
-    """#2887, #5258: an unreachable project or a missing create permission warns; a valid one or none records nothing."""
+    """#2887: an unreachable project or a missing create permission warns; a valid one or no target records nothing."""
     from types import SimpleNamespace
 
-    from app.services import ctem_ticket_behaviors as tb
     from app.services import ctem_ticketing
     from app.services.organization import profile as oc
 
     integration = str(uuid.uuid4())
-    declared: dict[str, Any] = {"integration": integration, "project": "ITS"}
+    declared: dict[str, Any] = {"ticketing": {"integration": integration, "project": "ITS"}}
     verdict = ctem_ticketing.TargetCheck(ok=False, problem="Jira 404", fix_code="fix_ticketing_project")
 
     async def current(db: AsyncSession) -> SimpleNamespace:
-        return SimpleNamespace(organization_id=uuid.uuid4())
+        return SimpleNamespace(profile=declared)
 
-    async def load(db: AsyncSession, organization_id: Any) -> tb.TicketBehaviors:
-        default = tb.Behavior(id=tb.DEFAULT_ID, row_id=None, name=tb.DEFAULT_NAME, is_default=True, **declared)
-        return tb.TicketBehaviors(default_behavior=default)
-
-    async def check(db: AsyncSession, target: Any) -> ctem_ticketing.TargetCheck:
+    async def check(db: AsyncSession, profile: Any) -> ctem_ticketing.TargetCheck:
         return verdict
 
     monkeypatch.setattr(oc, "current_version", current)
-    monkeypatch.setattr(tb, "load", load)
     monkeypatch.setattr(ctem_ticketing, "check_target", check)
     async with _temp_database("hpc_ticketing") as sessions, sessions() as db:
         [found] = await platform_checks.ticketing_target(db, T0)

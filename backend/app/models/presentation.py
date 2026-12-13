@@ -9,9 +9,11 @@ renders it with ``@revealjs/react``; the agent never authors HTML — every
 human-readable string is flat inline markup rendered through a tokenizer.
 
 The ``spec`` column of the deck AND of its versions is a :class:`SpecJSON`: a
-plain JSON column whose READ hook folds the stored forms the current models
-outgrew (a title slide's one speaker, a logo grid stored before
-``show_labels``).
+plain JSON column whose READ hook upgrades a slide still wearing a retired v1
+layout (``app.services.presentation_legacy``) to the current catalog.
+The schema is unchanged and there is no migration — a stored v1-era row is
+served upgraded and written back as v2 on its next intentional save, the same
+way the v1 ``filigran`` theme alias is read as ``dark``.
 
 Why a dedicated model rather than a ``FileAttachment``
 -----------------------------------------------------
@@ -103,12 +105,18 @@ from app.core.database import Base
 
 
 class SpecJSON(TypeDecorator):
-    """A deck spec column: JSON on the wire, read in the current shape.
+    """A deck spec column: JSON on the wire, upgraded to the current layouts on read.
 
-    Every reader of ``Presentation.spec`` / ``PresentationVersion.spec`` goes
-    through this hook. A logo grid stored before ``show_labels`` reads with its
-    labels on, as it was drawn, and a title slide stored with one ``speaker``
-    reads as its ``speakers`` list. Copy-on-write: a current row costs a scan.
+    Every reader of ``Presentation.spec`` / ``PresentationVersion.spec`` — the
+    REST serializer, the studio prompt, the tool outline, the exporter, a
+    package, a version preview, the patch baseline — goes through this hook, so
+    none of them can meet a retired v1 slide and none needs to know the
+    upgrader exists. Writes are untouched: ``validate_spec`` is the one write
+    funnel and upgrades before validating, so what lands in the column is v2.
+    Copy-on-write inside the upgrader means a v2 row costs one scan of the
+    layouts and no allocation. A logo grid stored before ``show_labels``
+    reads with its labels on, as it was drawn, and a title slide
+    stored with one ``speaker`` reads as its ``speakers`` list.
     """
 
     impl = JSON
@@ -118,9 +126,9 @@ class SpecJSON(TypeDecorator):
         if not isinstance(value, dict):
             return value
         # Lazy: the model module must stay importable without the services.
-        from app.services.presentation_spec import fold_title_speakers, keep_stored_logo_labels
+        from app.services.presentation_legacy import fold_title_speakers, keep_stored_logo_labels, upgrade_spec
 
-        return fold_title_speakers(keep_stored_logo_labels(value))
+        return fold_title_speakers(keep_stored_logo_labels(upgrade_spec(value)))
 
 
 #: How many revisions of one deck are kept. Fixed, like ``FLOW_VERSION_RETENTION``:
@@ -226,7 +234,7 @@ class Presentation(Base):
     # The validated ``PresentationSpec`` (JSON-mode dump). Never raw agent
     # input: ``app.services.presentation_spec.validate_spec`` normalizes it
     # first and rejects unknown layouts, oversized decks and tag-like text.
-    # Read through ``SpecJSON``.
+    # Read through ``SpecJSON`` so a v1-era row is served upgraded.
     spec: Mapped[dict] = mapped_column(SpecJSON, nullable=False, default=dict)
 
     # Who saved the current revision — the agent's caller, the manual editor,
@@ -281,7 +289,8 @@ class PresentationVersion(Base):
     title: Mapped[str] = mapped_column(String(300), nullable=False)
     slide_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=sa.text("0"))
     # The complete PresentationSpec as saved — what a restore puts back. Read
-    # through ``SpecJSON`` like the deck's own.
+    # through ``SpecJSON`` like the deck's own: an older snapshot
+    # is previewed and restored as v2 too.
     spec: Mapped[dict] = mapped_column(SpecJSON, nullable=False, default=dict)
     # ``agent`` / ``manual`` / ``restore`` / ``duplicate`` / ``import``
     # (``VERSION_SOURCES``).

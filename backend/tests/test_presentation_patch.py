@@ -2186,18 +2186,22 @@ def test_edit_schema_declares_one_type_per_property_so_gemini_accepts_it():
     assert inserted.spec["slides"][1]["title"] == "Two"
 
 
-def _stored_text_deck() -> dict:
-    """A stored deck whose second slide's words sit in a ``text`` block -
-    there is no ``rich_text`` field to write into."""
-    return validate_spec(
+def _stored_v1_deck() -> dict:
+    """A deck stored in the v1 shape, as ``validate_spec`` now reads it: the v1
+    ``generic`` slide is already a ``content`` slide whose words sit in a
+    ``text`` block - there is no ``rich_text`` field left to write into."""
+    spec = validate_spec(
         {
-            "title": "Text deck",
+            "title": "Legacy deck",
             "slides": [
-                {"layout": "title", "title": "Deck", "subtitle": "one"},
-                {"layout": "content", "title": "Deck", "blocks": [{"type": "text", "content": "Hello"}]},
+                {"layout": "title", "title": "Legacy", "subtitle": "v1"},
+                {"layout": "generic", "title": "Legacy", "rich_text": "<p>Hello</p>"},
             ],
         }
     )
+    assert spec["slides"][1]["layout"] == "content"
+    assert spec["slides"][1]["blocks"][0] == {**spec["slides"][1]["blocks"][0], "type": "text", "content": "Hello"}
+    return spec
 
 
 @pytest.mark.parametrize(
@@ -2213,14 +2217,14 @@ def test_a_surgical_write_of_html_is_refused_and_nothing_is_written(monkeypatch,
     block is refused by the inline-markup grammar. A PATCH goes through the
     same validation as a fresh deck, so the surgical path is not a way around
     either, and nothing is written."""
-    stored = _stored_text_deck()
-    outcome = apply_operations(stored, [operation])
+    legacy = _stored_v1_deck()
+    outcome = apply_operations(legacy, [operation])
     with pytest.raises(PresentationSpecError) as excinfo:
         validate_spec(outcome.spec)
     assert "slides.1" in str(excinfo.value)
 
     user_id = uuid.uuid4()
-    existing = _existing_row(user_id, stored)
+    existing = _existing_row(user_id, legacy)
     session = _FakeSession(results=_deck_lookup(existing))
     _patch_session(monkeypatch, session)
     _defs, executor = _build_tools(str(user_id))
@@ -2230,25 +2234,34 @@ def test_a_surgical_write_of_html_is_refused_and_nothing_is_written(monkeypatch,
     assert existing.spec["slides"][1]["blocks"][0]["content"] == "Hello"
 
 
-def test_a_retired_v1_slide_written_by_an_operation_is_refused(monkeypatch):
-    """The v1 layouts have no reader: an agent that swaps in a ``generic``
-    slide gets the unknown-layout refusal and nothing is written."""
-    stored = _stored_text_deck()
+def test_a_v1_slide_written_by_an_operation_is_upgraded_and_carries_no_html(monkeypatch):
+    """An agent that still swaps in a retired v1 slide gets the v2
+    slide that says the same thing: the fragment's tags never reach storage
+    (an embed has no words, so the slide becomes a titled section), the
+    other slides stay byte-identical, and the result says what happened so
+    the agent stops emitting the shape."""
+    legacy = _stored_v1_deck()
     operation = {
         "op": "replace_slide",
         "slide": 2,
-        "content": {"layout": "generic", "title": "Old", "rich_text": "<iframe src='x'></iframe>"},
+        "content": {"layout": "generic", "title": "Legacy", "rich_text": "<iframe src='x'></iframe>"},
     }
 
     user_id = uuid.uuid4()
-    existing = _existing_row(user_id, stored)
+    existing = _existing_row(user_id, legacy)
     session = _FakeSession(results=_deck_lookup(existing))
     _patch_session(monkeypatch, session)
     _defs, executor = _build_tools(str(user_id))
     result = _run_tool(executor, "edit_presentation", {"presentation_id": str(existing.id), "operations": [operation]})
 
-    assert result.is_error and "generic" in result.content
-    assert existing.revision == 1 and session.added == [] and not session.committed
+    assert not result.is_error, result.content
+    assert "retired v1 layout" in result.content and "generic" in result.content
+    assert existing.revision == 2 and session.committed
+    stored = json.dumps(existing.spec)
+    assert "rich_text" not in stored and "<" not in stored and "iframe" not in stored
+    assert existing.spec["slides"][1]["layout"] == "section"
+    assert existing.spec["slides"][1]["title"] == "Legacy"
+    assert existing.spec["slides"][0] == legacy["slides"][0]
 
 
 # ── Read-back: whole slides, never cut ───────────────────────────────────────

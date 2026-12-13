@@ -422,6 +422,7 @@ COMPLETE = {
     "software": [{"product": "Windows", "vendor": "Microsoft"}],
     "risk_appetite": {"annual_loss_threshold": 2_000_000, "approval_threshold": 50_000},
     "loaded_hourly_rate": 120,
+    "ticketing": {"integration": "jira", "project": "SEC"},
 }
 
 

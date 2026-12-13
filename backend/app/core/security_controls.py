@@ -58,6 +58,7 @@ from __future__ import annotations
 
 import functools
 import importlib
+import os
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType, ModuleType
@@ -477,15 +478,28 @@ _ISOLATED_SANDBOXES = frozenset({"docker", "opensandbox"})
 
 
 def custom_tool_sandbox_mode(view: SettingsView) -> str:
-    """``CUSTOM_TOOL_SANDBOX`` as ``custom_tool_executor._resolve_sandbox_mode`` resolves it."""
+    """``CUSTOM_TOOL_SANDBOX`` as ``custom_tool_executor._resolve_sandbox_mode`` resolves it.
+
+    The deprecated ``CUSTOM_TOOL_DOCKER=true`` counts as ``docker`` while
+    ``CUSTOM_TOOL_SANDBOX`` is not set at all; the default view never sets it.
+    """
     mode = str(view.config("custom_tool_sandbox") or "auto").strip().lower()
     if mode not in {"auto", "docker", "subprocess", "opensandbox"}:
         mode = "auto"
+    if (
+        mode == "auto"
+        and isinstance(view, _LiveView)
+        and "custom_tool_sandbox" not in _config.settings.model_fields_set
+        and os.environ.get("CUSTOM_TOOL_DOCKER", "").lower() in ("true", "1", "yes")
+    ):
+        return "docker"
     return mode
 
 
 def _show_sandbox(view: SettingsView) -> str:
-    return custom_tool_sandbox_mode(view)
+    mode = custom_tool_sandbox_mode(view)
+    configured = str(view.config("custom_tool_sandbox") or "auto").strip().lower()
+    return f"{mode} (CUSTOM_TOOL_DOCKER)" if mode != configured else mode
 
 
 def _tools_screened(view: SettingsView) -> bool:

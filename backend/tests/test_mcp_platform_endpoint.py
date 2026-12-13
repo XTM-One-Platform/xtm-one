@@ -377,14 +377,19 @@ def _stub_tools() -> tuple[list[ToolDefinition], ScopedToolExecutor]:
 
 
 @pytest.mark.asyncio
-async def test_dispatch_refuses_initialize_ping_and_unknown_methods(monkeypatch):
-    """The handshake methods are gone: each is an unknown method."""
-    for req_id, method in enumerate(("initialize", "ping", "bogus/method"), start=1):
-        body = mcp_platform.MCPRequest(jsonrpc="2.0", id=req_id, method=method)
-        result = await _dispatch_platform_mcp(
-            body, "opencti", None, _fake_registration(), _fake_user()
-        )
-        assert result["error"]["code"] == -32601, method
+async def test_dispatch_initialize_and_unknown_method(monkeypatch):
+    body = mcp_platform.MCPRequest(jsonrpc="2.0", id=1, method="initialize")
+    result = await _dispatch_platform_mcp(
+        body, "opencti", None, _fake_registration(), _fake_user()
+    )
+    assert result["result"]["serverInfo"]["name"].startswith("OpenCTI")
+    assert result["result"]["protocolVersion"]
+
+    body = mcp_platform.MCPRequest(jsonrpc="2.0", id=2, method="bogus/method")
+    result = await _dispatch_platform_mcp(
+        body, "opencti", None, _fake_registration(), _fake_user()
+    )
+    assert result["error"]["code"] == -32601
 
 
 @pytest.mark.asyncio
@@ -525,7 +530,7 @@ async def test_mcp_servers_descriptor_lists_all_providers(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_mcp_servers_descriptor_does_not_read_the_former_openbas_identifier(monkeypatch):
+async def test_mcp_servers_descriptor_maps_legacy_openbas(monkeypatch):
     from app.api.v1 import platform as platform_api
     from app.api.v1 import platform_settings_helpers
 
@@ -547,9 +552,9 @@ async def test_mcp_servers_descriptor_does_not_read_the_former_openbas_identifie
 
     assert out.enabled is False
     oaev = next(s for s in out.servers if s.provider == "openaev")
-    # A former identifier is not read as OpenAEV any more (#5257).
-    assert oaev.connected is False
-    assert oaev.platform_title is None
+    assert oaev.connected is True
+    assert oaev.healthy is False
+    assert oaev.platform_title == "Legacy OpenBAS"
 
 
 @pytest.mark.asyncio

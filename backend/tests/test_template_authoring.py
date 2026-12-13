@@ -510,19 +510,23 @@ def test_an_invented_layout_id_is_refused(monkeypatch):
     assert "the validator refuses every slide built with it" in out  # says WHY it matters, not just "invalid"
 
 
-@pytest.mark.parametrize("retired", ["two_columns", "comparison", "generic"])
-def test_a_retired_v1_layout_id_is_refused_like_any_unknown_id(monkeypatch, retired):
-    """The v1 ids are gone with their reader: a catalog naming one is
-    refused like an invented id, nothing is written."""
+def test_a_retired_layout_id_is_dropped_without_a_word(monkeypatch):
+    """The four v1 ids are a stored value the platform outgrew, not an
+    author's mistake: an agent re-saving an older template's catalog is not
+    told off for them, they just stop being advertised."""
+    from app.services.presentation_legacy import RETIRED_LAYOUTS
+
     executor, harness = _build(monkeypatch)
     out = _call(
         executor,
         "create_template",
-        {"name": "Acme", "layouts": [{"id": "title"}, {"id": retired}]},
+        {"name": "Acme", "layouts": [{"id": "title"}, *({"id": retired} for retired in RETIRED_LAYOUTS)]},
     )
 
-    assert harness.session.added == []
-    assert retired in out
+    (written,) = harness.session.added
+    assert [layout["id"] for layout in written.layouts] == ["title"]
+    for retired in RETIRED_LAYOUTS:
+        assert retired not in out
 
 
 def test_a_valid_layout_gets_its_fields_derived_from_the_spec_models(monkeypatch):

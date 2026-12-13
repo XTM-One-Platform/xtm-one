@@ -960,15 +960,14 @@ async def _connected_integrations(
 
 
 async def _managed_capabilities(db: AsyncSession) -> dict[str, Any]:
-    """The capabilities another surface writes (#5153): Ticketing always follows the ticket behaviours (#5258)."""
-    from app.services import ctem_ticket_behaviors as tb
+    """The capabilities another surface writes (#5153): Ticketing always follows the ticketing targets."""
     from app.services.fleet_capability_slots import ticketing_managed
     from app.services.organization import profile as org_context
 
     current = await org_context.current_version(db)
     if current is None:
         return ticketing_managed(None)
-    return ticketing_managed(await tb.load(db, current.organization_id))
+    return ticketing_managed((await org_context.settings_profile(db, current)).ticketing)
 
 
 async def _refuse_managed(db: AsyncSession, capability: str) -> None:
@@ -3943,8 +3942,6 @@ async def get_ctem_loop_setup_status(
 
     if not (user.is_admin and app_settings.is_xtm_one):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required")
-    from app.services import ctem_ticket_behaviors as tb
-
     phases = view_of.start_timing()
     async with view_of.timed("profile"):
         row = await get_platform_settings(db)
@@ -3959,7 +3956,7 @@ async def get_ctem_loop_setup_status(
         saved=saved is not None,
         primary_assets=len(profile.primary_assets) if profile else 0,
         software=software,
-        ticketing_target=bool(saved is not None and (await tb.load(db, saved.organization_id)).any_configured),
+        ticketing_target=bool(profile and profile.ticketing.integration),
         scope_min_criticality=profile.prioritization_policy.scope_min_criticality if profile else "",
     )
     async with view_of.timed("modules"):

@@ -23,9 +23,7 @@ from app.services.presentation_icons import (
     normalize_icon_name,
     suggest_icon_names,
 )
-
-#: The v1 layout ids retired by #5257 (migration u5257presv101 rewrote the stored ones).
-RETIRED_LAYOUTS: tuple[str, ...] = ("two_columns", "comparison", "generic")
+from app.services.presentation_legacy import RETIRED_LAYOUTS
 from app.services.presentation_markup import (
     MARKUP_SPAN_KINDS,
     InlineMarkupError,
@@ -255,7 +253,7 @@ def test_full_v2_deck_validates_and_gets_slide_ids():
             },
             {"layout": "takeaways", "items": [{"title": "Remember"}, {"title": "Act"}]},
             {"layout": "closing", "contacts": [{"kind": "email", "value": "a@b.co"}]},
-            theme="dark",
+            theme="filigran",
             chrome={"event_label": "All hands", "show_slide_numbers": True},
         )
     )
@@ -1004,6 +1002,40 @@ def test_frontend_architecture_drawing_is_never_magnified_and_fits_its_room():
     assert "straightSides" in layout
 
 
+def test_stored_v1_decks_validate_as_upgraded_v2_decks():
+    """A deck written before the retirement still validates - as the
+    v2 deck it is upgraded to. No slide keeps a retired layout and no HTML
+    survives: the deck has no field to hold it any more."""
+    spec = validate_spec(
+        _deck(
+            {"layout": "title", "title": "Old deck"},
+            {"layout": "two_columns", "title": "T", "left": {"bullets": ["a"]}, "right": {"rich_text": "<p>b</p>"}},
+            {"layout": "comparison", "title": "C", "left": {"label": "L"}, "right": {"label": "R"}},
+            {"layout": "dashboard", "title": "D", "metrics": [{"label": "x", "value": "1"}]},
+            {"layout": "generic", "bullets": ["a"]},
+        )
+    )
+    assert [slide["layout"] for slide in spec["slides"]] == ["title", "content", "content", "content", "content"]
+    assert not any(slide["layout"] in RETIRED_LAYOUTS for slide in spec["slides"])
+    assert "<p>" not in str(spec) and "rich_text" not in str(spec)
+    # The words travelled: the two_columns sides became two columns of blocks.
+    columns = spec["slides"][1]["columns"]
+    assert [[block["type"] for block in column] for column in columns] == [["list"], ["text"]]
+    assert columns[1][0]["content"] == "b"
+
+
+def test_v1_layouts_are_refused_nowhere_and_never_stored():
+    """The tool schema enum, the catalog and the validator agree: the four
+    retired ids are not layouts. A slide sent with one is not an error (the
+    upgrade is the compatibility contract) but the stored spec never wears
+    one, whatever the input mixes."""
+    for layout in RETIRED_LAYOUTS:
+        assert layout not in SLIDE_LAYOUTS
+        assert layout not in layout_catalog()
+        spec = validate_spec(_deck({"layout": layout, "title": "Old"}))
+        assert spec["slides"][0]["layout"] in SLIDE_LAYOUTS
+
+
 def test_unknown_field_is_addressed_to_its_block():
     with pytest.raises(PresentationSpecError) as exc:
         validate_spec(
@@ -1039,6 +1071,32 @@ def test_legacy_blank_optional_strings_mean_absent():
     assert not {"label", "subtitle"} & set(slides[2])
     # Real values are untouched.
     assert slides[2]["title"] == "S"
+
+
+def test_blank_optionals_on_a_stored_v1_slide_do_not_break_the_upgrade():
+    """The same blanks on the RETIRED shapes: a stored v1 slide
+    carrying ``rich_text: ""`` / ``image_file_id: ""`` / ``delta: ""`` is
+    upgraded as if the field were absent - no empty text block, no image
+    without a file, no blank delta on a metric."""
+    spec = validate_spec(
+        _deck(
+            {"layout": "generic", "title": "G", "bullets": ["a"], "rich_text": "", "image_file_id": ""},
+            {
+                "layout": "two_columns",
+                "title": "T",
+                "left": {"heading": "", "bullets": ["a"]},
+                "right": {"rich_text": "<p>b</p>", "image_file_id": " "},
+            },
+            {"layout": "dashboard", "title": "D", "metrics": [{"label": "x", "value": "1", "delta": ""}]},
+        )
+    )
+    generic, two_columns, dashboard = spec["slides"]
+    assert [block["type"] for block in generic["blocks"]] == ["list"]
+    assert [[block["type"] for block in column] for column in two_columns["columns"]] == [["list"], ["text"]]
+    (metrics,) = dashboard["blocks"]
+    assert metrics["type"] == "metrics_grid"
+    assert "delta" not in metrics["items"][0]
+    assert "rich_text" not in str(spec) and "image" not in {b["type"] for b in generic["blocks"]}
 
 
 @pytest.mark.parametrize(
@@ -3548,13 +3606,13 @@ def test_slide_theme_wins_over_the_deck_theme_and_is_normalised_like_it():
     toned = validate_spec(_deck(_cover(hero="gradient", hero_tone="accent"), {"layout": "closing", "hero_tone": "gradient_from"}))
     assert toned["slides"][0]["hero_tone"] == "accent" and toned["slides"][1]["hero_tone"] == "gradient_from"
     assert "theme" not in body
-    # ``" Light "`` folds like the deck theme.
+    # ``" Light "`` folds like the deck theme; the retired ``filigran`` reads as dark.
     assert closing["theme"] == "light"
     assert resolved_slide_scheme(spec, cover) == "dark"
     assert resolved_slide_scheme(spec, body) == "light"
     assert slide_theme_overrides(spec) == [(0, "dark"), (2, "light")]
-    with pytest.raises(PresentationSpecError):
-        validate_spec(_deck(_cover(theme="filigran")))
+    legacy = validate_spec(_deck(_cover(theme="filigran")))
+    assert legacy["slides"][0]["theme"] == "dark"
     # A blank theme is "inherit", like every blank optional string.
     blank = validate_spec(_deck(_cover(theme="")))
     assert "theme" not in blank["slides"][0]
@@ -3633,7 +3691,7 @@ def test_a_title_slide_names_up_to_four_speakers_and_reads_the_one_speaker_form_
     one-speaker form a deck was stored with (`speaker` + `speaker_photo_file_id`)
     is the lead speaker on every write and on every read of the column, so no
     reader meets two shapes; a portrait with no speaker to wear it is dropped."""
-    from app.services.presentation_spec import fold_title_speakers
+    from app.services.presentation_legacy import fold_title_speakers
 
     def title(**fields):
         return validate_spec({"title": "T", "slides": [{"layout": "title", "title": "Cover", **fields}]})["slides"][0]

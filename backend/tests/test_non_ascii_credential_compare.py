@@ -114,7 +114,7 @@ def _crafted(scheme: str) -> list[tuple[str, bytes]]:
         "hubspot-v2": [("X-HubSpot-Signature-v2", NA_WIRE)],
         "hubspot-v1": [("X-HubSpot-Signature", NA_WIRE)],
         "perk": [("Tk-Signature", NA_WIRE)],
-        "opencti": [("X-Webhook-Token", NA_WIRE)],
+        "opencti": [("X-OpenCTI-Token", NA_WIRE)],
         "openaev": [("X-OpenAEV-Token", NA_WIRE)],
         "generic": [("X-Signature", NA_WIRE)],
     }[scheme]
@@ -360,7 +360,7 @@ async def test_the_linkedin_provider_gate_refuses_a_delivery_signed_with_an_empt
 def test_the_integration_verifier_answers_every_crafted_scheme_with_401(scheme):
     """``_verify_signature`` serves the integration, per-assignment and
     provider routes: GitHub, Slack, LinkedIn, HubSpot v3 / v2 / v1, Perk,
-    ``X-Webhook-Token`` and the generic ``X-Signature``."""
+    ``X-OpenCTI-Token`` and the generic ``X-Signature``."""
     with pytest.raises(HTTPException) as exc_info:
         webhooks._verify_signature(b"{}", SECRET, _delivery(_wire(*_crafted(scheme))))
     assert exc_info.value.status_code == 401
@@ -408,6 +408,98 @@ def test_an_error_while_verifying_is_not_taken_for_an_unreadable_config(monkeypa
         webhooks._try_verify_webhook_signature(b"{}", "enc", _delivery(_wire()))
 
 
+# ── Webhooks: the X-OpenCTI-Token check of the per-assignment route ─────────
+
+
+class TestTheOpenCTITokenCheckFailsClosed:
+    """``_verify_opencti_token_header`` backs both inline checks of
+    ``receive_assignment_webhook`` (before and after the dedup claim). Their
+    ``except Exception`` skipped the comparison when it raised."""
+
+    @staticmethod
+    def _request(token: bytes | None = NA_WIRE) -> _Delivery:
+        pairs = [("X-OpenCTI-Token", token)] if token is not None else []
+        return _delivery(_wire(*pairs))
+
+    @staticmethod
+    def _config(monkeypatch, config: object) -> None:
+        monkeypatch.setattr(webhooks, "decrypt_value", lambda _enc: json.dumps(config))
+
+    def test_a_crafted_token_is_refused(self, monkeypatch):
+        self._config(monkeypatch, {"webhook_secret": SECRET})
+        with pytest.raises(HTTPException) as exc_info:
+            webhooks._verify_opencti_token_header("enc", self._request())
+        assert (exc_info.value.status_code, exc_info.value.detail) == (
+            401,
+            "Invalid OpenCTI webhook token",
+        )
+
+    def test_the_right_token_passes(self, monkeypatch):
+        self._config(monkeypatch, {"webhook_secret": SECRET})
+        webhooks._verify_opencti_token_header("enc", self._request(SECRET.encode()))
+
+    def test_without_the_header_nothing_is_read(self, monkeypatch):
+        def _must_not_decrypt(_enc):
+            raise AssertionError("no token presented, nothing to check")
+
+        monkeypatch.setattr(webhooks, "decrypt_value", _must_not_decrypt)
+        webhooks._verify_opencti_token_header("enc", self._request(None))
+
+    @pytest.mark.parametrize(
+        "config",
+        [{"base_url": "https://opencti.example"}, {"webhook_secret": None}, {"webhook_secret": ""}],
+    )
+    def test_without_a_configured_secret_a_token_proves_nothing_and_is_let_through(
+        self, monkeypatch, config
+    ):
+        """Unchanged: an integration with no secret is unauthenticated by design."""
+        self._config(monkeypatch, config)
+        webhooks._verify_opencti_token_header("enc", self._request())
+
+    def test_a_token_that_cannot_be_checked_is_refused(self, monkeypatch):
+        """Fail closed: the delivery presented a credential, and the config it
+        must be checked against is unreadable - the 503 every webhook gate
+        answers for an unreadable secret."""
+
+        def _unreadable(_enc):
+            raise ValueError("InvalidToken")
+
+        monkeypatch.setattr(webhooks, "decrypt_value", _unreadable)
+        for token in (SECRET.encode(), NA_WIRE):
+            with pytest.raises(HTTPException) as exc_info:
+                webhooks._verify_opencti_token_header("enc", self._request(token))
+            assert exc_info.value.status_code == 503
+
+    @pytest.mark.parametrize("secret", _UNUSABLE_SECRETS)
+    def test_a_secret_that_is_not_a_string_refuses_every_token(self, monkeypatch, secret):
+        """Falsy ones included: only an absent or empty secret is "none configured"."""
+        self._config(monkeypatch, {"webhook_secret": secret})
+        for presented in (str(secret).encode("utf-8", "surrogatepass"), SECRET.encode(), NA_WIRE):
+            with pytest.raises(HTTPException) as exc_info:
+                webhooks._verify_opencti_token_header("enc", self._request(presented))
+            assert (exc_info.value.status_code, exc_info.value.detail) == (
+                401,
+                "Invalid OpenCTI webhook token",
+            )
+
+    @pytest.mark.parametrize("secret", [12345, 0])
+    def test_a_json_number_secret_is_compared_as_its_digits(self, monkeypatch, secret):
+        """Typed without quotes, it is still the secret the sender was given."""
+        self._config(monkeypatch, {"webhook_secret": secret})
+        webhooks._verify_opencti_token_header("enc", self._request(str(secret).encode()))
+        with pytest.raises(HTTPException) as exc_info:
+            webhooks._verify_opencti_token_header("enc", self._request(b"1"))
+        assert exc_info.value.status_code == 401
+
+    @pytest.mark.parametrize("secret", _NON_ASCII_SECRETS)
+    def test_a_non_ascii_secret_matches_in_either_wire_spelling(self, monkeypatch, secret):
+        self._config(monkeypatch, {"webhook_secret": secret})
+        for _encoding, wire in _as_sent(secret):
+            webhooks._verify_opencti_token_header("enc", self._request(wire))
+        with pytest.raises(HTTPException):
+            webhooks._verify_opencti_token_header("enc", self._request(NA_WIRE))
+
+
 # ── Webhooks: a configured secret that is not a string ──────────────────────
 
 _BODY = b'{"action":"opened"}'
@@ -428,7 +520,7 @@ def _signed(scheme: str, secret: str = SECRET, body: bytes = _BODY) -> list[tupl
         "linkedin": [("X-LI-Signature", _linkedin_documented(body, secret).encode())],
         "perk": [("Tk-Signature", digest.encode())],
         "generic": [("X-Signature", digest.encode())],
-        "opencti": [("X-Webhook-Token", key)],
+        "opencti": [("X-OpenCTI-Token", key)],
         "unsigned": [],
     }[scheme]
 
@@ -508,13 +600,13 @@ def test_the_integration_gate_accepts_a_non_ascii_token_in_either_wire_spelling(
     )
     for _encoding, wire in _as_sent(secret):
         webhooks._try_verify_webhook_signature(
-            _BODY, "enc", _delivery(_wire(("X-Webhook-Token", wire)), body=_BODY)
+            _BODY, "enc", _delivery(_wire(("X-OpenCTI-Token", wire)), body=_BODY)
         )
     with pytest.raises(HTTPException) as exc_info:
         webhooks._try_verify_webhook_signature(
-            _BODY, "enc", _delivery(_wire(("X-Webhook-Token", NA_WIRE)), body=_BODY)
+            _BODY, "enc", _delivery(_wire(("X-OpenCTI-Token", NA_WIRE)), body=_BODY)
         )
-    assert exc_info.value.detail == "Invalid webhook token"
+    assert exc_info.value.detail == "Invalid OpenCTI webhook token"
 
 
 @pytest.mark.parametrize("scheme", ["github", "slack", "linkedin", "perk", "generic"])
@@ -526,7 +618,7 @@ def test_a_body_signature_keyed_with_a_non_ascii_secret_still_verifies(scheme, s
 
 
 @pytest.mark.parametrize(
-    "header", ["X-Webhook-Token", "X-Webhook-Secret", "X-Webhook-Token", "Authorization"]
+    "header", ["X-Webhook-Token", "X-Webhook-Secret", "X-OpenCTI-Token", "Authorization"]
 )
 @pytest.mark.parametrize("secret", _NON_ASCII_SECRETS)
 def test_the_assignment_gate_accepts_a_non_ascii_token_in_either_wire_spelling(
@@ -584,7 +676,7 @@ _SIGNATURE_HEADERS = [
     "X-HubSpot-Signature-v2",
     "X-HubSpot-Signature",
     "Tk-Signature",
-    "X-Webhook-Token",
+    "X-OpenCTI-Token",
     "X-Signature",
 ]
 
@@ -636,7 +728,7 @@ def test_the_assignment_gate_refuses_every_hostile_header_with_a_401(monkeypatch
     headers = [
         "X-Webhook-Token",
         "X-Webhook-Secret",
-        "X-Webhook-Token",
+        "X-OpenCTI-Token",
         "X-Hub-Signature-256",
         "X-Slack-Signature",
         "X-Signature",
@@ -646,6 +738,19 @@ def test_the_assignment_gate_refuses_every_hostile_header_with_a_401(monkeypatch
         _always_refused(
             lambda request: webhooks._verify_assignment_webhook_secret(_BODY, request, SECRET),
             pairs,
+        )
+
+
+def test_the_opencti_token_check_refuses_every_hostile_token_with_a_401(monkeypatch):
+    monkeypatch.setattr(
+        webhooks, "decrypt_value", lambda _enc: json.dumps({"webhook_secret": SECRET})
+    )
+    for value in _HOSTILE:
+        if not value:
+            continue  # no token presented: nothing to check
+        _always_refused(
+            lambda request: webhooks._verify_opencti_token_header("enc", request),
+            [("X-OpenCTI-Token", value)],
         )
 
 
@@ -965,15 +1070,25 @@ async def test_the_per_assignment_route_refuses_an_unreadable_config(monkeypatch
         await webhooks.receive_assignment_webhook(
             str(uuid.uuid4()),
             str(uuid.uuid4()),
-            _delivery(_wire(("X-Webhook-Token", SECRET.encode())), body=b'{"type":"create"}'),
+            _delivery(_wire(("X-OpenCTI-Token", SECRET.encode())), body=b'{"type":"create"}'),
         )
     assert exc_info.value.status_code == 503
 
 
-
-async def test_the_former_opencti_token_header_alone_is_unsigned(monkeypatch):
-    """The former ``X-OpenCTI-Token`` header is not read: a delivery carrying
-    only it is refused as unsigned, even with the right secret."""
+@pytest.mark.parametrize(
+    "valid_signature",
+    [False, True],
+    ids=["token-alone", "token-next-to-a-valid-signature"],
+)
+async def test_the_per_assignment_route_refuses_a_crafted_opencti_token(
+    monkeypatch, valid_signature
+):
+    """Next to a valid GitHub signature, ``_verify_signature`` never reads the
+    token - only the inline check does, and its comparison raised."""
+    body = b'{"type":"create"}'
+    pairs = [("X-OpenCTI-Token", NA_WIRE)]
+    if valid_signature:
+        pairs.insert(0, ("X-Hub-Signature-256", _github_signature(body)))
     _serve(monkeypatch, _integration("opencti"))
     monkeypatch.setattr(
         webhooks, "decrypt_value", lambda _enc: json.dumps({"webhook_secret": SECRET})
@@ -982,12 +1097,52 @@ async def test_the_former_opencti_token_header_alone_is_unsigned(monkeypatch):
 
     with pytest.raises(HTTPException) as exc_info:
         await webhooks.receive_assignment_webhook(
-            str(uuid.uuid4()),
-            str(uuid.uuid4()),
-            _delivery(_wire(("X-OpenCTI-Token", SECRET.encode())), body=b'{"type":"create"}'),
+            str(uuid.uuid4()), str(uuid.uuid4()), _delivery(_wire(*pairs), body=body)
         )
-    assert (exc_info.value.status_code, exc_info.value.detail) == (401, "Missing webhook signature")
+    assert (exc_info.value.status_code, exc_info.value.detail) == (
+        401,
+        "Invalid OpenCTI webhook token",
+    )
 
+
+async def test_the_second_opencti_token_check_refuses_a_crafted_token_too(monkeypatch):
+    """The route re-reads the integration after the dedup claim and checks the
+    token again. The first read here finds no config (the secret was set in
+    between), so the second check is the only one standing."""
+    integration_id = uuid.uuid4()
+    _serve(
+        monkeypatch,
+        SimpleNamespace(id=integration_id, provider="opencti", extra_config_enc=None),
+        SimpleNamespace(id=integration_id, provider="opencti", extra_config_enc="enc"),
+    )
+    monkeypatch.setattr(
+        webhooks, "decrypt_value", lambda _enc: json.dumps({"webhook_secret": SECRET})
+    )
+    released: list[str | None] = []
+
+    async def _claim(*_args, **_kwargs):
+        return False, None, "dedup-key"
+
+    async def _release(key):
+        released.append(key)
+
+    monkeypatch.setattr(webhooks, "_claim_webhook_dedup_slot", _claim)
+    monkeypatch.setattr(webhooks, "_release_webhook_dedup_slot", _release)
+
+    body = b'{"type":"create"}'
+    headers = _wire(
+        ("X-Hub-Signature-256", _github_signature(body)),
+        ("X-OpenCTI-Token", NA_WIRE),
+    )
+    with pytest.raises(HTTPException) as exc_info:
+        await webhooks.receive_assignment_webhook(
+            str(integration_id), str(uuid.uuid4()), _delivery(headers, body=body)
+        )
+    assert (exc_info.value.status_code, exc_info.value.detail) == (
+        401,
+        "Invalid OpenCTI webhook token",
+    )
+    assert released == ["dedup-key"]
 
 
 # ── Webhooks: every route on the assignment gate, and the Slack channel ─────
@@ -1008,7 +1163,7 @@ _ASSIGNMENT_GATE_SCHEMES = (
     "X-Signature",
 )
 
-_ASSIGNMENT_GATE_ROUTES = ("direct", "flow")
+_ASSIGNMENT_GATE_ROUTES = ("direct", "flow", "legacy")
 
 
 def _presented(scheme: str, value: bytes) -> list[tuple[str, bytes]]:
@@ -1032,12 +1187,18 @@ async def _deliver_to(route: str, monkeypatch, pairs: list[tuple[str, bytes]]) -
     if route == "direct":
         _serve(monkeypatch, SimpleNamespace(trigger_config={"webhook_secret": SECRET}, **owner))
         await webhooks.receive_direct_assignment_webhook(str(uuid.uuid4()), request)
-    else:
+    elif route == "flow":
         from app.services import flow_triggers
 
         monkeypatch.setattr(flow_triggers, "resolve_webhook_trigger", lambda _graph, _path: {"id": "t"})
         _serve(monkeypatch, SimpleNamespace(graph={}, webhook_secret=SECRET, **owner))
         await webhooks.receive_flow_webhook(str(uuid.uuid4()), "inbound", request)
+    else:
+        _serve(
+            monkeypatch,
+            SimpleNamespace(id=uuid.uuid4(), trigger_config={"path": "inbound", "webhook_secret": SECRET}),
+        )
+        await webhooks.receive_webhook(str(uuid.uuid4()), "inbound", request)
 
 
 @pytest.mark.parametrize("value", list(_REFUSED_VALUES.values()), ids=list(_REFUSED_VALUES))

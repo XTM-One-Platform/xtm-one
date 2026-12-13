@@ -859,7 +859,8 @@ async def import_presentation_package(
     for an import that then fails are left to the caller's transaction (the
     ``FileAttachment`` rows roll back with it).
     """
-    from app.services.presentation_spec import MAX_SLIDE_CAP, keep_stored_logo_labels
+    from app.services.presentation_legacy import keep_stored_logo_labels
+    from app.services.presentation_spec import MAX_SLIDE_CAP
     from app.services.presentations import resolve_default_template_id, save_presentation
     from app.services.template_package import remap_asset_ids
 

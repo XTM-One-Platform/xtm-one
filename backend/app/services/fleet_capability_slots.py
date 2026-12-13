@@ -290,16 +290,16 @@ def check_not_managed(capability: str, managed: Mapping[str, ManagedSlot] | None
         )
 
 
-def ticketing_target_integrations(behaviors: Any) -> list[str]:
-    """The integration ids the ticket behaviours file through, the Default first, each once (#5153, #5258).
+def ticketing_target_integrations(ticketing: Any) -> list[str]:
+    """The integration ids the ticketing targets file through, legacy default first, each once (#5153).
 
-    *behaviors* is a ``ctem_ticket_behaviors.TicketBehaviors``; an empty list when
-    none is configured: the slot is still managed and reads Not configured.
+    *ticketing* is an ``organization_context.TicketingTarget``; an empty list
+    when none is declared: the slot is still managed and reads Not configured.
     """
-    if behaviors is None:
+    if ticketing is None:
         return []
     out: list[str] = []
-    for target in behaviors.all():
+    for target in ticketing.all_targets():
         integration = (target.integration or "").strip()
         if integration and integration not in out:
             out.append(integration)
@@ -309,7 +309,8 @@ def ticketing_target_integrations(behaviors: Any) -> list[str]:
 def ticketing_managed(ticketing: Any) -> dict[str, ManagedSlot]:
     """``{"ticketing": ManagedSlot}`` always (#5153): the Ticketing slot follows the ticketing targets.
 
-    With no configured behaviour the slot is managed with nothing bound: the fleet row reads Not
+    The legacy single target counts as the default target. With no target at
+    all the slot is managed with nothing bound: the fleet row reads Not
     configured and links to the targets, never a free bind.
     """
     return {
