@@ -682,6 +682,27 @@ interface CtemCaseScoping {
   at: string;
 }
 
+/** One source the agent read for its exposure verdict (#5355), as it wrote it. */
+interface CtemCaseExposureSource {
+  name: string;
+  /** When it was read (ISO-8601), null when not stated. */
+  read_at: string | null;
+  /** The period read ("30 days"), null when not stated. */
+  window: string | null;
+  result: string;
+}
+
+/**
+ * What the agent read for the newest exposure verdict (#5355, `exposure_read_of` in
+ * backend/app/services/ctem_cases_view.py): `recorded` false for a verdict written without it.
+ */
+export interface CtemCaseExposureRead {
+  recorded: boolean;
+  sources: CtemCaseExposureSource[];
+  unreadable: { name: string; reason: string }[];
+  at: string;
+}
+
 /** A detection rule the detection desk drafted on a case (backend ctem_cases_view.detection_rules_of, #5194). */
 export interface CtemCaseDetectionRule {
   /** The detection gap it was drafted for. */
@@ -738,6 +759,8 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   scenario?: CtemCaseScenario | null;
   /** Null before scoping wrote a verdict; absent on an older API. */
   scoping?: CtemCaseScoping | null;
+  /** What was read for that verdict (#5355): null before scoping wrote a verdict. */
+  exposure_read?: CtemCaseExposureRead | null;
   ticketing?: CtemTicketingTarget;
   /** Upgrade cases only: null when no asset runs the product; absent on an API older than #1252. */
   running_versions?: CtemCaseRunningVersions | null;
