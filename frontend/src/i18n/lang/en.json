@@ -24618,5 +24618,11 @@
   "The module refused the load.": "The module refused the load.",
   "The module refused the token.": "The module refused the token.",
   "The module could not be reached.": "The module could not be reached.",
-  "Check its Base URL and token in Integrations.": "Check its Base URL and token in Integrations."
+  "Check its Base URL and token in Integrations.": "Check its Base URL and token in Integrations.",
+  "Fix available": "Fix available",
+  "Weaknesses (CWE)": "Weaknesses (CWE)",
+  "Identity keys": "Identity keys",
+  "Fixed on": "Fixed on",
+  "Security advisory": "Security advisory",
+  "Affected software": "Affected software"
 }

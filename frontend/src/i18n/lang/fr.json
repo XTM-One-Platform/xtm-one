@@ -24618,5 +24618,11 @@
   "The module refused the load.": "Le module a refusé la charge.",
   "The module refused the token.": "Le module a refusé le jeton.",
   "The module could not be reached.": "Le module est injoignable.",
-  "Check its Base URL and token in Integrations.": "Vérifiez son URL de base et son jeton dans Intégrations."
+  "Check its Base URL and token in Integrations.": "Vérifiez son URL de base et son jeton dans Intégrations.",
+  "Fix available": "Correctif disponible",
+  "Weaknesses (CWE)": "Faiblesses (CWE)",
+  "Identity keys": "Clés d'identité",
+  "Fixed on": "Corrigé le",
+  "Security advisory": "Avis de sécurité",
+  "Affected software": "Logiciel affecté"
 }
