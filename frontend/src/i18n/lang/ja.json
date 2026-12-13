@@ -24741,6 +24741,7 @@
   "Input quality": "入力データの品質",
   "{count, plural, one {# CVE is} other {# CVEs are}} linked to this threat by a name match alone: {cves}. Check them before acting on them.": "{count, plural, other {# 件の CVE}} が名前の一致だけでこの脅威に紐付けられています: {cves}。対応前に確認してください。",
   "{cve} (confidence {confidence})": "{cve}（信頼度 {confidence}）",
+  "An intelligence requirement has no {fields}: complete it in Settings so its score can be trusted.": "インテリジェンス要件に {fields} がありません。スコアを信頼できるよう設定で入力してください。",
   "The intelligence requirement {name} has no {fields}: complete it in Settings so its score can be trusted.": "インテリジェンス要件 {name} に {fields} がありません。スコアを信頼できるよう設定で入力してください。",
   "its relevance score reaches the bar, led by {factor} (why now)": "関連度スコアがしきい値に達しており、主な要因は {factor}",
   "the intelligence requirement {pir} qualifies it on its own (why now)": "インテリジェンス要件 {pir} だけで該当する",
