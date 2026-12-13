@@ -27,7 +27,6 @@ from app.services.builtin_tools.ctem_settings import (
     SIGNALS_FIELDS,
     SIGNALS_SETTINGS_TOOL,
     build_ctem_settings_tools,
-    moved_category_line,
 )
 from app.services.organization import profile as oc
 from app.services.organization.profile import OrganizationProfile
@@ -70,13 +69,6 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         return []
 
     monkeypatch.setattr(organization_pirs, "list_rows", _pirs)
-
-    from app.services import ctem_ticket_behaviors as tb
-
-    async def _behaviors(_db: Any, _org: Any) -> list[Any]:
-        return []
-
-    monkeypatch.setattr(tb, "rows", _behaviors)
     return state
 
 
@@ -94,8 +86,7 @@ async def test_the_signals_settings_answer_their_fields_and_the_intelligence_pol
 
 async def test_the_cases_settings_answer_their_fields(world: SimpleNamespace) -> None:
     out = json.loads(await _handler(CASES_SETTINGS_TOOL)())
-    # #5258: the ticket behaviours ride along, the Default first (none stored here).
-    assert set(out) == {*CASES_FIELDS, "ticket_behaviors"} and out["ticket_behaviors"] == []
+    assert set(out) == set(CASES_FIELDS)
     assert out["case_default_owner"] == "a@example.org"
 
 
@@ -140,19 +131,10 @@ async def test_the_inventory_summary_counts_and_lists_the_syncs(
     assert out["syncs"][0]["source"] == "intune" and out["syncs"][0]["last_status"] == "ok"
 
 
-def test_a_moved_category_names_its_tool_and_an_organization_one_does_not() -> None:
-    line = moved_category_line("prioritization_policy")
-    assert line is not None and CASES_SETTINGS_TOOL in line and "[DEPRECATED]" in line
-    assert SIGNALS_SETTINGS_TOOL in (moved_category_line("attack_surface") or "")
-    assert moved_category_line("pirs") is None
-    assert moved_category_line("primary_assets") is None
-    assert set(ctem_settings.MOVED_CATEGORIES) <= {
-        "assets_exposure",
-        "asset_groups",
-        "software",
-        *CASES_FIELDS,
-        *SIGNALS_FIELDS,
-    }
+def test_no_deprecated_category_pointer_is_left() -> None:
+    # #5331: no legacy, a moved category is refused like an unknown one, no pointer answered.
+    assert not hasattr(ctem_settings, "MOVED_CATEGORIES")
+    assert not hasattr(ctem_settings, "moved_category_line")
 
 
 def test_each_tile_serves_its_settings_read() -> None:
