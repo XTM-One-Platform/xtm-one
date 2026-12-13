@@ -79,7 +79,7 @@ async def _redis() -> Any:
 
 async def interval_minutes(db: AsyncSession) -> int:
     """The profile's ``cases_recompute.interval_minutes`` (at least five), else the default."""
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
     from app.services.organizations import get_primary
 
     try:

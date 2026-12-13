@@ -9,7 +9,7 @@ not the stored one; each save is audited with the fields it changed
 (#5187: the version history, the drafts, the chat proposals and the
 first-login setup prompt were removed). ``GET /pirs`` lists the connected
 OpenCTI's PIRs for the PIR picker (administrators). The rules are
-``services/organization_context.py``'s; agents read the same profile
+``services/organization/profile.py``'s; agents read the same profile
 through ``get_organization``.
 """
 
@@ -28,7 +28,7 @@ from app.api.deps import get_current_user, require_admin
 from app.core.database import get_db
 from app.models.organization_context import OrganizationProfileRecord
 from app.models.user import User
-from app.services import organization_context as org_context
+from app.services.organization import profile as org_context
 from app.services.organizations import get_primary as get_primary_organization
 
 router = APIRouter()
@@ -188,8 +188,8 @@ class OrganizationContextInjection(BaseModel):
 
 
 async def _injection(db: AsyncSession) -> OrganizationContextInjection:
-    from app.services.organization_context_categories import available_names
-    from app.services.organization_context_injection import platform_categories, platform_enabled
+    from app.services.organization.categories import available_names
+    from app.services.organization.injection import platform_categories, platform_enabled
 
     return OrganizationContextInjection(
         enabled=await platform_enabled(db),
@@ -217,7 +217,7 @@ async def save_organization_context_injection(
     """Turn the organization summary on or off for every agent that inherits (administrators, audited)."""
     from app.api.v1.platform_settings_helpers import get_platform_settings
     from app.services.audit import log_audit
-    from app.services.organization_context_categories import checked_for_api, normalize_categories
+    from app.services.organization.categories import checked_for_api, normalize_categories
 
     settings_row = await get_platform_settings(db)
     categories = checked_for_api(body.categories) if body.categories is not None else None
@@ -325,9 +325,9 @@ async def _checked_profile(
     on: the records' rows once the profile API no longer writes them.
     """
     from app.services.ctem_ticketing import target_problem
-    from app.services.organization_assets_import import check_links
-    from app.services.organization_context_locks import synced_edit_problems
-    from app.services.organization_opencti_pirs import name_saved_pirs
+    from app.services.inventory.assets_import import check_links
+    from app.services.inventory.locks import synced_edit_problems
+    from app.services.organization.opencti_pirs import name_saved_pirs
 
     problems = check_links(profile if links_against is None else _with_rows(profile, links_against))
     if problems:
@@ -415,7 +415,7 @@ def _with_rows(
 
 async def _rows_owned_by_records(db: AsyncSession, current: OrganizationProfileRecord | None) -> bool:
     """Whether the asset records own the rows (#1543): then a profile save never writes them (#1752)."""
-    from app.services import organization_asset_records as records
+    from app.services.inventory import asset_records as records
 
     organization_id = getattr(current, "organization_id", None) if current is not None else None
     return organization_id is not None and await records.is_imported(db, organization_id)
@@ -619,7 +619,7 @@ async def list_enterprise_knowledge(
     A knowledge base the caller cannot read is named by the label saved with
     the link, never by its own name.
     """
-    from app.services.organization_enterprise_knowledge import linked_knowledge_bases
+    from app.services.organization.enterprise_knowledge import linked_knowledge_bases
 
     row = await org_context.current_version(db)
     profile = org_context.parse_profile(org_context.profile_json(row))
@@ -663,7 +663,7 @@ async def import_organization_assets(
     Rows are upserted by name, rows the file does not name are kept, and the
     primary asset links the file names are added. 422 names a bad file.
     """
-    from app.services import organization_assets_import as assets_import
+    from app.services.inventory import assets_import
 
     content = await file.read(assets_import.MAX_BYTES + 1)
     # Planned on the records' lists (#1543): the stored JSON misses the row writes, and its save would remove them.
@@ -714,7 +714,7 @@ class CanonicalAssetsPage(BaseModel):
 
 async def _built_store(db: AsyncSession) -> uuid.UUID | None:
     """The primary's store built from its current profile, committed when the read had to build it."""
-    from app.services.organization_asset_store import ensure_built
+    from app.services.inventory.asset_store import ensure_built
 
     org = await ensure_built(db)
     await db.commit()
@@ -740,7 +740,7 @@ async def list_canonical_assets(
     Each filter (repeated for several values) keeps the assets holding one of its values; ``group``
     takes asset group ids and keeps the assets one of whose records is a member (#1556).
     """
-    from app.services.organization_asset_store import list_assets
+    from app.services.inventory.asset_store import list_assets
 
     org = await _built_store(db)
     if org is None:
@@ -770,7 +770,7 @@ async def read_asset_facets(
     _user: User = Depends(get_current_user),
 ) -> dict[str, list[dict[str, Any]]]:
     """Each value the asset list filters on with its asset count, given the search and the other filters picked."""
-    from app.services.organization_asset_store import FILTER_FIELDS, asset_facets
+    from app.services.inventory.asset_store import FILTER_FIELDS, asset_facets
 
     org = await _built_store(db)
     if org is None:
@@ -795,10 +795,10 @@ async def read_asset_identity(
 
     Saved with the profile (``asset_identity``, administrators, ``PUT /organization-context``).
     """
-    from app.services import organization_asset_identity as identity
     from app.services.domain_settings import stored_profile
-    from app.services.organization_asset_store import identity_settings
-    from app.services.organization_context import current_version
+    from app.services.inventory import asset_identity as identity
+    from app.services.inventory.asset_store import identity_settings
+    from app.services.organization.profile import current_version
 
     version = await current_version(db, None)
     key_order, precedence = identity_settings(await stored_profile(db, version))
@@ -857,7 +857,7 @@ async def lookup_canonical_assets(
     reads what the inventory list answers him); a key no asset holds is absent.
     """
     from app.services.email import platform_url
-    from app.services.organization_asset_store import find_assets_by_identifier
+    from app.services.inventory.asset_store import find_assets_by_identifier
 
     org = await _built_store(db)
     if org is None:
@@ -883,7 +883,7 @@ async def list_assets_of_software(
     _user: User = Depends(get_current_user),
 ) -> CanonicalAssetsPage:
     """The assets running a software (vendor and version optional), with the version each runs."""
-    from app.services.organization_asset_store import assets_of_software
+    from app.services.inventory.asset_store import assets_of_software
 
     org = await _built_store(db)
     if org is None:
@@ -910,7 +910,7 @@ async def list_organization_software(
     _user: User = Depends(get_current_user),
 ) -> CanonicalAssetsPage:
     """The organization's software (#1495): per software its type, CPE and its state, version and asset counts."""
-    from app.services.organization_software_store import list_software
+    from app.services.inventory.software_store import list_software
 
     org = await _built_store(db)
     if org is None:
@@ -941,7 +941,7 @@ async def list_assets_of_software_version(
     _user: User = Depends(get_current_user),
 ) -> CanonicalAssetsPage:
     """The assets where a software version is present, directly or through a software that depends on it."""
-    from app.services.organization_software_store import assets_of_version
+    from app.services.inventory.software_store import assets_of_version
 
     org = await _built_store(db)
     page = (
@@ -971,7 +971,7 @@ async def export_organization_software(
 ) -> Response:
     """The organization's software as CSV, with the filters of the list (#1495); formula cells neutralised."""
     from app.core.utils import build_content_disposition
-    from app.services.organization_software_store import CSV_COLUMNS, software_csv
+    from app.services.inventory.software_store import CSV_COLUMNS, software_csv
 
     org = await _built_store(db)
     if org is not None:
@@ -1054,7 +1054,7 @@ async def create_organization_software(
     admin: User = Depends(require_admin),
 ) -> dict[str, Any]:
     """Type a software by hand (administrators, audited); 409 when the vendor and product exist, 422 a bad CPE or type."""
-    from app.services.organization_software_store import SoftwareError, create_software
+    from app.services.inventory.software_store import SoftwareError, create_software
 
     org = await _built_store(db)
     if org is None:
@@ -1094,7 +1094,7 @@ async def update_organization_software(
     admin: User = Depends(require_admin),
 ) -> dict[str, Any]:
     """Change a software (administrators, audited); a synced one takes its CPE override only (422 otherwise)."""
-    from app.services.organization_software_store import SoftwareError, update_software
+    from app.services.inventory.software_store import SoftwareError, update_software
 
     org = await _built_store(db)
     if org is None:
@@ -1119,8 +1119,8 @@ async def delete_organization_software(
     admin: User = Depends(require_admin),
 ) -> None:
     """Delete a hand-typed software and its hand attachments (administrators, audited); 422 for a synced one."""
-    from app.services.organization_asset_store import rebuild_from_profile
-    from app.services.organization_software_store import SoftwareError, delete_software
+    from app.services.inventory.asset_store import rebuild_from_profile
+    from app.services.inventory.software_store import SoftwareError, delete_software
 
     org = await _built_store(db)
     if org is None:
@@ -1151,8 +1151,8 @@ async def attach_organization_software(
     admin: User = Depends(require_admin),
 ) -> dict[str, Any]:
     """Attach a hand-typed software to an asset at a version (administrators, audited); kept across rebuilds."""
-    from app.services.organization_asset_store import rebuild_from_profile
-    from app.services.organization_software_store import SoftwareError, attach_software
+    from app.services.inventory.asset_store import rebuild_from_profile
+    from app.services.inventory.software_store import SoftwareError, attach_software
 
     org = await _built_store(db)
     if org is None:
@@ -1187,8 +1187,8 @@ async def detach_organization_software(
     admin: User = Depends(require_admin),
 ) -> None:
     """Remove a hand attachment from an asset (every version when ``version`` is empty; administrators, audited)."""
-    from app.services.organization_asset_store import rebuild_from_profile
-    from app.services.organization_software_store import SoftwareError, detach_software
+    from app.services.inventory.asset_store import rebuild_from_profile
+    from app.services.inventory.software_store import SoftwareError, detach_software
 
     org = await _built_store(db)
     if org is None:
@@ -1220,7 +1220,7 @@ async def get_organization_software(
     _user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     """One software: its versions with asset counts, its installations (searchable by asset name), what it depends on and what uses it."""
-    from app.services.organization_software_store import get_software
+    from app.services.inventory.software_store import get_software
 
     org = await _built_store(db)
     found = (
@@ -1258,7 +1258,7 @@ async def list_asset_decisions(
     _user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     """The administrators' merge and split decisions the store applies, newest first."""
-    from app.services.organization_asset_store import list_decisions
+    from app.services.inventory.asset_store import list_decisions
 
     org = await _built_store(db)
     return {"items": await list_decisions(db, org) if org is not None else []}
@@ -1272,7 +1272,7 @@ async def record_asset_decision(
 ) -> dict[str, Any]:
     """Merge source records into one asset, or keep two apart (administrators, audited)."""
     from app.services.audit import log_audit
-    from app.services.organization_asset_store import DecisionError, decision_dict, record_decision
+    from app.services.inventory.asset_store import DecisionError, decision_dict, record_decision
 
     org = await _built_store(db)
     if org is None:
@@ -1312,7 +1312,7 @@ async def remove_asset_decision(
 ) -> None:
     """Drop a merge or split: the keys decide again (administrators, audited)."""
     from app.services.audit import log_audit
-    from app.services.organization_asset_store import remove_decision
+    from app.services.inventory.asset_store import remove_decision
 
     org = await _built_store(db)
     row = await remove_decision(db, org, decision_id) if org is not None else None
@@ -1379,7 +1379,7 @@ class AssetChangesRestoreRequest(BaseModel):
 
 
 def _record_http_error(exc: Exception) -> HTTPException:
-    from app.services.organization_asset_records import RecordNotFoundError, StaleRowError
+    from app.services.inventory.asset_records import RecordNotFoundError, StaleRowError
 
     if isinstance(exc, RecordNotFoundError):
         return HTTPException(status_code=404, detail=str(exc))
@@ -1434,7 +1434,7 @@ async def create_asset_record(
     admin: User = Depends(require_admin),
 ) -> dict[str, Any]:
     """Add one asset by hand (administrators, audited); 422 names the bad field or the missing group."""
-    from app.services import organization_asset_records as records
+    from app.services.inventory import asset_records as records
 
     org = await _write_org(db)
     try:
@@ -1455,7 +1455,7 @@ async def upsert_asset_records(
     admin: User = Depends(require_admin),
 ) -> dict[str, Any]:
     """Create or update up to 10,000 rows by ``(source, external_id)``; only the rows that differ are written."""
-    from app.services import organization_asset_records as records
+    from app.services.inventory import asset_records as records
 
     org = await _write_org(db)
     try:
@@ -1479,7 +1479,7 @@ async def update_asset_record(
     admin: User = Depends(require_admin),
 ) -> dict[str, Any]:
     """Change one asset record (administrators, audited); 409 on a stale ``If-Match``, 422 on a synced field."""
-    from app.services import organization_asset_records as records
+    from app.services.inventory import asset_records as records
 
     org = await _write_org(db)
     changes = body.model_dump()
@@ -1506,7 +1506,7 @@ async def delete_asset_record(
     admin: User = Depends(require_admin),
 ) -> Response:
     """Delete one asset record (administrators, audited); its identity cluster alone is re-matched."""
-    from app.services import organization_asset_records as records
+    from app.services.inventory import asset_records as records
 
     org = await _write_org(db)
     try:
@@ -1534,7 +1534,7 @@ async def bulk_update_asset_records(
     One lock and one cluster refresh for the whole selection; a record that refuses the change (a field its sync
     sends) is answered in ``refused`` with its reason, the others are written.
     """
-    from app.services import organization_asset_records as records
+    from app.services.inventory import asset_records as records
 
     org = await _write_org(db)
     try:
@@ -1565,7 +1565,7 @@ async def bulk_delete_asset_records(
     admin: User = Depends(require_admin),
 ) -> dict[str, Any]:
     """Delete up to 1,000 asset records in one call (an id of another organization is skipped)."""
-    from app.services import organization_asset_records as records
+    from app.services.inventory import asset_records as records
 
     org = await _write_org(db)
     try:
@@ -1587,7 +1587,7 @@ async def get_asset_record(
     _user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     """One asset record with its row version (what ``If-Match`` takes)."""
-    from app.services import organization_asset_records as records
+    from app.services.inventory import asset_records as records
 
     org = await _built_store(db)
     if org is None:
@@ -1604,7 +1604,7 @@ async def list_asset_groups(
     _user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     """Every asset group with its id, row version and asset count (what the row APIs take)."""
-    from app.services import organization_asset_records as records
+    from app.services.inventory import asset_records as records
 
     org = await _built_store(db)
     return {"items": await records.groups_out(db, org) if org is not None else []}
@@ -1617,7 +1617,7 @@ async def create_asset_group(
     admin: User = Depends(require_admin),
 ) -> dict[str, Any]:
     """Add an asset group (administrators, audited); the records that name it join it."""
-    from app.services import organization_asset_records as records
+    from app.services.inventory import asset_records as records
 
     org = await _write_org(db)
     try:
@@ -1640,7 +1640,7 @@ async def update_asset_group(
     admin: User = Depends(require_admin),
 ) -> dict[str, Any]:
     """Change an asset group (administrators, audited); 409 on a stale ``If-Match``."""
-    from app.services import organization_asset_records as records
+    from app.services.inventory import asset_records as records
 
     org = await _write_org(db)
     try:
@@ -1670,7 +1670,7 @@ async def delete_asset_group(
     admin: User = Depends(require_admin),
 ) -> Response:
     """Delete an asset group; its assets stay and lose the group (each change logged)."""
-    from app.services import organization_asset_records as records
+    from app.services.inventory import asset_records as records
 
     org = await _write_org(db)
     try:
@@ -1692,7 +1692,7 @@ async def get_asset_group(
     _user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     """One asset group (#1556): its row, its distinct asset count and the members its source named but the inventory lacks."""
-    from app.services import organization_asset_records as records
+    from app.services.inventory import asset_records as records
 
     org = await _built_store(db)
     if org is None:
@@ -1718,7 +1718,7 @@ async def list_asset_group_members(
     Pass the last item's ``name_key`` and ``id`` as ``after_name`` and ``after_id``
     for the next page; ``next`` is null on the last one.
     """
-    from app.services import organization_asset_records as records
+    from app.services.inventory import asset_records as records
 
     org = await _built_store(db)
     if org is None:
@@ -1802,8 +1802,8 @@ async def list_asset_group_findings(
 ) -> dict[str, Any]:
     """One page of the exposure findings on every inventory asset of one asset group (#5204), joined on the link."""
     from app.services import exposure_finding_assets
-    from app.services import organization_asset_records as records
-    from app.services.organization_asset_store import assets_in_groups
+    from app.services.inventory import asset_records as records
+    from app.services.inventory.asset_store import assets_in_groups
 
     await _findings_reader(db, user)
     org = await _built_store(db)
@@ -1839,7 +1839,7 @@ async def list_primary_asset_link_counts(
     the primary assets table shows them; the profile's ``asset_names`` holds
     only the names a person typed.
     """
-    from app.services import organization_asset_records as records
+    from app.services.inventory import asset_records as records
 
     org = await _built_store(db)
     if org is None:
@@ -1927,7 +1927,7 @@ async def set_primary_asset_asset_links(
     admin: User = Depends(require_admin),
 ) -> dict[str, Any]:
     """Replace the assets and groups a primary asset covers; 422 names the ones that match nothing."""
-    from app.services import organization_asset_records as records
+    from app.services.inventory import asset_records as records
 
     org = await _write_org(db)
     current = await org_context.current_version(db)
@@ -1965,7 +1965,7 @@ async def list_asset_changes(
     _admin: User = Depends(require_admin),
 ) -> dict[str, Any]:
     """The asset and group change log, newest first (one record or group with *entity_id*); page with *before_id*."""
-    from app.services import organization_asset_records as records
+    from app.services.inventory import asset_records as records
 
     org = await _built_store(db)
     items = (
@@ -1983,7 +1983,7 @@ async def restore_asset_changes(
     admin: User = Depends(require_admin),
 ) -> dict[str, Any]:
     """Undo record changes by id: a delete comes back, an update gets its old fields, a create goes."""
-    from app.services import organization_asset_records as records
+    from app.services.inventory import asset_records as records
 
     org = await _write_org(db)
     try:
@@ -2031,7 +2031,7 @@ async def import_asset_sbom(
     """
     from app.services import sbom_parser
     from app.services.audit import log_audit
-    from app.services.organization_asset_store import SbomImportError, import_sbom
+    from app.services.inventory.asset_store import SbomImportError, import_sbom
 
     data = await file.read(sbom_parser.MAX_BYTES + 1)
     org = await _built_store(db)
@@ -2081,7 +2081,7 @@ async def effective_asset_owners(
     (a person's full name and email, a team's name and member count, #5152) so a reader without the
     user directory or the groups list still sees who owns the asset.
     """
-    from app.services import organization_asset_owners as owners
+    from app.services.inventory import asset_owners as owners
 
     org = await _built_store(db)
     if org is None:
@@ -2100,7 +2100,7 @@ async def asset_group_owner(
 
     Every inventory reader reads it, administrator or not.
     """
-    from app.services import organization_asset_owners as owners
+    from app.services.inventory import asset_owners as owners
 
     org = await _built_store(db)
     if org is None:
@@ -2114,7 +2114,7 @@ async def unresolved_asset_owners(
     _admin: User = Depends(require_admin),
 ) -> dict[str, Any]:
     """The suggested owner texts no user or group matched, for an administrator to map (#5150)."""
-    from app.services import organization_asset_owners as owners
+    from app.services.inventory import asset_owners as owners
 
     org = await _built_store(db)
     return {"items": await owners.unresolved_owners(db, org) if org is not None else []}
@@ -2159,8 +2159,8 @@ async def set_asset_owner(
 ) -> dict[str, Any]:
     """Set or clear the owner of an asset (by canonical key) or an asset group (by id) (#5150; administrators)."""
     from app.models.organization_asset_owner import SUBJECT_KINDS
-    from app.services import organization_asset_owners as owners
     from app.services.audit import log_audit
+    from app.services.inventory import asset_owners as owners
 
     if subject_kind not in SUBJECT_KINDS:
         raise HTTPException(status_code=422, detail=f"subject_kind must be one of {', '.join(SUBJECT_KINDS)}")
@@ -2212,8 +2212,8 @@ async def get_canonical_asset(
     (an OpenCRQ record needs its tenant too, #4659).
     """
     from app.services.ctem_crypto_store import components_for_asset
-    from app.services.organization_asset_links import has_source, module_bases, opencrq_tenant, with_record_urls
-    from app.services.organization_asset_store import get_asset
+    from app.services.inventory.asset_links import has_source, module_bases, opencrq_tenant, with_record_urls
+    from app.services.inventory.asset_store import get_asset
 
     org = await _built_store(db)
     found = (
@@ -2250,7 +2250,7 @@ async def sync_organization_context_with_opencrq(
     A dry run answers the plan; ``apply`` saves the next profile version and
     writes the criticalities to OpenCRQ. 409 when OpenCRQ cannot be read.
     """
-    from app.services.organization_context_opencrq import run_sync
+    from app.services.inventory.opencrq_primary_assets import run_sync
 
     try:
         plan, errors = await run_sync(
@@ -2284,7 +2284,7 @@ async def list_organization_pirs(
     not connected or without PIRs answers an empty list and the reason, and
     the form keeps the ids typed by hand.
     """
-    from app.services.organization_opencti_pirs import backfill_pir_names, list_pirs
+    from app.services.organization.opencti_pirs import backfill_pir_names, list_pirs
 
     pirs, unavailable, opencti_url = await list_pirs(db, user_id=admin.id)
     if pirs:
@@ -2374,7 +2374,7 @@ async def get_intelligence_policy(
     _user: User = Depends(get_current_user),
 ) -> IntelligencePolicyResponse:
     """The stored OpenCTI PIRs with the policy on each (#2435), enabled first, searchable, paged."""
-    from app.services.organization_pirs import list_rows
+    from app.services.organization.pirs import list_rows
 
     rows = await list_rows(db)
     needle = search.strip().casefold()
@@ -2399,7 +2399,7 @@ async def patch_intelligence_policy_pir(
     from datetime import UTC, datetime
 
     from app.models.organization_pir import OrganizationPir
-    from app.services.organization_pirs import PirPolicyError, apply_edit
+    from app.services.organization.pirs import PirPolicyError, apply_edit
 
     row = await db.get(OrganizationPir, row_id)
     if row is None:
@@ -2423,7 +2423,7 @@ async def refresh_intelligence_policy(
     The background refresh does it hourly. An OpenCTI that could not be read
     is answered in ``errors`` with the reason, never silently.
     """
-    from app.services.organization_pirs import list_rows, refresh_all
+    from app.services.organization.pirs import list_rows, refresh_all
 
     result = await refresh_all(db, acting_user_id=admin.id)
     await db.commit()
@@ -2512,7 +2512,7 @@ async def list_organization_import_sources(
     admin: User = Depends(require_admin),
 ) -> ImportSourcesResponse:
     """Which platform can feed each profile section for this administrator, and why not (#11780)."""
-    from app.services import organization_context_import as imp
+    from app.services.inventory import platform_import as imp
 
     statuses = await imp.source_statuses(db, user_id=admin.id)
     sections = [
@@ -2584,7 +2584,7 @@ async def list_organization_import_options(
     admin: User = Depends(require_admin),
 ) -> ImportFilterOptionsResponse:
     """The values each import filter offers in that platform, so the dialog picks instead of typing (#11886)."""
-    from app.services import organization_context_import as imp
+    from app.services.inventory import platform_import as imp
 
     found = await imp.filter_options(db, user_id=admin.id, section=section, source=source)
     return ImportFilterOptionsResponse(
@@ -2607,7 +2607,7 @@ async def apply_organization_import(
     The import dialog starts a background job instead (``POST /import/jobs``, #5216);
     this call stays for the short reads that wait on their answer (the OpenAEV group refresh).
     """
-    from app.services import organization_import_jobs as jobs
+    from app.services.inventory import import_jobs as jobs
 
     try:
         outcome = await jobs.apply_import(
@@ -2672,7 +2672,7 @@ async def start_organization_import(
     the administrator when it ends. A run of the same section and source in progress is answered as is
     (``started`` false): two never overlap.
     """
-    from app.services import organization_import_jobs as jobs
+    from app.services.inventory import import_jobs as jobs
 
     try:
         job, started = await jobs.start(
@@ -2696,7 +2696,7 @@ async def retry_organization_import(
     admin: User = Depends(require_admin),
 ) -> ImportJobResponse:
     """Run the last import of *section* from *source* again, with its filters and choices (#5216 Retry)."""
-    from app.services import organization_import_jobs as jobs
+    from app.services.inventory import import_jobs as jobs
 
     try:
         job, started = await jobs.retry(admin, section=section, source=source)
@@ -2718,7 +2718,7 @@ async def list_organization_imports(
     reader: User = Depends(_import_jobs_reader),
 ) -> list[ImportJobResponse]:
     """The platform imports of the last day, newest first (#5216): running ones with their progress."""
-    from app.services import organization_import_jobs as jobs
+    from app.services.inventory import import_jobs as jobs
 
     answers = [ImportJobResponse(**job) for job in await jobs.list_jobs()]
     if not reader.is_admin:
@@ -2822,7 +2822,7 @@ def _run_as_name(owner: Any, *, admin: bool) -> str | None:
 
 
 async def _sync_response(db: AsyncSession, row: Any, *, admin: bool = True) -> OrganizationSyncResponse:
-    from app.services import organization_context_sync as osync
+    from app.services.inventory import sync as osync
 
     owner = await db.get(User, row.owner_user_id) if row.owner_user_id else None
     running = await osync.running_since(row.id)
@@ -2865,7 +2865,7 @@ async def _apply_sync_body(db: AsyncSession, row: Any, body: OrganizationSyncReq
     as the administrator who saved it, as before.
     """
     from app.services import module_run_as
-    from app.services import organization_context_sync as osync
+    from app.services.inventory import sync as osync
 
     fields = body.model_dump(exclude={"run_as_user_id"})
     owner_id = admin.id
@@ -2900,8 +2900,8 @@ async def list_organization_sync_directions(
     admin: User = Depends(require_admin),
 ) -> list[SyncDirectionSupport]:
     """Per section and platform, the directions a sync may take and why outbound is not offered (#1134 S3)."""
-    from app.services import organization_context_import as imp
-    from app.services import organization_context_outbound as outbound
+    from app.services.inventory import outbound
+    from app.services.inventory import platform_import as imp
 
     return [
         SyncDirectionSupport(
@@ -2940,7 +2940,7 @@ async def list_organization_syncs(
     reader: User = Depends(require_sync_reader),
 ) -> list[OrganizationSyncResponse]:
     """The scheduled syncs, global first (#11913); *scope* keeps one location's sections (#1134 S2)."""
-    from app.services import organization_context_sync as osync
+    from app.services.inventory import sync as osync
 
     return [await _sync_response(db, row, admin=reader.is_admin) for row in await osync.all_syncs(db, scope)]
 
@@ -2953,8 +2953,8 @@ async def create_organization_sync(
 ) -> OrganizationSyncResponse:
     """Keep one section in sync with one platform on a schedule, or schedule them all (#11913)."""
     from app.models.organization_context import OrganizationContextSync
-    from app.services import organization_context_sync as osync
     from app.services.audit import log_audit
+    from app.services.inventory import sync as osync
 
     if body.section == osync.ALL_SECTIONS and await osync.global_sync_exists(db):
         raise HTTPException(status_code=409, detail="A Sync all schedule exists already: edit it.")
@@ -3060,7 +3060,7 @@ async def _save_rows_plan(
     db: AsyncSession, admin: User, *, source: str, mode: str, sync: Any = None
 ) -> dict[str, Any] | None:
     """Purge or release a source's rows (one sync's when *sync* is given) as a new version; the caller commits."""
-    from app.services import organization_context_sources as osources
+    from app.services.inventory import sources as osources
 
     # The asset lists come from the records (#1543): a plan on the stored JSON would re-save stale lists.
     _current, base = await org_context.current_profile(db)
@@ -3106,7 +3106,7 @@ async def preview_organization_sync_rows(
     admin: User = Depends(require_admin),
 ) -> RowsPlanResponse:
     """What deleting a sync with *mode* would do to the rows it wrote; nothing saved (#1276)."""
-    from app.services import organization_context_sources as osources
+    from app.services.inventory import sources as osources
 
     row = await _sync_or_404(db, sync_id)
     _current, base = await org_context.current_profile(db)
@@ -3139,7 +3139,7 @@ async def organization_sync_history(
     _reader: User = Depends(require_sync_reader),
 ) -> list[SyncHistoryEntry]:
     """The last runs of a sync that changed the profile or failed, and its saves, newest first (#1276)."""
-    from app.services import organization_context_sources as osources
+    from app.services.inventory import sources as osources
 
     await _sync_or_404(db, sync_id)
     return [SyncHistoryEntry(**entry) for entry in await osources.sync_history(db, sync_id, limit=limit)]
@@ -3165,8 +3165,8 @@ async def list_organization_sources(
     _reader: User = Depends(require_sync_reader),
 ) -> list[OrganizationSourceResponse]:
     """Every source of rows of the profile, with its kind, name, rows per field and syncs (#1276)."""
-    from app.services import organization_context_sources as osources
-    from app.services import organization_context_sync as osync
+    from app.services.inventory import sources as osources
+    from app.services.inventory import sync as osync
 
     _current, base = await org_context.current_profile(db)
     syncs = await osync.all_syncs(db, scope)
@@ -3185,7 +3185,7 @@ async def preview_organization_source_rows(
     admin: User = Depends(require_admin),
 ) -> RowsPlanResponse:
     """What purging or releasing every row of *source* would do; nothing saved (#1276)."""
-    from app.services import organization_context_sources as osources
+    from app.services.inventory import sources as osources
 
     _current, base = await org_context.current_profile(db)
     try:
@@ -3241,8 +3241,8 @@ async def run_organization_sync(
     The answer carries ``queued`` (or ``running_since`` when a run of it is already in progress); the page
     follows the row until its run ends. A disabled or paused sync is refused (409).
     """
-    from app.services import organization_context_sync as osync
     from app.services.audit import log_audit
+    from app.services.inventory import sync as osync
 
     row = await _sync_or_404(db, sync_id)
     if not row.enabled or row.paused_reason:

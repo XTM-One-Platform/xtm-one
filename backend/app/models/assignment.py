@@ -444,7 +444,7 @@ class Assignment(Base):
 
     # Organization summary in the run's system prompt (#11533): "inherit"
     # follows the agent, then the platform; "always" or "off" wins over both
-    # (``services/organization_context_injection.py``).
+    # (``services/organization/injection.py``).
     organization_context_mode: Mapped[str] = mapped_column(
         String(10), nullable=False, default="inherit", server_default="inherit"
     )

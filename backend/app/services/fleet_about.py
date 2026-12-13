@@ -119,7 +119,7 @@ async def evaluate_prerequisites(
     if not prerequisites:
         return []
     from app.api.v1.helpers import get_user_group_ids
-    from app.services.organization_context import current_version, hydrated_profile, parse_profile
+    from app.services.organization.profile import current_version, hydrated_profile, parse_profile
 
     if group_ids is None:
         group_ids = await get_user_group_ids(db, user.id)
@@ -142,7 +142,7 @@ async def evaluate_prerequisites(
                 except ValueError:
                     profile = parse_profile(None)
             if check == AI_TARGETS_CHECK:
-                from app.services.organization_context import ai_target_assets
+                from app.services.organization.profile import ai_target_assets
 
                 met = cache[check] = bool(ai_target_assets(profile))
             else:
@@ -394,8 +394,8 @@ async def _ticketing_destination(db: AsyncSession) -> tuple[str, Check] | None:
     Reads the project (Jira) or assignment group (ServiceNow) on the system with the
     integration's credential, through ``ctem_ticketing.check_target`` (#2887).
     """
-    from app.services import organization_context as oc
     from app.services.ctem_ticketing import check_target
+    from app.services.organization import profile as oc
 
     try:
         row = await oc.current_version(db)

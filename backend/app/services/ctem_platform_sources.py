@@ -371,8 +371,8 @@ async def _spec(
         spec = {**spec, "pir_subset": sorted(pir_ids)}
     if spec.get("organization_context"):
         from app.services import opencti_trigger_provisioning as prov
-        from app.services import organization_context as org_context
-        from app.services.organization_pirs import overlay_profile
+        from app.services.organization import profile as org_context
+        from app.services.organization.pirs import overlay_profile
 
         row = await org_context.current_version(db)
         profile = org_context.parse_profile(org_context.profile_json(row)) if row is not None else None
@@ -393,8 +393,8 @@ async def pir_path_selections(db: Any) -> dict[str, list[str]]:
     from sqlalchemy import select
 
     from app.models.organization_pir import OrganizationPir
-    from app.services import organization_context as org_context
     from app.services.ctem_signal_sources import PIR_PATHS, pir_selection
+    from app.services.organization import profile as org_context
 
     row = await org_context.current_version(db)
     profile = await org_context.settings_profile(db, row)

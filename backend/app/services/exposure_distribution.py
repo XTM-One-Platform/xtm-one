@@ -104,7 +104,7 @@ def _opencrq_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
 
 
 def _opencti_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
-    from app.services import organization_context_opencti_outbound as octi
+    from app.services.inventory import outbound_opencti as octi
 
     if not octi.pushes_findings(filters):
         return None
@@ -170,7 +170,7 @@ def _opencrq_on(filters: Mapping[str, Any]) -> bool:
 
 
 def _opencti_on(filters: Mapping[str, Any]) -> bool:
-    from app.services import organization_context_opencti_outbound as octi
+    from app.services.inventory import outbound_opencti as octi
 
     return octi.pushes_findings(filters)
 

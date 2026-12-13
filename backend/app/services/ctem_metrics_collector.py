@@ -1141,8 +1141,8 @@ async def _funnel_scope(db: AsyncSession | None, stack: list[dict[str, Any]]) ->
     from datetime import UTC, datetime
 
     from app.services import ctem_primary_assets
-    from app.services import organization_context as org_context
     from app.services.ctem_funnel import funnel_scope
+    from app.services.organization import profile as org_context
 
     try:
         row, profile = await org_context.current_profile(db)
@@ -1219,8 +1219,8 @@ async def _organization_software(db: AsyncSession | None) -> list[dict[str, Any]
     """
     if db is None:
         return []
-    from app.services import organization_context as org_context
-    from app.services import organization_software_store as software_store
+    from app.services.inventory import software_store
+    from app.services.organization import profile as org_context
 
     try:
         row = await org_context.current_version(db)
@@ -1239,7 +1239,7 @@ async def _profile_asset_rows(db: AsyncSession | None) -> tuple[list[Any], list[
     """The primary organization profile's ``(assets, asset groups)``, ``None`` when it holds no asset."""
     if db is None:
         return None
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     try:
         row, profile = await org_context.current_profile(db)  # assets from the records (#1543)
@@ -1277,8 +1277,8 @@ async def _inventory_exposed_labels(
     if db is None or not stack:
         return None
     from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware
-    from app.services import organization_context as org_context
-    from app.services.organization_software_store import display_name
+    from app.services.inventory.software_store import display_name
+    from app.services.organization import profile as org_context
 
     inst = OrganizationAssetSoftware
     try:

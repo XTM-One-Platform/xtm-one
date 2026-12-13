@@ -867,8 +867,8 @@ async def ticketing_target(db: AsyncSession, now: datetime) -> list[CheckResult]
     first Mobilize instead of as a stalled case. No target, no credential or an
     unreachable system records nothing for itself; a target no longer declared closes out.
     """
-    from app.services import organization_context as oc
     from app.services.ctem_ticketing import check_target
+    from app.services.organization import profile as oc
 
     check_id = "xtm_one.ticketing_target"
     row = await oc.current_version(db)

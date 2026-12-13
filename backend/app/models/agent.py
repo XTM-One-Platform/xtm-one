@@ -712,7 +712,7 @@ class Agent(Base):
     # Organization summary in the system prompt (#11533): "inherit" follows
     # the platform setting, "always" or "off" overrides it; an assignment's
     # own explicit mode wins over this one
-    # (``services/organization_context_injection.py``).
+    # (``services/organization/injection.py``).
     organization_context_mode: Mapped[str] = mapped_column(
         String(10), nullable=False, default="inherit", server_default="inherit"
     )

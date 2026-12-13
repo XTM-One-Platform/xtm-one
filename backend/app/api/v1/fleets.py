@@ -961,8 +961,8 @@ async def _connected_integrations(
 
 async def _managed_capabilities(db: AsyncSession) -> dict[str, Any]:
     """The capabilities another surface writes (#5153): Ticketing always follows the ticketing targets."""
-    from app.services import organization_context as org_context
     from app.services.fleet_capability_slots import ticketing_managed
+    from app.services.organization import profile as org_context
 
     current = await org_context.current_version(db)
     if current is None:
@@ -3840,9 +3840,9 @@ async def get_fleet_run_estimate(
     """
     from app.models.organization import Organization
     from app.services import organizations as orgs
-    from app.services.organization_context import scoped_organizations
-    from app.services.organization_opencti import opencti_gql
-    from app.services.organization_run_cap import ESTIMATE_DAYS, estimate_runs
+    from app.services.organization.opencti import opencti_gql
+    from app.services.organization.profile import scoped_organizations
+    from app.services.organization.run_cap import ESTIMATE_DAYS, estimate_runs
 
     fleet = await _manageable_fleet(db, user, fleet_id, action="read the run estimate of")
     if organization_ids:
@@ -3938,7 +3938,7 @@ async def get_ctem_loop_setup_status(
     from app.services import fleet_setup_status as status_mod
     from app.services.fleet_autonomy import effective_gates, effective_level, gate_waits
     from app.services.fleet_views import opt_in_state
-    from app.services.organization_context import current_version, settings_profile, software_count
+    from app.services.organization.profile import current_version, settings_profile, software_count
 
     if not (user.is_admin and app_settings.is_xtm_one):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required")

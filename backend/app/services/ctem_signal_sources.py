@@ -586,7 +586,7 @@ async def excluded_sources(db: AsyncSession, organization_id: Any) -> dict[str, 
     Read by every system recording point (listeners, PIR playbook, the scheduled
     passes) before it records: an excluded source records nothing on that path.
     """
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     try:
         routed = await routed_maps(db, organization_id)
@@ -636,7 +636,7 @@ async def routed_maps(
         connected.setdefault(provider, set()).add(OAUTH_DEFAULT_INTEGRATION)
     flags = {(ref.provider, ref.integration_id): paused for ref, paused in sources.items()}
     excluded, taken_off = maps_from_routes(routes, flags, connected)
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     version = await org_context.current_version(db, organization_id)
     profile = await org_context.settings_profile(db, version)
@@ -703,7 +703,7 @@ def parse_excluded_integrations(profile: Any) -> dict[str, set[str]]:
 
 async def excluded_integrations(db: AsyncSession, organization_id: Any) -> dict[str, set[str]]:
     """The integrations taken off each source in the organization's current profile; ``{}`` on a read failure."""
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     try:
         routed = await routed_maps(db, organization_id)
@@ -940,7 +940,7 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
     from app.api.v1.helpers import integration_visible_filter
     from app.models.integration import Integration
     from app.services import ctem_evidence_health as evidence_health
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
     from app.services.organizations import get_primary
 
     providers = {s.provider for sources in PATH_SOURCES.values() for s in sources}
@@ -1059,7 +1059,7 @@ async def measuring_sources(db: AsyncSession) -> list[str]:
     OAuth default app counts as a connected provider (its webhook route delivers with no integration).
     """
     from app.models.oauth_default import OAuthDefault
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     providers = tuple(sorted({s.provider for p in MEASURING_PATHS for s in PATH_SOURCES.get(p, ())}))
     connected = set(await platform_connected_ids(db, providers))

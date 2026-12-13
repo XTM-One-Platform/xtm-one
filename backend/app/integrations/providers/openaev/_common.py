@@ -2286,7 +2286,7 @@ async def inventory_group_source_id(group_ref: str) -> str | None:
     if not re.fullmatch(r"[0-9a-fA-F-]{36}", text):
         return None
     from app.core.database import async_session
-    from app.services.organization_inventory_query import group_source_id
+    from app.services.inventory.query import group_source_id
 
     try:
         async with async_session() as db:

@@ -143,22 +143,22 @@ IDENTITY_ONLY_REFUSAL = (
 
 
 def _identity_only() -> bool:
-    from app.services.organization_context import identity_only
+    from app.services.organization.profile import identity_only
 
     return identity_only()
 
 
 def records_busy_message() -> str:
     """The organization asset lock's busy text (#4190), one text with the records module."""
-    from app.services.organization_asset_records import BUSY_MESSAGE
+    from app.services.inventory.asset_records import BUSY_MESSAGE
 
     return BUSY_MESSAGE
 
 
 def _run_sync_failure(exc: BaseException) -> str:
     """The answer of a run_inventory_sync call that raised (#4190): busy, transient, or the class named."""
-    from app.services import organization_context_sync as osync
-    from app.services.organization_asset_records import OrganizationAssetsBusyError
+    from app.services.inventory import sync as osync
+    from app.services.inventory.asset_records import OrganizationAssetsBusyError
 
     if isinstance(exc, OrganizationAssetsBusyError):
         return f"Not queued: busy, {exc}. Nothing was changed."
@@ -191,7 +191,7 @@ def build_organization_context_write_tools(
             return REFUSAL
         from app.core.database import async_session
         from app.models.user import User
-        from app.services import organization_profile_changes as profile_changes
+        from app.services.organization import profile_changes
 
         try:
             author = uuid.UUID(str(user_id))
@@ -245,7 +245,7 @@ def build_organization_context_write_tools(
     async def _save_rows(
         db: Any, person: Any, profile: Any, field: str, source: str, basis: str, version_label: str
     ) -> int:
-        from app.services import organization_context as org_context
+        from app.services.organization import profile as org_context
 
         sources = {field: {"source": f"agent:{agent_name}"[:300] if agent_name else source, "basis": basis[:500]}}
         row = await org_context.save_version(
@@ -272,8 +272,8 @@ def build_organization_context_write_tools(
         import json
 
         from app.core.database import async_session
-        from app.services import organization_context as org_context
-        from app.services import organization_context_rows as org_rows
+        from app.services.inventory import rows as org_rows
+        from app.services.organization import profile as org_context
 
         if _identity_only():
             return IDENTITY_ONLY_REFUSAL
@@ -283,7 +283,7 @@ def build_organization_context_write_tools(
                 if person is None:
                     return REFUSAL
                 if section in org_rows.SOURCED_SECTIONS:
-                    from app.services import organization_asset_records as records
+                    from app.services.inventory import asset_records as records
 
                     org = await records.ensure_records(db)
                     if org is not None:  # no profile yet: the profile path below creates the organization
@@ -301,7 +301,7 @@ def build_organization_context_write_tools(
                             apply,
                         )
                 if section in org_rows.SOFTWARE_SECTIONS:
-                    from app.services.organization_asset_store import ensure_built
+                    from app.services.inventory.asset_store import ensure_built
 
                     org = await ensure_built(db)
                     if org is not None:  # no profile yet: the profile path below creates the organization
@@ -345,8 +345,8 @@ def build_organization_context_write_tools(
         """The software since #1495: new rows become hand-typed Software entities, existing ones are kept."""
         import json
 
-        from app.services import organization_context_rows as org_rows
-        from app.services import organization_software_store as software_store
+        from app.services.inventory import rows as org_rows
+        from app.services.inventory import software_store
 
         if mode != "upsert":
             raise org_rows.RowError(
@@ -402,9 +402,9 @@ def build_organization_context_write_tools(
         """Attach or detach a hand-typed software on assets at a version (#4025), the asset page's Add software."""
         import json
 
-        from app.services import organization_context_rows as org_rows
-        from app.services import organization_software_store as software_store
-        from app.services.organization_asset_store import rebuild_from_profile
+        from app.services.inventory import rows as org_rows
+        from app.services.inventory import software_store
+        from app.services.inventory.asset_store import rebuild_from_profile
 
         org_rows.check_call("software", "manual", len(rows))
         planned: list[dict[str, Any]] = []
@@ -483,8 +483,8 @@ def build_organization_context_write_tools(
         """Assets and asset groups since #1543: planned against the records, written row by row (no version)."""
         import json
 
-        from app.services import organization_asset_records as records
-        from app.services import organization_context_rows as org_rows
+        from app.services.inventory import asset_records as records
+        from app.services.inventory import rows as org_rows
 
         src = source.strip().lower()
         if mode == "upsert":
@@ -572,8 +572,8 @@ def build_organization_context_write_tools(
         import json
 
         from app.core.database import async_session
-        from app.services import organization_context as org_context
-        from app.services import organization_context_import as imp
+        from app.services.inventory import platform_import as imp
+        from app.services.organization import profile as org_context
 
         if _identity_only():
             return IDENTITY_ONLY_REFUSAL
@@ -654,7 +654,7 @@ def build_organization_context_write_tools(
         import json
 
         from app.core.database import async_session
-        from app.services import organization_context_sync as osync
+        from app.services.inventory import sync as osync
 
         try:
             async with async_session() as db:
@@ -684,8 +684,8 @@ def build_organization_context_write_tools(
         from app.core.database import async_session
         from app.models.organization_context import OrganizationContextSync
         from app.services import module_run_as
-        from app.services import organization_context_sync as osync
         from app.services.audit import log_audit
+        from app.services.inventory import sync as osync
 
         if _identity_only():
             return IDENTITY_ONLY_REFUSAL
@@ -762,8 +762,8 @@ def build_organization_context_write_tools(
 
         from app.core.database import async_session
         from app.models.organization_context import OrganizationContextSync
-        from app.services import organization_context_sync as osync
         from app.services.audit import log_audit
+        from app.services.inventory import sync as osync
 
         if _identity_only():
             return IDENTITY_ONLY_REFUSAL
@@ -856,8 +856,8 @@ def build_organization_context_write_tools(
 
         from app.core.database import async_session
         from app.models.organization_context import OrganizationContextSync
-        from app.services import organization_context_sync as osync
         from app.services.audit import log_audit
+        from app.services.inventory import sync as osync
 
         try:
             wanted = uuid.UUID(str(sync_id))
@@ -935,12 +935,12 @@ def build_organization_context_write_tools(
     executor.register(ORGANIZATION_UPDATE_SYNC_TOOL, _update_sync)
     _apply = {"type": "boolean", "description": "false (default): preview only. true: save the change."}
     # The platforms and formats are declared by the services, never named here (invariant 18).
-    from app.services.organization_context_import import SECTION_SOURCES
-    from app.services.organization_context_rows import ROW_FORMATS, ROW_SECTIONS
+    from app.services.inventory.platform_import import SECTION_SOURCES
+    from app.services.inventory.rows import ROW_FORMATS, ROW_SECTIONS
 
     _import_sources = sorted({s for sources in SECTION_SOURCES.values() for s in sources})
     _section = {"type": "string", "enum": list(ROW_SECTIONS)}
-    from app.services.organization_context_sync import ALL_SECTIONS, SYNCABLE_SECTIONS
+    from app.services.inventory.sync import ALL_SECTIONS, SYNCABLE_SECTIONS
 
     definitions = [
         ToolDefinition(
@@ -1131,7 +1131,7 @@ def build_organization_context_write_tools(
     # The former names answer for one release (#5188): the same handler, never offered.
     definitions = [dataclasses.replace(d, aliases=(*d.aliases, *former_names(d.name))) for d in definitions]
     # The tools a platform service of the profile declares (#1676): named and run there, wired here generically.
-    from app.services.organization_context_agent_tools import declared_organization_tools
+    from app.services.organization.agent_tools import declared_organization_tools
 
     for definition, handler in declared_organization_tools(
         admin=_admin, refusal=REFUSAL, shared_context_clause=SHARED_CONTEXT_CLAUSE

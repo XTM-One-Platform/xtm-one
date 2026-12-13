@@ -189,7 +189,7 @@ CASE_ID_HINT = "case_id is the id list_ctem_cases answers, or its first 8+ chara
 
 def case_id_shape_error(value: object, name: str = "case_id") -> str:
     """``""`` when *value* is a full case id or an 8+ hex prefix, else the refusal (#4245); reads nothing."""
-    from app.services.organization_asset_store import id_prefix
+    from app.services.inventory.asset_store import id_prefix
 
     text = str(value or "").strip()
     if _uuid(text) is not None or id_prefix(text) is not None:
@@ -1912,7 +1912,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
 
     async def _opencrq_readable(db: AsyncSession) -> bool:
         """Whether the acting user may read OpenCRQ figures (the option figures are left out otherwise)."""
-        from app.services.organization_context_opencrq import _opencrq_connection
+        from app.services.inventory.opencrq_primary_assets import _opencrq_connection
 
         try:
             return not isinstance(await _opencrq_connection(db, str(scope)), str)
@@ -1959,14 +1959,14 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         return gate_waits(level, gate), f"{by}, {source}", effective_level(level)
 
     async def _approval_threshold(db: AsyncSession, org_id: uuid.UUID | None) -> float | None:
-        from app.services import organization_context as org_context
+        from app.services.organization import profile as org_context
 
         row = await org_context.current_version(db, org_id)
         return org_context.parse_profile(org_context.profile_json(row)).risk_appetite.approval_threshold
 
     async def _currency(db: AsyncSession, org_id: uuid.UUID | None) -> str:
         """The organization profile's currency the option figures read in (#1598); empty when it names none."""
-        from app.services import organization_context as org_context
+        from app.services.organization import profile as org_context
 
         try:
             row = await org_context.current_version(db, org_id)
@@ -1978,7 +1978,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
     async def _figure_currency(db: AsyncSession, org_id: uuid.UUID | None, given: str) -> Any:
         """The figures' currency (*given*, else the profile's) and its reference rate into the profile's (#3068)."""
         from app.services import ctem_remediation_decision as decision_rules
-        from app.services import organization_context as org_context
+        from app.services.organization import profile as org_context
 
         profile = await _currency(db, org_id)
         rate = None

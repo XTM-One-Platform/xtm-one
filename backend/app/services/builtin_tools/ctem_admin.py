@@ -568,7 +568,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         """Read the ticketing priority map, its defaults and the project's priorities; set it when given (#3079)."""
         from app.core.database import async_session
         from app.services import ctem_ticketing as ticketing
-        from app.services import organization_context as org_context
+        from app.services.organization import profile as org_context
 
         wanted: dict[str, str] | None = None
         if priority_map is not None:

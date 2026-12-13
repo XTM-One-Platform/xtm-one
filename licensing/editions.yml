@@ -461,8 +461,8 @@ ee:
   - backend/app/services/inbound_claims.py
   - backend/app/services/ci_red_claims.py
   - backend/app/services/mail_send_guard.py
-  - backend/app/services/organization_events.py
-  - backend/app/services/organization_run_cap.py
+  - backend/app/services/organization/events.py
+  - backend/app/services/organization/run_cap.py
   - backend/app/services/*trigger_provisioning.py
   - backend/app/services/opencrq_job_events.py
   - backend/app/services/graph_event_subscriptions.py
@@ -579,16 +579,16 @@ ee:
   - backend/app/api/v1/custom_dashboards.py
   - backend/app/api/v1/dashboard_*.py
   - backend/app/api/v1/schemas/custom_dashboard.py
-  - backend/app/services/organization_profile_changes.py  # the agent field changes of the organization_context group (#5187)
-  - backend/app/services/organization_context_agent_tools.py  # the profile's platform tools of the organization_context group
-  - backend/app/services/organization_context_categories.py  # the organization context in each agent's prompt
-  - backend/app/services/organization_context_injection.py
+  - backend/app/services/organization/profile_changes.py  # the agent field changes of the organization_context group (#5187)
+  - backend/app/services/organization/agent_tools.py  # the profile's platform tools of the organization_context group
+  - backend/app/services/organization/categories.py  # the organization context in each agent's prompt
+  - backend/app/services/organization/injection.py
   - frontend/src/components/organization-context-*-select.tsx
   - frontend/src/pages/settings/OrganizationContextInjectionCard.tsx
   # Assets and exposure, prioritization policy and enterprise knowledge (#11543): the CTEM
   # agents preload them and enterprise knowledge searches knowledge bases for agents.
-  - backend/app/services/organization_assets_import.py
-  - backend/app/services/organization_enterprise_knowledge.py
+  - backend/app/services/inventory/assets_import.py
+  - backend/app/services/organization/enterprise_knowledge.py
   - frontend/src/pages/settings/OrganizationAssetsImportDialog.tsx
   - frontend/src/pages/settings/OrganizationExposureCards.tsx
   - frontend/src/pages/settings/OrganizationOutsideLensCard.tsx  # CTEM-26 outside lens settings (#1140)
@@ -730,7 +730,9 @@ mixed:
   - backend/app/llm  # to confirm (product): "to decide" in #5493
   - backend/app/models
   - backend/app/services
+  - backend/app/services/inventory  # the inventory (#5251): its agent-facing CSV import is EE
   - backend/app/services/openapi_import
+  - backend/app/services/organization  # Settings > Organization (#5251): its agent-facing parts are EE
   - frontend/src
   - frontend/src/components
   - frontend/src/components/auth
@@ -781,6 +783,7 @@ ce:
   - backend/app/integrations/providers/virustotal  # a connector
   - backend/app/integrations/providers/wordsmith  # a connector
   - backend/app/integrations/providers/workramp  # a connector
+  - backend/app/services/inventory/connectors  # the inventory sources, one module per platform (#5251)
   - backend/app/services/vault
   - backend/app/static
   - frontend/src/assets

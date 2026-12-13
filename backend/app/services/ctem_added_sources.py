@@ -360,12 +360,12 @@ def pass_runs_on(
 
 async def _pass_runs_on(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, set[str]]:
     from app.services import ctem_evidence_health as evidence_health
-    from app.services import organization_context as org_context
     from app.services.ctem_signal_sources import (
         ATTACK_SURFACE_PROVIDERS,
         EVIDENCE_HEALTH_PROVIDERS,
         platform_connected_ids,
     )
+    from app.services.organization import profile as org_context
 
     platform = await platform_connected_ids(db, ATTACK_SURFACE_PROVIDERS + EVIDENCE_HEALTH_PROVIDERS)
     version = await org_context.current_version(db, organization_id)
