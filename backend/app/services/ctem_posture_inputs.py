@@ -158,7 +158,8 @@ async def posture_inputs_stamp(db: AsyncSession | None) -> str | None:
         row = await org_context.current_version(db)
         if row is None:
             return None
-        raw = row.profile if isinstance(row.profile, Mapping) else {}
+        # The whole profile: its typed software rows live in the inventory table since #5251 S4b.
+        raw = org_context.profile_json(row)
         organization_id = row.organization_id
         if organization_id is not None and await records.is_imported(db, organization_id):
             assets, groups = await _record_values(db, organization_id, cap=org_context.PROFILE_ASSET_CAP)

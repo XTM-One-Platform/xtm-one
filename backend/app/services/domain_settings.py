@@ -152,13 +152,26 @@ async def stored_fields(db: Any, organization_id: object) -> dict[str, Any]:
         return {}
 
 
-async def overlay[P: BaseModel](db: Any, organization_id: object, profile: P) -> P:
-    """*profile* (an organization profile model) with the domain fields its settings tables hold (#5251 S2b).
+async def held_fields(db: Any, organization_id: object) -> dict[str, Any]:
+    """Every profile field stored outside the profile JSON for *organization_id*.
 
-    The tables are the source of these fields; a field no table holds keeps the profile's value.
-    A stored value the model refuses is left out (logged), never a failed read.
+    The settings tables' fields (:func:`stored_fields`) and the inventory lists of
+    ``services/inventory_entries`` (#5251 S4b): what :func:`attach` and :func:`overlay` lay over
+    the stored profile JSON. ``{}`` when none.
     """
-    return apply(profile, await stored_fields(db, organization_id), organization_id)
+    from app.services.inventory_entries import stored_lists
+
+    return {**await stored_fields(db, organization_id), **await stored_lists(db, organization_id)}
+
+
+async def overlay[P: BaseModel](db: Any, organization_id: object, profile: P) -> P:
+    """*profile* (an organization profile model) with the fields stored outside its JSON (#5251 S2b, S4b).
+
+    The settings tables and the inventory table are the source of these fields; a field none
+    holds keeps the profile's value. A stored value the model refuses is left out (logged),
+    never a failed read.
+    """
+    return apply(profile, await held_fields(db, organization_id), organization_id)
 
 
 def apply[P: BaseModel](profile: P, held: Mapping[str, Any], organization_id: object = None) -> P:
@@ -181,8 +194,13 @@ SETTINGS_FIELDS: frozenset[str] = frozenset(field for fields in DOMAIN_FIELDS.va
 
 
 def without_settings(values: Mapping[str, Any]) -> dict[str, Any]:
-    """*values* (a dumped profile) without the fields of the settings tables: what ``organization_profiles`` stores (#5251 S2c)."""
-    return {key: value for key, value in values.items() if key not in SETTINGS_FIELDS}
+    """*values* (a dumped profile) without the fields of the settings and inventory tables (#5251 S2c, S4b).
+
+    What ``organization_profiles`` stores: the organization's own fields.
+    """
+    from app.services.inventory_entries import ENTRY_FIELDS
+
+    return {key: value for key, value in values.items() if key not in SETTINGS_FIELDS and key not in ENTRY_FIELDS}
 
 
 def remember(row: Any, held: Mapping[str, Any]) -> None:
@@ -199,12 +217,12 @@ async def attach(db: Any, row: Any) -> Any:
     profile (a writer basing its save on it, the agent block, the contract check) needs it.
     """
     if row is not None:
-        remember(row, await stored_fields(db, getattr(row, "organization_id", None)))
+        remember(row, await held_fields(db, getattr(row, "organization_id", None)))
     return row
 
 
 async def stored_profile(db: Any, row: Any) -> dict[str, Any]:
-    """The raw stored profile JSON of *row* with the domain fields of its settings tables laid over it.
+    """The raw stored profile JSON of *row* with the fields of the settings and inventory tables laid over it.
 
     For a reader of the raw JSON (no model validation): ``{}`` when *row* is ``None``.
     """
@@ -212,7 +230,7 @@ async def stored_profile(db: Any, row: Any) -> dict[str, Any]:
         return {}
     raw = getattr(row, "profile", None)
     base = dict(raw) if isinstance(raw, Mapping) else {}
-    return {**base, **await stored_fields(db, getattr(row, "organization_id", None))}
+    return {**base, **await held_fields(db, getattr(row, "organization_id", None))}
 
 
 async def write_from_profile(

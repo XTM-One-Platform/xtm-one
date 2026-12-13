@@ -21,9 +21,16 @@ the JSON copy was stale since the import. Before the import the lists stay (the
 import reads them). Downgrade leaves them out: the former code reads the
 records once imported and never the JSON copy.
 
-Downgrade writes each settings row back into its organization's profile JSON
-(the settings win over a key the profile still holds), then drops the three
-tables.
+The inventory lists the profile JSON held (``primary_assets``, ``software``,
+``shipped_products``) move to ``inventory_entries`` (``models/inventory_entries.py``,
+#5251 S4b): one row per entry, in the list's order, its row copied as stored.
+An organization whose entries of a kind exist keeps them (a re-run copies
+nothing twice). Once copied (or empty), the key leaves the profile JSON.
+
+Downgrade writes each list of ``inventory_entries`` back into its
+organization's profile JSON, in order, and each settings row back into its
+organization's profile JSON (the settings win over a key the profile still
+holds), then drops the four tables.
 
 Revision ID: s5251domset01
 Revises: f5242fkey01
@@ -101,6 +108,46 @@ _STRIP_LISTS = """
 #: The profile lists the asset records own (``services/organization_context.RECORD_LIST_FIELDS``).
 RECORD_LIST_FIELDS: tuple[str, ...] = ("assets_exposure", "asset_groups")
 
+#: The profile list each inventory entry kind comes from, and the key its name is read from
+#: (``services/inventory_entries.ENTRY_KINDS``).
+ENTRY_KINDS: dict[str, tuple[str, str]] = {
+    "primary_assets": ("primary_asset", "name"),
+    "software": ("software", "product"),
+    "shipped_products": ("shipped_product", "product"),
+}
+
+_ENTRIES = "inventory_entries"
+
+# The rows of one profile list become entries of its kind, in order, unless that kind is already there.
+_COPY_ENTRIES = """
+    INSERT INTO inventory_entries (id, organization_id, kind, position, name, data, created_at, updated_at)
+    SELECT gen_random_uuid(), p.organization_id, :kind, e.ord,
+           left(btrim(COALESCE(e.value ->> :name_key, '')), 200), e.value, p.created_at, p.updated_at
+    FROM organization_profiles p,
+         jsonb_array_elements(CASE WHEN jsonb_typeof(p.profile -> :field) = 'array'
+                                   THEN p.profile -> :field ELSE '[]'::jsonb END) WITH ORDINALITY AS e(value, ord)
+    WHERE p.organization_id = :org AND jsonb_typeof(e.value) = 'object'
+      AND NOT EXISTS (SELECT 1 FROM inventory_entries x WHERE x.organization_id = p.organization_id AND x.kind = :kind)
+"""
+
+# Then the list leaves the profile JSON: once its entries exist, or when it holds nothing.
+_STRIP_ENTRIES = """
+    UPDATE organization_profiles p SET profile = p.profile - CAST(:field AS text)
+    WHERE p.organization_id = :org AND jsonb_typeof(p.profile -> :field) = 'array'
+      AND (jsonb_array_length(p.profile -> :field) = 0
+           OR EXISTS (SELECT 1 FROM inventory_entries x WHERE x.organization_id = p.organization_id AND x.kind = :kind))
+"""
+
+# Downgrade: the entries of one kind written back as the profile list, in order.
+_COPY_ENTRIES_BACK = """
+    UPDATE organization_profiles p
+    SET profile = p.profile || jsonb_build_object(CAST(:field AS text), (
+        SELECT jsonb_agg(x.data ORDER BY x.position) FROM inventory_entries x
+        WHERE x.organization_id = p.organization_id AND x.kind = :kind))
+    WHERE p.organization_id = :org
+      AND EXISTS (SELECT 1 FROM inventory_entries x WHERE x.organization_id = p.organization_id AND x.kind = :kind)
+"""
+
 # Downgrade: the settings row merged back over its organization's profile.
 _COPY_BACK = """
     UPDATE organization_profiles p SET profile = p.profile || s.settings
@@ -166,6 +213,36 @@ def strip_record_lists(conn: sa.engine.Connection) -> int:
     return _per_organization(conn, _STRIP_LISTS, _PROFILES, keys=list(RECORD_LIST_FIELDS))
 
 
+def copy_inventory_entries(conn: sa.engine.Connection) -> dict[str, int]:
+    """Each profile's primary assets, software and shipped products into ``inventory_entries``; rows per list."""
+    if not _has_table(conn, _PROFILES) or not _has_table(conn, _ENTRIES):
+        return {}
+    return {
+        field: _per_organization(conn, _COPY_ENTRIES, _ENTRIES, field=field, kind=kind, name_key=name_key)
+        for field, (kind, name_key) in ENTRY_KINDS.items()
+    }
+
+
+def strip_inventory_lists(conn: sa.engine.Connection) -> dict[str, int]:
+    """The inventory lists removed from each profile once copied (or empty); profiles written per list."""
+    if not _has_table(conn, _PROFILES) or not _has_table(conn, _ENTRIES):
+        return {}
+    return {
+        field: _per_organization(conn, _STRIP_ENTRIES, _ENTRIES, field=field, kind=kind)
+        for field, (kind, _name_key) in ENTRY_KINDS.items()
+    }
+
+
+def copy_inventory_entries_back(conn: sa.engine.Connection) -> dict[str, int]:
+    """Each kind of ``inventory_entries`` written back as its profile list; profiles written per list."""
+    if not _has_table(conn, _PROFILES) or not _has_table(conn, _ENTRIES):
+        return {}
+    return {
+        field: _per_organization(conn, _COPY_ENTRIES_BACK, _ENTRIES, field=field, kind=kind)
+        for field, (kind, _name_key) in ENTRY_KINDS.items()
+    }
+
+
 def copy_settings_back(conn: sa.engine.Connection) -> dict[str, int]:
     """Each settings row merged back into its organization's profile JSON; rows written per table."""
     if not _has_table(conn, _PROFILES):
@@ -197,26 +274,55 @@ def _create(table: str) -> None:
     op.create_index(f"uq_{table}_organization_id", table, ["organization_id"], unique=True)
 
 
+def _create_entries() -> None:
+    op.create_table(
+        _ENTRIES,
+        sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
+        sa.Column(
+            "organization_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("organizations.id", ondelete="CASCADE", name=f"fk_{_ENTRIES}_organization_id"),
+            nullable=False,
+        ),
+        sa.Column("kind", sa.String(20), nullable=False),
+        sa.Column("position", sa.Integer(), nullable=False),
+        sa.Column("name", sa.String(200), nullable=False, server_default=""),
+        sa.Column("data", postgresql.JSONB(), nullable=False, server_default=sa.text("'{}'::jsonb")),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
+        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
+    )
+    op.create_index(
+        f"uq_{_ENTRIES}_position", _ENTRIES, ["organization_id", "kind", "position"], unique=True
+    )
+    op.create_index(f"ix_{_ENTRIES}_name", _ENTRIES, ["organization_id", "kind", "name"])
+
+
 def upgrade() -> None:
     conn = op.get_bind()
     missing = [table for table in DOMAIN_FIELDS if not _has_table(conn, table)]
-    if missing:
+    entries_missing = not _has_table(conn, _ENTRIES)
+    if missing or entries_missing:
         terminate_lock_holders(conn, "organizations")
         set_lock_timeout(conn)
         for table in missing:
             _create(table)
+        if entries_missing:
+            _create_entries()
     # Commits the CREATE TABLEs first: each organization's copy is its own short transaction.
     with op.get_context().autocommit_block():
         copy_profile_settings(op.get_bind())
         strip_profile_settings(op.get_bind())
         strip_record_lists(op.get_bind())
+        copy_inventory_entries(op.get_bind())
+        strip_inventory_lists(op.get_bind())
 
 
 def downgrade() -> None:
     with op.get_context().autocommit_block():
+        copy_inventory_entries_back(op.get_bind())
         copy_settings_back(op.get_bind())
     conn = op.get_bind()
-    for table in DOMAIN_FIELDS:
+    for table in (_ENTRIES, *DOMAIN_FIELDS):
         if _has_table(conn, table):
             terminate_lock_holders(conn, table)
             set_lock_timeout(conn)

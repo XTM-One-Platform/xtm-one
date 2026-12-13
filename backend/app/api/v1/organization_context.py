@@ -1886,7 +1886,7 @@ async def get_primary_asset(
     entry = next(
         (
             dict(j)
-            for j in ((current.profile or {}) if current else {}).get("primary_assets") or []
+            for j in org_context.profile_json(current).get("primary_assets") or []
             if isinstance(j, dict) and " ".join(str(j.get("name") or "").split()).casefold() == wanted
         ),
         None,
@@ -1933,7 +1933,8 @@ async def set_primary_asset_asset_links(
     current = await org_context.current_version(db)
     pa_rows = {
         str(j.get("name") or "").strip().lower()
-        for j in ((current.profile or {}) if current else {}).get("primary_assets") or []
+        for j in org_context.profile_json(current).get("primary_assets") or []
+        if isinstance(j, dict)
     }
     if primary_asset.strip().lower() not in pa_rows:
         raise HTTPException(status_code=404, detail=f"No primary asset is named '{primary_asset}'")

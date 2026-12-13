@@ -94,6 +94,7 @@ import app.models.integration
 import app.models.integration_openapi_spec
 import app.models.integration_user_credential
 import app.models.intent
+import app.models.inventory_entries
 import app.models.investigation
 import app.models.investigation_pack
 import app.models.knowledge_base

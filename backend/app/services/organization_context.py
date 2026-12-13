@@ -2118,6 +2118,7 @@ async def save_version(
     ).scalar_one_or_none()
     check_revision(expected_revision, row)
     from app.services.domain_settings import attach, remember, without_settings, write_from_profile
+    from app.services.inventory_entries import write_from_profile as write_inventory_entries
 
     # The whole stored profile, the settings tables' fields included (#5251 S2c): what the save is judged against.
     stored = profile_json(await attach(db, row)) if row is not None else None
@@ -2159,14 +2160,16 @@ async def save_version(
         db.add(row)
     else:
         row.revision = next_revision
-    # #5251 S2c: the signals, exposure policy and cases settings are stored in their own tables alone;
-    # the profile JSON keeps the organization's own fields.
+    # #5251 S2c, S4b: the signals, exposure policy and cases settings and the inventory lists (primary
+    # assets, software, shipped products) are stored in their own tables alone; the profile JSON keeps
+    # the organization's own fields.
     row.profile = without_settings(stored_dump)
     row.source = source
     row.sources = merged_sources
     row.author_user_id = author_user_id
     await db.flush()
     await write_from_profile(db, organization_id, profile, author_user_id=author_user_id)
+    await write_inventory_entries(db, organization_id, profile)
     remember(
         row,
         {key: value for key, value in dumped.items() if key not in row.profile and key not in RECORD_LIST_FIELDS},

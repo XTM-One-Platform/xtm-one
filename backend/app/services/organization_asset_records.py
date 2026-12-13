@@ -354,7 +354,7 @@ async def ensure_records(db: AsyncSession, organization_id: uuid.UUID | None = N
     writes one ``import`` change, then builds the canonical store from the
     records. The caller commits.
     """
-    from app.services.organization_context import current_version
+    from app.services.organization_context import current_version, profile_json
 
     version = await current_version(db, organization_id)
     org = version.organization_id if version is not None else organization_id
@@ -367,7 +367,8 @@ async def ensure_records(db: AsyncSession, organization_id: uuid.UUID | None = N
     if await is_imported(db, org):  # another writer imported while this one waited
         await _catch_up(db, org, version)
         return org
-    profile = dict(version.profile or {}) if version is not None else {}
+    # The whole profile: its primary assets live in the inventory table since #5251 S4b.
+    profile = profile_json(version) if version is not None else {}
     groups: list[dict[str, Any]] = []
     for position, raw in enumerate(profile.get("asset_groups") or []):
         if not isinstance(raw, Mapping):
