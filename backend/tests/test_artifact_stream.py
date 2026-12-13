@@ -250,6 +250,67 @@ async def test_report_without_sink_is_a_no_op_and_sink_errors_never_raise():
     assert not tool_call_deltas_wanted()
 
 
+async def test_code_interpreter_code_streams_as_a_python_working_view():
+    events: list[dict] = []
+    clock = _Clock()
+
+    async def sink(payload):
+        events.append(payload)
+
+    tracker = ArtifactStreamTracker(sink, clock=clock)
+    code = 'rows = ["a,b"]\nopen("out.csv", "w").write("\\n".join(rows))\n'
+    for frag in _fragments(json.dumps({"code": code, "timeout": 30})):
+        clock.now += 0.3
+        await tracker.on_delta("ci", "code_interpreter", frag)
+    await tracker.finish()
+
+    assert events
+    assert {ev["kind"] for ev in events} == {"working"}
+    assert {ev["language"] for ev in events} == {"python"}
+    assert {ev["tool"] for ev in events} == {"code_interpreter"}
+    assert _rebuild(events) == code
+    assert events[-1]["done"] is True
+
+
+async def test_edit_marks_the_named_file_updating_once_then_done():
+    events: list[dict] = []
+    clock = _Clock()
+
+    async def sink(payload):
+        events.append(payload)
+
+    tracker = ArtifactStreamTracker(sink, clock=clock)
+    args = json.dumps({"file_id": "report.md", "edits": [{"find": "a" * 200, "replace": "b" * 200}]})
+    for frag in _fragments(args):
+        clock.now += 0.3
+        await tracker.on_delta("ed", "edit_file_content", frag)
+    await tracker.finish()
+
+    assert [(ev["kind"], ev["file"], ev["done"]) for ev in events] == [
+        ("updating", "report.md", False),
+        ("updating", "report.md", True),
+    ]
+
+
+async def test_artifact_saved_is_emitted_for_text_files_only():
+    from app.tools.artifact_stream import ARTIFACT_SAVED_EVENT, report_artifact_saved
+    from app.tools.tool_events import bind_tool_event_sink, reset_tool_event_sink
+
+    frames: list[dict] = []
+
+    async def sink(frame):
+        frames.append(frame)
+
+    binding = bind_tool_event_sink(sink, tool_name="code_interpreter", iteration=1, timeout=30)
+    try:
+        await report_artifact_saved("f1", "out.csv", 120)
+        await report_artifact_saved("f2", "chart.png", 120)
+        await report_artifact_saved("f3", "huge.md", ARTIFACT_MAX_CHARS + 1)
+    finally:
+        reset_tool_event_sink(binding)
+    assert [(f["event"], f["file_id"], f["language"]) for f in frames] == [(ARTIFACT_SAVED_EVENT, "f1", "csv")]
+
+
 def test_anthropic_streams_the_input_of_document_tools_eagerly():
     """#5248: without ``eager_input_streaming`` the API buffers a parameter
     and the panel got an 11 KB document in one burst after 37 s."""

@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 from app.core.utils import format_exception_message, safe_uuid
 from app.services import docx_render, pdf_render
+from app.tools.artifact_stream import report_artifact_saved
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult, register_produced_file
 
 from ._shared import (
@@ -884,6 +885,8 @@ def build_code_interpreter_tool(
                 continue
             produced.append(file_ref)
             markers.append(f"[[FILE:{file_ref.file_id}]]")
+            # A text file the code wrote opens in the panel as it returns (#5248).
+            await report_artifact_saved(file_ref.file_id, filename.strip(), len(raw))
 
         if not produced:
             return text
@@ -2217,6 +2220,8 @@ def build_generate_file_tool(
         )
         new_ref = FileRef.from_attachment(file_att)
         register_produced_file(file_context, new_ref)
+        # The open artifact switches to this version now, not at the reply's end (#5248).
+        await report_artifact_saved(new_ref.file_id, new_name, len(raw_bytes))
         summary = "\n".join(f"- {line}" for line in account)
         return ToolResult(
             tool_call_id="",
