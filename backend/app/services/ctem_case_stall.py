@@ -44,7 +44,7 @@ from __future__ import annotations
 import logging
 import os
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -118,15 +118,23 @@ def waiting_on(case_id: str, gate_keys: Iterable[str], timer_keys: Iterable[str]
     return NOBODY
 
 
-def reminder_action(payload: object) -> str | None:
-    """The step a loop reminder defers, from its payload's ``action`` (else ``note``, ``reason``), capped; ``None`` when none."""
+def reminder_action(payload: object, clean: Callable[[str], str | None] | None = None) -> str | None:
+    """The step a loop reminder defers, from its payload's ``action`` (else ``note``, ``reason``), capped; ``None`` when none.
+
+    *clean* runs on the whole text BEFORE the cap (#5284): a cap first can cut an id in two and leave a
+    fragment no cleaner recognises ("(case -cf50-4999-a896-e789201...").
+    """
     if not isinstance(payload, dict):
         return None
     for field in NEXT_CHECK_ACTION_FIELDS:
         value = payload.get(field)
         if isinstance(value, str) and value.strip():
-            text = " ".join(value.split())
-            if len(text) > NEXT_CHECK_ACTION_MAX:
+            text: str | None = " ".join(value.split())
+            if clean is not None:
+                text = clean(text or "")
+                if not text:
+                    return None
+            if text and len(text) > NEXT_CHECK_ACTION_MAX:
                 text = text[: NEXT_CHECK_ACTION_MAX - 3].rstrip() + "..."
             return text
     return None
@@ -138,7 +146,12 @@ def _iso(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def next_check_of(due_at: object, payload: object, sla_due_at: object = None) -> dict[str, Any] | None:
+def next_check_of(
+    due_at: object,
+    payload: object,
+    sla_due_at: object = None,
+    clean: Callable[[str], str | None] | None = None,
+) -> dict[str, Any] | None:
     """``{kind: "time", due_at, action, after_sla}`` for one armed reminder (#4309); ``None`` without a due time.
 
     ``after_sla``: the reminder falls after the case's SLA due date, so the deferral lands past the breach.
@@ -153,7 +166,7 @@ def next_check_of(due_at: object, payload: object, sla_due_at: object = None) ->
             after = datetime.fromisoformat(due) > datetime.fromisoformat(sla)
         except ValueError:
             after = False
-    return {"kind": TIME, "due_at": due, "action": reminder_action(payload), "after_sla": after}
+    return {"kind": TIME, "due_at": due, "action": reminder_action(payload, clean), "after_sla": after}
 
 
 async def armed_reminders(db: AsyncSession, case_ids: Iterable[object]) -> dict[str, tuple[datetime, dict[str, Any]]]:
@@ -210,12 +223,12 @@ async def with_next_check(db: AsyncSession, rows: list[dict[str, Any]]) -> None:
         armed = reminders.get(str(row.get("id")))
         if armed is None:
             continue
-        check = next_check_of(armed[0], armed[1], row.get("sla_due_at"))
-        if check is not None:
-            from app.services.ctem_case_header_text import header_text
+        from app.services.ctem_case_header_text import header_text
 
-            # The header draws the step in plain words (#5284): no id, no internal step of the loop.
-            check["action"] = header_text(check.get("action"))
+        # The header draws the step in plain words (#5284): no id, no internal step of the loop, cleaned
+        # on the whole text before the cap so no id is cut in two.
+        check = next_check_of(armed[0], armed[1], row.get("sla_due_at"), header_text)
+        if check is not None:
             row["next_check"] = check
 
 

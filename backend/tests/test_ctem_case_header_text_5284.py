@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -59,6 +60,22 @@ def test_an_internal_step_is_no_header_text() -> None:
         header_text("Re-read the Office build in Microsoft Defender XDR")
         == "Re-read the Office build in Microsoft Defender XDR"
     )
+
+
+def test_a_long_next_check_is_cleaned_before_the_cap() -> None:
+    """A step longer than the cap with an id at its end: the id never survives as a cut fragment (UX r2 self-check)."""
+    from app.services import ctem_case_stall as stall
+
+    hosts = ", ".join(f"fs-paris-{i:02d}" for i in range(1, 12))
+    action = f"Re-read the SMB build of {hosts} in Microsoft Defender XDR, read-only (case {uuid.uuid4()})"
+    assert len(action) > stall.NEXT_CHECK_ACTION_MAX
+    check = stall.next_check_of(datetime.now(UTC), {"action": action}, None, header_text)
+    assert check is not None
+    text = check["action"]
+    assert len(text) <= stall.NEXT_CHECK_ACTION_MAX
+    assert "(case" not in text
+    assert re.search(r"[0-9a-f]{4}-[0-9a-f]{4}", text) is None
+    assert stall.reminder_action({"action": "collect the task result"}, header_text) is None
 
 
 def test_needs_rewrite_and_refusal() -> None:
