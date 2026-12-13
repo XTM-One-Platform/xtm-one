@@ -3,27 +3,23 @@ former Concierge routes; the former ``/api/v1/concierge`` prefix is gone
 (#5257: no deprecated alias in the release).
 
 Pinned here: every Health route template exists under the new prefix only,
-and ``DeprecatedAliasMiddleware`` (kept for the organization-context split of
-#5253, which removes its own use) marks an answer under a former prefix and
-nothing else.
+and the deprecated-alias middleware is gone (#5257): no former prefix is
+answered or marked.
 """
 
 from __future__ import annotations
 
-import pytest
 from fastapi.routing import APIRoute
-from starlette.applications import Starlette
-from starlette.responses import PlainTextResponse
-from starlette.routing import Route
 from starlette.testclient import TestClient
 
+import app.main as main_module
 from app.api.v1 import (
     platform_health,
     platform_health_companion,
     platform_health_cycles,
     platform_health_findings,
 )
-from app.main import HEALTH_API_PREFIX, DeprecatedAliasMiddleware, application
+from app.main import HEALTH_API_PREFIX, application
 
 FORMER_PREFIX = "/api/v1/concierge"
 
@@ -56,25 +52,5 @@ def test_the_former_prefix_is_not_found():
     assert "deprecation" not in response.headers
 
 
-def _client() -> TestClient:
-    async def ok(request):
-        return PlainTextResponse("ok")
-
-    app = Starlette(routes=[Route("/api/v1/{rest:path}", ok)])
-    return TestClient(DeprecatedAliasMiddleware(app, aliases={"/api/v1/old": "/api/v1/new"}))
-
-
-@pytest.mark.parametrize("suffix", ["/name", "/pets/owl/spritesheet"])
-def test_an_answer_under_an_alias_is_marked_deprecated(suffix):
-    response = _client().get("/api/v1/old" + suffix)
-
-    assert response.headers["deprecation"] == "true"
-    assert response.headers["link"].endswith(f'/api/v1/new{suffix}>; rel="successor-version"')
-
-
-@pytest.mark.parametrize("path", ["/api/v1/new/name", "/api/v1/oldx/name", "/api/v1/agents"])
-def test_other_answers_are_not_marked(path):
-    response = _client().get(path)
-
-    assert "deprecation" not in response.headers
-    assert "link" not in response.headers
+def test_the_deprecated_alias_middleware_is_gone() -> None:
+    assert not hasattr(main_module, "DeprecatedAliasMiddleware")

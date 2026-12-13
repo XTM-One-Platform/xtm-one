@@ -402,6 +402,38 @@ async def group_owner(db: AsyncSession, organization_id: uuid.UUID, group_id: uu
     return {**live.as_dict(), **labels.get(live, {}), "origin": row.origin if row is not None else BY_PERSON}
 
 
+async def group_owners(
+    db: AsyncSession, organization_id: uuid.UUID, group_ids: Iterable[uuid.UUID]
+) -> dict[str, dict[str, Any] | None]:
+    """The owner set on each asset group, with its name (#5310), keyed by group id; ``None`` when unset or gone.
+
+    The batched :func:`group_owner` of a list page: one query for the rows, one per kind for the names. Every id
+    asked is answered, so a group with no owner reads ``None`` and never falls back to a synced text.
+    """
+    keys = sorted({str(g) for g in group_ids})
+    if not keys:
+        return {}
+    rows = (
+        await db.execute(
+            select(OrganizationAssetOwner).where(
+                OrganizationAssetOwner.organization_id == organization_id,
+                OrganizationAssetOwner.subject_kind == FROM_GROUP,
+                OrganizationAssetOwner.subject_key.in_(keys),
+            )
+        )
+    ).scalars()
+    by_key = {row.subject_key: row for row in rows}
+    refs = {(FROM_GROUP, key): _ref(by_key[key]) if key in by_key else None for key in keys}
+    users_ok, groups_ok = await _resolvable(db, refs.values())
+    live = live_refs(refs, users_ok, groups_ok)
+    labels = await owner_labels(db, live.values())
+    out: dict[str, dict[str, Any] | None] = {}
+    for key in keys:
+        ref = live[(FROM_GROUP, key)]
+        out[key] = None if ref is None else {**ref.as_dict(), **labels.get(ref, {}), "origin": by_key[key].origin}
+    return out
+
+
 async def default_owner_ref(db: AsyncSession, organization_id: uuid.UUID | None) -> OwnerRef | None:
     """The instance default case owner (#4963) as a user or group; ``None`` when unset or unmatched."""
     from app.services import ctem_case_owner

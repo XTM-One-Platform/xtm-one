@@ -474,6 +474,15 @@ column existed carry no path, so the copy reads unread until the next sync.
   (`ctem_dependabot_gone.refresh_scores`) writes the advisory scores of the
   open alerts it lists into the signal evidence, so a signal stored before
   #4370 / #4442 gets its CVSS, version and EPSS with no re-ingest.
+- OpenCRQ scores of a signal member (#5323): the member reads its CVSS and
+  EPSS in the scope gate's order, the evidence, then OpenCTI, then OpenCRQ.
+  The OpenCRQ score is the one the gate already read and recorded in its
+  `cvss_min` / `epss_min` check with `source: "opencrq"`
+  (`ctem_cases_source.decision_opencrq_scores`); the case never reads OpenCRQ
+  again. The member keeps `epss_source` (`opencti` / `advisory` / `opencrq`)
+  and `cvss_source` may read `opencrq`; the summary returns `max_epss_source`
+  of the member giving `max_epss`. Read at each view build from the stored
+  decision, so existing cases are filled with no backfill.
 - primary assets of a member (#2563): a signal member carries the primary
   assets its gate decision recorded; an OpenCTI or OpenAEV member reaches them
   at each view build (`ctem_cases_source.with_primary_assets`, one
