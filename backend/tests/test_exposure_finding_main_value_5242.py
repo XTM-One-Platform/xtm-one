@@ -106,6 +106,7 @@ def test_the_listed_row_carries_its_main_value() -> None:
         fix_available=None,
         installed_version=None,
         fixed_version=None,
+        cwes=None,
         state="open",
         title=f"PORTSCAN 1.2.3.4:443 (http) on {HOST}",
         source_link=None,
