@@ -14,7 +14,7 @@ persists its answer in ``models/organization_asset.py`` and answers the reads:
   profile version (or never): the migration backfills nothing, the first read
   after a save builds the store, so an existing profile keeps working.
 - :func:`list_assets`, :func:`get_asset` and :func:`assets_of_software` are the
-  paginated reads of the API (``GET /api/v1/organization-context/assets``).
+  paginated reads of the API (``GET /api/v1/inventory/assets``).
 
 - :func:`record_decision` and :func:`remove_decision` keep an administrator's
   merge (records that are one asset) or split (two records never one asset);

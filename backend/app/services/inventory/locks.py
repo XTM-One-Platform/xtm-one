@@ -6,7 +6,7 @@ A row a platform sync wrote (``source`` a platform, with its ``external_id``)
 belongs to that sync: only the fields the source never sends (the local
 enrichment of :data:`organization_context_import.SOURCED_FIELDS`) may be set
 by a person. The form, the CTEM Inventory and the API all save through
-``PUT /organization-context``; this check runs there, so no surface can
+``PUT /organization``; this check runs there, so no surface can
 change a synced field, whatever it draws.
 
 Pure: it compares the stored profile with the one being saved, no I/O.

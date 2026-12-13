@@ -2,7 +2,7 @@
 
 """Organization profile API (#8987): read for every signed-in user, save for administrators.
 
-``GET /api/v1/organization-context`` answers the current profile, its
+``GET /api/v1/organization`` answers the current profile, its
 revision and the contract fields not filled; ``PUT`` and ``PATCH`` save it in
 place (administrators only), refused with 409 when the ``revision`` sent is
 not the stored one; each save is audited with the fields it changed
@@ -793,7 +793,7 @@ async def read_asset_identity(
 ) -> dict[str, Any]:
     """How assets are matched and which source each field shows: the saved settings, the defaults, the effective.
 
-    Saved with the profile (``asset_identity``, administrators, ``PUT /organization-context``).
+    Saved with the profile (``asset_identity``, administrators, ``PUT /organization``).
     """
     from app.services.domain_settings import stored_profile
     from app.services.inventory import asset_identity as identity
@@ -3266,13 +3266,9 @@ async def run_organization_sync(
 
 
 # ---------------------------------------------------------------------------
-# #5251 S3: every route above is served under its domain's prefix; the former
-# /api/v1/organization-context prefix answers the same handlers for one release,
-# unpublished, marked ``Deprecation`` (main.DeprecatedAliasMiddleware).
+# #5251 S3: every route above is served under its domain's prefix, and only there.
 # ---------------------------------------------------------------------------
 
-#: The prefix the routes above were served under before #5251, now a deprecated alias.
-LEGACY_PREFIX = "/api/v1/organization-context"
 #: The organization profile: identity, business, risk, PIRs, enterprise knowledge, injection.
 ORGANIZATION_PREFIX = "/api/v1/organization"
 #: Assets, groups, software, primary assets, owners, sources, syncs, import, changes, OpenCRQ sync.
@@ -3302,11 +3298,3 @@ def routers_by_prefix() -> dict[str, APIRouter]:
     for route in router.routes:
         homes.setdefault(home_prefix(getattr(route, "path", "")), APIRouter()).routes.append(route)
     return homes
-
-
-def legacy_aliases() -> dict[str, str]:
-    """Each former ``/organization-context`` prefix mapped to its successor, most specific first."""
-    segments = sorted({_segment(getattr(route, "path", "")) for route in router.routes} - {""})
-    aliases = {f"{LEGACY_PREFIX}/{segment}": f"{home_prefix(segment)}/{segment}" for segment in segments}
-    aliases[LEGACY_PREFIX] = ORGANIZATION_PREFIX
-    return aliases

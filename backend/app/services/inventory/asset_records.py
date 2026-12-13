@@ -1862,7 +1862,7 @@ async def apply_profile_lists(
     *profile_version* is the version ``save_version`` is about to write: the
     records are marked as having seen it, so the next read does not diff it again.
 
-    The compat path of ``PUT /organization-context`` (and every writer still on
+    The compat path of ``PUT /organization`` (and every writer still on
     ``save_version``): a row whose ``(source, external_id)`` is stored is updated
     when it differs, a new row is created, a stored record the list no longer
     holds is deleted. A hand row without ``external_id`` is matched by name
