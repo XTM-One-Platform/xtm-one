@@ -673,13 +673,54 @@ export interface CtemCaseAffectedAssets {
   not_affected_count?: number;
 }
 
-/** The scoping verdict the case header shows (#5128): read from the newest `Verdict scoping:` note, its figures as written. */
+/** One factor the Threat Relevance Analyst scored (#5355): its fixed weight and a one-line reason. */
+export interface CtemRelevanceFactor {
+  name: "sector" | "region" | "software" | "primary_assets" | "pir" | "activity";
+  score: number;
+  weight: number;
+  applicable: boolean;
+  reason: string;
+}
+
+/** The rule that qualified a threat (#5355): score at the bar, PIR at the PIR bar, or exploited with exposure proven. */
+export type CtemRelevanceRule = "score_bar" | "pir_bar" | "exploited_exposed";
+
+/**
+ * What the relevance panel shows (#5355, backend ctem_case_loop.relevance_explained): the structured
+ * record written with the scoping verdict, never a note's words. `factors` null on a record written
+ * before they were.
+ */
+export interface CtemCaseRelevance {
+  relevant: boolean | null;
+  pir_score: number | null;
+  pir_bar: number | null;
+  rule: CtemRelevanceRule | null;
+  /** False when the platform derived the rule from the figures. */
+  rule_recorded: boolean;
+  factors: CtemRelevanceFactor[] | null;
+  /** The weighted sum of the applicable factors, one decimal. */
+  weighted_sum: number | null;
+  rounding: "half_up" | null;
+  /** Whether the recorded score is the weighted sum rounded. */
+  sum_matches: boolean;
+  decisive: CtemRelevanceFactor["name"] | null;
+  scorer: { agent_id: string | null; agent_name: string | null; run_id: string | null; at: string | null } | null;
+  pir_id: string | null;
+  /** The decisive PIR named, with the policy fields the organization left empty. */
+  pir: { id: string; name: string; missing: Array<"question" | "owner" | "review_cadence"> } | null;
+  /** CVEs a source linked to the threat by a name match alone, with the link's confidence. */
+  name_match_cves: Array<{ cve: string; confidence: number }>;
+}
+
+/** The scoping verdict the case header shows (#5128): read from the newest `Verdict scoping:` note, its figures from the relevance record (#5329). */
 interface CtemCaseScoping {
   verdict: "proven affected" | "proven not affected" | "unproven";
   /** The relevance score and bar the note states, null when it states none. */
   score: number | null;
   bar: number | null;
   at: string;
+  /** Absent on an API older than #5355; null without a relevance record. */
+  relevance?: CtemCaseRelevance | null;
 }
 
 /** A detection rule the detection desk drafted on a case (backend ctem_cases_view.detection_rules_of, #5194). */
