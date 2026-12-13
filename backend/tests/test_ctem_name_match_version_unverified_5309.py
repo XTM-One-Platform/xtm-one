@@ -97,6 +97,39 @@ def test_the_product_name_on_the_label_names_it(ref: str, label: str) -> None:
     assert pa.names_product(ref, label) is True
 
 
+@pytest.mark.parametrize(
+    ("ref", "label"),
+    [
+        # Review of #5317: a label that opens a long title still names the product.
+        ("Microsoft Edge (Chromium-based)", "Microsoft Edge"),
+        ("Windows Server 2019 Standard Edition", "Windows Server 2019"),
+        ("Microsoft Office 2019 for Mac", "Microsoft Office 2019"),
+        ("Windows 10 Version 1607", "Windows 10"),
+    ],
+)
+def test_a_label_that_opens_a_long_title_names_it(ref: str, label: str) -> None:
+    assert pa.names_product(ref, label) is True
+
+
+@pytest.mark.parametrize(
+    ("ref", "label"),
+    [
+        ("Microsoft Windows Server 2019 Standard Edition", "Microsoft Windows"),
+        ("Windows 10 Version 1607", "Windows 11"),
+        ("Windows Server 2019 Standard Edition", "Windows Server 2022"),
+        ("Teams Meeting Add-in for Microsoft Office", "Microsoft Office"),
+    ],
+)
+def test_a_family_label_or_another_release_does_not_name_a_long_title(ref: str, label: str) -> None:
+    assert pa.names_product(ref, label) is False
+
+
+def test_a_label_that_opens_a_long_title_stays_verified_below_the_fix() -> None:
+    hits = _reach("Microsoft Edge (Chromium-based)", "Microsoft Edge")
+    assert len(hits) == 1
+    assert hits[0]["version_verified"] is True and hits[0]["version_basis"] == "below_fix"
+
+
 def test_a_vendor_and_one_word_product_on_a_bare_label_is_unverified() -> None:
     # No vendor list tells ``Google`` from ``Uncanny``: the bare product word stays a name match.
     assert pa.names_product("Google Chrome", "Chrome") is False

@@ -889,10 +889,13 @@ def names_product(ref: str, label: str) -> bool:
     (``Firefox`` in ``Mozilla Firefox``, ``Citrix Analytics`` in ``Citrix Analytics 2.1``), apart from
     a leading word that is a vendor family (``Microsoft Office`` in ``Office 2019``), an ecosystem
     prefix (``python3-requests`` in ``requests``) or a vendor before a product of two words or more
-    (``Cisco AnyConnect Secure Mobility Client``). A CPE keeps the rules of #4212 (its structured
-    vendor and product already scope the match): it is not narrowed here. One shared word never
-    does: ``Automator`` is not ``Uncanny Automator``, ``ninja`` not ``invoice ninja``, ``http`` not
-    ``mattn http-server``.
+    (``Cisco AnyConnect Secure Mobility Client``). It also carries it when its own words, two or more,
+    open *ref*, alone or after one vendor word: the label that opens a long title (``Microsoft Edge`` for
+    ``Microsoft Edge (Chromium-based)``, ``Windows 10`` for ``Windows 10 Version 1607``), unless the
+    label is a bare vendor or OS family or a generic word (``Microsoft Windows``). A CPE keeps the
+    rules of #4212 (its structured vendor and product already scope the match): it is not narrowed
+    here. One shared word never does: ``Automator`` is not ``Uncanny Automator``, ``ninja`` not
+    ``invoice ninja``, ``http`` not ``mattn http-server``.
     """
     text = str(ref or "").strip()
     if not text or not label:
@@ -905,10 +908,35 @@ def names_product(ref: str, label: str) -> bool:
     label_words = set(_TOKEN.findall(str(label).lower()))
     if all(w in label_words for w in words):
         return True
+    if _label_names_reference(text, str(label)):
+        return True
     lead, rest = words[0], words[1:]
     if not rest or not all(w in label_words for w in rest):
         return False
     return lead in FAMILY_WORDS or lead in PACKAGE_PREFIXES or len(rest) >= 2
+
+
+def _label_names_reference(ref: str, label: str) -> bool:
+    """Whether *label*'s own words, two or more, open *ref* (#5309 review).
+
+    The label keeps its version, as in :func:`reference_names`: ``Windows Server 2022`` never opens
+    ``Windows Server 2019 Standard Edition``, and ``Windows 10`` is two words, never a lone word.
+    The words open the reference, alone or after one vendor word, as :func:`reference_names`
+    opens a long title: ``Microsoft Office`` met after ``for`` in
+    ``Teams Meeting Add-in for Microsoft Office`` never does, nor a vendor or OS family label
+    (``Microsoft Windows``) or a generic word (``Client 2``).
+    """
+    ref_words = tuple(_TOKEN.findall(_name_part(ref).lower()))
+    candidate = tuple(_TOKEN.findall(_name_part(label).lower()))
+    size = len(candidate)
+    if size < 2 or all(w.isdigit() for w in candidate):
+        return False
+    if " ".join(candidate) in FAMILY_WORDS:
+        return False
+    bare = " ".join(w for w in candidate if not w.isdigit())
+    if bare in GENERIC_PRODUCT_WORDS or (bare in FAMILY_WORDS and len(bare.split()) >= 2):
+        return False
+    return ref_words[:size] == candidate or ref_words[1 : 1 + size] == candidate
 
 
 class ProductIndex:
