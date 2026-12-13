@@ -213,10 +213,7 @@ describe("Sync now on a destination card (#5058)", () => {
 
     current = { ...opencti({ matched: 3, pushed: 2, last_run_at: "2026-12-11T18:00:00Z" }), run_status: null };
     await waitFor(() => expect(screen.queryByTestId("ctem-destination-run-status")).not.toBeInTheDocument(), { timeout: 5000 });
-    const counts = screen.getByTestId("ctem-destination-counts");
-    expect(within(counts).getByText("Findings matched")).toBeInTheDocument();
-    expect(within(counts).getByText("3")).toBeInTheDocument();
-    expect(within(counts).getByText("2")).toBeInTheDocument();
+    expect(within(screen.getByTestId("ctem-destination-pushed")).getByText("2")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sync OpenCTI now" })).toBeEnabled();
   });
 
@@ -249,12 +246,115 @@ describe("Sync now on a destination card (#5058)", () => {
     await waitFor(() => expect(listReads()).toBeGreaterThan(before));
   });
 
-  it("keeps the four counts 2 by 2 before the first run: Matched reads Never (UX r1 B4 on #5061)", async () => {
+  it("shows an empty state and no tiles before the first run (#5267)", async () => {
     serve({ ...opencti({ matched: null, last_run_at: null }), run_status: null });
     renderWithProviders(<SignalsDestinationsTab />);
-    const matched = await screen.findByTestId("ctem-destination-matched");
-    expect(within(matched).getByText("Findings matched")).toBeInTheDocument();
-    expect(within(matched).getByText("Never")).toBeInTheDocument();
+    expect(await screen.findByTestId("ctem-destination-never-run")).toHaveTextContent("No run yet");
+    expect(screen.getByTestId("ctem-destination-last-run")).toHaveTextContent("Never run");
+    expect(screen.queryByTestId("ctem-destination-counts")).not.toBeInTheDocument();
+  });
+});
+
+describe("the compact destination card (#5267)", () => {
+  beforeEach(() => {
+    for (const fn of Object.values(api)) fn.mockReset();
+    api.post.mockResolvedValue({});
+  });
+
+  const HISTORY = [
+    { at: "2026-12-10T10:00:00Z", pushed: 4, rejected: 0, withdrawn: 0, failed: false },
+    { at: "2026-12-11T10:00:00Z", pushed: 2, rejected: 1, withdrawn: 1, failed: false },
+  ];
+
+  it("shows a healthy run as tiles with the bars of the last runs, rejected neutral at 0, and the scope and sources as chips", async () => {
+    serve(opencti({ matched: 2, pushed: 2, in_scope: 5, skipped: { no_cve: 3 }, history: HISTORY }, { finding_providers: ["github"] }));
+    renderWithProviders(<SignalsDestinationsTab />);
+    expect(await screen.findByTestId("ctem-destination-in-scope")).toHaveTextContent("Findings in scope5");
+    expect(screen.getByTestId("ctem-destination-pushed")).toHaveTextContent("2");
+    expect(screen.getByTestId("ctem-destination-pushed-bars").children).toHaveLength(2);
+    expect(screen.getByTestId("ctem-destination-rejected")).toHaveAttribute("data-tone", "neutral");
+    expect(screen.getByTestId("ctem-destination-skipped-total")).toHaveTextContent("3");
+    expect(screen.getByTestId("ctem-destination-scope-level")).toHaveTextContent("Findings on the assets of the inventory");
+    expect(screen.getByTestId("ctem-destination-sources")).toHaveTextContent("GitHub");
+    expect(screen.queryByTestId("ctem-destination-error-button")).not.toBeInTheDocument();
+    expect(screen.queryByText("Purge a source")).not.toBeInTheDocument();
+  });
+
+  it("marks a partial read with a warning chip and no sentence in the body", async () => {
+    serve(opencti({ matched: 1, pushed: 1, partial: true }));
+    renderWithProviders(<SignalsDestinationsTab />);
+    expect(await screen.findByTestId("ctem-destination-partial")).toHaveTextContent("Partial read");
+    expect(screen.queryByText("The last run read only part of the findings, so it withdrew nothing.")).not.toBeInTheDocument();
+  });
+
+  it("puts a failed run behind one button whose dialog lists each bundle and names the fix of an auth error", async () => {
+    serve(
+      opencti({
+        pushed: 0,
+        rejected: 4,
+        error: "OpenCTI: 2 of 3 bundles failed",
+        error_kind: "auth",
+        bundles_failed: 2,
+        bundles_total: 3,
+        bundle_errors: [
+          { bundle: "1", error: "401 Unauthorized", at: "2026-12-11T10:00:00Z" },
+          { bundle: "2", error: "401 Unauthorized", at: "2026-12-11T10:00:05Z" },
+        ],
+      }),
+    );
+    renderWithProviders(
+      <MemoryRouter>
+        <SignalsDestinationsTab />
+      </MemoryRouter>,
+    );
+    const button = await screen.findByTestId("ctem-destination-error-button");
+    expect(button).toHaveTextContent("Last run failed: 2 bundles of 3");
+    expect(screen.getByTestId("ctem-destination-rejected")).toHaveAttribute("data-tone", "error");
+    expect(screen.queryByText("OpenCTI: 2 of 3 bundles failed")).not.toBeInTheDocument();
+    await userEvent.setup().click(button);
+    const dialog = await screen.findByTestId("ctem-destination-error-dialog");
+    expect(within(dialog).getByTestId("ctem-destination-error-cause")).toHaveTextContent("The module refused the token.");
+    expect(within(dialog).getByRole("link", { name: "Open Integrations" })).toBeInTheDocument();
+    expect(within(within(dialog).getByTestId("ctem-destination-bundle-errors")).getAllByRole("listitem")).toHaveLength(2);
+  });
+
+  it("names no Base URL fix for a timeout", async () => {
+    serve(opencti({ error: "timed out", error_kind: "timeout" }));
+    renderWithProviders(
+      <MemoryRouter>
+        <SignalsDestinationsTab />
+      </MemoryRouter>,
+    );
+    const button = await screen.findByTestId("ctem-destination-error-button");
+    expect(button).toHaveTextContent("Last run failed");
+    await userEvent.setup().click(button);
+    const dialog = await screen.findByTestId("ctem-destination-error-dialog");
+    expect(dialog).toHaveTextContent("The module did not answer in time.");
+    expect(dialog).toHaveTextContent("timed out");
+    expect(within(dialog).queryByTestId("ctem-destination-error-fix")).not.toBeInTheDocument();
+  });
+
+  it("purges a source from the menu through a dialog", async () => {
+    serve(opencti({ matched: 1, pushed: 1 }));
+    api.get.mockImplementation(async (path: string) => {
+      if (path === "/exposure-findings/destination-modules") return { modules: [opencti({ matched: 1, pushed: 1 })], not_supported_text: "" };
+      return [{ provider: "github" }];
+    });
+    renderWithProviders(<SignalsDestinationsTab />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Actions for OpenCTI" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Purge a source..." }));
+    const dialog = await screen.findByTestId("ctem-destination-purge-dialog");
+    expect(dialog).toHaveTextContent("Its findings are withdrawn at the next run.");
+    expect(within(dialog).getByTestId("ctem-destination-purge-submit")).toBeDisabled();
+  });
+
+  it("shows an off destination with its purpose and Enable, without tiles", async () => {
+    serve({ ...opencti({}), state: "off", destination: null });
+    renderWithProviders(<SignalsDestinationsTab />);
+    expect(await screen.findByTestId("ctem-destination-enable")).toBeInTheDocument();
+    expect(screen.queryByTestId("ctem-destination-counts")).not.toBeInTheDocument();
+    expect(screen.getByText("Vulnerabilities and observables on the assets of your inventory.")).toBeInTheDocument();
   });
 });
 
@@ -268,15 +368,16 @@ describe("a CTEM viewer on a destination (#5130 UX r1 B1)", () => {
   });
 
   it("reads a failed run without the administrator's fix: no Base URL instruction, no Open Integrations", async () => {
-    serve({ ...opencti({ matched: 1, error: "502 Bad Gateway" }), run_status: null });
+    serve({ ...opencti({ matched: 1, error: "401 Unauthorized", error_kind: "auth" }), run_status: null });
     renderWithProviders(
       <MemoryRouter>
         <SignalsDestinationsTab />
       </MemoryRouter>,
     );
-    const failed = await screen.findByTestId("ctem-destination-no-answer");
+    await userEvent.setup().click(await screen.findByTestId("ctem-destination-error-button"));
+    const failed = await screen.findByTestId("ctem-destination-error-dialog");
     expect(failed).toHaveTextContent("The last run to OpenCTI failed.");
-    expect(failed).toHaveTextContent("502 Bad Gateway");
+    expect(failed).toHaveTextContent("401 Unauthorized");
     expect(failed).not.toHaveTextContent("Base URL");
     expect(within(failed).queryByRole("link", { name: "Open Integrations" })).not.toBeInTheDocument();
   });
