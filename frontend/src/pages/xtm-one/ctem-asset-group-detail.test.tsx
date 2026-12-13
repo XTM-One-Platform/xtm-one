@@ -148,6 +148,10 @@ describe("CtemAssetGroupDetail", () => {
     // Fields the row does not carry are left out, never drawn empty.
     expect(within(dialog).queryByTestId("ctem-finding-detail-cvss")).toBeNull();
     expect(within(dialog).queryByTestId("ctem-finding-detail-case")).toBeNull();
+    // A group heading never repeats a fact's label (UX r1 B3 on #5299).
+    expect(within(dialog).queryByRole("heading", { name: "Asset" })).toBeNull();
+    expect(within(dialog).queryByRole("heading", { name: "Source" })).toBeNull();
+    expect(within(dialog).getByRole("region", { name: "Location" })).toBeTruthy();
   });
 
   it("draws one line, never an empty table, when the group has no open case and no finding (#5204)", () => {

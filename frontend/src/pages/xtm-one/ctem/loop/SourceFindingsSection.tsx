@@ -110,9 +110,10 @@ export function SourceFindingsSection({
       header: "Finding",
       fill: true,
       // The fill column keeps a real floor in the table layout (the cell's own min width, never one on the text inside
-      // it, which painted the title under the next cells at 1080: UX r1 B1 on #5218).
-      className: "min-w-[10rem]",
-      headerClassName: "min-w-[10rem]",
+      // it, which painted the title under the next cells at 1080: UX r1 B1 on #5218). The floor holds a whole CVE and
+      // version, so a long software name shrinks the Software column first (UX r1 B1 on #5299).
+      className: "min-w-[12rem]",
+      headerClassName: "min-w-[12rem]",
       // #5242: what the finding is (its port, CVE, check), never the asset its title ends on.
       sortValue: (f) => findingValue(f).toLowerCase(),
       csv: (f) => findingValue(f),

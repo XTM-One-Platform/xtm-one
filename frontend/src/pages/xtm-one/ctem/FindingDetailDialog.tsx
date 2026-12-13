@@ -110,7 +110,7 @@ export function FindingDetailDialog({ finding, onClose, pathLabel }: FindingDeta
               ),
               f.fixed_version && (
                 <Fact key="fixed" label={t_i18n("Fixed version")} testId="ctem-finding-detail-fixed-version">
-                  <span>{f.fixed_version}</span>
+                  <span className="font-mono">{f.fixed_version}</span>
                 </Fact>
               ),
             ]}
@@ -125,9 +125,12 @@ export function FindingDetailDialog({ finding, onClose, pathLabel }: FindingDeta
                   </a>
                 </Fact>
               ),
-              <Fact key="kind" label={t_i18n("Kind")} testId="ctem-finding-detail-kind">
-                <span>{t_i18n(findingKindOneLabel(f.kind))}</span>
-              </Fact>,
+              // The description names the kind when the finding has no caption: never twice (UX r1 B3 on #5299).
+              caption && (
+                <Fact key="kind" label={t_i18n("Kind")} testId="ctem-finding-detail-kind">
+                  <span>{t_i18n(findingKindOneLabel(f.kind))}</span>
+                </Fact>
+              ),
               f.severity && (
                 <Fact key="severity" label={t_i18n("Severity")} testId="ctem-finding-detail-severity">
                   <span>{t_i18n(severityLabelKey(f.severity))}</span>
@@ -161,7 +164,8 @@ export function FindingDetailDialog({ finding, onClose, pathLabel }: FindingDeta
             ]}
           </Group>
 
-          <Group title={t_i18n("Source")} testId="ctem-finding-detail-source">
+          {/* Group headings never repeat a fact's label (UX r1 B3 on #5299). */}
+          <Group title={t_i18n("Detection")} testId="ctem-finding-detail-source">
             {[
               <Fact key="source" label={t_i18n("Source")} testId="ctem-finding-detail-provider">
                 <span className="inline-flex items-center gap-1.5">
@@ -198,7 +202,7 @@ export function FindingDetailDialog({ finding, onClose, pathLabel }: FindingDeta
             ]}
           </Group>
 
-          <Group title={t_i18n("Asset")} testId="ctem-finding-detail-asset">
+          <Group title={t_i18n("Location")} testId="ctem-finding-detail-asset">
             {[
               assetName && (
                 <Fact key="asset" label={t_i18n("Asset")} testId="ctem-finding-detail-asset-name">

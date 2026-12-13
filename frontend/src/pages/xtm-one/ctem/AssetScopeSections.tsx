@@ -154,6 +154,10 @@ export function ScopedFindingsSection({
       // The Finding column takes the width the others leave and cuts with its ellipsis; every other column keeps its
       // cells on one line (Kind and State never break mid-word in ja or wrap in fr; UX r1 B1 and B2 on #5217).
       fill: true,
+      // Its floor holds a whole CVE and version ("CVE-2026-55555 7.4.2"): a long software name shrinks the Software
+      // column first, never the finding (UX r1 B1 on #5299).
+      className: "min-w-[12rem]",
+      headerClassName: "min-w-[12rem]",
     },
     findingSoftwareColumn<AssetFinding>(),
     findingStateColumn<AssetFinding>(t_i18n),
