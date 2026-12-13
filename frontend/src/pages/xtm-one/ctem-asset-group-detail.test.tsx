@@ -2,7 +2,7 @@
 // the table's page size, each row opening its asset; the members its source names that the inventory lacks are said.
 
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
@@ -63,10 +63,6 @@ vi.mock("@/hooks/api/useOrganizationAssetsApi", async (importOriginal) => ({
       last_seen_at: "2026-12-10T00:00:00Z",
       asset_id: "a-1",
       asset_name: "srv-1",
-      installed_version: "151.0.0.0",
-      software_vendor: "google",
-      software_product: "chrome",
-      main_value: `CVE-2026-000${i} chrome 151.0.0.0`,
     }));
     return {
       isLoading: false,
@@ -123,24 +119,6 @@ describe("CtemAssetGroupDetail", () => {
     expect(order.every(Boolean)).toBe(true);
     expect(order[0]!.compareDocumentPosition(order[1]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(order[1]!.compareDocumentPosition(order[2]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  it("opens the finding with its software in a dialog on a click on the whole row (#5293)", () => {
-    state.unresolved = 0;
-    state.missing = false;
-    state.findings = 2;
-    state.cases = 0;
-    renderPage();
-    fireEvent.click(screen.getAllByTestId("ctem-asset-finding-row")[0]);
-    const dialog = screen.getByTestId("ctem-finding-detail-dialog");
-    expect(within(dialog).getByRole("heading", { name: "CVE-2026-0000 chrome 151.0.0.0" })).toBeTruthy();
-    expect(within(dialog).getByTestId("ctem-finding-detail-product").textContent).toContain("google chrome");
-    expect(within(dialog).getByTestId("ctem-finding-detail-installed").textContent).toContain("151.0.0.0");
-    expect(within(dialog).getByRole("link", { name: "CVE-2026-0000" }).getAttribute("href")).toBe("https://www.cve.org/CVERecord?id=CVE-2026-0000");
-    expect(within(dialog).getByRole("link", { name: "srv-1" }).getAttribute("href")).toBe("/ctem/inventory/assets/a-1");
-    // Fields the row does not carry are left out, never drawn empty.
-    expect(within(dialog).queryByTestId("ctem-finding-detail-cvss")).toBeNull();
-    expect(within(dialog).queryByTestId("ctem-finding-detail-case")).toBeNull();
   });
 
   it("draws one line, never an empty table, when the group has no open case and no finding (#5204)", () => {

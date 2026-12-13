@@ -8,10 +8,9 @@
  * Shown by default: the finding, its state at the source (#5287, the shared Finding state column), its type, its
  * trigger path, its severity, its asset, the case it joined (with the case state, headed "Case (state)") and its last
  * sighting, newest first. Behind Columns: the CVE or indicator key and its first sighting. A column empty on every
- * row of the page is left out (no empty column on screen). A click on the whole row opens the finding in its detail
- * dialog (#5293), the case it joined one link away inside, never a link in a cell (#12070).
+ * row of the page is left out (no empty column on screen). A row whose finding joined a case opens that case (the
+ * whole row, never a link in a cell, #12070).
  */
-import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
@@ -27,7 +26,7 @@ import {
 } from "@/hooks/api/useCtemSignalsApi";
 import { useFormatter } from "@/i18n";
 import { readTableState, storedPageSize } from "@/lib/data-table-state";
-import { FindingDetailDialog } from "../FindingDetailDialog";
+import { caseDetailPath } from "../cases-kanban";
 import { CASE_STATE_LABEL, CaseStateChip } from "../cases-shared";
 import { severityLabelKey } from "../ctem-viz";
 import { findingStateColumn, findingStateFilter } from "../finding-state";
@@ -57,8 +56,6 @@ export function SourceFindingsSection({
 }) {
   const { t_i18n } = useFormatter();
   const [searchParams] = useSearchParams();
-  // #5293: a click on the whole row opens the finding with every field it carries, its case one link away inside.
-  const [opened, setOpened] = useState<ExposureFindingRow | null>(null);
   const table = readTableState(searchParams, URL_KEY, { sort: DEFAULT_SORT, pageSize: storedPageSize(STORAGE_KEY, PAGE_SIZE) });
   const sort = table.sort ?? DEFAULT_SORT;
   const query: ExposureSourceFindingsQuery = {
@@ -212,7 +209,7 @@ export function SourceFindingsSection({
           rows={rows}
           columns={nonEmptyColumns(columns, rows)}
           rowKey={(f) => f.id}
-          onRowClick={setOpened}
+          rowHref={(f) => (f.case ? caseDetailPath(f.case.id) : undefined)}
           server={{ total: data?.total ?? 0 }}
           urlKey={URL_KEY}
           storageKey={STORAGE_KEY}
@@ -233,7 +230,6 @@ export function SourceFindingsSection({
           noResultsLabel={t_i18n("No finding matches this search")}
           rowTestId="ctem-signal-source-finding"
         />
-        <FindingDetailDialog finding={opened} onClose={() => setOpened(null)} pathLabel={pathLabel} />
       </CardContent>
     </Card>
   );

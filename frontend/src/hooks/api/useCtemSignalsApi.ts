@@ -738,9 +738,32 @@ export interface DestinationRun {
   /** #5136: why a run found nothing in scope, null when it found something or before the first explained zero. */
   zero?: DestinationZero | null;
   error: string;
+  /**
+   * Why the last run failed, by kind (the OpenCTI bundles push classifies it): the card names the Integrations fix for
+   * every kind but `timeout` and `overload`. Absent: not classified (the fix is named).
+   */
+  error_kind?: "timeout" | "overload" | "auth" | "connection" | "other" | "" | null;
+  /** The bundles of the last run that failed and the bundles it sent, when the module pushes by bundle. */
+  bundles_failed?: number | null;
+  bundles_total?: number | null;
+  /** The error of each failed bundle, as the module answered it. */
+  bundle_errors?: { bundle: string; error: string; at?: string | null }[];
+  /** What the last run sent: objects and bytes, by source and by kind (OpenCTI bundles push). */
+  volume?: { objects: number; bytes: number; by_source?: Record<string, number>; by_kind?: Record<string, number> } | null;
   last_run_at: string | null;
   last_success_at: string | null;
   purged_providers: string[];
+  /** #5267: the last runs (at most 12), oldest first, for the card's charts. */
+  history?: DestinationRunPoint[];
+}
+
+/** One past run of a destination (#5267, `history` of `destination_view`). */
+export interface DestinationRunPoint {
+  at: string;
+  pushed: number;
+  rejected: number;
+  withdrawn: number;
+  failed: boolean;
 }
 
 /** One card of the Destinations tab (`GET /exposure-findings/destination-modules`, #4787). */
@@ -940,16 +963,6 @@ export interface ExposureFindingRow {
   last_seen_at: string | null;
   /** The case its signal joined, else null. */
   case: { id: string; title: string; state: string } | null;
-  /** The rest of `exposure_findings.to_dict`, read by the finding detail dialog (#5293). */
-  epss?: number | null;
-  fix_available?: boolean | null;
-  installed_version?: string | null;
-  fixed_version?: string | null;
-  /** The affected software as its source names it (#5293). */
-  software_vendor?: string | null;
-  software_product?: string | null;
-  cwes?: string[] | null;
-  identity_keys?: string[] | null;
 }
 
 /** The query of one source's Findings table: its filter, its server sort and its page. */
