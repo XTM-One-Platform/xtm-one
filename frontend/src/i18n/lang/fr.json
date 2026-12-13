@@ -24684,6 +24684,7 @@
   "exploited in the wild (why now)": "exploitée activement",
   "likely to be exploited soon (why now)": "probablement exploitée bientôt",
   "our exposure is proven (why now)": "notre exposition est prouvée",
+  "a version read proved our exposure (why now)": "une lecture de version a prouvé notre exposition",
   "relevant to us above the bar (why now)": "pertinente pour nous au-dessus du seuil",
   "it reaches primary assets (why now)": "elle touche des actifs primaires",
   "its SLA is past (why now)": "son SLA est dépassé",
@@ -24691,5 +24692,8 @@
   "A threat targeting organizations like ours: the loop checks whether we are exposed.": "Une menace qui cible des organisations comme la nôtre : la boucle vérifie si nous sommes exposés.",
   "A vulnerability on software we run: the loop checks which assets are exposed.": "Une vulnérabilité sur un logiciel que nous utilisons : la boucle vérifie quels actifs sont exposés.",
   "A security control drifted on our assets: the loop checks the impact.": "Un contrôle de sécurité a dérivé sur nos actifs : la boucle en vérifie l'impact.",
-  "A new exposure signal: the loop checks whether it matters to us.": "Un nouveau signal d'exposition : la boucle vérifie s'il nous concerne."
+  "A new exposure signal: the loop checks whether it matters to us.": "Un nouveau signal d'exposition : la boucle vérifie s'il nous concerne.",
+  "{count, plural, one {# attack technique ran undetected in a simulation} other {# attack techniques ran undetected in a simulation}} (why now)": "{count, plural, one {# technique d'attaque est passée inaperçue lors d'une simulation} other {# techniques d'attaque sont passées inaperçues lors d'une simulation}}",
+  "a simulated attack was not stopped (why now)": "une attaque simulée n'a pas été stoppée",
+  "Nothing matched on our assets yet and its relevance is not scored: opened on intelligence alone, the loop is still checking.": "Rien ne correspond encore à nos actifs et sa pertinence n'est pas notée : ouvert sur le seul renseignement, la boucle vérifie encore."
 }
