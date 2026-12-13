@@ -38,10 +38,11 @@ ASSETS = [
 ]
 GROUPS = [{"name": "core", "internet_facing": "no", "description": "the core"}]
 SOFTWARE = [{"vendor": "acme", "product": "gw", "cpe": "", "versions": ["1.2", "1.1"]}]
+TYPED = [{"vendor": "acme", "product": "vpn", "cpe": "", "version": "3", "source": "manual"}]
 
 
 def _stamp(**over: Any) -> str:
-    kwargs: dict[str, Any] = {"software": SOFTWARE, "assets": ASSETS, "groups": GROUPS}
+    kwargs: dict[str, Any] = {"typed_software": TYPED, "software": SOFTWARE, "assets": ASSETS, "groups": GROUPS}
     kwargs.update(over)
     return inputs.fingerprint(ORG, **kwargs)
 
@@ -66,7 +67,7 @@ def test_an_input_change_changes_the_stamp():
     assert _stamp(assets=ASSETS[:1]) != base
     assert _stamp(groups=[{"name": "core", "internet_facing": "yes"}]) != base
     assert _stamp(software=[{**SOFTWARE[0], "versions": ["1.3"]}]) != base
-    assert _stamp(software=[]) != base
+    assert _stamp(typed_software=[]) != base
 
 
 def test_identical_inputs_in_another_order_give_the_same_stamp():
@@ -123,8 +124,8 @@ def test_the_collector_reads_only_declared_profile_fields():
         f"the posture build reads profile.{sorted(read - set(inputs.PROFILE_FIELDS))}: declare it in "
         "ctem_posture_inputs.PROFILE_FIELDS and hash it in the fingerprint"
     )
-    # #5261: the Software store is the one store of the software; no profile row is read for it.
-    assert not re.findall(r'"(\w+)": e\.(\w+)', source)
+    typed = set(re.findall(r'"(\w+)": e\.(\w+)', source))
+    assert {attr for _key, attr in typed} <= set(inputs.TYPED_SOFTWARE_FIELDS)
     # The profile readers the build calls: a new one is a new input to declare.
     readers = set(re.findall(r"org_context\.(\w+)\(", source))
     # profile_json (#5251 S2c) is the same row's JSON with its settings tables' fields: no new input.
@@ -161,7 +162,7 @@ async def test_a_new_profile_version_with_the_same_inputs_serves_the_cache(monke
 
     async def _stamp_of(_db):
         # What posture_inputs_stamp computes: the version and the domains are not inputs.
-        return inputs.fingerprint(ORG, software=[], assets=profile["assets"], groups=[])
+        return inputs.fingerprint(ORG, typed_software=[], software=[], assets=profile["assets"], groups=[])
 
     monkeypatch.setattr(ctem_metrics, "_profile_stamp", _stamp_of)
     builds = 0

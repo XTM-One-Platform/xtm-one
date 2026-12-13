@@ -4,8 +4,9 @@
 
 ``organization_context.software_profile`` answers the current profile with its
 software read from the asset store's Software entities (synced or typed by an
-administrator), the reading the CVE matcher has. Since #5261 they are the one
-store: a profile row is never read (``s5261soft01`` moved them).
+administrator) plus the typed profile rows no entity carries, the reading the
+CVE matcher already had. Before the store holds any software, the profile rows
+are answered as they are.
 """
 
 from __future__ import annotations
@@ -51,9 +52,9 @@ def stored(monkeypatch):
     return software
 
 
-async def test_a_profile_row_is_never_read_as_software(stored: list[dict[str, Any]]) -> None:
+async def test_the_profile_rows_are_answered_as_they_are_before_the_store_holds_software(stored):
     _row, profile = await oc.software_profile(None, ORG)
-    assert profile.software == []
+    assert [(e.vendor, e.product, e.version) for e in profile.software] == [("Atlassian", "Confluence", "8.5")]
 
 
 async def test_a_synced_software_joins_the_typed_rows_and_keeps_its_installed_version(stored):
@@ -72,7 +73,7 @@ async def test_a_synced_software_joins_the_typed_rows_and_keeps_its_installed_ve
 async def test_more_software_than_a_typed_list_holds_is_still_answered(stored):
     stored.extend({"vendor": "V", "product": f"P{i}", "cpe": "", "versions": []} for i in range(600))
     _row, profile = await oc.software_profile(None, ORG)
-    assert len(profile.software) == 600
+    assert len(profile.software) == 601
 
 
 async def test_a_vulnerability_on_synced_software_resolves_in_the_gate(stored):

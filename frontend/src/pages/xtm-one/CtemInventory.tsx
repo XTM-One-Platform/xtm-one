@@ -341,20 +341,6 @@ function AssetsTab({ add }: { add: AddRequest }) {
   );
 }
 
-/** The page's primary add action per tab that holds rows a person enters (#5261: Software too). @i18n-keys */
-const ADD_LABELS = {
-  assets: "Add an asset",
-  "asset-groups": "Add an asset group",
-  software: "Add a software",
-} as const;
-
-/** The test id of each tab's add action. */
-const ADD_TEST_IDS: Record<keyof typeof ADD_LABELS, string> = {
-  assets: "ctem-inventory-asset-add",
-  "asset-groups": "ctem-inventory-group-add",
-  software: "ctem-inventory-software-add",
-};
-
 export default function CtemInventory() {
   const { t_i18n } = useFormatter();
   const [tab] = useTabParam<InventoryTab>("assets");
@@ -394,7 +380,7 @@ export default function CtemInventory() {
         <BackButton to={INVENTORY_PATH} label="Back to Inventory" />
         <ListPageHeader
           title={t_i18n("Inventory sources")}
-          info={t_i18n("The platforms each sync reads once or on a schedule, the agents and partners writing through the API and CSV imports. Rows entered by hand are filtered on each tab. Asset matching merges the records of several sources into one asset.")}
+          info={t_i18n("The platforms each sync reads on a schedule, the agents and partners writing through the API, CSV imports and rows entered by hand. Asset matching merges the records of several sources into one asset.")}
           infoLabel={t_i18n("About the inventory sources")}
         />
         <InventorySourcesCard />
@@ -419,15 +405,15 @@ export default function CtemInventory() {
                   the page holds the inventory's sources and its destinations. Secondary before the filled action, which
                   stays at the right end (design-system Page-title actions). */}
               <PageConfigurationButton to={`${INVENTORY_PATH}/sources`} testId="ctem-inventory-sources" />
-              {isAdmin && (tab === "assets" || tab === "asset-groups" || tab === "software") && (
+              {isAdmin && (tab === "assets" || tab === "asset-groups") && (
                 // The tab's add action, outside the table toolbar (UX round 1 on #1375, B1), the page's primary action
                 // (Sam, 23 Nov 2026: Add filled, Sources outlined).
                 <Button
                   className="gap-1.5"
                   onClick={() => setAdding(true)}
-                  data-testid={ADD_TEST_IDS[tab as keyof typeof ADD_LABELS]}
+                  data-testid={tab === "assets" ? "ctem-inventory-asset-add" : "ctem-inventory-group-add"}
                 >
-                  <Icon name="plus" size={16} aria-hidden /> {t_i18n(ADD_LABELS[tab as keyof typeof ADD_LABELS])}
+                  <Icon name="plus" size={16} aria-hidden /> {t_i18n(tab === "assets" ? "Add an asset" : "Add an asset group")}
                 </Button>
               )}
             </span>
@@ -440,7 +426,7 @@ export default function CtemInventory() {
       ) : tab === "asset-groups" ? (
         <AssetGroupsTab add={add} />
       ) : tab === "software" ? (
-        <SoftwareTab add={add} />
+        <SoftwareTab />
       ) : (
         <AssetsTab add={add} />
       )}

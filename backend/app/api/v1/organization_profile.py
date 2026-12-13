@@ -904,7 +904,7 @@ async def list_organization_software(
     # Several values of one filter answer any of them (the Software tab's multi-select filters, #1495 slice 2).
     type: list[str] = Query(default_factory=list, max_length=10),
     vendor: str = Query("", max_length=200),
-    source: list[str] = Query(default_factory=list, max_length=50),
+    source: str = Query("", max_length=80),
     origin: list[str] = Query(default_factory=list, max_length=10),
     cpe_state: list[str] = Query(default_factory=list, max_length=10),
     unknown_version: bool | None = Query(None),
@@ -933,26 +933,6 @@ async def list_organization_software(
         limit=limit,
     )
     return CanonicalAssetsPage(**vars(page))
-
-
-@router.get("/software/facets")
-async def read_software_facets(
-    q: str = Query("", max_length=200),
-    type: list[str] = Query(default_factory=list, max_length=10),
-    origin: list[str] = Query(default_factory=list, max_length=10),
-    source: list[str] = Query(default_factory=list, max_length=50),
-    cpe_state: list[str] = Query(default_factory=list, max_length=10),
-    db: AsyncSession = Depends(get_db),
-    _user: User = Depends(get_current_user),
-) -> dict[str, list[dict[str, Any]]]:
-    """Each value the software list filters on with its software count, given the search and the other filters (#5261)."""
-    from app.services.inventory.software_store import FACET_FIELDS, software_facets
-
-    org = await _built_store(db)
-    if org is None:
-        return {name: [] for name in FACET_FIELDS}
-    filters = {"type": type, "origin": origin, "source": source, "cpe_state": cpe_state}
-    return await software_facets(db, org, q=q, filters=filters)
 
 
 @router.get("/software/versions/{version_id}/assets", response_model=CanonicalAssetsPage)
@@ -1032,8 +1012,6 @@ class SoftwareCreateRequest(BaseModel):
     #: A CPE 2.3 the administrator sets; it wins over every source.
     cpe: str = Field(default="", max_length=300)
     purl: str = Field(default="", max_length=500)
-    #: The version the organization runs (the Add a software form, #5261); empty: none recorded.
-    version: str = Field(default="", max_length=100)
 
 
 class SoftwareUpdateRequest(BaseModel):
@@ -1096,7 +1074,6 @@ async def create_organization_software(
             description=body.description,
             cpe=body.cpe,
             purl=body.purl,
-            version=body.version,
         )
     except SoftwareError as exc:
         await db.rollback()
@@ -1627,38 +1604,14 @@ async def get_asset_record(
 
 @router.get("/asset-groups")
 async def list_asset_groups(
-    source: list[str] = Query(default_factory=list, max_length=50),
-    environment: list[str] = Query(default_factory=list, max_length=50),
-    internet_facing: list[str] = Query(default_factory=list, max_length=10),
-    owner: list[str] = Query(default_factory=list, max_length=50),
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Every asset group with its id, row version and asset count (what the row APIs take), filtered (#5261)."""
+    """Every asset group with its id, row version and asset count (what the row APIs take)."""
     from app.services.inventory import asset_records as records
 
     org = await _built_store(db)
-    filters = {"source": source, "environment": environment, "internet_facing": internet_facing, "owner": owner}
-    return {"items": await records.groups_out(db, org, filters=filters) if org is not None else []}
-
-
-@router.get("/asset-groups/facets")
-async def read_asset_group_facets(
-    source: list[str] = Query(default_factory=list, max_length=50),
-    environment: list[str] = Query(default_factory=list, max_length=50),
-    internet_facing: list[str] = Query(default_factory=list, max_length=10),
-    owner: list[str] = Query(default_factory=list, max_length=50),
-    db: AsyncSession = Depends(get_db),
-    _user: User = Depends(get_current_user),
-) -> dict[str, list[dict[str, Any]]]:
-    """Each value the asset group list filters on with its group count, given the other filters (#5261)."""
-    from app.services.inventory import asset_records as records
-
-    org = await _built_store(db)
-    if org is None:
-        return {name: [] for name in records.GROUP_FACET_FIELDS}
-    filters = {"source": source, "environment": environment, "internet_facing": internet_facing, "owner": owner}
-    return await records.group_facets(db, org, filters=filters)
+    return {"items": await records.groups_out(db, org) if org is not None else []}
 
 
 @router.post("/asset-groups", status_code=201)

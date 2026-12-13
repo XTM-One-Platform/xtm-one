@@ -38,9 +38,7 @@ def test_every_entry_list_is_a_profile_list_and_never_a_settings_field():
 
 def test_the_migration_moves_the_lists_the_service_names():
     module = _migration()
-    # #5261: the software rows moved on to the Software entities (s5261soft01); the service keeps the rest.
-    assert {k: v for k, v in module.ENTRY_KINDS.items() if k != "software"} == entries.ENTRY_KINDS
-    assert "software" not in entries.ENTRY_KINDS and "software" in entries.ENTRY_FIELDS
+    assert module.ENTRY_KINDS == entries.ENTRY_KINDS
     assert InventoryEntry.__tablename__ == module._ENTRIES
     # Lossless and re-runnable: a kind already there is never copied twice; the key leaves only once copied.
     assert "NOT EXISTS (SELECT 1 FROM inventory_entries" in module._COPY_ENTRIES
@@ -65,6 +63,7 @@ def test_the_stored_profile_json_keeps_no_inventory_list():
 
 def test_the_entry_name_is_the_name_or_the_product():
     assert entries.entry_name("primary_assets", {"name": " Billing "}) == "Billing"
+    assert entries.entry_name("software", {"product": "nginx"}) == "nginx"
     assert entries.entry_name("shipped_products", {"product": "x" * 300}) == "x" * 200
 
 
@@ -88,22 +87,19 @@ class _Session:
 
 
 async def test_a_profile_save_rewrites_only_the_lists_that_changed(monkeypatch):
-    stored: dict[str, list[dict[str, Any]]] = {"shipped_products": [{"product": "Acme Agent"}]}
+    stored: dict[str, list[dict[str, Any]]] = {
+        "software": [{"product": "nginx", "vendor": "", "cpe": "", "version": ""}]
+    }
 
     async def stored_lists(_db: Any, _org: object) -> dict[str, list[dict[str, Any]]]:
         return stored
 
     monkeypatch.setattr(entries, "stored_lists", stored_lists)
     profile = oc.parse_profile(
-        {
-            "software": [{"product": "nginx"}],
-            "shipped_products": [{"product": "Acme Agent"}],
-            "primary_assets": [{"name": "Billing"}, {"name": "Mail"}],
-        }
+        {"software": [{"product": "nginx"}], "primary_assets": [{"name": "Billing"}, {"name": "Mail"}]}
     )
-    # The stored shipped product as the model dumps it: unchanged; the primary assets are new; the
-    # software is never written to the table (#5261: the Software entities hold it).
-    stored["shipped_products"] = profile.model_dump(mode="json")["shipped_products"]
+    # The stored software row as the model dumps it: unchanged; the primary assets are new.
+    stored["software"] = profile.model_dump(mode="json")["software"]
     session = _Session()
     org = uuid.uuid4()
     changed = await entries.write_from_profile(session, org, profile)  # type: ignore[arg-type]
@@ -144,6 +140,7 @@ async def test_the_readers_see_the_table_lists_over_the_profile_json(monkeypatch
     row = SimpleNamespace(organization_id=uuid.uuid4(), profile={"name": "Acme", "software": [{"product": "nginx"}]})
     raw = await ds.stored_profile(None, row)
     assert raw["primary_assets"] == [{"name": "Billing", "criticality": "critical"}]
+    assert raw["software"] == [{"product": "nginx"}]  # a list no row holds keeps the JSON's (before the migration)
     assert raw["posture_target"] == 70
     profile = await oc.settings_profile(None, row)  # type: ignore[arg-type]
     assert [(j.name, j.criticality) for j in profile.primary_assets] == [("Billing", "critical")]

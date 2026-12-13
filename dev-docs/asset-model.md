@@ -528,16 +528,6 @@ and `asset_groups` into row writes (`apply_profile_lists`). Row API, administrat
   records is a member of one of the groups (a value that is not an id keeps none); `GET .../assets/facets`
   answers `group` as `{value: id, label: name, count}`; `GET .../assets/{id}` lists the asset's `groups`. The
   group page `/ctem/inventory/asset-groups/:id` reads its members through that filter, paged on the server.
-- Filter panels (#5261): `GET /api/v1/organization-context/software/facets` answers `type`, `origin`, `source` and
-  `cpe_state` as `{value, count}` lists, each count applying the search `q` and every other facet picked
-  (OR within a facet, AND across), the filters `GET .../software` takes (`source` repeatable since #5261).
-  `GET /api/v1/organization-context/asset-groups/facets` answers `source` (empty reads `manual`), `environment`,
-  `internet_facing` (none stored reads `unknown`) and `owner` the same way, and `GET .../asset-groups` takes them as
-  filters. The Software and Asset groups tabs draw these facets in the Assets tab's left panel, the top filter
-  dropdowns gone. A software import (OpenAEV security platforms) creates declared Software (`origin` `manual`,
-  `sources` `[openaev]`), never a profile row. `POST .../software` (Add a software, administrators) takes an optional
-  `version`, stored as a version of the new software; the same vendor and product twice answers 409, and the form
-  opens the software already held.
 - `PUT /api/v1/organization-context/primary-assets/{name}/links` `{names}`: the records and groups a primary asset
   covers; 404 for an unknown primary asset, 422 naming what matches nothing.
 - `GET /api/v1/organization-context/primary-assets/link-counts`: per primary asset key, the stored links counted

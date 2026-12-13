@@ -52,9 +52,7 @@ def test_summarize_lists_each_source_once_with_rows_writer_and_syncs_platforms_f
     )
     keys = [s.key for s in sources]
     assert keys[:3] == ["openaev", "opencrq", "opencti"]
-    # #5261: the rows a person typed are no source of the table (each tab filters them by origin).
-    assert "manual" not in keys and "manual" not in osources.KINDS
-    assert sum(s.rows.get("assets_exposure", 0) for s in sources) == 4
+    assert keys[-1] == "manual"
     by_key = {s.key: s for s in sources}
     assert by_key["openaev"].rows == {"assets_exposure": 2} and by_key["openaev"].syncs == [str(sync.id)]
     assert by_key["opencti"].total == 0
@@ -77,15 +75,15 @@ def test_purge_of_one_sync_removes_only_its_rows_and_names_the_same_name_elsewhe
 def test_a_sync_purge_or_release_stays_in_the_field_of_its_section() -> None:
     # Review on #1278: unstamped rows of the same platform in another field are not the sync's.
     profile = _profile()
+    profile.software = [oc.SoftwareEntry(product="nginx", source="openaev")]
     assert osources.sync_fields("assets") == ("assets_exposure",)
-    assert osources.sync_fields("software") == ()
     assert osources.sync_fields("pirs") == () and osources.sync_fields("all") == ()
     for mode in ("purge", "release"):
         plan = osources.plan_rows(
             profile, source="openaev", mode=mode, sync_id="s1", fields=osources.sync_fields("assets")
         )
         assert set(plan.touched) == {"assets_exposure"} and plan.profile is not None
-        assert plan.profile.primary_assets == profile.primary_assets
+        assert [(r.product, r.source) for r in plan.profile.software] == [("nginx", "openaev")]
     # A pirs sync writes no row field: its purge touches nothing.
     plan = osources.plan_rows(profile, source="opencti", mode="purge", sync_id="p1", fields=())
     assert plan.count == 0 and plan.profile is not None
@@ -98,14 +96,6 @@ def test_release_hands_the_rows_to_people_and_keeps_them():
     row = next(r for r in plan.profile.assets_exposure if r.name == "db-01")
     assert row.source == "manual" and row.sync_id == ""
     assert "formerly synced from ciso-office" in osources.plan_basis(plan, who="admin@example.com")
-
-
-def test_summarize_lists_no_hand_row_even_when_a_sync_or_connection_names_it():
-    manual_sync = SimpleNamespace(id=uuid.uuid4(), source="manual", section="assets")
-    sources = osources.summarize(_profile(), [manual_sync], scope="inventory", connected=("manual",))
-    assert "manual" not in {s.key for s in sources}
-    # The software is no profile list since #5261: the Sources table never counts it.
-    assert "software" not in osources.SOURCED_FIELDS
 
 
 def test_rows_entered_by_hand_are_never_purged():

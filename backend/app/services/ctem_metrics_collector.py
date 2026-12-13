@@ -1212,9 +1212,10 @@ async def _octi_scope_counts(
 async def _organization_software(db: AsyncSession | None) -> list[dict[str, Any]]:
     """What the primary organization runs, as the CVE matcher reads it (#1495), ``[]`` when nothing.
 
-    The Software entities of the asset store (synced and hand-typed, the one
-    store since #5261), with the installed version when only one known version
-    runs (``organization_software_store.matcher_entries``).
+    The Software entities of the asset store (synced and hand-typed), with the
+    installed version when only one known version runs, plus the profile rows
+    typed before the move to Software that no entity carries yet
+    (``organization_software_store.matcher_entries``).
     """
     if db is None:
         return []
@@ -1225,13 +1226,13 @@ async def _organization_software(db: AsyncSession | None) -> list[dict[str, Any]
         row = await org_context.current_version(db)
         if row is None:
             return []
-        if row.organization_id is None:
-            return []
+        profile = org_context.parse_profile(org_context.profile_json(row))
         software = await software_store.matcher_software(db, row.organization_id)
     except Exception as exc:  # a bad stored profile or store never breaks the posture
         logger.info("CTEM organization software unreadable: %s", format_exception_message(exc))
         return []
-    return software_store.matcher_entries(software)
+    typed = [{"vendor": e.vendor, "product": e.product, "cpe": e.cpe, "version": e.version} for e in profile.software]
+    return software_store.matcher_entries(software, typed)
 
 
 async def _profile_asset_rows(db: AsyncSession | None) -> tuple[list[Any], list[Any]] | None:

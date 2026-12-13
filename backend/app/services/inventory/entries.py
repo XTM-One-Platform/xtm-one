@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""The primary assets and shipped products of the inventory, in their own table (#5251 S4b).
-
-The software is no entry since #5261: the Software entities (``software_store``) are its one
-store, and ``s5261soft01`` moved the rows of kind ``software`` there.
+"""The primary assets, software rows and shipped products of the inventory, in their own table (#5251 S4b).
 
 The organization profile (``services/organization/profile.py``) held these three
 lists in its JSON. They belong to the inventory: ``models/inventory_entries.py``
@@ -29,15 +26,15 @@ from app.models.inventory_entries import InventoryEntry
 logger = logging.getLogger(__name__)
 
 #: The profile list of each entry kind, and the key its name is read from.
-#: ``alembic/versions/s5251domset01_*`` moved the same, and ``software`` (gone since #5261).
+#: ``alembic/versions/s5251domset01_*`` moves the same.
 ENTRY_KINDS: dict[str, tuple[str, str]] = {
     "primary_assets": ("primary_asset", "name"),
+    "software": ("software", "product"),
     "shipped_products": ("shipped_product", "product"),
 }
 
-#: The profile fields a stored profile JSON never carries: the inventory table's, and ``software``,
-#: read from the Software entities (``organization.profile.software_profile``) and never saved (#5261).
-ENTRY_FIELDS: frozenset[str] = frozenset({*ENTRY_KINDS, "software"})
+#: The profile fields the inventory table holds (the keys a stored profile JSON no longer carries).
+ENTRY_FIELDS: frozenset[str] = frozenset(ENTRY_KINDS)
 
 _FIELD_OF_KIND: dict[str, str] = {kind: field for field, (kind, _name) in ENTRY_KINDS.items()}
 
