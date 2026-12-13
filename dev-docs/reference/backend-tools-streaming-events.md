@@ -55,7 +55,7 @@ The events (`event` values, constants in `tool_events.py`):
 | `ARTIFACT_EDIT_ENDED_EVENT` (`artifact_edit_ended`, in `tools/artifact_stream.py`, `report_artifact_edit_ended`) | `edit_file_content` returning WITHOUT storing a revision (an error, a `find` that does not match, "No change", an exception) | `file`, the id or name the call named; the panel ends the `updating` state and keeps the version shown |
 | `PAGE_ACTION_REQUIRED_EVENT` (`page_action_required`, in `services/builtin_tools/page_actions.py`) | `act_on_page`, once per host-page action: the embedded widget performs it and the tool waits for the page's answer on the approve route (`chat_turn_guard.await_page_action_result`) | `conversation_id`, `action_id`, `action` |
 
-### Tool-input streaming by provider (#5248, #5256)
+### Tool-input streaming by provider (#5248, #5256, #5266)
 
 How each route gets a document tool's input (`STREAMED_INPUT_TOOLS`) to the sink as the model writes it.
 
@@ -65,7 +65,9 @@ How each route gets a document tool's input (`STREAMED_INPUT_TOOLS`) to the sink
 | AI Gateway, LLM proxy pass-through, Claude upstream | `eager_input_streaming` beside `function` (`stream_document_tool_inputs`), carried by the gateway's Anthropic adapter (XTM-One-Platform/ai-gateway#481) | Same model rule; never on a provider that does not set `forwards_eager_input_streaming` (custom OpenAI-compatible endpoints get no unknown key) |
 | Bedrock ConverseStream (`bedrock_provider`), Claude | `additionalModelRequestFields.anthropic_beta: ["fine-grained-tool-streaming-2025-05-14"]` when a document tool is sent (`_apply_tool_input_streaming`): Converse has no per-tool field; `toolUse` input deltas go to the sink | Same model rule; no other model family gets the field |
 | OpenAI, Azure OpenAI, Mistral, OpenRouter, vLLM, LiteLLM, Ollama and the other OpenAI-compatible providers | `tool_calls[].function.arguments` deltas stream natively (`consume_openai_stream_with_tools`) | Nothing to send |
-| Gemini API, Vertex AI | Not yet streamed: the whole call arrives at once (Gemini 3+ `streamFunctionCallArguments` / `partialArgs`, follow-up of #5256) | n/a |
+| OpenAI Responses API (`openai_responses.responses_chat`, the models flagged `responses_api_with_tools`) | `response.function_call_arguments.delta` events, named by the `function_call` item `response.output_item.added` opened | Nothing to send |
+| Gemini API (`gemini_provider`, `generateContent`) | Not streamed: the whole call arrives in one part. The Gemini API streams arguments only on the Interactions API (`generation_config.stream_function_call_arguments`, `arguments_delta` events, Gemini 3+), and google-genai refuses `FunctionCallingConfig.stream_function_call_arguments` outside Vertex mode | Nothing: the field is never sent on this route |
+| Vertex AI (`vertex_ai_provider`) | Video only: no chat route | n/a |
 
 Rules:
 
