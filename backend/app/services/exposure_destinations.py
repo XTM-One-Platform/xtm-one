@@ -132,9 +132,9 @@ def clean_filters(module: str, raw: Mapping[str, Any] | None) -> dict[str, Any]:
     scope = str(raw.get(distribution.SCOPE_FILTER) or "").strip().lower()
     if scope and scope not in distribution.SCOPES:
         raise DestinationRefusedError(422, f"{distribution.SCOPE_FILTER} takes one of {', '.join(distribution.SCOPES)}")
-    if scope or distribution.LEGACY_CASES_ONLY_FILTER in raw:
-        # Saved when chosen (the legacy box reads as cases); unsaved, the run applies the default, inventory.
-        out[distribution.SCOPE_FILTER] = scope or distribution.finding_scope(raw)
+    if scope:
+        # Saved when chosen; unsaved, the run applies the default, inventory.
+        out[distribution.SCOPE_FILTER] = scope
     for key, top in (("finding_min_cvss", 10.0), ("finding_min_epss", 1.0)):
         value = raw.get(key)
         if value in (None, ""):

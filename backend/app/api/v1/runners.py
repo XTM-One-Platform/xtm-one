@@ -1598,9 +1598,9 @@ async def runner_websocket(websocket: WebSocket):
     """Event-driven fast path: the runner holds this socket; we push commands.
 
     Authenticated by the ``run-`` credential in the ``Authorization: Bearer``
-    header (preferred — query strings are routinely retained by proxies / access
-    logs, so a credential granting OS control must not ride in the URL), falling
-    back to the legacy ``token`` query parameter for older runners. Control
+    header only: query strings are routinely retained by proxies / access
+    logs, so a credential granting OS control never rides in the URL (a
+    ``token`` query parameter is ignored, the socket is closed 4401). Control
     frames only — results always upload over HTTP so large binaries never
     traverse the socket.
     """
@@ -1611,8 +1611,6 @@ async def runner_websocket(websocket: WebSocket):
     auth_header = websocket.headers.get("authorization", "")
     if auth_header[:7].lower() == "bearer ":
         token = auth_header[7:].strip()
-    if not token:
-        token = websocket.query_params.get("token", "")
     reported_version = websocket.query_params.get("version")
 
     from app.core.database import async_session
@@ -2015,18 +2013,6 @@ async def update_manifest(
             ),
         }
     return out
-
-
-@router.get("/download/manifest")
-async def download_manifest(
-    request: Request,
-    os_name: str | None = Query(None, alias="os"),
-    arch: str | None = Query(None),
-    current_version: str | None = Query(None),
-    flavor: str | None = None,
-):
-    """Alias of ``/update-manifest`` kept for API stability."""
-    return await update_manifest(request, os_name, arch, current_version, flavor)
 
 
 @router.get("/dist/{asset}")

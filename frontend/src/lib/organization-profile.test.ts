@@ -12,6 +12,7 @@ import {
   splitList,
   isSupportedRecordType,
   mapsTicketResolutions,
+  cleanTicketingSync,
   ticketingDefaults,
   ticketingSyncOf,
   toForm,
@@ -32,7 +33,6 @@ const PROFILE: ProfileLike = {
   risk_appetite: { annual_loss_threshold: 1000000, approval_threshold: null },
   loaded_hourly_rate: null,
   currency: "EUR",
-  ticketing: { integration: "", project: "" },
 };
 
 describe("organization profile form", () => {
@@ -152,14 +152,9 @@ describe("organization profile form", () => {
     assert.equal("create_on" in DEFAULT_TICKETING_SYNC, false);
   });
 
-  it("keeps the CTEM ticketing sync through a save, cleaned, and adds none to a profile without one (#917)", () => {
+  it("cleans a ticket behaviour's sync as the dialog saves it, and the profile carries no ticketing (#917, #5258)", () => {
     const sync = { ...DEFAULT_TICKETING_SYNC, labels: ["ctem"], priority_map: { P1: "Highest" }, status_map: { "Ready for QA": "done" } };
-    const withSync: ProfileLike = { ...PROFILE, ticketing: { integration: "int-1", project: "SEC", sync } };
-    const kept = fromForm(toForm(withSync));
-    assert.ok("profile" in kept);
-    assert.deepEqual(kept.profile.ticketing, withSync.ticketing);
-    const form = toForm(withSync);
-    form.ticketing.sync = {
+    const typed = {
       ...sync,
       record_type: " Bug ",
       labels: ["ctem", " ctem", ""],
@@ -167,12 +162,10 @@ describe("organization profile form", () => {
       status_map: { " ": "done", " QA ": "in_progress" },
       resolution_map: { "": "cancelled", " Out of scope ": "cancelled" },
     };
-    const cleaned = fromForm(form);
-    assert.ok("profile" in cleaned);
-    assert.deepEqual(cleaned.profile.ticketing.sync, { ...sync, record_type: "Bug", labels: ["ctem"], priority_map: { P2: "High" }, status_map: { QA: "in_progress" }, resolution_map: { "Out of scope": "cancelled" } });
-    const none = fromForm(toForm(PROFILE));
-    assert.ok("profile" in none);
-    assert.equal("sync" in none.profile.ticketing, false);
+    assert.deepEqual(cleanTicketingSync(typed), { ...sync, record_type: "Bug", labels: ["ctem"], priority_map: { P2: "High" }, status_map: { QA: "in_progress" }, resolution_map: { "Out of scope": "cancelled" } });
+    const saved = fromForm(toForm(PROFILE));
+    assert.ok("profile" in saved);
+    assert.equal("ticketing" in saved.profile, false);
   });
 
   it("fills a partial stored sync with the program defaults, and names the backend default per provider (#917)", () => {

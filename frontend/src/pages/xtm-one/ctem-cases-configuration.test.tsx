@@ -38,7 +38,7 @@ const ADMIN_ONLY = [
   "/inventory/syncs",
   "/inventory/sources",
   "/organization/pirs",
-  "/cases/ticketing/sync-options",
+  "/cases/ticket-behaviors/sync-options",
 ];
 /** The administrators' user list (#5130): a reader resolves one name through the person directory. */
 const USER_LIST = /^\/users(\?|$)/;
@@ -60,7 +60,6 @@ const PROFILE = {
     risk_appetite: { annual_loss_threshold: null, approval_threshold: null },
     loaded_hourly_rate: null,
     currency: "EUR",
-    ticketing: { integration: "", project: "" },
   },
   missing_fields: [],
 };
@@ -83,6 +82,10 @@ beforeEach(() => {
     // An object route answers an object, never the list default: the routing card reads its counts.
     if (path === "/ctem-cases/routing") return { default_owner: "", decide_groups: [], open: 0, counts: { asset_group: 0, primary_asset: 0, default: 0, decider: 0 } };
     if (path === "/inventory/asset-groups") return { items: [] };
+    // #5258: the seeded, empty Default behaviour.
+    if (path === "/cases/ticket-behaviors") {
+      return { behaviors: [{ id: "d", key: "default", is_default: true, name: "", owner_group_id: null, owner_group_name: null, integration: "", project: "", repository_mode: "fixed", repository: "", sync: {}, configured: false, revision: 1, updated_at: null }] };
+    }
     return [];
   });
 });
@@ -128,27 +131,74 @@ describe("CTEM > Cases > Configuration (#5131, #5151)", () => {
     expect(screen.queryByRole("tab", { name: "Exposure policy" })).toBeNull();
   });
 
-  it("lands the former Settings Risk and response path on Risk, and its ticketing card on Response (#5151)", async () => {
+  it("lands the former Settings Risk and response path on Risk, and the ticket behaviours card on Response (#5151, #5258)", async () => {
     page("/settings/organization/profile/risk?card=risk_appetite");
     await waitFor(() => expect(screen.getByTestId("location-probe").textContent).toBe("/ctem/cases/configuration/risk?card=risk_appetite"));
     cleanup();
-    page("/settings/organization/profile/risk?card=ticketing");
-    await waitFor(() => expect(screen.getByTestId("location-probe").textContent).toBe("/ctem/cases/configuration/response?card=ticketing"));
+    page("/settings/organization/profile/risk?card=ticketing_targets");
+    await waitFor(() => expect(screen.getByTestId("location-probe").textContent).toBe("/ctem/cases/configuration/response?card=ticketing_targets"));
   });
 
-  it("draws Ownership, Decision routing and Ticket behaviour on Response, read-only for a reader (#5151)", async () => {
+  it("draws Ownership, Decision routing and Tickets behaviors on Response, read-only for a reader, no profile block (#5151, #5258)", async () => {
     auth.isAdmin = false;
     page("/ctem/cases/configuration/response");
     expect(await screen.findByTestId("ctem-case-routing")).toBeTruthy();
     expect(screen.getByTestId("ctem-decision-routing")).toBeTruthy();
-    expect(await screen.findByText("Ticket behaviour")).toBeTruthy();
-    expect(screen.getByText("No ticketing connected: cases stay in XTM One.")).toBeTruthy();
+    expect(await screen.findByText("Tickets behaviors")).toBeTruthy();
+    expect(await screen.findByText("None: cases stay in XTM One")).toBeTruthy();
+    // A reader gets neither Add nor a row action; no Organization profile header on this tab.
+    expect(screen.queryByTestId("ctem-ticket-behaviors.add")).toBeNull();
+    expect(screen.queryByTestId("ctem-ticket-behaviors.edit-default")).toBeNull();
+    expect(screen.queryByTestId("settings.organization.overview")).toBeNull();
     expect(screen.getByText("None: the CTEM Operators decide")).toBeTruthy();
     // Risk appetite stays on Risk.
     expect(screen.queryByTestId("settings.organization.risk")).toBeNull();
     expect(screen.queryByTestId("ctem-decision-routing.edit")).toBeNull();
     const called = get.mock.calls.map(([path]) => String(path));
     expect(called.filter((path) => ADMIN_ONLY.some((route) => path.startsWith(route)))).toEqual([]);
+  });
+
+  it("asks before deleting a team behaviour and keeps a disabled Delete on the Default (UX r1 B1, B4 on #5262)", async () => {
+    auth.isAdmin = true;
+    const del = vi.mocked(api.delete);
+    del.mockResolvedValue({ behaviors: [] });
+    get.mockImplementation(async (path: string) => {
+      if (path === "/cases/ticket-behaviors") {
+        return {
+          behaviors: [
+            { id: "d", key: "default", is_default: true, name: "", owner_group_id: null, owner_group_name: null, integration: "", project: "", repository_mode: "fixed", repository: "", sync: {}, configured: false, revision: 1, updated_at: null },
+            { id: "t", key: "team-red", is_default: false, name: "Red team", owner_group_id: "g1", owner_group_name: "Red team", integration: "", project: "", repository_mode: "fixed", repository: "", sync: {}, configured: false, revision: 1, updated_at: null },
+          ],
+        };
+      }
+      if (path.startsWith("/ctem-cases/routing")) return ROUTING;
+      if (path === "/organization") return PROFILE;
+      return [];
+    });
+    page("/ctem/cases/configuration/response");
+    const defaultDelete = await screen.findByTestId("ctem-ticket-behaviors.delete-default");
+    expect((defaultDelete as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(await screen.findByTestId("ctem-ticket-behaviors.delete-team-red"));
+    const dialog = await screen.findByRole("alertdialog").catch(() => screen.findByRole("dialog"));
+    expect(within(dialog).getByText("The cases of Red team will take the Default. This cannot be undone.")).toBeTruthy();
+    expect(del).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(del).toHaveBeenCalledTimes(1));
+    auth.isAdmin = false;
+  });
+
+  it("lands a ticketing link on the Tickets behaviors card and focuses it (UX r1 B6 on #5262)", async () => {
+    auth.isAdmin = false;
+    page("/ctem/cases/configuration/response?card=ticketing_targets");
+    const card = await screen.findByTestId("ctem-ticket-behaviors");
+    await waitFor(() => expect(document.activeElement).toBe(card));
+  });
+
+  it("keeps the Tickets behaviors table inside its card: fixed layout, a long cell ends with an ellipsis (lab 1080 fr/es/ja on #5262)", async () => {
+    auth.isAdmin = false;
+    page("/ctem/cases/configuration/response");
+    const card = await screen.findByTestId("ctem-ticket-behaviors");
+    await waitFor(() => expect(card.querySelector("table")?.getAttribute("data-layout")).toBe("fixed"));
   });
 
   it("shows a reader the Risk values read-only, never an administrators-only read", async () => {

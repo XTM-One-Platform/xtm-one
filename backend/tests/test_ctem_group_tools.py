@@ -45,6 +45,7 @@ from app.services.builtin_tools.ctem_settings import (
     CASES_SETTINGS_UPDATE_TOOL,
     SIGNALS_SETTINGS_TOOL,
     SIGNALS_SETTINGS_UPDATE_TOOL,
+    TICKET_BEHAVIORS_TOOL,
 )
 from app.services.builtin_tools.ctem_stage_assessment import STAGE_ASSESSMENT_TOOL
 from app.tools.base import ToolCall
@@ -59,13 +60,14 @@ SIGNALS = (
     SIGNALS_SETTINGS_TOOL,
     SIGNALS_SETTINGS_UPDATE_TOOL,
 )
-#: The ctem tile (#5222): cases, stage assessment, ticket priorities, the case settings.
+#: The ctem tile (#5222): cases, stage assessment, ticket priorities, the case settings, the ticket behaviours (#5258).
 CASES = (
     *CTEM_CASE_TOOL_NAMES,
     STAGE_ASSESSMENT_TOOL,
     TICKET_PRIORITIES_TOOL,
     CASES_SETTINGS_TOOL,
     CASES_SETTINGS_UPDATE_TOOL,
+    TICKET_BEHAVIORS_TOOL,
 )
 ALL = (*SIGNALS, *CASES)
 

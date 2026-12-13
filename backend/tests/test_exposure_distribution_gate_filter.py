@@ -31,11 +31,13 @@ async def _backed(_db: Any, _org: Any, findings: Any) -> set[str]:
     return {"case"}
 
 
-def test_the_scope_defaults_to_the_inventory_and_reads_the_legacy_box_as_cases() -> None:
+def test_the_scope_defaults_to_the_inventory_and_reads_no_former_box() -> None:
+    # #5257: ``s5136findscope1`` migrated the #5062 box; it is no longer read.
     assert distribution.finding_scope({}) == "inventory"
     assert distribution.finding_scope(None) == "inventory"
-    assert distribution.finding_scope({"finding_cases_only": True}) == "cases"
-    assert distribution.finding_scope({"finding_scope": "ALL", "finding_cases_only": True}) == "all"
+    assert distribution.finding_scope({"finding_cases_only": True}) == "inventory"
+    assert distribution.finding_scope({"finding_scope": "ALL"}) == "all"
+    assert not hasattr(distribution, "LEGACY_CASES_ONLY_FILTER")
     assert distribution.finding_scope({"finding_scope": "bogus"}) == "inventory"
     assert distribution.cases_only({"finding_scope": "cases"})
     assert not distribution.cases_only({})
@@ -44,7 +46,7 @@ def test_the_scope_defaults_to_the_inventory_and_reads_the_legacy_box_as_cases()
 def test_the_dialog_saves_one_level_and_refuses_an_unknown_one() -> None:
     assert "finding_scope" not in dest.clean_filters("opencti", {})  # unsaved: the run applies inventory
     assert dest.clean_filters("opencrq", {"finding_scope": "all"})["finding_scope"] == "all"
-    assert dest.clean_filters("openaev", {"finding_cases_only": True})["finding_scope"] == "cases"
+    assert dest.clean_filters("openaev", {"finding_scope": "cases"})["finding_scope"] == "cases"
     assert "finding_cases_only" not in dest.clean_filters("openaev", {"finding_cases_only": True})
     assert "finding_scope" in dest.filter_keys("opencti") and "finding_cases_only" not in dest.filter_keys("opencti")
     with pytest.raises(dest.DestinationRefusedError):
