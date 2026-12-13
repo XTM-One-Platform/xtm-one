@@ -353,6 +353,237 @@ def test_anthropic_streams_the_input_of_document_tools_eagerly():
     assert "eager_input_streaming" not in wired["search_knowledge"]
 
 
+@pytest.mark.parametrize(
+    ("model", "eager"),
+    [
+        ("claude-opus-5-5", True),
+        ("claude-sonnet-5-5", True),
+        ("claude-haiku-5-5", True),
+        ("claude-fable-5-2", True),
+        ("claude-opus-4-8", True),
+        ("claude-opus-4-6", True),
+        ("claude-sonnet-4-6", True),
+        ("us.anthropic.claude-sonnet-4-6", True),
+        ("anthropic/claude-opus-4.6", True),
+        ("claude-sonnet-4-5-20250929", False),
+        ("claude-haiku-4-5-20251001", False),
+        ("anthropic.claude-haiku-4-5-20251001-v1:0", False),
+        ("claude-opus-4-5", False),
+        ("claude-opus-4-1", False),
+        ("claude-3-7-sonnet-latest", False),
+    ],
+)
+def test_eager_input_streaming_only_where_the_model_takes_it(model: str, eager: bool) -> None:
+    """Claude 4.5 and older answer the field with HTTP 400 'Extra inputs are
+    not permitted' (#5256): the direct route, the gateway marker and the
+    proxy pass-through send it only to a model that takes it."""
+    from app.llm.anthropic_provider import _wire_tools
+    from app.llm.model_capabilities import streams_tool_input_eagerly
+    from app.llm.openai_compat import stream_document_tool_inputs
+    from app.tools.base import ToolDefinition
+
+    assert streams_tool_input_eagerly(model) is eager
+    schema = {"type": "object", "properties": {"content": {"type": "string"}}}
+    wired = _wire_tools([ToolDefinition(name="generate_file", description="g", input_schema=schema)], model) or []
+    assert ("eager_input_streaming" in wired[0]) is eager
+    marked = stream_document_tool_inputs([_openai_tool("generate_file")], model) or []
+    assert ("eager_input_streaming" in marked[0]) is eager
+
+
+def _bedrock_params(model: str, names: list[str]) -> dict[str, Any]:
+    from app.llm.bedrock_provider import _apply_tool_input_streaming
+    from app.tools.base import ToolDefinition
+
+    params: dict[str, Any] = {"modelId": model}
+    tools = [ToolDefinition(name=n, description=n, input_schema={"type": "object"}) for n in names]
+    _apply_tool_input_streaming(params, model, tools)
+    return params
+
+
+def test_bedrock_converse_asks_claude_to_stream_document_tool_inputs() -> None:
+    """#5256: Converse has no per-tool field; the beta flag rides in
+    additionalModelRequestFields for a Claude model that takes it, never for
+    an older Claude, another family or a request without a document tool."""
+    flag = "fine-grained-tool-streaming-2025-05-14"
+    params = _bedrock_params("us.anthropic.claude-sonnet-4-6", ["generate_file", "search_knowledge"])
+    assert params["additionalModelRequestFields"] == {"anthropic_beta": [flag]}
+    assert "additionalModelRequestFields" not in _bedrock_params(
+        "global.anthropic.claude-opus-5-5", ["search_knowledge"]
+    )
+    assert "additionalModelRequestFields" not in _bedrock_params(
+        "anthropic.claude-haiku-4-5-20251001-v1:0", ["generate_file"]
+    )
+    assert "additionalModelRequestFields" not in _bedrock_params("amazon.nova-pro-v1:0", ["generate_file"])
+    assert "additionalModelRequestFields" not in _bedrock_params(
+        "mistral.mistral-large-2407-v1:0", ["code_interpreter"]
+    )
+
+    # An existing beta list is kept, the flag added once.
+    from app.llm.bedrock_provider import _apply_tool_input_streaming
+    from app.tools.base import ToolDefinition
+
+    kept: dict[str, Any] = {"additionalModelRequestFields": {"anthropic_beta": ["other", flag]}}
+    tool = ToolDefinition(name="edit_file_content", description="e", input_schema={"type": "object"})
+    _apply_tool_input_streaming(kept, "us.anthropic.claude-opus-4-8", [tool])
+    assert kept["additionalModelRequestFields"]["anthropic_beta"] == ["other", flag]
+
+
+async def test_bedrock_stream_hands_tool_input_deltas_to_the_artifact_stream(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#5256: the Bedrock loop accumulated ``toolUse`` input but never reported
+    it, so the live document view stayed empty on Bedrock."""
+    from app.llm import bedrock_provider
+    from app.llm.base import ChatMessage
+    from app.tools.artifact_stream import bind_tool_call_delta_sink, reset_tool_call_delta_sink
+    from app.tools.base import ToolDefinition
+
+    events = [
+        {"contentBlockStart": {"start": {"toolUse": {"toolUseId": "t1", "name": "generate_file"}}}},
+        {"contentBlockDelta": {"delta": {"toolUse": {"input": '{"filename": "a.md", '}}}},
+        {"contentBlockDelta": {"delta": {"toolUse": {"input": '"content": "# Hi"}'}}}},
+        {"contentBlockStop": {}},
+        {"messageStop": {"stopReason": "tool_use"}},
+    ]
+    sent: dict[str, Any] = {}
+
+    class _Client:
+        def converse_stream(self, **params: Any) -> dict[str, Any]:
+            sent.update(params)
+            return {"stream": iter(events)}
+
+    provider = bedrock_provider.BedrockProvider.__new__(bedrock_provider.BedrockProvider)
+
+    async def _client() -> _Client:
+        return _Client()
+
+    async def _prepare(messages: Any, tools: Any, model: Any) -> tuple[list, list]:
+        return [], [{"role": "user", "content": [{"text": "hi"}]}]
+
+    monkeypatch.setattr(provider, "_get_client", _client, raising=False)
+    monkeypatch.setattr(provider, "_prepare_request", _prepare, raising=False)
+    monkeypatch.setattr(provider, "default_model", "us.anthropic.claude-sonnet-4-6", raising=False)
+
+    fragments: list[tuple[str, str, str]] = []
+
+    async def _sink(call_id: str, name: str, fragment: str) -> None:
+        fragments.append((call_id, name, fragment))
+
+    token = bind_tool_call_delta_sink(_sink)
+    try:
+        response = await provider.chat_stream_with_tools(
+            [ChatMessage(role="user", content="hi")],
+            [ToolDefinition(name="generate_file", description="g", input_schema={"type": "object"})],
+        )
+    finally:
+        reset_tool_call_delta_sink(token)
+
+    assert [f[2] for f in fragments] == ['{"filename": "a.md", ', '"content": "# Hi"}']
+    assert {(f[0], f[1]) for f in fragments} == {("t1", "generate_file")}
+    assert response.tool_calls[0].arguments == {"filename": "a.md", "content": "# Hi"}
+    assert sent["additionalModelRequestFields"] == {"anthropic_beta": ["fine-grained-tool-streaming-2025-05-14"]}
+
+
+async def test_chat_completions_route_hands_argument_deltas_to_the_artifact_stream() -> None:
+    """#5266: OpenAI, Azure, Mistral, OpenRouter, vLLM, LiteLLM and the gateway stream
+    ``tool_calls[].function.arguments`` deltas; each one reaches the sink as it comes."""
+    from types import SimpleNamespace
+
+    from app.llm.openai_compat import consume_openai_stream_with_tools
+    from app.tools.base import ToolDefinition
+
+    def _chunk(*, id: str | None = None, name: str | None = None, arguments: str | None = None) -> Any:
+        function = SimpleNamespace(name=name, arguments=arguments)
+        call = SimpleNamespace(index=0, id=id, function=function)
+        delta = SimpleNamespace(content=None, tool_calls=[call], reasoning_content=None)
+        return SimpleNamespace(choices=[SimpleNamespace(delta=delta, finish_reason=None)], usage=None)
+
+    chunks = [
+        _chunk(id="call_1", name="generate_file", arguments='{"filename": "a.md", '),
+        _chunk(arguments='"content": "# Hi"}'),
+    ]
+
+    async def _stream() -> Any:
+        for chunk in chunks:
+            yield chunk
+
+    async def _create(**_params: Any) -> Any:
+        return _stream()
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=_create)))
+    fragments: list[tuple[str, str, str]] = []
+
+    async def _sink(call_id: str, name: str, fragment: str) -> None:
+        fragments.append((call_id, name, fragment))
+
+    token = bind_tool_call_delta_sink(_sink)
+    try:
+        response = await consume_openai_stream_with_tools(
+            client,
+            model="gpt-4o",
+            oai_messages=[{"role": "user", "content": "hi"}],
+            tools=[ToolDefinition(name="generate_file", description="g", input_schema={"type": "object"})],
+        )
+    finally:
+        reset_tool_call_delta_sink(token)
+
+    assert fragments == [
+        ("call_1", "generate_file", '{"filename": "a.md", '),
+        ("call_1", "generate_file", '"content": "# Hi"}'),
+    ]
+    assert response.tool_calls is not None
+    assert response.tool_calls[0].arguments == {"filename": "a.md", "content": "# Hi"}
+
+
+async def test_responses_api_route_hands_argument_deltas_to_the_artifact_stream() -> None:
+    """#5266: a model sent to ``/v1/responses`` with tools streamed its function call
+    arguments as ``response.function_call_arguments.delta`` and the loop dropped them."""
+    from types import SimpleNamespace
+
+    from app.llm.openai_responses import responses_chat
+    from app.tools.base import ToolDefinition
+
+    item = {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "generate_file", "arguments": ""}
+    done = dict(item, arguments='{"filename": "a.md", "content": "# Hi"}')
+    events = [
+        {"type": "response.output_item.added", "item": item},
+        {"type": "response.function_call_arguments.delta", "item_id": "fc_1", "delta": '{"filename": "a.md", '},
+        {"type": "response.function_call_arguments.delta", "item_id": "fc_1", "delta": '"content": "# Hi"}'},
+        {"type": "response.completed", "response": {"output": [done], "status": "completed"}},
+    ]
+
+    async def _stream() -> Any:
+        for event in events:
+            yield event
+
+    class _Responses:
+        async def create(self, **_kwargs: Any) -> Any:
+            return _stream()
+
+    fragments: list[tuple[str, str, str]] = []
+
+    async def _sink(call_id: str, name: str, fragment: str) -> None:
+        fragments.append((call_id, name, fragment))
+
+    token = bind_tool_call_delta_sink(_sink)
+    try:
+        response = await responses_chat(
+            SimpleNamespace(responses=_Responses()),
+            model="gpt-6.2-astra",
+            oai_messages=[{"role": "user", "content": "hi"}],
+            tools=[ToolDefinition(name="generate_file", description="g", input_schema={"type": "object"})],
+            is_retryable=lambda exc: False,
+            stream=True,
+        )
+    finally:
+        reset_tool_call_delta_sink(token)
+
+    assert fragments == [
+        ("call_1", "generate_file", '{"filename": "a.md", '),
+        ("call_1", "generate_file", '"content": "# Hi"}'),
+    ]
+    assert response.tool_calls is not None
+    assert response.tool_calls[0].arguments == {"filename": "a.md", "content": "# Hi"}
+
+
 if TYPE_CHECKING:
     from app.llm.gateway_provider import FiligranGatewayProvider
 

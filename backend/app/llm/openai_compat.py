@@ -50,6 +50,7 @@ from app.llm.model_capabilities import (
     lowest_effort,
     refuses_effort_none,
     refuses_effort_with_tools,
+    streams_tool_input_eagerly,
     supported_effort,
     takes_no_effort,
 )
@@ -764,15 +765,16 @@ def openai_function_tools(
     ]
 
 
-def stream_document_tool_inputs(tools: list[Any] | None) -> list[Any] | None:
+def stream_document_tool_inputs(tools: list[Any] | None, model: str | None = None) -> list[Any] | None:
     """OpenAI function *tools* with ``eager_input_streaming`` beside ``function``
     on each document tool (:data:`~app.tools.artifact_stream.STREAMED_INPUT_TOOLS`),
     as ``cache_control`` rides there (the OpenRouter convention), for a route
     whose upstream is Anthropic and that forwards the field: without it the API
     buffers the tool's input and the panel got an 11 KB document in one burst at
     the end of the call (#5248). A tool that already carries the flag, or any
-    other tool, is returned as sent."""
-    if not tools:
+    other tool, is returned as sent, and every tool is for a *model* that
+    refuses the field (:func:`~app.llm.model_capabilities.streams_tool_input_eagerly`)."""
+    if not tools or not streams_tool_input_eagerly(model):
         return tools
     from app.tools.artifact_stream import STREAMED_INPUT_TOOLS
 

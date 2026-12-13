@@ -63,7 +63,6 @@ SORT_KEYS: tuple[str, ...] = (
 )
 #: Most rows one page answers.
 MAX_PAGE = 500
-_SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4, "informational": 4}
 
 
 def _now() -> datetime:
@@ -257,7 +256,10 @@ def _sort_column(key: str) -> Any:
     from app.models.exposure_finding import ExposureFinding as F
 
     if key == "severity":
-        return case({k: v for k, v in _SEVERITY_RANK.items()}, value=func.lower(func.coalesce(F.severity, "")), else_=9)
+        # #5231: the stored severity is on one scale (``exposure_findings.SEVERITIES``), most severe first.
+        from app.services.exposure_findings import SEVERITIES
+
+        return case({name: rank for rank, name in enumerate(SEVERITIES)}, value=F.severity, else_=9)
     if key == "state":
         # Open first when ascending.
         return case((F.state == "open", 0), else_=1)
