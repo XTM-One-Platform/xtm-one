@@ -102,7 +102,6 @@ from app.services.work_item_blocked_refs import (
     refuse_unbound_reference_reason,
     refuse_unobserved_deployment_refs,
 )
-from app.services.work_item_decision_reach import carry_decision_marks, clear_decision_marks
 from app.services.work_item_notify import normalize_notify_payload
 from app.services.work_item_past_due import carry_past_due_mark, clear_past_due_mark
 
@@ -2498,6 +2497,8 @@ async def create_work_item(
                     (w.split(": ", 1)[-1] for w in composed_warnings if w.startswith(RECOMMENDATION_DROPPED_LEAD)),
                     None,
                 ),
+                # The case's own names are the matter, never acronyms to spell out (#5356).
+                case_names=await ctem_gate_order.case_names(db, key) if structured_ask else (),
             )
             # A close its gate write would refuse is refused before the card is written or sent (#5092).
             await ctem_gate_order.refuse_close_out_of_phase(db, key, needs_human)
@@ -3211,7 +3212,12 @@ async def update_work_item(
                 # A card a person cannot understand, or with useless lines, is refused with its fix (#3024).
                 from app.services.ctem_card_quality import refuse_low_quality
 
-                refuse_low_quality(item.correlation_key, new_ask)
+                refuse_low_quality(
+                    item.correlation_key,
+                    new_ask,
+                    # The case's own names are the matter, never acronyms to spell out (#5356).
+                    case_names=await ctem_gate_order.case_names(db, item.correlation_key) if new_ask else (),
+                )
             if needs_human and not stored_human:
                 # A close its gate write would refuse is refused before the card is sent (#5092).
                 await ctem_gate_order.refuse_close_out_of_phase(db, item.correlation_key, True)
@@ -3334,18 +3340,14 @@ async def update_work_item(
             # The notify delivery state is the platform's: kept as stored.
             # A test item may only notify a test recipient.
             # The work_item.past_due mark is the platform's too (#1662).
-            # So are the decision marks: opened, unseen alert (#2390).
             # So is the requeue stamp (#3560).
             item.payload = carry_requeued_at(
-                carry_decision_marks(
-                    carry_past_due_mark(
-                        normalize_notify_payload(
-                            payload,
-                            item.payload,
-                            correlation_key=item.correlation_key,
-                            title=item.title,
-                        ),
+                carry_past_due_mark(
+                    normalize_notify_payload(
+                        payload,
                         item.payload,
+                        correlation_key=item.correlation_key,
+                        title=item.title,
                     ),
                     item.payload,
                 ),
@@ -3403,9 +3405,7 @@ async def update_work_item(
             item.blocked_reason = reason
         if needs_human is not None:
             if human and not stored_human:
-                # A new decision gate: watched afresh for being opened (#2390), and
-                # an answer to an earlier gate no longer stands for it (#2500).
-                clear_decision_marks(item)
+                # A new decision gate: an answer to an earlier gate no longer stands for it (#2500).
                 item.payload = _without_answer(item.payload)
             item.needs_human = human
             if not human and ask is None:
