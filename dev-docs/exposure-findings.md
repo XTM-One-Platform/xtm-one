@@ -45,6 +45,16 @@ marks a finding fixed. Only an asset a sync read covered whole has its
 no-longer-listed findings marked `fixed`. A delivery (`close_gone=False`)
 closes nothing.
 
+The state follows the source both ways: `fixed` with a `fixed_at` when a
+complete read no longer lists the finding or when the source names it
+resolved (`mark_fixed_at_source`), `open` again with `fixed_at` cleared when a
+read reports it again (the upsert writes `state` and `fixed_at` from the read).
+Nothing else writes `fixed`: there is no time-based close. Every findings
+table of the frontend draws this state through one shared column
+(`pages/xtm-one/ctem/finding-state.tsx`, "Finding state"): visible by
+default, sorted open first, exported, filtered, `fixed_at` in the chip's
+tooltip, distinct from the case state of the Case column.
+
 ## Retention
 
 `last_used_at` moves when a path routed the finding (or, from S2, a
