@@ -24679,5 +24679,12 @@
   "CTEM cases": "CTEM ケース",
   "CTEM signals": "CTEM シグナル",
   "Timers": "タイマー",
-  "Training jobs": "トレーニングジョブ"
+  "Training jobs": "トレーニングジョブ",
+  "Decision taken": "決定済み",
+  "Fix chosen": "選択された修正",
+  "Alert only": "アラートのみ",
+  "Rule {id}": "ルール {id}",
+  "Disable or delete rules {ids} in {system}": "{system} でルール {ids} を無効化または削除",
+  "To undo: {revert}": "元に戻すには: {revert}",
+  "Deployed rules": "デプロイ済みのルール"
 }
