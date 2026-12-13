@@ -187,7 +187,7 @@ export interface SoftwareDetail extends SoftwareSummary {
 export type SoftwareFilterKey = "type" | "origin" | "source" | "cpe_state";
 
 /** The server filters of the asset group list, each a facet of its filter panel (`GET /asset-groups/facets`, #5261). */
-export type AssetGroupFilterKey = "source" | "environment" | "internet_facing" | "owner";
+export type AssetGroupFilterKey = "source" | "environment" | "internet_facing";
 
 const KEY = ["organization-assets"] as const;
 

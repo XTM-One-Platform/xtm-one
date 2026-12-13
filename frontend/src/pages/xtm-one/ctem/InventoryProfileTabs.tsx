@@ -43,11 +43,12 @@ const label = (labels: Record<string, string>, value: string) => labels[value] ?
 
 const GROUPS_URL_KEY = "g_";
 
-/** The facets of the filter panel, in its order (`GET /asset-groups/facets`, #5261). */
-const GROUP_FACET_KEYS: readonly AssetGroupFilterKey[] = ["source", "environment", "internet_facing", "owner"];
+/** The facets of the filter panel, in its order (`GET /asset-groups/facets`, #5261). No Owner facet: the Owner
+ * column shows the owner set on the group (#5310), never the synced owner text a facet would count. */
+const GROUP_FACET_KEYS: readonly AssetGroupFilterKey[] = ["source", "environment", "internet_facing"];
 
 /** The headings of the panel's facets. @i18n-keys */
-const GROUP_FACET_LABELS = { source: "Source", environment: "Environment", internet_facing: "Exposure", owner: "Owner" } as const satisfies Record<AssetGroupFilterKey, string>;
+const GROUP_FACET_LABELS = { source: "Source", environment: "Environment", internet_facing: "Exposure" } as const satisfies Record<AssetGroupFilterKey, string>;
 
 export function AssetGroupsTab({ add }: { add: AddRequest }) {
   const { t_i18n, intl } = useFormatter();

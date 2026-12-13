@@ -1,7 +1,8 @@
 """The Asset groups tab's filter panel on PostgreSQL (#5261): each facet counts its values given the other picks.
 
-Source (an empty one reads ``manual``), environment, exposure (none stored reads ``unknown``) and owner; a facet
-ignores its own pick (any of its values) and applies the others (all of them), and the list takes the same filters.
+Source (an empty one reads ``manual``), environment and exposure (none stored reads ``unknown``); a facet ignores its
+own pick (any of its values) and applies the others (all of them), and the list takes the same filters. No owner facet:
+the tab's Owner column shows the owner set on the group (#5310), never the synced ``fields.owner`` text.
 """
 
 from __future__ import annotations
@@ -56,11 +57,14 @@ async def test_the_group_facets_count_each_value_given_the_other_picks() -> None
         production = _counts(await records.group_facets(session, org.id, filters={"environment": ["production"]}))
         unknown = await records.groups_out(session, org.id, filters={"internet_facing": ["unknown"]})
         hand = await records.groups_out(session, org.id, filters={"source": ["manual"]})
+        by_synced_owner = await records.groups_out(session, org.id, filters={"owner": ["Network"]})
 
     assert list(every) == list(records.GROUP_FACET_FIELDS)
     assert every["source"] == {"manual": 2, "intune": 1}
     assert every["internet_facing"] == {"yes": 1, "no": 1, "unknown": 1}
-    assert every["owner"] == {"Network": 2, "IT": 1}
+    # The synced owner text is neither a facet nor a filter: the column never shows it.
+    assert "owner" not in every
+    assert len(by_synced_owner) == 3
     # The environment facet ignores its own pick; the others apply it.
     assert production["environment"] == every["environment"]
     assert production["source"] == {"manual": 1, "intune": 1}

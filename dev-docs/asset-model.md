@@ -535,8 +535,9 @@ and `asset_groups` into row writes (`apply_profile_lists`). Row API, administrat
   `cpe_state` as `{value, count}` lists, each count applying the search `q` and every other facet picked
   (OR within a facet, AND across), the filters `GET .../software` takes (`source` repeatable since #5261).
   `GET /api/v1/organization-context/asset-groups/facets` answers `source` (empty reads `manual`), `environment`,
-  `internet_facing` (none stored reads `unknown`) and `owner` the same way, and `GET .../asset-groups` takes them as
-  filters. The Software and Asset groups tabs draw these facets in the Assets tab's left panel, the top filter
+  and `internet_facing` (none stored reads `unknown`) the same way, and `GET .../asset-groups` takes them as
+  filters. No `owner` facet: the Owner column shows the owner set on the group (#5310), never the synced
+  `fields.owner` text. The Software and Asset groups tabs draw these facets in the Assets tab's left panel, the top filter
   dropdowns gone. A software import (OpenAEV security platforms) creates declared Software (`origin` `manual`,
   `sources` `[openaev]`), never a profile row. `POST .../software` (Add a software, administrators) takes an optional
   `version`, stored as a version of the new software; the same vendor and product twice answers 409, and the form

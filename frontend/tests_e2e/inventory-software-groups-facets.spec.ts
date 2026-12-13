@@ -7,7 +7,8 @@ import { test, expect, type Page, type Route } from '@playwright/test';
 // - Software: the panel lists Type, Origin, Source and CPE state with the
 //   server's counts; a pick writes s_f_<facet> in the URL and filters the
 //   list on the server; no dropdown filter is drawn above the table.
-// - Asset groups: the same panel with Source, Environment, Exposure, Owner.
+// - Asset groups: the same panel with Source, Environment, Exposure (no
+//   Owner facet: the column shows the set owner, not the synced text).
 // - Add a software: the page's primary action opens the dialog; a vendor and
 //   product already held answers 409 and opens the existing software.
 // - Sources and syncs lists no "Entered by hand" row.
@@ -61,7 +62,6 @@ const GROUP_FACETS = {
   source: [{ value: 'manual', count: 1 }],
   environment: [{ value: 'production', count: 1 }],
   internet_facing: [{ value: 'yes', count: 1 }],
-  owner: [],
 };
 
 /** Answers the inventory reads of the three pages; records the query string of every list read. */
