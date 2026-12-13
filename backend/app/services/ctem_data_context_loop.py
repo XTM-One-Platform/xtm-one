@@ -375,7 +375,7 @@ async def _currency(db: AsyncSession, organization_id: uuid.UUID) -> str:
     from app.services import organization_context as org_context
 
     row = await org_context.current_version(db, organization_id)
-    return (org_context.parse_profile(row.profile if row else {}).currency or "").upper()
+    return (org_context.parse_profile(org_context.profile_json(row)).currency or "").upper()
 
 
 async def confirm(

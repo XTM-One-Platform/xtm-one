@@ -686,7 +686,7 @@ async def run_outbound(
     if err:
         return OutboundPlan(error=err), ids
     current = await org_context.current_version(db)
-    plan = plan_outbound(org_context.parse_profile(current.profile if current else {}), assets, ids)
+    plan = plan_outbound(org_context.parse_profile(org_context.profile_json(current)), assets, ids)
     if not apply:
         return plan, ids
 

@@ -22,6 +22,7 @@ and the fleet runs alike.
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import uuid
 from datetime import date
@@ -1700,12 +1701,15 @@ def cached_profile(row: Any) -> OrganizationProfile:
     double, an unsaved profile) is parsed each time.
     """
     row_id, number = getattr(row, "id", None), getattr(row, "version", None)
+    raw = profile_json(row)
     if row_id is None or not isinstance(number, int):
-        return parse_profile(getattr(row, "profile", None))
-    key = (str(row_id), number)
+        return parse_profile(raw)
+    # #5251 S2c: the settings fields come from their own tables, whose revisions are not the row's.
+    held = getattr(row, "__dict__", {}).get("_domain_settings") or {}
+    key = (str(row_id), number, json.dumps(held, sort_keys=True, default=str) if held else "")
     found = _PARSED.get(key)
     if found is None:
-        found = parse_profile(row.profile)
+        found = parse_profile(raw)
         _PARSED[key] = found
         while len(_PARSED) > _PARSED_MAX:
             _PARSED.pop(next(iter(_PARSED)))
@@ -1718,21 +1722,55 @@ async def settings_profile(db: AsyncSession, row: Any) -> OrganizationProfile:
     What a reader of those settings uses when it does not need the asset lists: the tables are
     their source, the profile JSON answers a field no table holds yet. ``None``: the defaults.
     """
-    from app.services.domain_settings import overlay
-
     if row is None:
         return parse_profile({})
-    result: OrganizationProfile = await overlay(db, getattr(row, "organization_id", None), cached_profile(row))
+    return await _with_settings(db, row, cached_profile(row))
+
+
+def _attached(row: Any) -> bool:
+    """Whether *row* carries its settings fields already (``current_version`` read them, #5251 S2c)."""
+    return "_domain_settings" in getattr(row, "__dict__", {})
+
+
+async def _with_settings(db: AsyncSession, row: Any, profile: OrganizationProfile) -> OrganizationProfile:
+    """*profile* of *row* with the settings fields of their tables; no read when the row carries them."""
+    from app.services.domain_settings import apply, overlay
+
+    if _attached(row):
+        return apply(profile, row.__dict__["_domain_settings"], getattr(row, "organization_id", None))
+    result: OrganizationProfile = await overlay(db, getattr(row, "organization_id", None), profile)
     return result
+
+
+def profile_json(row: Any) -> dict[str, Any]:
+    """The whole profile JSON of *row*: ``full_profile`` (the settings tables' fields included, #5251 S2c).
+
+    A row double without the property (a test's namespace) answers its ``profile`` as it is.
+    """
+    if row is None:
+        return {}
+    full = getattr(row, "full_profile", None)
+    if isinstance(full, dict):
+        return full
+    raw = getattr(row, "profile", None)
+    return dict(raw) if isinstance(raw, dict) else {}
 
 
 async def current_version(
     db: AsyncSession, organization_id: uuid.UUID | None = None
 ) -> OrganizationProfileRecord | None:
-    """The saved profile row of *organization_id* (the primary when ``None``), or ``None``."""
-    return (
+    """The saved profile row of *organization_id* (the primary when ``None``), or ``None``.
+
+    The row carries its settings fields (#5251 S2c): ``row.full_profile`` is the whole profile JSON,
+    ``row.profile`` the organization's own fields as stored.
+    """
+    from app.services.domain_settings import attach
+
+    row = (
         await db.execute(select(OrganizationProfileRecord).where(_of_organization(organization_id)).limit(1))
     ).scalar_one_or_none()
+    result: OrganizationProfileRecord | None = await attach(db, row)
+    return result
 
 
 async def current_version_key(
@@ -1810,9 +1848,9 @@ async def hydrated_profile(
         return parse_profile({})
     if row.organization_id is None or not await records.is_imported(db, row.organization_id):
         # The PIR fields come from the Intelligence policy once PIRs are stored (#2435).
-        bare: OrganizationProfile = await overlay_profile(db, parse_profile(row.profile))
+        bare: OrganizationProfile = await overlay_profile(db, parse_profile(profile_json(row)))
         # The signals, exposure policy and cases settings come from their own tables (#5251 S2b).
-        return await settings_overlay(db, row.organization_id, bare)
+        return await _with_settings(db, row, bare)
     # Built once per saved version, list cap and state of the records on this worker (#4191 S3):
     # a background pass or a chat turn no longer validates every asset record on each read.
     # The pir_names backfill writes a version row in place (cached_profile): its value is in the key.
@@ -1828,8 +1866,8 @@ async def hydrated_profile(
     held = _HYDRATED.get(key) if key is not None else None
     if held is not None:
         shared: OrganizationProfile = await overlay_profile(db, held.model_copy())
-        return await settings_overlay(db, row.organization_id, shared)
-    profile = parse_profile(row.profile)
+        return await _with_settings(db, row, shared)
+    profile = parse_profile(profile_json(row))
     asset_rows, group_rows, _truncated = await records.profile_lists(
         db, row.organization_id, cap=None if whole else PROFILE_ASSET_CAP
     )
@@ -1851,7 +1889,7 @@ async def hydrated_profile(
         while len(_HYDRATED) > _HYDRATED_MAX:
             _HYDRATED.pop(next(iter(_HYDRATED)))
     hydrated: OrganizationProfile = await overlay_profile(db, built.model_copy())
-    return await settings_overlay(db, row.organization_id, hydrated)
+    return await _with_settings(db, row, hydrated)
 
 
 #: Hydrated profiles before the PIR overlay, by (version id, version, whole, records fingerprint), newest last (#4191 S3).
@@ -1971,7 +2009,7 @@ async def context_missing_fields(
     row = await current_version(db, organization_id)
     if row is None:
         return None, []
-    profile = await overlay_profile(db, parse_profile(row.profile))
+    profile = await overlay_profile(db, parse_profile(profile_json(row)))
     missing = missing_fields(profile)
     if "software" in missing and row.organization_id is not None:
         soft = OrganizationSoftware
@@ -2078,7 +2116,10 @@ async def save_version(
         )
     ).scalar_one_or_none()
     check_revision(expected_revision, row)
-    stored = dict(row.profile or {}) if row is not None else None
+    from app.services.domain_settings import attach, remember, without_settings, write_from_profile
+
+    # The whole stored profile, the settings tables' fields included (#5251 S2c): what the save is judged against.
+    stored = (await attach(db, row)).full_profile if row is not None else None
     next_revision = (row.revision if row is not None else 0) + 1
     # Since #1543 the asset records are the source of truth: the asset and group lists of the saved
     # profile (an old client, an import or a sync still on this path) become row writes first, only
@@ -2112,15 +2153,15 @@ async def save_version(
         db.add(row)
     else:
         row.revision = next_revision
-    row.profile = dumped
+    # #5251 S2c: the signals, exposure policy and cases settings are stored in their own tables alone;
+    # the profile JSON keeps the organization's own fields.
+    row.profile = without_settings(dumped)
     row.source = source
     row.sources = merged_sources
     row.author_user_id = author_user_id
     await db.flush()
-    # #5251: the signals, exposure policy and cases settings are written to their own tables too.
-    from app.services.domain_settings import write_from_profile
-
     await write_from_profile(db, organization_id, profile, author_user_id=author_user_id)
+    remember(row, {key: value for key, value in dumped.items() if key not in row.profile})
     await _audit_save(db, row, stored, author_user_id=author_user_id, source=source, summary=audit_summary)
     return row
 
@@ -2140,7 +2181,7 @@ async def _audit_save(
     scheduled sync without an owner) is recorded as a system action anchored
     on nobody it could name, so it is skipped: the sync keeps its own run log.
     """
-    fields = changed_fields(before, dict(row.profile or {}))
+    fields = changed_fields(before, row.full_profile)
     if not fields or author_user_id is None:
         return
     from app.models.user import User
@@ -2475,7 +2516,7 @@ def render_for_agent(
             "and say an administrator fills them in Settings > Organization."
             + (f" {brief_notice_instruction(every)}" if ctem_work else "")
         )
-    profile = parse_profile(row.profile)
+    profile = parse_profile(profile_json(row))
     missing = missing_for_run(missing_fields(profile), ctem_work=ctem_work)
     filled = {
         key: value

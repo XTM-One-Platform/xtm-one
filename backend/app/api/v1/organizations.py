@@ -163,7 +163,7 @@ async def _load(db: AsyncSession, organization_id: uuid.UUID) -> Organization:
 
 async def _context(db: AsyncSession, organization: Organization) -> OrganizationContextResponse:
     row = await org_context.current_version(db, organization.id)
-    profile = orgs.parse_for(organization, row.profile if row else {})
+    profile = orgs.parse_for(organization, org_context.profile_json(row))
     return OrganizationContextResponse(
         organization_id=str(organization.id),
         revision=row.revision if row else None,

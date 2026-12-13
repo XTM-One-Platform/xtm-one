@@ -3195,7 +3195,7 @@ async def add_to_inventory(
     from app.services import organization_context as org_context
 
     current = await org_context.current_version(db, organization_id)
-    profile = org_context.parse_profile(current.profile if current else {})
+    profile = org_context.parse_profile(org_context.profile_json(current))
     added = inventory_additions(profile, rows)
     version: int | None = None
     if any(added.values()):

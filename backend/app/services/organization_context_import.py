@@ -2578,7 +2578,7 @@ async def preview_import(
         )
         if plan is not None:
             return plan, current.version
-    base = org_context.parse_profile(current.profile if current else {})
+    base = org_context.parse_profile(org_context.profile_json(current))
     plan = plan_import(base, section, source, read, remove_gone=remove_gone, excluded_ids=excluded_ids, sync_id=sync_id)
     return plan, (current.version if current else None)
 

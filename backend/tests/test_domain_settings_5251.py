@@ -204,3 +204,52 @@ async def test_stored_fields_never_reads_without_a_real_session():
     """A test double or an unknown organization answers nothing, the profile's values stand."""
     assert await ds.stored_fields(SimpleNamespace(), uuid.uuid4()) == {}
     assert await ds.stored_fields(None, None) == {}
+
+
+def test_the_stored_profile_json_keeps_no_settings_field():
+    """#5251 S2c: a save stores the organization's own fields; the settings live in their tables alone."""
+    dumped = oc.parse_profile({"name": "Acme", "posture_target": 70, "owned_domains": ["acme.io"]}).model_dump(
+        mode="json"
+    )
+    kept = ds.without_settings(dumped)
+    assert kept["name"] == "Acme"
+    assert not set(kept) & ds.SETTINGS_FIELDS
+    assert ds.SETTINGS_FIELDS == {f for fields in ds.DOMAIN_FIELDS.values() for f in fields}
+
+
+def test_full_profile_lays_the_attached_settings_over_the_stored_json():
+    from app.models.organization_context import OrganizationProfileRecord
+
+    row = OrganizationProfileRecord(organization_id=uuid.uuid4(), revision=3, profile={"name": "Acme"})
+    assert row.full_profile == {"name": "Acme"}  # never attached: the JSON as stored
+    ds.remember(row, {"posture_target": 70})
+    assert row.full_profile == {"name": "Acme", "posture_target": 70}
+    assert oc.profile_json(row) == row.full_profile
+    assert oc.profile_json(None) == {}
+    # A row double without the property answers its profile.
+    assert oc.profile_json(SimpleNamespace(profile={"name": "B"})) == {"name": "B"}
+
+
+async def test_an_attached_row_is_read_without_another_query(monkeypatch):
+    from app.models.organization_context import OrganizationProfileRecord
+
+    async def no_read(_db: Any, _org: object) -> dict[str, Any]:
+        raise AssertionError("the attached row is read again")
+
+    row = OrganizationProfileRecord(
+        id=uuid.uuid4(), organization_id=uuid.uuid4(), revision=2, profile={"name": "Acme"}
+    )
+    ds.remember(row, {"posture_target": 55, "case_default_owner": "o@acme.io"})
+    monkeypatch.setattr(ds, "stored_fields", no_read)
+    profile = await oc.settings_profile(None, row)  # type: ignore[arg-type]
+    assert profile.posture_target == 55 and profile.case_default_owner == "o@acme.io"
+    assert oc.cached_profile(row).posture_target == 55
+    # Another settings value on the same revision is a new cache entry, never the old parse.
+    ds.remember(row, {"posture_target": 60})
+    assert oc.cached_profile(row).posture_target == 60
+
+
+def test_the_migration_strips_the_copied_keys_only_where_the_row_exists():
+    module = _migration()
+    assert "EXISTS (SELECT 1 FROM {table}" in module._STRIP
+    assert callable(module.strip_profile_settings)

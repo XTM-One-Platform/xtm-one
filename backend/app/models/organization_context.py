@@ -69,6 +69,19 @@ class OrganizationProfileRecord(Base):
         """The revision, under the name the readers of the former version rows use (renamed by PR 3 of #5187)."""
         return self.revision
 
+    @property
+    def full_profile(self) -> dict[str, Any]:
+        """``profile`` with the signals, exposure policy and cases settings of their own tables (#5251 S2c).
+
+        Since #5251 the stored ``profile`` holds the organization's own fields only; the settings
+        fields live in ``signals_settings``, ``exposure_policy_settings`` and ``cases_settings``.
+        ``services/domain_settings.attach`` reads them onto the row (``current_version`` does it);
+        before that, or on a row that was never attached, this is ``profile`` as stored.
+        """
+        base = dict(self.profile or {})
+        held = self.__dict__.get("_domain_settings")
+        return {**base, **held} if isinstance(held, dict) and held else base
+
 
 #: How often a sync runs.
 ORGANIZATION_SYNC_FREQUENCIES: tuple[str, ...] = ("hourly", "daily", "weekly")

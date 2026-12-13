@@ -264,7 +264,7 @@ async def apply_changes(
         org_context.check_revision(revision, current)
     except org_context.StaleRevisionError as exc:
         raise ProfileChangeError(f"{exc} Read get_organization again.") from None
-    data = orgs.parse_for(target, current.profile if current else {}).model_dump(mode="json")
+    data = orgs.parse_for(target, org_context.profile_json(current)).model_dump(mode="json")
     kept = validate_field_changes(target, data, list(changes or []))
     await check_sample_groups(db, target.id, kept)
     source = f"{AGENT_SOURCE_PREFIX}{agent_name}".strip()[:300] if agent_name.strip() else CHAT_SOURCE

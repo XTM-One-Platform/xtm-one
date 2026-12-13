@@ -158,7 +158,11 @@ async def overlay[P: BaseModel](db: Any, organization_id: object, profile: P) ->
     The tables are the source of these fields; a field no table holds keeps the profile's value.
     A stored value the model refuses is left out (logged), never a failed read.
     """
-    held = await stored_fields(db, organization_id)
+    return apply(profile, await stored_fields(db, organization_id), organization_id)
+
+
+def apply[P: BaseModel](profile: P, held: Mapping[str, Any], organization_id: object = None) -> P:
+    """*profile* with the settings fields *held* names laid over it (no read; see :func:`overlay`)."""
     if not held:
         return profile
     fields = {name: value for name, value in held.items() if name in type(profile).model_fields}
@@ -170,6 +174,33 @@ async def overlay[P: BaseModel](db: Any, organization_id: object, profile: P) ->
         logger.warning("domain settings of %s refused by the profile model; profile values kept", organization_id)
         return profile
     return profile.model_copy(update={name: getattr(parsed, name) for name in fields})
+
+
+#: Every profile field the three settings tables hold (the keys a stored profile JSON no longer carries).
+SETTINGS_FIELDS: frozenset[str] = frozenset(field for fields in DOMAIN_FIELDS.values() for field in fields)
+
+
+def without_settings(values: Mapping[str, Any]) -> dict[str, Any]:
+    """*values* (a dumped profile) without the fields of the settings tables: what ``organization_profiles`` stores (#5251 S2c)."""
+    return {key: value for key, value in values.items() if key not in SETTINGS_FIELDS}
+
+
+def remember(row: Any, held: Mapping[str, Any]) -> None:
+    """Keep *held* (the settings fields of *row*'s organization) on the profile *row* for ``full_profile``."""
+    state = getattr(row, "__dict__", None)
+    if isinstance(state, dict):
+        state["_domain_settings"] = dict(held)
+
+
+async def attach(db: Any, row: Any) -> Any:
+    """*row* (an ``organization_profiles`` row) with its settings fields read onto it (#5251 S2c); *row* answered.
+
+    ``row.full_profile`` then answers the profile JSON with these fields, as a reader of the whole
+    profile (a writer basing its save on it, the agent block, the contract check) needs it.
+    """
+    if row is not None:
+        remember(row, await stored_fields(db, getattr(row, "organization_id", None)))
+    return row
 
 
 async def stored_profile(db: Any, row: Any) -> dict[str, Any]:

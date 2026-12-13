@@ -375,7 +375,7 @@ async def _spec(
         from app.services.organization_pirs import overlay_profile
 
         row = await org_context.current_version(db)
-        profile = org_context.parse_profile(row.profile) if row is not None else None
+        profile = org_context.parse_profile(org_context.profile_json(row)) if row is not None else None
         if profile is not None and path:
             # The enabled PIRs and their minimum scores come from the Intelligence policy (#2435).
             profile = await overlay_profile(db, profile)

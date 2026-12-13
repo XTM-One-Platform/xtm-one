@@ -584,7 +584,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                 if fact:
                     return fact
                 current = await org_context.current_version(db)
-                stored = org_context.parse_profile(current.profile if current else {}).model_dump(mode="json")
+                stored = org_context.parse_profile(org_context.profile_json(current)).model_dump(mode="json")
                 target = dict(stored.get("ticketing") or {})
                 saved_version = None
                 if wanted is not None:

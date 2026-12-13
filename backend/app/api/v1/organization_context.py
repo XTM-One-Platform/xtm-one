@@ -120,7 +120,7 @@ def _response(
     ignored_row_fields: list[str] | None = None,
     row_counts: dict[str, int] | None = None,
 ) -> OrganizationContextResponse:
-    profile = profile if profile is not None else org_context.parse_profile(row.profile if row else {})
+    profile = profile if profile is not None else org_context.parse_profile(org_context.profile_json(row))
     # #1752 slice 3b: the profile API carries profile fields only. The asset and group rows are read
     # through their own paged APIs (/assets, /asset-groups); the answer names how many there are.
     if row_counts is None:
@@ -157,7 +157,7 @@ async def _with_threshold_rescope(
     from app.core.config import settings
     from app.services import ctem_stale_signal_rescope as caseless
 
-    change = caseless.threshold_changed(before, getattr(row, "profile", None) or {})
+    change = caseless.threshold_changed(before, org_context.profile_json(row))
     organization_id = getattr(row, "organization_id", None)
     if change is None or organization_id is None or settings.is_copilot_like:
         return answer
@@ -415,7 +415,7 @@ async def _lock_base(db: AsyncSession, current: OrganizationProfileRecord | None
     if current is None:
         return None
     if getattr(current, "organization_id", None) is None:
-        return org_context.parse_profile(current.profile).model_dump(mode="json")
+        return org_context.parse_profile(org_context.profile_json(current)).model_dump(mode="json")
     return (await org_context.hydrated_profile(db, current)).model_dump(mode="json")
 
 
@@ -519,7 +519,7 @@ async def patch_organization_context(
         raise HTTPException(status_code=422, detail=f"not a field of the organization profile: {', '.join(unknown)}")
     current = await org_context.current_version(db)
     _stale_base(body.revision, current)
-    stored = org_context.parse_profile(current.profile if current else {}).model_dump(mode="json")
+    stored = org_context.parse_profile(org_context.profile_json(current)).model_dump(mode="json")
     try:
         profile = org_context.parse_profile({**stored, **body.fields})
     except ValueError as exc:
@@ -575,9 +575,10 @@ async def save_organization_context(
         kept.append("case_decision_fallback")
     if kept:
         current = await org_context.current_version(db)
+        stored_json = org_context.profile_json(current)
         for key in kept:
-            if current is not None and (current.profile or {}).get(key):
-                submitted[key] = current.profile[key]
+            if stored_json.get(key):
+                submitted[key] = stored_json[key]
     current = await org_context.current_version(db)
     _stale_base(body.revision, current)
     ignored: list[str] = []
@@ -586,7 +587,7 @@ async def save_organization_context(
     if await _rows_owned_by_records(db, current):
         # #1752: the rows are the row API's alone. The request's row lists are ignored and the stored
         # ones kept, so the save never rewrites a record and a sync running meanwhile never refuses it.
-        stored = org_context.parse_profile(current.profile if current else {}).model_dump(mode="json")
+        stored = org_context.parse_profile(org_context.profile_json(current)).model_dump(mode="json")
         submitted, ignored = _stored_rows(submitted, stored)
         rows_from = await org_context.hydrated_profile(db, current)
     else:
@@ -600,12 +601,14 @@ async def save_organization_context(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     profile = await _checked_profile(db, admin, stored, profile, links_against=rows_from)
+    # Read before the save: the save writes the same session row in place.
+    before = dict(org_context.profile_json(current)) if current is not None else None
     try:
         row = await org_context.save_version(
             db, profile, source=body.source, author_user_id=admin.id, expected_revision=body.revision
         )
-        await _audit_default_owner(db, admin, current.profile if current is not None else None, profile)
-        await _rebind_ticketing(db, current.profile if current is not None else None, profile)
+        await _audit_default_owner(db, admin, before, profile)
+        await _rebind_ticketing(db, before, profile)
         await db.commit()
     except org_context.StaleRevisionError as exc:
         await db.rollback()
@@ -617,7 +620,7 @@ async def save_organization_context(
         ) from None
     await db.refresh(row)
     answer = await _write_answer(db, row, org_context.removed_rows(stored, profile.model_dump(mode="json")), ignored)
-    return await _with_threshold_rescope(answer, row, current.profile if current is not None else None)
+    return await _with_threshold_rescope(answer, row, before)
 
 
 
@@ -642,7 +645,7 @@ async def list_enterprise_knowledge(
     from app.services.organization_enterprise_knowledge import linked_knowledge_bases
 
     row = await org_context.current_version(db)
-    profile = org_context.parse_profile(row.profile if row else {})
+    profile = org_context.parse_profile(org_context.profile_json(row))
     links = await linked_knowledge_bases(db, profile, user_id=user.id, is_admin=bool(user.is_admin))
     return [EnterpriseKnowledgeLink(**vars(link)) for link in links]
 

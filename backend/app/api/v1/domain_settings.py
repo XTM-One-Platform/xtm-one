@@ -79,7 +79,7 @@ async def _save(db: AsyncSession, admin: User, domain: str, body: SaveDomainSett
     if unknown:
         raise HTTPException(status_code=422, detail=f"not a field of the {domain} settings: {', '.join(unknown)}")
     current_profile = await org_context.current_version(db)
-    stored = org_context.parse_profile(current_profile.profile if current_profile else {}).model_dump(mode="json")
+    stored = org_context.parse_profile(org_context.profile_json(current_profile)).model_dump(mode="json")
     try:
         profile = org_context.parse_profile({**stored, **body.settings})
     except ValueError as exc:

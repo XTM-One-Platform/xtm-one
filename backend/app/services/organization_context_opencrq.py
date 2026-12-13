@@ -302,7 +302,7 @@ async def run_sync(
         return None, [err]
     current = await org_context.current_version(db)
     level = min_criticality or await saved_min_criticality(db)
-    plan = plan_sync(org_context.parse_profile(current.profile if current else {}), assets, level)
+    plan = plan_sync(org_context.parse_profile(org_context.profile_json(current)), assets, level)
     if apply and plan.profile_changed:
         # #1591: nothing is written to OpenCRQ; its primary assets' security needs are its own.
         await org_context.save_version(db, plan.profile, source="api", author_user_id=user_id)

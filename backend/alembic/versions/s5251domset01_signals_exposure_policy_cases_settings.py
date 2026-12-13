@@ -11,6 +11,9 @@ The copy is bounded: one statement per organization and table, each committed on
 its own (rule 4). Lock profile: every lock-taking DDL runs under
 ``terminate_lock_holders`` and ``set_lock_timeout`` (rule 5).
 
+Once copied, the keys leave the profile JSON (only where the settings row
+exists), so each setting has one home.
+
 Downgrade writes each settings row back into its organization's profile JSON
 (the settings win over a key the profile still holds), then drops the three
 tables.
@@ -74,6 +77,13 @@ _COPY = """
     ON CONFLICT (organization_id) DO NOTHING
 """
 
+# Then the keys leave the profile JSON, once that organization's settings row holds them (#5251 S2c).
+_STRIP = """
+    UPDATE organization_profiles p SET profile = p.profile - CAST(:keys AS text[])
+    WHERE p.organization_id = :org AND jsonb_exists_any(p.profile, CAST(:keys AS text[]))
+      AND EXISTS (SELECT 1 FROM {table} s WHERE s.organization_id = p.organization_id)
+"""
+
 # Downgrade: the settings row merged back over its organization's profile.
 _COPY_BACK = """
     UPDATE organization_profiles p SET profile = p.profile || s.settings
@@ -121,6 +131,17 @@ def copy_profile_settings(conn: sa.engine.Connection) -> dict[str, int]:
     }
 
 
+def strip_profile_settings(conn: sa.engine.Connection) -> dict[str, int]:
+    """The domain keys removed from each profile whose settings row exists; profiles written per table."""
+    if not _has_table(conn, _PROFILES):
+        return {}
+    return {
+        table: _per_organization(conn, _STRIP, table, keys=list(keys))
+        for table, keys in DOMAIN_FIELDS.items()
+        if _has_table(conn, table)
+    }
+
+
 def copy_settings_back(conn: sa.engine.Connection) -> dict[str, int]:
     """Each settings row merged back into its organization's profile JSON; rows written per table."""
     if not _has_table(conn, _PROFILES):
@@ -163,6 +184,7 @@ def upgrade() -> None:
     # Commits the CREATE TABLEs first: each organization's copy is its own short transaction.
     with op.get_context().autocommit_block():
         copy_profile_settings(op.get_bind())
+        strip_profile_settings(op.get_bind())
 
 
 def downgrade() -> None:

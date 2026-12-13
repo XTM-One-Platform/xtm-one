@@ -307,7 +307,7 @@ def build_organization_context_write_tools(
                     if org is not None:  # no profile yet: the profile path below creates the organization
                         return await _software_rows(db, person, org, mode, source, rows, rows_format, apply)
                 current = await org_context.current_version(db)
-                base = org_context.parse_profile(current.profile if current else {})
+                base = org_context.parse_profile(org_context.profile_json(current))
                 if mode == "upsert":
                     mapped = org_rows.map_rows(list(rows or []), rows_format, include_owner=include_owner)
                     plan = org_rows.plan_upsert(base, section, source, mapped)

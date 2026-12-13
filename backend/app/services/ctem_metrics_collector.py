@@ -1226,7 +1226,7 @@ async def _organization_software(db: AsyncSession | None) -> list[dict[str, Any]
         row = await org_context.current_version(db)
         if row is None:
             return []
-        profile = org_context.parse_profile(row.profile)
+        profile = org_context.parse_profile(org_context.profile_json(row))
         software = await software_store.matcher_software(db, row.organization_id)
     except Exception as exc:  # a bad stored profile or store never breaks the posture
         logger.info("CTEM organization software unreadable: %s", format_exception_message(exc))

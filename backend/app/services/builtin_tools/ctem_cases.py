@@ -1962,7 +1962,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.services import organization_context as org_context
 
         row = await org_context.current_version(db, org_id)
-        return org_context.parse_profile(row.profile if row else {}).risk_appetite.approval_threshold
+        return org_context.parse_profile(org_context.profile_json(row)).risk_appetite.approval_threshold
 
     async def _currency(db: AsyncSession, org_id: uuid.UUID | None) -> str:
         """The organization profile's currency the option figures read in (#1598); empty when it names none."""
@@ -1970,7 +1970,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
 
         try:
             row = await org_context.current_version(db, org_id)
-            return org_context.parse_profile(row.profile if row else {}).currency or ""
+            return org_context.parse_profile(org_context.profile_json(row)).currency or ""
         except Exception:  # the card is written whatever the profile answers
             logger.info("Organization currency unavailable for the remediation ask", exc_info=True)
             return ""
@@ -1985,7 +1985,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         if given and profile and given.strip().upper() != profile:
             try:
                 row = await org_context.current_version(db, org_id)
-                rate = org_context.reference_rate(org_context.parse_profile(row.profile if row else {}), given)
+                rate = org_context.reference_rate(org_context.parse_profile(org_context.profile_json(row)), given)
             except Exception:  # no rate read: the threshold comparison is unknown, never made
                 logger.info("Reference rate unavailable for the remediation decision", exc_info=True)
         return decision_rules.figure_currency(given, profile, rate)
