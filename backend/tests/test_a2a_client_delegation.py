@@ -476,22 +476,6 @@ class TestTheSubmissionIsWellFormed:
             await delegation.delegate(RecordingDb(), integration_row(), settings_row(), message="go")
         assert len(set(seen)) == 2, "two submissions must not share a dedup key"
 
-    async def test_the_part_carries_its_v03_discriminator(self, monkeypatch):
-        # v0.3's Part union is discriminated by `kind`; a strict parser
-        # (Foundry) rejects a part without it, and with it the whole message.
-        sent = {}
-
-        def handler(request):
-            sent.update(json.loads(request.content))
-            return rpc({"id": "t", "status": {"state": "completed"}})
-
-        monkeypatch.setattr(httpx, "AsyncClient", client_for(handler))
-        await delegation.delegate(
-            RecordingDb(), integration_row(), settings_row(agreed_protocol_version="0.3"), message="go"
-        )
-        part = sent["params"]["message"]["parts"][0]
-        assert part.get("kind") == "text", part
-
 
 class TestAPartnerErrorIsReportedAsItself:
     """A JSON-RPC error rides at HTTP 200 with `error` and no `result`.

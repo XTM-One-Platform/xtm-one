@@ -414,7 +414,7 @@ def _fold_state(conn, group: list) -> tuple[list[tuple], list]:
     conn.execute(
         sa.text(
             "UPDATE users SET "
-            "  sso_provider = COALESCE(sso_provider, :provider), "
+            "  sso_provider = COALESCE(sso_provider, CAST(:provider AS varchar)), "
             "  sso_subject = CASE WHEN sso_provider IS NULL THEN :subject "
             "                     ELSE sso_subject END "
             "WHERE id = :id"
