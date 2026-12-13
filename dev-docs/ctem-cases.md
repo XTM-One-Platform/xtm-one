@@ -51,9 +51,15 @@ progress, resolved, accepted risk).
    Reaching cases at all needs a CTEM right (#2441, #5157, `services/ctem_access.py`):
    an administrator, or a member of a group carrying a role with
    `ctem.cases.view` (read) or `ctem.cases.decide` (read and change); anyone
-   else gets 403 and no CTEM menu, tool or trigger. The built-in "CTEM Viewers"
-   group (role "CTEM Viewer", Auto join on, #2478) holds every account, "CTEM
-   Operators" (role "CTEM Operator") starts empty. A case gate waits for the
+   else gets 403 and no CTEM menu, tool or trigger. The built-in `Default`
+   role carries both views and never decide (#5243): the built-in "All users"
+   group (seed key `default_members`, Auto join on, every account, joined at
+   creation) carries it, and so does the platform default; its role counts as
+   a fallback only, so a narrower role given through another group is never
+   widened. The built-in "CTEM Viewers" group (role "CTEM Viewer", Auto join
+   on, #2478) also holds every account and is now redundant with "All users"
+   (kept as is; its retirement is a later decision), "CTEM Operators" (role
+   "CTEM Operator") starts empty and is where decide lives. A case gate waits for the
    groups carrying `ctem.cases.decide` that have an active member
    (`ctem_access.gate_recipient`); with none, the
    routing of the person the run acts for, never every administrator.
