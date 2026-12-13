@@ -58,10 +58,10 @@ def test_a_decided_outcome_note_names_the_option_by_label_and_keeps_its_precondi
     assert audit.headline({"kind": "note", "reason": note}) == "Remediation decided: Archive the repository"
 
 
-def test_older_notes_still_read_their_preconditions() -> None:
+def test_pre_4361_notes_are_no_longer_read() -> None:
     old = "Remediation option A: decided by policy\nBefore applying option A: check one; check two\nA. Archive: x"
-    assert rd.preconditions_of_note(old) == ["check one", "check two"]
-    assert any(old.startswith(p.rstrip("%")) for p in rd.DECIDED_NOTE_LIKE)
+    assert rd.preconditions_of_note(old) == []
+    assert not any(old.startswith(p.rstrip("%")) for p in rd.DECIDED_NOTE_LIKE)
 
 
 def test_ids_keys_and_tool_names_move_to_the_references_line() -> None:
