@@ -29,6 +29,7 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SettingsField, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { useToast } from "@/components/ui/toast";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import { useMe, useUserDirectory } from "@/hooks/api/useAuthApi";
 import { useGroups } from "@/hooks/api/useGroupApi";
 import {
@@ -68,12 +69,16 @@ export function matchingTeams(groups: readonly Group[], query: string): Group[] 
   return groups.filter((g) => g.name.toLocaleLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name));
 }
 
+const GROUP_LABEL_CLASS = "px-3 pt-2 pb-1 content-compact font-medium text-default-secondary";
+
 const OPTION_CLASS =
   "flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left content-base hover:bg-elevation-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
 
 /**
  * A search over people (the non-admin directory) and teams (the platform groups) together (#5246):
  * type two letters, pick one. Each result says what it is, with its icon and its secondary line.
+ * Teams come first, then people, each under its labelled group (UX r1 B1 on #5250: the few
+ * teams stay visible above a long people list); every cut name carries its tooltip (B2).
  */
 function OwnerPicker({ id, value, onChange }: { id: string; value: CaseOwnerChoice | null; onChange: (c: CaseOwnerChoice | null) => void }) {
   const { t_i18n } = useFormatter();
@@ -86,8 +91,10 @@ function OwnerPicker({ id, value, onChange }: { id: string; value: CaseOwnerChoi
       <div className="flex items-center justify-between gap-2 content-base">
         <span className="flex min-w-0 items-center gap-2">
           <Icon name={value.kind === "team" ? "users" : "user"} size={16} className="shrink-0 text-default-secondary" aria-hidden />
-          <span className="min-w-0 truncate">{label}</span>
-          <span className="shrink-0 content-compact text-default-secondary">{value.kind === "team" ? t_i18n("Team") : t_i18n("Person")}</span>
+          <TruncatedText text={label} className="min-w-0" />
+          <span className="shrink-0 content-compact text-default-secondary">
+            {value.kind === "team" ? t_i18n("Team") : t_i18n("Person (owner picker)")}
+          </span>
         </span>
         <Button variant="ghost" size="sm" onClick={() => onChange(null)}>
           {t_i18n("Change")}
@@ -107,34 +114,50 @@ function OwnerPicker({ id, value, onChange }: { id: string; value: CaseOwnerChoi
         onChange={(e) => setQuery(e.target.value)}
       />
       {query.trim().length >= 2 && (
-        <ul className="max-h-48 overflow-y-auto rounded-sm border border-elevation-subtle" role="listbox" aria-label={t_i18n("People and teams")}>
+        <div className="max-h-48 overflow-y-auto rounded-sm border border-elevation-subtle" role="listbox" aria-label={t_i18n("People and teams")}>
           {persons.length + teams.length === 0 ? (
-            <li className="px-3 py-2 content-compact text-default-secondary">{t_i18n("No match")}</li>
+            <div className="px-3 py-2 content-compact text-default-secondary">{t_i18n("No match")}</div>
           ) : (
             <>
-              {persons.map((p) => (
-                <li key={`person-${p.id}`} role="option" aria-selected={false} data-testid="ctem-owner-option-person">
-                  <button type="button" className={OPTION_CLASS} onClick={() => onChange({ kind: "person", person: p })}>
-                    <Icon name="user" size={16} className="shrink-0 text-default-secondary" aria-hidden />
-                    <span className="min-w-0 truncate">{p.full_name || p.email}</span>
-                    <span className="min-w-0 truncate text-default-secondary">{p.email}</span>
-                  </button>
-                </li>
-              ))}
-              {teams.map((g) => (
-                <li key={`team-${g.id}`} role="option" aria-selected={false} data-testid="ctem-owner-option-team">
-                  <button type="button" className={OPTION_CLASS} onClick={() => onChange({ kind: "team", team: g })}>
-                    <Icon name="users" size={16} className="shrink-0 text-default-secondary" aria-hidden />
-                    <span className="min-w-0 truncate">{g.name}</span>
-                    <span className="shrink-0 text-default-secondary">
-                      {t_i18n("{count, plural, one {Team, # member} other {Team, # members}}", { count: g.member_count })}
-                    </span>
-                  </button>
-                </li>
-              ))}
+              {teams.length > 0 && (
+                <div role="group" aria-label={t_i18n("Teams (owner picker)")} data-testid="ctem-owner-group-teams">
+                  <div className={GROUP_LABEL_CLASS} aria-hidden>
+                    {t_i18n("Teams (owner picker)")}
+                  </div>
+                  {teams.map((g) => (
+                    <div key={`team-${g.id}`} role="option" aria-selected={false} data-testid="ctem-owner-option-team">
+                      <button type="button" className={OPTION_CLASS} onClick={() => onChange({ kind: "team", team: g })}>
+                        <Icon name="users" size={16} className="shrink-0 text-default-secondary" aria-hidden />
+                        <TruncatedText text={g.name} className="min-w-0" />
+                        <span className="shrink-0 text-default-secondary">
+                          {t_i18n("{count, plural, one {Team, # member} other {Team, # members}}", { count: g.member_count })}
+                        </span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {persons.length > 0 && (
+                <div role="group" aria-label={t_i18n("People (owner picker)")} data-testid="ctem-owner-group-people">
+                  <div className={GROUP_LABEL_CLASS} aria-hidden>
+                    {t_i18n("People (owner picker)")}
+                  </div>
+                  {persons.map((p) => (
+                    <div key={`person-${p.id}`} role="option" aria-selected={false} data-testid="ctem-owner-option-person">
+                      <button type="button" className={OPTION_CLASS} onClick={() => onChange({ kind: "person", person: p })}>
+                        <Icon name="user" size={16} className="shrink-0 text-default-secondary" aria-hidden />
+                        <TruncatedText text={p.full_name || p.email} className="min-w-0" />
+                        {p.full_name && p.full_name !== p.email && (
+                          <TruncatedText text={p.email} className="min-w-0 text-default-secondary" />
+                        )}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </>
           )}
-        </ul>
+        </div>
       )}
     </div>
   );
