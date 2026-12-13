@@ -642,14 +642,14 @@ def is_detached(ticket: object) -> bool:
 
 
 #: The target id a ticket entry without one answers to: the legacy single target (#5153).
-LEGACY_TICKET_TARGET = "default"
+PROFILE_TICKET_TARGET = "default"
 
 
 def ticket_target(ticket: object) -> str:
     """The named target a ticket entry belongs to (#5153): ``sync.target``, else the legacy ``default``."""
     if not isinstance(ticket, dict):
-        return LEGACY_TICKET_TARGET
-    return str((ticket.get("sync") or {}).get("target") or LEGACY_TICKET_TARGET)
+        return PROFILE_TICKET_TARGET
+    return str((ticket.get("sync") or {}).get("target") or PROFILE_TICKET_TARGET)
 
 
 def _of_target(ticket: object, target: str) -> bool:
@@ -962,7 +962,7 @@ def targeted_draft(case: CtemCase, draft: TicketDraft, *, target: str, asset_lin
     """
     from app.services.ctem_ticketing_targets import correlation_for
 
-    correlation = correlation_for(draft.correlation, target, legacy=target == LEGACY_TICKET_TARGET)
+    correlation = correlation_for(draft.correlation, target, legacy=target == PROFILE_TICKET_TARGET)
     lines = draft.description.split("\n")
     at = next((i for i, line in enumerate(lines) if line.startswith("Correlation: ")), len(lines))
     if at < len(lines):
@@ -989,7 +989,7 @@ async def attach_assets(adapter: Any, key: str, csv_text: str) -> None:
 
 def _target_extra(target: str) -> dict[str, str]:
     """The ``target`` a sync record carries (#5153): none for the legacy target, so its entries stay as before."""
-    return {"target": target} if target and target != LEGACY_TICKET_TARGET else {}
+    return {"target": target} if target and target != PROFILE_TICKET_TARGET else {}
 
 
 def managed_tickets(case: CtemCase) -> list[dict[str, Any]]:

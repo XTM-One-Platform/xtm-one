@@ -2,9 +2,8 @@
 
 """Running-versions history entries written before scope tracking (#3971, follow-up of #3940).
 
-Events written before #3959 are never rewritten: a scoped case serves the ones that name a device
-gone from the inventory with ``legacy_wording`` and a note, and the first recompute after the
-deploy records the assets outside the scope even when no device moved, so a later re-entry reads
+Events written before #3959 are served as written (no legacy marker since #5257), and the first
+recompute after the deploy records the assets outside the scope even when no device moved, so a later re-entry reads
 as entering the case's scope.
 """
 
@@ -53,7 +52,7 @@ def _as_event(row: Any) -> SimpleNamespace:
 
 
 @pytest.mark.asyncio
-async def test_a_legacy_event_of_a_scoped_case_is_served_with_the_marker() -> None:
+async def test_a_legacy_event_of_a_scoped_case_is_served_without_a_marker() -> None:
     db = _Db()
     legacy = _legacy_event()
     answer = {"devices": {"A": _below()}, "devices_elsewhere": ["B"]}
@@ -64,9 +63,7 @@ async def test_a_legacy_event_of_a_scoped_case_is_served_with_the_marker() -> No
         "scope baseline: 1 device(s) run the product outside this case's scope",
         legacy.to_value,
     ]
-    assert "legacy_wording" not in served[0] and "note" not in served[0]
-    assert served[1]["legacy_wording"] is True
-    assert served[1]["note"] == history.LEGACY_NOTE
+    assert all("legacy_wording" not in e and "note" not in e for e in served)
     assert served[1]["changes"][0]["reason"] == history.GONE  # never rewritten
 
 
