@@ -464,7 +464,8 @@ describe("Signals configuration page (#4640)", () => {
       filters: {},
       destination:
         state === "on"
-          ? { sync_id: "s-1", state: "ok", pushed: 12, withdrawn: 1, rejected: 0, error: "", last_run_at: null, last_success_at: null, purged_providers: [] }
+          ? // #5267: the stat tiles show once the destination has run; a never-run card shows "No run yet".
+            { sync_id: "s-1", state: "ok", pushed: 12, withdrawn: 1, rejected: 0, error: "", last_run_at: "2026-12-01T10:00:00Z", last_success_at: "2026-12-01T10:00:00Z", purged_providers: [] }
           : null,
     });
     destinations.answer = { modules: [view("opencrq", "on"), view("opencti", "off"), view("openaev", "not_supported")], not_supported_text: "" };

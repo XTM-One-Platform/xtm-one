@@ -5,9 +5,9 @@ import { deleteAgent, ok, withAdmin } from './helpers';
 // One visibility filter on every list page.
 //
 // Each page draws the same radio group, Mine | Company | Shared | All,
-// writes the choice to ?vis= and reads it back on a reload. The [DEPRECATED]
-// ?visibility= alias of an old link is read, then replaced by ?vis= on the
-// next change. A list filtered in the browser lands, with no segment in its
+// writes the choice to ?vis= and reads it back on a reload. ?vis= is the only
+// parameter read (#5257): an older link opens like a link with no segment.
+// A list filtered in the browser lands, with no segment in its
 // URL, on the first segment holding an item: Mine, else Company, else Shared,
 // else All, and writes it to ?vis=.
 // ---------------------------------------------------------------------------
@@ -252,53 +252,16 @@ test.describe('Visibility filter', () => {
     await expect(page).toHaveURL(/[?&]vis=mine(&|$)/);
   });
 
-  test('an old ?ownership=shared link on Operations (shared + company) opens on All, then moves to ?vis=', async ({ page }) => {
-    await wide(page);
-    await page.goto('/tasks/work-items?ownership=shared');
-
-    await expect(segment(page, 'All')).toHaveAttribute('aria-checked', 'true', { timeout: 15_000 });
-    await segment(page, 'Mine').click();
-    await expect(page).toHaveURL(/[?&]vis=mine(&|$)/);
-    expect(new URL(page.url()).searchParams.has('ownership')).toBe(false);
-  });
-
-  test('an old ?owner=shared link on Files (shared + company) opens on All, then moves to ?vis=', async ({ page }) => {
-    await page.goto('/files?owner=shared');
-
-    await expect(segment(page, 'All')).toHaveAttribute('aria-checked', 'true', { timeout: 15_000 });
-    await segment(page, 'Mine').click();
-    await expect(page).toHaveURL(/[?&]vis=mine(&|$)/);
-    expect(new URL(page.url()).searchParams.has('owner')).toBe(false);
-  });
-
-  // The library pages filter in the browser (useEntityFilter): the same alias,
-  // read in lib/visibility.ts for every page on it. The pages that draw
-  // the filter on an empty library; Agents, Knowledge and Skills share the same reader.
-  for (const path of ['/prompts']) {
-    test(`an old ?owner=shared link on ${path} opens on All, then moves to ?vis=`, async ({ page }) => {
-      // A v2 records table draws its toolbar over rows only: serve some.
-      await page.goto('/');
-      await servePrompts(page, ['mine', 'company', 'shared']);
-      await page.goto(`${path}?owner=shared`);
-
-      await expect(segment(page, 'All')).toHaveAttribute('aria-checked', 'true', { timeout: 15_000 });
-      await segment(page, 'Mine').click();
-      await expect(page).toHaveURL(/[?&]vis=mine(&|$)/);
-      expect(new URL(page.url()).searchParams.has('owner')).toBe(false);
-    });
-  }
-
-  test('Background tasks offers the four segments and moves an old ?scope= link to ?vis=', async ({ page }) => {
+  test('Background tasks offers the four segments and keeps the segment in ?vis=', async ({ page }) => {
     // On the shared DataTable (#9378 slice 8e) the list keeps one filter row: read the four segments where they fit.
     await wide(page);
-    await page.goto('/operations/background-tasks?scope=all');
+    await page.goto('/operations/background-tasks?vis=all');
 
     const group = page.getByRole('radiogroup', { name: 'Visibility' });
     await expect(group.getByRole('radio')).toHaveText(ORDER, { timeout: 15_000 });
     await expect(segment(page, 'All')).toHaveAttribute('aria-checked', 'true');
     await segment(page, 'Mine').click();
     await expect(page).toHaveURL(/[?&]vis=mine(&|$)/);
-    expect(new URL(page.url()).searchParams.has('scope')).toBe(false);
   });
 
   test('the Agentic Flow map draws the quick filter on the graph toolbar row', async ({ page }) => {
@@ -430,15 +393,5 @@ test.describe('Visibility filter', () => {
     await page.getByRole('radio', { name: 'Graph' }).or(page.getByRole('button', { name: 'Graph', exact: true })).first().click();
     await expect(page.getByRole('toolbar', { name: 'Graph toolbar' })).toBeVisible({ timeout: 15_000 });
     await expect(segment(page, 'Shared')).toHaveAttribute('aria-checked', 'true');
-  });
-
-  test('an old ?visibility= link still opens its segment, then moves to ?vis=', async ({ page }) => {
-    // /files filters on the server and draws the filter on an empty library too.
-    await page.goto('/files?visibility=company');
-
-    await expect(segment(page, 'Company')).toHaveAttribute('aria-checked', 'true', { timeout: 15_000 });
-    await segment(page, 'All').click();
-    await expect(page).toHaveURL(/[?&]vis=all(&|$)/);
-    expect(new URL(page.url()).searchParams.has('visibility')).toBe(false);
   });
 });

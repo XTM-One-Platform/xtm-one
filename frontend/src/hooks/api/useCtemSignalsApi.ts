@@ -738,9 +738,32 @@ export interface DestinationRun {
   /** #5136: why a run found nothing in scope, null when it found something or before the first explained zero. */
   zero?: DestinationZero | null;
   error: string;
+  /**
+   * Why the last run failed, by kind (the OpenCTI bundles push classifies it): the card names the Integrations fix for
+   * every kind but `timeout` and `overload`. Absent: not classified (the fix is named).
+   */
+  error_kind?: "timeout" | "overload" | "auth" | "connection" | "other" | "" | null;
+  /** The bundles of the last run that failed and the bundles it sent, when the module pushes by bundle. */
+  bundles_failed?: number | null;
+  bundles_total?: number | null;
+  /** The error of each failed bundle, as the module answered it. */
+  bundle_errors?: { bundle: string; error: string; at?: string | null }[];
+  /** What the last run sent: objects and bytes, by source and by kind (OpenCTI bundles push). */
+  volume?: { objects: number; bytes: number; by_source?: Record<string, number>; by_kind?: Record<string, number> } | null;
   last_run_at: string | null;
   last_success_at: string | null;
   purged_providers: string[];
+  /** #5267: the last runs (at most 12), oldest first, for the card's charts. */
+  history?: DestinationRunPoint[];
+}
+
+/** One past run of a destination (#5267, `history` of `destination_view`). */
+export interface DestinationRunPoint {
+  at: string;
+  pushed: number;
+  rejected: number;
+  withdrawn: number;
+  failed: boolean;
 }
 
 /** One card of the Destinations tab (`GET /exposure-findings/destination-modules`, #4787). */

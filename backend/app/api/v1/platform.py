@@ -716,12 +716,6 @@ class PlatformConfigResponse(BaseModel):
     ai_enabled: bool = False
 
 
-class PlatformUserEntry(BaseModel):
-    email: str
-    display_name: str = ""
-    api_key: str
-
-
 class IntentDeclaration(BaseModel):
     name: str
     description: str = ""
@@ -825,9 +819,6 @@ class RegisterRequest(BaseModel):
     # ``[]``: the client is removed. Not sent: nothing changes. Unregistering or
     # purging the platform removes it too.
     sign_in_redirect_uris: list[Annotated[str, Field(max_length=2048)]] | None = Field(default=None, max_length=10)
-    # Deprecated fields — kept for backward compat, ignored by registration logic
-    admin_api_key: str = ""
-    users: list[PlatformUserEntry] = []
 
     @field_validator("platform_url")
     @classmethod

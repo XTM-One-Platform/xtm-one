@@ -40,7 +40,7 @@ Four filters sit next to the search box. Each is a segmented control; pick one s
 
 Search matches the file name. The counter on the right of the filter row is the total for the current filters, and the list is paginated when it is long. When `Mine` holds nothing but other segments do, the page says so and offers `Show all`.
 
-The visibility segment is kept in the address as `?vis=`. An older link that carries `?owner=` still opens: `?owner=shared` ("Shared with me"), which also listed company-run files, opens on `All` so it hides none of them, and `?owner=mine` opens `Mine`. The address switches to `?vis=` on your next change.
+The visibility segment is kept in the address as `?vis=`. `?vis=` is the only parameter read; an older link opens like a link with no segment.
 
 `Group` (on by default) folds the list by conversation or run, so the files of one piece of work sit together under its title and owner. Switch it off for a flat, most-recent-first list where each row also shows its context.
 

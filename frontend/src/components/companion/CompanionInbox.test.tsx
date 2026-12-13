@@ -21,7 +21,8 @@ const FEED: NotificationFeed = {
   items: [
     {
       id: RUN,
-      kind: "hitl",
+      kind: "decision",
+      source: "run",
       created_at: new Date().toISOString(),
       route: `/operations/executions/${RUN}`,
       title: "Containment",
@@ -115,11 +116,12 @@ describe("CompanionInbox", () => {
           items: [
             {
               id: `work_item:${ITEM}`,
-              kind: "work_item_waiting",
+              kind: "decision",
+              source: "work_item",
               created_at: new Date().toISOString(),
               route: "/runs",
               title: "Approve the rollout",
-              subtitle: "Work item",
+              subtitle: null,
               summary: "Ship on Monday?",
               critical: false,
               run_id: null,

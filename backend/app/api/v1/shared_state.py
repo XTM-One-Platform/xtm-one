@@ -20,10 +20,9 @@ cleanup. Company-managed entries are read-only to non-admins here: the service
 refuses the write (``services/company_managed_writes.py``) and the route answers
 403 with its reason.
 
-The list, its count and the bulk delete take ``ownership``: ``mine``,
-``shared`` (alias ``company_managed``) or ``all`` (the default), the
-Executions vocabulary, validated the same way. Operations > Shared State opens
-on ``mine``.
+The list, its count and the bulk delete take ``vis``: ``mine``, ``shared``,
+``company`` or ``all`` (the default), the list pages' segment (an unknown
+value is a 422). Operations > Shared State opens on ``mine``.
 """
 
 from __future__ import annotations
@@ -82,7 +81,6 @@ class SharedStateBulkDelete(BaseModel):
     search: str | None = None
     status: str | None = None
     stale_only: bool = False
-    ownership: str | None = None
     vis: str | None = None
 
 
@@ -95,7 +93,6 @@ async def list_shared_state(
     search: str | None = None,
     status: str | None = None,
     stale_only: bool = False,
-    ownership: str | None = None,
     vis: str | None = None,
     workspace: str | None = None,
     fleet: str | None = None,
@@ -114,7 +111,7 @@ async def list_shared_state(
     updated first (the most neglected first under ``stale_only``)."""
     return await shared_state_service.list_states(
         user_id=str(user.id),
-        ownership=resolve_list_ownership(vis, ownership),
+        ownership=resolve_list_ownership(vis),
         scope=_workspace_scope(workspace, fleet, owner_agent_id),
         search=search,
         status=status,
@@ -132,7 +129,6 @@ async def count_shared_state(
     status: str | None = None,
     stale_only: bool = False,
     deletable_only: bool = False,
-    ownership: str | None = None,
     vis: str | None = None,
     workspace: str | None = None,
     fleet: str | None = None,
@@ -147,7 +143,7 @@ async def count_shared_state(
     """
     count = await shared_state_service.count_states(
         user_id=str(user.id),
-        ownership=resolve_list_ownership(vis, ownership),
+        ownership=resolve_list_ownership(vis),
         search=search,
         status=status,
         stale_only=stale_only,
@@ -176,7 +172,7 @@ async def shared_state_segment_counts(
     async def count(segment: Visibility) -> int:
         return await shared_state_service.count_states(
             user_id=str(user.id),
-            ownership=resolve_list_ownership(segment, None),
+            ownership=resolve_list_ownership(segment),
             search=search,
             status=status,
             stale_only=stale_only,
@@ -192,7 +188,6 @@ async def list_shared_state_owners(
     search: str | None = None,
     status: str | None = None,
     stale_only: bool = False,
-    ownership: str | None = None,
     vis: str | None = None,
     workspace: str | None = None,
     fleet: str | None = None,
@@ -211,7 +206,7 @@ async def list_shared_state_owners(
 
     counts = await shared_state_service.count_states_by_owner(
         user_id=str(user.id),
-        ownership=resolve_list_ownership(vis, ownership),
+        ownership=resolve_list_ownership(vis),
         search=search,
         status=status,
         stale_only=stale_only,
@@ -277,7 +272,7 @@ async def bulk_delete_shared_state(
         search=body.search,
         status=body.status,
         stale_only=body.stale_only,
-        ownership=resolve_list_ownership(body.vis, body.ownership),
+        ownership=resolve_list_ownership(body.vis),
     )
     return {"deleted": deleted}
 

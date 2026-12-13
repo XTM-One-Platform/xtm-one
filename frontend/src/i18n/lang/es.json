@@ -24478,6 +24478,7 @@
   "Findings read": "Hallazgos leídos",
   "Findings reader": "Lectura de hallazgos",
   "Findings skipped": "Hallazgos omitidos",
+  "Skipped findings": "Omitidos",
   "Its findings are read on their own schedule, whatever inventory sync is configured.": "Sus hallazgos se leen con su propia planificación, sea cual sea la sincronización de inventario configurada.",
   "Last read": "Última lectura",
   "Last read failed: {error}": "La última lectura falló: {error}",
@@ -24598,5 +24599,17 @@
   "Inventory and findings": "Inventario y hallazgos",
   "Query the inventory and the exposure findings; administrators also write rows, imports and syncs": "Consultar el inventario y los hallazgos de exposición; los administradores también escriben filas, importaciones y sincronizaciones",
   "Lets the agent query the organization's inventory (assets, asset groups, software, primary assets, tracked organizations and their changes), read its summary and read the exposure findings. For an administrator it also writes the inventory: add, update or remove assets, asset groups and software rows keyed on their source, run the import of a connected platform and read, schedule, change or run its syncs; every write is previewed first, rows a person wrote are never touched, and each write is refused unless the person the turn or run acts for is an administrator.": "Permite al agente consultar el inventario de la organización (activos, grupos de activos, software, activos principales, organizaciones seguidas y sus cambios), leer su resumen y leer los hallazgos de exposición. Para un administrador también escribe el inventario: añadir, actualizar o quitar activos, grupos de activos y filas de software según su fuente, ejecutar la importación de una plataforma conectada y leer, programar, cambiar o ejecutar sus sincronizaciones; cada escritura se previsualiza primero, las filas escritas por una persona nunca se tocan y cada escritura se rechaza si la persona para la que actúa el turno o la ejecución no es administradora.",
-  "What this source's findings reader does with a finding that sits on no inventory asset. Match only (the default) keeps the finding, still pushed, with no asset. Create in inventory creates the asset from the finding's identity, owned by this source, and removes it once no open finding of this source sits on it. A change applies at the source's next read.": "Lo que hace la lectura de hallazgos de esta fuente con un hallazgo que no está en ningún activo del inventario. Solo asociar (por defecto) conserva el hallazgo, que se sigue enviando, sin activo. Crear en el inventario crea el activo a partir de la identidad del hallazgo, propiedad de esta fuente, y lo elimina cuando ya no hay ningún hallazgo abierto de esta fuente en él. Un cambio se aplica en la siguiente lectura de la fuente."
+  "What this source's findings reader does with a finding that sits on no inventory asset. Match only (the default) keeps the finding, still pushed, with no asset. Create in inventory creates the asset from the finding's identity, owned by this source, and removes it once no open finding of this source sits on it. A change applies at the source's next read.": "Lo que hace la lectura de hallazgos de esta fuente con un hallazgo que no está en ningún activo del inventario. Solo asociar (por defecto) conserva el hallazgo, que se sigue enviando, sin activo. Crear en el inventario crea el activo a partir de la identidad del hallazgo, propiedad de esta fuente, y lo elimina cuando ya no hay ningún hallazgo abierto de esta fuente en él. Un cambio se aplica en la siguiente lectura de la fuente.",
+  "Purge a source...": "Purgar una fuente...",
+  "Partial read": "Lectura parcial",
+  "Last run failed": "La última ejecución falló",
+  "Last run failed: {failed, plural, one {# bundle} other {# bundles}} of {total}": "La última ejecución falló: {failed, plural, one {# paquete} other {# paquetes}} de {total}",
+  "Bundle {bundle}": "Paquete {bundle}",
+  "Purge a source from {module}": "Purgar una fuente de {module}",
+  "Purged sources": "Fuentes purgadas",
+  "The module did not answer in time.": "El módulo no respondió a tiempo.",
+  "The module refused the load.": "El módulo rechazó la carga.",
+  "The module refused the token.": "El módulo rechazó el token.",
+  "The module could not be reached.": "No se pudo contactar con el módulo.",
+  "Check its Base URL and token in Integrations.": "Compruebe su URL base y su token en Integraciones."
 }
