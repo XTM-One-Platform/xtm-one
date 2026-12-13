@@ -84,7 +84,12 @@ def candidate_scopes(
         "bounded": False,
         "case_asset_count": count,
         "scopes": [
-            {"kind": "default", "recommended": not sample_first, "asset_count": None, "count_note": DEFAULT_COUNT_REASON},
+            {
+                "kind": "default",
+                "recommended": not sample_first,
+                "asset_count": None,
+                "count_note": DEFAULT_COUNT_REASON,
+            },
             sample_scope,
             {"kind": "custom", "recommended": False, "asset_count": None},
         ],

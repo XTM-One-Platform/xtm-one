@@ -31,7 +31,8 @@ def _moves(*targets: str) -> list[SimpleNamespace]:
 def test_an_open_case_waiting_on_a_decision_places_the_signal_at_decide() -> None:
     validation = SimpleNamespace(kind="validation", to_value="exposed", at=OPENED + timedelta(days=1, hours=1))
     progress = signals.case_progress(
-        _case("waiting_decision", since=OPENED + timedelta(days=2)), [*_moves("analyzing", "waiting_decision"), validation]
+        _case("waiting_decision", since=OPENED + timedelta(days=2)),
+        [*_moves("analyzing", "waiting_decision"), validation],
     )
     assert (progress["stage"], progress["status"], progress["case_state"]) == ("decide", "current", "waiting_decision")
     assert progress["resolution_kind"] is None

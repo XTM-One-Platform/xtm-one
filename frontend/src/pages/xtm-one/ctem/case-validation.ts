@@ -43,7 +43,7 @@ export function isExposureProof(v: { evidence_type?: string | null }): boolean {
  */
 export function untestedReasons(
   scenario: Pick<CtemCaseScenario, "techniques_missing" | "techniques_no_payload" | "techniques_disabled" | "techniques_incompatible">,
-  t_i18n: (id: string, values?: Record<string, unknown>) => string,
+  t_i18n: (id: string, values?: Record<string, string | number>) => string,
 ): string[] {
   const noPayload = scenario.techniques_no_payload ?? (scenario.techniques_disabled == null ? scenario.techniques_missing : null) ?? 0;
   const disabled = scenario.techniques_disabled ?? 0;
