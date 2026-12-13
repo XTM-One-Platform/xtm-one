@@ -136,13 +136,17 @@ def test_the_migration_rekeys_only_rows_keyed_on_their_asset_with_an_external_id
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     sql = str(module.REKEY)
-    assert "lower(f.finding_key) = lower(f.asset_key)" in sql
-    assert "f.external_id <> ''" in sql
+    assert "lower(c.finding_key) = lower(c.asset_key)" in sql
+    assert "c.external_id <> ''" in sql
     assert "NOT EXISTS" in sql
     assert module.SOURCE_ID_PREFIX == ef.SOURCE_ID_PREFIX
     assert module.down_revision == "p5187orgprof01"
     backfill = str(module.BACKFILL)
     assert "SET main_value" in backfill and "' on ' || asset_key" in backfill
+    # Rule 4 of dev-docs/reference/migrations-safety.md: bounded batches, never one full-table UPDATE.
+    assert "LIMIT :batch" in sql and "LIMIT :batch" in backfill
+    assert "WHERE main_value IS NULL" in backfill
+    assert module.BATCH <= 10000
 
 
 # ── #5245: the caption, the stored value and the sort of the Finding column ──
