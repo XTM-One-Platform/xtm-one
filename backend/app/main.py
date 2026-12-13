@@ -164,7 +164,6 @@ from app.api.v1 import (
     supabase_console,
     tasks,
     template_containers,
-    ticket_behaviors,
     tool_approvals,
     traces,
     users,
@@ -3478,10 +3477,9 @@ class NoIndexMiddleware:
         await self.app(scope, receive, send_with_robots_header)
 
 
-#: Platform Health's API prefix (#101 S1) and the former prefix it replaces,
-#: still served for one minor release with a ``Deprecation`` header.
+#: Platform Health's API prefix (#101 S1). The former ``/api/v1/concierge``
+#: prefix is gone (#5257).
 HEALTH_API_PREFIX = "/api/v1/health"
-CONCIERGE_ALIAS_PREFIX = "/api/v1/concierge"
 
 
 class DeprecatedAliasMiddleware:
@@ -4432,10 +4430,6 @@ application.add_middleware(
 application.add_middleware(PublicCORSMiddleware)
 application.add_middleware(LicenseGateMiddleware)
 application.add_middleware(NoIndexMiddleware)
-application.add_middleware(
-    DeprecatedAliasMiddleware,
-    aliases={CONCIERGE_ALIAS_PREFIX: HEALTH_API_PREFIX},
-)
 # Content-Security-Policy + Referrer-Policy on every HTML document.
 # Keys on ``route_path``, so it stays inside ``BasePathMiddleware`` below.
 application.add_middleware(
@@ -4592,18 +4586,15 @@ application.include_router(agent_chat_router, prefix="/api/v1/agents", tags=["ag
 application.include_router(agent_adoption_router, prefix="/api/v1/agents", tags=["agents"])
 application.include_router(agent_skill_router, prefix="/api/v1/skills", tags=["skills"])
 application.include_router(agents.router, prefix="/api/v1/agents", tags=["agents"])
-# Platform Health (#101 S1): served under /api/v1/health; the former
-# /api/v1/concierge prefix answers the same handlers as a deprecated alias
-# (DeprecatedAliasMiddleware, dev-docs/reference/api-routes.md).
-for _health_prefix, _in_schema in ((HEALTH_API_PREFIX, True), (CONCIERGE_ALIAS_PREFIX, False)):
-    for _health_router in (
-        platform_health.router,
-        platform_health_cycles.router,
-        platform_health_companion.router,
-        platform_health_findings.router,
-        platform_health_analysis.router,
-    ):
-        application.include_router(_health_router, prefix=_health_prefix, tags=["health"], include_in_schema=_in_schema)
+# Platform Health (#101 S1): served under /api/v1/health only.
+for _health_router in (
+    platform_health.router,
+    platform_health_cycles.router,
+    platform_health_companion.router,
+    platform_health_findings.router,
+    platform_health_analysis.router,
+):
+    application.include_router(_health_router, prefix=HEALTH_API_PREFIX, tags=["health"])
 
 application.include_router(
     assignments.router, prefix="/api/v1/assignments", tags=["assignments"]
@@ -4961,7 +4952,6 @@ application.include_router(
     domain_settings.exposure_policy_router, prefix="/api/v1/exposure-policy", tags=["exposure-policy"]
 )
 application.include_router(domain_settings.cases_router, prefix="/api/v1/cases", tags=["cases"])
-application.include_router(ticket_behaviors.router, prefix="/api/v1/cases/ticket-behaviors", tags=["cases"])
 application.include_router(
     organizations.router,
     prefix="/api/v1/organizations",
