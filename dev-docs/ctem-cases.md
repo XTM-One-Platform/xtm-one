@@ -1854,11 +1854,10 @@ Tests: `tests/test_ctem_group_tools.py`, `tests/test_ctem_read_tools.py`,
 
 ### 8.2 Former groups `ctem_read` and `ctem_repair` (#2443)
 
-`ctem_read` (#1337) and `ctem_repair` (#1778) are [DEPRECATED] ids of `ctem`
-(`RENAMED_BUILTIN_GROUPS` in `services/builtin_tool_aliases.py`): an API call,
-an agent import or a stored row naming one is read as `ctem`, an allow list
-keyed by one applies to `ctem`, and migration `s2443ctemgrp01` rewrites the
-stored agent and assignment bindings. A former read-only binding never writes
+`ctem_read` (#1337) and `ctem_repair` (#1778) were merged into `ctem`:
+migration `s2443ctemgrp01` rewrote the stored agent and assignment bindings,
+and an API call or an agent import naming a former id is refused with the
+valid ids (`validate_builtin_tool_ids`). A former read-only binding never writes
 beyond the acting person's right: the writes are checked at call time (#2441).
 The inventory read `list_ctem_assets` (#1782) is replaced by the organization
 inventory functions (`search_assets`, `get_asset`, `lookup_assets`, whose rows

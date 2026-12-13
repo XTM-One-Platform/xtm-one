@@ -387,14 +387,13 @@ async def assignment_run_organization_context(
 
 
 def holds_inventory_tile(agent: object) -> bool:
-    """Whether *agent* is bound to the "Inventory and findings" tile (a retired id renamed to it included)."""
-    from app.services.builtin_tool_aliases import current_group_id
+    """Whether *agent* is bound to the "Inventory and findings" tile (stored ids are current, #5251 / #5257)."""
     from app.services.builtin_tools.inventory_tile import INVENTORY_GROUP
 
     groups = getattr(agent, "builtin_tool_ids", None) if agent is not None else None
     if not isinstance(groups, (list, tuple, set, frozenset)):
         return False
-    return INVENTORY_GROUP in {current_group_id(str(g)) for g in groups}
+    return INVENTORY_GROUP in {str(g) for g in groups}
 
 
 async def organization_summary_for(

@@ -1517,13 +1517,13 @@ def _add_platform_builder_tools(
     account (``owner_writing``) gets them as in a chat with the agent.
     *caller_is_admin*: the person the turn acts for is an administrator. A
     function of the platform group only an administrator may run
-    (``builtin_tool_aliases.PLATFORM_ADMIN_FUNCTIONS``) is wired for them
+    (``builtin_tool_wiring.PLATFORM_ADMIN_FUNCTIONS``) is wired for them
     alone (Sam's decision 2): anyone else is never offered it.
     *agent_id*: the agent the turn runs, which the improvement tools compare
     with the Platform Health principal's own. *run_id*: the delegated run the turn
     works in, whose Platform Health cycle books what the Platform Health tools spend.
     """
-    from app.services.builtin_tool_aliases import caller_may_run
+    from app.services.builtin_tool_wiring import caller_may_run
     from app.services.health.identity import health_acts_alone
 
     actor_id, read_only = _platform_builder_actor(user_id)
@@ -4706,11 +4706,10 @@ async def run_agent_chat(
         from app.services.builtin_tools import ensure_deck_tools
 
         agent_builtin_tool_ids = ensure_deck_tools(agent_builtin_tool_ids)
-        # A merged group wires under the ids it had before the merge, and a
-        # former id under its group (``builtin_tool_aliases``).
-        from app.services.builtin_tool_aliases import runtime_builtin_tool_ids
+        # A group wired function by function adds its sub-suite keys (``builtin_tool_wiring``).
+        from app.services.builtin_tool_wiring import builtin_wiring_keys
 
-        agent_builtin_tool_ids = runtime_builtin_tool_ids(
+        agent_builtin_tool_ids = builtin_wiring_keys(
             agent_builtin_tool_ids, getattr(agent, "builtin_allowed_tools", None)
         )
         if getattr(agent, "is_sandbox", False):
@@ -4994,7 +4993,7 @@ async def run_agent_chat(
                     *build_user_admin_tools(user_id=user_id, caller_is_admin=_caller_admin, agent_name=agent.name)
                 )
             # No CTEM tool of any kind for a person with no CTEM right (#2441): the
-            # built-in CTEM agents' tools and the ctem group (former ctem_read / ctem_repair ids, #2443).
+            # built-in CTEM agents' tools and the ctem group (#2443).
             from app.services import ctem_access as _ctem_access
 
             _ctem_ok = await _ctem_access.wires_ctem(user_id)
