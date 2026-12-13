@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, delete, func, or_, select, true, update
+from sqlalchemy import and_, delete, false, func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
@@ -55,6 +55,9 @@ PATH_KINDS: dict[str, str] = {
     "mitigation_regression": "misconfiguration",
 }
 _MAX = {"key": 300, "title": 300, "version": 200, "link": 1000}
+#: #5230: the CWE ids one finding keeps (OpenCRQ's ``REPORTED_CWE_IDS_MAX``, opencrq#788, takes as many).
+CWES_MAX = 10
+_CWE = re.compile(r"(?:^|/)cwe-0*(\d{1,7})$", re.IGNORECASE)
 #: A cap on one read's writes: a finding past it is skipped and counted, never a partial close. #5136: a Defender
 #: tenant of 240 devices answers about 200,000 vulnerability rows; the writes are batched per asset, so the cap
 #: only bounds memory.
@@ -83,6 +86,21 @@ def _float(value: Any) -> float | None:
     return out if out == out else None  # NaN is no score
 
 
+def cwe_ids(values: Any) -> tuple[str, ...]:
+    """#5230: the CWE ids of *values* as ``CWE-<n>``, in order, deduplicated, capped (pure).
+
+    Reads ``CWE-89``, ``cwe-089`` and a code scanning rule tag ``external/cwe/cwe-089``; anything else is dropped.
+    """
+    items = values if isinstance(values, list | tuple) else ([] if values in (None, "") else [values])
+    out: list[str] = []
+    for item in items:
+        raw = item.get("cwe_id") if isinstance(item, Mapping) else item
+        match = _CWE.search(str(raw or "").strip())
+        if match:
+            out.append(f"CWE-{int(match.group(1))}")
+    return tuple(dict.fromkeys(out))[:CWES_MAX]
+
+
 def _bool(value: Any) -> bool | None:
     if isinstance(value, bool):
         return value
@@ -102,6 +120,58 @@ def fingerprint(secret_ref: str) -> str:
 #: #5242: the prefix of the key of a finding known by the source's own finding id (an OpenAEV port or service).
 SOURCE_ID_PREFIX = "id:"
 
+#: #5231: the one severity scale every finding is stored, filtered and sorted on, most severe first.
+SEVERITIES: tuple[str, ...] = ("critical", "high", "medium", "low", "info")
+#: #5231: the words sources write for a level of :data:`SEVERITIES`.
+_SEVERITY_WORDS: dict[str, str] = {
+    "critical": "critical",
+    "urgent": "critical",
+    "high": "high",
+    "important": "high",
+    "serious": "high",
+    "medium": "medium",
+    "moderate": "medium",
+    "low": "low",
+    "minimal": "low",
+    "info": "info",
+    "informational": "info",
+    "information": "info",
+    "none": "info",
+    "negligible": "info",
+}
+#: #5231: a whole level from 1 to 5 (Qualys and the scanners that number their levels), 5 the most severe.
+_SEVERITY_LEVELS: dict[int, str] = {5: "critical", 4: "high", 3: "medium", 2: "low", 1: "info", 0: "info"}
+
+
+def normalize_severity(value: Any) -> str:
+    """#5231: *value* on :data:`SEVERITIES`, ``""`` when it names no level (pure).
+
+    A word is mapped (``moderate`` is ``medium``); a whole number from 0 to 5 is a scanner level (Qualys ``4`` is
+    ``high``); any other number is a CVSS score (9.0 and up ``critical``, 7.0 ``high``, 4.0 ``medium``, above 0
+    ``low``, 0 ``info``).
+    """
+    text = str(value or "").strip().lower()
+    if not text:
+        return ""
+    word = _SEVERITY_WORDS.get(text.split()[0].strip(".:;,"))
+    if word:
+        return word
+    try:
+        number = float(text)
+    except ValueError:
+        return ""
+    if number != number or number < 0 or number > 10:
+        return ""
+    if number.is_integer() and number <= 5 and "." not in text:
+        return _SEVERITY_LEVELS[int(number)]
+    if number >= 9:
+        return "critical"
+    if number >= 7:
+        return "high"
+    if number >= 4:
+        return "medium"
+    return "low" if number > 0 else "info"
+
 
 def finding_key(evidence: Mapping[str, Any], *, ref: str = "") -> str:
     """CVE, else the scanner's check id, else the source's finding id, else the code rule and location, else the subject.
@@ -116,6 +186,12 @@ def finding_key(evidence: Mapping[str, Any], *, ref: str = "") -> str:
     check = _text(evidence.get("check_id") or evidence.get("plugin_id") or evidence.get("rule_id"), 200)
     if check:
         return f"check:{check}"
+    # #5228: a cloud posture finding is its policy on its resource (Prisma Cloud ``policy_id``, the signal's ref):
+    # two policies on one resource and one policy on two resources of one account are separate rows.
+    policy = _text(evidence.get("policy_id"), 200)
+    if policy:
+        resource = _text(ref, _MAX["key"] - len("check:") - len(policy) - 1)
+        return f"check:{policy}@{resource}" if resource else f"check:{policy}"
     own = _text(evidence.get("source_finding_id"), _MAX["key"] - len(SOURCE_ID_PREFIX))
     if own:
         return f"{SOURCE_ID_PREFIX}{own}"
@@ -236,6 +312,7 @@ class FindingRow:
     fix_available: bool | None = None
     installed_version: str = ""
     fixed_version: str = ""
+    cwes: tuple[str, ...] = ()
     title: str = ""
     source_link: str = ""
     secret_fingerprint: str = ""
@@ -255,6 +332,7 @@ class FindingRow:
             "fix_available": self.fix_available,
             "installed_version": self.installed_version or None,
             "fixed_version": self.fixed_version or None,
+            "cwes": list(self.cwes) or None,
             "title": self.title or None,
             "source_link": self.source_link or None,
             "secret_fingerprint": self.secret_fingerprint or None,
@@ -308,13 +386,14 @@ def from_signal_fields(fields: Mapping[str, Any], *, asset_key: str, trigger_pat
         finding_key=key[: _MAX["key"]],
         kind=kind,
         external_id=_text(fields.get("external_id"), _MAX["key"]),
-        severity=_text(evidence.get("severity"), 20).lower(),
+        severity=normalize_severity(evidence.get("severity")),
         cvss=_float(evidence.get("cvss") or evidence.get("cvss_score")),
         epss=_float(evidence.get("epss") or evidence.get("epss_score")),
         kev=_bool(evidence.get("kev") if "kev" in evidence else evidence.get("cisa_kev")),
         fix_available=fix_flag if fix_flag is not None else (True if fixed else None),
         installed_version=_text(evidence.get("installed_version"), _MAX["version"]),
         fixed_version=fixed,
+        cwes=cwe_ids(evidence.get("cwes")),
         title=_text(fields.get("label") or evidence.get("summary") or evidence.get("check_name"), _MAX["title"]),
         source_link=_text(evidence.get("finding_url") or evidence.get("link") or evidence.get("url"), _MAX["link"]),
         secret_fingerprint=secret,
@@ -725,6 +804,43 @@ async def mark_used(
         return 0
 
 
+async def mark_fixed_at_source(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    provider: str,
+    external_ids: Iterable[str],
+    now: datetime | None = None,
+) -> int:
+    """#5229: mark fixed the open findings of *provider* its source closed (by their ``external_id``); never raises.
+
+    A closing delivery or a sync's resolved ids name the source's own finding ids: the findings written for them
+    leave the open state with a ``fixed_at``, so the next push of a destination withdraws them. The caller commits.
+    """
+    from app.models.exposure_finding import ExposureFinding
+
+    ids = [str(i).strip() for i in dict.fromkeys(external_ids) if str(i or "").strip()]
+    if not ids:
+        return 0
+    at = now or _now()
+    try:
+        async with db.begin_nested():
+            done = await db.execute(
+                update(ExposureFinding)
+                .where(
+                    ExposureFinding.organization_id == organization_id,
+                    ExposureFinding.source_provider.in_(provider_keys([provider])),
+                    ExposureFinding.external_id.in_(ids),
+                    ExposureFinding.state == "open",
+                )
+                .values(state="fixed", fixed_at=at, updated_at=at)
+            )
+        return int(getattr(done, "rowcount", 0) or 0)
+    except Exception:
+        logger.warning("exposure findings of %s not marked fixed at source", provider, exc_info=True)
+        return 0
+
+
 async def expire_unused(db: AsyncSession, *, days: int | None = None, now: datetime | None = None) -> int:
     """Delete the findings no path and no destination used for *days* (the setting by default); 0 keeps them.
 
@@ -837,7 +953,9 @@ def filter_clauses(organization_id: uuid.UUID, flt: FindingFilter) -> list[Any]:
     if flt.states:
         clauses.append(F.state.in_(flt.states))
     if flt.severities:
-        clauses.append(F.severity.in_([s.lower() for s in flt.severities]))
+        # #5231: the stored severity is on :data:`SEVERITIES`; the filter is read on the same scale.
+        wanted = [s for s in dict.fromkeys(normalize_severity(v) for v in flt.severities) if s]
+        clauses.append(F.severity.in_(wanted) if wanted else false())
     if flt.kev is not None:
         clauses.append(F.kev.is_(flt.kev))
     if flt.min_cvss is not None:
@@ -905,6 +1023,7 @@ def _row_dict(row: Any) -> dict[str, Any]:
         "fix_available": row.fix_available,
         "installed_version": row.installed_version,
         "fixed_version": row.fixed_version,
+        "cwes": list(row.cwes or []),
         "state": row.state,
         "title": row.title,
         "source_link": row.source_link,
@@ -962,7 +1081,7 @@ SOURCE_SORT_KEYS: tuple[str, ...] = (
 )
 #: Most rows one page of the source page's table answers.
 SOURCE_PAGE_MAX = 500
-_SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4, "informational": 4}
+_SEVERITY_RANK = {name: rank for rank, name in enumerate(SEVERITIES)}
 
 
 def finding_sort_column() -> Any:
@@ -979,7 +1098,7 @@ def _source_order(sort: str, direction: str) -> list[Any]:
     from app.models.exposure_finding import ExposureFinding as F
 
     severity_rank = sql_case(
-        *[(func.lower(F.severity) == name, rank) for name, rank in _SEVERITY_RANK.items()],
+        *[(F.severity == name, rank) for name, rank in _SEVERITY_RANK.items()],
         else_=9,
     )
     column: Any = {

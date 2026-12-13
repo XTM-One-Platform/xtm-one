@@ -1255,6 +1255,11 @@ def _dependabot_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, A
     fixed = _text(patched.get("identifier"))[:100]
     if fixed:
         evidence["fixed_version"] = fixed
+    # #5230: the advisory's CWEs ([{cwe_id, name}]), kept on the finding and pushed where a destination takes them.
+    from app.services.exposure_findings import cwe_ids
+
+    if cwes := list(cwe_ids(advisory.get("cwes"))):
+        evidence["cwes"] = cwes
     repo_id = repository.get("id")
     assets = [full_name]
     if repo_id not in (None, ""):
@@ -1428,6 +1433,11 @@ def _code_scanning_signal(payload: Mapping[str, Any]) -> dict[str, Any] | None:
         "alert_url": _text(alert.get("html_url")),
     }
     evidence.update({k: v for k, v in facts.items() if v})
+    # #5230: the rule's CWE tags (``external/cwe/cwe-089``).
+    from app.services.exposure_findings import cwe_ids
+
+    if cwes := list(cwe_ids(rule.get("tags"))):
+        evidence["cwes"] = cwes
     evidence["assets"] = _repository_assets(repository)
     evidence.update(repository_scope(repository))
     ref = facts["rule_id"] or full_name or f"code scanning alert {external_id}"
@@ -1534,6 +1544,9 @@ def _wiz_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | N
         label = f"{_text(body.get('name')) or 'Secret'} on {ref}" if ref else None
     else:
         rule = next((r for r in (body.get("rule"), body.get("sourceRule")) if isinstance(r, dict)), {})
+        # #5228: the rule (control) the issue violates keys its exposure finding, the resource stays its asset.
+        if _text(rule.get("id")):
+            evidence["rule_id"] = _text(rule.get("id"))[:200]
         title = _text(body.get("title") or body.get("name") or rule.get("name"))
         ref = resource_name or _text(resource.get("id"))
         label = f"{title} on {ref}" if title and ref else (title or None)
@@ -2121,6 +2134,10 @@ async def _close_at_source(provider: str, external_id: str, *, note: str | None 
                 events=pending,
                 note=note,
             )
+            # #5229: the exposure finding the source closed is fixed too, so a destination withdraws it.
+            from app.services.exposure_findings import mark_fixed_at_source
+
+            await mark_fixed_at_source(db, organization_id=primary.id, provider=provider, external_ids=[external_id])
             await db.commit()
             await ctem_case_loop.publish_pending(pending)
             return closed

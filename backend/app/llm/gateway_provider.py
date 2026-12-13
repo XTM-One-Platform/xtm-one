@@ -391,7 +391,7 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
     async def _shape_request(self, params: dict, kwargs: dict) -> None:
         if await self._upstream_of(params["model"]) == "anthropic":
             if tools := params.get("tools"):
-                params["tools"] = stream_document_tool_inputs(tools)
+                params["tools"] = stream_document_tool_inputs(tools, params["model"])
             mark_claude_cache_breakpoints(params, build_cache_control(kwargs.get("prompt_cache")))
 
     async def _upstream_of(self, model: str) -> str | None:
