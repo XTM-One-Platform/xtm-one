@@ -543,7 +543,10 @@ and `asset_groups` into row writes (`apply_profile_lists`). Row API, administrat
   are gone; the counts are the Inventory API's), and a `PUT` that leaves a row list out keeps the stored one
   (before the import too). Once the records are imported, the stored profile JSON holds no copy of the two
   lists (#5251 S4a: `save_version` leaves them out, migration `s5251domset01` strips them, and the records'
-  catch-up never applies a stored profile that lacks them). The payload
+  catch-up never applies a stored profile that lacks them). The primary assets, the typed software rows and
+  the shipped products are stored in `inventory_entries` (#5251 S4b, `services/inventory_entries.py`: one
+  row per entry, in list order); the profile JSON holds none of them, the profile readers get them laid over
+  it and a save writes back only the lists that changed. The payload
   size does not grow with the inventory. Ignore, not 422: an older client or agent keeps saving its profile
   fields during a rollout. A sync holding the organization's row lock never blocks or refuses a profile save
   (`test_organization_context_save_during_sync_postgres.py`).
