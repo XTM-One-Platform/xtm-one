@@ -1710,13 +1710,33 @@ def open_detection_gap_count(gaps: list[dict[str, Any]]) -> int:
     return sum(1 for gap in gaps if not gap.get("answer"))
 
 
+#: A top-level ``title:`` / ``level:`` line of a rule's text (Sigma YAML), quotes stripped (#5363).
+_RULE_TITLE = re.compile(r"^title:[ \t]*(.+?)[ \t]*$", re.MULTILINE)
+_RULE_LEVEL = re.compile(r"^level:[ \t]*['\"]?(critical|high|medium|low)['\"]?[ \t]*$", re.MULTILINE | re.IGNORECASE)
+
+
+def rule_title_of(text: str) -> str | None:
+    """What a drafted rule detects, its own ``title:`` (#5363); ``None`` when its text names none. Pure."""
+    found = _RULE_TITLE.search(text or "")
+    title = found.group(1).strip().strip("'\"").strip() if found else ""
+    return title[:120] or None
+
+
+def rule_level_of(text: str) -> str | None:
+    """The severity a drafted rule declares (a Sigma ``level:``, critical to low), else ``None``. Pure."""
+    found = _RULE_LEVEL.search(text or "")
+    return found.group(1).lower() if found else None
+
+
 def detection_rules_of(gaps: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The detection rules the detection desk drafted on the case, one per gap that carries one (#5194).
 
-    Each names the rule (``filename``: the technique and the language's extension, unique on the
-    case), its language, text, gap key and root cause, when it was proposed and the answer's outcome
-    (``None`` while open). Read from :func:`detection_gaps_of`, so a reader sees exactly the rules
-    the case read gives them, with no chat round trip. Pure.
+    Each names the rule by what it detects (#5363: ``filename`` is the rule's own title then its
+    technique in brackets, "Ransomware encryption burst (T1486).sigma", the bare technique only when
+    the rule has no title; unique on the case), with its ``title`` and declared ``level``, language,
+    text, gap key and root cause, when it was proposed and the answer's outcome (``None`` while open).
+    Read from :func:`detection_gaps_of`, so a reader sees exactly the rules the case read gives them,
+    with no chat round trip. Pure.
     """
     rules: list[dict[str, Any]] = []
     taken: set[str] = set()
@@ -1727,11 +1747,17 @@ def detection_rules_of(gaps: list[dict[str, Any]]) -> list[dict[str, Any]]:
         language = str(gap.get("rule_language") or "").strip().lower()
         extension = _RULE_EXTENSIONS.get(language, "txt")
         technique = normalised_technique(gap.get("technique")) or "rule"
-        stem = re.sub(r"[^A-Za-z0-9.-]+", "-", technique).strip("-") or "rule"
+        title = rule_title_of(text)
+        if title:
+            # A file name a reader understands: no path separator, the technique kept in brackets.
+            readable = re.sub(r"[\\/:*?\"<>|\s]+", " ", title).strip(" .") or "rule"
+            stem = f"{readable} ({technique})" if technique != "rule" else readable
+        else:
+            stem = re.sub(r"[^A-Za-z0-9.-]+", "-", technique).strip("-") or "rule"
         name = f"{stem}.{extension}"
         n = 2
         while name in taken:
-            name = f"{stem}-{n}.{extension}"
+            name = f"{stem} {n}.{extension}" if title else f"{stem}-{n}.{extension}"
             n += 1
         taken.add(name)
         answer = gap.get("answer") or {}
@@ -1739,6 +1765,8 @@ def detection_rules_of(gaps: list[dict[str, Any]]) -> list[dict[str, Any]]:
             {
                 "key": gap.get("key"),
                 "filename": name,
+                "title": title,
+                "level": rule_level_of(text),
                 "language": language or None,
                 "text": text,
                 "technique": gap.get("technique"),

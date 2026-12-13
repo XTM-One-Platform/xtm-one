@@ -17,8 +17,9 @@ from __future__ import annotations
 import os
 import tempfile
 import threading
+import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
@@ -217,9 +218,39 @@ async def test_a_wait_with_until_settled_off_ends_on_its_seconds_and_is_flagged(
     assert hold is not None and hold.seconds >= 1.5 and not hold.gave_up, wait
 
 
-@pytest.mark.parametrize("paint_fps", [None, 2.1])
-async def test_a_canvas_repainting_is_settled_once_its_pixels_stop_changing(site, monkeypatch, paint_fps):
-    if paint_fps is not None:
+#: How long a starved screencast hands the hold the same frame: past the graph's move, so only a fresh capture sees it.
+STALL_SECONDS = 3.5
+
+
+def _stalled(seconds: float) -> Callable[[capture._Screencast], Awaitable[tuple[float, bytes, float] | None]]:
+    """``_Screencast.frame`` handing over the frame it first gave for *seconds* of wall clock, then the live ones: the
+    screencast of a starved runner, painting nothing new while the page still moves (CI run 49155728050)."""
+    original = capture._Screencast.frame
+    held: dict[int, tuple[float, tuple[float, bytes, float]]] = {}
+
+    async def frame(self: capture._Screencast) -> tuple[float, bytes, float] | None:
+        frozen = held.get(id(self))
+        if frozen is None:
+            latest = await original(self)
+            if latest is None:
+                return None
+            frozen = held[id(self)] = (time.monotonic(), latest)
+        began, latest = frozen
+        return latest if time.monotonic() - began < seconds else await original(self)
+
+    return frame
+
+
+@pytest.mark.parametrize("paint_fps", [None, 2.1, "stalled"])
+async def test_a_canvas_repainting_is_settled_once_its_pixels_stop_changing(
+    site: str, monkeypatch: pytest.MonkeyPatch, paint_fps: float | str | None
+) -> None:
+    if paint_fps == "stalled":
+        # The screencast froze on a frame of the graph moving: the canvas reads unchanged on it, and only a capture of
+        # the page as it is tells it still repaints - never the clock alone.
+        monkeypatch.setattr(capture._Screencast, "frame", _stalled(STALL_SECONDS))
+        paint_fps = None
+    elif paint_fps is not None:
         monkeypatch.setattr(capture._Screencast, "_on_frame", _painting_at(paint_fps))
     with tempfile.TemporaryDirectory() as workdir:
         result = await _record(f"{site}/entity", workdir, [{"action": "click", "role": "tab", "name": "Graph"}, {"action": "wait", "seconds": 1}])
