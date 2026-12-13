@@ -5,7 +5,8 @@
 XTM One mode only, administrators only (the destinations reads: every CTEM right, #5130), no model call. ``GET /`` pages the
 findings newest sighting first with the filter the distributors' preview uses
 (``services/exposure_findings.FindingFilter``); ``GET /intake`` lists each
-integration's intake switch; ``PUT /intake/{integration_id}`` switches it. The
+integration's intake switch; ``PUT /intake/{integration_id}`` switches it; ``POST
+/intake/{integration_id}/read-now`` reads a code source now (#5342). The
 CTEM routing (``/ctem-signals/sources``) is unchanged and separate. The design:
 ``dev-docs/exposure-findings.md``.
 """
@@ -249,6 +250,29 @@ async def set_assets_from_findings(
     )
     await db.commit()
     return out
+
+
+@router.post("/intake/{integration_id}/read-now", status_code=202)
+async def read_exposure_intake_now(
+    integration_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """#5342: start the findings read of one code source integration now (GitHub, GitLab), as its daily read.
+
+    Detached: answers the job at once; the run lands on the intake row (the Sources row) as the daily read's.
+    409 with the running job while a read of that provider runs, 409 when the intake is off or the integration
+    not connected, 400 for a provider no findings reader reads, 404 for an unknown integration.
+    """
+    _require_xtm_one()
+    from app.services import ctem_code_findings_sync as code_sync
+
+    try:
+        job = await code_sync.start_read_now(db, integration_id, trigger="read_now", actor=str(user.id))
+    except code_sync.ReadNowRefusedError as exc:
+        detail: Any = {"message": exc.message, "job": exc.job} if exc.job is not None else exc.message
+        raise HTTPException(status_code=exc.status, detail=detail) from None
+    return {"job": job}
 
 
 # ── destinations (#4645, distribution S5) ─────────────────────────────────
