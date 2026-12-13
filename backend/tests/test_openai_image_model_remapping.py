@@ -1,22 +1,16 @@
-"""Regression tests for OpenAI image model remapping.
+"""OpenAI image models: the retired DALL-E ids are refused, never remapped (#5257).
 
 Covers:
-- Deprecated model names (``dall-e-3``, ``dall-e-2``) are transparently
-  remapped to ``gpt-image-1`` so existing platform configurations continue
-  to work after OpenAI retired those model IDs.
-- The remap is logged at WARNING level so ops can audit it in production.
-- The ``response_format`` parameter (legal for DALL-E, rejected by GPT
-  image models) is gated to the resolved model so a remap to
-  ``gpt-image-1`` doesn't carry over a parameter the new endpoint
-  rejects.
-- ``list_image_models()`` filters deprecated IDs out of both the live API
-  result and the offline fallback so the admin UI never offers them, and
-  returns the default model when the live filter would otherwise yield
-  an empty list (so settings validation doesn't reject a reachable
-  OpenAI provider as image-unsupported).
+- ``dall-e-3`` / ``dall-e-2`` are refused by ``generate_image`` with no SDK
+  call, and the remap helpers (``canonical_image_model``, the size map, the
+  ``response_format`` gate) are gone.
+- A GPT image model is sent as is, without ``response_format``.
+- ``list_image_models()`` offers only ``gpt-image-*`` models and falls back to
+  the default when the live answer lists none.
 """
 
 import base64
+from collections.abc import Iterator
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -30,250 +24,83 @@ def _make_provider() -> OpenAIProvider:
 
 
 def _fake_image_response() -> SimpleNamespace:
-    """Build a minimal SDK-shaped response carrying an arbitrary byte payload.
-
-    The 16 bytes here start with the PNG magic so anyone scanning the
-    fixture sees the intent, but the payload is **not** a valid PNG
-    image — it's just enough for ``base64.b64decode(...)`` in
-    ``generate_image`` to return bytes without raising. Tests that
-    actually need to decode the image must construct a real PNG.
-    """
+    """A minimal SDK-shaped response carrying a few bytes (not a real PNG)."""
     raw_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 8
     b64_payload = base64.b64encode(raw_bytes).decode()
     return SimpleNamespace(data=[SimpleNamespace(b64_json=b64_payload)])
 
 
 @pytest.fixture
-def image_provider_with_mock_generate():
-    """Yield a provider plus the mock that intercepts ``images.generate``.
-
-    Centralises the boilerplate every ``generate_image`` test needs (fake
-    payload, ``patch.object`` on the SDK call) so adding new remap cases
-    later (e.g. when ``gpt-image-1`` itself is retired) is a one-liner.
-
-    Also resets the *process-wide* deprecation-WARNING dedup set
-    (``OpenAIProvider._logged_deprecated_models``) so every test starts
-    from a clean slate. Without this reset the first test that exercises
-    a deprecated model would "consume" the WARNING and any later test
-    asserting the WARNING was logged would see only DEBUG records.
-    """
-    OpenAIProvider._logged_deprecated_models.clear()
+def image_provider_with_mock_generate() -> Iterator[tuple[OpenAIProvider, AsyncMock]]:
+    """Yield a provider plus the mock that intercepts ``images.generate``."""
     provider = _make_provider()
-    fake_response = _fake_image_response()
-    with patch.object(
-        provider.client.images, "generate", new_callable=AsyncMock
-    ) as mock_generate:
-        mock_generate.return_value = fake_response
+    with patch.object(provider.client.images, "generate", new_callable=AsyncMock) as mock_generate:
+        mock_generate.return_value = _fake_image_response()
         yield provider, mock_generate
 
 
 def _called_kwargs(mock_generate: AsyncMock) -> dict:
-    """Return the kwargs captured on the most recent ``images.generate`` call."""
     return dict(mock_generate.call_args.kwargs)
 
 
 # ---------------------------------------------------------------------------
-# Deprecated-model remapping in generate_image
+# Retired DALL-E ids are refused
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_generate_image_remaps_dall_e_3_to_gpt_image_1(
-    image_provider_with_mock_generate,
-):
-    """generate_image must silently substitute gpt-image-1 for dall-e-3,
-    and the remapped call must NOT carry the legacy ``response_format``
-    parameter (which the GPT image API rejects)."""
+@pytest.mark.parametrize("model", ["dall-e-3", "dall-e-2"])
+async def test_generate_image_refuses_a_retired_dall_e_model(
+    image_provider_with_mock_generate: tuple[OpenAIProvider, AsyncMock], model: str
+) -> None:
     provider, mock_generate = image_provider_with_mock_generate
-    await provider.generate_image("a cat", model="dall-e-3")
-    kwargs = _called_kwargs(mock_generate)
-    assert kwargs["model"] == "gpt-image-1"
-    # After remap, the legacy DALL-E parameter must be stripped.
-    assert "response_format" not in kwargs
+    with pytest.raises(ValueError, match="retired"):
+        await provider.generate_image("a cat", model=model)
+    mock_generate.assert_not_called()
 
 
-@pytest.mark.asyncio
-async def test_generate_image_remaps_dall_e_2_to_gpt_image_1(
-    image_provider_with_mock_generate,
-):
-    """generate_image must silently substitute gpt-image-1 for dall-e-2,
-    and must NOT propagate the legacy ``response_format`` parameter."""
-    provider, mock_generate = image_provider_with_mock_generate
-    await provider.generate_image("a dog", model="dall-e-2")
-    kwargs = _called_kwargs(mock_generate)
-    assert kwargs["model"] == "gpt-image-1"
-    assert "response_format" not in kwargs
+def test_the_remap_helpers_are_gone() -> None:
+    for name in (
+        "canonical_image_model",
+        "_DEPRECATED_IMAGE_MODELS",
+        "_logged_deprecated_models",
+        "_DALL_E_TO_GPT_IMAGE_1_SIZE_MAP",
+        "_RESPONSE_FORMAT_SUPPORTED_PREFIXES",
+    ):
+        assert not hasattr(OpenAIProvider, name), name
+
+
+# ---------------------------------------------------------------------------
+# GPT image models are sent as is
+# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_generate_image_passes_through_current_model_unchanged(
-    image_provider_with_mock_generate,
-):
-    """generate_image must not remap gpt-image-1 (or any current model),
-    and must NOT send ``response_format`` for the GPT image model."""
+    image_provider_with_mock_generate: tuple[OpenAIProvider, AsyncMock],
+) -> None:
     provider, mock_generate = image_provider_with_mock_generate
-    await provider.generate_image("a fish", model="gpt-image-1")
+    await provider.generate_image("a bird", model="gpt-image-1", size="1536x1024")
     kwargs = _called_kwargs(mock_generate)
     assert kwargs["model"] == "gpt-image-1"
+    assert kwargs["size"] == "1536x1024"
+    assert kwargs["prompt"] == "a bird"
     assert "response_format" not in kwargs
 
 
 @pytest.mark.asyncio
 async def test_generate_image_defaults_to_gpt_image_1_when_no_model_given(
-    image_provider_with_mock_generate,
-):
-    """generate_image must default to gpt-image-1 when model is None,
-    and must NOT include ``response_format`` for the GPT image model."""
+    image_provider_with_mock_generate: tuple[OpenAIProvider, AsyncMock],
+) -> None:
     provider, mock_generate = image_provider_with_mock_generate
-    await provider.generate_image("a bird", model=None)
+    await provider.generate_image("a fish")
     kwargs = _called_kwargs(mock_generate)
     assert kwargs["model"] == "gpt-image-1"
     assert "response_format" not in kwargs
 
 
 # ---------------------------------------------------------------------------
-# Size remapping after model remap (dall-e-3 → gpt-image-1)
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "legacy_size,expected_size",
-    [
-        ("1792x1024", "1536x1024"),  # landscape — closest gpt-image-1 equivalent
-        ("1024x1792", "1024x1536"),  # portrait  — closest gpt-image-1 equivalent
-    ],
-)
-async def test_generate_image_remaps_incompatible_dall_e_3_sizes(
-    image_provider_with_mock_generate, legacy_size, expected_size
-):
-    """When dall-e-3 is remapped to gpt-image-1, sizes that are valid for
-    dall-e-3 but not for gpt-image-1 must also be remapped to the closest
-    supported equivalent; otherwise the OpenAI API returns 400."""
-    provider, mock_generate = image_provider_with_mock_generate
-    await provider.generate_image("a mountain", model="dall-e-3", size=legacy_size)
-    kwargs = _called_kwargs(mock_generate)
-    assert kwargs["model"] == "gpt-image-1"
-    assert kwargs["size"] == expected_size
-
-
-@pytest.mark.asyncio
-async def test_generate_image_keeps_compatible_size_when_remapping_model(
-    image_provider_with_mock_generate,
-):
-    """A size that is already valid for gpt-image-1 must be passed through
-    unchanged even when the model itself is remapped from dall-e-3."""
-    provider, mock_generate = image_provider_with_mock_generate
-    await provider.generate_image("a lake", model="dall-e-3", size="1024x1024")
-    kwargs = _called_kwargs(mock_generate)
-    assert kwargs["model"] == "gpt-image-1"
-    assert kwargs["size"] == "1024x1024"
-
-
-@pytest.mark.asyncio
-async def test_generate_image_falls_back_to_auto_for_unrecognised_size_after_remap(
-    image_provider_with_mock_generate,
-):
-    """Any size that isn't in the explicit remap table and isn't valid for
-    gpt-image-1 must fall back to ``'auto'`` rather than being forwarded
-    (which would result in a 400 from the OpenAI API)."""
-    provider, mock_generate = image_provider_with_mock_generate
-    await provider.generate_image("a forest", model="dall-e-3", size="256x256")
-    kwargs = _called_kwargs(mock_generate)
-    assert kwargs["model"] == "gpt-image-1"
-    assert kwargs["size"] == "auto"
-
-
-@pytest.mark.asyncio
-async def test_generate_image_logs_warning_when_remapping_incompatible_size(
-    image_provider_with_mock_generate, caplog
-):
-    """A WARNING must be logged when the size is remapped so ops can audit it."""
-    provider, _ = image_provider_with_mock_generate
-    with caplog.at_level("WARNING", logger="app.llm.openai_provider"):
-        await provider.generate_image("a river", model="dall-e-3", size="1792x1024")
-    assert any(
-        "1792x1024" in rec.getMessage() and "1536x1024" in rec.getMessage()
-        for rec in caplog.records
-    ), "Expected a WARNING line containing both the old and new size."
-
-
-@pytest.mark.asyncio
-async def test_generate_image_does_not_remap_size_for_non_deprecated_model(
-    image_provider_with_mock_generate,
-):
-    """Size remapping must only trigger when the model itself was remapped.
-    A direct call to gpt-image-1 with any size must pass it through as-is."""
-    provider, mock_generate = image_provider_with_mock_generate
-    await provider.generate_image("a desert", model="gpt-image-1", size="1792x1024")
-    kwargs = _called_kwargs(mock_generate)
-    assert kwargs["size"] == "1792x1024"  # passed through unchanged
-
-
-# ---------------------------------------------------------------------------
-# response_format gating — legal for DALL-E, rejected by GPT image models
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_generate_image_keeps_response_format_for_legacy_dall_e_models(
-    monkeypatch, image_provider_with_mock_generate
-):
-    """For any DALL-E model that is NOT in the deprecation list (i.e. a
-    hypothetical future DALL-E variant), ``response_format`` should still
-    be sent — the parameter is legal for the DALL-E API surface."""
-    provider, mock_generate = image_provider_with_mock_generate
-    # Pretend dall-e-future is a real, non-deprecated DALL-E model.
-    monkeypatch.setattr(OpenAIProvider, "_DEPRECATED_IMAGE_MODELS", {})
-    await provider.generate_image("a hippo", model="dall-e-future")
-    kwargs = _called_kwargs(mock_generate)
-    assert kwargs["model"] == "dall-e-future"
-    assert kwargs["response_format"] == "b64_json"
-
-
-@pytest.mark.asyncio
-async def test_generate_image_passes_size_and_prompt_for_all_models(
-    image_provider_with_mock_generate,
-):
-    """Shared kwargs (``prompt``, ``size``, ``n``) must always be sent
-    regardless of the model branch."""
-    provider, mock_generate = image_provider_with_mock_generate
-    await provider.generate_image("a giraffe", model="gpt-image-1", size="512x512")
-    kwargs = _called_kwargs(mock_generate)
-    assert kwargs["prompt"] == "a giraffe"
-    assert kwargs["size"] == "512x512"
-    assert kwargs["n"] == 1
-
-
-@pytest.mark.asyncio
-async def test_generate_image_logs_warning_when_remapping_deprecated_model(
-    image_provider_with_mock_generate, caplog
-):
-    """A WARNING log line must surface the remap so ops teams can audit it."""
-    provider, _ = image_provider_with_mock_generate
-    with caplog.at_level("WARNING", logger="app.llm.openai_provider"):
-        await provider.generate_image("a turtle", model="dall-e-3")
-    assert any(
-        "dall-e-3" in rec.getMessage() and "gpt-image-1" in rec.getMessage()
-        for rec in caplog.records
-    ), "Expected a WARNING line containing both the old and new model IDs."
-
-
-@pytest.mark.asyncio
-async def test_generate_image_does_not_log_warning_for_current_model(
-    image_provider_with_mock_generate, caplog
-):
-    """No remap log should fire when the configured model is already current."""
-    provider, _ = image_provider_with_mock_generate
-    with caplog.at_level("WARNING", logger="app.llm.openai_provider"):
-        await provider.generate_image("a panda", model="gpt-image-1")
-    assert not any(
-        "deprecated" in rec.getMessage().lower() for rec in caplog.records
-    ), "No deprecation warning expected for an active model."
-
-
-# ---------------------------------------------------------------------------
-# list_image_models — deprecated IDs filtered everywhere
+# list_image_models — only GPT image models
 # ---------------------------------------------------------------------------
 
 
@@ -322,7 +149,7 @@ async def test_list_image_models_filters_deprecated_from_live_response():
     # Non-image models are filtered by prefix.
     assert "gpt-4o" not in models
     assert "whisper-1" not in models
-    # Deprecated image models are filtered by the explicit deprecation list.
+    # Retired DALL-E ids are never offered.
     assert "dall-e-3" not in models
     assert "dall-e-2" not in models
     # Current image model is kept.
@@ -338,7 +165,7 @@ async def test_list_image_models_falls_back_when_live_response_yields_no_image_m
     otherwise yield ``[]`` and settings validation would incorrectly
     reject a reachable OpenAI provider as image-unsupported. The fallback
     must return the default image model so ``generate_image`` can still
-    serve requests via the remap path."""
+    serve requests."""
     provider = _make_provider()
 
     fake_models = [

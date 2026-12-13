@@ -56,7 +56,6 @@ from app.integrations.providers.wordsmith.operations import (
     FIELD_VALUES,
     GROUPS,
     IDEMPOTENT_STARTS,
-    LEGACY_ALIASES,
     MULTI_VALUED,
     QUERY_FIELDS,
     Group,
@@ -70,7 +69,6 @@ from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, To
 __all__ = [
     "DEDICATED",
     "GROUPS",
-    "LEGACY_ALIASES",
     "build_tools",
     "covered_routes",
     "redact_secrets",

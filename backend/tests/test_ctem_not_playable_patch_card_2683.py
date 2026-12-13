@@ -47,9 +47,10 @@ def test_patch_case_keeps_the_version_evidence_option_and_recommends_it() -> Non
     assert str(out["context"]).startswith(scenario_mod.NOT_PLAYABLE_LEAD)
     labels = [o["label"] for o in out["options"]]
     assert labels[0] == "Validate by installed version"
-    assert "Launch the coverage scenario" not in labels
-    assert labels[1:] == [o["label"] for o in scenario_mod.NOT_PLAYABLE_OPTIONS]
-    assert [o["key"] for o in out["options"]] == ["A", "B", "C", "D"]
+    # #5322: the agent's launch is kept, so no stock run is added beside it.
+    assert labels[1] == "Launch the coverage scenario"
+    assert labels[2:] == [o["label"] for o in scenario_mod.NOT_PLAYABLE_OPTIONS]
+    assert [o["key"] for o in out["options"]] == ["A", "B", "C", "D", "E"]
     assert out["recommendation"] == "A"
     # Every option says whether its pass closes the case (#2461 rule).
     assert measurement.option_outcome(out["options"][0]) == "closes"
@@ -79,20 +80,23 @@ def test_patch_case_keeps_the_agent_recommendation_among_closing_options() -> No
 
 def test_patch_case_without_a_closing_option_recommends_the_read_only_version_check() -> None:
     # #2970: the version read-back is offered and recommended, never the payload build of the stock completion.
+    # #5322: the agent's launch is kept, but before any completion the version check is advised over it.
     ask = {**_PATCH_ASK, "options": [{"key": "A", "label": "Launch", "effect": "runs it"}]}
     out = _complete(ask, patch_case=True)
-    assert [o["label"] for o in out["options"]] == [scenario_mod.VERSION_CHECK_OPTION["label"]] + [
+    assert [o["label"] for o in out["options"]] == ["Launch", scenario_mod.VERSION_CHECK_OPTION["label"]] + [
         o["label"] for o in scenario_mod.NOT_PLAYABLE_OPTIONS
     ]
-    assert out["recommendation"] == "A"
-    assert measurement.option_outcome(out["options"][0]) == "closes"
+    assert out["recommendation"] == "B"
+    assert measurement.option_outcome(out["options"][1]) == "closes"
 
 
-def test_threat_case_keeps_the_agent_options_and_drops_the_launch() -> None:
-    # #2970: a case that is no patch case keeps its agent options; the stock set no longer overwrites them.
+def test_threat_case_keeps_the_agent_options_and_the_launch() -> None:
+    # #2970: a case that is no patch case keeps its agent options; #5322: its launch included.
     out = _complete(_PATCH_ASK, patch_case=False)
     labels = [o["label"] for o in out["options"]]
-    assert labels == ["Validate by installed version"] + [o["label"] for o in scenario_mod.NOT_PLAYABLE_OPTIONS]
+    assert labels == ["Validate by installed version", "Launch the coverage scenario"] + [
+        o["label"] for o in scenario_mod.NOT_PLAYABLE_OPTIONS
+    ]
     assert out["recommendation"] == "A"
 
 

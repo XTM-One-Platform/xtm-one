@@ -1168,6 +1168,11 @@ def _cvss_origin(issue: rules.SourceIssue) -> dict[str, str]:
     }
 
 
+def _epss_origin(issue: rules.SourceIssue) -> dict[str, str]:
+    """#5323: the source of an issue row's EPSS (opencti, advisory, opencrq), only when it knows one and has a score."""
+    return {"epss_source": issue.epss_source} if issue.epss is not None and issue.epss_source else {}
+
+
 def _closed_case_member(out: dict[str, Any], state: str | None) -> dict[str, Any]:
     """A member of a closed case reads ``open: false`` (#5169), its source's word kept as ``open_at_source``.
 
@@ -1208,6 +1213,7 @@ def _visible_issue(
                         "cvss": issue.cvss,
                         **_cvss_origin(issue),
                         "epss": issue.epss,
+                        **_epss_origin(issue),
                     }
                 )
         return out
@@ -1221,6 +1227,7 @@ def _visible_issue(
         "cvss": issue.cvss,
         **_cvss_origin(issue),
         "epss": issue.epss,
+        **_epss_origin(issue),
         "kev": issue.kev,
         "assets": list(issue.assets),
         # #4295: the other names of each inventory asset, folded to its one row.
@@ -1466,6 +1473,8 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "max_cvss_version": agg["max_cvss_version"] if agg["max_cvss"] is not None else None,
         "max_cvss_source": agg["max_cvss_source"] if agg["max_cvss"] is not None else None,
         "max_epss": agg["max_epss"],
+        # #5323: where max_epss was read (opencti, advisory, opencrq), null with it.
+        "max_epss_source": agg["max_epss_source"] if agg["max_epss"] is not None else None,
         # #4362: the highest advisory severity of the members (low ... critical), shown when no CVSS is
         # known, and whether every member is a development dependency; null with restricted details.
         "max_severity": None if without_details else agg["max_severity"],
@@ -1873,9 +1882,9 @@ def risk_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
 def scoping_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     """What the case header shows of scoping (#5128): ``{verdict, score, bar, at}`` or ``None``.
 
-    Read from the newest ``Verdict scoping:`` note, the figures as the note states them, never
-    recomputed. The structured ``scoping`` events #4954 wrote are ignored: an upgraded case keeps
-    its notes, which stay the log. A read path: nothing is written.
+    The verdict from the newest ``Verdict scoping:`` note; the score and bar from the ``relevance``
+    event written with it, at the same instant (#5329): the analyst's structured figures, never the
+    note's wording. A verdict with no relevance record serves no figure. A read path: nothing is written.
     """
     from app.services import ctem_case_loop as loop
 
@@ -1883,8 +1892,11 @@ def scoping_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     newest = max(notes, key=lambda row: _aware(row.at), default=None)
     if newest is None:
         return None
-    headline = loop.scoping_headline(newest.reason)
-    return {**headline, "at": _aware(newest.at).isoformat()} if headline else None
+    at = _aware(newest.at)
+    records = [row for row in events if row.kind == loop.RELEVANCE_KIND and row.at is not None and _aware(row.at) == at]
+    relevance = loop.relevance_of(records[-1].evidence) if records else None
+    headline = loop.scoping_headline(newest.reason, relevance)
+    return {**headline, "at": at.isoformat()} if headline else None
 
 
 def _data_context_for(events: Any) -> dict[str, Any] | None:

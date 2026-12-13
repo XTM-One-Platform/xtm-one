@@ -40,7 +40,7 @@ Uses the Langfuse Python SDK v4 (OpenTelemetry-based):
   (user_id, session_id, tags) – the v3 ``span.update_trace()`` helper was
   removed in v4 and now raises ``AttributeError``.
 - ``LangfuseSpan.set_trace_io()`` to override trace-level input/output
-  (deprecated alias retained in v4 for backwards compatibility).
+  (the pinned SDK provides it; no fallback for an SDK without it).
 
 If Langfuse is not enabled, all functions are no-ops (return None).
 """
@@ -2111,29 +2111,16 @@ def _normalize_usage(usage: dict) -> dict:
 # End trace (SDK v4)
 # ---------------------------------------------------------------------------
 
-# One-time warning flag: ``set_trace_io`` is a deprecated alias in v4.
-# If it's removed in a future SDK release we emit a single warning rather
-# than silently losing trace output on every LLM call.
-_set_trace_io_warned = False
-
 
 def _safe_set_trace_io(span: Any, **kwargs: Any) -> None:
-    """Call ``span.set_trace_io(**kwargs)`` with a one-time deprecation guard.
+    """Set the trace-level input / output through ``span.set_trace_io``.
 
-    ``set_trace_io`` is a deprecated alias retained in Langfuse SDK v4 for
-    backwards compatibility.  If it is removed in a future release we log a
-    single warning instead of silently losing trace-level output.
+    Tracing never breaks the LLM call it observes, so an SDK error is
+    swallowed; there is no fallback for an SDK that lacks the method (the
+    version is pinned in ``pyproject.toml``).
     """
-    global _set_trace_io_warned
-    if hasattr(span, "set_trace_io"):
-        with contextlib.suppress(Exception):
-            span.set_trace_io(**kwargs)
-    elif not _set_trace_io_warned:
-        _set_trace_io_warned = True
-        logger.warning(
-            "set_trace_io not available on LangfuseSpan — trace output not set. "
-            "Langfuse SDK upgrade may be needed.",
-        )
+    with contextlib.suppress(Exception):
+        span.set_trace_io(**kwargs)
 
 
 def _coerce_uuid(value: Any) -> uuid.UUID | None:

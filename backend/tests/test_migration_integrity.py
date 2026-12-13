@@ -8,6 +8,8 @@ Checks performed:
 5. At least one base migration
 6. Lock safety: every NEW migration that emits lock-taking DDL must set a
    ``lock_timeout`` safety belt (see ``test_lock_taking_ddl_sets_lock_timeout``)
+7. Typed binds: a raw SQL parameter PostgreSQL cannot type from one column is
+   written ``CAST(:p AS <type>)`` (see ``test_raw_sql_binds_are_typed``)
 """
 
 from __future__ import annotations
@@ -640,3 +642,124 @@ def test_only_code_satisfies_the_lock_timeout_belt():
         "# No `terminate_lock_holders` / `set_lock_timeout` here\nop.create_table('t')"
     )
     assert not _sets_lock_timeout('"""Built outside the lock_timeout belt."""\nx = 1')
+
+
+# --- Rule 7: typed binds -------------------------------------------------
+#
+# asyncpg prepares every statement, so PostgreSQL must infer ONE type for each
+# ``$n``. A parameter compared with a single column takes that column's type;
+# the same parameter used twice (a select list and a varchar comparison, as
+# ``s5251domset01`` did before #5312) or alone in a select list has no single
+# type and the statement fails with AmbiguousParameterError /
+# IndeterminateDatatypeError, at startup, in production only when the source
+# rows exist (#5311). The tripwire reads every string of every migration
+# through the AST and fails on such a bare bind.
+
+_SQL_RE = re.compile(r"\b(SELECT|INSERT|UPDATE|DELETE)\b", re.IGNORECASE)
+_BIND_RE = re.compile(r"(?<![:\w]):([A-Za-z_]\w*)\b")
+_QUOTED_RE = re.compile(r"'(?:[^']|'')*'")
+
+
+def _sql_strings(source: str) -> list[tuple[int, str]]:
+    """Every string literal and f-string of ``source`` that reads as SQL, docstrings left out."""
+    tree = ast.parse(source)
+    docstrings: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            body = node.body
+            if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
+                docstrings.add(id(body[0].value))
+    found: list[tuple[int, str]] = []
+    inner: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.JoinedStr):
+            parts = []
+            for value in node.values:
+                inner.add(id(value))
+                parts.append(value.value if isinstance(value, ast.Constant) else "x")
+            text = "".join(str(p) for p in parts)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
+            text = node.value
+        else:
+            continue
+        if id(node) not in inner and _SQL_RE.search(text):
+            found.append((node.lineno, text))
+    return found
+
+
+def _select_list_spans(sql: str, depth: list[int]) -> list[tuple[int, int]]:
+    """The spans between each SELECT and the FROM (or closing parenthesis) of its own level."""
+    spans = []
+    for match in re.finditer(r"\bSELECT\b", sql, re.IGNORECASE):
+        level, end = depth[match.start()], match.end()
+        while end < len(sql) and depth[end] >= level:
+            if (
+                depth[end] == level
+                and re.match(r"FROM\b", sql[end:], re.IGNORECASE)
+                and not (sql[end - 1].isalnum() or sql[end - 1] == "_")
+            ):
+                break
+            end += 1
+        spans.append((match.end(), end))
+    return spans
+
+
+def _untyped_binds(sql: str) -> list[str]:
+    """Bare binds used twice in one statement or sitting in a select list."""
+    text = _QUOTED_RE.sub(lambda m: " " * len(m.group()), sql)
+    depth, level = [], 0
+    for char in text:
+        depth.append(level)
+        level += {"(": 1, ")": -1}.get(char, 0)
+    depth.append(level)
+    binds = list(_BIND_RE.finditer(text))
+    counts: dict[str, int] = {}
+    for bind in binds:
+        counts[bind.group(1)] = counts.get(bind.group(1), 0) + 1
+    spans = _select_list_spans(text, depth)
+    bare = []
+    for bind in binds:
+        before = re.sub(r"\s+", "", text[max(0, bind.start() - 10) : bind.start()]).upper()
+        if before.endswith("CAST(") or text[bind.end() : bind.end() + 2] == "::":
+            continue
+        in_select = any(start <= bind.start() < end and depth[bind.start()] == depth[start] for start, end in spans)
+        if counts[bind.group(1)] > 1 or in_select:
+            bare.append(bind.group(1))
+    return sorted(set(bare))
+
+
+def test_raw_sql_binds_are_typed():
+    """Rule 7: a bind PostgreSQL cannot type from one column carries CAST(:p AS <type>)."""
+    offenders = []
+    for path in sorted(VERSIONS_DIR.glob("*.py")):
+        if path.name in _BASELINE_REVISIONS:
+            continue
+        for line, sql in _sql_strings(path.read_text(encoding="utf-8")):
+            names = _untyped_binds(sql)
+            if names:
+                offenders.append(f"{path.name}:{line}: {', '.join(':' + n for n in names)}")
+    assert not offenders, (
+        "Raw SQL binds with no single type (rule 7 of dev-docs/reference/migrations-safety.md): write "
+        "CAST(:p AS <type>) on each use, as asyncpg fails the migration at startup otherwise (#5311):\n  "
+        + "\n  ".join(offenders)
+    )
+
+
+def test_untyped_bind_heuristic():
+    """Pin the heuristic on the #5311 statement and the shapes it must leave alone."""
+    before_5312 = (
+        "INSERT INTO inventory_entries (id, kind) SELECT gen_random_uuid(), :kind FROM organization_profiles p "
+        "WHERE NOT EXISTS (SELECT 1 FROM inventory_entries x WHERE x.kind = :kind)"
+    )
+    assert _untyped_binds(before_5312) == ["kind"]
+    assert _untyped_binds(before_5312.replace(":kind", "CAST(:kind AS text)")) == []
+    assert _untyped_binds("SELECT :a") == ["a"]
+    assert _untyped_binds("SELECT :a::text") == []
+    assert _untyped_binds("UPDATE t SET a = :a WHERE id = :id") == []
+    assert _untyped_binds("SELECT id FROM t WHERE a = :a AND b IN (SELECT b FROM u WHERE c = :c)") == []
+    assert _untyped_binds("UPDATE t SET a = :v, b = :v") == ["v"]
+    assert _untyped_binds("SELECT 'a :literal' FROM t WHERE x = :x") == []
+    assert _untyped_binds("SELECT x::jsonb FROM t") == []
+    assert _sql_strings('def f():\n    """SELECT :doc"""\n    q = f"UPDATE {t} SET a = :v, b = :v"\n') == [
+        (3, "UPDATE x SET a = :v, b = :v")
+    ]
