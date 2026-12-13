@@ -140,7 +140,7 @@ def test_the_migration_rekeys_only_rows_keyed_on_their_asset_with_an_external_id
     assert "f.external_id <> ''" in sql
     assert "NOT EXISTS" in sql
     assert module.SOURCE_ID_PREFIX == ef.SOURCE_ID_PREFIX
-    assert module.down_revision == "u5243defview01"
+    assert module.down_revision == "p5187orgprof01"
     backfill = str(module.BACKFILL)
     assert "SET main_value" in backfill and "' on ' || asset_key" in backfill
 
