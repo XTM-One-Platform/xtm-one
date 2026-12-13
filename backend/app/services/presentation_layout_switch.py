@@ -33,10 +33,7 @@ refused with the reason, never padded with placeholder text, because a
 placeholder on a slide the person did not write is worse than a refusal they
 can act on.
 
-The retired v1 layouts are neither a source nor a destination here: a
-slide the panel still holds in a v1 shape (a draft opened before the deck was
-re-read) is first upgraded by ``app.services.presentation_legacy`` to the v2
-slide that says the same thing, and THAT slide is what is moved - so this
+The retired v1 layouts are neither a source nor a destination here: this
 module converts between the eight layouts of the catalog and nothing else.
 
 A ``dashboard`` is figures: its tiles are metrics and its panels hold

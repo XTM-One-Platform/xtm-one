@@ -407,7 +407,7 @@ def normalize_tags(tags: list[str] | None) -> list[str]:
 # * a ``theme_config`` key outside ``THEME_CONFIG_KEYS`` is dropped by
 #   ``sanitize_theme_config`` at render time — the palette just doesn't apply;
 # * a layout id outside ``SLIDE_LAYOUTS`` promises a slide the validator
-#   refuses (the retired v1 ids, are dropped rather than reported).
+#   refuses.
 #
 # Both lists are imported from the modules that enforce them, never re-spelled,
 # so a guardrail cannot drift from its validator.

@@ -36,14 +36,10 @@ the renderer from series and categories - never a picture of a chart), a
 ``table`` or a metric.
 
 The v1 layouts (``two_columns``, ``comparison``, ``generic`` and the v1
-``dashboard`` - a metrics row over an HTML fragment) are RETIRED: no
-model here, no component in the renderer, no entry in any catalog. A stored
-deck that still carries one is upgraded to the slide that says the same thing
-by :mod:`app.services.presentation_legacy` — on every read of the ``spec``
-column and, in :func:`validate_spec`, before every write — so nothing
-downstream meets a v1 slide. The v1 ``dashboard`` shares its id with the v2
-layout and is told apart by SHAPE (it has no ``panels``); the two never meet
-in one model. What survives of v1 is the *values* it
+``dashboard`` - a metrics row over an HTML fragment) are GONE: no
+model here, no component in the renderer, no entry in any catalog, no reader.
+Alembic migration ``u5257presv101`` rewrote the stored decks once; a slide
+that still names one is refused like any unknown layout. What survives of v1 is the *values* it
 accepted: v1 let an optional string be ``""`` (its chapter dividers are title
 slides with ``"subtitle": ""``), v2 requires a present string to be non-empty —
 so :class:`_Strict` reads a blank optional string as *absent*. Without
@@ -358,11 +354,7 @@ def whole_noun(spec: dict | None) -> str:
 #: and what the renderer draws. Each entry has a matching React component
 #: (``SlideBody`` in ``frontend/src/components/presentation/layouts/``); a slide
 #: whose layout the renderer does not know is drawn as a titled blank rather
-#: than silently dropped, so the two lists are kept in sync deliberately. The
-#: retired v1 layouts live in ``app.services.presentation_legacy.RETIRED_LAYOUTS``
-#: and are upgraded, never listed. ``dashboard`` is the v2 layout of
-#: that name - the v1 one is a retired SHAPE, recognised and upgraded by the
-#: same module.
+#: than silently dropped, so the two lists are kept in sync deliberately.
 SLIDE_LAYOUTS: tuple[str, ...] = (
     "title",
     "section",

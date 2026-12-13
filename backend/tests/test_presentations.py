@@ -3316,10 +3316,10 @@ async def _noop_refresh(_obj):
     return None
 
 
-def test_patch_rethemes_a_stored_v1_deck_with_blank_optionals_and_speaks_to_a_person():
+def test_patch_rethemes_a_stored_deck_with_blank_optionals_and_speaks_to_a_person():
     """The report: switching an OLD deck to another theme failed on
     ``slides.3.subtitle: String should have at least 1 character`` for every
-    title slide the v1 tool had stored with ``subtitle: ""`` — the PATCH
+    title slide stored with ``subtitle: ""`` — the PATCH
     merges the theme into the stored spec and re-validates the WHOLE deck, so
     a field the user never touched blocked a change they did make. Those
     blanks now validate as absent and are dropped on the way through. When a
@@ -3339,9 +3339,9 @@ def test_patch_rethemes_a_stored_v1_deck_with_blank_optionals_and_speaks_to_a_pe
         "theme": "dark",
         "slides": [
             {"layout": "title", "title": "OpenCTI Insight Meeting", "subtitle": "Origo"},
-            {"layout": "generic", "title": "Team", "bullets": ["a"], "rich_text": "", "image_file_id": ""},
+            {"layout": "content", "title": "Team", "blocks": [{"type": "list", "items": ["a"]}], "notes": ""},
             {"layout": "title", "title": "1. CONTEXT", "subtitle": "", "notes": ""},
-            {"layout": "two_columns", "title": "Goals", "left": {"bullets": ["x"], "rich_text": ""}, "right": {}},
+            {"layout": "section", "title": "Goals", "label": "", "subtitle": " "},
         ],
     }
     user = _rest_user(owner)
@@ -3358,22 +3358,10 @@ def test_patch_rethemes_a_stored_v1_deck_with_blank_optionals_and_speaks_to_a_pe
     # The blanks are gone from the stored spec; what the user wrote is intact.
     assert "subtitle" not in deck.spec["slides"][2]
     assert "notes" not in deck.spec["slides"][2]
-    assert "rich_text" not in deck.spec["slides"][1]
+    assert "notes" not in deck.spec["slides"][1]
+    assert not {"label", "subtitle"} & set(deck.spec["slides"][3])
     assert deck.spec["slides"][0]["subtitle"] == "Origo"
-    # And the v1 slides left with the same save: the re-validation
-    # upgraded them, so the row is now a v2 deck through and through.
-    assert [s["layout"] for s in deck.spec["slides"]] == ["title", "content", "title", "content"]
-    assert [b["type"] for b in deck.spec["slides"][3]["blocks"]] == ["list"]
-
-    # The retired ``filigran`` theme name is still accepted from an old client
-    # and stored as the scheme it always was: a free deck asked for
-    # "filigran" is a dark deck, revision bumped once more.
-    session = _FakeSession(results=_deck_lookup(deck))
-    session.refresh = _noop_refresh
-    asyncio.run(_patch(PresentationUpdate(theme="filigran", expected_revision=2), session))
-    assert deck.theme == "dark"
-    assert deck.spec["theme"] == "dark"
-    assert deck.revision == 3
+    assert [s["layout"] for s in deck.spec["slides"]] == ["title", "content", "title", "section"]
 
     # A slide list that does not validate -> 422 for a person: 1-based slide,
     # no tool instructions, one problem per line.
@@ -3384,7 +3372,7 @@ def test_patch_rethemes_a_stored_v1_deck_with_blank_optionals_and_speaks_to_a_pe
         {"layout": "content", "blocks": [{"type": "text", "content": "a", "bogus": 1}]},
     ]
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(_patch(PresentationUpdate(slides=bad, expected_revision=3), session))
+        asyncio.run(_patch(PresentationUpdate(slides=bad, expected_revision=2), session))
     assert exc.value.status_code == 422
     detail = exc.value.detail
     assert isinstance(detail, str)
@@ -3393,7 +3381,7 @@ def test_patch_rethemes_a_stored_v1_deck_with_blank_optionals_and_speaks_to_a_pe
     assert "\n- Slide 3 (content): blocks.0.bogus in text - Extra inputs are not permitted" in detail
     assert "call the tool again" not in detail
     assert "slides.1" not in detail
-    assert deck.revision == 3
+    assert deck.revision == 2
 
     # Every other route a person reaches with a whole spec renders the same
     # human problems: duplicate, restore and the package import re-validate a
@@ -4734,9 +4722,12 @@ def test_no_deck_level_field_can_name_a_file():
                     "speaker": {"name": "Ada"},
                     "speaker_photo_file_id": photo,
                 },
-                # A v1 slide's picture rides the v1 upgrade into an `image`
-                # block, so the walk must still find it where it now lives.
-                {"layout": "generic", "title": "G", "bullets": ["x"], "image_file_id": inline},
+                # A picture in a column of blocks is walked like one in `blocks`.
+                {
+                    "layout": "content",
+                    "title": "G",
+                    "columns": [[{"type": "list", "items": ["x"]}], [{"type": "image", "file_id": inline}]],
+                },
                 {
                     "layout": "content",
                     "title": "C",
@@ -5080,10 +5071,13 @@ def test_the_rest_edit_vouches_only_for_the_references_it_introduces():
 
     owner = uuid.uuid4()
     ghost = str(uuid.uuid4())  # named by the stored deck, deleted since
-    # The stored slide is a v1 one on purpose: the save upgrades it
-    # to a `content` slide whose `image` block names the same ghost, and that
+    # The stored slide's `image` block names the ghost, and that
     # must still read as a reference the deck ALREADY carried, not a new one.
-    kept = {"layout": "generic", "title": "Old", "bullets": ["a"], "image_file_id": ghost}
+    kept = {
+        "layout": "content",
+        "title": "Old",
+        "blocks": [{"type": "list", "items": ["a"]}, {"type": "image", "file_id": ghost}],
+    }
     deck = _existing_row(owner, slides=1)
     deck.spec = {"title": "Deck", "slides": [kept]}
     user = _rest_user(owner)
