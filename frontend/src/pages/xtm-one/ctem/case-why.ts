@@ -13,7 +13,7 @@
  * control, the CVEs), the tiles carry the figures. The severity is never a fact: the header's
  * priority chip already says it.
  */
-import type { CtemCaseDetail } from "@/hooks/api/useCtemCasesApi";
+import type { CtemCaseDetail, CtemCaseVisibleIssue } from "@/hooks/api/useCtemCasesApi";
 import { ctemCaseMaxCvss, isRestrictedIssue } from "@/hooks/api/useCtemCasesApi";
 import { cleanHeaderText } from "./case-header-text";
 
@@ -46,12 +46,37 @@ type WhyCase = Pick<
 > &
   Partial<Pick<CtemCaseDetail, "sla_due_at" | "sla_breached_at" | "sla_provisional" | "validations" | "detection_gaps_open">>;
 
+/** The visible open issues of a case: the ones whose facts the viewer reads. */
+function visibleOpenIssues(kase: Pick<WhyCase, "issues">): CtemCaseVisibleIssue[] {
+  return (kase.issues ?? []).flatMap((issue) => (!isRestrictedIssue(issue) && issue.open ? [issue] : []));
+}
+
+/**
+ * The KEV count of a case (UX R2 B1, #5284): the larger of the aggregate and the visible open issues
+ * listed in the KEV catalog. The case detail can answer the aggregate null (or 0) while its issues
+ * carry `kev`, and the strongest reason, active exploitation, must not be dropped.
+ */
+export function caseKevCount(kase: Pick<WhyCase, "kev_count" | "aggregates_restricted" | "issues">): number {
+  if (kase.aggregates_restricted === true) return 0;
+  return Math.max(kase.kev_count ?? 0, visibleOpenIssues(kase).filter((issue) => issue.kev === true).length);
+}
+
+/** The highest EPSS of a case (UX R2 B1, #5284): the larger of the aggregate and its visible open issues' scores; null when none is known. */
+export function caseMaxEpss(kase: Pick<WhyCase, "max_epss" | "aggregates_restricted" | "issues">): number | null {
+  if (kase.aggregates_restricted === true) return null;
+  const scores = visibleOpenIssues(kase)
+    .map((issue) => issue.epss)
+    .filter((epss): epss is number => typeof epss === "number");
+  if (kase.max_epss != null) scores.push(kase.max_epss);
+  return scores.length > 0 ? Math.max(...scores) : null;
+}
+
 /** The type of a case: threat first (an actor or campaign is the why), then the CVE facts, then a control. */
 export function caseWhyType(kase: WhyCase): CaseWhyType {
   const paths = kase.signal_types ?? [];
   if (paths.some((p) => THREAT_PATHS.has(p)) || kase.threat_package) return "threat";
   if (paths.some((p) => VULNERABILITY_PATHS.has(p)) || VULNERABILITY_KINDS.has(kase.remediation_kind)) return "vulnerability";
-  if ((kase.kev_count ?? 0) > 0 || kase.max_cvss != null) return "vulnerability";
+  if (caseKevCount(kase) > 0 || kase.max_cvss != null) return "vulnerability";
   if (paths.some((p) => MISCONFIGURATION_PATHS.has(p)) || MISCONFIGURATION_KINDS.has(kase.remediation_kind)) return "misconfiguration";
   return "other";
 }
@@ -133,10 +158,12 @@ export function caseWhyFacts(kase: WhyCase): { type: CaseWhyType; facts: CaseWhy
       const label = cleanHeaderText(kase.product_label);
       if (label && !sameText(label, kase.title ?? "")) facts.push({ key: "subject", value: label });
     }
-    if (!restricted && (kase.kev_count ?? 0) > 0) facts.push({ key: "kev", value: kase.kev_count as number });
+    const kev = caseKevCount(kase);
+    if (kev > 0) facts.push({ key: "kev", value: kev });
     const cvss = ctemCaseMaxCvss(kase);
     if (cvss.value != null) facts.push({ key: "cvss", value: cvss.value, extra: kase.max_cvss_version ?? null });
-    if (!restricted && kase.max_epss != null && kase.max_epss > 0) facts.push({ key: "epss", value: kase.max_epss });
+    const epss = caseMaxEpss(kase);
+    if (epss != null && epss > 0) facts.push({ key: "epss", value: epss });
     if (assets != null) facts.push({ key: "assets", value: assets });
     if (primary != null) facts.push({ key: "primary_assets", value: primary });
     return { type, facts };
@@ -189,9 +216,8 @@ const SLA_SOON_DAYS = 3;
 
 export function caseWhyNowReasons(kase: WhyCase, now: number): CaseWhyNowReason[] {
   const reasons: CaseWhyNowReason[] = [];
-  const restricted = kase.aggregates_restricted === true;
-  if (!restricted && (kase.kev_count ?? 0) > 0) reasons.push("exploited");
-  else if (!restricted && (kase.max_epss ?? 0) >= EPSS_LIKELY) reasons.push("likely_exploited");
+  if (caseKevCount(kase) > 0) reasons.push("exploited");
+  else if ((caseMaxEpss(kase) ?? 0) >= EPSS_LIKELY) reasons.push("likely_exploited");
   const scoping = kase.scoping;
   // A conclusive failed check: "exposure" is the version read that proved the weakness, "validation" a
   // simulated attack (detection or behaviour test) that went through (useCtemCasesApi evidence_type, #1500).
@@ -202,7 +228,7 @@ export function caseWhyNowReasons(kase: WhyCase, now: number): CaseWhyNowReason[
   if (caseUndetectedCount(kase) > 0) reasons.push("not_detected");
   else if (failed.some((v) => isAttackSimulation(v))) reasons.push("not_stopped");
   if (scoping?.score != null && scoping.bar != null && scoping.score >= scoping.bar) reasons.push("relevant");
-  if (!restricted && (kase.primary_asset_count ?? 0) > 0) reasons.push("primary_assets");
+  if (kase.aggregates_restricted !== true && (kase.primary_asset_count ?? 0) > 0) reasons.push("primary_assets");
   if (!kase.sla_provisional && kase.sla_due_at) {
     const due = Date.parse(kase.sla_due_at);
     if (kase.sla_breached_at || (Number.isFinite(due) && due < now)) reasons.push("sla_breached");

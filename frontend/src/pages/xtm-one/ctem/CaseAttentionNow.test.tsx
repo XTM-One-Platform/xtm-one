@@ -341,6 +341,26 @@ describe("CaseAttentionNow: why now, by case type, never an id (#5284)", () => {
     expect(caseWhyNowReasons(c, NOW)).toEqual(["likely_exploited", "sla_breached"]);
   });
 
+  it("null aggregates: KEV and EPSS are read from the visible open issues (UX R2 B1)", () => {
+    const c = kase({
+      kev_count: null,
+      max_epss: null,
+      primary_asset_count: 0,
+      issues: [
+        { source: "opencti", external_id: "v1", open: true, cve: "CVE-2017-0144", cvss: 8.1, kev: true, epss: 0.94 },
+        { source: "opencti", external_id: "v2", open: false, cve: "CVE-2017-0145", cvss: 8.1, kev: true },
+      ],
+    });
+    expect(caseWhyNowReasons(c, NOW)).toEqual(["exploited"]);
+    const tiles = caseWhyFacts(c).facts;
+    expect(tiles.find((f) => f.key === "kev")?.value).toBe(1);
+    expect(tiles.find((f) => f.key === "epss")?.value).toBe(0.94);
+    const likely = kase({ kev_count: null, max_epss: null, primary_asset_count: 0, issues: [{ source: "opencti", external_id: "v1", open: true, cve: "CVE-1", epss: 0.3 }] });
+    expect(caseWhyNowReasons(likely, NOW)).toEqual(["likely_exploited"]);
+    const restricted = kase({ kev_count: null, max_epss: null, primary_asset_count: 0, aggregates_restricted: true, issues: [{ source: "opencti", external_id: "v1", open: true, kev: true }] });
+    expect(caseWhyNowReasons(restricted, NOW)).toEqual([]);
+  });
+
   it("a threat: relevant above the bar, exposure proven, SLA close", () => {
     const c = kase({ ...THREAT, scoping: { verdict: "proven affected", score: 57, bar: 50, at: "2026-11-21T12:00:00Z" }, sla_due_at: "2026-11-23T12:00:00Z" });
     expect(caseWhyNowReasons(c, NOW)).toEqual(["exposure_proven", "relevant", "sla_soon"]);
