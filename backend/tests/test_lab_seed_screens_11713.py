@@ -214,7 +214,7 @@ def test_the_lab_recomputes_the_screens_cases_and_reads_them_back():
         "_ctem_screens_recompute(token)"
     )
     scope = ast.unparse(functions["seed_ctem_screens_scope"])
-    for part in ("'PUT', '/organization-context'", "/organization-context/assets/records/batch", "SCREENS_ASSETS"):
+    for part in ("'PUT', '/organization'", "/inventory/assets/records/batch", "SCREENS_ASSETS"):
         assert part in scope, part
     seed = ast.unparse(functions["seed_entities"])
     assert "lab_switch('LAB_CTEM_SCREENS', LAB_CTEM_SCREENS_STATES) == 'on'" in seed

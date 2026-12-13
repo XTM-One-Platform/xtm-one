@@ -2,12 +2,14 @@
 
 The Operations lists (Executions, work items, shared state, worksets, files,
 background tasks) read the list pages' ``?vis=`` segment, Mine | Shared |
-Company | All, with the parameters they read before kept as [DEPRECATED]
-aliases. These tests pin the mapping and what each segment compiles to.
+Company | All, and nothing else: the former ``ownership`` and ``scope``
+parameters are gone (#5257). These tests pin the mapping and what each
+segment compiles to.
 """
 
 from __future__ import annotations
 
+import inspect
 import uuid
 from types import SimpleNamespace
 
@@ -32,31 +34,23 @@ def _sql(model, clause) -> str:
 
 
 @pytest.mark.parametrize(
-    ("vis", "ownership", "expected"),
-    [
-        ("mine", None, "mine"),
-        ("shared", None, "shared_only"),
-        ("company", None, "company"),
-        ("all", None, None),
-        # vis wins over the [DEPRECATED] alias.
-        ("company", "mine", "company"),
-        # Without vis the alias keeps its exact meaning.
-        (None, "shared", "shared"),
-        (None, "company_managed", "company_managed"),
-        (None, "mine", "mine"),
-        (None, None, None),
-        ("", "mine", "mine"),
-    ],
+    ("vis", "expected"),
+    [("mine", "mine"), ("shared", "shared_only"), ("company", "company"), ("all", None), (None, None), ("", None)],
 )
-def test_vis_resolves_before_the_deprecated_ownership(vis, ownership, expected):
-    assert resolve_list_ownership(vis, ownership) == expected
+def test_vis_resolves_to_the_ownership_filter(vis, expected):
+    assert resolve_list_ownership(vis) == expected
 
 
-@pytest.mark.parametrize(("vis", "ownership"), [("min", None), (None, "everyone-ish"), (None, "shared_only")])
-def test_an_unknown_value_is_a_422_never_a_dropped_filter(vis, ownership):
+@pytest.mark.parametrize("vis", ["min", "company_managed", "own", "everyone", "shared_only"])
+def test_an_unknown_or_former_value_is_a_422_never_a_dropped_filter(vis):
     with pytest.raises(HTTPException) as exc:
-        resolve_list_ownership(vis, ownership)
+        resolve_list_ownership(vis)
     assert exc.value.status_code == 422
+
+
+def test_resolve_list_ownership_takes_vis_alone():
+    """#5257: the former ``ownership`` parameter is no argument any more."""
+    assert list(inspect.signature(resolve_list_ownership).parameters) == ["vis"]
 
 
 def _work_item_clause(value, uid=None):
@@ -81,11 +75,6 @@ def test_shared_only_excludes_company_managed_rows():
     assert sql.count("not (") == 1
 
 
-def test_deprecated_shared_still_means_not_mine():
-    sql = _sql(WorkItem, _work_item_clause("shared"))
-    assert "is_company_managed" not in sql
-
-
 def test_a_resource_without_a_company_flag_has_an_empty_company():
     company = ownership_clause(
         "company", user_uuid=uuid.uuid4(), user_column=WorkItem.user_id, agent_columns=()
@@ -105,37 +94,31 @@ def test_work_items_and_shared_state_pass_their_company_flag():
     assert "is_company_managed is true" in _sql(SharedState, state)
 
 
-def test_worksets_read_vis_before_ownership():
+def test_worksets_read_vis():
     user = SimpleNamespace(id=uuid.uuid4())
-    (clause,) = worksets_api._owned(user, "mine", "company")
+    (clause,) = worksets_api._owned(user, "company")
     assert "worksets.is_company_managed is true" in _sql(Workset, clause)
-    assert worksets_api._owned(user, None, "all") == []
+    assert worksets_api._owned(user, "all") == []
+    assert worksets_api._owned(user, None) == []
 
 
 @pytest.mark.parametrize(
-    ("vis", "scope", "is_admin", "expected"),
+    ("vis", "is_admin", "expected"),
     [
-        ("mine", "mine", False, "mine"),
+        ("mine", False, "mine"),
         # An admin's tasks that are not theirs split by the delegating agent.
-        ("shared", "mine", True, "shared"),
-        ("company", "mine", True, "company"),
+        ("shared", True, "shared"),
+        ("company", True, "company"),
         # A non-admin sees their own tasks only: Shared and Company are empty.
-        ("shared", "mine", False, None),
-        ("company", "mine", False, None),
-        # The [DEPRECATED] scope never reaches the new segments.
-        (None, "shared", True, "mine"),
-        ("all", "mine", True, "all"),
+        ("shared", False, None),
+        ("company", False, None),
+        ("all", True, "all"),
         # All is what a non-admin can see, their own tasks, never a 403.
-        ("all", "mine", False, "mine"),
-        (None, "mine", False, "mine"),
-        (None, "all", True, "all"),
+        ("all", False, "mine"),
+        # An omitted vis is Mine.
+        (None, False, "mine"),
+        (None, True, "mine"),
     ],
 )
-def test_background_tasks_vis(vis, scope, is_admin, expected):
-    assert _task_scope_from_vis(vis, scope, is_admin) == expected
-
-
-def test_background_tasks_deprecated_scope_all_keeps_its_admin_gate():
-    with pytest.raises(HTTPException) as exc:
-        _task_scope_from_vis(None, "all", False)
-    assert exc.value.status_code == 403
+def test_background_tasks_vis(vis, is_admin, expected):
+    assert _task_scope_from_vis(vis, is_admin) == expected

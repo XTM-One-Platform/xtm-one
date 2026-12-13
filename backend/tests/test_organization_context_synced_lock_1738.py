@@ -217,6 +217,44 @@ async def test_a_put_without_rows_keeps_the_stored_lists_before_the_import(monke
 
 
 @pytest.mark.asyncio
+async def test_a_patch_judges_links_on_the_records_once_they_own_the_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#5251: the stored JSON carries no asset row once imported; a primary asset's link is judged on the records."""
+    stored = {"primary_assets": [{"name": "Payments", "asset_names": ["Laptop-1"]}], "owned_domains": []}
+    saved = _store(monkeypatch, stored, [_SYNCED], imported=True)
+    db: Any = _Db()
+    admin: Any = SimpleNamespace(id=uuid.uuid4())
+    await api.patch_organization_context(
+        api.PatchOrganizationContextRequest(fields={"owned_domains": ["example.com"]}, revision=1),
+        db=db,
+        admin=admin,
+    )
+    assert db.committed and saved[-1].profile["owned_domains"] == ["example.com"]
+
+
+@pytest.mark.asyncio
+async def test_a_domain_settings_save_judges_links_on_the_records(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#5251: PUT /signals/settings never answers 422 on a link the records hold and the stored JSON does not."""
+    from app.api.v1 import domain_settings as domain_api
+
+    stored = {"primary_assets": [{"name": "Payments", "asset_names": ["Laptop-1"]}], "owned_domains": []}
+    saved = _store(monkeypatch, stored, [_SYNCED], imported=True)
+
+    async def no_primary(_db: Any) -> None:
+        return None
+
+    monkeypatch.setattr(domain_api, "get_primary_organization", no_primary)
+    db: Any = _Db()
+    admin: Any = SimpleNamespace(id=uuid.uuid4())
+    await domain_api._save(
+        db,
+        admin,
+        "signals",
+        domain_api.SaveDomainSettingsRequest(settings={"owned_domains": ["example.com"]}),
+    )
+    assert db.committed and saved[-1].profile["owned_domains"] == ["example.com"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("field", ["assets_exposure", "asset_groups", "not_a_field"])
 async def test_a_patch_refuses_rows_and_unknown_fields(monkeypatch: pytest.MonkeyPatch, field: str) -> None:
     saved = _store(monkeypatch, {}, [])

@@ -10,8 +10,8 @@ import pytest
 from fastapi import HTTPException
 from fastapi.routing import APIRoute
 
+from app.services import visibility as visibility_module
 from app.services.visibility import (
-    DEPRECATED_VISIBILITY_PARAMS,
     VISIBILITY_PARAM,
     VISIBILITY_VALUES,
     SegmentCounts,
@@ -24,7 +24,7 @@ from app.services.visibility import (
 def test_segments_are_in_display_order():
     assert VISIBILITY_VALUES == ("mine", "shared", "company", "all")
     assert VISIBILITY_PARAM == "vis"
-    assert DEPRECATED_VISIBILITY_PARAMS == ("visibility", "ownership", "scope")
+    assert not hasattr(visibility_module, "DEPRECATED_VISIBILITY_PARAMS")
 
 
 @pytest.mark.parametrize("value", ["mine", "shared", "company", "all"])
@@ -33,9 +33,12 @@ def test_every_segment_reads_as_itself(value):
     assert to_visibility(f" {value.upper()} ") == value
 
 
-@pytest.mark.parametrize(("alias", "segment"), [("company_managed", "company"), ("own", "mine"), ("everyone", "all")])
-def test_deprecated_values_map_onto_the_segments(alias, segment):
-    assert to_visibility(alias) == segment
+@pytest.mark.parametrize("former", ["company_managed", "own", "everyone"])
+def test_a_former_value_is_a_422(former):
+    """#5257: the former alias values name no segment any more."""
+    with pytest.raises(HTTPException) as caught:
+        to_visibility(former)
+    assert caught.value.status_code == 422
 
 
 @pytest.mark.parametrize("value", [None, "", "  "])
@@ -50,14 +53,14 @@ def test_an_unknown_value_is_a_422_never_a_dropped_filter():
     assert "mine, shared, company, all" in caught.value.detail
 
 
-def test_vis_wins_over_the_deprecated_aliases():
-    assert resolve_visibility("company", "mine") == "company"
-    assert resolve_visibility(None, "shared") == "shared"
-    assert resolve_visibility("", None, "company_managed") == "company"
+def test_vis_is_read_alone():
+    assert resolve_visibility("company") == "company"
+    assert list(inspect.signature(resolve_visibility).parameters) == ["vis", "default"]
 
 
 def test_the_endpoint_default_stays_all():
-    assert resolve_visibility(None, None) == "all"
+    assert resolve_visibility(None) == "all"
+    assert resolve_visibility("") == "all"
     assert resolve_visibility(None, default="mine") == "mine"
 
 
@@ -65,11 +68,10 @@ def test_the_endpoint_default_stays_all():
     ("module", "endpoint"),
     [("app.api.v1.presentations", "list_presentations"), ("app.api.v1.video_studio", "list_projects")],
 )
-def test_the_library_endpoints_take_vis_and_keep_the_deprecated_alias(module, endpoint):
+def test_the_library_endpoints_take_vis_only(module, endpoint):
     params = inspect.signature(getattr(importlib.import_module(module), endpoint)).parameters
     assert "vis" in params
-    assert "visibility" in params
-    assert params["visibility"].default.deprecated is True
+    assert "visibility" not in params
 
 
 def test_segment_counts_asks_each_segment_once_and_derives_none():
@@ -116,10 +118,23 @@ def test_every_paginated_list_answers_its_segment_counts(module, list_path, coun
     counts_route = gets[paths.index(counts_path)]
     assert counts_route.response_model is SegmentCounts
     taken = {p.alias or p.name for p in counts_route.dependant.query_params}
-    assert not taken & {VISIBILITY_PARAM, *DEPRECATED_VISIBILITY_PARAMS} - {"scope"}
+    assert not taken & {VISIBILITY_PARAM, "visibility", "ownership"}
     list_taken = {p.alias or p.name for p in gets[paths.index(list_path)].dependant.query_params}
     assert taken <= list_taken, taken - list_taken
     index = paths.index(counts_path)
     prefix = counts_path.rsplit("/", 1)[0]
     for earlier in paths[:index]:
         assert not (earlier.startswith(prefix + "/{") and earlier.count("/") == counts_path.count("/")), earlier
+
+
+@pytest.mark.parametrize(("module", "list_path", "counts_path"), SEGMENT_COUNT_ROUTES)
+def test_no_list_reads_a_former_visibility_parameter(module, list_path, counts_path):
+    """#5257: ``vis`` is the only visibility parameter; ``ownership`` and ``visibility``
+    are read nowhere, nor ``scope`` on the background tasks (the run feeds' admin
+    ``scope=visible|all`` reach is another parameter and stays)."""
+    routes = [r for r in importlib.import_module(module).router.routes if isinstance(r, APIRoute)]
+    for route in routes:
+        taken = {p.alias or p.name for p in route.dependant.query_params}
+        assert not taken & {"ownership", "visibility"}, route.path
+        if module == "app.api.v1.chat" and route.path.startswith("/sub-agent-tasks"):
+            assert "scope" not in taken, route.path

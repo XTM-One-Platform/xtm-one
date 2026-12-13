@@ -58,6 +58,7 @@ import {
 import { FilterClearButton } from "@/components/ui/filter-pill";
 import { readTableState, storedPageSize } from "@/lib/data-table-state";
 import { useFormatter } from "@/i18n";
+import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { ListPageHeader } from "@/components/ui/list-page-header";
 import { PageConfigurationButton } from "@/components/ui/page-configuration-button";
 import { DecisionReason, decisionSentence, SIGNAL_STATE_LABEL } from "./ctem/loop/DecisionReason";
@@ -163,6 +164,7 @@ const STAGE_VIEW_LABEL = { in_scope: "In scope", validated: "Validated" } as con
 
 function SignalsTab() {
   const { t_i18n, intl } = useFormatter();
+  const numbers = useNumberFormat();
   const [params, setParams] = useSearchParams();
   const view = readSignalsView(params);
   const { data: pathData } = useCtemSignalPaths();
@@ -284,8 +286,14 @@ function SignalsTab() {
   const selectionActions = (
     <span className="flex flex-wrap items-center gap-2" data-testid="ctem-signals-bulk-actions">
       {canSelectAllMatching && (
-        <Button variant="link" size="sm" className={cn(TOOLBAR_CONTROL_HEIGHT, BULK_BUTTON_TYPE)} onClick={() => setAllMatching(true)}>
-          {t_i18n("select all {count}", { count: stateTotal })}
+        <Button
+          variant="link"
+          size="sm"
+          className={cn(TOOLBAR_CONTROL_HEIGHT, BULK_BUTTON_TYPE)}
+          title={numbers.count(stateTotal) === numbers.exactCount(stateTotal) ? undefined : numbers.exactCount(stateTotal)}
+          onClick={() => setAllMatching(true)}
+        >
+          {t_i18n("select all {count}", { count: numbers.count(stateTotal) })}
         </Button>
       )}
       {inlineActions.map((a) => (

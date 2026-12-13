@@ -25,9 +25,9 @@ NAMES = (
 def _api(state: str, calls: list):
     def api(method, path, token=None, body=None):
         calls.append((method, path, body))
-        if path == "/organization-context" and method == "GET":
+        if path == "/organization" and method == "GET":
             return {"revision": None}
-        if path == "/organization-context" and method == "PUT":
+        if path == "/organization" and method == "PUT":
             return {"revision": 1}
         if path.startswith("/ctem-metrics/posture"):
             return {"context": {"state": state, "missing_fields": [] if state == "complete" else ["software"]}}
