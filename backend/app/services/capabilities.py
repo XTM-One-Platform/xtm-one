@@ -34,9 +34,20 @@ roles of their groups that carry at least one capability of it; with no such
 role, the platform default role's capabilities of that family. So the built-in
 CTEM Viewer role, which every account carries through the CTEM Viewers group,
 narrows nobody's general capabilities, and a general role narrows no CTEM
-right. The ``Default`` role carries no CTEM capability: CTEM is reached through
-a role that carries it, never by default. A role saved with no capability at
-all still counts for the general family and grants nothing, as before #5157.
+right. A role saved with no capability at all still counts for the general
+family and grants nothing, as before #5157.
+
+The Default role and the "All users" group (#5243). The built-in ``Default``
+role carries every general capability and both CTEM views, never
+``ctem.cases.decide``: by default everyone does everything except decide on
+CTEM cases, which stays with the roles carrying decide (the built-in CTEM
+Operator role) and the administrators. The built-in group "All users"
+(``Group.seed_key`` :data:`DEFAULT_MEMBERS_KEY`) carries it and holds every
+account. The roles of that group count as a FALLBACK only: for each family, a
+person's roles from their other groups win when any of them carries the
+family, so an administrator's narrower role is never widened by the group
+everyone is in; with none, the roles of "All users"; with none either, the
+platform default role.
 """
 
 from __future__ import annotations
@@ -51,7 +62,7 @@ from fastapi import Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.group import GroupMember
+from app.models.group import Group, GroupMember
 from app.models.role import GroupRole, Role
 
 logger = logging.getLogger(__name__)
@@ -87,17 +98,26 @@ ALL_CTEM: frozenset[str] = frozenset(CTEM_CAPABILITIES)
 
 ADMINISTRATOR_KEY = "administrator"
 DEFAULT_KEY = "default"
+#: ``Group.seed_key`` of the built-in "All users" group (#5243, ``services/ctem_groups.py``),
+#: whose roles count as a fallback only (:func:`_resolve`).
+DEFAULT_MEMBERS_KEY = "default_members"
 CTEM_VIEWER_KEY = "ctem_viewer"
 CTEM_OPERATOR_KEY = "ctem_operator"
 #: key -> (name, description, platform default at the first seed), seeded in every mode.
 BUILTIN_ROLES: dict[str, tuple[str, str, bool]] = {
     ADMINISTRATOR_KEY: ("Administrator", "Every capability. Administrators hold it whatever their groups.", False),
-    DEFAULT_KEY: ("Default", "What every person could do before roles existed.", True),
+    DEFAULT_KEY: (
+        "Default",
+        "Every general capability and read access to the CTEM signals and cases; deciding on CTEM cases "
+        "stays with the CTEM Operator role and the administrators.",
+        True,
+    ),
 }
 #: The capabilities each built-in role is created with.
 BUILTIN_ROLE_CAPABILITIES: dict[str, list[str]] = {
     ADMINISTRATOR_KEY: list(CAPABILITIES),
-    DEFAULT_KEY: list(GENERAL_CAPABILITIES),
+    # Every general capability and both CTEM views, never decide (#5243).
+    DEFAULT_KEY: [*GENERAL_CAPABILITIES, CTEM_SIGNALS_VIEW, CTEM_CASES_VIEW],
     CTEM_VIEWER_KEY: [CTEM_SIGNALS_VIEW, CTEM_CASES_VIEW],
     CTEM_OPERATOR_KEY: [CTEM_SIGNALS_VIEW, CTEM_CASES_VIEW, CTEM_CASES_DECIDE],
 }
@@ -183,32 +203,46 @@ async def _platform_state(db: AsyncSession) -> tuple[bool, frozenset[str]]:
     return restricted, default_caps
 
 
-async def _role_capabilities_of(db: AsyncSession, person: uuid.UUID) -> list[frozenset[str]]:
-    """The capabilities of each role *person*'s groups carry."""
+#: The roles of a person: (capabilities, whether the role comes from the "All users" group alone).
+PersonRoles = list[tuple[frozenset[str], bool]]
+
+
+async def _role_capabilities_of(db: AsyncSession, person: uuid.UUID) -> PersonRoles:
+    """The capabilities of each role *person*'s groups carry, flagged when it is a fallback
+    (carried by the "All users" group, :data:`DEFAULT_MEMBERS_KEY`)."""
     rows = (
-        (
-            await db.execute(
-                select(Role.capabilities)
-                .join(GroupRole, GroupRole.role_id == Role.id)
-                .join(GroupMember, GroupMember.group_id == GroupRole.group_id)
-                .where(GroupMember.user_id == person)
-            )
+        await db.execute(
+            select(Role.capabilities, Group.seed_key)
+            .join(GroupRole, GroupRole.role_id == Role.id)
+            .join(GroupMember, GroupMember.group_id == GroupRole.group_id)
+            .join(Group, Group.id == GroupRole.group_id)
+            .where(GroupMember.user_id == person)
         )
-        .scalars()
-        .all()
-    )
-    return [frozenset(clean_capabilities(caps)) for caps in rows]
+    ).all()
+    return [(frozenset(clean_capabilities(caps)), seed_key == DEFAULT_MEMBERS_KEY) for caps, seed_key in rows]
 
 
-def _resolve(roles: list[frozenset[str]], default_caps: frozenset[str], family: frozenset[str]) -> frozenset[str]:
-    """One family's capabilities: the union over the roles carrying any of it, else the default's."""
+def _union(roles: list[frozenset[str]], family: frozenset[str]) -> frozenset[str] | None:
+    """The union of *family* over the roles carrying it; ``None`` when none does."""
     carrying = [_family(caps, family) for caps in roles if _carries(caps, family)]
     if not carrying:
-        return _family(default_caps, family)
+        return None
     held: set[str] = set()
     for caps in carrying:
         held.update(caps)
     return frozenset(held)
+
+
+def _resolve(roles: PersonRoles, default_caps: frozenset[str], family: frozenset[str]) -> frozenset[str]:
+    """One family's capabilities: the union over the person's own roles carrying any of it,
+    else over the roles of "All users" (a fallback, #5243), else the platform default's."""
+    own = _union([caps for caps, fallback in roles if not fallback], family)
+    if own is not None:
+        return own
+    shared = _union([caps for caps, fallback in roles if fallback], family)
+    if shared is not None:
+        return shared
+    return _family(default_caps, family)
 
 
 def _as_uuid(value: object) -> uuid.UUID | None:
@@ -403,9 +437,10 @@ async def seed_builtin_roles(db: AsyncSession) -> int:
 
     Idempotent: an existing built-in role is never renamed or changed, except
     that ``Administrator`` always carries every capability. The ``Default`` role
-    is the platform default only when no role is, and is created with the
-    general capabilities alone (no CTEM capability, #5157). The CTEM roles are
-    seeded with their groups (``services/ctem_groups.py``).
+    is the platform default only when no role is, and is created with every
+    general capability and both CTEM views, never decide (#5243; an upgraded
+    platform gets the views by migration ``u5243defview01``). The CTEM roles
+    are seeded with their groups (``services/ctem_groups.py``).
     """
     created = 0
     existing = {

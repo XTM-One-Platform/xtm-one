@@ -1,6 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""The two built-in CTEM roles and groups the platform seeds in XTM One (#2441, #5157).
+"""The built-in groups the platform seeds: "All users" everywhere, the two CTEM ones in XTM One (#2441, #5157, #5243).
+
+"All users" (``default_members``, #5243): the built-in ``Default`` role (every
+general capability and both CTEM views, never decide), ``auto_join`` on,
+seeded in every content mode. Its first seed puts every active account in it;
+every account created afterwards joins it at its creation, like "CTEM
+Viewers" below, so an administrator's removal holds at the next single sign-on.
+Its roles count as a fallback only (``capabilities._resolve``): a narrower
+role an administrator gives through another group is never widened by it.
+Renamable, never deletable.
 
 CTEM is reached only through the CTEM capabilities of a role a group carries
 (``services/ctem_access.py``). Two built-in roles are seeded, each found by its
@@ -48,6 +57,8 @@ from app.services.capabilities import (
     CTEM_BUILTIN_ROLES,
     CTEM_OPERATOR_KEY,
     CTEM_VIEWER_KEY,
+    DEFAULT_KEY,
+    DEFAULT_MEMBERS_KEY,
     invalidate_cache,
 )
 
@@ -75,10 +86,18 @@ SEEDED_GROUPS: dict[str, tuple[str, str, str]] = {
     ),
 }
 
+#: The "All users" group (#5243): (name, description); it carries the built-in Default role.
+DEFAULT_MEMBERS_GROUP: tuple[str, str] = (
+    "All users",
+    "Every account, with the Default role: every general capability and read access to the CTEM "
+    "signals and cases. Every account joins it when it is created; an administrator may remove anyone. "
+    "Its role counts only for a person no other group gives a role of that kind.",
+)
+
 #: Seeded groups whose auto join is served once, at account creation, and never
 #: at a single sign-on (``services/group_auto_join.py``), so an administrator's
-#: removal holds (#2478).
-JOINED_AT_CREATION_KEYS: frozenset[str] = frozenset({VIEWERS_KEY})
+#: removal holds (#2478, #5243).
+JOINED_AT_CREATION_KEYS: frozenset[str] = frozenset({VIEWERS_KEY, DEFAULT_MEMBERS_KEY})
 
 #: The content modes that serve CTEM.
 CTEM_MODES = ("xtm_one", "dev")
@@ -159,6 +178,38 @@ async def seed_ctem_roles(db: AsyncSession) -> dict[str, uuid.UUID]:
     return found
 
 
+async def seed_default_group(db: AsyncSession) -> bool:
+    """Create "All users" with the Default role and every active account when missing; every mode. Commits.
+
+    ``True`` when created. Idempotent: an existing group (found by its
+    ``seed_key``) is never renamed, re-filled or given its role again.
+    """
+    if (await db.execute(select(Group.id).where(Group.seed_key == DEFAULT_MEMBERS_KEY))).scalar_one_or_none():
+        return False
+    role_id = (await db.execute(select(Role.id).where(Role.builtin_key == DEFAULT_KEY))).scalar_one_or_none()
+    if role_id is None:  # the role seed runs first; without it there is nothing to carry
+        logger.warning("Default group: no built-in Default role, not seeded")
+        return False
+    name, description = DEFAULT_MEMBERS_GROUP
+    group = Group(
+        id=uuid.uuid4(),
+        name=await _free_name(db, name),
+        description=description,
+        auto_join=True,
+        kind="access",
+        seed_key=DEFAULT_MEMBERS_KEY,
+    )
+    db.add(group)
+    await db.flush()
+    db.add(GroupRole(id=uuid.uuid4(), group_id=group.id, role_id=role_id))
+    await db.flush()
+    added = await _all_active_into(db, group.id)
+    await db.commit()
+    invalidate_cache()
+    logger.info("Default group: seeded %r with %d active account(s)", group.name, added)
+    return True
+
+
 async def seed_ctem_groups(db: AsyncSession, *, platform_mode: str) -> int:
     """Create the built-in CTEM roles and groups missing from the platform; the number of groups created. Commits.
 
@@ -197,23 +248,28 @@ async def seed_ctem_groups(db: AsyncSession, *, platform_mode: str) -> int:
 
 
 async def join_viewers_at_creation(db: AsyncSession, user: User) -> bool:
-    """Put a just-created account in "CTEM Viewers", in the caller's transaction.
+    """Put a just-created account in the seeded groups joined at creation, in the caller's transaction.
 
-    Called once by each path that creates an account (#2441), never at a
-    sign-in, so an administrator's removal holds. ``False`` when the group is
-    not seeded (Copilot mode, or an administrator deleted it).
+    "All users" (every mode, #5243) and "CTEM Viewers" (XTM One, #2441):
+    :data:`JOINED_AT_CREATION_KEYS`. Called once by each path that creates an
+    account, never at a sign-in, so an administrator's removal holds. ``False``
+    when no such group is seeded or the account already is in each.
     """
     if user.id is None:
         await db.flush()
-    group_id = (await db.execute(select(Group.id).where(Group.seed_key == VIEWERS_KEY))).scalar_one_or_none()
-    if group_id is None:
-        return False
-    inserted = (
-        await db.execute(
-            pg_insert(GroupMember)
-            .values(id=uuid.uuid4(), group_id=group_id, user_id=user.id, source=SEED_SOURCE)
-            .on_conflict_do_nothing(constraint="uq_group_members_group_user")
-            .returning(GroupMember.id)
-        )
-    ).scalar_one_or_none()
-    return inserted is not None
+    joined = False
+    for seed_key in sorted(JOINED_AT_CREATION_KEYS):
+        # One lookup per key (two keys): seed_key is unique, so each answers one row or none.
+        group_id = (await db.execute(select(Group.id).where(Group.seed_key == seed_key))).scalar_one_or_none()
+        if group_id is None:
+            continue
+        inserted = (
+            await db.execute(
+                pg_insert(GroupMember)
+                .values(id=uuid.uuid4(), group_id=group_id, user_id=user.id, source=SEED_SOURCE)
+                .on_conflict_do_nothing(constraint="uq_group_members_group_user")
+                .returning(GroupMember.id)
+            )
+        ).scalar_one_or_none()
+        joined = joined or inserted is not None
+    return joined

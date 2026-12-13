@@ -375,6 +375,8 @@ async def test_a_failing_benchmark_seed_never_fails_the_boot(monkeypatch, caplog
     from app.services import ctem_groups
 
     monkeypatch.setattr(ctem_groups, "seed_ctem_groups", nothing)
+    # The "All users" group (#5243) is seeded on every boot.
+    monkeypatch.setattr(ctem_groups, "seed_default_group", nothing)
     # The built-in roles (#4093) are seeded on every boot.
     from app.services import capabilities
 
