@@ -14,7 +14,6 @@ from app.services.inventory import software_store
 from app.services.organization import profile as oc
 
 ORG = uuid.uuid4()
-TYPED = {"software": [{"product": "Edge", "vendor": "Microsoft"}, {"product": "Nginx", "vendor": "F5"}]}
 
 
 def _row(raw: dict, organization_id=ORG):
@@ -29,16 +28,16 @@ def _keys_of(store: list[dict[str, Any]]) -> list[tuple[str, str]]:
     return [(software_store._key(s["vendor"]), software_store._key(s["product"])) for s in store]
 
 
-async def test_typed_rows_count_before_any_store_software(monkeypatch):
-    async def _none(_db: Any, _org: uuid.UUID) -> list[tuple[str, str]]:
-        return []
-
-    monkeypatch.setattr(software_store, "software_entry_keys", _none)
-    assert await oc.software_count(None, _row(TYPED)) == 2
+async def test_an_organizationless_version_counts_zero():
+    """#5261: the Software store is the one store; a version with no organization holds none."""
+    assert await oc.software_count(None, _row({"software": []}, organization_id=None)) == 0
 
 
 async def test_store_software_counts_as_software_profile_does(monkeypatch):
     store = [{"vendor": "Microsoft", "product": "Edge", "cpe": "", "versions": ["120"]}]
+
+    async def _unsure(_db: Any, _org: uuid.UUID) -> int | None:
+        return None
 
     async def _keys(_db: Any, _org: uuid.UUID) -> list[tuple[str, str]]:
         return _keys_of(store)
@@ -46,49 +45,40 @@ async def test_store_software_counts_as_software_profile_does(monkeypatch):
     async def _never(*_a: Any, **_kw: Any) -> list[dict[str, Any]]:
         raise AssertionError("the software rows are loaded")
 
+    monkeypatch.setattr(software_store, "software_with_product_count", _unsure)
     monkeypatch.setattr(software_store, "software_entry_keys", _keys)
     # The count reads the stored keys alone, never the software rows (#3164).
     monkeypatch.setattr(software_store, "matcher_software", _never)
-    typed = [{"vendor": e["vendor"], "product": e["product"], "cpe": "", "version": ""} for e in TYPED["software"]]
-    expected = len(software_store.matcher_entries(store, typed))
-    assert await oc.software_count(None, _row(TYPED)) == expected
+    expected = len(software_store.matcher_entries(store))
+    assert await oc.software_count(None, _row({})) == expected
 
 
 @pytest.mark.parametrize(
-    ("store", "typed"),
+    "store",
     [
-        ([], [{"vendor": "", "product": "Edge"}, {"vendor": "F5", "product": "BIG-IP"}]),
-        (
-            [
-                {"vendor": "Microsoft", "product": "Edge"},
-                {"vendor": "", "product": "Edge"},
-                {"vendor": "Google", "product": " Chrome "},
-            ],
-            [{"vendor": "", "product": "edge"}, {"vendor": "google", "product": "CHROME"}],
-        ),
-        (
-            [
-                {"vendor": "", "product": "Nginx"},
-                {"vendor": "F5", "product": "Nginx"},
-                {"vendor": "Igor", "product": "Nginx"},
-                {"vendor": "X", "product": ""},
-            ],
-            [{"vendor": "", "product": "nginx"}, {"vendor": "", "product": ""}],
-        ),
-        (
-            [{"vendor": "Microsoft", "product": "Edge"}],
-            [{"vendor": "", "product": "Edge"}, {"vendor": "", "product": "Edge"}],
-        ),
+        [],
+        [
+            {"vendor": "Microsoft", "product": "Edge"},
+            {"vendor": "", "product": "Edge"},
+            {"vendor": "Google", "product": " Chrome "},
+        ],
+        [
+            {"vendor": "", "product": "Nginx"},
+            {"vendor": "F5", "product": "Nginx"},
+            {"vendor": "Igor", "product": "Nginx"},
+            {"vendor": "X", "product": ""},
+        ],
+        [{"vendor": "Microsoft", "product": "Edge"}, {"vendor": "", "product": "Edge"}],
     ],
 )
-def test_entry_count_equals_the_matcher_entries(store: list[dict[str, Any]], typed: list[dict[str, Any]]) -> None:
-    """The key-only count folds vendor-less rows exactly as matcher_entries does (#3164)."""
+def test_entry_count_equals_the_matcher_entries(store: list[dict[str, Any]]) -> None:
+    """The key-only count folds vendor-less software exactly as matcher_entries does (#3164)."""
     full = [{**s, "cpe": "", "versions": []} for s in store]
-    assert software_store.entry_count(_keys_of(store), typed) == len(software_store.matcher_entries(full, typed))
+    assert software_store.entry_count(_keys_of(store)) == len(software_store.matcher_entries(full))
 
 
-async def test_no_typed_row_counts_the_store_in_sql(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No typed row: the count comes from one SQL count, the store rows are never loaded (#3164)."""
+async def test_the_store_is_counted_in_sql(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The count comes from one SQL count, the store rows are never loaded (#3164)."""
 
     async def _count(_db: Any, org: uuid.UUID) -> int:
         assert org == ORG
@@ -117,7 +107,7 @@ async def test_a_vendorless_software_falls_back_to_the_matcher(monkeypatch: pyte
 
     monkeypatch.setattr(software_store, "software_with_product_count", _unsure)
     monkeypatch.setattr(software_store, "software_entry_keys", _keys)
-    expected = len(software_store.matcher_entries(store, []))
+    expected = len(software_store.matcher_entries(store))
     assert await oc.software_count(cast(Any, None), _row({"software": []})) == expected
 
 
@@ -129,8 +119,7 @@ def test_versions_and_families_never_change_the_number_of_entries():
         {"vendor": "", "product": "Nginx", "cpe": "", "versions": [], "os_families": []},
     ]
     bare = [{**s, "versions": [], "os_families": []} for s in full]
-    typed = [{"vendor": "", "product": "Edge", "cpe": "", "version": "119"}, {"vendor": "F5", "product": "BIG-IP"}]
-    assert len(software_store.matcher_entries(bare, typed)) == len(software_store.matcher_entries(full, typed))
+    assert len(software_store.matcher_entries(bare)) == len(software_store.matcher_entries(full))
 
 
 def test_the_posture_stamp_never_reads_the_os_families():
@@ -141,5 +130,5 @@ def test_the_posture_stamp_never_reads_the_os_families():
         {"vendor": "Microsoft", "product": "Edge", "cpe": "", "versions": ["120"], "os_families": ["windows"]}
     ]
     without = [{**s, "os_families": []} for s in with_families]
-    stamp = lambda software: inputs.fingerprint(ORG, typed_software=[], software=software, assets=[], groups=[])  # noqa: E731
+    stamp = lambda software: inputs.fingerprint(ORG, software=software, assets=[], groups=[])  # noqa: E731
     assert stamp(with_families) == stamp(without)

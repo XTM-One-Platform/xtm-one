@@ -156,26 +156,26 @@ describe("InventorySourcesSyncs (#1276)", () => {
     expect(get).toHaveBeenCalledWith("/inventory/sources?scope=inventory");
   });
 
-  it("lists one row per sync and per source with no sync, kinds in words, never a raw slug or Typed", async () => {
+  it("lists one row per sync and per source with no sync, kinds in words, never a raw slug, Typed or a hand row", async () => {
     serve(
       [sync()],
       [
         source(),
         source({ key: "ciso-office", kind: "agent", display_name: "ciso-office", rows: { primary_assets: 4 }, total: 4, written_by_agent: "CISO Office", sync_ids: [] }),
-        source({ key: "manual", kind: "manual", display_name: "manual", rows: { primary_assets: 2 }, total: 2, sync_ids: [] }),
       ],
     );
     render();
     const all = await rows();
-    expect(all).toHaveLength(3);
+    expect(all).toHaveLength(2);
     const text = all.map((row) => row.textContent ?? "").join(" | ");
     expect(text).toContain("Platform sync");
     expect(text).toContain("Agent or partner");
     expect(text).toContain("Written by agent CISO Office");
-    expect(text).toContain("Entered by hand");
+    // The rows a person entered are no source (#5261): no row, no count.
+    expect(text).not.toContain("Entered by hand");
     expect(text).not.toContain("ciso-office");
     expect(text).not.toContain("Typed");
-    expect(screen.getByTestId("organization-sources.summary").textContent).toContain("3 sources, 1 sync");
+    expect(screen.getByTestId("organization-sources.summary").textContent).toContain("2 sources, 1 sync");
   });
 
   it("deletes a sync with the purge choice, counts from the dry run, other sources' rows named as kept", async () => {
@@ -206,19 +206,14 @@ describe("InventorySourcesSyncs (#1276)", () => {
     await waitFor(() => expect(del).toHaveBeenCalledWith("/inventory/syncs/s-1?rows=leave"));
   });
 
-  it("purges the rows of an agent source with no sync, and offers nothing on hand rows", async () => {
+  it("purges the rows of an agent source with no sync", async () => {
     serve(
       [],
-      [
-        source({ key: "ciso-office", kind: "agent", display_name: "ciso-office", rows: { primary_assets: 4 }, total: 4, written_by_agent: "CISO Office", sync_ids: [] }),
-        source({ key: "manual", kind: "manual", display_name: "manual", rows: { primary_assets: 2 }, total: 2, sync_ids: [] }),
-      ],
+      [source({ key: "ciso-office", kind: "agent", display_name: "ciso-office", rows: { primary_assets: 4 }, total: 4, written_by_agent: "CISO Office", sync_ids: [] })],
     );
     post.mockResolvedValue({ ...plan, source: "ciso-office", count: 4 });
     render();
     const all = await rows();
-    const hand = all.find((row) => row.textContent?.includes("Entered by hand"));
-    expect(hand && within(hand).queryByRole("button", { name: /Actions on/ })).toBeNull();
     const agent = all.find((row) => row.textContent?.includes("CISO Office"));
     if (!agent) throw new Error("agent row missing");
     fireEvent.pointerDown(within(agent).getByRole("button", { name: "Actions on CISO Office" }), { button: 0, ctrlKey: false });
@@ -375,16 +370,15 @@ describe("InventorySourcesSyncs (#1276)", () => {
         source({ key: "openaev", display_name: "OpenAEV", sync_ids: ["s-1", "s-2"] }),
         source({ key: "csv", kind: "csv", display_name: "csv", rows: { assets_exposure: 3 }, total: 3, sync_ids: [] }),
         source({ key: "api", kind: "api", display_name: "api", rows: { assets_exposure: 2 }, total: 2, sync_ids: [] }),
-        source({ key: "manual", kind: "manual", display_name: "manual", rows: { primary_assets: 1 }, total: 1, sync_ids: [] }),
       ],
     );
     render();
     const all = await rows();
-    expect(screen.getByTestId("organization-sources.summary").textContent).toContain("4 sources, 2 syncs");
+    expect(screen.getByTestId("organization-sources.summary").textContent).toContain("3 sources, 2 syncs");
     const text = all.map((row) => row.textContent ?? "").join(" | ");
     expect(text).toContain("Writes at each CSV import");
     expect(text).toContain("Writes at each API call");
-    expect(text).toContain("Changes when a person edits the profile");
+    expect(text).not.toContain("Changes when a person edits the profile");
   });
 
   it("lands an Assets chip filtered on the source key and draws a section with no Source filter as plain text (UX round 5 on #1254, B11)", async () => {

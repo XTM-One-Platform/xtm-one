@@ -785,7 +785,8 @@ export function useDeleteOrganizationSync() {
 /** One source of rows of the profile (#1276): a platform, an agent or partner, a CSV import, the API or a person. */
 export interface OrganizationSource {
   key: string;
-  kind: "platform" | "agent" | "csv" | "api" | "manual";
+  /** No `manual`: the rows a person entered are no source of the table (#5261). */
+  kind: "platform" | "agent" | "csv" | "api";
   display_name: string;
   /** Profile field -> rows of this source. */
   rows: Record<string, number>;

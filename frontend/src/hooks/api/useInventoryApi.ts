@@ -183,8 +183,11 @@ export interface SoftwareDetail extends SoftwareSummary {
   used_by: SoftwareEdge[];
 }
 
-/** The server filters of the software list. */
-export type SoftwareFilterKey = "type" | "origin" | "cpe_state";
+/** The server filters of the software list, each a facet of its filter panel (`GET /software/facets`, #5261). */
+export type SoftwareFilterKey = "type" | "origin" | "source" | "cpe_state";
+
+/** The server filters of the asset group list, each a facet of its filter panel (`GET /asset-groups/facets`, #5261). */
+export type AssetGroupFilterKey = "source" | "environment" | "internet_facing" | "owner";
 
 const KEY = ["organization-assets"] as const;
 
@@ -520,11 +523,26 @@ export function useAssetGroup(id: string | undefined) {
  * Every asset group of the organization (`GET /asset-groups`). `throwOnError: false` keeps a failed read with the
  * consumer that draws its own error state (the entry dialog), instead of the section error boundary.
  */
-export function useAssetGroups(options: { throwOnError?: false } = {}) {
+export function useAssetGroups(options: { throwOnError?: false; filters?: Partial<Record<AssetGroupFilterKey, readonly string[]>> } = {}) {
+  const { filters, ...rest } = options;
+  const qs = pageQuery({ ...filters });
   return useQuery<{ items: AssetGroupRecord[] }>({
-    queryKey: GROUPS_KEY,
-    queryFn: () => api.get("/inventory/asset-groups"),
-    ...options,
+    // The unfiltered list keeps the bare key the writes update in place; a filtered one reads apart (#5261).
+    queryKey: qs ? [...GROUPS_KEY, qs] : GROUPS_KEY,
+    queryFn: () => api.get(`/inventory/asset-groups${qs ? `?${qs}` : ""}`),
+    placeholderData: keepPreviousData,
+    ...rest,
+  });
+}
+
+/** The values each asset group filter offers with their group counts, given the other picks (#5261). */
+export function useAssetGroupFacets(filters: Partial<Record<AssetGroupFilterKey, readonly string[]>> = {}) {
+  const qs = pageQuery({ ...filters });
+  return useQuery<Record<AssetGroupFilterKey, AssetFacetValue[]>>({
+    queryKey: [...GROUPS_KEY, "facets", qs],
+    queryFn: () => api.get(`/inventory/asset-groups/facets${qs ? `?${qs}` : ""}`),
+    placeholderData: keepPreviousData,
+    throwOnError: false,
   });
 }
 
@@ -755,6 +773,41 @@ export function useDeleteAssetGroups() {
   });
 }
 
+/** What the Software tab's Add a software writes (#5261): a software typed by hand, origin `manual`. */
+export interface SoftwareCreateInput {
+  vendor: string;
+  product: string;
+  name: string;
+  type: SoftwareType;
+  version: string;
+  cpe: string;
+}
+
+/** The answer of Add a software: the new software, or the one already holding this vendor and product (409). */
+export type SoftwareCreateOutcome = { created: true; id: string } | { created: false; id: string | null };
+
+/**
+ * Type a software by hand (`POST /software`, administrators). The same vendor and product twice is never a second
+ * software: on 409 the existing one is looked up by its exact vendor and product and answered, for the form to open.
+ */
+export function useCreateSoftware() {
+  const qc = useQueryClient();
+  return useMutation<SoftwareCreateOutcome, Error, SoftwareCreateInput>({
+    mutationFn: async (input) => {
+      try {
+        return { created: true, id: (await api.post<{ id: string }>("/inventory/software", input)).id };
+      } catch (error) {
+        if ((error as { status?: number })?.status !== 409) throw error;
+        const page = await api.get<Page<SoftwareSummary>>(`/inventory/software?${pageQuery({ q: input.product, limit: 200 })}`);
+        const same = (s: SoftwareSummary) =>
+          s.product.toLowerCase() === input.product.toLowerCase() && s.vendor.toLowerCase() === input.vendor.toLowerCase();
+        return { created: false, id: page.items.find(same)?.id ?? null };
+      }
+    },
+    onSettled: () => invalidateAssets(qc),
+  });
+}
+
 /** Delete hand-typed software, one DELETE each (`DELETE /software/{id}`, #1729); a synced one is refused (422) and reported. */
 export function useDeleteSoftware() {
   const qc = useQueryClient();
@@ -781,6 +834,17 @@ export function useSoftwareList(query: {
     queryKey: [...KEY, "software", qs],
     queryFn: () => api.get(`/inventory/software?${qs}`),
     placeholderData: keepPreviousData,
+  });
+}
+
+/** The values each software filter offers with their software counts, given the search and the other picks (#5261). */
+export function useSoftwareFacets(query: { q?: string; filters?: Partial<Record<SoftwareFilterKey, readonly string[]>> } = {}) {
+  const qs = pageQuery({ q: query.q?.trim(), ...query.filters });
+  return useQuery<Record<SoftwareFilterKey, AssetFacetValue[]>>({
+    queryKey: [...KEY, "software-facets", qs],
+    queryFn: () => api.get(`/inventory/software/facets${qs ? `?${qs}` : ""}`),
+    placeholderData: keepPreviousData,
+    throwOnError: false,
   });
 }
 
