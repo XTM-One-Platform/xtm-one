@@ -367,6 +367,51 @@ describe("CaseAttentionNow: why now, by case type, never an id (#5284)", () => {
     expect(screen.getByTestId("ctem-case-attention-now").textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/);
   });
 
+  it("a threat with only a failed validation: N techniques ran undetected, no tile, never the fallback (scope addition 4)", () => {
+    const c = kase({
+      ...THREAT,
+      scoping: null,
+      validations: [{ provider: "openaev", kind: "simulation", ref: "9b5d7c67", result: "failed", conclusive: true, evidence_type: "validation", at: "2026-11-21T12:00:00Z" }],
+      detection_gaps_open: 4,
+    });
+    expect(caseWhyNowReasons(c, NOW)).toEqual(["not_detected"]);
+    render(c);
+    expect(screen.getByTestId("ctem-case-attention-why-now").textContent).toBe(
+      "Why now: 4 attack techniques ran undetected in a simulation (why now).",
+    );
+    expect(screen.queryByTestId("ctem-case-why-tiles")).toBeNull();
+  });
+
+  it("a failed simulation with no detection gap reads not stopped; a failed version read proves the exposure (scope addition 4)", () => {
+    const simulated = kase({
+      ...THREAT,
+      scoping: null,
+      validations: [{ provider: "openaev", kind: "simulation", ref: "s1", result: "failed", at: "2026-11-21T12:00:00Z" }],
+    });
+    expect(caseWhyNowReasons(simulated, NOW)).toEqual(["not_stopped"]);
+    const read = kase({
+      kev_count: 0,
+      primary_asset_count: 0,
+      validations: [{ provider: "defender", kind: "version", ref: "r1", result: "failed", conclusive: true, evidence_type: "exposure", at: "2026-11-21T12:00:00Z" }],
+    });
+    expect(caseWhyNowReasons(read, NOW)).toEqual(["exposure_read"]);
+    const inconclusive = kase({
+      kev_count: 0,
+      primary_asset_count: 0,
+      validations: [{ provider: "defender", kind: "version", ref: "r2", result: "failed", conclusive: false, evidence_type: "exposure", at: "2026-11-21T12:00:00Z" }],
+    });
+    expect(caseWhyNowReasons(inconclusive, NOW)).toEqual([]);
+  });
+
+  it("a threat with no reason, no asset matched and no score says so in one honest line (scope addition 4)", () => {
+    const c = kase({ ...THREAT, scoping: null, validations: [] });
+    expect(caseWhyNowReasons(c, NOW)).toEqual([]);
+    render(c);
+    expect(screen.getByTestId("ctem-case-attention-why-now").textContent).toBe(
+      "Nothing matched on our assets yet and its relevance is not scored: opened on intelligence alone, the loop is still checking.",
+    );
+  });
+
   it("a product label led by an id prefix reads without it", () => {
     const c = kase({ title: "Patch CVE-2026-124194", product_label: "CTEM e68b82dc: classic Outlook NTLM hash leak", issues: [] });
     render(c);

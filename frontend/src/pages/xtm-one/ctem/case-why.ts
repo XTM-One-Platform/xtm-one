@@ -44,7 +44,7 @@ type WhyCase = Pick<
   | "title"
   | "trigger_path"
 > &
-  Partial<Pick<CtemCaseDetail, "sla_due_at" | "sla_breached_at" | "sla_provisional">>;
+  Partial<Pick<CtemCaseDetail, "sla_due_at" | "sla_breached_at" | "sla_provisional" | "validations" | "detection_gaps_open">>;
 
 /** The type of a case: threat first (an actor or campaign is the why), then the CVE facts, then a control. */
 export function caseWhyType(kase: WhyCase): CaseWhyType {
@@ -164,10 +164,22 @@ function threatName(value: string | null | undefined): string {
 /**
  * Why now, in reasons a CISO reads in three seconds (#5284, Sam 13 Dec 2026: "this is not very
  * understandable the why now ... we have to do better"): exploited in the wild, likely to be exploited,
- * exposure proven, relevant to us, on primary assets, past or close to its SLA. Read from the case
- * facts only, in this order; empty when the case carries none of them.
+ * exposure proven (by scoping or by a version read), an attack not detected or not stopped in a
+ * validation (scope addition 4, Sam 13 Dec 2026: "everything is low... I need to understand"),
+ * relevant to us, on primary assets, past or close to its SLA. Read from the case facts only, in
+ * this order; empty when the case carries none of them.
  */
-export type CaseWhyNowReason = "exploited" | "likely_exploited" | "exposure_proven" | "relevant" | "primary_assets" | "sla_breached" | "sla_soon";
+export type CaseWhyNowReason =
+  | "exploited"
+  | "likely_exploited"
+  | "exposure_proven"
+  | "exposure_read"
+  | "not_detected"
+  | "not_stopped"
+  | "relevant"
+  | "primary_assets"
+  | "sla_breached"
+  | "sla_soon";
 
 const DAY_MS = 24 * 3600 * 1000;
 /** An exploitation probability from which the case reads "likely to be exploited" (EPSS 10%). */
@@ -181,7 +193,14 @@ export function caseWhyNowReasons(kase: WhyCase, now: number): CaseWhyNowReason[
   if (!restricted && (kase.kev_count ?? 0) > 0) reasons.push("exploited");
   else if (!restricted && (kase.max_epss ?? 0) >= EPSS_LIKELY) reasons.push("likely_exploited");
   const scoping = kase.scoping;
+  // A conclusive failed check: "exposure" is the version read that proved the weakness, "validation" a
+  // simulated attack (detection or behaviour test) that went through (useCtemCasesApi evidence_type, #1500).
+  const failed = (kase.validations ?? []).filter((v) => v.result === "failed" && v.conclusive !== false);
+  const read = failed.some((v) => (v.evidence_type ?? "").toLowerCase() === "exposure");
   if (scoping?.verdict === "proven affected") reasons.push("exposure_proven");
+  else if (read) reasons.push("exposure_read");
+  if (caseUndetectedCount(kase) > 0) reasons.push("not_detected");
+  else if (failed.some((v) => isAttackSimulation(v))) reasons.push("not_stopped");
   if (scoping?.score != null && scoping.bar != null && scoping.score >= scoping.bar) reasons.push("relevant");
   if (!restricted && (kase.primary_asset_count ?? 0) > 0) reasons.push("primary_assets");
   if (!kase.sla_provisional && kase.sla_due_at) {
@@ -190,6 +209,26 @@ export function caseWhyNowReasons(kase: WhyCase, now: number): CaseWhyNowReason[
     else if (Number.isFinite(due) && due - now <= SLA_SOON_DAYS * DAY_MS) reasons.push("sla_soon");
   }
   return reasons;
+}
+
+/** A simulated attack: a detection or behaviour test, or an OpenAEV run that did not say its evidence type. */
+function isAttackSimulation(v: { evidence_type?: string; provider: string }): boolean {
+  const evidence = (v.evidence_type ?? "").toLowerCase();
+  return evidence === "validation" || (!evidence && v.provider.toLowerCase() === "openaev");
+}
+
+/** The attack techniques a validation ran undetected, with no answer yet (#5284 scope addition 4); 0 when none or unread. */
+export function caseUndetectedCount(kase: Pick<WhyCase, "detection_gaps_open">): number {
+  return Math.max(0, kase.detection_gaps_open ?? 0);
+}
+
+/**
+ * Whether a case with no why-now reason has nothing matched yet: no asset, no relevance score, no
+ * validation. Its why-now then says so in one honest line (scope addition 4) instead of the type's sentence.
+ */
+export function caseNothingMatched(kase: WhyCase): boolean {
+  const restricted = kase.aggregates_restricted === true;
+  return !restricted && (kase.asset_count ?? 0) === 0 && kase.scoping?.score == null && (kase.validations ?? []).length === 0;
 }
 
 /** The facts the why line says: the trigger path, the subject and the CVEs, never a tile. */

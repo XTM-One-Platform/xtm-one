@@ -52,6 +52,8 @@ import {
 import { useCtemRights } from "@/hooks/useCtemRights";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
+import { cn } from "@/lib/utils";
+import { FACT_TILE_CLASS } from "../fact-tile";
 import { PlatformSourceEnableDialog, RunAsName } from "./PlatformSourceControls";
 import { PATH_ICON } from "./signal-sources";
 import { configurationHref, DESTINATION_MODULES, DESTINATION_STATE_LABEL, DESTINATION_STATE_TONE, signalPathHref } from "./signals-configuration";
@@ -589,7 +591,7 @@ export default function SignalSourcePage() {
             <CardContent className="flex flex-wrap gap-2 content-base">
               {DESTINATION_MODULES.map((m) => (
                 // The DS tile radius (`rounded-sm`, #5284), never a pill.
-                <span key={m} className="flex items-center gap-2 rounded-sm border border-elevation-subtle-soft bg-elevation-default px-3 py-1.5" data-testid="ctem-signal-source-destination" data-module={m}>
+                <span key={m} className={cn("flex items-center gap-2 px-3 py-1.5", FACT_TILE_CLASS)} data-testid="ctem-signal-source-destination" data-module={m}>
                   <ProviderLogo provider={m} className="size-4 shrink-0" decorative />
                   {providerDisplayName(m)}
                   {(() => {

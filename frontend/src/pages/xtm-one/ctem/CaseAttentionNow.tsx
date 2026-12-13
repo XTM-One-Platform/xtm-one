@@ -28,14 +28,26 @@ import { useCtemRights } from "@/hooks/useCtemRights";
 import { formatList } from "@/lib/format-list";
 import { exactPercent, formatCount } from "@/lib/number-format";
 import { useFormatter } from "@/i18n";
+import { cn } from "@/lib/utils";
 import { CasesBulkActions } from "./CasesBulkActions";
 import { caseSignalTypeLabel } from "./cases-signal-type";
 import { NEXT_ACTION_DIALOG } from "./CasesAttentionBand";
 import { caseAttention, caseOpenedAt } from "./case-attention";
 import { cvssCellText } from "./case-cvss-line";
 import { CaseIcon } from "./case-icons";
-import { type CaseWhyFact, type CaseWhyNowReason, type CaseWhyType, caseWhyFacts, caseWhyLineFacts, caseWhyNowReasons, caseWhyTiles } from "./case-why";
+import {
+  type CaseWhyFact,
+  type CaseWhyNowReason,
+  type CaseWhyType,
+  caseNothingMatched,
+  caseUndetectedCount,
+  caseWhyFacts,
+  caseWhyLineFacts,
+  caseWhyNowReasons,
+  caseWhyTiles,
+} from "./case-why";
 import { CtemWidgetHeader } from "./CtemWidgetHeader";
+import { FACT_TILE_CLASS } from "./fact-tile";
 import { useCaseAttentionWeights } from "./useCaseAttentionWeights";
 
 const DAY_MS = 24 * 3600 * 1000;
@@ -67,6 +79,9 @@ const WHY_NOW_REASON = {
   exploited: "exploited in the wild (why now)",
   likely_exploited: "likely to be exploited soon (why now)",
   exposure_proven: "our exposure is proven (why now)",
+  exposure_read: "a version read proved our exposure (why now)",
+  not_detected: "{count, plural, one {# attack technique ran undetected in a simulation} other {# attack techniques ran undetected in a simulation}} (why now)",
+  not_stopped: "a simulated attack was not stopped (why now)",
   relevant: "relevant to us above the bar (why now)",
   primary_assets: "it reaches primary assets (why now)",
   sla_breached: "its SLA is past (why now)",
@@ -81,10 +96,23 @@ const WHY_NOW_FALLBACK = {
   other: "A new exposure signal: the loop checks whether it matters to us.",
 } as const satisfies Record<CaseWhyType, string>;
 
-/** One sentence: "Why now: a, b and c.", else the fallback of the case type. Never empty. */
-function caseWhyNowSentence(type: CaseWhyType, reasons: readonly CaseWhyNowReason[], t: Translate, locale: string): string {
-  if (reasons.length === 0) return t(WHY_NOW_FALLBACK[type]);
-  return t("Why now: {reasons}.", { reasons: formatList(reasons.map((reason) => t(WHY_NOW_REASON[reason])), locale) });
+/**
+ * One sentence: "Why now: a, b and c."; with no reason, the honest line when nothing matched yet
+ * (scope addition 4: no asset, no score, no validation), else the fallback of the case type. Never empty.
+ */
+function caseWhyNowSentence(
+  type: CaseWhyType,
+  reasons: readonly CaseWhyNowReason[],
+  t: Translate,
+  locale: string,
+  facts: { undetected: number; nothingMatched: boolean },
+): string {
+  if (reasons.length === 0) {
+    if (facts.nothingMatched) return t("Nothing matched on our assets yet and its relevance is not scored: opened on intelligence alone, the loop is still checking.");
+    return t(WHY_NOW_FALLBACK[type]);
+  }
+  const words = reasons.map((reason) => (reason === "not_detected" ? t(WHY_NOW_REASON[reason], { count: facts.undetected }) : t(WHY_NOW_REASON[reason])));
+  return t("Why now: {reasons}.", { reasons: formatList(words, locale) });
 }
 
 function exposureText(value: string, t: Translate): string {
@@ -161,7 +189,10 @@ export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseDetail; now
   const { type, facts } = caseWhyFacts(c);
   const why = caseWhyLine(facts, t_i18n, intl.locale);
   const tiles = caseWhyTiles(facts);
-  const whyNow = caseWhyNowSentence(type, caseWhyNowReasons(c, now), t_i18n, intl.locale);
+  const whyNow = caseWhyNowSentence(type, caseWhyNowReasons(c, now), t_i18n, intl.locale, {
+    undetected: caseUndetectedCount(c),
+    nothingMatched: caseNothingMatched(c),
+  });
   // A CTEM viewer reads why, never gets the next action (#5130).
   const { decide } = useCtemRights();
   const dialog = open && decide ? NEXT_ACTION_DIALOG[attention.next] : undefined;
@@ -201,7 +232,7 @@ export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseDetail; now
               return (
                 <li
                   key={fact.key}
-                  className="flex min-w-0 items-center gap-2 rounded-sm border border-elevation-subtle-soft bg-elevation-default px-3 py-2"
+                  className={cn("flex min-w-0 items-center gap-2 px-3 py-2", FACT_TILE_CLASS)}
                   data-testid={`ctem-case-why-tile-${fact.key}`}
                 >
                   <CaseIcon name={FACT_ICON[fact.key]} className="text-default-secondary" />

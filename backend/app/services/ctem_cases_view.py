@@ -1693,6 +1693,14 @@ _RULE_EXTENSIONS: dict[str, str] = {
 }
 
 
+def open_detection_gap_count(gaps: list[dict[str, Any]]) -> int:
+    """The detection gaps of the case with no answer yet (#5284): techniques a simulated attack ran undetected.
+
+    The case header says it as a why-now reason ("N attack techniques not detected"). Pure.
+    """
+    return sum(1 for gap in gaps if not gap.get("answer"))
+
+
 def detection_rules_of(gaps: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The detection rules the detection desk drafted on the case, one per gap that carries one (#5194).
 

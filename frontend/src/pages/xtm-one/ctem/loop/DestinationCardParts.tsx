@@ -20,6 +20,7 @@ import { useEveryCtemAddedSource, usePurgeDestinationSource, type DestinationMod
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { FACT_TILE_CLASS } from "../fact-tile";
 import { moduleName, skipReasonLabel } from "./destination-labels";
 import { providerDisplayName } from "./signals-sources-model";
 
@@ -78,7 +79,7 @@ export function StatTile({
 }) {
   const n = useNumberFormat();
   return (
-    <div className="flex min-w-0 flex-col gap-1 rounded-md border border-elevation-subtle px-2.5 py-2" data-testid={testId} data-tone={tone}>
+    <div className={cn("flex min-w-0 flex-col gap-1 px-2.5 py-2", FACT_TILE_CLASS)} data-testid={testId} data-tone={tone}>
       <div className="flex min-w-0 items-center gap-1">
         {/* A cut label is named whole by the design system tooltip, never a native title (lab self-check on #5279: fr 81/63 px at 1728). */}
         <TruncatedText text={label} className="content-caption text-default-secondary" />

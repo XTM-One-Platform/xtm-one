@@ -18,7 +18,7 @@ from app.services.ctem_case_header_text import (
     needs_rewrite,
     rewrite_refusal,
 )
-from app.services.ctem_cases_view import case_position, threat_package_of
+from app.services.ctem_cases_view import case_position, open_detection_gap_count, threat_package_of
 
 AT = datetime(2026, 12, 13, 12, 0, tzinfo=UTC)
 UUID = "d5180942-4edf-4ae6-b992-552c967342e8"
@@ -51,6 +51,13 @@ def _event(kind: str, at: datetime, **kw: Any) -> SimpleNamespace:
 )
 def test_clean_header_text_drops_ids_and_internal_leads(raw: str, clean: str) -> None:
     assert clean_header_text(raw) == clean
+
+
+def test_open_detection_gap_count_counts_unanswered_gaps_only() -> None:
+    """Scope addition 4: the why-now reason 'N techniques ran undetected' counts the gaps with no answer."""
+    gaps = [{"key": "T1486"}, {"key": "T1070.004"}, {"key": "T1133", "answer": {"outcome": "fixed"}}]
+    assert open_detection_gap_count(gaps) == 2
+    assert open_detection_gap_count([]) == 0
 
 
 def test_an_internal_step_is_no_header_text() -> None:
