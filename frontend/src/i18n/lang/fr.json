@@ -20991,7 +20991,7 @@
   "next run {time}": "prochaine exécution {time}",
   "no run scheduled": "aucune exécution planifiée",
   "Sources and syncs": "Sources et synchronisations",
-  "Who feeds these sections: the platforms each sync reads or writes on a schedule, the agents and partners writing through the API, CSV imports and rows entered by hand.": "Qui alimente ces sections : les plateformes que chaque synchronisation lit ou écrit selon un planning, les agents et partenaires qui écrivent par l'API, les imports CSV et les lignes saisies à la main.",
+  "Who feeds these sections: the platforms each sync reads or writes on a schedule, the agents and partners writing through the API and CSV imports. Rows entered by hand are not a source: the filters of each inventory tab show them.": "Qui alimente ces sections : les plateformes que chaque synchronisation lit ou écrit selon un planning, les agents et partenaires qui écrivent par l'API et les imports CSV. Les lignes saisies à la main ne sont pas une source : les filtres de chaque onglet de l'inventaire les montrent.",
   "No source feeds these sections yet": "Aucune source n'alimente encore ces sections",
   "Add a source: pick a platform, the section it fills and its filters, preview the rows, then keep them in sync on a schedule.": "Ajoutez une source : choisissez une plateforme, la section qu'elle remplit et ses filtres, prévisualisez les lignes, puis synchronisez-les selon un planning.",
   "The rows could not be changed": "Les lignes n'ont pas pu être modifiées",
