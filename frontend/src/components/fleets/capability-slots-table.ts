@@ -181,6 +181,19 @@ export function customMembers(type: FleetCapabilityType): FleetCapabilityTypeMem
   return type.members.filter((member) => member.custom);
 }
 
+/**
+ * A capability the ticketing targets manage with nothing bound and nothing blocked (#5153): no
+ * target is declared, so the row reads Not configured and links to the targets, never a picker.
+ */
+export function managedNotConfigured(type: FleetCapabilityType): boolean {
+  return (
+    type.managed_by === "ticketing_targets" &&
+    type.choice.length === 0 &&
+    (type.blocked ?? []).length === 0 &&
+    type.members.every((member) => member.bound.length === 0)
+  );
+}
+
 /** Whether the reader may change the type at all: at least one member they may edit. */
 export function typeEditable(type: FleetCapabilityType): boolean {
   return type.members.some((member) => member.can_edit);

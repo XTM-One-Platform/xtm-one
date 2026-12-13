@@ -24473,7 +24473,7 @@
   "Ticket opened": "Ticket opened",
   "No ticket was opened": "No ticket was opened",
   "Open a ticket": "Open a ticket",
-  "Set in ticketing targets": "Set in ticketing targets",
+  "Set in CTEM settings > Response > Ticketing targets": "Set in CTEM settings > Response > Ticketing targets",
   "This repository": "This repository",
   "The repository the finding is on": "The repository the finding is on",
   "CTEM case sync target": "CTEM case sync target",

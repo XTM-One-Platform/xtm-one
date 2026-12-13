@@ -131,6 +131,20 @@ describe("FleetCapabilitySlotsCard", () => {
     expect(more).toHaveAttribute("aria-label", "ServiceNow · Sign-in not finished\nYouTrack · Not company-managed");
   });
 
+  it("a ticketing row with no target reads Not configured and links to the Response tab, never a picker (#5153)", () => {
+    api.types = [{ ...TICKETING_NONE, candidates: [JIRA], managed_by: "ticketing_targets" }];
+    render(false);
+    expect(screen.getByTestId("type-not-configured-ticketing")).toHaveTextContent("Not configured");
+    expect(screen.queryByText("None connected")).toBeNull();
+    const link = screen.getByRole("link", { name: "Set in CTEM settings > Response > Ticketing targets" });
+    expect(link.getAttribute("href")).toContain("card=ticketing_targets");
+    expect(screen.queryByRole("combobox", { name: "Fleet choice for Ticketing" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Connect one" })).toBeNull();
+    fireEvent.click(screen.getByText("Ticketing"));
+    expect(screen.queryByRole("combobox", { name: "Ticketing for Vuln Triage Analyst" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reset to fleet choice" })).toBeNull();
+  });
+
   it("resets a custom member to the fleet choice", () => {
     api.types = [TICKETING_CUSTOM];
     render(false);

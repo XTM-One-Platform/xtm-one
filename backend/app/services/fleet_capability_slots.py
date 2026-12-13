@@ -47,9 +47,10 @@ connected yet) is listed in ``blocked`` with its reason, and a type with
 nothing bound or bindable but something blocked reads ``not_usable``, never
 ``none_connected``.
 
-A capability can be managed elsewhere (#5153): the Ticketing slot follows the
-named ticketing targets of the organization (Response > Ticketing targets) once
-one is declared. Its bound set is written from the targets
+A capability can be managed elsewhere (#5153): the Ticketing slot always follows
+the ticketing targets of the organization (Response > Ticketing targets), the
+legacy single target counting as the default one; with no target it is managed
+with nothing bound (Not configured). Its bound set is written from the targets
 (``ctem_ticketing_targets.rebind_ticketing_capability``), it offers no candidate
 and a hand bind, unbind or set on it is refused (:func:`check_not_managed`).
 
@@ -293,7 +294,7 @@ def ticketing_target_integrations(ticketing: Any) -> list[str]:
     """The integration ids the ticketing targets file through, legacy default first, each once (#5153).
 
     *ticketing* is an ``organization_context.TicketingTarget``; an empty list
-    when none is declared, which leaves the Ticketing slot hand-bound as before.
+    when none is declared: the slot is still managed and reads Not configured.
     """
     if ticketing is None:
         return []
@@ -306,12 +307,12 @@ def ticketing_target_integrations(ticketing: Any) -> list[str]:
 
 
 def ticketing_managed(ticketing: Any) -> dict[str, ManagedSlot]:
-    """``{"ticketing": ManagedSlot}`` once a named target or a rule is declared (#5153), else ``{}``.
+    """``{"ticketing": ManagedSlot}`` always (#5153): the Ticketing slot follows the ticketing targets.
 
-    With the legacy single target alone nothing changes: the slot stays hand-bound.
+    The legacy single target counts as the default target. With no target at
+    all the slot is managed with nothing bound: the fleet row reads Not
+    configured and links to the targets, never a free bind.
     """
-    if ticketing is None or not (ticketing.targets or ticketing.rules):
-        return {}
     return {
         "ticketing": ManagedSlot(
             by=MANAGED_BY_TICKETING_TARGETS, integration_ids=tuple(ticketing_target_integrations(ticketing))
