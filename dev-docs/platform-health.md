@@ -147,10 +147,9 @@ alias for one minor release (section 2.3).
   `get_health_cycle` and `request_health_cycle`, plus `get_platform_health` (#2199), which
   answers the Platform Health page through its own routes (`health_overview`,
   `list_health_findings`) for the acting person, so the role scope is the page's, and the
-  alert email settings (recipients counted, never listed) to an administrator alone. The former `*_concierge_*` names stay in
-  `RENAMED_BUILTIN_FUNCTIONS` (`builtin_tool_aliases.py`): each definition declares them as
-  `ToolDefinition.aliases`, the executor runs them, and a stored `builtin_allowed_tools` or
-  deny list naming one keeps its meaning (`test_health_orchestrator_renames.py`). The
+  alert email settings (recipients counted, never listed) to an administrator alone. The former `*_concierge_*` names are
+  gone: no definition declares them and nothing runs them; migration `u5257bltnids01`
+  rewrote the stored `builtin_allowed_tools` and deny lists naming one. The
   evaluation tools follow the same path: `run_health_evaluation`, `get_health_evaluation` and
   `compare_health_runs`, formerly `run_concierge_evaluation`, `get_concierge_evaluation` and
   `compare_concierge_runs`; the MCP read-only list names both forms of the comparison
@@ -158,11 +157,8 @@ alias for one minor release (section 2.3).
 - Built-in tool group ids: `concierge_diagnosis`, `concierge_experiments`,
   `concierge_sandbox`, `concierge_orchestrator` and `concierge_evaluation` are now
   `health_diagnosis`, `health_experiments`, `health_sandbox`, `health_orchestrator` and
-  `health_evaluation`. The former ids stay accepted as [DEPRECATED] aliases in
-  `RENAMED_BUILTIN_GROUPS` (`builtin_tool_aliases.py`, a pure rename, unlike the merged
-  ids of `BUILTIN_GROUP_ALIASES`): an API call, an import or a `builtin_allowed_tools` key
-  naming one is stored under the current id (`canonical_builtin_selection`), never
-  advertised. Migration `h119healthgrp` rewrites `agents` and `assignments`
+  `health_evaluation`. A former id is refused at every
+  boundary with the valid ids (`validate_builtin_tool_ids`). Migration `h119healthgrp` rewrites `agents` and `assignments`
   (`builtin_tool_ids`, `builtin_allowed_tools`); its downgrade writes the former ids back
   (`test_health_group_renames.py`). The flow-run source marker `concierge_sandbox`
   (`SANDBOX_RUN_SOURCE`, stored on `flow_runs.trigger_context`) is not a group id and

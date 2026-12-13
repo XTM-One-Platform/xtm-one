@@ -37,7 +37,7 @@ from collections.abc import AsyncIterator
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -164,6 +164,15 @@ class WebChatSendRequest(BaseModel):
     # the stream closes at the turn's end, so a script reading to the end of
     # the stream never waits on one.
     supports_reply_suggestions: bool = False
+
+    @model_validator(mode="after")
+    def _builtin_ids_are_groups(self) -> WebChatSendRequest:
+        """A session's built-in selection names built-in groups only (#5257: no former id folds)."""
+        if self.builtin_tool_ids is not None:
+            from app.services.builtin_allowed_tools import validate_builtin_tool_ids
+
+            self.builtin_tool_ids = validate_builtin_tool_ids(self.builtin_tool_ids)
+        return self
 
     def frame(self) -> dict:
         return self.model_dump(exclude_none=True, exclude={"conversation_id"})

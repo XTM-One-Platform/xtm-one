@@ -89,8 +89,10 @@ logger = logging.getLogger(__name__)
 
 #: Built-in tools a newly created agent gets when it does not ask for a
 #: specific set. Single source of truth for ``create_agent`` and every import
-#: path, so an imported agent never silently lacks ``inspect_my_traces``.
-DEFAULT_BUILTIN_TOOL_IDS: tuple[str, ...] = ("inspect_my_traces",)
+#: path, so an imported agent never silently lacks its own traces
+#: (``inspect_my_traces``, in group ``observability``; reading another agent's
+#: traces stays a permission inside ``inspect_agent_traces``).
+DEFAULT_BUILTIN_TOOL_IDS: tuple[str, ...] = ("observability",)
 
 #: Native bundle versions this pipeline can read.
 SUPPORTED_BUNDLE_VERSIONS = (1, 2, 3)
@@ -131,6 +133,8 @@ def _require_importable(bundle: dict[str, Any]) -> dict[str, Any]:
             status_code=400, detail="Agent name is required in the export bundle"
         )
     _refuse_unwritable_text(bundle, agent_data)
+    # Refused before anything is written: an unknown built-in id (#5257).
+    _resolve_builtin_tool_ids(agent_data)
     return agent_data
 
 
@@ -520,7 +524,14 @@ def _resolve_builtin_tool_ids(agent_data: dict[str, Any]) -> list[str]:
     """
     declared = agent_data.get("builtin_tool_ids")
     if isinstance(declared, list):
-        return [str(item) for item in declared]
+        # An id that is no built-in group (a former id included) is refused
+        # with the valid ones, as the agents API does (#5257): nothing folds it.
+        from app.services.builtin_allowed_tools import BuiltinToolIdsError, validate_builtin_tool_ids
+
+        try:
+            return validate_builtin_tool_ids(declared)
+        except BuiltinToolIdsError as exc:
+            raise HTTPException(status_code=422, detail=f"Imported agent: {exc}") from exc
     return list(DEFAULT_BUILTIN_TOOL_IDS)
 
 
