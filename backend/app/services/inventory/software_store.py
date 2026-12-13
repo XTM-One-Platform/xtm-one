@@ -1365,11 +1365,15 @@ async def create_software(
     cpe: str = "",
     purl: str = "",
     version: str = "",
+    source: str = "manual",
 ) -> dict[str, Any]:
-    """Type a software by hand (``origin`` ``manual``); 409 when the vendor and product already exist.
+    """Declare a software (``origin`` ``manual``); 409 when the vendor and product already exist.
 
     *version*, when given, is the version the organization runs: stored as a
     version of the software (a hand-typed software keeps its typed versions).
+    *source* is who declared it: ``manual`` for a person, else the platform an
+    import read it from (``openaev``, #5261); no installation backs it either way,
+    so a rebuild keeps it.
     """
     product = _cut(product, 200)
     if not product:
@@ -1403,7 +1407,7 @@ async def create_software(
         cpe_override=_check_cpe(cpe),
         purl=_cut(purl, 500),
         origin="manual",
-        sources=["manual"],
+        sources=[_cut(source, 80).lower() or "manual"],
     )
     soft.name_key = _key(soft.name)[:300]
     _resolve(soft)
