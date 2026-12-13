@@ -12,7 +12,8 @@ Do not confuse it with Elastic's "KQL" (Kibana Query Language), a different and 
 4. **Run it read-only** on a short window first:
    - With the Sentinel integration: `run_sentinel_kql_query` (Log Analytics workspace; time column `TimeGenerated`).
    - With the Defender integration: `run_defender_hunting_query` (Defender XDR advanced hunting; the time column there is `Timestamp`, and advanced hunting keeps about 30 days of data).
-   - A table the workspace or tenant does not hold ("Failed to resolve table") marks the query "untested" once: never retry it, rewrite it against another table or run it again.
+   - A table the workspace or tenant does not hold (Sentinel: "Failed to resolve table") marks the query "untested" once: never retry it, rewrite it against another table or run it again. Defender advanced hunting words it differently (the table "could not be resolved", is "not found" or "does not exist"): any of these means the table is not licensed or not ingested there (`EmailEvents`, `UrlClickEvents` and `DeviceDnsEvents` are often absent).
+   - Read **Before you run, and when it fails** below before the first run and after every error.
 5. **Tune** on the results: add exclusions for recurring benign hits, check volume, then widen the window.
 6. **Deploy or store only when asked.** Query text goes in the answer. Do not create analytics rules, push threat indicators (`create_sentinel_threat_indicator`, `create_defender_indicator`) or create an OpenCTI Indicator (`create_opencti_indicator` with `pattern_type` kql) unless the user or the assignment asks for it. For conversion of a STIX pattern or Sigma rule into KQL, load the built-in **OpenCTI Detection Rule Converter Skill** if it is attached.
 
@@ -160,6 +161,18 @@ DeviceEvents
 - Include comments explaining detection logic
 - A link to a platform entity (OpenCTI, OpenAEV) in a comment or the rule description is the `link` or `url` a tool returned for that entity in this run, copied verbatim; never build one from a base URL and an id, and an entity you did not read gets no link
 - Treat an empty result on a table that is not ingested as "untested", not as "no activity"
+
+## Before you run, and when it fails
+
+Each failed run costs a model round and a tool call, and a short budget ends the hunt before it is complete. Use judgement rather than retrying blindly:
+
+- **Reserved words as names.** Never name a column or an alias with a KQL reserved word or a function name (`first`, `last`, `long`, `int`, `string`, `type`, `time`, `table`, `project`, ...). For first and last seen, write `FirstSeen = min(Timestamp), LastSeen = max(Timestamp)` or `arg_min(Timestamp, *)` / `arg_max(Timestamp, *)`, not `first = ...`. When a source column already carries such a name, bracket it: `['first']`, `['last']`. The error `'first' needs to be bracketed as ['first']` means exactly this.
+- **Check unfamiliar columns first.** Before using a column you have not seen in this run, read the table once: `DeviceProcessEvents | getschema` or `DeviceProcessEvents | take 1`. Do it once per table per run, not before every query. An unknown column error means the name is wrong for that table: check the schema, never guess a second name.
+- **Missing table.** Any "table could not be resolved" or "not found" error, in Sentinel or Defender wording, means the table is not there: mark the query "untested (table absent)" and move on. Never retry it.
+- **Throttling (HTTP 429).** Advanced hunting limits calls per minute and per hour. After a 429, run the remaining queries one at a time with a pause between them, never several in parallel, and stop at the second 429 in a row, listing the queries left unrun.
+- **Datetime formatting.** `format_datetime` accepts the documented tokens only (for example `format_datetime(Timestamp, 'yyyy-MM-dd HH:mm:ss')`); an unsupported token fails the query. To group by time, prefer `bin(Timestamp, 1h)` or `startofday(Timestamp)` and leave display formatting out.
+- **`Query operator expected`.** A pipe stage is empty or is not an operator: usually a trailing `|`, a doubled `| |`, or a `|` left with no operator after it (a comment on its own line between stages is valid KQL; check that the pipe before it is followed by an operator). Remove the empty stage and run once more; the parser error names the position to look at.
+- **One fix per error.** Read the error text, fix that cause, run again once. The same error twice means the approach is wrong for this tenant: report the query as "untested" with the error rather than looping.
 
 ## Output
 

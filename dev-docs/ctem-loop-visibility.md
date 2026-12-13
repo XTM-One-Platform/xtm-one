@@ -151,7 +151,9 @@ loop, and why".
   10 from it, so a closed case reads Close and feed back with how it closed; a
   stage after Prioritize the case went past without entering (no time in
   `reached`, e.g. Mobilize and Re-test of a case closed as not relevant) reads
-  "Skipped" with a neutral icon, never "Passed".
+  "Skipped" with a neutral icon, never "Passed". Validate counts as entered only
+  when a `validation` event was recorded on the case (#5355): a case that moved
+  past `analyzing` with no validation result reads Validate "Skipped".
   Without it (no case, a demo case for a non-administrator) the signal waits at
   Prioritize. Read-time only, one query per read, never on a list. A
   dedicated `GET .../loop` read is added only when a stage needs data neither

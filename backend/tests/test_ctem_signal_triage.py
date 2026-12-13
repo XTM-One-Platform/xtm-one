@@ -355,6 +355,31 @@ async def test_add_to_inventory_types_a_software_entity_never_a_profile_row(fake
     assert result["version"] is None and result["added"]["products"] == ["Grafana"]
 
 
+async def test_add_to_inventory_adds_an_asset_while_the_store_holds_more_software_than_a_typed_list(
+    fake_io, monkeypatch
+):
+    """#5269 review: the store's software (600, over the typed list's 500) never fails the asset's save."""
+    saved: list = []
+    many = [oc.SoftwareEntry(product=f"product-{i}") for i in range(600)]
+
+    async def _software_profile(_db, _org):
+        return None, oc.parse_profile({}).model_copy(update={"software": many})
+
+    async def _save(_db, profile, **kw):
+        saved.append(profile)
+        fake_io.extend(a.name for a in profile.assets_exposure)
+        return SimpleNamespace(version=3)
+
+    monkeypatch.setattr(oc, "software_profile", _software_profile)
+    monkeypatch.setattr(oc, "save_version", _save)
+    result = await store.add_to_inventory(
+        None, [_row(ref="langfuse.example.com")], organization_id="org", admin_id=None, actor="Ana"
+    )
+    assert result["version"] == 3 and result["added"]["assets"] == ["langfuse.example.com"]
+    assert [a.name for a in saved[0].assets_exposure] == ["langfuse.example.com"]
+    assert saved[0].software == []
+
+
 async def test_add_to_inventory_saves_nothing_when_every_subject_is_there(fake_io, monkeypatch):
     async def _current(_db, _org):
         # Before the records' import: the stored list is the truth (#5251 S4a reads it through current_profile).

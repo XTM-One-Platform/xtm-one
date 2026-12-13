@@ -203,7 +203,7 @@ class TestArtifacts:
         assert len(arts) == 1
         assert arts[0]["parts"][0] == {"text": "the answer"}
 
-    @pytest.mark.parametrize("version", ["1.0", "0.3"])
+    @pytest.mark.parametrize("version", ["1.0"])
     async def test_artifact_is_keyed_artifact_id_not_id(self, version):
         """Both versions require ``artifactId`` and label with ``name``.
 
@@ -221,38 +221,6 @@ class TestArtifacts:
         assert set(art) == {"artifactId", "name", "parts"}
         assert uuid.UUID(art["artifactId"])  # opaque, and a fresh one each time
 
-    async def test_completed_task_deserialises_for_a_v03_partner(self):
-        """The regression test that actually bites: a full v0.3 ``Task``.
-
-        Asserting on our own key names cannot catch a wrong key name, so the
-        shape is put through the reference v0.3 parser instead - which is
-        what a partner that asks for v0.3 reads it with.
-        """
-        from a2a.compat.v0_3 import types as v03
-
-        run = _Run("completed", result="the answer")
-        task = _Task(run_id=run.id)
-        arts = await task_svc.build_artifacts(
-            _DB([run]), task, _Agent(), "0.3"
-        )
-        parsed = v03.Task.model_validate(
-            {
-                "id": str(uuid.uuid4()),
-                "contextId": str(uuid.uuid4()),
-                "status": {"state": "completed"},
-                "artifacts": arts,
-            }
-        )
-        assert parsed.artifacts[0].artifact_id
-        assert parsed.artifacts[0].name == "result"
-
-    async def test_legacy_version_uses_the_legacy_part_shape(self):
-        run = _Run("completed", result="x")
-        arts = await task_svc.build_artifacts(
-            _DB([run]), _Task(run_id=run.id), _Agent(), "0.3"
-        )
-        assert arts[0]["parts"][0]["kind"] == "text"
-
 
 class TestCompletedTaskHistoryMirror:
     """v0.3 completed tasks mirror the result into ``history``.
@@ -262,25 +230,6 @@ class TestCompletedTaskHistoryMirror:
     whose answer lives only in artifacts renders to its user as the tool-call
     name, not the answer.
     """
-
-    async def test_v03_history_carries_the_result_and_deserialises(self):
-        from a2a.compat.v0_3 import types as v03
-
-        from app.api.v1.a2a_server import _render_task
-
-        run = _Run("completed", result="the answer")
-        rendered = await _render_task(
-            _DB([run, run]), _Task(run_id=run.id), _Agent(), "0.3"
-        )
-        parsed = v03.Task.model_validate(rendered)
-        assert parsed.history[0].role.value == "agent"
-        # Same parts in all three places: history and status.message are
-        # mirrors, never a second rendering that could drift from the
-        # artifact.
-        assert rendered["history"][0]["parts"] == rendered["artifacts"][0]["parts"]
-        assert rendered["history"][0]["parts"][0]["text"] == "the answer"
-        assert rendered["status"]["message"] == rendered["history"][0]
-        assert parsed.status.message.parts[0].root.text == "the answer"
 
     async def test_v1_task_mirrors_too_and_survives_the_reference_parser(self):
         """v1.0 mirrors the result exactly like v0.3 does.
@@ -532,21 +481,6 @@ class TestFailureDetail:
         run.error = "sqlalchemy error: SELECT secret FROM t"
         detail = await task_svc.failure_detail(_DB([run]), _Task(run_id=run.id))
         assert detail == "Task execution failed"
-
-    def test_status_message_deserialises_for_a_v03_partner(self):
-        """The failed task's stated cause must itself be a valid Message —
-        an unparseable explanation is worse than none."""
-        from a2a.compat.v0_3 import types as v03
-
-        status = v03.TaskStatus.model_validate(
-            {
-                "state": "failed",
-                "message": proto.status_message(
-                    "quota_exhausted: allowance spent", "0.3", message_id="m1"
-                ),
-            }
-        )
-        assert status.message.parts[0].root.text.startswith("quota_exhausted")
 
 
 class TestRetryAfterRejection:

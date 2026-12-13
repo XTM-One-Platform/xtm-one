@@ -113,11 +113,10 @@ CATEGORY_NAMES: tuple[str, ...] = tuple(category.name for category in CATEGORIES
 _BY_NAME = {category.name: category for category in CATEGORIES}
 
 
-#: The inventory and CTEM categories (#5188): read with their domain tools now (``get_inventory_summary``,
-#: ``search_assets``, ``search_software``, ``get_ctem_signals_settings``, ``get_ctem_cases_settings``), still
-#: answered by ``get_organization(category=...)`` for one release under a [DEPRECATED] pointer, never
-#: selected any more by an agent, an assignment or the platform (migration ``o5188orgcats01`` drops them
-#: from the stored selections). ``builtin_tools/ctem_settings.MOVED_CATEGORIES`` names each one's tool.
+#: The inventory and CTEM categories (#5188): read with their domain tools only (``get_inventory_summary``,
+#: ``search_assets``, ``search_software``, ``get_ctem_signals_settings``, ``get_ctem_cases_settings``);
+#: ``get_organization(category=...)`` refuses them like an unknown name (#5331), no index lists them and
+#: no selection names them (migration ``o5188orgcats01`` dropped them from the stored selections).
 DOMAIN_CATEGORIES: frozenset[str] = frozenset(
     {
         "assets_exposure",
@@ -391,105 +390,12 @@ def render_page(
     return "\n".join([head + ".", wrap_untrusted(json.dumps(page, ensure_ascii=False), "organization profile"), tail])
 
 
-def render_rows_page(
-    category: Category, rows: list[Any], *, total: int, query: str = "", offset: int = 0, limit: int = DEFAULT_PAGE
-) -> str:
-    """One page the database already cut (*total* rows match), read like :func:`render_page` (#2443)."""
-    from app.services.content_safety import wrap_untrusted
-
-    scope = f" matching {query.strip()!r}" if query.strip() else ""
-    if not total:
-        return f"Category {category.name} ({category.label}): no row{scope}. Do not guess it."
-    if not rows:
-        return f"Category {category.name} ({category.label}): offset {offset} is past the {total} rows{scope}."
-    nxt = offset + len(rows)
-    tail = (
-        f'More: get_organization(category="{category.name}"'
-        + (f", query={query.strip()!r}" if scope else "")
-        + f", offset={nxt}, limit={limit})."
-        if nxt < total
-        else "End of the category."
-    )
-    head = f"Category {category.name} ({category.label}): rows {offset + 1}-{nxt} of {total}{scope}."
-    return "\n".join([head, wrap_untrusted(json.dumps(rows, ensure_ascii=False), "organization profile"), tail])
-
-
-#: The ``field:value`` terms an agent's query on the assets category filters on (#1774): the
-#: CTEM Inventory list's filters (``organization_asset_store``), ``source`` and ``group`` included.
-ASSET_QUERY_FIELDS: tuple[str, ...] = (
-    "category",
-    "subcategory",
-    "criticality",
-    "internet_facing",
-    "os_family",
-    "source",
-    "group",
-)
-
-
-def split_asset_query(query: str) -> tuple[dict[str, list[str]], str]:
-    """``(filters, name text)`` of an assets query: ``os_family:windows source:intune web`` (#1774).
-
-    A ``field:value`` term on a known field is a filter (a repeated field ORs its values,
-    fields AND); every other word stays the free text (the name, os_family, os_version or owner, #2085).
-    """
-    filters: dict[str, list[str]] = {}
-    words: list[str] = []
-    for term in str(query or "").split():
-        name, sep, value = term.partition(":")
-        if sep and name.lower() in ASSET_QUERY_FIELDS and value:
-            filters.setdefault(name.lower(), []).append(value)
-        else:
-            words.append(term)
-    return filters, " ".join(words)
-
-
-def held_values_line(held: dict[str, list[str]] | None) -> str:
-    """``os_family holds: Linux, Windows.`` per filtered field, what a zero names so it is never silent (#2085)."""
-    parts = [f"{field} holds: {', '.join(values) if values else 'no value'}" for field, values in (held or {}).items()]
-    return " ".join(f"{part}." for part in parts)
-
-
-def render_asset_page(
-    rows: list[dict[str, Any]],
-    *,
-    total: int,
-    query: str,
-    offset: int,
-    limit: int,
-    held: dict[str, list[str]] | None = None,
-) -> str:
-    """One page of the merged CTEM Inventory assets as an agent reads it (#1774).
-
-    *held* (the values each field filter holds, :func:`organization_asset_store.held_values`) is named
-    when no row matched, so a filter on a value no asset carries says what the field does hold (#2085).
-    """
-    from app.services.content_safety import wrap_untrusted
-
-    scope = f" matching {query.strip()!r}" if query.strip() else ""
-    name = "assets_exposure (merged CTEM Inventory assets, one row per real asset)"
-    if not total:
-        values = held_values_line(held)
-        return f"Category {name}: no row{scope}." + (f" {values}" if values else "") + " Do not guess it."
-    if not rows:
-        return f"Category {name}: offset {offset} is past the {total} rows{scope}."
-    nxt = offset + len(rows)
-    tail = (
-        'More: get_organization(category="assets_exposure"'
-        + (f", query={query.strip()!r}" if scope else "")
-        + f", offset={nxt}, limit={limit})."
-        if nxt < total
-        else "End of the category."
-    )
-    head = f"Category {name}: rows {offset + 1}-{nxt} of {total}{scope}."
-    return "\n".join([head, wrap_untrusted(json.dumps(rows, ensure_ascii=False), "organization profile"), tail])
-
 
 def render_categories(counts: dict[str, int]) -> str:
     """What ``get_organization(category="*")`` answers: every category with its size."""
     lines = [
         "Organization context categories (read one by name, e.g. "
-        'get_organization(category="software"), narrow it with query=, page it with offset= and limit=, up to '
+        'get_organization(category="pirs"), narrow it with query=, page it with offset= and limit=, up to '
         f"{MAX_PAGE} rows a page):"
     ]
     if not available():
@@ -497,5 +403,9 @@ def render_categories(counts: dict[str, int]) -> str:
             "No organization context category on this platform: the profile is its identity alone "
             "(get_organization() reads it)."
         )
-    lines += [index_line(category, counts.get(category.name, 0)) for category in available()]
+    lines += [
+        index_line(category, counts.get(category.name, 0))
+        for category in available()
+        if category.name not in DOMAIN_CATEGORIES
+    ]
     return "\n".join(lines)

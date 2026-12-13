@@ -156,7 +156,6 @@ def build_timer_tools(
             input_schema={
                 "type": "object",
                 "properties": {"correlation_key": {"type": "string"}, "timer_id": {"type": "string"}},
-                "required": [],
             },
             source=_SOURCE,
             priority=0,
@@ -171,7 +170,6 @@ def build_timer_tools(
                     "key_prefix": {"type": "string"},
                     "limit": {"type": "integer"},
                 },
-                "required": [],
             },
             source=_SOURCE,
             priority=0,

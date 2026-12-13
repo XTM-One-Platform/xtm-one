@@ -1536,12 +1536,6 @@ async def _render_task(db, task, agent, version: str) -> dict:
         "status": status,
         "artifacts": artifacts,
     }
-    if proto.is_legacy(version):
-        # v0.3's ``message/send`` result is a Task-or-Message union that
-        # strict parsers (Foundry) discriminate by a REQUIRED ``kind``. The
-        # reference python SDK defaults it, which is how its round-trip tests
-        # pass without one — the wire still has to carry it.
-        rendered["kind"] = "task"
     if artifacts:
         # The completed result is ALSO mirrored into ``history`` and
         # ``status.message`` as an agent Message. Artifacts are where the

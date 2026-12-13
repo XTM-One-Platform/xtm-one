@@ -17,8 +17,6 @@ import pytest
 
 from app.a2a.client import credentials, delegation
 from app.a2a.protocol import (
-    DIALECT_JSONRPC_V03,
-    DIALECT_PROTO_V03,
     DIALECT_PROTO_V10,
     INSTANCE_METADATA_KEY,
     instance_metadata,
@@ -134,12 +132,11 @@ class TestTheWire:
 
 
 class TestTheMessageShape:
-    @pytest.mark.parametrize("dialect", [DIALECT_JSONRPC_V03, DIALECT_PROTO_V03, DIALECT_PROTO_V10])
-    def test_every_dialect_spells_metadata_on_the_message(self, dialect):
+    def test_the_message_spells_metadata_on_the_message(self):
         meta = instance_metadata(INSTANCE_ID, PLATFORM_NAME)
-        message = outbound_message("x", dialect=dialect, message_id="m-1", metadata=meta)
+        message = outbound_message("x", dialect=DIALECT_PROTO_V10, message_id="m-1", metadata=meta)
         assert message["metadata"] == meta
-        bare = outbound_message("x", dialect=dialect, message_id="m-1")
+        bare = outbound_message("x", dialect=DIALECT_PROTO_V10, message_id="m-1")
         assert "metadata" not in bare
 
     def test_the_identity_names_who_and_nothing_else(self):

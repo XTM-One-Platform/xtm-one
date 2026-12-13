@@ -522,6 +522,10 @@ export interface CtemCaseScenario {
   techniques_total?: number | null;
   techniques_playable?: number | null;
   techniques_missing?: number | null;
+  /** #5355: each kind of untested technique apart; `techniques_missing` sums them. */
+  techniques_no_payload?: number | null;
+  techniques_disabled?: number | null;
+  techniques_incompatible?: number | null;
   playable?: boolean | null;
   playable_tests?: string | null;
   at?: string | null;
@@ -682,8 +686,12 @@ interface CtemCaseScoping {
 export interface CtemCaseDetectionRule {
   /** The detection gap it was drafted for. */
   key: string | null;
-  /** Technique and language extension, unique on the case: the artifact's name. */
+  /** What the rule detects, its title and technique, unique on the case: the artifact's name. */
   filename: string;
+  /** The rule's own title (a Sigma `title:`), null when its text names none (#5363). */
+  title?: string | null;
+  /** The severity the rule declares (a Sigma `level:`), null when none. */
+  level?: string | null;
   language: string | null;
   text: string;
   technique: string | null;
@@ -716,6 +724,8 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   treatment_plan?: CtemCaseTreatmentPlan | null;
   /** The detection rules drafted on the case's detection gaps (#5194); absent on an older API. */
   detection_rules?: CtemCaseDetectionRule[];
+  /** #5284: the detection gaps with no answer yet (techniques a simulated attack ran undetected); absent on an older API. */
+  detection_gaps_open?: number;
   /** Null while nothing is priced; absent on an API older than #3068. */
   risk?: CtemCaseRisk | null;
   /** Post-quantum cases only: null before any suggestion; absent on an API older than #3879. */

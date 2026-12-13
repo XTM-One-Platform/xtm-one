@@ -810,6 +810,8 @@ CASE_STATE_STAGE: dict[str, str] = {
     "remediating": "mobilize",
     "validating": "retest",
 }
+#: The case event a validation result writes: without one the ``validate`` stage never ran (#5355).
+VALIDATION_EVENT_KIND = "validation"
 #: The loop stages after ``case opened``, in order (#4447).
 CASE_LOOP_STAGES: tuple[str, ...] = ("prioritize", "validate", "decide", "mobilize", "retest", "close")
 #: The resolution kinds that end the loop without a remediation: the close stage is a stop with its reason (#4447).
@@ -824,6 +826,9 @@ def case_progress(case: Any, events: list[Any]) -> dict[str, Any]:
     remediation: accepted risk, dismissed, not relevant). ``reached`` names when the case first entered the
     status of each stage, from its ``state`` events (``prioritize`` at the case's opening); a stage the
     case skipped has no time. Read-time only, nothing stored.
+
+    A stage is passed only when it ran (#5355): the case went past ``validate`` with no ``validation``
+    event recorded, so ``validate`` has no time and the trace reads it skipped, never passed.
     """
     from app.models.ctem_case import CLOSED_STATES, LEGACY_STATES
 
@@ -834,6 +839,7 @@ def case_progress(case: Any, events: list[Any]) -> dict[str, Any]:
         stage = "close" if target in CLOSED_STATES else CASE_STATE_STAGE.get(target)
         if stage is not None and stage not in reached:
             reached[stage] = _iso(event.at)
+    validated = any(e.kind == VALIDATION_EVENT_KIND for e in events)
     resolution = (
         case.resolution_kind if state == "resolved" else ("accepted_risk" if state == "accepted_risk" else None)
     )
@@ -846,6 +852,8 @@ def case_progress(case: Any, events: list[Any]) -> dict[str, Any]:
         stage = CASE_STATE_STAGE.get(state, "prioritize")
         status = "current"
         reached[stage] = _iso(getattr(case, "state_since", None)) or reached.get(stage)
+    if stage != "validate" and not validated:
+        reached.pop("validate", None)
     return {
         "stage": stage,
         "status": status,
@@ -872,7 +880,10 @@ async def signal_case_progress(db: AsyncSession, signal: CtemSignal, *, admin: b
     events = list(
         (
             await db.execute(
-                select(CtemCaseEvent).where(CtemCaseEvent.case_id == found.id, CtemCaseEvent.kind == "state")
+                select(CtemCaseEvent).where(
+                    CtemCaseEvent.case_id == found.id,
+                    CtemCaseEvent.kind.in_(("state", VALIDATION_EVENT_KIND)),
+                )
             )
         ).scalars()
     )

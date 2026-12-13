@@ -77,6 +77,12 @@ const GATE_CHIP_ICON: Record<GateChip, IconName> = {
   cancelled: "ban",
 };
 
+/**
+ * The chip of a decided gate on the case page (#5346, Sam 13 Dec 2026): a person's answer reads "Decision taken"
+ * whatever its meaning (the tone keeps it), a policy pass, an expiry or a withdrawal names its outcome.
+ */
+const DECIDED_CHIP: ReadonlySet<GateChip> = new Set(["answered", "approved", "rejected", "deferred"]);
+
 /** What an outcome means, one sentence per chip. @i18n-keys */
 const GATE_CHIP_MEANING = {
   waiting: "The case waits for this decision before the step runs.",
@@ -280,7 +286,6 @@ export function GateDecisionRecord({
   byLabel,
   applying = null,
   optionLabel: givenOptionLabel = null,
-  details: extraDetails = null,
   testId = "ctem-gate-record",
 }: {
   record: CtemCaseGateRecord;
@@ -295,8 +300,6 @@ export function GateDecisionRecord({
   title?: string;
   /** Who answered when the record does not name them (gateAnswererName, or the analyst's mark in OpenCTI). */
   byLabel?: string | null;
-  /** More facts for the Details panel (the options of a decided remediation decision). */
-  details?: React.ReactNode;
   testId?: string;
 }) {
   const { t_i18n, t_text, intl } = useFormatter();
@@ -465,7 +468,10 @@ export function GateDecisionRecord({
       </CaseDetailField>,
     );
   }
-  const hasDetails = facts.length > 0 || !!extraDetails;
+  // Details hold the record's own facts only, never the options a decided gate did not pick. A decided gate is the
+  // one-line "Decision taken" tile (#5346): no Details, no explaining sentence; the History dialog keeps the record.
+  const decided = !waiting;
+  const hasDetails = !decided && facts.length > 0;
 
   return (
     <div className="flex min-w-0 flex-col gap-1.5" data-testid={testId} data-status={status} data-chip={chip}>
@@ -485,7 +491,7 @@ export function GateDecisionRecord({
           )
         ) : (
           <ToneBadge tone={GATE_CHIP_TONE[chip]} icon={<CaseIcon name={GATE_CHIP_ICON[chip]} />} data-testid={`${testId}-status`}>
-            {t_i18n(GATE_CHIP_LABEL[chip])}
+            {DECIDED_CHIP.has(chip) ? t_i18n("Decision taken") : t_i18n(GATE_CHIP_LABEL[chip])}
           </ToneBadge>
         )}
         {summary && (
@@ -506,32 +512,26 @@ export function GateDecisionRecord({
           </span>
         )}
       </div>
-      {comment && (
+      {comment && (!decided || freeText) && (
         <blockquote className="whitespace-pre-line border-l-2 border-elevation-subtle pl-2 italic" data-testid={`${testId}-comment`}>
           {comment}
         </blockquote>
       )}
-      {freeTextComment && (
+      {freeTextComment && !decided && (
         <blockquote className="whitespace-pre-line border-l-2 border-elevation-subtle pl-2 italic" data-testid={`${testId}-extra-comment`}>
           {freeTextComment}
         </blockquote>
       )}
       {/* Being applied, the waiting sentences are no longer true (#2746); a decided or passed gate reads from its line (#4126). */}
-      {explained && (waiting || nextSentence) && (
+      {explained && waiting && (
         <div className="flex min-w-0 flex-col gap-0.5 text-default-secondary" data-testid={`${testId}-explain`}>
           {waiting && <p data-testid={`${testId}-meaning`}>{t_i18n(GATE_CHIP_MEANING[chip])}</p>}
           {nextSentence && <p data-testid={`${testId}-what-next`}>{t_i18n(nextSentence)}</p>}
         </div>
       )}
-      {answered && !record.recorded_on_case && (
-        <p className="content-compact text-default-secondary" data-testid={`${testId}-pending`}>
-          {t_i18n("Recorded on the case: pending")}
-        </p>
-      )}
       {hasDetails && (
         <CaseDetailsDisclosure toggleTestId={`${testId}-details-toggle`} panelTestId={`${testId}-details`}>
-          {facts.length > 0 && <dl className="flex min-w-0 flex-col gap-1">{facts}</dl>}
-          {extraDetails}
+          <dl className="flex min-w-0 flex-col gap-1">{facts}</dl>
         </CaseDetailsDisclosure>
       )}
     </div>
