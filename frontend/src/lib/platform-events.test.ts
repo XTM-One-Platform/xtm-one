@@ -8,6 +8,9 @@ import {
   platformEventConfig,
   platformEventDraft,
   platformEventFamily,
+  platformEventFamilyLabel,
+  platformEventLabel,
+  platformEventMeaning,
   platformFilterFromRows,
   platformFilterRows,
   platformWatchState,
@@ -21,6 +24,16 @@ test("an event's family is its name up to the first dot", () => {
   assert.equal(platformEventFamily("work_item.note_added"), "work_item");
   assert.equal(platformEventFamily("video.render.finished"), "video");
   assert.equal(platformEventFamily("plain"), "plain");
+});
+
+test("an event reads as a label, a one-line meaning and a family name, never its key (#5300)", () => {
+  assert.equal(platformEventLabel("work_item.past_due"), "Work item past due");
+  const meaning = platformEventMeaning("work_item.past_due");
+  assert.equal(meaning, "An open work item passed its due date.");
+  assert.doesNotMatch(meaning ?? "", /\.py|#\d|_/);
+  assert.equal(platformEventFamilyLabel("ctem_case.opened"), "CTEM cases");
+  assert.equal(platformEventMeaning("unknown.event"), null);
+  assert.equal(platformEventFamilyLabel("unknown.event"), null);
 });
 
 test("a stored filter reads back as one row per field", () => {
