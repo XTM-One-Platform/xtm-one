@@ -83,6 +83,19 @@ export function useAssetGroupOwner(groupId: string | undefined) {
   });
 }
 
+/** The owners set on the asset groups of one list page, keyed by group id (`null`: none set; one call, at most 500 ids). */
+export function useAssetGroupOwners(groupIds: readonly string[]) {
+  const ids = [...groupIds].sort();
+  return useQuery<{ items: Record<string, (OwnerLabel & { origin?: string }) | null> }>({
+    queryKey: [...OWNERS_KEY, "groups", ids],
+    queryFn: () => api.post("/inventory/asset-groups/owners", { group_ids: ids.slice(0, 500) }),
+    enabled: ids.length > 0,
+    // An optional read beside the table: a failure leaves the page and the cell says the owner is unknown.
+    throwOnError: false,
+    retry: 1,
+  });
+}
+
 /** Set or clear the owner of an asset (by id) or an asset group (by id); administrators only. */
 export function useSetOwner() {
   const qc = useQueryClient();

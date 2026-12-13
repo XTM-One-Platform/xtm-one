@@ -149,7 +149,10 @@ the readers move to the references.
 Reading and setting it: `POST /organization-context/assets/owners/effective` `{asset_ids}` (at most 500, any
 inventory reader) answers each asset's effective owner with its origin (`asset`, `asset_group` with `via_group`,
 `default`) and its contributors, each named (a person's full name and email, a team's name and member count);
-`GET /organization-context/asset-groups/{id}/owner` answers the owner set on a group. An administrator sets or clears
+`GET /organization-context/asset-groups/{id}/owner` answers the owner set on a group, and
+`POST /organization-context/asset-groups/owners` `{group_ids}` (at most 500, any inventory reader) the owner set on
+each group of a list page (`null` when none), which the Asset groups list shows, exports, sorts and searches (#5310):
+the owner text a source synced on a group is a suggestion only, never shown as its owner. An administrator sets or clears
 one with `PUT /organization-context/assets/{id}/owner` (the asset by its id) or
 `PUT /organization-context/owners/{asset|asset_group}/{key}`, body `{user_id}` or `{group_id}` (empty clears). CTEM >
 Inventory shows the effective owner and its origin in the Owner column and on the asset and asset group pages for
