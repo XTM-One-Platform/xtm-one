@@ -37,6 +37,7 @@ LEGACY = {
     "risk_appetite": {"annual_loss_threshold": 2000000.0, "approval_threshold": None},
     "loaded_hourly_rate": None,
     "currency": "EUR",
+    "ticketing": {"integration": "", "project": ""},
 }
 
 
@@ -55,7 +56,7 @@ def _row(profile: dict, version: int = 4):
 
 def test_a_legacy_profile_reads_back_identical_through_the_legacy_dump():
     profile = oc.parse_profile(LEGACY)
-    assert oc.legacy_dump(profile) == LEGACY
+    assert oc.agent_dump(profile) == LEGACY
 
 
 def test_the_new_parts_default_to_nothing_on_a_legacy_profile():
@@ -98,13 +99,13 @@ def test_the_agent_block_of_a_legacy_profile_carries_no_new_text():
 def test_a_legacy_profile_has_no_posture_target_and_dumps_as_before():
     profile = oc.parse_profile(LEGACY)
     assert profile.posture_target is None
-    assert "posture_target" not in oc.legacy_dump(profile)
+    assert "posture_target" not in oc.agent_dump(profile)
 
 
 def test_the_posture_target_is_a_score_and_stays_out_of_the_agent_block():
     profile = oc.parse_profile({**LEGACY, "posture_target": 75})
     assert profile.posture_target == 75
-    assert oc.legacy_dump(profile) == LEGACY
+    assert oc.agent_dump(profile) == LEGACY
     assert "posture_target" not in oc.render_for_agent(_row({**LEGACY, "posture_target": 75}))
     assert "posture_target" not in dict(oc.CONTRACT_FIELDS)
     assert oc.missing_fields(profile) == oc.missing_fields(oc.parse_profile(LEGACY))
@@ -384,7 +385,7 @@ def test_the_csv_merge_upserts_by_name_keeps_other_rows_and_adds_the_links():
     assert merged.assets_exposure[1].owner == ""
     assert merged.primary_assets[0].asset_names == ["web-1"]
     assert imp.check_links(merged) == []
-    assert oc.legacy_dump(merged)["software"] == LEGACY["software"]
+    assert oc.agent_dump(merged)["software"] == LEGACY["software"]
 
 
 @pytest.mark.parametrize(

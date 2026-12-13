@@ -29,7 +29,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization import ORGANIZATION_CRITICALITIES, ORGANIZATION_RELATIONSHIPS, Organization
-from app.models.organization_context import OrganizationProfileRecord
+from app.models.organization_profile import OrganizationProfileRecord
 from app.services.organization import profile as org_context
 
 #: The argument of ``get_organization`` that lists the tracked organizations.
@@ -143,11 +143,6 @@ async def ensure_primary(db: AsyncSession, *, name: str = "") -> Organization:
         if primary is None:
             raise
         return primary
-    # #5258: the Default ticket behaviour is seeded with the organization, empty (no ticket until set).
-    from app.services.ctem_ticket_behaviors import ensure_default
-
-    async with db.begin_nested():
-        await ensure_default(db, created.id)
     return created
 
 

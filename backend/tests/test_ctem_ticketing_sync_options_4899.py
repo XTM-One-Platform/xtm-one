@@ -1,9 +1,9 @@
 """The CTEM case sync card reads the Jira fields and assignable users it offers (#4899).
 
-``POST /cases/ticket-behaviors/sync-options`` (#5258) answers the create-screen
+``GET /organization-context/ticketing/sync-options`` answers the create-screen
 custom fields with their values, the assignable users matching a search and the
-stored assignee's display name, on the behaviour being edited; ServiceNow answers
-its provider only, so the dialog shows neither control.
+stored assignee's display name, on the target being edited; ServiceNow answers
+its provider only, so the card shows neither control.
 """
 
 from __future__ import annotations
@@ -12,10 +12,10 @@ from typing import Any
 
 import pytest
 
-from app.api.v1 import ticket_behaviors as api
+from app.api.v1 import organization_profile as api
 from app.services import ctem_ticketing as tk
-from app.services.ctem_ticket_behaviors import TicketBehaviorFields
-from app.services.organization.profile import TicketingSync
+from app.services.organization import profile as org_context
+from app.services.organization.profile import OrganizationProfile, TicketingSync, TicketingTarget
 
 SEVERITY = "customfield_10049"
 LEVELS = ["0 - Urgent impact", "1 - Major impact", "2 - Medium impact", "3 - Low impact"]
@@ -52,8 +52,10 @@ def _jira() -> tuple[tk.JiraAdapter, list[tuple[str, str, dict]]]:
     return adapter, calls
 
 
-def _profile(**sync: Any) -> TicketBehaviorFields:
-    return TicketBehaviorFields(integration="jira-main", project="ITS", sync=TicketingSync(**sync))
+def _profile(**sync: Any) -> OrganizationProfile:
+    return OrganizationProfile(
+        ticketing=TicketingTarget(integration="jira-main", project="ITS", sync=TicketingSync(**sync))
+    )
 
 
 @pytest.mark.asyncio
@@ -79,7 +81,7 @@ async def test_assignable_users_not_read_answer_none():
 async def test_jira_options_carry_the_fields_the_users_and_the_assignee_name(monkeypatch):
     adapter, _calls = _jira()
 
-    async def _adapter_for(_db, *, target=None, repository=""):
+    async def _adapter_for(_db, _profile):
         return adapter
 
     monkeypatch.setattr(tk, "adapter_for", _adapter_for)
@@ -96,7 +98,7 @@ async def test_servicenow_offers_neither_control(monkeypatch):
     class _ServiceNow:
         provider = "servicenow"
 
-    async def _adapter_for(_db, *, target=None, repository=""):
+    async def _adapter_for(_db, _profile):
         return _ServiceNow()
 
     monkeypatch.setattr(tk, "adapter_for", _adapter_for)
@@ -105,11 +107,11 @@ async def test_servicenow_offers_neither_control(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_no_target_answers_the_reason(monkeypatch):
-    async def _adapter_for(_db, *, target=None, repository=""):
+    async def _adapter_for(_db, _profile):
         return tk.NOT_CONNECTED
 
     monkeypatch.setattr(tk, "adapter_for", _adapter_for)
-    assert await tk.sync_field_options(None, TicketBehaviorFields(), "") == {
+    assert await tk.sync_field_options(None, OrganizationProfile(), "") == {
         "provider": None,
         "reason": tk.NOT_CONNECTED,
         "reason_code": "not_connected",
@@ -129,7 +131,7 @@ async def test_no_target_answers_the_reason(monkeypatch):
 async def test_a_refused_adapter_names_the_cause_the_card_acts_on(monkeypatch, reason, code):
     """UX r1 B2 of #4918: the card says the cause (an unauthorized integration) and its fix."""
 
-    async def _adapter_for(_db, *, target=None, repository=""):
+    async def _adapter_for(_db, _profile):
         return reason
 
     monkeypatch.setattr(tk, "adapter_for", _adapter_for)
@@ -144,7 +146,7 @@ async def test_jira_metadata_not_read_answers_unread(monkeypatch):
     async def _none(*_args, **_kwargs):
         return None
 
-    async def _adapter_for(_db, *, target=None, repository=""):
+    async def _adapter_for(_db, _profile):
         return adapter
 
     adapter.field_options = _none  # type: ignore[method-assign]
@@ -155,18 +157,24 @@ async def test_jira_metadata_not_read_answers_unread(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_the_route_reads_the_behaviour_being_edited(monkeypatch):
-    seen: list[TicketBehaviorFields] = []
+async def test_the_route_reads_the_target_being_edited(monkeypatch):
+    seen: list[OrganizationProfile] = []
 
-    async def _options(_db, target, query):
-        seen.append(target)
+    async def _current(_db):
+        return None, _profile(record_type="Task", assignee=ACCOUNT)
+
+    async def _options(_db, profile, query):
+        seen.append(profile)
         return {"provider": "jira", "fields": {}, "users": [], "assignee_name": None}
 
+    monkeypatch.setattr(org_context, "current_profile", _current)
     monkeypatch.setattr(tk, "sync_field_options", _options)
-    edited = TicketBehaviorFields(integration="jira-other", project="OPS", sync=TicketingSync(record_type="Bug"))
-    answer = await api.ticket_behavior_sync_options(body=edited, q="ada", db=None, _admin=None)
+    answer = await api.get_ticketing_sync_options(
+        integration="jira-other", project="OPS", record_type="Bug", assignee="", q="ada", db=None, _admin=None
+    )
     assert answer.provider == "jira"
-    assert (seen[0].integration, seen[0].project, seen[0].sync.record_type, seen[0].sync.assignee) == (
+    edited = seen[0].ticketing
+    assert (edited.integration, edited.project, edited.sync.record_type, edited.sync.assignee) == (
         "jira-other",
         "OPS",
         "Bug",
