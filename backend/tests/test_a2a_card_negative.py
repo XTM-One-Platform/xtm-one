@@ -142,7 +142,13 @@ class TestVersionRejection:
         c = _client(monkeypatch, results=[], exposure=None)
         r = c.get(CARD.format("tok"), headers={"A2A-Version": "9.9"})
         assert r.status_code == 400
-        assert "1.0" in r.json()["detail"] and "0.3" in r.json()["detail"]
+        assert "1.0" in r.json()["detail"] and "0.3" not in r.json()["detail"]
+
+    def test_the_removed_v03_is_refused(self, monkeypatch):
+        """#5257: a card fetch declaring 0.3 is refused like any unknown version."""
+        c = _client(monkeypatch, results=[], exposure=None)
+        r = c.get(CARD.format("tok"), headers={"A2A-Version": "0.3"})
+        assert r.status_code == 400
 
 
 class TestSuccessPath:
@@ -160,10 +166,8 @@ class TestSuccessPath:
         body = c.get(CARD.format("tok")).json()
         assert body["protocolVersion"] == "1.0"
         assert body["supportedInterfaces"][0]["protocolBinding"] == "JSONRPC"
-        # And the v0.3 names beside them - the platforms fetching this way
-        # do not share one parser.
-        assert body["url"] == body["supportedInterfaces"][0]["url"]
-        assert body["preferredTransport"] == "JSONRPC"
+        # No v0.3 name beside them (#5257).
+        assert "url" not in body and "preferredTransport" not in body
 
 
 class TestNoEnumeration:

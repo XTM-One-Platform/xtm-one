@@ -97,7 +97,7 @@ def _client(monkeypatch, *, exposure, preauth_exc=None, client_exc=None):
     return partner_client(app)
 
 
-def _rpc(c, card_token="tok", *, method="tasks/get", params=None, req_id="r1"):  # noqa: S107
+def _rpc(c, card_token="tok", *, method="GetTask", params=None, req_id="r1"):  # noqa: S107
     return c.post(
         f"/a2a/{card_token}/jsonrpc",
         json={
@@ -344,7 +344,7 @@ class TestQuotaGateAtSubmission:
 
         r = _rpc(
             c,
-            method="message/send",
+            method="SendMessage",
             params={"message": {"messageId": "m1", "parts": [{"text": "hi"}]}},
         )
         body = r.json()
@@ -377,7 +377,7 @@ class TestPlatformKeyRefusalIsAccountable:
 
         r = c.post(
             "/a2a/tok/jsonrpc",
-            json={"jsonrpc": "2.0", "id": "r1", "method": "tasks/get"},
+            json={"jsonrpc": "2.0", "id": "r1", "method": "GetTask"},
             headers={"Authorization": "Bearer fcp-secret-key"},
         )
         # The RESPONSE is the same uniform 401 every refusal gets…

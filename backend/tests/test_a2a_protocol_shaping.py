@@ -37,9 +37,14 @@ class TestVersionNegotiation:
         assert proto.negotiate_version("") == proto.PROTOCOL_VERSION_1_0
         assert proto.negotiate_version("   ") == proto.PROTOCOL_VERSION_1_0
 
-    @pytest.mark.parametrize("declared", ["1.0", "0.3"])
-    def test_declared_version_is_honoured(self, declared):
-        assert proto.negotiate_version(declared) == declared
+    def test_declared_version_is_honoured(self):
+        assert proto.negotiate_version("1.0") == "1.0"
+
+    @pytest.mark.parametrize("declared", ["0.3", "0.3.0"])
+    def test_the_removed_v03_is_refused(self, declared):
+        # #5257: no legacy; a v0.3 caller is refused like any unknown version.
+        with pytest.raises(proto.UnsupportedVersionError):
+            proto.negotiate_version(declared)
 
     def test_patch_level_resolves_to_major_minor(self):
         assert proto.negotiate_version("1.0.1") == "1.0"
@@ -47,7 +52,7 @@ class TestVersionNegotiation:
     def test_unrecognised_version_raises_naming_supported(self):
         with pytest.raises(proto.UnsupportedVersionError) as exc:
             proto.negotiate_version("9.9")
-        assert "1.0" in str(exc.value) and "0.3" in str(exc.value)
+        assert "1.0" in str(exc.value) and "0.3" not in str(exc.value)
 
 
 class TestStateMapping:
@@ -90,10 +95,6 @@ class TestStateMapping:
         valid = {member.value for member in v03.TaskState}
         for state in proto.A2AState:
             assert state.value in valid
-
-    def test_v03_wire_spelling_is_the_enum_value(self):
-        for state in proto.A2AState:
-            assert proto.state_wire(state, "0.3") == state.value
 
     @pytest.mark.parametrize("state", list(proto.A2AState))
     def test_v1_wire_spelling_survives_the_reference_parser(self, state):
@@ -143,14 +144,12 @@ class TestPartShaping:
         # spelling, silently tolerated by the python SDK and rejected by
         # Foundry's strict parser.
         assert proto.text_part("hi", "1.0") == {"text": "hi"}
-        assert proto.text_part("hi", "0.3") == {"kind": "text", "text": "hi"}
 
     def test_data_part_uses_the_proto_field_name(self):
         # ``structuredData`` is a pre-donation draft spelling that appears in
         # no v1.0 proto field; the reference parser rejects it. Inbound
         # tolerance for it (below) is deliberate; emitting it was a bug.
         assert proto.data_part({"a": 1}, "1.0") == {"data": {"a": 1}}
-        assert proto.data_part({"a": 1}, "0.3") == {"kind": "data", "data": {"a": 1}}
 
     def test_file_part_v1_is_the_flat_proto_shape(self):
         # v1.0's Part has flat ``url`` + ``filename`` fields — the nested
@@ -161,10 +160,6 @@ class TestPartShaping:
             "filename": "f.txt",
         }
         assert proto.file_part("https://x/f", None, "1.0") == {"url": "https://x/f"}
-        assert proto.file_part("https://x/f", "f.txt", "0.3") == {
-            "kind": "file",
-            "file": {"uri": "https://x/f", "name": "f.txt"},
-        }
 
     @pytest.mark.parametrize(
         "part",
@@ -206,24 +201,17 @@ class TestMethodVocabulary:
     @pytest.mark.parametrize(
         "method,op,version",
         [
-            ("message/send", "send", "0.3"),
-            ("tasks/get", "get", "0.3"),
-            ("tasks/cancel", "cancel", "0.3"),
             ("SendMessage", "send", "1.0"),
             ("GetTask", "get", "1.0"),
             ("CancelTask", "cancel", "1.0"),
         ],
     )
-    def test_both_vocabularies_resolve(self, method, op, version):
+    def test_the_v1_vocabulary_resolves(self, method, op, version):
         assert proto.resolve_method(method) == (op, version)
 
     @pytest.mark.parametrize(
         "method,op,version",
         [
-            ("message/send", "send", "0.3"),
-            ("tasks/get", "get", "0.3"),
-            ("tasks/cancel", "cancel", "0.3"),
-            ("tasks/pushNotificationConfig/set", "push_set", "0.3"),
             ("SendMessage", "send", "1.0"),
             ("GetTask", "get", "1.0"),
             ("CancelTask", "cancel", "1.0"),
@@ -233,10 +221,31 @@ class TestMethodVocabulary:
     def test_a_caller_names_what_a_server_resolves(self, method, op, version):
         # The inverse direction, over the same table: what this platform
         # SENDS for an operation is what its own surface reads back as that
-        # operation. A v0.3 partner is kept working by the 0.3 half.
+        # operation.
         assert proto.method_for(op, version) == method
 
-    @pytest.mark.parametrize("version", ["0.3.0", "1.0.4"])
+    @pytest.mark.parametrize(
+        "method",
+        [
+            "message/send",
+            "tasks/get",
+            "tasks/cancel",
+            "tasks/pushNotificationConfig/set",
+            "tasks/pushNotificationConfig/get",
+            "tasks/pushNotificationConfig/list",
+            "tasks/pushNotificationConfig/delete",
+        ],
+    )
+    def test_the_removed_v03_methods_are_refused(self, method):
+        # #5257: the v0.3 vocabulary is gone; it resolves to nothing, so the
+        # server answers UnsupportedOperationError.
+        assert proto.resolve_method(method) is None
+
+    def test_no_v03_vocabulary_is_sent(self):
+        with pytest.raises(ValueError, match="vocabulary for version"):
+            proto.method_for("send", "0.3")
+
+    @pytest.mark.parametrize("version", ["1.0.4"])
     def test_a_patch_level_selects_its_own_vocabulary(self, version):
         # Normalised like every other comparison, or a stored ``0.3.0`` sends
         # a v0.3 partner ``SendMessage`` and collects -32601 on every call.
@@ -267,7 +276,7 @@ class TestMethodVocabulary:
 
 
 class TestBlockingFlag:
-    """Opposite polarities: v0.3 opts IN to blocking, v1.0 opts OUT of it."""
+    """v1.0 opts OUT of blocking."""
 
     @pytest.mark.parametrize(
         "method,op",
@@ -280,13 +289,6 @@ class TestBlockingFlag:
         resolved = proto.resolve_method(method)
         assert resolved is not None, method
         assert resolved[0] == op
-    def test_v03_defaults_to_non_blocking(self):
-        assert proto.blocking_requested(None, "0.3") is False
-        assert proto.blocking_requested({}, "0.3") is False
-
-    def test_v03_blocking_is_an_explicit_opt_in(self):
-        assert proto.blocking_requested({"blocking": True}, "0.3") is True
-
     def test_v1_defaults_to_blocking(self):
         assert proto.blocking_requested(None, "1.0") is True
         assert proto.blocking_requested({}, "1.0") is True
@@ -298,14 +300,11 @@ class TestBlockingFlag:
 
     def test_a_malformed_configuration_falls_back_to_the_default(self):
         assert proto.blocking_requested("nonsense", "1.0") is True
-        assert proto.blocking_requested(["nonsense"], "0.3") is False
 
 
 class TestMessageShaping:
-    def test_agent_role_is_spelled_per_version(self):
-        legacy = proto.agent_message([], "0.3", message_id="m")
+    def test_agent_role_is_the_v1_spelling(self):
         modern = proto.agent_message([], "1.0", message_id="m")
-        assert legacy["role"] == "agent" and legacy["kind"] == "message"
         assert modern["role"] == "ROLE_AGENT" and "kind" not in modern
 
     def test_v1_agent_message_survives_the_reference_parser(self):
@@ -330,10 +329,6 @@ class TestMessageShaping:
 
 
 class TestSendResultEnvelope:
-    def test_v03_result_is_the_task_itself(self):
-        task = {"id": "t", "kind": "task"}
-        assert proto.send_result(task, "0.3") is task
-
     def test_v1_result_wraps_the_task_in_the_response_oneof(self):
         """``SendMessageResponse`` is a proto oneof — the reference client
         refuses a bare task, which is how the missing envelope surfaced."""

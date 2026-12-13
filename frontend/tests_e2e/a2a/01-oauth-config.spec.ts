@@ -667,8 +667,8 @@ test.describe.serial('A2A OAuth configuration, both directions', () => {
       // A key the response model does not declare is dropped by Pydantic with
       // every backend test still passing, and the symptom is a blank panel
       // rather than an error — so the served shape is what has to be pinned.
-      expect(operations).toContain('tasks/pushNotificationConfig/set');
-      expect(operations).toContain('tasks/pushNotificationConfig/delete');
+      expect(operations).toContain('CreateTaskPushNotificationConfig');
+      expect(operations).toContain('DeleteTaskPushNotificationConfig');
       expect(operations).toHaveLength(7);
       expect((item?.a2a_inbound_agent_tools ?? []).map((t) => t.name)).toEqual(['ask_the_caller']);
       expect((item?.a2a_outbound_exposed ?? []).map((t) => t.name)).toEqual([

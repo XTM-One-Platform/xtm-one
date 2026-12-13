@@ -300,7 +300,7 @@ class TestTheContinuationRoute:
             json={
                 "jsonrpc": "2.0",
                 "id": "r1",
-                "method": "message/send",
+                "method": "SendMessage",
                 "params": {
                     "contextId": str(uuid.uuid4()),
                     "message": {"messageId": "m1", "parts": [{"text": "hi"}]},
