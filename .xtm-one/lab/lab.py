@@ -1186,7 +1186,6 @@ LAB_ORG_COMPLETE_PROFILE = {
     "software": [dict(entry) for entry in LAB_ORG_TECH_STACK],
     "pir_ids": ["5b1e0c3a-7d2f-4e61-9a10-000000000001"],
     "risk_appetite": {"approval_threshold": 50000},
-    "ticketing": {"integration": "jira", "project": "SEC"},
 }
 
 #: ``LAB_CTEM_STALE`` values: ``on`` stores the CTEM briefing, stage assessments and cyber posture past their windows

@@ -31,7 +31,6 @@ const BASE: ProfileForm = {
   approval_threshold: "",
   loaded_hourly_rate: "",
   currency: "EUR",
-  ticketing: { integration: "", project: "" },
 };
 
 function Harness({
