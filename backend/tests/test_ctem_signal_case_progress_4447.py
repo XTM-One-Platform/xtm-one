@@ -29,8 +29,9 @@ def _moves(*targets: str) -> list[SimpleNamespace]:
 
 
 def test_an_open_case_waiting_on_a_decision_places_the_signal_at_decide() -> None:
+    validation = SimpleNamespace(kind="validation", to_value="exposed", at=OPENED + timedelta(days=1, hours=1))
     progress = signals.case_progress(
-        _case("waiting_decision", since=OPENED + timedelta(days=2)), _moves("analyzing", "waiting_decision")
+        _case("waiting_decision", since=OPENED + timedelta(days=2)), [*_moves("analyzing", "waiting_decision"), validation]
     )
     assert (progress["stage"], progress["status"], progress["case_state"]) == ("decide", "current", "waiting_decision")
     assert progress["resolution_kind"] is None
@@ -72,6 +73,18 @@ def test_a_new_case_waits_at_prioritize_and_a_legacy_status_reads_as_its_new_nam
     assert signals.case_progress(_case("new", since=OPENED), [])["stage"] == "prioritize"
     legacy = signals.case_progress(_case("in_progress"), _moves("in_progress"))
     assert (legacy["stage"], legacy["case_state"]) == ("mobilize", "remediating")
+
+
+def test_validate_with_no_validation_recorded_is_skipped_never_passed_5355() -> None:
+    """#5355: a case past Validate with no validation result never reads "Validate: Passed"."""
+    progress = signals.case_progress(
+        _case("waiting_decision", since=OPENED + timedelta(days=2)), _moves("analyzing", "waiting_decision")
+    )
+    assert progress["stage"] == "decide"
+    assert "validate" not in progress["reached"]
+    # A case waiting at Validate keeps its time there: the stage is current, not passed.
+    waiting = signals.case_progress(_case("analyzing"), _moves("analyzing"))
+    assert waiting["stage"] == "validate" and "validate" in waiting["reached"]
 
 
 def test_other_history_events_never_move_a_stage() -> None:

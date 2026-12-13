@@ -8,7 +8,7 @@
  * (#1810): an old reference that carries `safe_mode` is stored as written and
  * not rendered. Pure: the case page draws these, nothing here reads the network.
  */
-import type { CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
+import type { CtemCaseScenario, CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
 
 /** Gate A: the decision to launch an OpenAEV validation (`builtin_fleet_docs` CTEM catalog). */
 export const VALIDATION_GATE = "ctem.validation.non_readonly";
@@ -34,6 +34,25 @@ export function latestValidations(validations: readonly Validation[] | undefined
  */
 export function isExposureProof(v: { evidence_type?: string | null }): boolean {
   return (v.evidence_type ?? "").trim().toLowerCase() === "exposure";
+}
+
+/**
+ * Why the scenario is not playable, each kind counted apart (#5355): no payload, disabled for
+ * safety, no scoped platform can run it. The disabled ones carry a payload: never counted as
+ * "no payload". An older case read without the split counts `techniques_missing` as before.
+ */
+export function untestedReasons(
+  scenario: Pick<CtemCaseScenario, "techniques_missing" | "techniques_no_payload" | "techniques_disabled" | "techniques_incompatible">,
+  t_i18n: (id: string, values?: Record<string, unknown>) => string,
+): string[] {
+  const noPayload = scenario.techniques_no_payload ?? (scenario.techniques_disabled == null ? scenario.techniques_missing : null) ?? 0;
+  const disabled = scenario.techniques_disabled ?? 0;
+  const incompatible = scenario.techniques_incompatible ?? 0;
+  const out: string[] = [];
+  if (noPayload > 0) out.push(t_i18n("{count, plural, one {# without a payload} other {# without a payload}}", { count: noPayload }));
+  if (disabled > 0) out.push(t_i18n("{count, plural, one {# disabled for safety} other {# disabled for safety}}", { count: disabled }));
+  if (incompatible > 0) out.push(t_i18n("{count, plural, one {# no scoped platform can run} other {# no scoped platform can run}}", { count: incompatible }));
+  return out;
 }
 
 /** The part of a decision work item the chosen label is read from. */
