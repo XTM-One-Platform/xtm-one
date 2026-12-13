@@ -34,8 +34,9 @@ def test_every_mapped_group_is_a_builtin_tool_group() -> None:
     ("tools", "expected"),
     [
         (["platform"], ["fleet-design-practices", "fleet-health-advisory"]),
-        # Former ids count as their group, once.
-        (["agent_builder", "fleets"], ["fleet-design-practices", "fleet-health-advisory"]),
+        # A former id is no group: it suggests nothing (#5257, no alias).
+        (["agent_builder", "fleets"], []),
+        (["platform", "platform"], ["fleet-design-practices", "fleet-health-advisory"]),
         (
             ["generate_report", "video_studio", "generate_presentation"],
             ["report-design", "video-production", "presentation-design"],

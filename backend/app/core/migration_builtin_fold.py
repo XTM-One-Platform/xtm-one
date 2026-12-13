@@ -402,11 +402,6 @@ def current_group_id(tool_id: str) -> str:
     return RENAMED_BUILTIN_GROUPS.get(tool_id, tool_id)
 
 
-def is_former_builtin_id(tool_id: str) -> bool:
-    """Whether *tool_id* is a [DEPRECATED] id: merged into a group or renamed."""
-    return tool_id in BUILTIN_GROUP_ALIASES or tool_id in RENAMED_BUILTIN_GROUPS
-
-
 def _renamed_map(allowed_map: Mapping[str, list[str] | None] | None) -> dict[str, list[str] | None]:
     """*allowed_map* with every renamed group key under its current id.
 

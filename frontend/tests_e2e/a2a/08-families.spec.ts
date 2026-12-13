@@ -377,11 +377,11 @@ test.describe.serial('Two families, and the crossing between them', () => {
       // `spawn_background_task` parks the parent on the child, and the `wait`
       // primitive is offered only to a run that already has a tool — so the
       // child names a built-in rather than leaving it implicit.
-      extra: { builtin_tool_ids: ['inspect_my_traces'] },
+      extra: { builtin_tool_ids: ['observability'] },
     });
     backgroundCaller = await createAgent(rest, created, {
       name: stamp('E2E 08 caller spawning'),
-      extra: { builtin_tool_ids: ['inspect_my_traces'] },
+      extra: { builtin_tool_ids: ['observability'] },
     });
 
     await setHandover(rest, frontDesk.id, [{ id: backOffice.id, type: 'mandatory_transfer' }]);
