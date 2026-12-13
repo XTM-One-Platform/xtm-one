@@ -17,10 +17,12 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * Chat artifacts: the text files an agent writes, shown in a live panel.
  *
  * The file tools are the declaration: `generate_file` of a text format is an
- * artifact, a later file of the same name is its next version. While the
- * model writes, the backend relays `artifact_progress` frames (offset +
- * append) and the panel fills as they arrive; once stored, a file card opens
- * the same artifact from the file's text.
+ * artifact, a later file of the same name is its next version. Only a file
+ * handed to the user (`file_tag: download_file`) opens the panel by itself:
+ * while the model writes it, the backend relays `artifact_progress` frames
+ * (offset + append) and the panel fills as they arrive. A working file, the
+ * code `code_interpreter` runs and the files it writes are internal: a card in
+ * the message, the panel opening on the reader's click (#5260).
  *
  * Pure functions and a reducer, no React and no `@/` import, so they are
  * tested without a DOM.
@@ -29,14 +31,14 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 /** The `tool_progress` event of an artifact being written (`artifact_stream.py`). */
 export const ARTIFACT_PROGRESS_EVENT = "artifact_progress";
 
-/** The `tool_progress` event of a text file a tool stored (`ARTIFACT_SAVED_EVENT`): the panel opens it at once. */
+/** The `tool_progress` event of a text file a tool stored (`ARTIFACT_SAVED_EVENT`): the artifact on screen shows it at once. */
 export const ARTIFACT_SAVED_EVENT = "artifact_saved";
 
 /** The `tool_progress` event of an edit that returned without a new version (`ARTIFACT_EDIT_ENDED_EVENT`): it ends Updating. */
 export const ARTIFACT_EDIT_ENDED_EVENT = "artifact_edit_ended";
 
-/** The artifact of the code a tool is writing (`kind: "working"` frames): one version per call. */
-const WORKING_ARTIFACT_ID = "code_interpreter.py";
+/** The `file_tag` of a file handed to the user: the only file that opens the panel by itself (#5260). */
+const USER_FILE_TAG = "download_file";
 
 /** The largest artifact the panel renders (characters), as the backend caps it. */
 export const ARTIFACT_MAX_CHARS = 400_000;
@@ -125,8 +127,6 @@ export interface Artifact {
   filename: string;
   language: ArtifactLanguage;
   versions: ArtifactVersion[];
-  /** The code a tool runs, not a file: read-only, no share, no export as a file of its own. */
-  working?: boolean;
   /** A tool is editing it: the new version opens when the tool returns. */
   updating?: boolean;
 }
@@ -149,6 +149,7 @@ export type ArtifactProgressFrame = Record<string, unknown>;
 export type ArtifactsAction =
   | { type: "progress"; frame: ArtifactProgressFrame }
   | { type: "loaded"; fileId: string; filename: string; content: string; open: boolean }
+  | { type: "saved"; fileId: string; filename: string; content: string }
   | { type: "loaded-all"; filename: string; files: Array<{ fileId: string; content: string | null }>; openFileId: string }
   | { type: "open"; id: string; versionIndex?: number | null }
   | { type: "select-version"; index: number }
@@ -183,18 +184,17 @@ function applyEditEnded(state: ArtifactsState, frame: ArtifactProgressFrame): Ar
   return { ...state, artifacts: upsertArtifact(state.artifacts, { ...target, updating: false }) };
 }
 
-/** An edit running on an artifact (`kind: "updating"`): it shows Updating until the new version lands. */
+/** An edit running on the artifact on screen (`kind: "updating"`): it shows Updating until the new version lands. */
 function applyUpdating(state: ArtifactsState, frame: ArtifactProgressFrame): ArtifactsState {
   const target = editedArtifact(state, frame);
-  if (!target) return state;
+  // An edit of a file the panel does not show never opens or switches it (#5260).
+  if (!target || target.id !== state.activeId) return state;
   // The tool's call closed; the version itself lands with `artifact_saved`, which clears the flag.
   if (frame.done === true && !target.updating) return state;
-  const open = !state.dismissed;
   return {
     ...state,
     artifacts: upsertArtifact(state.artifacts, { ...target, updating: true }),
-    activeId: open ? target.id : state.activeId,
-    versionIndex: open ? null : state.versionIndex,
+    versionIndex: null,
   };
 }
 
@@ -202,10 +202,11 @@ function applyProgress(state: ArtifactsState, frame: ArtifactProgressFrame): Art
   if (frame.event === ARTIFACT_EDIT_ENDED_EVENT) return applyEditEnded(state, frame);
   if (frame.event !== ARTIFACT_PROGRESS_EVENT) return state;
   if (frame.kind === "updating") return applyUpdating(state, frame);
-  const working = frame.kind === "working";
-  const filename = working ? WORKING_ARTIFACT_ID : str(frame.filename);
+  // A working file is internal: a card in the message, never the panel (#5260).
+  if (frame.file_tag !== USER_FILE_TAG) return state;
+  const filename = str(frame.filename);
   const toolCallId = str(frame.tool_call_id);
-  const language = working ? "python" : artifactLanguage(filename);
+  const language = artifactLanguage(filename);
   if (!filename || !toolCallId || !language) return state;
   const id = filename.trim();
   const existing = state.artifacts.find((a) => a.id === id);
@@ -227,7 +228,7 @@ function applyProgress(state: ArtifactsState, frame: ArtifactProgressFrame): Art
   }
   if (frame.done === true) version.complete = true;
   versions[at] = version;
-  const artifact: Artifact = { id, filename: id, language, versions, ...(working ? { working: true } : {}) };
+  const artifact: Artifact = { id, filename: id, language, versions };
   const open = !state.dismissed;
   return {
     ...state,
@@ -327,6 +328,12 @@ export function artifactsReducer(state: ArtifactsState, action: ArtifactsAction)
       return applyProgress(state, action.frame);
     case "loaded":
       return applyLoaded(state, action);
+    case "saved":
+      // A file a tool stored shows only as the next version of the artifact on screen (#5260);
+      // an artifact the panel holds but does not show takes it closed, so its Updating clears.
+      if (state.activeId === action.filename.trim()) return applyLoaded(state, { ...action, open: true });
+      if (!state.artifacts.some((a) => a.id === action.filename.trim())) return state;
+      return applyLoaded(state, { ...action, open: false });
     case "loaded-all":
       return applyLoadedAll(state, action);
     case "open":
