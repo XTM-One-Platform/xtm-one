@@ -390,6 +390,8 @@ export default function CtemCaseDetail() {
         return word === null ? null : t_i18n(word);
       },
       person: (personId) => personName(personId) ?? t_i18n("a person"),
+      // A team owner (#5271) reads by its name, never "a person".
+      team: (groupId) => teamName(groupId) ?? t_i18n("a team"),
       date: (iso) => (forCsv ? iso.slice(0, 10) : intl.formatDate(iso, { dateStyle: "medium" })),
     });
   const riskDay = (iso: string) => intl.formatDate(iso, { dateStyle: "medium", timeZone: "UTC" });

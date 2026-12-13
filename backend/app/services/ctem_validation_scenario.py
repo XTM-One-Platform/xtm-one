@@ -663,6 +663,18 @@ def scenario_for(events: list[Any], view: Any, validations: object = None) -> di
     if found is None:
         return None
     figures = {k: found.get(k) for k in ("techniques_total", "techniques_playable", "techniques_missing", "playable")}
+    # #5355: the page counts each kind apart (no payload, disabled for safety, no scoped platform);
+    # ``techniques_missing`` alone counted the disabled and incompatible ones as "no payload".
+    disabled = int(found.get("techniques_disabled") or 0)
+    incompatible = int(found.get("techniques_incompatible") or 0)
+    emulable = found.get("techniques_missing_emulable")
+    figures["techniques_disabled"] = disabled
+    figures["techniques_incompatible"] = incompatible
+    figures["techniques_no_payload"] = (
+        int(emulable)
+        if emulable is not None
+        else max(int(found.get("techniques_missing") or 0) - incompatible - disabled, 0)
+    )
     if not getattr(view, "openaev", False):
         return {"restricted": True, **figures, "at": found["at"]}
     return {

@@ -32,6 +32,7 @@ from app.api.v1 import helpers, intents, public_catalog, webhooks
 from app.core.config import settings
 from app.core.database import json_deserializer, json_serializer
 from app.core.json_sql import json_unparseable
+from app.models.activity import Activity
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
 from app.models.integration import Integration
@@ -39,6 +40,7 @@ from app.models.presentation import Presentation
 from app.models.prompt import Prompt
 from app.models.user import User
 from app.models.variable import Variable
+from app.models.work_item import WorkItem
 from app.services import integration_notification_auth
 from app.services.builtin_tools.agent_builder import _searchable_trigger_payload
 from app.services.variable_resolver import load_variables
@@ -846,3 +848,59 @@ async def test_the_migrations_decide_a_number_candidate_by_a_real_cast(capsys) -
     assert revoked == {band_bound.id: False, out_of_range_unbound.id: True, out_of_range_bound.id: True}
     assert str(denied.id) in str(excinfo.value)
     assert "repaired" not in capsys.readouterr().out
+
+
+async def test_the_decision_reminder_purge_steps_around_an_unreadable_row() -> None:
+    """f5292nodr01 deletes the reminders and strips the marks; an unreadable row is left as it is, never fatal."""
+    revision = _load_revision("f5292nodr01_purge_decision_reminders")
+    async with _scratch("unparseable_reminder_purge") as scratch:
+        async with scratch.sessions() as db:
+            owner = _user("owner")
+            db.add(owner)
+            await db.flush()
+            reminder = Activity(
+                user_id=owner.id,
+                activity_type="notification",
+                agent_name="Work items",
+                title="A decision is past its due date: ship it",
+                extra_data={"notification_source": "work_item_decision_past_due"},
+            )
+            kept = Activity(
+                user_id=owner.id,
+                activity_type="notification",
+                agent_name="Work items",
+                title="Run finished",
+                extra_data={"notification_source": "agent"},
+            )
+            unreadable_activity = Activity(
+                user_id=owner.id, activity_type="notification", agent_name="Work items", title="x"
+            )
+            marked = WorkItem(user_id=owner.id, title="marked", payload={"_decision_opened_at": "t", "keep": 1})
+            unreadable_item = WorkItem(user_id=owner.id, title="unreadable")
+            db.add_all([reminder, kept, unreadable_activity, marked, unreadable_item])
+            await db.flush()
+            await _store(
+                db,
+                Activity,
+                unreadable_activity.id,
+                "extra_data",
+                f'{{"notification_source": "work_item_decision_past_due", "n": {UNREADABLE_NOTE}}}',
+            )
+            await _store(
+                db, WorkItem, unreadable_item.id, "payload", f'{{"_decision_opened_at": "t", "n": {UNREADABLE_NOTE}}}'
+            )
+            await db.commit()
+            unreadable_before = await _stored_text(db, WorkItem, unreadable_item.id, "payload")
+
+        for _ in range(2):  # idempotent, and the loops end although the unreadable rows stay
+            async with scratch.engine.begin() as conn:
+                await conn.run_sync(revision._purge_reminders)
+                await conn.run_sync(revision._strip_marks)
+
+        async with scratch.sessions() as db:
+            left = set((await db.execute(select(Activity.id))).scalars())
+            marked_after = json.loads(await _stored_text(db, WorkItem, marked.id, "payload"))
+            unreadable_after = await _stored_text(db, WorkItem, unreadable_item.id, "payload")
+    assert left == {kept.id, unreadable_activity.id}
+    assert marked_after == {"keep": 1}
+    assert unreadable_after == unreadable_before

@@ -749,20 +749,25 @@ async def update_case(
                 raise rules.CaseRuleError(side.held_close_message(failed))
             side.merge_pending(events, outcomes)
     previous_owner = case.owner_user_id
-    if new_owner != case.owner_user_id or new_team != previous_team:
-        from app.services.ctem_case_owner import owner_value
+    from app.services.ctem_case_owner import owner_value
 
-        db.add(
-            _event(
-                case.id,
-                actor,
-                "owner",
-                # A person is their id, a team ``group:<id>`` (#5271).
-                from_value=owner_value(case.owner_user_id, previous_team),
-                to_value=owner_value(new_owner, new_team),
-                at=now,
+    owner_from = owner_value(case.owner_user_id, previous_team)
+    owner_to = owner_value(new_owner, new_team)
+    if new_owner != case.owner_user_id or new_team != previous_team:
+        # #5363: an owner event is written only when the owner it names changes (a person kept under the same
+        # team is no change a reader sees: never a "Samuel Hassine -> Samuel Hassine" row).
+        if owner_from != owner_to:
+            db.add(
+                _event(
+                    case.id,
+                    actor,
+                    "owner",
+                    # A person is their id, a team ``group:<id>`` (#5271).
+                    from_value=owner_from,
+                    to_value=owner_to,
+                    at=now,
+                )
             )
-        )
         case.owner_user_id = new_owner
         case.owner_group_id = new_team
         # #5151: the pending decision cards follow the new owner (damped), else its fallback chain.
