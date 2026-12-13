@@ -65,7 +65,7 @@ _OPTIONS_REASON_CODES = {
 #: The settings page a case links to when no ticketing is declared or a sync failed: the CTEM case sync card of
 #: CTEM > Cases > Configuration > Response, card Ticket behaviour (#5131, moved from Risk by #5151; #5224), read by
 #: every CTEM reader, edited by administrators.
-SETTINGS_PATH = "/ctem/cases/configuration/response?card=ticketing"
+SETTINGS_PATH = "/ctem/cases/configuration/response?card=ticketing_targets"
 #: Program defaults (doc 34 section 5), overridden by ``TicketingSync.priority_map``.
 #: A Jira name is only sent when the project's priority scheme offers it
 #: (:meth:`JiraAdapter.resolve_priority`): else the severity takes the scheme's

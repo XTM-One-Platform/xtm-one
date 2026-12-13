@@ -634,7 +634,6 @@ export const FIELD_LABELS = {
   loaded_hourly_rate: "Loaded hourly rate",
   // Its own key: the shared "Currency" key is a number format in charts (fr "Monétaire").
   currency: "Currency of the amounts",
-  ticketing: "Ticketing target",
 } as const;
 
 /**
@@ -684,14 +683,6 @@ export const FIELD_HELP = {
   currency: {
     helper: "The currency of every amount on this page.",
     info: "ISO 4217 code. Used by the risk quantifier and the ROI figures. Empty: amounts have no currency and agents name it as missing.",
-  },
-  ticketing_integration: {
-    helper: "Where the remediation coordinator opens tickets.",
-    info: "One of your connected ticketing integrations. Empty: fixes are drafted as tickets but nowhere to file them.",
-  },
-  ticketing_project: {
-    helper: "The project or queue tickets go to.",
-    info: "Picked from the integration when it lists projects, typed otherwise. Example: SEC. Empty: the remediation coordinator asks where to file.",
   },
 } as const;
 

@@ -42,13 +42,15 @@ export function casesConfigurationTabOf(raw: string | null | undefined): CasesCo
 
 /**
  * The former Settings > Organization > Profile > Risk and response path (#1975): it lands on the Risk tab here, its
- * query (`?card=`) kept; a link to the ticket behaviours (`?card=ticketing`) lands on Response (#5151). Routed
+ * query (`?card=`) kept; a link to the ticket behaviours (`?card=ticketing_targets`, or the former `ticketing`) lands on
+ * Response (#5151, #5258). Routed
  * outside the administrators-only Settings routes, so any reader's old link works.
  */
 export function RetiredRiskRedirect() {
   const { search } = useLocation();
   const card = new URLSearchParams(search).get("card");
-  return <Navigate to={`${card === "ticketing" ? CASES_RESPONSE_PATH : CASES_RISK_PATH}${search}`} replace />;
+  const response = card === "ticketing" || card === "ticketing_targets";
+  return <Navigate to={`${response ? CASES_RESPONSE_PATH : CASES_RISK_PATH}${search}`} replace />;
 }
 
 export default function CtemCasesConfiguration() {

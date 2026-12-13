@@ -298,7 +298,7 @@ export function TicketBehaviorDialog({ behavior, takenTeams, open, onClose, onSa
             <span>{t_i18n("Cancel")}</span>
           </Button>
           <Button onClick={onSave} disabled={save.isPending} data-testid="ctem-ticket-behavior-dialog.save">
-            <span>{save.isPending ? t_i18n("Saving") : t_i18n("Save")}</span>
+            <span>{save.isPending ? t_i18n("Saving…") : t_i18n("Save")}</span>
           </Button>
         </DialogFooter>
       </DialogContent>
