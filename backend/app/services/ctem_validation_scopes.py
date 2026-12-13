@@ -2,12 +2,13 @@
 """The validation scopes a case offers, read without opening a gate (#3052, ``dev-docs/ctem-cases.md``).
 
 The validation gate of #3030 offers a bounded case (at most 50 assets) its own
-assets with no scope decision, and a broad case three scopes, default first and
-recommended: the scenario's own targets (the whole asset group(s), counted from
-OpenAEV when the gate is filed), the organization's validation sample group of
-each platform (``validation_sample_groups``, counted from the inventory) and a
-custom set the person names. ``get_ctem_case`` and the case API answer the same
-list as ``validation_scopes`` so it can be checked read-only.
+assets with no scope decision, and a broad case three scopes, default first: the
+scenario's own targets (the whole asset group(s), counted from OpenAEV when the
+gate is filed), the organization's validation sample group of each platform
+(``validation_sample_groups``, counted from the inventory) and a custom set the
+person names. One is recommended (#5355): the sample when a configured sample
+group is held by the inventory, else the default. ``get_ctem_case`` and the case
+API answer the same list as ``validation_scopes`` so it can be checked read-only.
 """
 
 from __future__ import annotations
@@ -66,9 +67,13 @@ def candidate_scopes(
             }
         )
     known = [g["asset_count"] for g in groups if g["asset_count"] is not None]
+    # One recommendation (#5355): a configured sample group the inventory holds is the scope the
+    # validation card and the agent recommend for a broad case, so the list says the same; the
+    # default (every target, not counted before the gate) stays recommended only without one.
+    sample_first = any(g["in_inventory"] for g in groups)
     sample_scope: dict[str, Any] = {
         "kind": "sample",
-        "recommended": False,
+        "recommended": sample_first,
         "groups": groups,
         "asset_count": sum(known) if groups and len(known) == len(groups) else None,
     }
@@ -79,7 +84,12 @@ def candidate_scopes(
         "bounded": False,
         "case_asset_count": count,
         "scopes": [
-            {"kind": "default", "recommended": True, "asset_count": None, "count_note": DEFAULT_COUNT_REASON},
+            {
+                "kind": "default",
+                "recommended": not sample_first,
+                "asset_count": None,
+                "count_note": DEFAULT_COUNT_REASON,
+            },
             sample_scope,
             {"kind": "custom", "recommended": False, "asset_count": None},
         ],
