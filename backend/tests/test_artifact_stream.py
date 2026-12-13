@@ -17,7 +17,10 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Iterator
+from typing import TYPE_CHECKING, Any
 
+import httpx
 import pytest
 
 from app.tools.artifact_stream import (
@@ -348,3 +351,126 @@ def test_anthropic_streams_the_input_of_document_tools_eagerly():
     for name in STREAMED_INPUT_TOOLS:
         assert wired[name]["eager_input_streaming"] is True
     assert "eager_input_streaming" not in wired["search_knowledge"]
+
+
+if TYPE_CHECKING:
+    from app.llm.gateway_provider import FiligranGatewayProvider
+
+
+def _openai_tool(name: str) -> dict[str, Any]:
+    schema = {"type": "object", "properties": {"content": {"type": "string"}}}
+    return {"type": "function", "function": {"name": name, "description": name, "parameters": schema}}
+
+
+def test_openai_format_document_tools_carry_the_flag_beside_function() -> None:
+    """#5248 reopen: the OpenAI-format routes (AI Gateway, LLM proxy pass-through)
+    sent no flag, so Claude buffered the 10 KB content for 32 s."""
+    from app.llm.openai_compat import stream_document_tool_inputs
+    from app.tools.artifact_stream import STREAMED_INPUT_TOOLS
+
+    tools = [_openai_tool(n) for n in [*sorted(STREAMED_INPUT_TOOLS), "search_knowledge"]]
+    marked = {t["function"]["name"]: t for t in stream_document_tool_inputs(tools) or []}
+    for name in STREAMED_INPUT_TOOLS:
+        assert marked[name]["eager_input_streaming"] is True
+        assert "eager_input_streaming" not in marked[name]["function"]
+    assert "eager_input_streaming" not in marked["search_knowledge"]
+    # The client's own objects are never changed in place, and its own value wins.
+    assert all("eager_input_streaming" not in t for t in tools)
+    own = {**_openai_tool("generate_file"), "eager_input_streaming": False}
+    assert stream_document_tool_inputs([own]) == [own]
+    assert stream_document_tool_inputs(None) is None
+
+
+class _GatewayRecorder:
+    def __init__(self, owner: str = "anthropic") -> None:
+        self.owner = owner
+        self.sent: list[dict[str, Any]] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(
+                200,
+                json={
+                    "object": "list",
+                    "data": [
+                        {"id": "default", "object": "model", "created": 1, "owned_by": self.owner},
+                    ],
+                },
+            )
+        self.sent.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={
+                "id": "c",
+                "object": "chat.completion",
+                "created": 1,
+                "model": "m",
+                "choices": [
+                    {"index": 0, "message": {"role": "assistant", "content": "Done."}, "finish_reason": "stop"}
+                ],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            },
+        )
+
+    def provider(self) -> FiligranGatewayProvider:
+        from app.core.xtm_auth import _normalize_url
+        from app.llm.gateway_provider import FiligranGatewayProvider, XtmJwtAuth, _gateway_http_client
+
+        url = "http://gateway.local:8080"
+        client = _gateway_http_client(XtmJwtAuth(_normalize_url(url)), None, transport=httpx.MockTransport(self))
+        return FiligranGatewayProvider(api_key=url, http_client=client)
+
+
+@pytest.fixture
+def _gateway_caller() -> Iterator[None]:
+    import uuid
+
+    from app.llm.identity import _llm_caller, set_llm_caller
+
+    token = _llm_caller.set(None)
+    set_llm_caller(uuid.uuid4(), "alice@example.com")
+    yield
+    _llm_caller.reset(token)
+
+
+@pytest.mark.parametrize(
+    ("model", "owner", "eager"),
+    [
+        ("claude-opus-5-5", "anthropic", True),
+        ("default", "anthropic", True),
+        ("gemini-4-argon", "gemini", False),
+        ("default", "openai", False),
+    ],
+)
+async def test_the_gateway_route_streams_document_tool_inputs_of_claude(
+    _gateway_caller: None, model: str, owner: str, eager: bool
+) -> None:
+    """#5248 reopen: claude-opus-5-5 is served through the AI Gateway on the
+    Copilot; its tools went out with no ``eager_input_streaming``."""
+    from app.llm.base import ChatMessage
+    from app.tools.base import ToolDefinition
+
+    schema = {"type": "object", "properties": {"content": {"type": "string"}}}
+    tools = [ToolDefinition(name=n, description=n, input_schema=schema) for n in ("generate_file", "search_knowledge")]
+    gateway = _GatewayRecorder(owner)
+    await gateway.provider().chat([ChatMessage(role="user", content="Write it")], model=model, tools=tools)
+    sent = {t["function"]["name"]: t for t in gateway.sent[0]["tools"]}
+    assert (sent["generate_file"].get("eager_input_streaming") is True) is eager
+    assert "eager_input_streaming" not in sent["search_knowledge"]
+
+
+async def test_the_proxy_pass_through_streams_document_tool_inputs_through_the_gateway(_gateway_caller: None) -> None:
+    """#5248 reopen: the LLM proxy's OpenAI-compatible pass-through sends the
+    client's tools as they came, so the lab's generate_file reached Claude with
+    no flag; any other OpenAI-compatible endpoint gets the tools unchanged."""
+    from app.api.v1.llm_proxy import _pass_through_tools
+    from app.llm.custom_openai_provider import CustomOpenAIProvider
+
+    tools = [_openai_tool("generate_file"), _openai_tool("search_knowledge")]
+    gateway = _GatewayRecorder("anthropic").provider()
+    sent = {t["function"]["name"]: t for t in await _pass_through_tools(gateway, "claude-opus-5-5", tools)}
+    assert sent["generate_file"]["eager_input_streaming"] is True
+    assert "eager_input_streaming" not in sent["search_knowledge"]
+    assert await _pass_through_tools(_GatewayRecorder("gemini").provider(), "gemini-4-argon", tools) == tools
+    custom = CustomOpenAIProvider(api_key="none||http://vllm.local:8000/v1")
+    assert await _pass_through_tools(custom, "claude-opus-5-5", tools) == tools
