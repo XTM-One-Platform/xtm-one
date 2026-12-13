@@ -587,7 +587,7 @@ def _message(resp: Any) -> str:
     """The ``message`` of an error answer, ``""`` when it has none (pure)."""
     try:
         data = resp.json()
-    except Exception:  # noqa: BLE001 - an unreadable body has no message
+    except Exception:  # an unreadable body has no message
         return ""
     return _text(data.get("message"), 200) if isinstance(data, dict) else ""
 

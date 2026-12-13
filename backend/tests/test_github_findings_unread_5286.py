@@ -104,7 +104,9 @@ def test_a_secondary_rate_limit_403_is_waited_out_never_a_permission(_no_sleep: 
 
 def test_a_primary_rate_limit_waits_until_the_reset(monkeypatch: pytest.MonkeyPatch, _no_sleep: list[float]) -> None:
     monkeypatch.setattr(code.time, "time", lambda: 1000.0)
-    primary = _Resp(403, {"message": "API rate limit exceeded"}, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1012"})
+    primary = _Resp(
+        403, {"message": "API rate limit exceeded"}, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1012"}
+    )
     read, _ = _read({DEPENDABOT: [primary, _Resp(200, [])]})
     assert _no_sleep == [12.0] and read.unread == {}
 
