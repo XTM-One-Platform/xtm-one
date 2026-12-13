@@ -655,14 +655,25 @@ async def _scanner_sync(deadline: float) -> None:
     #3976: the daily cryptographic inventory reads of Wiz and CrowdStrike start on the same tick.
     #3927 slice 3: so does the daily Entra ID Protection read of risky accounts.
     #3927 slice 5: and the daily SecurityScorecard read of tracked suppliers' ratings.
+    #5219: and the daily GitHub and GitLab findings reads (``ctem_code_findings_sync``).
     """
-    from app.services import ctem_crypto_sync, ctem_identity_risk, ctem_scanner_findings, ctem_supplier_ratings
+    from app.services import (
+        ctem_code_findings_sync,
+        ctem_crypto_sync,
+        ctem_identity_risk,
+        ctem_scanner_findings,
+        ctem_supplier_ratings,
+    )
 
     if await _paused():
         return
     started = await ctem_scanner_findings.scheduled_pass(deadline)
     if started:
         logger.info("CTEM scanner sync started: %s", started)
+    # #5219: the GitHub and GitLab findings readers, apart from the repository asset sync.
+    code = await ctem_code_findings_sync.scheduled_pass(deadline)
+    if code:
+        logger.info("CTEM code findings sync started: %s", code)
     crypto = await ctem_crypto_sync.scheduled_pass(deadline)
     if crypto:
         logger.info("CTEM crypto sync started: %s", crypto)

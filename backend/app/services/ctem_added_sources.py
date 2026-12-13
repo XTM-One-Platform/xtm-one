@@ -295,7 +295,7 @@ async def load_sources(db: AsyncSession, organization_id: uuid.UUID) -> dict[Sou
 #: The states a row of the Sources tab shows, in the order they sort.
 SOURCE_STATES = ("reading", "paused", "error", "not_connected", "pass_not_set_up", "unrouted")
 #: The columns :func:`list_sources` sorts on.
-SORT_KEYS = ("name", "kinds", "paths", "findings", "last_seen", "state", "created")
+SORT_KEYS = ("name", "kinds", "paths", "findings", "last_seen", "last_read", "state", "created")
 
 
 def source_state(paused: bool, status: str, routed: bool = True, pass_set_up: bool = True) -> str:
@@ -415,6 +415,15 @@ def parse_sort(sort: str) -> tuple[str, bool]:
     return (key if key in SORT_KEYS else "name"), direction.strip().lower() == "desc"
 
 
+def _last_read_rank(row: dict[str, Any]) -> tuple[int, str]:
+    """The Last read sort (#5219, UX r1 B3 on #5220): a read that ran, by its end; then the failed reads, by
+    their end; then the sources never read and those with no reader of their own, together. Pure."""
+    run = row.get("last_run") if row.get("findings_reader", True) else None
+    if not isinstance(run, dict):
+        return (0, "")
+    return (1 if run.get("error") else 2, str(run.get("finished_at") or ""))
+
+
 def _sort_value(row: dict[str, Any], key: str) -> Any:
     if key == "kinds":
         return ", ".join(row["kinds"])
@@ -424,6 +433,8 @@ def _sort_value(row: dict[str, Any], key: str) -> Any:
         return row["findings_30d"]
     if key == "last_seen":
         return row["last_seen_at"] or ""
+    if key == "last_read":
+        return _last_read_rank(row)
     if key == "state":
         return SOURCE_STATES.index(row["state"])
     if key == "created":
@@ -458,16 +469,19 @@ async def list_sources(
     provider), ``status``, ``state`` (:func:`source_state`), ``paused``, ``origin``, ``created_by``,
     ``created_at``, ``paths`` (the trigger paths a route of this source feeds: its own integration, or
     every integration), ``kinds`` (what its provider produces), ``findings_30d`` and ``last_seen_at`` (its
-    open findings seen in 30 days and its last sighting). *providers*, *states* and *kinds* keep the rows
-    carrying one of them; *integration_id* keeps the rows of that integration (with one provider, the one
-    source a source page reads, whatever its rank among the others); *sort* is ``key:asc|desc`` over
+    open findings seen in 30 days and its last sighting), ``last_run`` (#5219: its findings reader's last run on
+    that integration, ``None`` when no reader ran), ``assets_from_findings`` (#5219 S4: ``match_only`` or ``create``,
+    the source's option for a finding on no inventory asset), ``findings_reader`` (#5219 S5: its provider has a
+    findings reader of its own that reconciles in the inventory, so the option applies). *providers*, *states*
+    and *kinds* keep the rows carrying one of them; *integration_id* keeps the rows of that integration (with
+    one provider, the one source a source page reads, whatever its rank among the others); *sort* is ``key:asc|desc`` over
     :data:`SORT_KEYS`. The organization's added sources are one bounded list (one row per integration of a
     signal provider), read whole, then filtered, sorted and paged, so a sort on a computed column (paths,
     state, findings) orders every match, not one page.
     """
     from app.models.ctem_webhook_source import CtemWebhookSource
     from app.models.integration import Integration
-    from app.services.exposure_findings import intake_counts
+    from app.services.exposure_findings import intake_counts, last_runs
 
     limit = max(1, min(limit, MAX_PAGE))
     offset = max(0, offset)
@@ -525,6 +539,12 @@ async def list_sources(
     except Exception:
         runs_on = None
     counts = await intake_counts(db, organization_id)
+    # #5219: what the source's findings reader did last, so a row never reads "0, no error" when nothing ran.
+    runs = await last_runs(db)
+    from app.services.exposure_finding_inventory import MATCH_ONLY, STATE_KEY, modes, reader_providers
+
+    options = await modes(db)
+    readers = reader_providers()
     kinds_of = provider_kinds()
     wanted_states = {s for s in states if s}
     wanted_kinds = {k for k in kinds if k}
@@ -563,6 +583,10 @@ async def list_sources(
                 "kinds": produces,
                 "findings_30d": int(seen.get("findings_30d", 0)),
                 "last_seen_at": seen.get("last_seen_at"),
+                "last_run": runs.get((source.integration_id or "").lower()),
+                STATE_KEY: options.get((source.integration_id or "").lower(), MATCH_ONLY),
+                # #5219 S5: the source has a findings reader of its own, so its option applies.
+                "findings_reader": source.provider in readers,
             }
         )
     ordered = sort_rows(out, sort)

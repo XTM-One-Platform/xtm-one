@@ -38,6 +38,7 @@ import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 
 from sqlalchemy import String, and_, cast, func, insert, or_, select
@@ -1776,6 +1777,25 @@ async def find_assets_by_identifier(
     return (await match_assets_by_identifier(db, organization_id, values)).found
 
 
+def _held_identifiers(
+    sources: list[Any], wanted_references: set[tuple[str, str]]
+) -> tuple[dict[tuple[str, str], set[uuid.UUID]], dict[tuple[str, str], set[uuid.UUID]]]:
+    """#5235: the normalised identifiers every source row holds, and the asked source references found. Pure."""
+    held: dict[tuple[str, str], set[uuid.UUID]] = {}
+    by_reference: dict[tuple[str, str], set[uuid.UUID]] = {}
+    for asset_id, source, external_id, identifiers in sources:
+        if (source, external_id) in wanted_references:
+            by_reference.setdefault((source, external_id), set()).add(asset_id)
+        record = identity.SourceRecord(source="lookup", external_id="", identifiers=dict(identifiers or {}))
+        for kind in LOOKUP_KINDS:
+            for key in record.keys(kind):
+                held.setdefault((kind, key), set()).add(asset_id)
+        # A source that writes the full name in its hostname field holds that FQDN exactly too (#2803).
+        for key in _hostname_fqdns(identifiers):
+            held.setdefault(("fqdn", key), set()).add(asset_id)
+    return held, by_reference
+
+
 async def match_assets_by_identifier(
     db: AsyncSession,
     organization_id: uuid.UUID,
@@ -1812,10 +1832,7 @@ async def match_assets_by_identifier(
     if not asked:
         return IdentifierLookup()
     of_records = await assets_of_records(db, organization_id, set(record_refs.values()))
-    held: dict[tuple[str, str], set[uuid.UUID]] = {}
-    by_reference: dict[tuple[str, str], set[uuid.UUID]] = {}
-    wanted_references = set(references.values())
-    for asset_id, source, external_id, identifiers in (
+    sources = (
         await db.execute(
             select(
                 OrganizationAssetSource.asset_id,
@@ -1824,16 +1841,14 @@ async def match_assets_by_identifier(
                 OrganizationAssetSource.identifiers,
             ).where(OrganizationAssetSource.organization_id == organization_id)
         )
-    ).all():
-        if (source, external_id) in wanted_references:
-            by_reference.setdefault((source, external_id), set()).add(asset_id)
-        record = identity.SourceRecord(source="lookup", external_id="", identifiers=dict(identifiers or {}))
-        for kind in LOOKUP_KINDS:
-            for key in record.keys(kind):
-                held.setdefault((kind, key), set()).add(asset_id)
-        # A source that writes the full name in its hostname field holds that FQDN exactly too (#2803).
-        for key in _hostname_fqdns(identifiers):
-            held.setdefault(("fqdn", key), set()).add(asset_id)
+    ).all()
+    from app.services.ctem_scope_gate_store import run_in_cpu_lane
+
+    # #5235: every source's identifiers normalised (an ipaddress parse per value) in the CPU lane, never on
+    # the event loop: on ctem.one this scan held the worker loop about 3 s per case view read.
+    held, by_reference = await run_in_cpu_lane(
+        partial(_held_identifiers, list(sources), set(references.values())), lane="bulk"
+    )
     by_name: dict[str, set[uuid.UUID]] = {}
     names = {_key(v) for v in asked}
     for asset_id, name_key in (

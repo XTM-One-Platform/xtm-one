@@ -26,7 +26,7 @@ import re
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from functools import lru_cache
+from functools import lru_cache, partial
 from typing import Any
 
 from sqlalchemy import select
@@ -1184,6 +1184,8 @@ class PrimaryAssetIndex:
         ``reference`` the software reference (a CVE's software) that named it (#2711).
         ``version_verified`` holds over every asset the chain reaches (a group of many devices
         included), not only the first one met: one versioned installed row is enough.
+        ``version_not_affected`` (#5238) holds when every asset of the chain runs the named product
+        only at versions proven outside the CVE (at or above its fix, outside its range).
         ``family_only`` (#2680) holds when every asset of the chain is reached only by a bare OS
         family reference (``Windows``): a possible exposure, never a running product.
         *fixed_version* (#2747) is the CVE's fix, the only bound a reference naming no version is checked on.
@@ -1208,12 +1210,22 @@ class PrimaryAssetIndex:
                 continue
             basis = "" if matched in generic else running_version_basis(reacher, matched, fixed_version=fixed_version)
             verified = bool(basis)
+            # #5238: the asset's versions of the named product are all proven outside the CVE (at or above
+            # its fix, outside its range): not affected, apart from an unknown version.
+            not_affected = (
+                not verified
+                and not family
+                and matched not in generic
+                and running_version_not_affected(reacher, matched, fixed_version=fixed_version)
+            )
             # #4282: a family reference the device's OS build verified below the fix is a running product.
             family_only = family and not verified
             label = self._label(reacher, matched, titles_by_word=titles_by_word) or matched
             for link, kind, through in reacher.links:
                 key = (link.primary_asset_key, through, link.source)
                 if key in found:
+                    # #5238: a chain is not affected only when every asset it reaches is.
+                    found[key]["version_not_affected"] = found[key]["version_not_affected"] and not_affected
                     if verified and _BASIS_RANK.get(basis, 9) < _BASIS_RANK.get(found[key]["version_basis"], 10):
                         found[key]["version_verified"] = True
                         found[key]["version_basis"] = basis
@@ -1232,6 +1244,8 @@ class PrimaryAssetIndex:
                     "version_verified": verified,
                     # #3162: what verified it; ``below_fix`` means the CVE's fix, not the reference's version.
                     "version_basis": basis or None,
+                    # #5238: every asset of the chain runs the named product at a version proven not affected.
+                    "version_not_affected": not_affected,
                     "family_only": family_only,
                     # #2780: how the reference named the label (cpe, vendor_product, name).
                     "match": match_kind(matched, label) if matched else "",
@@ -1462,6 +1476,72 @@ def running_version_basis(reacher: Reacher, ref: str, *, fixed_version: str | Se
         if (basis := version_basis(label, reacher.versions.get(label), ref, fixed_version=fixed_version))
     ]
     return min(bases, key=lambda b: _BASIS_RANK.get(b, 9)) if bases else ""
+
+
+def running_version_not_affected(
+    reacher: Reacher, ref: str, *, fixed_version: str | Sequence[str] | None = None
+) -> bool:
+    """Whether every version *reacher* reports for the labels *ref* names is proven not affected (#5238).
+
+    The opposite proof of :func:`running_version_basis`: each label the asset runs that *ref* names
+    reports installed versions, and each of them compares with the reference's range or the CVE's fix
+    and is outside it (at or above the fix of its branch). A label run with no version read, a version
+    that does not compare, a bare family or generic reference, or no fix and no range: ``False``
+    (unknown, never not affected).
+    """
+    if not ref or is_family_word(ref) or is_generic_word(ref):
+        return False
+    labels = [
+        str(label)
+        for label in reacher.products.values()
+        if product_matches(str(label), ref) or product_matches(ref, str(label), ref_exact=False)
+    ]
+    if not labels:
+        return False
+    for label in labels:
+        installed = reacher.versions.get(label)
+        if label not in reacher.versioned or not installed:
+            return False
+        if version_basis(label, installed, ref, fixed_version=fixed_version):
+            return False
+        if not versions_not_affected(installed, ref, fixed_version=fixed_version):
+            return False
+    return True
+
+
+def versions_not_affected(
+    installed: Iterable[str], ref: str, *, fixed_version: str | Sequence[str] | None = None
+) -> bool:
+    """Whether every *installed* version is proven outside what *ref* and the CVE's fix name (#5238, pure).
+
+    A range reference (``< 2.4.1``, ``>= 1.0, < 1.3``): every version compares with each bound and none
+    satisfies them all. A reference naming no version, or exact versions only: every version compares
+    with the fix of its branch and none is below it (:func:`below_fix`). With no fix known, an exact or
+    versionless reference proves nothing: ``False``.
+    """
+    from app.services.ctem_fixed_version import compare_versions
+
+    versions = [str(v).strip() for v in installed if str(v or "").strip()]
+    if not versions:
+        return False
+    bounds = reference_versions(ref)
+    if bounds is not None and not all(op in {"=", "=="} for op, _ in bounds):
+        for v in versions:
+            if any(compare_versions(v, version) is None for _op, version in bounds):
+                return False
+            if all(_satisfies(v, op, version) for op, version in bounds):
+                return False
+        return True
+    fixes = _fix_list(fixed_version)
+    if not fixes:
+        return False
+    for v in versions:
+        # An exact affected version the asset runs is affected, whatever the fix says.
+        if bounds is not None and all(_satisfies(v, op, version) for op, version in bounds):
+            return False
+        if not any(compare_versions(v, fix) is not None for fix in fixes):
+            return False
+    return not below_fix(versions, fixes)
 
 
 def reference_versions(ref: str) -> tuple[tuple[str, str], ...] | None:
@@ -1722,23 +1802,12 @@ async def load_index(
             )
         )
     ).all()
-    by_asset: dict[Any, Reacher] = {}
-    asset_ids: list[uuid.UUID] = []
-    for record_id, asset_id, name, external_id, fields, category in records:
-        if asset_id is not None and asset_id not in by_asset:
-            asset_ids.append(asset_id)
-        holder = by_asset.setdefault(asset_id or record_id, Reacher(name=str(name)))
-        holder.keys |= {k for k in (_key(name), _key(external_id), _key((fields or {}).get("hostname"))) if k}
-        holder.products.update(_record_products(dict(fields or {}), category=category))
-        if _is_repository(category, dict(fields or {})):
-            holder.repository = True
-        elif not holder.os_family:
-            holder.os_family = str((fields or {}).get("os_family") or "").strip()
-        holder.os_builds |= os_builds_of(dict(fields or {}))
-        for item, kind, through in record_links.get(record_id, []):
-            entry = (item, kind, through or str(name))
-            if entry not in holder.links:
-                holder.links.append(entry)
+    from app.services.ctem_scope_gate_store import run_in_cpu_lane
+
+    # #5235: the index is built in the CPU lane, never on the event loop: on ctem.one this build (thousands of
+    # records, up to MAX_SOFTWARE_ROWS installed rows) held the worker loop 2.5 to 3 s and the signal
+    # inbox's recordings, waiting on that loop, ran past their 5 s budget and were left for a retry.
+    by_asset, asset_ids = await run_in_cpu_lane(partial(_reachers_of_records, list(records), record_links), lane="bulk")
     if asset_ids:
         soft = OrganizationAssetSoftware
         scope = [soft.organization_id == organization_id, soft.asset_id.in_(asset_ids)]
@@ -1757,15 +1826,44 @@ async def load_index(
         ).all()
         if len(installed) > MAX_SOFTWARE_ROWS:
             index.truncated, installed = True, installed[:MAX_SOFTWARE_ROWS]
-        for asset_id, product_key, product, version in installed:
-            owner = by_asset.get(asset_id)
-            if owner is not None and product:
-                owner.products.setdefault(str(product_key or _key(product)), str(product))
-                if str(version or "").strip().lower() not in _UNKNOWN_VERSIONS:
-                    owner.versioned.add(str(product))
-                    owner.versions.setdefault(str(product), set()).add(str(version).strip())
+        await run_in_cpu_lane(partial(_add_installed, by_asset, list(installed)), lane="bulk")
     index.reachers = [r for r in by_asset.values() if r.links]
     return index
+
+
+def _reachers_of_records(
+    records: list[Any], record_links: dict[uuid.UUID, list[tuple[Link, str, str]]]
+) -> tuple[dict[Any, Reacher], list[uuid.UUID]]:
+    """#5235: the reachers of :func:`load_index` built from its record rows, and their asset ids in order. Pure."""
+    by_asset: dict[Any, Reacher] = {}
+    asset_ids: list[uuid.UUID] = []
+    for record_id, asset_id, name, external_id, fields, category in records:
+        if asset_id is not None and asset_id not in by_asset:
+            asset_ids.append(asset_id)
+        holder = by_asset.setdefault(asset_id or record_id, Reacher(name=str(name)))
+        holder.keys |= {k for k in (_key(name), _key(external_id), _key((fields or {}).get("hostname"))) if k}
+        holder.products.update(_record_products(dict(fields or {}), category=category))
+        if _is_repository(category, dict(fields or {})):
+            holder.repository = True
+        elif not holder.os_family:
+            holder.os_family = str((fields or {}).get("os_family") or "").strip()
+        holder.os_builds |= os_builds_of(dict(fields or {}))
+        for item, kind, through in record_links.get(record_id, []):
+            entry = (item, kind, through or str(name))
+            if entry not in holder.links:
+                holder.links.append(entry)
+    return by_asset, asset_ids
+
+
+def _add_installed(by_asset: dict[Any, Reacher], installed: list[Any]) -> None:
+    """#5235: the installed software rows of :func:`load_index` added to their reachers, in place."""
+    for asset_id, product_key, product, version in installed:
+        owner = by_asset.get(asset_id)
+        if owner is not None and product:
+            owner.products.setdefault(str(product_key or _key(product)), str(product))
+            if str(version or "").strip().lower() not in _UNKNOWN_VERSIONS:
+                owner.versioned.add(str(product))
+                owner.versions.setdefault(str(product), set()).add(str(version).strip())
 
 
 #: Largest page of supporting assets one read answers.

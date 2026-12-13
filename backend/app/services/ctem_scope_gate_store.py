@@ -34,7 +34,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -85,17 +85,21 @@ _SHARED_READS: ContextVar[dict[tuple[Any, ...], tuple[float, Any]] | None] = Con
 #: that competed for the interpreter lock: the loop got it back once in N switches of 5 ms and stalled
 #: up to 34 s (ctem.one, 10 Dec 2026). Two keep a pass busy and hand the loop the lock in milliseconds.
 CPU_LANE_SIZE = 2
-_CPU_LANES: dict[asyncio.AbstractEventLoop, asyncio.Semaphore] = {}
+#: #5235: the bulk builds (primary-asset reacher index, held identifiers) take seconds each: they run in a
+#: lane of their own, one at a time, so they never hold a place of the gate lane the intake recordings wait on.
+BULK_LANE_SIZE = 1
+_LANE_SIZES: dict[str, int] = {"gate": CPU_LANE_SIZE, "bulk": BULK_LANE_SIZE}
+_CPU_LANES: dict[tuple[asyncio.AbstractEventLoop, str], asyncio.Semaphore] = {}
 
 
-def _cpu_lane() -> asyncio.Semaphore:
-    """#4671: the CPU lane of the running event loop (one per loop: a semaphore belongs to its loop)."""
+def _cpu_lane(name: str = "gate") -> asyncio.Semaphore:
+    """#4671: the CPU lane *name* of the running event loop (one per loop: a semaphore belongs to its loop)."""
     loop = asyncio.get_running_loop()
-    lane = _CPU_LANES.get(loop)
+    lane = _CPU_LANES.get((loop, name))
     if lane is None:
-        for gone in [held for held in _CPU_LANES if held.is_closed()]:
+        for gone in [held for held in _CPU_LANES if held[0].is_closed()]:
             del _CPU_LANES[gone]
-        lane = _CPU_LANES[loop] = asyncio.Semaphore(CPU_LANE_SIZE)
+        lane = _CPU_LANES[(loop, name)] = asyncio.Semaphore(_LANE_SIZES[name])
     return lane
 
 
@@ -110,15 +114,16 @@ def _timed_cpu[T](work: Callable[[], T]) -> tuple[T, float]:
     return answer, _thread_time() - started
 
 
-async def run_in_cpu_lane[T](work: Callable[[], T]) -> T:
+async def run_in_cpu_lane[T](work: Callable[[], T], *, lane: Literal["gate", "bulk"] = "gate") -> T:
     """#4671: *work* (pure, CPU-bound) in a thread once a place of the loop's CPU lane is free.
 
     The CPU seconds the thread spent go to the signal inbox pass under way, named after the work
     (``resolve``, ``decide``): the pass log then splits the process CPU between the loop and the lane.
+    ``lane="bulk"`` (#5235) is for builds of seconds: they queue on their own lane, never on the gate one.
     """
     from app.services.ctem_signal_inbox import add_lane_cpu
 
-    async with _cpu_lane():
+    async with _cpu_lane(lane):
         answer, seconds = await asyncio.to_thread(_timed_cpu, work)
     add_lane_cpu(getattr(getattr(work, "func", work), "__name__", "work"), seconds)
     return answer
@@ -1739,6 +1744,21 @@ def dismissed(row: CtemSignal) -> bool:
     return row.state == "discarded" and (row.decision or {}).get("reason_code") == DISMISSED_CODE
 
 
+def version_not_affected(row: CtemSignal) -> bool:
+    """A signal the gate closed ``version_not_affected`` (#5238): kept eligible for a re-decision.
+
+    The proof holds only for the inventory read at decision time: an asset that later reports a
+    version below the fix, or a new asset running the product, must reach the gate again, so a
+    re-sighting and :func:`recheck_parked` decide it again like a parked signal.
+    """
+    return row.state == "discarded" and (row.decision or {}).get("reason_code") == gate.VERSION_NOT_AFFECTED_CODE
+
+
+def re_decided_on_sighting(row: CtemSignal) -> bool:
+    """Whether a new sighting of *row* decides it again (#1505, #2581, #5238)."""
+    return row.state in RE_DECIDED_ON_SIGHTING or version_not_affected(row)
+
+
 async def evaluate(
     db: AsyncSession,
     row: CtemSignal,
@@ -1896,7 +1916,8 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
     # in any state the gate moves, except a signal a person dismissed.
     gate_changed = bool(getattr(row, "gate_fields_changed", False))
     gate_changed = gate_changed and row.state in GATED_STATES and not dismissed(row)
-    if not created and row.state not in RE_DECIDED_ON_SIGHTING and not gate_changed:
+    # #5238: a ``version_not_affected`` discard too: the asset may now report a version below the fix.
+    if not created and not re_decided_on_sighting(row) and not gate_changed:
         return pending  # any other re-sighting raises nothing (#1409)
 
     def recorded(verdict: str | None) -> None:
@@ -2302,7 +2323,9 @@ async def recheck_parked(
     A change to assets, groups, primary assets, owned domains, software or
     shipped products writes a new profile version; every ``to_validate``
     signal last decided before it is decided again, *batch* per call, oldest
-    first. Each is read with its recorder's OpenCRQ read. A signal the gate
+    first. #5238: so is every ``discarded`` ``version_not_affected`` signal, whose
+    proof holds only for the inventory read when it was decided. Each is read with
+    its recorder's OpenCRQ read. A signal the gate
     confirms waits for the case sweep, which groups it by case key, so a
     profile change never opens one case per host here. The caller commits.
 
@@ -2310,10 +2333,20 @@ async def recheck_parked(
     days; 0, the default every production caller passes since #4282, takes every parked
     signal whatever its age, so a CVE parked for months is placed once its product is added.
     """
+    from sqlalchemy import and_, or_
+
     from app.models.organization_context import OrganizationContextVersion
 
     at = now or datetime.now(UTC)
-    rules = [CtemSignal.state == "to_validate"]
+    rules = [
+        or_(
+            CtemSignal.state == "to_validate",
+            and_(
+                CtemSignal.state == "discarded",
+                CtemSignal.decision["reason_code"].as_string() == gate.VERSION_NOT_AFFECTED_CODE,
+            ),
+        )
+    ]
     if seen_within_days > 0:
         rules.append(CtemSignal.last_seen_at >= at - timedelta(days=seen_within_days))
 

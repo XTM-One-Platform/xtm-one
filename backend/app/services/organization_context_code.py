@@ -485,8 +485,6 @@ async def connection_status(db: Any, user_id: str, source: str) -> tuple[bool, s
 
 async def access_token(db: Any, user_id: str, source: str) -> tuple[str | None, str, str]:
     """``(token, api_base, reason)`` for *source*: GitHub's REST API, or the GitLab instance's ``/api/v4``."""
-    from app.integrations.http import parse_compound_token
-    from app.integrations.providers.gitlab import gitlab_api_base
     from app.services import integration_tools as it
     from app.services import organization_context_microsoft as microsoft
 
@@ -496,6 +494,14 @@ async def access_token(db: Any, user_id: str, source: str) -> tuple[str | None, 
     token = await it._get_token(db, str(integ.id), source, user_id=user_id)
     if not token:
         return None, "", no_token_message(source)
+    return token_api(source, token)
+
+
+def token_api(source: str, token: str) -> tuple[str | None, str, str]:
+    """``(token, api_base, reason)`` of a stored *source* credential (GitLab: ``base_url||secret`` or a bare secret)."""
+    from app.integrations.http import parse_compound_token
+    from app.integrations.providers.gitlab import gitlab_api_base
+
     if source == GITHUB:
         return token, GITHUB_API, ""
     base_url, secret = parse_compound_token(token, 2, greedy_last=True)
@@ -530,10 +536,6 @@ class CodeRead:
     software_unread: set[str] = field(default_factory=set)
     #: Repositories with no dependency list on the source, by reason code (:data:`SBOM_NOT_ENABLED`, ...).
     software_unavailable: dict[str, str] = field(default_factory=dict)
-    #: Dependency vulnerabilities per repository (GitLab), for :mod:`app.services.ctem_code_findings`.
-    findings: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
-    #: #5173: repositories whose findings were not read whole, by reason (:data:`ALERTS_ACCESS_GAP`).
-    findings_unread: dict[str, str] = field(default_factory=dict)
     #: #4186: archived repositories the filters leave out (``include_archived`` off), mapped with their
     #: lifecycle (tag ``archived``, status ``inactive``): they only update a record the source already
     #: holds, never create one, and their dependencies are not read.
@@ -616,8 +618,8 @@ async def _paged(
 
 
 _Listed = tuple[list[dict[str, Any]], bool, str]
-#: ``(software, unavailable_reason, error, findings)``; findings ``None`` when the list was not read whole.
-_Dependencies = tuple[list[dict[str, Any]], str, str, list[dict[str, Any]] | None]
+#: ``(software, unavailable_reason, error)``: the repository sync reads no finding (#5219).
+_Dependencies = tuple[list[dict[str, Any]], str, str]
 
 
 async def _list_github(client: Any, api: str, headers: dict[str, str], filters: dict[str, Any], limit: int) -> _Listed:
@@ -665,7 +667,7 @@ async def _list_gitlab(client: Any, api: str, headers: dict[str, str], filters: 
     return projects[:limit], cut or len(projects) > limit, ""
 
 
-#: #5173: the open alert lists the GitHub asset sync reads per repository, as ``(kind, path)``.
+#: #5173, #5219: the open alert lists the GitHub findings reader reads per repository, as ``(kind, path)``.
 GITHUB_ALERT_LISTS: tuple[tuple[str, str], ...] = (
     ("dependabot", "dependabot/alerts"),
     ("code_scanning", "code-scanning/alerts"),
@@ -704,47 +706,43 @@ async def _github_alerts(
 
 
 async def _github_dependencies(client: Any, api: str, headers: dict[str, str], row: dict[str, Any]) -> _Dependencies:
-    """``(software, unavailable_reason, error, findings)`` of one GitHub repository.
+    """``(software, unavailable_reason, error)`` of one GitHub repository.
 
-    #5173: the findings are the repository's open Dependabot and code scanning alerts (:func:`_github_alerts`),
-    so an alert opened before the webhook was connected reaches the findings layer; ``None`` when they were
-    not read whole. The deliveries (``ctem_signal_listeners``) still carry each change as it happens.
+    #5219: no alert is read here: the open Dependabot and code scanning alerts are read by the findings reader
+    (:func:`read_code_findings`, scheduled by ``ctem_code_findings_sync``), whatever this sync imports.
     """
     from app.services import sbom_parser
 
-    alerts, gap = await _github_alerts(client, api, headers, row)
-    if gap:
-        logger.info("GitHub alerts of %s not read whole: %s", row["external_id"], gap)
     path = "/".join(quote(part, safe="") for part in row["name"].split("/", 1))
     resp = await _get(client, f"{api}/repos/{path}/dependency-graph/sbom", headers)
     if resp.status_code == 404:
-        return [], SBOM_NOT_ENABLED, "", alerts
+        return [], SBOM_NOT_ENABLED, ""
     if resp.status_code >= 400:
-        return [], "", f"HTTP {resp.status_code}", alerts
+        return [], "", f"HTTP {resp.status_code}"
     try:
         document = resp.json()
     except ValueError as exc:
-        return [], "", str(exc)[:200], alerts
+        return [], "", str(exc)[:200]
     # #4827: the manifests that pin each version, so every row names its own.
     index = github_manifest_index(await _github_manifests(client, api, headers, row["name"]))
     try:
-        return github_sbom_software(document, repository=row["name"], manifests=index), "", "", alerts
+        return github_sbom_software(document, repository=row["name"], manifests=index), "", ""
     except (sbom_parser.SbomError, ValueError) as exc:
-        return [], "", str(exc)[:200], alerts
+        return [], "", str(exc)[:200]
 
 
 async def _gitlab_dependencies(client: Any, api: str, headers: dict[str, str], row: dict[str, Any]) -> _Dependencies:
-    """``(software, unavailable_reason, error, findings)`` of one GitLab project (dependency list: GitLab Ultimate)."""
+    """``(software, unavailable_reason, error)`` of one GitLab project (dependency list: GitLab Ultimate).
+
+    #5219: the vulnerabilities the list carries are read by :func:`read_code_findings`, never here.
+    """
     url = f"{api}/projects/{quote(row['external_id'], safe='')}/dependencies?per_page={_PAGE}"
-    deps, cut, err = await _paged(client, url, headers, GITLAB, MAX_DEPENDENCIES)
+    deps, _cut, err = await _paged(client, url, headers, GITLAB, MAX_DEPENDENCIES)
     if err and ("HTTP 403" in err or "HTTP 404" in err):
-        return [], SBOM_TIER, "", None
+        return [], SBOM_TIER, ""
     if err:
-        return [], "", err, None
-    # A cut list is not the project's whole list: its findings wait for a whole read,
-    # so a vulnerability past the cut never reads as closed.
-    findings = None if cut else gitlab_dependency_findings(deps, project=row, host=gitlab_host(api))
-    return gitlab_dependency_software(deps), "", "", findings
+        return [], "", err
+    return gitlab_dependency_software(deps), "", ""
 
 
 async def read_repositories(
@@ -802,14 +800,7 @@ async def read_repositories(
 
         async def deps_of(row: dict[str, Any]) -> None:
             async with sem:
-                software, unavailable, dep_err, findings = await reader(http, api, headers, row)
-            if findings is not None:
-                # Read whole: the findings it lists are the project's current ones (an empty list closes).
-                # #5173: a GitHub repository's under its full name, the asset key its webhook deliveries write.
-                result.findings[row["name"] if source == GITHUB else row["external_id"]] = findings
-            elif source == GITHUB:
-                # #5173: a repository whose alerts the integration cannot read is an access gap, counted.
-                result.findings_unread[row["external_id"]] = ALERTS_ACCESS_GAP
+                software, unavailable, dep_err = await reader(http, api, headers, row)
             if dep_err:
                 logger.info("%s dependencies of %s unreadable: %s", LABELS[source], row["external_id"], dep_err)
                 result.software_unread.add(row["external_id"])
@@ -823,6 +814,99 @@ async def read_repositories(
         return result
     except Exception as exc:  # reported, never guessed
         logger.warning("%s read failed: %s", LABELS.get(source, source), format_exception_message(exc))
+        result.error = f"{source}: {type(exc).__name__}"
+        return result
+    finally:
+        if own:
+            await http.__aexit__(None, None, None)
+
+
+@dataclass
+class CodeFindingsRead:
+    """What the findings reader of a code source answered (#5219), apart from any repository sync.
+
+    ``findings`` per repository (GitHub: its full name, the asset key its webhook deliveries write; GitLab: the
+    project id), every repository read whole listed (an empty list closes); ``unread`` the repositories whose
+    findings were not read whole, by reason (their stored findings stay as they are); ``software`` the GitLab
+    dependencies read with the findings (#4207: a finding gone while its package is still pinned is kept).
+    """
+
+    findings: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    unread: dict[str, str] = field(default_factory=dict)
+    software: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    repositories: int = 0
+    error: str = ""
+
+
+#: #5219: the repositories the findings reader lists at most, per integration.
+MAX_FINDINGS_REPOSITORIES = 5000
+
+
+async def _gitlab_findings(
+    client: Any, api: str, headers: dict[str, str], row: dict[str, Any]
+) -> tuple[list[dict[str, Any]] | None, list[dict[str, Any]], str]:
+    """``(findings, software, gap)`` of one GitLab project; findings ``None`` when the list was not read whole."""
+    url = f"{api}/projects/{quote(row['external_id'], safe='')}/dependencies?per_page={_PAGE}"
+    deps, cut, err = await _paged(client, url, headers, GITLAB, MAX_DEPENDENCIES)
+    if err and ("HTTP 403" in err or "HTTP 404" in err):
+        return None, [], SBOM_TIER  # another tier: no dependency list, nothing read, nothing closed
+    if err or cut:
+        # A cut list is not the project's whole list: a vulnerability past the cut never reads as closed.
+        return None, [], (err or "list cut")[:200]
+    return gitlab_dependency_findings(deps, project=row, host=gitlab_host(api)), gitlab_dependency_software(deps), ""
+
+
+async def read_code_findings(
+    source: str, token: str, api: str, *, limit: int = MAX_FINDINGS_REPOSITORIES, client: Any = None
+) -> CodeFindingsRead:
+    """#5219: the open findings of every repository the integration reaches, with no inventory sync involved.
+
+    GitHub: the open Dependabot and code scanning alerts (:func:`_github_alerts`); GitLab: the vulnerabilities
+    of each project's dependency list (GitLab Ultimate). Archived repositories are left out (no open alert is
+    raised on them); forks are read. A refused listing is the read's error, never an empty read.
+    """
+    from app.core.egress import egress_client
+
+    result = CodeFindingsRead()
+    headers = _headers(source, token)
+    own = client is None
+    http = client or egress_client(timeout=60)
+    try:
+        if own:
+            http = await http.__aenter__()
+        lister = _list_github if source == GITHUB else _list_gitlab
+        raw, _cut, err = await lister(http, api, headers, {}, limit)
+        if err:
+            result.error = err
+            return result
+        host = GITHUB_HOST if source == GITHUB else gitlab_host(api)
+        rows = []
+        for repo in raw:
+            row = github_repo_row(repo, host=host) if source == GITHUB else gitlab_project_row(repo, host=host)
+            if row["external_id"] and not repo.get("archived"):
+                rows.append(row)
+        result.repositories = len(rows)
+        sem = asyncio.Semaphore(_SBOM_CONCURRENCY)
+
+        async def findings_of(row: dict[str, Any]) -> None:
+            async with sem:
+                if source == GITHUB:
+                    findings, gap = await _github_alerts(http, api, headers, row)
+                    software: list[dict[str, Any]] = []
+                else:
+                    findings, software, gap = await _gitlab_findings(http, api, headers, row)
+            key = row["name"] if source == GITHUB else row["external_id"]
+            if findings is None:
+                result.unread[key] = gap or ALERTS_ACCESS_GAP
+                return
+            result.findings[key] = findings
+            if software:
+                result.software[key] = software
+
+        await asyncio.gather(*(findings_of(r) for r in rows))
+        return result
+    except Exception as exc:  # reported, never guessed
+        logger.warning("%s findings read failed: %s", LABELS.get(source, source), format_exception_message(exc))
         result.error = f"{source}: {type(exc).__name__}"
         return result
     finally:

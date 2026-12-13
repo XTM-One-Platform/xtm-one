@@ -1012,6 +1012,44 @@ export interface CtemAddedSource {
   paths: string[];
   /** The paths of `paths` the path settings take this source off: routed there, it records nothing (Not used here). */
   excluded_paths?: string[];
+  /** #5219: its findings reader's last run on that integration; null when no reader ran (never "0, no error"). */
+  last_run?: FindingsReaderRun | null;
+  /** #5219: what a finding on no inventory asset does; `match_only` unless set to `create`. */
+  assets_from_findings?: AssetsFromFindings;
+  /** #5219: its provider has a findings reader of its own, apart from every inventory sync (the option applies). */
+  findings_reader?: boolean;
+}
+
+/** #5219: a source's "Assets from findings" option. */
+export type AssetsFromFindings = "match_only" | "create";
+
+/**
+ * #5219: the last run of a source's findings reader (`exposure_findings.run_status`): rows read, kept and skipped,
+ * then, once its findings reached the inventory, those matched on an asset, those on none and the assets the
+ * option created and removed (absent when the run stopped before that step).
+ */
+interface FindingsReaderRun {
+  started_at: string;
+  finished_at: string;
+  read: number;
+  written: number;
+  skipped: number;
+  error: string;
+  matched?: number;
+  unmatched?: number;
+  assets_created?: number;
+  assets_removed?: number;
+}
+
+/** #5219: set one source's "Assets from findings" option, applied at its next read (administrators only). */
+export function useSetAssetsFromFindings() {
+  const qc = useQueryClient();
+  return useMutation<unknown, Error, { integrationId: string; mode: AssetsFromFindings }>({
+    mutationFn: ({ integrationId, mode }) =>
+      api.put(`/exposure-findings/intake/${encodeURIComponent(integrationId)}/assets-from-findings`, { mode }),
+    onSettled: () => invalidateSources(qc),
+    meta: { suppressGlobalErrorToast: true },
+  });
 }
 
 export interface CtemAddedSourcesQuery {
@@ -1024,7 +1062,7 @@ export interface CtemAddedSourcesQuery {
   integrationId?: string;
   /** The kinds of finding kept. */
   kinds?: readonly string[];
-  /** `key:asc|desc`: name, kinds, paths, findings, last_seen, state, created. */
+  /** `key:asc|desc`: name, kinds, paths, findings, last_seen, last_read, state, created. */
   sort?: string;
   offset: number;
   limit: number;

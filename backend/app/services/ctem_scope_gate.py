@@ -99,7 +99,11 @@ LOOKUP_SETTLED: frozenset[str] = frozenset({LOOKUP_READ, LOOKUP_NOT_NEEDED, LOOK
 #: older rule is decided once more by the lookup retry pass, so a rule change reaches the held backlog.
 #: 3044: an exact-version reference no installed version matches falls back to the CVE's fix.
 #: 4282: a bare OS family reference is compared with the device's OS build against the fix of its line.
-VERSION_RULE = 4282
+#: 5238: a reach whose every asset runs the named product at a version proven outside the CVE is
+#: discarded ``version_not_affected``, never held as unverified.
+VERSION_RULE = 5238
+#: #5238: the ``reason_code`` of a CVE whose every reached asset runs a version proven not affected.
+VERSION_NOT_AFFECTED_CODE = "version_not_affected"
 #: #2523: the OpenCTI types a threat signal is recorded from (the ``relevant_threat`` listener).
 THREAT_STIX_TYPES: frozenset[str] = frozenset(
     {"intrusion-set", "threat-actor", "threat-actor-group", "campaign", "malware"}
@@ -775,6 +779,16 @@ def version_not_verified(facts: SignalFacts, resolution: Resolution) -> int:
 
 #: #4876: the ``version_basis`` values that say the running version was deduced, never read from the host.
 INFERRED_VERSION_BASES: frozenset[str] = frozenset({"inferred", "unverified", "deduced", "assumed"})
+
+
+def version_not_affected_reach(resolution: Resolution) -> bool:
+    """Whether every inventory hop of *resolution* runs the named product at a version proven not affected (#5238).
+
+    Read only on an unproven reach (:func:`version_unverified_reach`): no asset key, no verified hop. One
+    hop with an unknown version, or none at all, keeps the signal ``version_not_verified``.
+    """
+    hops = resolution.primary_assets
+    return bool(hops) and all(hop.get("version_not_affected") for hop in hops)
 
 
 def version_inferred(evidence: Any) -> bool:
@@ -1822,7 +1836,7 @@ def decide(
         frontend translates (dev-docs/ctem-loop-visibility.md section 3)."""
         record["outcome"], record["state"], record["reason"] = outcome, OUTCOME_STATE[outcome], reason
         record["reason_code"], record["reason_params"] = code, dict(params or {})
-        if code == "version_not_verified":
+        if code in {"version_not_verified", VERSION_NOT_AFFECTED_CODE}:
             # #3044: the version rule this decision was taken under; the store decides an older one again.
             record["version_rule"] = VERSION_RULE
         return Decision(outcome=outcome, reason=reason, severity=severity, record=record)
@@ -1912,6 +1926,16 @@ def decide(
                 "to_validate",
                 "version not verified: the signal says its running version was inferred, no installed row reads it",
                 code="version_not_verified",
+                params={"assets": unverified},
+            )
+        if version_unverified_reach(facts, resolution) and version_not_affected_reach(resolution):
+            # #5238: every asset the name reached runs the product at or above the CVE's fix (or outside its
+            # range): proven not affected, so the signal is closed, never held as an unknown version.
+            record["reconcile"]["version_not_affected"] = True
+            return done(
+                "discarded",
+                "not affected: every asset running the product reports a version at or above the CVE's fix",
+                code=VERSION_NOT_AFFECTED_CODE,
                 params={"assets": unverified},
             )
         return done(

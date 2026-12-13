@@ -107,8 +107,16 @@ class _Client:
         return _Resp(404, {})
 
 
-async def test_the_defender_read_carries_the_vulnerabilities_of_its_machines() -> None:
-    client = _Client(
+async def test_the_defender_asset_read_never_reads_the_vulnerability_export() -> None:
+    """#5219: the asset sync reads devices and software only; the findings reader owns the export."""
+    asked: list[str] = []
+
+    class _Spy(_Client):
+        async def get(self, url: str, headers: dict[str, str]) -> _Resp:
+            asked.append(url)
+            return await super().get(url, headers)
+
+    client = _Spy(
         {
             "SoftwareVulnerabilitiesByMachine": _Resp(200, {"value": [VULNERABILITY]}),
             "SoftwareInventoryByMachine": _Resp(200, {"value": []}),
@@ -116,21 +124,36 @@ async def test_the_defender_read_carries_the_vulnerabilities_of_its_machines() -
         }
     )
     read = await microsoft.read_defender("t", {}, limit=10, client=client)
-    assert read.error is None and read.findings_error == ""
-    assert [f["cve_id"] for f in read.findings[MACHINE["id"]]] == ["CVE-2024-21626"]
+    assert read.error is None and len(read.rows) == 1
+    assert not hasattr(read, "findings") and not hasattr(read, "findings_error")
+    assert not any("SoftwareVulnerabilitiesByMachine" in url for url in asked)
 
 
-async def test_a_refused_vulnerability_export_records_and_closes_nothing() -> None:
+async def test_the_findings_reader_reads_the_export_of_every_device() -> None:
+    from app.services import ctem_scanner_findings
+
     client = _Client(
         {
-            "SoftwareVulnerabilitiesByMachine": _Resp(403, {}),
-            "SoftwareInventoryByMachine": _Resp(200, {"value": []}),
+            "SoftwareVulnerabilitiesByMachine": _Resp(200, {"value": [VULNERABILITY]}),
             "/machines": _Resp(200, {"value": [MACHINE]}),
         }
     )
-    read = await microsoft.read_defender("t", {}, limit=10, client=client)
-    assert read.error is None and len(read.rows) == 1  # the devices still sync
-    assert read.findings == {} and read.findings_error
+    read = await ctem_scanner_findings.read_defender("t", client=client)
+    assert read.error == "" and read.rows == 1
+    assert [f["cve_id"] for f in read.records[MACHINE["id"]]] == ["CVE-2024-21626"]
+
+
+async def test_a_refused_vulnerability_export_records_and_closes_nothing() -> None:
+    from app.services import ctem_scanner_findings
+
+    client = _Client(
+        {
+            "SoftwareVulnerabilitiesByMachine": _Resp(403, {}),
+            "/machines": _Resp(200, {"value": [MACHINE]}),
+        }
+    )
+    read = await ctem_scanner_findings.read_defender("t", client=client)
+    assert read.records == {} and read.error
 
 
 class _Db:

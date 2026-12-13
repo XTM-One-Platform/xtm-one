@@ -148,7 +148,7 @@ export function findingKindOneLabel(kind: string): string {
 }
 
 /** The API sort (`key:asc|desc`) of the table's sort; a column the API does not sort reads as the name. */
-const SOURCE_SORT_KEYS = ["name", "kinds", "paths", "findings", "last_seen", "state", "created"] as const;
+const SOURCE_SORT_KEYS = ["name", "kinds", "paths", "findings", "last_seen", "last_read", "state", "created"] as const;
 export function sourcesApiSort(sort: { key: string; direction: "asc" | "desc" } | null | undefined): string {
   const key = sort && (SOURCE_SORT_KEYS as readonly string[]).includes(sort.key) ? sort.key : "name";
   return `${key}:${sort?.direction ?? "asc"}`;

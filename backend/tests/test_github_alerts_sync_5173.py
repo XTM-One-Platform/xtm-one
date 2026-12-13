@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""#5173: the GitHub asset sync reads the open Dependabot and code scanning alerts into the findings layer."""
+"""#5173, #5219: the GitHub findings reader reads the open Dependabot and code scanning alerts, apart from the sync."""
 
 from __future__ import annotations
 
@@ -63,11 +63,11 @@ class _Client:
         return _Resp(404, {})
 
 
-def _read(routes: dict[str, _Resp]) -> code.CodeRead:
+def _read(routes: dict[str, _Resp]) -> code.CodeFindingsRead:
     api = code.GITHUB_API
-    base = {f"{api}/orgs/acme/repos": _Resp(200, [REPO])}
+    base = {f"{api}/user/repos": _Resp(200, [REPO])}
     client = _Client({**base, **{f"{api}{k}": v for k, v in routes.items()}})
-    return asyncio.run(code.read_repositories("github", "t", api, {"organizations": ["acme"]}, limit=10, client=client))
+    return asyncio.run(code.read_code_findings("github", "t", api, client=client))
 
 
 def test_the_open_alerts_are_read_whole_under_the_repository_name() -> None:
@@ -77,9 +77,9 @@ def test_the_open_alerts_are_read_whole_under_the_repository_name() -> None:
             "/repos/acme/api/code-scanning/alerts": _Resp(200, [CODE_ALERT]),
         }
     )
-    assert read.error is None
+    assert read.error == "" and read.repositories == 1
     assert sorted(a["kind"] for a in read.findings["acme/api"]) == ["code_scanning", "dependabot", "dependabot"]
-    assert read.findings_unread == {}
+    assert read.unread == {}
 
 
 def test_a_repository_without_code_scanning_still_reads_its_dependabot_alerts() -> None:
@@ -96,14 +96,45 @@ def test_a_code_scanning_403_keeps_the_dependabot_alerts() -> None:
         }
     )
     assert [a["kind"] for a in read.findings["acme/api"]] == ["dependabot"]
-    assert read.findings_unread == {}
+    assert read.unread == {}
 
 
 def test_an_unreadable_repository_is_an_access_gap_never_an_empty_list() -> None:
     read = _read({"/repos/acme/api/dependabot/alerts": _Resp(403, {})})
-    assert read.error is None
+    assert read.error == ""
     assert "acme/api" not in read.findings  # its stored findings stay as they are, never closed
-    assert read.findings_unread == {"4242": code.ALERTS_ACCESS_GAP}
+    assert set(read.unread) == {"acme/api"} and "dependabot" in read.unread["acme/api"]
+
+
+def test_an_archived_repository_is_not_read() -> None:
+    api = code.GITHUB_API
+    client = _Client({f"{api}/user/repos": _Resp(200, [{**REPO, "archived": True}])})
+    read = asyncio.run(code.read_code_findings("github", "t", api, client=client))
+    assert read.repositories == 0 and read.findings == {}
+
+
+def test_a_refused_listing_is_the_read_error() -> None:
+    api = code.GITHUB_API
+    client = _Client({f"{api}/user/repos": _Resp(403, {})})
+    read = asyncio.run(code.read_code_findings("github", "t", api, client=client))
+    assert read.error and read.findings == {}
+
+
+def test_the_repository_sync_reads_no_alert() -> None:
+    """#5219: the asset sync reads repositories and dependencies only; the alerts belong to the findings reader."""
+    api = code.GITHUB_API
+    calls: list[str] = []
+
+    class _Spy(_Client):
+        async def get(self, url: str, headers: dict[str, str] | None = None) -> _Resp:
+            calls.append(url)
+            return await super().get(url, headers)
+
+    client = _Spy({f"{api}/orgs/acme/repos": _Resp(200, [REPO])})
+    read = asyncio.run(code.read_repositories("github", "t", api, {"organizations": ["acme"]}, limit=10, client=client))
+    assert [r["external_id"] for r in read.rows] == ["4242"]
+    assert not any("alerts" in c for c in calls)
+    assert not hasattr(read, "findings")
 
 
 def test_a_synced_alert_is_the_same_finding_as_its_webhook_delivery() -> None:
