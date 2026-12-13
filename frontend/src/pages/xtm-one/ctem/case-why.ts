@@ -15,6 +15,7 @@
  */
 import type { CtemCaseDetail } from "@/hooks/api/useCtemCasesApi";
 import { ctemCaseMaxCvss, isRestrictedIssue } from "@/hooks/api/useCtemCasesApi";
+import { cleanHeaderText } from "./case-header-text";
 
 export type CaseWhyType = "threat" | "vulnerability" | "misconfiguration" | "other";
 
@@ -42,7 +43,8 @@ type WhyCase = Pick<
   | "product_label"
   | "title"
   | "trigger_path"
->;
+> &
+  Partial<Pick<CtemCaseDetail, "sla_due_at" | "sla_breached_at" | "sla_provisional">>;
 
 /** The type of a case: threat first (an actor or campaign is the why), then the CVE facts, then a control. */
 export function caseWhyType(kase: WhyCase): CaseWhyType {
@@ -74,10 +76,11 @@ const sameText = (a: string, b: string): boolean => a.trim().toLowerCase() === b
  * else the subject the first visible open signal names, when it says more than the case title.
  */
 function controlSubject(kase: WhyCase): string | null {
-  if (kase.product_label) return kase.product_label;
+  const label = cleanHeaderText(kase.product_label);
+  if (label) return label;
   for (const issue of kase.issues ?? []) {
     if (isRestrictedIssue(issue) || !issue.open || issue.source !== "signal") continue;
-    const name = (issue.name ?? "").trim();
+    const name = cleanHeaderText(issue.name);
     if (name && !sameText(name, kase.title ?? "")) return name;
   }
   return null;
@@ -112,7 +115,8 @@ export function caseWhyFacts(kase: WhyCase): { type: CaseWhyType; facts: CaseWhy
   const assets = !restricted && (kase.asset_count ?? 0) > 0 ? (kase.asset_count as number) : null;
   const primary = !restricted && (kase.primary_asset_count ?? 0) > 0 ? (kase.primary_asset_count as number) : null;
   if (type === "threat") {
-    const name = kase.threat_package && !kase.threat_package.restricted ? kase.threat_package.name : null;
+    // The threat by its name, never the package's internal title or the case id it carries (#5284).
+    const name = kase.threat_package && !kase.threat_package.restricted ? threatName(kase.threat_package.name) : "";
     if (name) facts.push({ key: "subject", value: name });
     const scoping = kase.scoping;
     if (scoping?.score != null) facts.push({ key: "relevance", value: scoping.score, extra: scoping.bar });
@@ -124,6 +128,11 @@ export function caseWhyFacts(kase: WhyCase): { type: CaseWhyType; facts: CaseWhy
   if (type === "vulnerability") {
     const cves = firstCves(kase);
     if (cves.shown.length > 0) facts.push({ key: "cve", value: cves.shown[0], items: cves.shown, extra: cves.more || null });
+    else {
+      // No visible CVE: the product the fix is about, cleaned of any id (#5284), when it says more than the title.
+      const label = cleanHeaderText(kase.product_label);
+      if (label && !sameText(label, kase.title ?? "")) facts.push({ key: "subject", value: label });
+    }
     if (!restricted && (kase.kev_count ?? 0) > 0) facts.push({ key: "kev", value: kase.kev_count as number });
     const cvss = ctemCaseMaxCvss(kase);
     if (cvss.value != null) facts.push({ key: "cvss", value: cvss.value, extra: kase.max_cvss_version ?? null });
@@ -138,12 +147,49 @@ export function caseWhyFacts(kase: WhyCase): { type: CaseWhyType; facts: CaseWhy
     if (path) facts.push({ key: "path", value: path });
     const subject = controlSubject(kase);
     if (subject) facts.push({ key: "subject", value: subject });
-  } else if (kase.product_label) {
-    facts.push({ key: "subject", value: kase.product_label });
+  } else {
+    const label = cleanHeaderText(kase.product_label);
+    if (label && !sameText(label, kase.title ?? "")) facts.push({ key: "subject", value: label });
   }
   if (assets != null) facts.push({ key: "assets", value: assets });
   if (primary != null) facts.push({ key: "primary_assets", value: primary });
   return { type, facts };
+}
+
+/** A threat package's name as the threat: "CTEM threat package - APT28 against Filigran (case <id>)" reads "APT28 against Filigran". */
+function threatName(value: string | null | undefined): string {
+  return cleanHeaderText(value);
+}
+
+/**
+ * Why now, in reasons a CISO reads in three seconds (#5284, Sam 13 Dec 2026: "this is not very
+ * understandable the why now ... we have to do better"): exploited in the wild, likely to be exploited,
+ * exposure proven, relevant to us, on primary assets, past or close to its SLA. Read from the case
+ * facts only, in this order; empty when the case carries none of them.
+ */
+export type CaseWhyNowReason = "exploited" | "likely_exploited" | "exposure_proven" | "relevant" | "primary_assets" | "sla_breached" | "sla_soon";
+
+const DAY_MS = 24 * 3600 * 1000;
+/** An exploitation probability from which the case reads "likely to be exploited" (EPSS 10%). */
+const EPSS_LIKELY = 0.1;
+/** An SLA due within this many days reads "SLA close". */
+const SLA_SOON_DAYS = 3;
+
+export function caseWhyNowReasons(kase: WhyCase, now: number): CaseWhyNowReason[] {
+  const reasons: CaseWhyNowReason[] = [];
+  const restricted = kase.aggregates_restricted === true;
+  if (!restricted && (kase.kev_count ?? 0) > 0) reasons.push("exploited");
+  else if (!restricted && (kase.max_epss ?? 0) >= EPSS_LIKELY) reasons.push("likely_exploited");
+  const scoping = kase.scoping;
+  if (scoping?.verdict === "proven affected") reasons.push("exposure_proven");
+  if (scoping?.score != null && scoping.bar != null && scoping.score >= scoping.bar) reasons.push("relevant");
+  if (!restricted && (kase.primary_asset_count ?? 0) > 0) reasons.push("primary_assets");
+  if (!kase.sla_provisional && kase.sla_due_at) {
+    const due = Date.parse(kase.sla_due_at);
+    if (kase.sla_breached_at || (Number.isFinite(due) && due < now)) reasons.push("sla_breached");
+    else if (Number.isFinite(due) && due - now <= SLA_SOON_DAYS * DAY_MS) reasons.push("sla_soon");
+  }
+  return reasons;
 }
 
 /** The facts the why line says: the trigger path, the subject and the CVEs, never a tile. */

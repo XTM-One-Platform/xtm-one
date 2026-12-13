@@ -12,6 +12,7 @@ import { CTEM_OPEN_CASE_STATES, type CtemCaseSummary } from "@/hooks/api/useCtem
 import { useFormatter } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { TruncatedText } from "@/components/ui/truncated-text";
+import { headerText } from "./case-header-text";
 
 type Translate = (id: string, values?: Record<string, string | number>) => string;
 type NextCheck = NonNullable<CtemCaseSummary["next_check"]>;
@@ -23,9 +24,13 @@ export function caseNextCheck(c: Pick<CtemCaseSummary, "state" | "next_check">):
   return c.next_check && c.next_check.due_at && OPEN_STATES.has(c.state) ? c.next_check : null;
 }
 
-/** "Next check {date}: {action}", or "Next check {date}" when the reminder names no step. */
+/**
+ * "Next check {date}: {action}", or "Next check {date}" when the reminder names no step or an internal
+ * one. The step goes through the header guard (#5284): no id, no loop step, a long host list cut.
+ */
 function caseNextCheckSentence(check: NextCheck, date: string, t_i18n: Translate): string {
-  return check.action ? t_i18n("Next check {date}: {action}", { date, action: check.action }) : t_i18n("Next check {date}", { date });
+  const action = headerText(check.action, (count) => t_i18n("and {count, plural, one {# more} other {# more}}", { count }));
+  return action ? t_i18n("Next check {date}: {action}", { date, action }) : t_i18n("Next check {date}", { date });
 }
 
 const DATE_TIME = { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" } as const;

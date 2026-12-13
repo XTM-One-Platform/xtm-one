@@ -19,7 +19,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Checkbox, Icon, type IconName } from "@filigran/design-system";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CompactFigure } from "@/components/ui/compact-figure";
@@ -55,7 +54,7 @@ import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { PlatformSourceEnableDialog, RunAsName } from "./PlatformSourceControls";
 import { PATH_ICON } from "./signal-sources";
-import { configurationHref, DESTINATION_MODULES, DESTINATION_STATE_LABEL, signalPathHref } from "./signals-configuration";
+import { configurationHref, DESTINATION_MODULES, DESTINATION_STATE_LABEL, DESTINATION_STATE_TONE, signalPathHref } from "./signals-configuration";
 import { signalsHref } from "./signals-route";
 import {
   ADDED_SOURCE_STATE_LABEL,
@@ -314,11 +313,12 @@ export default function SignalSourcePage() {
   const { data: added, isLoading } = useCtemAddedSources({ providers: [ref.provider], integrationId: ref.integration_id, offset: 0, limit: 1 }, !!ref.provider);
   const source = (added?.sources ?? []).find((s) => addedSourceKey(s) === key) ?? null;
   const destinations = useDestinationModules();
-  const destinationLabel = (module: string): string => {
+  // The state chip of each destination, coloured (#5284): On green, Off grey; Purged reads grey, nothing read is no chip.
+  const destinationState = (module: string): { label: string; tone: HotTone } | null => {
     const view = destinations.data?.modules.find((d) => d.module === module);
-    if (!view) return "-";
-    if (view.state === "on" && view.destination?.purged_providers.includes(ref.provider.toLowerCase())) return t_i18n("Purged");
-    return t_i18n(DESTINATION_STATE_LABEL[view.state]);
+    if (!view) return null;
+    if (view.state === "on" && view.destination?.purged_providers.includes(ref.provider.toLowerCase())) return { label: t_i18n("Purged"), tone: "neutral" };
+    return { label: t_i18n(DESTINATION_STATE_LABEL[view.state]), tone: DESTINATION_STATE_TONE[view.state] };
   };
   // The sources sharing its paths, for a Remove that rewrites an all-integrations route (read only when one is asked).
   const { data: pathPeers } = useCtemAddedSources({ providers: [ref.provider], offset: 0, limit: 200 }, isAdmin && !!source && source.paths.length > 0);
@@ -588,10 +588,18 @@ export default function SignalSourcePage() {
             </CardHeader>
             <CardContent className="flex flex-wrap gap-2 content-base">
               {DESTINATION_MODULES.map((m) => (
-                <span key={m} className="flex items-center gap-2 rounded-md border border-elevation-subtle px-3 py-1.5" data-testid="ctem-signal-source-destination" data-module={m}>
+                // The DS tile radius (`rounded-sm`, #5284), never a pill.
+                <span key={m} className="flex items-center gap-2 rounded-sm border border-elevation-subtle-soft bg-elevation-default px-3 py-1.5" data-testid="ctem-signal-source-destination" data-module={m}>
                   <ProviderLogo provider={m} className="size-4 shrink-0" decorative />
                   {providerDisplayName(m)}
-                  <Badge variant="outline" data-testid="ctem-signal-source-destination-state">{destinationLabel(m)}</Badge>
+                  {(() => {
+                    const state = destinationState(m);
+                    return state ? (
+                      <ToneBadge tone={state.tone} data-testid="ctem-signal-source-destination-state">
+                        {state.label}
+                      </ToneBadge>
+                    ) : null;
+                  })()}
                 </span>
               ))}
             </CardContent>

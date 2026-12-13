@@ -12,6 +12,7 @@ import { CTEM_OPEN_CASE_STATES, type CtemCaseSummary } from "@/hooks/api/useCtem
 import { useFormatter } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { TruncatedText } from "@/components/ui/truncated-text";
+import { cleanHeaderText, headerText } from "./case-header-text";
 
 type Translate = (id: string, values?: Record<string, string | number>) => string;
 type EvidenceRead = NonNullable<CtemCaseSummary["evidence_read"]>;
@@ -29,8 +30,10 @@ export function caseEvidenceRead(c: Pick<CtemCaseSummary, "state" | "evidence_re
  * The next try comes first, as in the sibling "Next check {date}: {action}", so a cut card line still shows it.
  */
 export function caseEvidenceReadSentence(read: EvidenceRead, date: string | null, t_i18n: Translate): string {
-  const what = (read.what ?? "").trim();
-  const agent = (read.agent ?? "").trim();
+  // The header guard (#5284): no id, no loop step, a long product or host list cut.
+  const what = headerText(read.what, (count) => t_i18n("and {count, plural, one {# more} other {# more}}", { count })) ?? "";
+  const agent = cleanHeaderText(read.agent);
+  if (!what) return agent ? t_i18n("Agent read by {agent}", { agent }) : t_i18n("Agent read (list cell)");
   if (agent && date) return t_i18n("Agent read, next try {date}, {agent}: {what}", { agent, date, what });
   if (agent) return t_i18n("Agent read by {agent}: {what}", { agent, what });
   if (date) return t_i18n("Agent read, next try {date}: {what}", { date, what });
