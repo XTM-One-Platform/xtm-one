@@ -18,6 +18,7 @@ import pytest
 
 from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_mobilize_premise as premise
+from app.services import ctem_ticket_behaviors as tb
 from app.services import ctem_ticketing as tk
 from app.services.organization.profile import TicketingSync
 from tests.test_ctem_ticketing import NOW, FakeAdapter, _case
@@ -86,20 +87,28 @@ def world(monkeypatch):
     org = uuid.uuid4()
     adapter = FakeAdapter()
 
-    def _row():
-        # A profile saved before #5149 still carries create_on: it reads, the key dropped.
-        return SimpleNamespace(
-            organization_id=org,
-            profile={"ticketing": {"integration": "i", "project": "ITS", "sync": {"create_on": "manual"}}},
-        )
+    # A behaviour saved before #5149 still carries create_on: it reads, the key dropped.
+    default = tb.Behavior(
+        id=tb.DEFAULT_ID,
+        row_id=uuid.uuid4(),
+        name=tb.DEFAULT_NAME,
+        is_default=True,
+        integration="i",
+        project="ITS",
+        sync=TicketingSync.model_validate({"create_on": "manual"}),
+    )
 
     async def _current(db, organization_id=None):
-        return _row()
+        return SimpleNamespace(organization_id=org)
 
-    async def _adapter(db, profile):
+    async def _load(db, organization_id):
+        return tb.TicketBehaviors(default_behavior=default)
+
+    async def _adapter(db, *, target=None, repository=""):
         return adapter
 
     monkeypatch.setattr(oc, "current_version", _current)
+    monkeypatch.setattr(tb, "load", _load)
     monkeypatch.setattr(tk, "adapter_for", _adapter)
     return SimpleNamespace(org=org, adapter=adapter)
 
