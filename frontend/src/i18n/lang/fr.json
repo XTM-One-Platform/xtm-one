@@ -24708,5 +24708,22 @@
   "{total, plural, one {Not playable: {playable} of # technique can run} other {Not playable: {playable} of # techniques can run}}": "{total, plural, one {Non jouable : {playable} sur # technique peut s’exécuter} other {Non jouable : {playable} sur # techniques peuvent s’exécuter}}",
   "{count, plural, one {# without a payload} other {# without a payload}}": "{count, plural, one {# sans charge utile} other {# sans charge utile}}",
   "{count, plural, one {# disabled for safety} other {# disabled for safety}}": "{count, plural, one {# désactivée par sécurité} other {# désactivées par sécurité}}",
-  "{count, plural, one {# no scoped platform can run} other {# no scoped platform can run}}": "{count, plural, one {# qu’aucune plateforme du périmètre ne peut exécuter} other {# qu’aucune plateforme du périmètre ne peut exécuter}}"
+  "{count, plural, one {# no scoped platform can run} other {# no scoped platform can run}}": "{count, plural, one {# qu’aucune plateforme du périmètre ne peut exécuter} other {# qu’aucune plateforme du périmètre ne peut exécuter}}",
+  "Execution settings saved": "Paramètres d'exécution enregistrés",
+  "Back to the product's value": "Valeur du produit rétablie",
+  "Execution settings of this built-in assignment": "Paramètres d'exécution de cette affectation intégrée",
+  "What these settings are": "Ce que sont ces paramètres",
+  "Each release rewrites this assignment from the product and keeps your values of these settings. The prompt and the trigger stay the product's: duplicate the fleet to change them.": "Chaque version réécrit cette affectation depuis le produit et conserve vos valeurs de ces paramètres. Le prompt et le déclencheur restent ceux du produit : dupliquez la flotte pour les modifier.",
+  "Every setting follows the product.": "Tous les paramètres suivent le produit.",
+  "{count, plural, one {# setting is yours, kept across releases} other {# settings are yours, kept across releases}}": "{count, plural, one {# paramètre est le vôtre, conservé d'une version à l'autre} other {# paramètres sont les vôtres, conservés d'une version à l'autre}}",
+  "Product value": "Valeur du produit",
+  "In effect": "En vigueur",
+  "Runs in parallel": "Exécutions en parallèle",
+  "Wait policy": "Politique d'attente",
+  "Reset {setting} to the product's value": "Rétablir la valeur du produit pour {setting}",
+  "Enter a whole number within the range shown on the field.": "Saisissez un nombre entier dans la plage indiquée sur le champ.",
+  "Reset all to the product's values": "Tout rétablir aux valeurs du produit",
+  "Every agent using this skill reads them after the product's instructions, never in their place. Each release keeps them. Up to 4,000 characters.": "Chaque agent qui utilise cette compétence les lit après les instructions du produit, jamais à leur place. Chaque version les conserve. Jusqu'à 4 000 caractères.",
+  "Added after the product's instructions, never in their place.": "Ajoutées après les instructions du produit, jamais à leur place.",
+  "Your conventions for this skill: naming, owners, what to leave alone": "Vos conventions pour cette compétence : nommage, responsables, ce qu'il ne faut pas toucher"
 }
