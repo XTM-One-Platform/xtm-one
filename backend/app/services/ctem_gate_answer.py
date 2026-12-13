@@ -46,7 +46,7 @@ import logging
 import re
 import uuid
 from collections.abc import Iterable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select, text
@@ -80,6 +80,12 @@ _ACCEPT_HEADS: tuple[str, ...] = ("accept the risk", "accept risk")
 _SEPARATORS = re.compile(r"[\s_-]+")
 #: The gate whose accept answer records the acceptance itself, from the card's reason and review date (#5174).
 REMEDIATION_GATE = "ctem.remediation.decision"
+#: The dedicated accept gate (#5298): its accept answer records the acceptance the option carries.
+ACCEPT_RISK_GATE = "ctem.accept_risk"
+#: The gates whose accept answer on the card is the person's acceptance of the risk (#5174, #5298).
+ACCEPT_GATES: frozenset[str] = frozenset({REMEDIATION_GATE, ACCEPT_RISK_GATE})
+#: A review horizon an accept option names in its key, label or effect: ``accept_90d``, "in 90 days" (#5298).
+_REVIEW_DAYS = re.compile(r"\b(\d{1,3})\s*d(?:ays?)?\b")
 #: The refusals of an accept answer missing what the case page's Accept risk dialog asks (#5174).
 ACCEPT_NEEDS_REASON = "accepting the risk needs a reason"
 ACCEPT_NEEDS_DATE = "accepting the risk needs a review date (the day the case returns to New)"
@@ -260,6 +266,32 @@ def _person_id(by: object) -> uuid.UUID | None:
         return None
 
 
+def option_acceptance(
+    gate: str, option: dict[str, Any], *, text: str | None, accepted_until: datetime | None, now: datetime
+) -> tuple[str | None, datetime | None]:
+    """The reason and review date of a card's accept answer on *gate* (#5298). Pure.
+
+    The remediation card asks both in its panel (#5174): what the person sent is kept as is.
+    The dedicated :data:`ACCEPT_RISK_GATE` card shows the options alone, so what the person
+    did not type is what the option carries: the reason is the typed *text*, else the option's
+    effect, else its label; the review date is the date sent, else the end of the UTC day N days
+    ahead, N read from the option (``accept_90d``, "in 90 days"), else the acceptance horizon.
+    """
+    from app.services import ctem_cases as rules
+
+    words = " ".join((text or "").split())
+    if gate != ACCEPT_RISK_GATE:
+        return words or None, accepted_until
+    reason = words or " ".join(str(option.get("effect") or option.get("label") or "").split()) or None
+    if accepted_until is None:
+        named = (_SEPARATORS.sub(" ", str(option.get(f) or "")).casefold() for f in ("key", "label", "effect"))
+        found = next((m for v in named if (m := _REVIEW_DAYS.search(v))), None)
+        days = int(found.group(1)) if found else rules.DEFAULT_MAX_ACCEPTANCE.days
+        day = (_utc(now) + timedelta(days=days)).date()
+        accepted_until = datetime(day.year, day.month, day.day, 23, 59, 59, tzinfo=UTC)
+    return reason, accepted_until
+
+
 def check_acceptance(*, by: object, reason: str | None, accepted_until: datetime | None) -> str:
     """The reason of an accept answer given on the card, or :class:`CaseRuleError` (#5174). Pure.
 
@@ -343,7 +375,7 @@ async def apply_answer(
     gate and the case); *option* the option key chosen, *label* its label as the
     card showed it, *by* who answered (a user id when known). An accept answer
     (:func:`accepts_risk`) pairs the wait and moves nothing (#5170), except a person's
-    accept of the remediation decision given on its card (*from_card*, #5174): with
+    accept of an :data:`ACCEPT_GATES` decision given on its card (*from_card*, #5174, #5298): with
     *reason* and *accepted_until* the case moves to ``accepted_risk`` and *item* ends
     done; without them :class:`CaseRuleError` is raised and the caller writes nothing.
     The caller commits; nothing is published here (the item's own
@@ -364,7 +396,7 @@ async def apply_answer(
         case_id = uuid.UUID(case_ref)
     except (ValueError, TypeError):
         return False
-    accepting = from_card and gate == REMEDIATION_GATE and accepts_risk(option, label)
+    accepting = from_card and gate in ACCEPT_GATES and accepts_risk(option, label)
     # Refused before anything is read or written: the answer and the case stay as they are (#5174).
     acceptance = check_acceptance(by=by, reason=reason, accepted_until=accepted_until) if accepting else ""
     case = (await db.execute(select(CtemCase).where(CtemCase.id == case_id).with_for_update())).scalar_one_or_none()
@@ -653,11 +685,14 @@ async def run_upgrade_repair() -> dict[str, int]:
 
 
 __all__ = [
+    "ACCEPT_GATES",
+    "ACCEPT_RISK_GATE",
     "REMEDIATION_GATE",
     "UPGRADE_REPAIR_VERSION",
     "apply_answer",
     "check_acceptance",
     "gate_key",
+    "option_acceptance",
     "pair_withdrawn",
     "repair",
     "run_upgrade_repair",
