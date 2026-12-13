@@ -370,18 +370,6 @@ function ArtifactHeader({
             <TruncatedText text={artifact.filename} className="content-base font-medium text-default-primary" />
           </span>
         )}
-        {artifact.updating ? (
-          <span data-testid="artifact-updating" className="shrink-0 animate-pulse content-compact text-accent">
-            {t_i18n("Updating…")}
-          </span>
-        ) : (
-          !version.complete && (
-            // Nothing written yet: the model is still preparing the call (#5248).
-            <span data-testid="artifact-writing" className="shrink-0 animate-pulse content-compact text-accent">
-              {version.content.length === 0 ? t_i18n("Preparing…") : t_i18n("Writing…")}
-            </span>
-          )
-        )}
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {editing?.active ? (
             <>
@@ -523,6 +511,19 @@ function ArtifactHeader({
           </div>
         )}
         <span className="content-compact text-default-secondary">{artifact.language}</span>
+        {/* The state sits on the tab row, so the title keeps the header's width (self-check, fr at 1080). */}
+        {artifact.updating ? (
+          <span data-testid="artifact-updating" className="shrink-0 animate-pulse content-compact text-accent">
+            {t_i18n("Updating…")}
+          </span>
+        ) : (
+          !version.complete && (
+            // Nothing written yet: the model is still preparing the call (#5248).
+            <span data-testid="artifact-writing" className="shrink-0 animate-pulse content-compact text-accent">
+              {version.content.length === 0 ? t_i18n("Preparing…") : t_i18n("Writing…")}
+            </span>
+          )
+        )}
         {count > 1 && !editing?.active && (
           <div className="ml-auto flex items-center gap-1" data-testid="artifact-versions">
             <IconButton
