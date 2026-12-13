@@ -111,19 +111,6 @@ def owned_field_refusal(changes: Any, *, allowed: tuple[str, ...] | None = None)
 
 #: The intelligence policy rows read with the signals settings, at most.
 MAX_PIRS = 50
-#: Former ``get_organization`` categories -> the tool that answers them now (#5188).
-MOVED_CATEGORIES: dict[str, str] = {
-    "assets_exposure": "search_assets",
-    "asset_groups": "get_inventory_summary",
-    "software": "search_software",
-    "attack_surface": SIGNALS_SETTINGS_TOOL,
-    "owned_domains": SIGNALS_SETTINGS_TOOL,
-    "address_ranges": SIGNALS_SETTINGS_TOOL,
-    "prioritization_policy": CASES_SETTINGS_TOOL,
-    "validation_sample_groups": CASES_SETTINGS_TOOL,
-    "validation_reachability_controls": CASES_SETTINGS_TOOL,
-}
-
 
 def _uuid(value: Any) -> uuid.UUID | None:
     try:
@@ -134,16 +121,6 @@ def _uuid(value: Any) -> uuid.UUID | None:
 
 def _dump(value: Any) -> Any:
     return value.model_dump(mode="json") if hasattr(value, "model_dump") else value
-
-
-def moved_category_line(category: str) -> str | None:
-    """The pointer the deprecated category read answers for one release, or ``None`` (#5188)."""
-    tool = MOVED_CATEGORIES.get(str(category or "").strip().lower())
-    if tool is None:
-        return None
-    return (
-        f"[DEPRECATED] category {category} moved: read it with {tool}. This category read is answered for one release."
-    )
 
 
 def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], CallableToolExecutor]:
@@ -388,13 +365,11 @@ __all__ = [
     "CASES_SETTINGS_UPDATE_TOOL",
     "CTEM_SETTINGS_TOOL_NAMES",
     "INVENTORY_SUMMARY_TOOL",
-    "MOVED_CATEGORIES",
     "SIGNALS_SETTINGS_TOOL",
     "SIGNALS_SETTINGS_UPDATE_TOOL",
     "SIGNALS_WRITABLE",
     "build_ctem_settings_tools",
     "cases_writable",
-    "moved_category_line",
     "owned_field_refusal",
     "settings_owner",
 ]

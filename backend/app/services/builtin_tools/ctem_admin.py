@@ -65,6 +65,9 @@ an administrator, else nothing is read or changed.
   group, accepted and settled per minute, the estimated drain time, the
   deferral reason, and the first deliveries of the claim order (``head``, no
   payload). Without it the answer carries ``signal_inbox``, the short reading.
+- ``run_ctem_findings_reader`` (#5342): ``POST /exposure-findings/intake/{integration_id}/read-now``,
+  the findings read of one code findings source integration started now (``ctem_code_findings_sync.start_read_now``);
+  a write; refused with the running job while a read of that provider runs.
 
 XTM One mode only (the group is). Design: ``dev-docs/ctem-signals.md``.
 """
@@ -89,6 +92,7 @@ COUNT_TOOL = "count_ctem_signals"
 PASS_OUTCOMES_TOOL = "get_ctem_pass_outcomes"  # noqa: S105 - a tool name, not a password
 TICKET_PRIORITIES_TOOL = "ctem_ticket_priorities"
 REPAIR_TOOL = "repair_ctem_signals"
+FINDINGS_READER_TOOL = "run_ctem_findings_reader"
 #: The time each filter and bucket of ``count_ctem_signals`` reads (#4500), echoed in the answer.
 COUNT_TIME_BASIS: dict[str, str] = {
     "since": "last_seen_at: the latest sighting, moves forward on every re-sighting",
@@ -107,6 +111,7 @@ CTEM_ADMIN_TOOL_NAMES: tuple[str, ...] = (
     RESUME_RESYNC_TOOL,
     TICKET_PRIORITIES_TOOL,
     REPAIR_TOOL,
+    FINDINGS_READER_TOOL,
 )
 _SOURCE = "builtin:ctem"
 #: The passes ``run_ctem_pass`` runs: the resync's names, then the words a person uses for them.
@@ -564,6 +569,34 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             await case_loop.publish_pending(pending)
         return _dump({"pass": RERAISE, **result})
 
+    async def _findings_reader(integration_id: str = "") -> str:
+        """``POST /exposure-findings/intake/{integration_id}/read-now`` for an agent (#5342)."""
+        from app.core.database import async_session
+        from app.services import ctem_code_findings_sync as code_sync
+
+        wanted = _uuid(str(integration_id or "").strip())
+        if wanted is None:
+            return "Refused: integration_id is the id of a code findings source integration. Nothing ran."
+        try:
+            async with async_session() as db:
+                user, _org, fact = await _admin(db)
+                if fact:
+                    return fact
+                job = await code_sync.start_read_now(
+                    db, wanted, trigger=FINDINGS_READER_TOOL, actor=str(getattr(user, "id", ""))
+                )
+        except code_sync.ReadNowRefusedError as exc:
+            return _dump({"refused": exc.message, "running_job": exc.job, "ran": False})
+        except Exception:
+            logger.warning("CTEM findings read-now could not start", exc_info=True)
+            return "Error: the findings read could not start right now. Say so; nothing ran."
+        return _dump(
+            {
+                "job": job,
+                "follow": "The run lands on the integration's Sources row (last read) when the read ends.",
+            }
+        )
+
     async def _ticket_priorities(priority_map: dict[str, Any] | None = None) -> str:
         """Read the ticketing priority map, its defaults and the project's priorities; set it when given (#3079)."""
         from app.core.database import async_session
@@ -845,11 +878,12 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
     executor.register(RESUME_RESYNC_TOOL, _resume_resync)
     executor.register(TICKET_PRIORITIES_TOOL, _ticket_priorities)
     executor.register(REPAIR_TOOL, _repair)
+    executor.register(FINDINGS_READER_TOOL, _findings_reader)
     definitions = [
         ToolDefinition(
             name=PURGE_READ_TOOL,
             description=("Admin: CTEM purge counts, resync routes/windows, last job."),
-            input_schema={"type": "object", "properties": {}, "required": []},
+            input_schema={"type": "object", "properties": {}},
             source=_SOURCE,
             read_only=True,
         ),
@@ -900,7 +934,6 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                     "limit": {"type": "integer"},
                     "cursor": {"type": "string"},
                 },
-                "required": [],
             },
             source=_SOURCE,
         ),
@@ -920,7 +953,6 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                     "decided_since": {"type": "string"},
                     "recorded_since": {"type": "string"},
                 },
-                "required": [],
             },
             source=_SOURCE,
             read_only=True,
@@ -937,7 +969,6 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                     "limit": {"type": "integer"},
                     "inbox": {"type": "string"},
                 },
-                "required": [],
             },
             source=_SOURCE,
             read_only=True,
@@ -964,7 +995,6 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             input_schema={
                 "type": "object",
                 "properties": {"priority_map": {"type": "object", "description": "{P1|P2|P3: name}"}},
-                "required": [],
             },
             source=_SOURCE,
         ),
@@ -981,6 +1011,16 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             },
             source=_SOURCE,
         ),
+        ToolDefinition(
+            name=FINDINGS_READER_TOOL,
+            description="Admin: code findings read now.",
+            input_schema={
+                "type": "object",
+                "properties": {"integration_id": {"type": "string"}},
+                "required": ["integration_id"],
+            },
+            source=_SOURCE,
+        ),
     ]
     return definitions, executor
 
@@ -989,6 +1029,7 @@ __all__ = [
     "COUNT_TOOL",
     "CTEM_ADMIN_TOOL_NAMES",
     "EVALUATE_TOOL",
+    "FINDINGS_READER_TOOL",
     "PASS_OUTCOMES_TOOL",
     "PURGE_READ_TOOL",
     "PURGE_TOOL",

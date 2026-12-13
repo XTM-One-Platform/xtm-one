@@ -3,7 +3,7 @@
 /**
  * The one "Details" disclosure of the case page (#4805, UX round 1 on #4838, B3): a quiet toggle, closed by
  * default, and the panel it reveals under a left rule. Every phase section folds its secondary facts with it
- * (a gate's Details, the rest of a validation note, the options of a decided remediation), so the three read
+ * (a gate's Details, the rest of a validation note), so they read
  * and behave the same.
  */
 import { useId, useState, type ReactNode } from "react";

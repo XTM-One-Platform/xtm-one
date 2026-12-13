@@ -557,44 +557,14 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
     # list_image_models
     # ------------------------------------------------------------------
 
-    # Models that have been deprecated / removed from the OpenAI API and
-    # must be silently remapped to the current default so that existing
-    # platform configurations continue to work without requiring an admin
-    # to reconfigure the image model.  Defined at class scope so that
-    # ``list_image_models`` can also filter them out of the live API
-    # response (otherwise OpenAI may keep returning ``dall-e-*`` from the
-    # ``models`` endpoint while rejecting them on the ``images`` endpoint).
-    _DEPRECATED_IMAGE_MODELS: dict[str, str] = {
-        "dall-e-3": "gpt-image-1",
-        "dall-e-2": "gpt-image-1",
-    }
-
-    # Deprecation WARNINGs are deduplicated per process so a stale
-    # ``image_model`` config (e.g. ``"dall-e-3"`` persisted on PlatformSettings
-    # before the auto-remap landed) doesn't produce a fresh WARNING on every
-    # single image-generation request.  Cleared only on process restart.
-    _logged_deprecated_models: set[str] = set()
+    # The retired DALL-E ids are refused, never remapped: OpenAI removed them.
+    _RETIRED_IMAGE_PREFIX = "dall-e-"
 
     @classmethod
-    def canonical_image_model(cls, model: str | None) -> str | None:
-        """Return the current canonical name for *model*.
-
-        Deprecated IDs (``dall-e-3`` / ``dall-e-2``) are remapped to their
-        replacement; everything else (including ``None``) is passed
-        through untouched.
-
-        Single source of truth shared by:
-
-        * :func:`app.api.v1.settings.update_general_assistant_config` —
-          rewrites :attr:`PlatformSettings.image_model` at save time so
-          the persisted value stays in sync with what the provider will
-          actually call.
-        * :meth:`generate_image` — silently remaps + logs a one-shot
-          WARNING for legacy configs that haven't been re-saved yet.
-        """
-        if model and model in cls._DEPRECATED_IMAGE_MODELS:
-            return cls._DEPRECATED_IMAGE_MODELS[model]
-        return model
+    def refuse_retired_image_model(cls, model: str | None) -> None:
+        """Raise ``ValueError`` for a retired DALL-E id (``dall-e-2``, ``dall-e-3``)."""
+        if model and model.startswith(cls._RETIRED_IMAGE_PREFIX):
+            raise ValueError(f"OpenAI image model '{model}' is retired: use a gpt-image model.")
 
     # Default image model returned in fallback paths (live API errored or
     # filtered out every available image model). Kept in sync with the
@@ -602,53 +572,20 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
     # will actually use.
     _DEFAULT_IMAGE_MODEL = "gpt-image-1"
 
-    # OpenAI's ``response_format`` parameter is only supported for the
-    # legacy DALL-E models; GPT image models always return base64 and the
-    # API rejects the parameter when sent. Gate it explicitly so a remap
-    # to ``gpt-image-1`` doesn't carry over a parameter the new endpoint
-    # will reject. See:
-    # https://developers.openai.com/api/reference/resources/images
-    _RESPONSE_FORMAT_SUPPORTED_PREFIXES = ("dall-e-",)
-
-    # ``dall-e-3`` accepts ``1792x1024`` (landscape) and ``1024x1792``
-    # (portrait) which are NOT valid for ``gpt-image-1``.  When the model
-    # is remapped we must translate these to the closest equivalent sizes
-    # that ``gpt-image-1`` does accept, otherwise the API returns 400.
-    # Any size that is already valid for ``gpt-image-1`` is passed through
-    # unchanged; anything else falls back to ``"auto"`` as a safe default.
+    # The sizes a GPT image model accepts.
     _GPT_IMAGE_1_VALID_SIZES = frozenset({"1024x1024", "1024x1536", "1536x1024", "auto"})
-    _DALL_E_TO_GPT_IMAGE_1_SIZE_MAP: dict[str, str] = {
-        "1792x1024": "1536x1024",  # landscape: closest gpt-image-1 equivalent
-        "1024x1792": "1024x1536",  # portrait:  closest gpt-image-1 equivalent
-    }
 
     async def list_image_models(self) -> list[str]:
         """Fetch available image generation models from the OpenAI API.
 
-        Filters out any models in :attr:`_DEPRECATED_IMAGE_MODELS` so the
-        admin UI never offers a model that ``generate_image`` would have
-        to silently remap.
-
-        Falls back to ``[_DEFAULT_IMAGE_MODEL]`` in three scenarios:
-          * the OpenAI ``models`` endpoint is unreachable,
-          * the endpoint returns no image models (no entry matches the
-            ``dall-e-*`` / ``gpt-image-*`` prefixes), or
-          * every returned image model is in the deprecation list.
-        Without this guard, settings validation (which treats an empty
-        ``list_image_models`` result as "provider does not support
-        images") would incorrectly reject a reachable OpenAI provider
-        even though ``generate_image`` would have remapped the deprecated
-        IDs and worked just fine.
+        Only the ``gpt-image-*`` models: the retired DALL-E ids are never offered.
+        Falls back to ``[_DEFAULT_IMAGE_MODEL]`` when the ``models`` endpoint
+        is unreachable or lists no GPT image model, so settings validation
+        never rejects a reachable OpenAI provider.
         """
         try:
             response = await self.client.models.list()
-            image_prefixes = ("dall-e-", "gpt-image-")
-            models: list[str] = []
-            for m in response.data:
-                if any(m.id.startswith(p) for p in image_prefixes):
-                    if m.id in self._DEPRECATED_IMAGE_MODELS:
-                        continue
-                    models.append(m.id)
+            models: list[str] = [m.id for m in response.data if m.id.startswith("gpt-image-")]
             if not models:
                 return [self._DEFAULT_IMAGE_MODEL]
             models.sort(reverse=True)
@@ -803,52 +740,14 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
     ) -> bytes:
         """Generate an image using OpenAI's Images API and return raw bytes."""
         model = model or self._DEFAULT_IMAGE_MODEL
-        # Remap deprecated model names so existing platform configurations
-        # that stored an old model ID continue to work without requiring an
-        # admin to manually reconfigure the image model setting.  Logged
-        # at WARNING so ops can see at a glance why the configured model
-        # isn't the one actually called.
-        new_model = self.canonical_image_model(model)
-        if new_model != model:
-            if model not in self._logged_deprecated_models:
-                self._logged_deprecated_models.add(model)
-                logger.warning(
-                    "OpenAI image model '%s' is deprecated; remapping to '%s'",
-                    model,
-                    new_model,
-                )
-            else:
-                logger.debug(
-                    "OpenAI image model '%s' is deprecated; remapping to '%s'",
-                    model,
-                    new_model,
-                )
-            model = new_model or model
-            # The remapped model may not accept every size the legacy model
-            # allowed.  Translate known-incompatible sizes to their closest
-            # equivalent, or fall back to ``"auto"`` for anything else that
-            # isn't in the new model's valid-size set.
-            if size not in self._GPT_IMAGE_1_VALID_SIZES:
-                remapped_size = self._DALL_E_TO_GPT_IMAGE_1_SIZE_MAP.get(size, "auto")
-                logger.warning(
-                    "Image size '%s' is not supported by '%s'; remapping to '%s'",
-                    size,
-                    model,
-                    remapped_size,
-                )
-                size = remapped_size
-        # ``response_format`` is only valid for legacy DALL-E. GPT image
-        # models always return base64 in ``data[0].b64_json`` regardless,
-        # and the API rejects the parameter when sent — so omit it for
-        # the resolved model when it isn't a DALL-E variant.
+        self.refuse_retired_image_model(model)
+        # GPT image models always answer base64 in ``data[0].b64_json``.
         params: dict = {
             "model": model,
             "prompt": prompt,
             "size": size,
             "n": 1,
         }
-        if any(model.startswith(p) for p in self._RESPONSE_FORMAT_SUPPORTED_PREFIXES):
-            params["response_format"] = "b64_json"
         response = await self.client.images.generate(**params)
         return base64.b64decode(response.data[0].b64_json)
 
@@ -860,8 +759,8 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
     _GPT_IMAGE_REFERENCES = 3
 
     def image_reference_limit(self, model: str | None) -> int:
-        """The GPT image models edit from several pictures (the DALL-E names are remapped to them)."""
-        name = self.canonical_image_model(model or self._DEFAULT_IMAGE_MODEL) or ""
+        """The GPT image models edit from several pictures."""
+        name = model or self._DEFAULT_IMAGE_MODEL
         return self._GPT_IMAGE_REFERENCES if name.startswith("gpt-image") else 0
 
     def image_takes_mask(self, model: str | None) -> bool:
@@ -877,7 +776,8 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
         size: str = "1024x1024",
     ) -> bytes:
         """An image from the Images API's edits (``POST /images/edits``): the pictures, the prompt, a mask."""
-        name = self.canonical_image_model(model or self._DEFAULT_IMAGE_MODEL) or model or self._DEFAULT_IMAGE_MODEL
+        name = model or self._DEFAULT_IMAGE_MODEL
+        self.refuse_retired_image_model(name)
         response = await self.client.images.edit(**self.image_edit_params(prompt, images, mask, name, size))
         return base64.b64decode(response.data[0].b64_json)
 

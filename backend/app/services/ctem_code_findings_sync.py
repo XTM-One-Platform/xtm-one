@@ -14,14 +14,22 @@ connected integration's own credential, whether or not a repository sync is conf
 Each integration's run (started, read, written, skipped, error) is kept on its intake row
 (``exposure_findings.record_run``), so the Sources row says what the reader did. A repository whose findings
 were not read whole keeps its stored findings (never closed); a refused listing is the run's error.
+
+#5342: an administrator reads one integration now (``start_read_now``: ``POST
+/exposure-findings/intake/{integration_id}/read-now`` and the ``run_ctem_findings_reader`` tool), through the
+daily read's code path. One read of a provider runs at a time across processes: the running lock
+(``ctem:code-findings:running:<provider>``, Redis) is taken by the daily read and by a read-now alike; a
+read-now while it is held is refused with the running job, a daily read while it is held is retried an hour later.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,7 +42,22 @@ SOURCE_KIND = "sync"
 CADENCE_HOURS = 24
 BACKOFF_SECONDS = 3600
 _SLOT_KEY = "ctem:code-findings:{provider}"
+#: #5342: held while a read of the provider runs (daily or read-now), the running job as its value.
+_RUN_LOCK_KEY = "ctem:code-findings:running:{provider}"
+#: The lock outlives no read: released at its end, expired after this many seconds if its process died.
+RUN_LOCK_SECONDS = 3 * 3600
 _RUNNING: set[asyncio.Task[Any]] = set()
+
+
+class ReadNowRefusedError(Exception):
+    """#5342: why a read-now did not start: the HTTP status it maps to, and the running job on a 409 lock."""
+
+    def __init__(self, status: int, message: str, job: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+        self.job = job
+
 
 #: ``(source, token, api) -> CodeFindingsRead``; a test replaces it.
 Reader = Callable[[str, str, str], Awaitable[Any]]
@@ -71,10 +94,11 @@ def unread_error(unread: dict[str, str]) -> str:
     return f"findings of {len(unread)} repository(ies) not readable by the integration: " + "; ".join(parts)
 
 
-async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.UUID) -> dict[str, int]:
-    """Read every connected integration of *provider* and record its findings; the counts. Commits."""
-    from datetime import UTC, datetime
-
+async def sync_provider(
+    db: AsyncSession, provider: str, organization_id: uuid.UUID, *, only: str | None = None
+) -> dict[str, int]:
+    """Read every connected integration of *provider* (*only*: that one integration, #5342) and record its
+    findings; the counts. Commits."""
     from app.models.integration import Integration
     from app.services import ctem_code_findings, exposure_finding_inventory, exposure_findings
     from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
@@ -89,6 +113,8 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
     # #5219 S4: each integration's "Assets from findings" option (match only unless set to create).
     options = await exposure_finding_inventory.modes(db)
     for integration_id in sorted(connected.get(provider) or set()):
+        if only and str(integration_id).lower() != only.lower():
+            continue
         if integration_excluded(taken_off, provider, SOURCE_KIND, "", integration_id):
             continue
         if not intake.get(str(integration_id).lower(), True):
@@ -173,22 +199,126 @@ async def _keep_slot(provider: str, seconds: int) -> None:
         logger.debug("CTEM code findings slot not kept: Redis unavailable")
 
 
-async def _run(provider: str) -> None:
+def _job(provider: str, integration_id: str, trigger: str, actor: str) -> dict[str, Any]:
+    return {
+        "job_id": str(uuid.uuid4()),
+        "provider": provider,
+        "integration_id": integration_id,
+        "trigger": trigger,
+        "actor": actor,
+        "started_at": datetime.now(UTC).isoformat(),
+        "state": "running",
+    }
+
+
+async def _take_run_lock(provider: str, job: dict[str, Any]) -> tuple[bool, dict[str, Any] | None]:
+    """Take the provider's running lock for *job*: ``(True, None)``, or ``(False, the running job)`` when held."""
+    try:
+        from app.core.redis import redis_client
+
+        client = await redis_client()
+        key = _RUN_LOCK_KEY.format(provider=provider)
+        if await client.set(key, json.dumps(job), nx=True, ex=RUN_LOCK_SECONDS):
+            return True, None
+        raw = await client.get(key)
+    except Exception as exc:
+        raise ReadNowRefusedError(503, "The findings read cannot start: Redis is unavailable") from exc
+    try:
+        running = json.loads(raw) if raw else None
+    except (TypeError, ValueError):
+        running = None
+    return False, running if isinstance(running, dict) else {"provider": provider, "state": "running"}
+
+
+async def _release_run_lock(provider: str, job_id: str) -> None:
+    try:
+        from app.core.redis import redis_client
+
+        client = await redis_client()
+        key = _RUN_LOCK_KEY.format(provider=provider)
+        raw = await client.get(key)
+        if raw and json.loads(raw).get("job_id") == job_id:
+            await client.delete(key)
+    except Exception:
+        logger.debug("CTEM code findings running lock not released: Redis unavailable")
+
+
+async def _run(provider: str, job: dict[str, Any] | None = None) -> None:
+    """One read of *provider*: the daily read (no *job*: it takes the running lock) or a read-now holding it."""
     from app.core.database import async_session
     from app.services.organizations import get_primary
 
+    scheduled = job is None
+    if job is None:
+        job = _job(provider, "", "schedule", "")
+        try:
+            held, running = await _take_run_lock(provider, job)
+        except ReadNowRefusedError:
+            held, running = False, None
+        if not held:
+            # A read-now runs (or Redis is gone): the daily read comes back an hour later.
+            await _keep_slot(provider, BACKOFF_SECONDS)
+            logger.info("CTEM %s code findings sync skipped: a read runs (%s)", provider, running)
+            return
     try:
         async with async_session() as db:
             primary = await get_primary(db)
             if primary is None:
                 return
-            counts = await sync_provider(db, provider, primary.id)
-        if counts["failed"]:
+            counts = await sync_provider(db, provider, primary.id, only=job.get("integration_id") or None)
+        if counts["failed"] and scheduled:
             await _keep_slot(provider, BACKOFF_SECONDS)
-        logger.info("CTEM %s code findings sync: %s", provider, counts)
+        logger.info("CTEM %s code findings sync (%s): %s", provider, job["trigger"], counts)
     except Exception:
-        await _keep_slot(provider, BACKOFF_SECONDS)
+        if scheduled:
+            await _keep_slot(provider, BACKOFF_SECONDS)
         logger.warning("CTEM %s code findings sync failed", provider, exc_info=True)
+    finally:
+        await _release_run_lock(provider, job["job_id"])
+
+
+async def start_read_now(db: AsyncSession, integration_id: uuid.UUID, *, trigger: str, actor: str) -> dict[str, Any]:
+    """#5342: start, detached, the findings read of one integration now; the job. Raises ``ReadNowRefusedError``.
+
+    The daily read's code path (``sync_provider`` for that integration alone), its run recorded on the
+    intake row as the daily read records it. Refused: an unknown integration (404), a provider no reader reads
+    (400), an intake switched off or an integration taken off this source (409), a read of the provider running
+    (409, with its job), no Redis (503).
+    """
+    from app.models.integration import Integration
+    from app.services import exposure_findings
+    from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
+    from app.services.organizations import get_primary
+
+    integration = await db.get(Integration, integration_id)
+    if integration is None:
+        raise ReadNowRefusedError(404, "Integration not found")
+    provider = str(integration.provider)
+    if provider not in PROVIDERS:
+        raise ReadNowRefusedError(
+            400, f"No findings reader reads a {provider} integration (only {', '.join(PROVIDERS)})"
+        )
+    connected = await platform_connected_ids(db, (provider,))
+    if str(integration_id).lower() not in {str(i).lower() for i in connected.get(provider) or set()}:
+        raise ReadNowRefusedError(409, "This integration is not connected: connect it to read its findings")
+    states = await exposure_findings.intake_states(db)
+    if not states.get(str(integration_id).lower(), True):
+        raise ReadNowRefusedError(409, "This integration's intake is off: switch it on to read its findings")
+    # The daily read skips an integration taken off this source: a read-now would record nothing (#5343 review).
+    primary = await get_primary(db)
+    taken_off = await excluded_integrations(db, primary.id) if primary is not None else {}
+    if integration_excluded(taken_off, provider, SOURCE_KIND, "", str(integration_id)):
+        raise ReadNowRefusedError(
+            409, "This integration is taken off the code findings source: put it back to read its findings"
+        )
+    job = _job(provider, str(integration_id), trigger, actor)
+    held, running = await _take_run_lock(provider, job)
+    if not held:
+        raise ReadNowRefusedError(409, f"A findings read of {provider} is running", job=running)
+    task = asyncio.create_task(_run(provider, job), name=f"ctem-code-findings:{provider}:read-now")
+    _RUNNING.add(task)
+    task.add_done_callback(_RUNNING.discard)
+    return job
 
 
 async def scheduled_pass(_deadline: float = 0.0) -> list[str]:
