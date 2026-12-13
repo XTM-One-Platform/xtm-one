@@ -15281,8 +15281,6 @@
   "Fields not filled, reported by every agent that needs them:": "Campos sin rellenar, señalados por cada agente que los necesita:",
   "Internal": "Interno",
   "Link {name} to its OpenCRQ asset": "Vincular {name} a su activo de OpenCRQ",
-  "Linked to OpenCRQ": "Vinculado a OpenCRQ",
-  "Not linked to OpenCRQ": "No vinculado a OpenCRQ",
   "Loaded hourly rate": "Coste por hora cargado",
   "Model API": "API de modelo",
   "No AI system yet: the AI security fleet has nothing to test.": "Ningún sistema de IA: la flota de seguridad de IA no tiene nada que probar.",
@@ -24677,5 +24675,16 @@
   "CTEM cases": "Casos CTEM",
   "CTEM signals": "Señales CTEM",
   "Timers": "Temporizadores",
-  "Training jobs": "Trabajos de entrenamiento"
+  "Training jobs": "Trabajos de entrenamiento",
+  "OpenCRQ organization": "Organización de OpenCRQ",
+  "Business value category": "Categoría de valor de negocio",
+  "The tenant's only one": "La única del tenant",
+  "Empty: the tenant's only organization.": "Vacío: la única organización del tenant.",
+  "Empty: the tenant's only category.": "Vacío: la única categoría del tenant.",
+  "The OpenCRQ tenant the primary assets are written to, when you have several.": "El tenant de OpenCRQ donde se escriben los activos primarios, si tiene varios.",
+  "The OpenCRQ organization a primary asset created by this sync belongs to. Required when the tenant holds several.": "La organización de OpenCRQ de un activo primario creado por esta sincronización. Obligatoria si el tenant tiene varias.",
+  "The OpenCRQ business value category a primary asset created by this sync gets. Required when the tenant holds several.": "La categoría de valor de negocio de OpenCRQ de un activo primario creado por esta sincronización. Obligatoria si el tenant tiene varias.",
+  "Linked assets": "Activos vinculados",
+  "Runs on linked assets": "Se apoya en activos vinculados",
+  "No linked asset": "Ningún activo vinculado"
 }
