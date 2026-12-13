@@ -20610,7 +20610,7 @@
   "The most tokens the Module Analyst may spend in a calendar month, e.g. 10000000. A model call that would cross it is refused.": "El máximo de tokens que el Module Analyst puede gastar en un mes natural, p. ej. 10000000. Se rechaza una llamada de modelo que lo superaría.",
   "The most the Module Analyst may cost in a calendar month, in US dollars, e.g. 60. A model call that would cross it is refused.": "El coste máximo del Module Analyst en un mes natural, en dólares estadounidenses, p. ej. 60. Se rechaza una llamada de modelo que lo superaría.",
   "No primary asset depends on this organization": "Ningún activo primario depende de esta organización",
-  "Mitigation regression of an OpenAEV scenario whose targets are not in your inventory": "Regresión de mitigación de un escenario OpenAEV cuyos objetivos no están en su inventario",
+  "Mitigation regression of an OpenAEV scenario whose targets are not in your inventory": "Regresión de una mitigación de un escenario OpenAEV cuyos objetivos no están en su inventario",
   "Not exposed: the account is disabled": "No expuesto: la cuenta está desactivada",
   "Not in scope: the GitHub asset sync leaves out {reason, select, archived {archived repositories} other {forks}}": "Fuera de alcance: la sincronización de activos de GitHub excluye {reason, select, archived {los repositorios archivados} other {los forks}}",
   "Not in scope: a temporary private fork GitHub opens for a security advisory": "Fuera de alcance: un fork privado temporal que GitHub abre para un aviso de seguridad",
