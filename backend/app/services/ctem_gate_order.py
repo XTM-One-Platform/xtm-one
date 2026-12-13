@@ -769,6 +769,38 @@ async def refuse_close_out_of_phase(db: Any, correlation_key: object, needs_huma
         raise ValueError(refusal.removesuffix("Nothing was changed.").rstrip() + " " + NOTHING_SENT)
 
 
+async def case_names(db: Any, correlation_key: object) -> list[str]:
+    """The names the case of a CTEM gate already carries (#5356): its title and product, its threat package and
+    its scenario, as the case page shows them. Empty for a key that is not a gate or a case that cannot be read.
+
+    The card quality check reads a token one of them holds as the case's own name (an all-caps threat), never an
+    acronym the card must spell out. One case read and one events read.
+    """
+    found = gate_of(correlation_key)
+    if found is None:
+        return []
+    try:
+        case_id = uuid.UUID(found[1])
+    except ValueError:
+        return []
+    from app.models.ctem_case import CtemCase
+    from app.services import ctem_cases_store as store
+    from app.services.ctem_cases_view import threat_package_of
+    from app.services.ctem_validation_scenario import scenario_of
+
+    try:
+        case = await db.get(CtemCase, case_id)
+        if case is None:
+            return []
+        events = (await store.events_of(db, [case.id])).get(case.id, [])
+    except Exception:  # the card is checked against its question alone when the case cannot be read
+        logger.info("CTEM case names unavailable for %s", case_id, exc_info=True)
+        return []
+    names = [getattr(case, "title", None), getattr(case, "product_label", None)]
+    names += [(threat_package_of(events) or {}).get("name"), (scenario_of(events) or {}).get("name")]
+    return [name for name in names if isinstance(name, str) and name.strip()]
+
+
 def refuse_run_pointer(correlation_key: object, ask: object) -> None:
     """``ValueError`` when a CTEM gate card sends the person to a run instead of carrying its evidence. Pure."""
     if gate_of(correlation_key) is None or not isinstance(ask, Mapping):
@@ -793,6 +825,7 @@ __all__ = [
     "SCOPING_GATE",
     "SCOPING_STATES",
     "UNCHECKED_CASE_CLAIM_MESSAGE",
+    "case_names",
     "case_reference_warnings",
     "claims_other_case",
     "close_at_scoping_refusal",

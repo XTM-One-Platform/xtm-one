@@ -113,7 +113,7 @@ export function appliedChanges(history: readonly CtemCaseEvent[]): AppliedChange
 }
 
 /** The severities a push names for a rule. */
-export type RuleSeverity = "critical" | "high" | "medium" | "low";
+type RuleSeverity = "critical" | "high" | "medium" | "low";
 
 /** One detection rule as the Production change step shows it (#5346). */
 export interface DeployedRule {
@@ -140,6 +140,27 @@ function techniqueOf(rule: Pick<CtemCaseDetectionRule, "technique" | "filename">
   return found ? found.toUpperCase() : null;
 }
 
+/** A top-level `title:` / `level:` line of a rule's text (Sigma YAML, quotes stripped). */
+function ruleField(text: string, field: "title" | "level"): string | null {
+  const match = text.match(new RegExp(`^${field}:[ \\t]*(.+?)[ \\t]*$`, "m"));
+  const value = match?.[1]?.replace(/^['"]|['"]$/g, "").trim();
+  return value ? value : null;
+}
+
+/**
+ * What a drafted rule detects, as its chip names it (Sam, 13 Dec 2026: never the bare technique): the title the
+ * backend read out of the rule, else the rule text's own `title:`, else its file name.
+ */
+export function ruleTitle(rule: Pick<CtemCaseDetectionRule, "filename" | "text"> & { title?: string | null }): string {
+  return rule.title?.trim() || ruleField(rule.text ?? "", "title") || rule.filename;
+}
+
+/** The severity a rule's own text declares (a Sigma `level`; `informational` is no severity). */
+function ruleLevel(rule: Pick<CtemCaseDetectionRule, "text"> | null | undefined): RuleSeverity | null {
+  const level = ruleField(rule?.text ?? "", "level")?.toLowerCase();
+  return level === "critical" || level === "high" || level === "medium" || level === "low" ? level : null;
+}
+
 /** Ids in their numeric order when they are all numbers (a push may list them in any order), else as given. */
 function inIdOrder(ids: readonly string[]): string[] {
   return ids.every((id) => /^\d+$/.test(id)) ? [...ids].sort((a, b) => Number(a) - Number(b)) : [...ids];
@@ -160,7 +181,8 @@ export function deployedRules(change: AppliedChange, drafted: readonly CtemCaseD
     const found = read.get(id);
     const technique = found?.technique ?? null;
     const rule = technique ? (drafted ?? []).find((r) => techniqueOf(r) === technique) ?? null : null;
-    return { id, technique, severity: found?.severity ?? null, rule };
+    // The push's own words first, else the level the rule itself declares.
+    return { id, technique, severity: found?.severity ?? ruleLevel(rule), rule };
   });
 }
 
