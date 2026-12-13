@@ -165,13 +165,15 @@ def finding_key(evidence: Mapping[str, Any], *, ref: str = "") -> str:
         cve = str(candidate or "").strip().upper()
         if _CVE.match(cve):
             return cve
-    # #5228: a cloud posture finding is keyed on its policy (Prisma Cloud ``policy_id``), never its resource.
-    check = _text(
-        evidence.get("check_id") or evidence.get("plugin_id") or evidence.get("rule_id") or evidence.get("policy_id"),
-        200,
-    )
+    check = _text(evidence.get("check_id") or evidence.get("plugin_id") or evidence.get("rule_id"), 200)
     if check:
         return f"check:{check}"
+    # #5228: a cloud posture finding is its policy on its resource (Prisma Cloud ``policy_id``, the signal's ref):
+    # two policies on one resource and one policy on two resources of one account are separate rows.
+    policy = _text(evidence.get("policy_id"), 200)
+    if policy:
+        resource = _text(ref, _MAX["key"] - len("check:") - len(policy) - 1)
+        return f"check:{policy}@{resource}" if resource else f"check:{policy}"
     own = _text(evidence.get("source_finding_id"), _MAX["key"] - len(SOURCE_ID_PREFIX))
     if own:
         return f"{SOURCE_ID_PREFIX}{own}"

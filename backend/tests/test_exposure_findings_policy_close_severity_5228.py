@@ -24,8 +24,35 @@ def test_prisma_policy_id_keys_the_finding_not_the_resource() -> None:
     one = ef.from_signal_fields(fields, asset_key="new_exposure|acc-1", trigger_path="new_exposure")
     two = ef.from_signal_fields(other, asset_key="new_exposure|acc-1", trigger_path="new_exposure")
     assert one is not None and two is not None
-    assert one.finding_key == "check:pol-ssh-22"
-    assert two.finding_key == "check:pol-rdp"
+    assert one.finding_key == "check:pol-ssh-22@web-sg"
+    assert two.finding_key == "check:pol-rdp@web-sg"
+
+
+def test_one_policy_on_two_resources_of_one_account_is_two_findings() -> None:
+    label = "AWS Security Group allows all traffic on SSH port (22)"
+    fields: dict[str, Any] = {
+        "external_id": "acc-1:P-1",
+        "ref": "web-sg",
+        "label": label,
+        "evidence": {"policy_id": "pol-ssh-22", "severity": "high", "assets": ["web-sg"]},
+    }
+    other: dict[str, Any] = {
+        "external_id": "acc-1:P-2",
+        "ref": "db-sg",
+        "label": label,
+        "evidence": {"policy_id": "pol-ssh-22", "severity": "high", "assets": ["db-sg"]},
+    }
+    one = ef.from_signal_fields(fields, asset_key="new_exposure|acc-1", trigger_path="new_exposure")
+    two = ef.from_signal_fields(other, asset_key="new_exposure|acc-1", trigger_path="new_exposure")
+    assert one is not None and two is not None
+    assert one.finding_key == "check:pol-ssh-22@web-sg"
+    assert two.finding_key == "check:pol-ssh-22@db-sg"
+
+
+def test_a_policy_key_stays_within_the_column() -> None:
+    key = ef.finding_key({"policy_id": "p" * 250}, ref="r" * 400)
+    assert len(key) == 300 and key.startswith("check:" + "p" * 200 + "@r")
+    assert ef.finding_key({"policy_id": "p-1"}) == "check:p-1"
 
 
 def test_a_check_id_still_wins_over_the_policy() -> None:

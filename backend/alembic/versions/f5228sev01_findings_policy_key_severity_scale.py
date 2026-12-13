@@ -2,9 +2,12 @@
 
 #5228: a Prisma Cloud alert carries its policy under ``policy_id``, which the finding key did not read, so the
 key fell back to the resource name (the signal's ref): two policies violated on one resource folded into one row.
-From this release the key is ``check:<policy id>``. This migration re-keys the stored Prisma Cloud rows from the
-``policy_id`` their signal kept (``ctem_signals.evidence``, matched on the source's alert id). A row whose new key
-another row of the same source and asset already holds is left as it is. Only ``finding_key`` changes.
+From this release the key is ``check:<policy id>@<resource>``: the asset is the ``path|account`` group, so the
+resource stays in the key and one policy on two resources of one account stays two rows. This migration re-keys
+the stored Prisma Cloud rows from the ``policy_id`` their signal kept (``ctem_signals.evidence``, matched on the
+source's alert id) and the resource their old key holds. One row per new key and asset is re-keyed: a row whose
+new key another row of the same source and asset already holds, or another row of the same batch takes, is left
+as it is. Only ``finding_key`` changes.
 
 #5231: a reader stored the source's own severity (Qualys ``4``, a CVSS number, ``moderate``); the filter and the
 sort read words. From this release every finding is written on ``critical``, ``high``, ``medium``, ``low``,
@@ -50,11 +53,14 @@ KEY_MAX = 300
 #: Rows one batch updates, each batch committed on its own (rule 4).
 BATCH = 5000
 
-#: One batch of the #5228 re-key: a Prisma Cloud row whose signal names a policy and whose key is not yet it.
+#: One batch of the #5228 re-key: a Prisma Cloud row whose signal names a policy and whose key is the resource.
+#: ``DISTINCT ON`` the unique constraint's columns: two rows of one batch never take the same key.
 REKEY = sa.text(
     """
     WITH policy AS (
-        SELECT DISTINCT ON (f.id) f.id, LEFT(:prefix || (s.evidence::jsonb ->> 'policy_id'), :key_max) AS new_key
+        SELECT DISTINCT ON (f.id) f.id, f.organization_id, f.source_provider, f.integration_id, f.asset_key,
+               LEFT(:prefix || LEFT(btrim(s.evidence::jsonb ->> 'policy_id'), 200) || '@' || f.finding_key,
+                    :key_max) AS new_key
           FROM exposure_findings AS f
           JOIN ctem_signals AS s
             ON s.organization_id = f.organization_id
@@ -63,20 +69,23 @@ REKEY = sa.text(
          WHERE f.source_provider = :provider
            AND f.finding_key NOT LIKE 'CVE-%'
            AND f.finding_key NOT LIKE :prefix || '%'
-           AND coalesce(s.evidence::jsonb ->> 'policy_id', '') <> ''
+           AND f.finding_key NOT LIKE 'id:%'
+           AND coalesce(btrim(s.evidence::jsonb ->> 'policy_id'), '') <> ''
          ORDER BY f.id
     ),
     todo AS (
-        SELECT p.id, p.new_key FROM policy AS p
-          JOIN exposure_findings AS c ON c.id = p.id
+        SELECT DISTINCT ON (p.organization_id, p.source_provider, p.integration_id, p.asset_key, p.new_key)
+               p.id, p.new_key
+          FROM policy AS p
          WHERE NOT EXISTS (
                SELECT 1 FROM exposure_findings AS o
-                WHERE o.organization_id = c.organization_id
-                  AND o.source_provider = c.source_provider
-                  AND o.integration_id = c.integration_id
-                  AND o.asset_key = c.asset_key
+                WHERE o.organization_id = p.organization_id
+                  AND o.source_provider = p.source_provider
+                  AND o.integration_id = p.integration_id
+                  AND o.asset_key = p.asset_key
                   AND o.finding_key = p.new_key
          )
+         ORDER BY p.organization_id, p.source_provider, p.integration_id, p.asset_key, p.new_key, p.id
          LIMIT :batch
     )
     UPDATE exposure_findings AS f SET finding_key = t.new_key FROM todo AS t WHERE f.id = t.id
