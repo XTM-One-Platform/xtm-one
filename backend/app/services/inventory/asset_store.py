@@ -57,7 +57,7 @@ from app.models.organization_asset_record import (
     OrganizationAssetGroupMember,
     OrganizationAssetRecord,
 )
-from app.models.organization_context import OrganizationProfileRecord
+from app.models.organization_profile import OrganizationProfileRecord
 from app.services.inventory import asset_identity as identity
 
 logger = logging.getLogger(__name__)

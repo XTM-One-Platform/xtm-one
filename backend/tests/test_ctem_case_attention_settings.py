@@ -36,4 +36,4 @@ def test_the_points_stay_out_of_the_legacy_dump_and_the_agent_block():
     assert "case_attention" in oc.EXPOSURE_FIELDS
     assert "case_attention" not in dict(oc.CONTRACT_FIELDS)
     profile = oc.parse_profile({"name": "Acme", "case_attention": {"kev": 30}})
-    assert "case_attention" not in oc.legacy_dump(profile)
+    assert "case_attention" not in oc.agent_dump(profile)

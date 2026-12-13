@@ -44,7 +44,7 @@ OpenAEV that refuses or drops it is answered as such, never as applied), and `ge
 criticality, internet-facing, URL, external reference), so a write can be read back.
 OpenCTI to XTM One: a `System` is `generic_asset` until a person classifies it.
 
-`ASSET_TAXONOMY` in `organization_context.py` is the one copy in XTM One; the backend validates every row against it.
+`ASSET_TAXONOMY` in `services/organization/profile.py` is the one copy in XTM One; the backend validates every row against it.
 
 ## 2. Exposure
 

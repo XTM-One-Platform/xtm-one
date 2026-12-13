@@ -730,7 +730,7 @@ row per rule set away from its default, per exclusion and per accepted risk
 the way it reads it, one dotted path per rule: `update_ctem_cases_settings`
 of the ctem tile (administrator; `update_organization` refuses a rule and names
 it, #5222) takes every scalar
-rule of `POLICY_SETTABLE_PATHS` (`organization_context.py`: the scope
+rule of `POLICY_SETTABLE_PATHS` (`services/organization/profile.py`: the scope
 threshold, `cvss_min`, `epss_min`, `kev_always_in`,
 `internet_exposure_required`, `min_primary_asset_criticality`,
 `require_risk_scenario`, `sla_hours`, the PIR minimum scores and

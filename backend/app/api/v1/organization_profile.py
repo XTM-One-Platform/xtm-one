@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_admin
 from app.core.database import get_db
-from app.models.organization_context import OrganizationProfileRecord
+from app.models.organization_profile import OrganizationProfileRecord
 from app.models.user import User
 from app.services.organization import profile as org_context
 from app.services.organizations import get_primary as get_primary_organization
@@ -2952,7 +2952,7 @@ async def create_organization_sync(
     admin: User = Depends(require_admin),
 ) -> OrganizationSyncResponse:
     """Keep one section in sync with one platform on a schedule, or schedule them all (#11913)."""
-    from app.models.organization_context import OrganizationContextSync
+    from app.models.organization_profile import OrganizationContextSync
     from app.services.audit import log_audit
     from app.services.inventory import sync as osync
 
@@ -2977,7 +2977,7 @@ async def create_organization_sync(
 
 
 async def _sync_or_404(db: AsyncSession, sync_id: uuid.UUID) -> Any:
-    from app.models.organization_context import OrganizationContextSync
+    from app.models.organization_profile import OrganizationContextSync
 
     row = await db.get(OrganizationContextSync, sync_id)
     if row is None:

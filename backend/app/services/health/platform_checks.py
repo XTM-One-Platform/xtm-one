@@ -379,7 +379,7 @@ async def distribution_destination(db: AsyncSession, now: datetime) -> list[Chec
     One result per outbound sync that carries findings (:func:`exposure_distribution.is_destination`). A
     module that lacks the push is never failing: the admin view says "Module does not support this push yet".
     """
-    from app.models.organization_context import OrganizationContextSync
+    from app.models.organization_profile import OrganizationContextSync
     from app.services import exposure_distribution as distribution
 
     syncs = (

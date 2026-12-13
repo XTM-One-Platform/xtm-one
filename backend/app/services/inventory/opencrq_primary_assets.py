@@ -260,7 +260,7 @@ async def saved_min_criticality(db: AsyncSession) -> str:
     """The minimum security need of the saved OpenCRQ primary-asset sync, else every primary asset (#1591)."""
     from sqlalchemy import select
 
-    from app.models.organization_context import OrganizationContextSync
+    from app.models.organization_profile import OrganizationContextSync
 
     row = (
         (

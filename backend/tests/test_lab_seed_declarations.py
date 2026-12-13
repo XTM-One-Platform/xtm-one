@@ -2449,7 +2449,7 @@ def test_the_lab_pir_stub_answers_the_shape_the_route_unpacks(monkeypatch):
     import types
     import typing
 
-    from app.api.v1 import organization_context as route
+    from app.api.v1 import organization_profile as route
     from app.services import ctem_metrics_collector
     from app.services.organization import opencti_pirs as organization_opencti_pirs
     from app.services.organization import profile as organization_context
@@ -2539,7 +2539,7 @@ def test_the_lab_answers_the_opencrq_sync_plan_from_its_fixture(monkeypatch):
     import asyncio
     import types
 
-    from app.api.v1 import organization_context as route
+    from app.api.v1 import organization_profile as route
     from app.services.inventory import opencrq_primary_assets as organization_context_opencrq
     from app.services.organization import profile as organization_context
 

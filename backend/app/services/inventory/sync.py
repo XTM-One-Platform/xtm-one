@@ -43,7 +43,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
-from app.models.organization_context import OrganizationContextSync
+from app.models.organization_profile import OrganizationContextSync
 from app.models.user import User
 
 logger = logging.getLogger(__name__)

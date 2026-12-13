@@ -330,6 +330,6 @@ def test_the_route_answers_the_caseless_walk() -> None:
 
 
 def test_the_save_answer_carries_the_preview_field() -> None:
-    from app.api.v1.organization_context import OrganizationContextResponse
+    from app.api.v1.organization_profile import OrganizationContextResponse
 
     assert "stale_threshold_rescope" in OrganizationContextResponse.model_fields

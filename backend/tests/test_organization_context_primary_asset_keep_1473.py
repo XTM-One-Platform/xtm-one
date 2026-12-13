@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from fastapi import HTTPException
 
-from app.api.v1 import organization_context as api
+from app.api.v1 import organization_profile as api
 from app.services.inventory import platform_import as imp
 from app.services.inventory.opencrq_primary_assets import plan_sync
 from app.services.organization import profile as oc

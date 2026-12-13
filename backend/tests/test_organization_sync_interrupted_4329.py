@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 from sqlalchemy.exc import InterfaceError, PendingRollbackError
 
-from app.models.organization_context import OrganizationContextSync
+from app.models.organization_profile import OrganizationContextSync
 from app.services.inventory import sync as osync
 
 NOW = datetime(2026, 12, 8, 15, 21, tzinfo=UTC)

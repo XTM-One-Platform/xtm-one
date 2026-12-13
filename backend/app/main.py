@@ -132,7 +132,7 @@ from app.api.v1 import (
     nova_rules,
     opencrq,
     openrouter,
-    organization_context,
+    organization_profile,
     organizations,
     ovhcloud_ai_endpoints,
     panic,
@@ -4952,7 +4952,7 @@ application.include_router(exposure_findings.router, prefix="/api/v1/exposure-fi
 # #5251 S3: the organization profile under /api/v1/organization, the inventory under
 # /api/v1/inventory, attack surface and ticketing options under their settings domain;
 # the former /api/v1/organization-context prefix is gone, no alias.
-for _org_prefix, _org_router in organization_context.routers_by_prefix().items():
+for _org_prefix, _org_router in organization_profile.routers_by_prefix().items():
     application.include_router(_org_router, prefix=_org_prefix, tags=[_org_prefix.rsplit("/", 1)[-1]])
 # #5251: the signals, exposure policy and cases settings, each on its own path.
 application.include_router(domain_settings.signals_router, prefix="/api/v1/signals", tags=["signals"])
