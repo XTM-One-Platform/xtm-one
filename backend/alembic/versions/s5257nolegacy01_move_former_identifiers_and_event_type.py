@@ -182,9 +182,10 @@ def _move_verticals(conn, old: str, new: str) -> None:
     if "name" in _columns(conn, "intents"):
         conn.execute(
             sa.text(
-                "UPDATE intents SET name = :new || substr(name, length(:old) + 1) "
-                "WHERE name LIKE :prefix AND NOT EXISTS ("
-                "SELECT 1 FROM intents i WHERE i.name = :new || substr(intents.name, length(:old) + 1))"
+                "UPDATE intents SET name = CAST(:new AS TEXT) || substr(name, length(CAST(:old AS TEXT)) + 1) "
+                "WHERE name LIKE CAST(:prefix AS TEXT) AND NOT EXISTS ("
+                "SELECT 1 FROM intents i WHERE i.name = CAST(:new AS TEXT) "
+                "|| substr(intents.name, length(CAST(:old AS TEXT)) + 1))"
             ),
             {"old": f"{old}.", "new": f"{new}.", "prefix": f"{old}.%"},
         )
