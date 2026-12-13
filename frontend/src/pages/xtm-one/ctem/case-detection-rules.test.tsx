@@ -43,7 +43,8 @@ describe("CaseDetectionRules", () => {
       </MemoryRouter>,
     );
     const chips = screen.getAllByTestId("ctem-case-detection-rule");
-    expect(chips.map((c) => c.textContent)).toEqual(["T1059.001.sigma", "T1003.kql"]);
+    // #5363: a rule reads by what it detects (its own title), its file name only when it names none.
+    expect(chips.map((c) => c.textContent)).toEqual(["encoded powershell", "T1003.kql"]);
     expect(screen.getByTestId("ctem-case-detection-rules")).toHaveTextContent("Drafted");
     fireEvent.click(screen.getByRole("button", { name: "Open T1003.kql" }));
     const dialog = screen.getByTestId("artifact-dialog");
