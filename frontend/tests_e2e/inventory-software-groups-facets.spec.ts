@@ -98,6 +98,10 @@ async function serveInventory(page: Page): Promise<{ lists: string[] }> {
 }
 
 test.describe('Inventory: Software and Asset groups facet panels, Add a software (#5261)', () => {
+  // The core project runs at Desktop Chrome's 1280x720, where the panel sits behind the Filters button
+  // (FACETS_BESIDE_QUERY, 1536 px): the panel beside the table is checked at 1728, the reference width.
+  test.use({ viewport: { width: 1728, height: 1080 } });
+
   test('Software: the left panel filters on the server, no dropdown above the table', async ({ page }) => {
     const { lists } = await serveInventory(page);
     await page.goto('/ctem/inventory/software');
