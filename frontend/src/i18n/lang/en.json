@@ -3772,6 +3772,7 @@
   "Maximum wall-clock time for the entire evaluation job. The worker will kill the job if exceeded.": "Maximum wall-clock time for the entire evaluation job. The worker will kill the job if exceeded.",
   "Media Assets": "Media Assets",
   "Medium": "Medium",
+  "Medium severity": "Medium",
   "Medium (priority)": "Medium",
   "Medium and up": "Medium and up",
   "Medium-term Memory": "Medium-term Memory",

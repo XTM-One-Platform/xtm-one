@@ -115,6 +115,24 @@ describe("case Remediation flow (#2061, #5346)", () => {
     expect(draftedOnly(RULES, []).map((r) => r.filename)).toHaveLength(4);
   });
 
+  it("matches a drafted rule whose technique carries its name, and lists the rules in id order (UX R1 B1, A1)", () => {
+    const named = [
+      { ...rule("T1486"), technique: "T1486 Data Encrypted for Impact" },
+      { ...rule("T1133"), technique: "T1133 External Remote Services" },
+      { ...rule("T1110.004"), technique: "t1110.004 Credential Stuffing" },
+      { ...rule("T1070.004"), technique: null },
+    ];
+    const [push] = appliedChanges([CONNECTOR]);
+    const deployed = deployedRules(push, named);
+    expect(deployed.map((d) => [d.id, d.rule?.filename])).toEqual([
+      ["717", "T1486.sigma"],
+      ["718", "T1133.sigma"],
+      ["719", "T1110.004.sigma"],
+      ["720", "T1070.004.sigma"],
+    ]);
+    expect(draftedOnly(named, deployed)).toEqual([]);
+  });
+
   it("writes ids as a range and never draws a revert that names a tool", () => {
     expect(idsInWords(IDS)).toBe("717-720");
     expect(idsInWords(["a", "b"])).toBe("a, b");
@@ -192,7 +210,10 @@ describe("case Remediation flow (#2061, #5346)", () => {
       "Decision taken",
       "Applied changes",
       "+{count} more",
+      "Medium severity",
     ];
+    // A medium severity is no time horizon (UX R1 B2).
+    expect([fr["Medium severity"], es["Medium severity"], ja["Medium severity"]]).toEqual(["Moyenne", "Media", "中"]);
     for (const catalog of [en, fr, es, ja] as Record<string, string>[])
       for (const key of keys) expect(catalog[key], `${key} is in every catalog`).toBeTruthy();
   });

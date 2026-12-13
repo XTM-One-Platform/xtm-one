@@ -128,8 +128,21 @@ export interface DeployedRule {
 /** A rule id, its technique and, in brackets, its severity, as a push describes it ("717 T1486 encryption (high)"). */
 const RULE_IN_PUSH = /\b(\d+)\s+(T\d{4}(?:\.\d{3})?)\b[^,;()]*(?:\((critical|high|medium|low)\))?/gi;
 
-function techniqueOf(rule: CtemCaseDetectionRule): string | null {
-  return rule.technique ?? rule.filename.match(/^T\d{4}(?:\.\d{3})?/i)?.[0] ?? null;
+/** An ATT&CK technique id, wherever it sits in a text ("T1486 Data Encrypted for Impact", "T1486.sigma"). */
+const TECHNIQUE_ID = /\bT\d{4}(?:\.\d{3})?\b/i;
+
+/**
+ * The technique id of a drafted rule, upper-cased: the case read carries the gap's technique as written, often with
+ * its name ("T1486 Data Encrypted for Impact"), so the id is taken out of it, else out of the file name (UX R1 B1).
+ */
+function techniqueOf(rule: Pick<CtemCaseDetectionRule, "technique" | "filename">): string | null {
+  const found = rule.technique?.match(TECHNIQUE_ID)?.[0] ?? rule.filename.match(TECHNIQUE_ID)?.[0];
+  return found ? found.toUpperCase() : null;
+}
+
+/** Ids in their numeric order when they are all numbers (a push may list them in any order), else as given. */
+function inIdOrder(ids: readonly string[]): string[] {
+  return ids.every((id) => /^\d+$/.test(id)) ? [...ids].sort((a, b) => Number(a) - Number(b)) : [...ids];
 }
 
 /**
@@ -143,10 +156,10 @@ export function deployedRules(change: AppliedChange, drafted: readonly CtemCaseD
     if (!change.ids.includes(id) || read.has(id)) continue;
     read.set(id, { technique: technique.toUpperCase(), severity: (severity?.toLowerCase() as RuleSeverity | undefined) ?? null });
   }
-  return change.ids.map((id) => {
+  return inIdOrder(change.ids).map((id) => {
     const found = read.get(id);
     const technique = found?.technique ?? null;
-    const rule = technique ? (drafted ?? []).find((r) => techniqueOf(r)?.toUpperCase() === technique) ?? null : null;
+    const rule = technique ? (drafted ?? []).find((r) => techniqueOf(r) === technique) ?? null : null;
     return { id, technique, severity: found?.severity ?? null, rule };
   });
 }

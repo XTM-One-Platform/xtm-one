@@ -22,7 +22,8 @@ import type { DeployedRule, RuleSeverity } from "./case-mobilization";
 const SEVERITY_LABEL = {
   critical: "Critical",
   high: "High",
-  medium: "Medium",
+  // A severity key of its own: "Medium" is a time horizon in fr / es / ja (UX R1 B2).
+  medium: "Medium severity",
   low: "Low",
 } as const satisfies Record<RuleSeverity, string>;
 
