@@ -21,21 +21,20 @@ def _primary(asset_id: str, name: str, *needs: str) -> dict[str, str]:
     return {"id": asset_id, "name": name, **dict(zip(keys, needs, strict=False))}
 
 
-def test_a_row_named_like_one_primary_asset_is_that_primary_asset_and_nothing_is_pulled() -> None:
-    # #5263: the identity merge is by name; the typed row keeps its source and no OpenCRQ field.
+def test_a_row_named_like_one_primary_asset_is_linked_and_nothing_is_pushed() -> None:
     plan = plan_sync(
         _profile({"name": "SCADA", "criticality": "critical"}),
         [_primary("a1", "scada", "medium")],
     )
-    row = plan.profile.primary_assets[0]
-    assert (row.source, row.external_id) == ("manual", "")
-    assert plan.pulled == [] and plan.pushed == [] and plan.released == []
-    assert not plan.profile_changed
+    assert plan.profile.primary_assets[0].opencrq_asset_id == "a1"
+    assert plan.linked == [("SCADA", "a1")]
+    assert plan.pushed == [] and plan.released == []
+    assert plan.profile_changed
 
 
 def test_a_linked_row_is_left_as_it_is() -> None:
     plan = plan_sync(
-        _profile({"name": "ERP", "criticality": "high", "source": "opencrq", "external_id": "a2"}),
+        _profile({"name": "ERP", "criticality": "high", "opencrq_asset_id": "a2"}),
         [_primary("a2", "ERP", "low")],
     )
     assert plan.pushed == [] and plan.linked == [] and not plan.profile_changed
@@ -48,13 +47,12 @@ def test_a_name_matching_two_primary_assets_is_reported_never_guessed() -> None:
         [_primary("b1", "Billing"), _primary("b2", "billing")],
     )
     assert plan.ambiguous == ["Billing"]
-    assert plan.pulled == []
-    assert plan.profile.primary_assets[0].external_id == ""
+    assert plan.profile.primary_assets[0].opencrq_asset_id == ""
 
 
 def test_a_primary_asset_no_row_names_joins_the_profile_rated_by_its_highest_need() -> None:
     plan = plan_sync(
-        _profile({"name": "SCADA", "source": "opencrq", "external_id": "a1", "criticality": "critical"}),
+        _profile({"name": "SCADA", "opencrq_asset_id": "a1", "criticality": "critical"}),
         [
             _primary("a1", "SCADA", "very_high"),
             _primary("a3", "Payment", "low", "very_high", "medium"),
@@ -72,21 +70,17 @@ def test_a_primary_asset_with_no_need_rated_is_pulled_as_high() -> None:
     assert [(j.name, j.criticality) for j in plan.profile.primary_assets] == [("Order to cash", "high")]
 
 
-def test_a_profile_version_saved_with_the_opencrq_key_parses_without_it() -> None:
-    # #5263: the key of a version saved before is dropped; a row with no source reads as OpenCRQ's.
-    typed = _profile({"name": "Old CRM", "source": "manual", "opencrq_asset_id": "gone"}).primary_assets[0]
-    assert (typed.source, typed.external_id) == ("manual", "")
-    bare = _profile({"name": "Payments", "opencrq_asset_id": "a-1"}).primary_assets[0]
-    assert (bare.source, bare.external_id) == ("opencrq", "a-1")
-    assert "opencrq_asset_id" not in bare.model_dump()
-    plan = plan_sync(_profile({"name": "Old CRM", "source": "manual"}), [])
-    assert plan.stale == [] and [j.name for j in plan.profile.primary_assets] == ["Old CRM"]
+def test_a_typed_row_whose_primary_asset_is_gone_is_reported_and_kept() -> None:
+    # A synced row whose id OpenCRQ no longer holds is the import's (gone or superseded); a typed link is reported.
+    plan = plan_sync(_profile({"name": "Old CRM", "source": "manual", "opencrq_asset_id": "gone"}), [])
+    assert plan.stale == [("Old CRM", "gone")]
+    assert [j.name for j in plan.profile.primary_assets] == ["Old CRM"]
 
 
 def test_a_row_an_older_build_keyed_on_a_supporting_asset_is_left_to_the_import() -> None:
     # Before #1591 the import keyed rows on SUPPORTING assets; the reconcile neither reports nor links them.
     plan = plan_sync(
-        _profile({"name": "Mail server", "source": "opencrq", "external_id": "s1"}),
+        _profile({"name": "Mail server", "source": "opencrq", "external_id": "s1", "opencrq_asset_id": "s1"}),
         [_primary("p1", "Mail")],
     )
     assert plan.stale == []
@@ -96,9 +90,9 @@ def test_a_row_an_older_build_keyed_on_a_supporting_asset_is_left_to_the_import(
 def test_the_plan_leaves_the_input_profile_untouched_and_summarizes() -> None:
     profile = _profile({"name": "SCADA"})
     plan = plan_sync(profile, [_primary("a1", "SCADA", "high")])
-    assert profile.primary_assets[0].external_id == ""
+    assert profile.primary_assets[0].opencrq_asset_id == ""
     summary = plan.summary()
-    assert summary["linked"] == [] and summary["pulled_from_opencrq"] == []
+    assert summary["linked"] == [{"primary_asset": "SCADA", "opencrq_asset_id": "a1"}]
     # Kept in the summary for API compatibility; always empty since #1591.
     assert summary["pushed_to_opencrq"] == [] and summary["kept_below_sync_threshold"] == []
     assert set(summary) == {
@@ -113,7 +107,7 @@ def test_the_plan_leaves_the_input_profile_untouched_and_summarizes() -> None:
         "assets_read",
         "by_criticality",
     }
-    assert summary["in_sync"] is True
+    assert summary["in_sync"] is False
 
 
 def test_an_empty_profile_against_opencrq_is_proposed_every_primary_asset() -> None:
@@ -136,7 +130,7 @@ def test_the_reconcile_pulls_by_the_sync_threshold() -> None:
 
 def test_a_profile_matching_opencrq_is_in_sync() -> None:
     plan = plan_sync(
-        _profile({"name": "ERP", "criticality": "high", "source": "opencrq", "external_id": "a1"}),
+        _profile({"name": "ERP", "criticality": "high", "opencrq_asset_id": "a1"}),
         [_primary("a1", "ERP", "high")],
     )
     assert plan.in_sync and plan.summary()["in_sync"] is True

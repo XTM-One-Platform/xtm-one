@@ -198,7 +198,7 @@ async def test_the_inventory_is_queried_by_pages_with_bounded_statements() -> No
         assert groups["items"] == [
             {"id": str(world["group"]), "name": "DMZ", "source": "manual", "source_id": "g-1", "members": 1}
         ]
-        assert primary["items"] == [{"primary_asset": "payments", "sources": [], "records": 1, "groups": 0}]
+        assert primary["items"] == [{"primary_asset": "payments", "records": 1, "groups": 0}]
         assert len(seen) == 4
 
         sizes = await q.inventory_sizes(session, org)

@@ -4,12 +4,12 @@
 
 Every decision card of a case goes to the case owner. The chain, first match wins:
 
-1. the case owner is a group (``owner_group_id``, the case's team, led by a person
-   who may decide): every member of the group gets the card (``group:<id>``), the
-   first answer decides for all;
+1. the case owner is a team (``owner_group_id``, #5271: no person owner) whose group
+   grants decide: every member of the group gets the card (``group:<id>``), the first
+   answer decides for all;
 2. the case owner is a person who may decide (``ctem.cases.decide``): that person;
-3. the owner cannot decide: the members of the owning group who hold decide (the
-   group's only decider, or the group when one person among several decides);
+3. the owning team does not grant decide: its members who hold decide (the team's
+   only decider, or the group when several of its members decide);
 4. else the **Decision fallback** of the Response tab (a user or a group holding
    decide; ``case_decision_fallback`` on the organization profile);
 5. else the CTEM Operators (the groups granting decide, ``ctem_access.gate_recipient``).
@@ -113,22 +113,22 @@ def pick_route(
 ) -> DecisionRoute:
     """The :class:`DecisionRoute` of a case (pure, #5151): the chain of the module docstring.
 
-    *owner_group_id* is the owning group (a group owner, or the team of a person owner);
-    *owning_group_deciders* the active members of that group who may decide; *fallback_decides*
+    One owner (#5271): *owner_group_id* (a team) or *owner_user_id* (a person), never both;
+    *owner_decides* whether that owner may decide (a team: its group grants decide);
+    *owning_group_deciders* the active members of the owning team who may decide; *fallback_decides*
     whether the fallback still holds decide (a fallback that lost it is skipped); *operators* the
     group ids of the CTEM Operators (groups granting decide with an active member).
     """
     deciders = list(dict.fromkeys(owning_group_deciders))
     if owner_group_id is not None and owner_decides:
-        # A group owner (its lead decides): every member gets the card, the first answer decides.
+        # A team owner whose group decides: every member gets the card, the first answer decides.
         return DecisionRoute(group_ids=(str(owner_group_id),), via=VIA_GROUP_OWNER)
-    if owner_user_id is not None and owner_decides:
+    if owner_group_id is None and owner_user_id is not None and owner_decides:
         return DecisionRoute(user_id=owner_user_id, via=VIA_OWNER)
-    others = [d for d in deciders if d != owner_user_id]
-    if owner_group_id is not None and others:
-        if len(others) == 1:
-            return DecisionRoute(user_id=others[0], via=VIA_OWNING_GROUP_DECIDERS)
-        # Several deciders in the owning group: the group gets it, any member who decides answers first.
+    if owner_group_id is not None and deciders:
+        if len(deciders) == 1:
+            return DecisionRoute(user_id=deciders[0], via=VIA_OWNING_GROUP_DECIDERS)
+        # Several deciders in the owning team: the group gets it, any member who decides answers first.
         return DecisionRoute(group_ids=(str(owner_group_id),), via=VIA_OWNING_GROUP_DECIDERS)
     if not fallback.empty and fallback_decides:
         if fallback.group_id is not None:
@@ -169,21 +169,12 @@ async def _decides(db: Any, user_id: uuid.UUID | None) -> bool:
 
 
 async def _group_deciders(db: Any, group_id: uuid.UUID | None) -> list[uuid.UUID]:
-    """The active members of *group_id* who may decide, by account creation."""
+    """The active managers, then members, of *group_id* who may decide (#5271: who acts for a team owner)."""
     if group_id is None:
         return []
-    from sqlalchemy import select
+    from app.services.ctem_case_owner import team_member_ids
 
-    from app.models.group import GroupMember
-    from app.models.user import User
-
-    rows = await db.execute(
-        select(User.id)
-        .join(GroupMember, GroupMember.user_id == User.id)
-        .where(GroupMember.group_id == group_id, User.is_active.is_(True))
-        .order_by(User.created_at.asc(), User.id.asc())
-    )
-    return [uid for uid in rows.scalars().all() if await _decides(db, uid)]
+    return [uid for uid in await team_member_ids(db, group_id) if await _decides(db, uid)]
 
 
 async def _grants_decide(db: Any, group_id: uuid.UUID) -> bool:
@@ -307,10 +298,12 @@ async def route_decision(db: Any, case: Any) -> DecisionRoute:
             fallback_decides = await _grants_decide(db, fallback.group_id)
         else:
             fallback_decides = await _decides(db, fallback.user_id)
+        # One owner (#5271): a team decides when its group grants decide, a person by their own right.
+        owner_decides = await _grants_decide(db, group) if group is not None else await _decides(db, owner)
         return pick_route(
             owner_user_id=owner,
             owner_group_id=group,
-            owner_decides=await _decides(db, owner),
+            owner_decides=owner_decides,
             owning_group_deciders=await _group_deciders(db, group),
             fallback=fallback,
             fallback_decides=fallback_decides,

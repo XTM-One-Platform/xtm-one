@@ -357,7 +357,7 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
         (
             LIST_PRIMARY_ASSETS,
             _primary,
-            "List the primary assets the inventory supports: their sources, and the records and groups linked.",
+            "List the primary assets the inventory supports, with the records and groups linked to each.",
             {"query": {"type": "string", "description": "Text in the name."}, **_PAGE},
             [],
         ),

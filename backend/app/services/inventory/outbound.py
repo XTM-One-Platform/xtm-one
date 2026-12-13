@@ -10,12 +10,13 @@ A sync has one direction and one master, never a free two-way merge:
   master; the platform rows this sync CREATED follow it (created, updated,
   deleted to match). ``OrganizationContextSync.outbound_ids`` holds them,
   keyed on the XTM One row; a platform row the sync did not create is never
-  touched.
+  touched, except the criticality of a primary asset already linked to it by
+  ``opencrq_asset_id`` (the existing pa_row -> OpenCRQ criticality push).
 
 :data:`DIRECTIONS` is the support matrix read from the platform APIs the
 providers call today; a pair without ``outbound`` names why. :func:`plan_outbound`
-is the pure rule of the primary assets pushed to OpenCRQ as PRIMARY assets (#5263);
-:func:`run_outbound` writes it with the owner's token, like an inbound run.
+is the pure rule; :func:`run_outbound` writes it with the owner's token, like
+an inbound run.
 
 Since #1501 an AI system is an asset of category ``ai_target``: an outbound
 ``assets`` sync to ``openaev`` pushes the AI target assets XTM One owns (typed,
@@ -56,9 +57,13 @@ FINDINGS_SOURCES: tuple[str, ...] = ("opencti", "opencrq", "openaev")
 
 #: (section, source) -> the directions supported, and why outbound is not (empty when it is).
 DIRECTIONS: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
-    # #5263: OpenCRQ is the bidirectional primary-asset source: inbound reads its PRIMARY assets, outbound
-    # writes the primary assets XTM One holds as OpenCRQ PRIMARY assets; OpenCRQ's own are never touched.
-    ("primary_assets", "opencrq"): ((INBOUND, OUTBOUND), ""),
+    # #1591: the rows are OpenCRQ PRIMARY assets, whose security needs OpenCRQ owns; the old push wrote
+    # them as supporting assets (the wrong layer), so the pairing reads only until a primary-asset write
+    # is wired. A saved outbound sync of it answers this reason and writes nothing.
+    ("primary_assets", "opencrq"): (
+        (INBOUND,),
+        "OpenCRQ owns its primary assets and their security needs: the sync reads them (#1591).",
+    ),
     # #1501: outbound pushes the AI target assets only; OpenAEV endpoints are owned by its agents.
     ("assets", "openaev"): ((INBOUND, OUTBOUND), ""),
     # #1982 S1: the groups XTM One owns, members linked to OpenAEV assets; OpenAEV's own groups are never touched.
@@ -75,9 +80,8 @@ DIRECTIONS: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
     **{(FINDINGS_SECTION, s): ((OUTBOUND,), "") for s in FINDINGS_SOURCES},
 }
 
-#: The outbound filters of a primary-asset push to OpenCRQ (#5263): the OpenCRQ organization and the business
-#: value category a created primary asset gets; each may be left empty when the tenant holds exactly one.
-PRIMARY_ASSET_TARGET_FILTERS: tuple[str, ...] = ("organization_id", "business_value_category_id")
+#: Supporting assets an outbound run creates with: a primary asset carries no OpenCRQ category.
+OUTBOUND_CATEGORY = "generic_asset"
 #: The sections whose outbound run writes OpenAEV AI targets (#1501).
 AI_TARGET_SECTIONS: frozenset[str] = frozenset({"assets"})
 #: The sections whose outbound run writes OpenAEV asset groups (#1982 S1).
@@ -285,61 +289,45 @@ def outbound_row_matches(row: Any, filters: dict[str, Any] | None) -> bool:
 
 
 def plan_outbound(
-    profile: OrganizationProfile,
-    primary_assets: list[dict[str, Any]],
-    outbound_ids: dict[str, str],
-    filters: dict[str, Any] | None = None,
+    profile: OrganizationProfile, assets: list[dict[str, Any]], outbound_ids: dict[str, str]
 ) -> OutboundPlan:
-    """Primary assets -> OpenCRQ PRIMARY assets, XTM One the master of what it pushes (no I/O, #5263).
+    """Primary assets -> OpenCRQ supporting assets, the profile the master (no I/O).
 
-    *primary_assets* are the tenant's OpenCRQ primary assets as read. A primary asset any
-    platform holds a record of (``opencrq`` included: its ``source`` or one of its ``sources``)
-    is that platform's: never pushed, listed in ``skipped``. So is one whose name an OpenCRQ
-    primary asset this sync did not create already carries: the identity merge is by name, the
-    inbound side brings it in, and OpenCRQ's own rows are never written. Every other row the
-    sync's *filters* keep is created, or updated when this sync created it (name, business
-    function, the four security needs at the row's criticality); a primary asset this sync
-    created whose row is gone, or no longer kept, is deleted. ``bodies`` holds the OpenCRQ
-    fields of each created or updated row, keyed on its name.
+    A primary asset whose source is a platform (``opencrq`` included) is the platform's
+    row: never pushed back, listed in ``skipped``. A primary asset linked by
+    ``opencrq_asset_id`` keeps its asset's criticality equal to its own. A
+    primary asset neither linked nor created yet is created; an asset this sync created
+    whose primary asset is gone is deleted.
     """
     from app.services.inventory.opencrq_primary_assets import TO_OPENCRQ, _asset_name
-    from app.services.inventory.platform_import import OPENCRQ_SECURITY_NEEDS
 
-    by_id = {str(a.get("id")): a for a in primary_assets if a.get("id")}
-    ours = {asset_id for asset_id in outbound_ids.values() if asset_id}
-    theirs = {_key(_asset_name(a)) for asset_id, a in by_id.items() if asset_id not in ours and _asset_name(a)}
-    plan = OutboundPlan(platform="opencrq")
+    by_id = {str(a.get("id")): a for a in assets if a.get("id")}
+    plan = OutboundPlan()
     wanted: set[str] = set()
     for pa_row in profile.primary_assets:
         key = _key(pa_row.name)
-        held = {pa_row.source, *pa_row.sources}
-        if any(is_platform_source(source) for source in held) or key in theirs:
+        criticality = TO_OPENCRQ[pa_row.criticality]
+        linked = (pa_row.opencrq_asset_id or "").strip()
+        if is_platform_source(pa_row.source) and not linked:
             plan.skipped.append(pa_row.name)
             continue
-        if not outbound_row_matches(pa_row, filters):
-            continue
+        # A linked primary asset (an OpenCRQ row or a typed primary asset linked by name) keeps the asset's own name:
+        # only its criticality is the profile's.
+        asset_id = linked or outbound_ids.get(key, "")
         wanted.add(key)
-        level = TO_OPENCRQ[pa_row.criticality]
-        body = {"name": pa_row.name, "businessFunction": pa_row.business_service or None}
-        body.update(dict.fromkeys(OPENCRQ_SECURITY_NEEDS, level))
-        asset_id = outbound_ids.get(key, "")
         asset = by_id.get(asset_id) if asset_id else None
         if asset is None:
-            plan.create.append((pa_row.name, level))
-            plan.bodies[pa_row.name] = body
+            if linked:
+                continue  # linked to an asset OpenCRQ no longer holds: reported by the reconcile, never recreated
+            plan.create.append((pa_row.name, criticality))
             continue
-        same = (
-            _asset_name(asset) == pa_row.name
-            and str(asset.get("businessFunction") or "") == (pa_row.business_service or "")
-            and all(str(asset.get(need) or "").lower() == level for need in OPENCRQ_SECURITY_NEEDS)
-        )
-        if not same:
-            plan.update.append((asset_id, pa_row.name, level))
-            plan.bodies[pa_row.name] = body
+        if str(asset.get("criticality") or "").lower() != criticality or (
+            not linked and _asset_name(asset) != pa_row.name
+        ):
+            plan.update.append((asset_id, pa_row.name if not linked else _asset_name(asset), criticality))
     for key, asset_id in outbound_ids.items():
         if key not in wanted and asset_id in by_id:
             plan.delete.append((key, asset_id))
-            plan.delete_names[key] = _asset_name(by_id[asset_id]) or key
     return plan
 
 
@@ -683,6 +671,10 @@ async def run_outbound(
     the assets with their software to ``opencti`` (#1982 S3) are wired (:data:`DIRECTIONS`). Reads and
     writes with *user_id*'s token; a failed read writes nothing.
     """
+    from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
+    from app.services.inventory import opencrq_primary_assets as ocrq
+    from app.services.organization import profile as org_context
+
     ids = dict(getattr(sync, "outbound_ids", None) or {})
     if not supports(sync.section, sync.source, OUTBOUND):
         return OutboundPlan(error=directions(sync.section, sync.source)[1] or "outbound is not supported"), ids
@@ -699,116 +691,56 @@ async def run_outbound(
 
         return await run_opencti_outbound(db, sync, ids, user_id=user_id, apply=apply)
     if sync.source == "opencrq" and sync.section == "assets":
-        # #4230: the identity-matched push, which never duplicates OpenCRQ's supporting assets.
+        # #4230: never the legacy createSupportingAsset path below, which would duplicate OpenCRQ's assets.
         from app.services.inventory.outbound_opencrq import run_opencrq_assets_outbound
 
         return await run_opencrq_assets_outbound(db, sync, ids, user_id=user_id, apply=apply)
-    return await _run_primary_asset_outbound(db, sync, ids, user_id=user_id, apply=apply)
-
-
-async def _one_target(
-    base_url: str, headers: Any, tenant: str, procedure: str, action: str, wanted: str, what: str
-) -> tuple[str, str]:
-    """``(id, refusal)`` of the OpenCRQ *what* a primary-asset push writes into (#5263).
-
-    *wanted* (the sync's filter) must be one the tenant holds; empty takes the tenant's only
-    one, and a tenant holding several asks for the filter, never guesses.
-    """
-    from app.integrations.providers.opencrq._common import _trpc
-
-    items, err = await _trpc(base_url, headers, procedure, action, tenant_id=tenant)
-    if err:
-        return "", str(err)
-    ids = [str((item or {}).get("id") or "") for item in (items or []) if isinstance(item, dict)]
-    ids = [i for i in ids if i]
-    if wanted:
-        return (wanted, "") if wanted in ids else ("", f"the {what} {wanted} is not in this OpenCRQ tenant")
-    if len(ids) == 1:
-        return ids[0], ""
-    return "", f"this OpenCRQ tenant holds {len(ids)} {what}s: pick one in the sync's filters"
-
-
-async def _run_primary_asset_outbound(
-    db: AsyncSession, sync: Any, ids: dict[str, str], *, user_id: uuid.UUID, apply: bool
-) -> tuple[OutboundPlan, dict[str, str]]:
-    """Primary assets -> OpenCRQ PRIMARY assets (#5263): :func:`plan_outbound` read and written.
-
-    Writes through ``primaryAssets.createPrimaryAsset`` / ``updatePrimaryAsset`` /
-    ``deletePrimaryAssets``, only on the rows this sync created (``outbound_ids``).
-    """
-    from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
-    from app.services.inventory import opencrq_primary_assets as ocrq
-    from app.services.organization import profile as org_context
-
-    filters = dict(sync.filters or {})
     connection = await ocrq._opencrq_connection(db, str(user_id))
     if isinstance(connection, str):
         return OutboundPlan(error=connection), ids
     base_url, headers = connection
-    tenant, err = await _resolve_tenant(base_url, headers, str(filters.get("tenant_id") or ""))
+    tenant, err = await _resolve_tenant(base_url, headers, str((sync.filters or {}).get("tenant_id") or ""))
     if err:
         return OutboundPlan(error=str(err)), ids
-    tenant = tenant or ""
-    primary, err = await ocrq._list_primary_assets(base_url, headers, tenant)
+    assets, err = await ocrq._list_assets(base_url, headers, tenant or "")
     if err:
         return OutboundPlan(error=err), ids
     current = await org_context.current_version(db)
-    row_filters = {k: v for k, v in filters.items() if k not in (*PRIMARY_ASSET_TARGET_FILTERS, "tenant_id")}
-    plan = plan_outbound(org_context.parse_profile(org_context.profile_json(current)), primary, ids, row_filters)
+    plan = plan_outbound(org_context.parse_profile(org_context.profile_json(current)), assets, ids)
     if not apply:
         return plan, ids
 
     errors: list[str] = []
-    if plan.create:
-        organization, refusal = await _one_target(
-            base_url,
-            headers,
-            tenant,
-            "organizations.getOrganizations",
-            "list organizations",
-            str(filters.get("organization_id") or ""),
-            "organization",
-        )
-        category, refusal_category = ("", "")
-        if not refusal:
-            category, refusal_category = await _one_target(
-                base_url,
-                headers,
-                tenant,
-                "businessValueCategories.getBusinessValueCategories",
-                "list business value categories",
-                str(filters.get("business_value_category_id") or ""),
-                "business value category",
-            )
-        refusal = refusal or refusal_category
-        if refusal:
-            errors.append(f"create: {refusal}")
-        else:
-            for name, _level in plan.create:
-                asset_id = str(uuid.uuid4())
-                body = {"id": asset_id, "organizationId": organization, "businessValueCategoryIds": [category]}
-                _, err = await _trpc(
-                    base_url,
-                    headers,
-                    "primaryAssets.createPrimaryAsset",
-                    "create primary asset",
-                    input={**body, **plan.bodies[name]},
-                    mutation=True,
-                    tenant_id=tenant,
-                )
-                if err:
-                    errors.append(f"{name}: {err}")
-                else:
-                    ids[_key(name)] = asset_id
-    for asset_id, name, _level in plan.update:
+    for name, criticality in plan.create:
+        asset_id = str(uuid.uuid4())
         _, err = await _trpc(
             base_url,
             headers,
-            "primaryAssets.updatePrimaryAsset",
-            "update primary asset",
-            input={"id": asset_id, **plan.bodies[name]},
+            "supportingAssets.createSupportingAsset",
+            "create supporting asset",
+            input={
+                "id": asset_id,
+                "name": name,
+                "exposure": "unknown",
+                "categoryId": OUTBOUND_CATEGORY,
+                "criticality": criticality,
+            },
             mutation=True,
-            tenant_id=tenant,
+            tenant_id=tenant or "",
+        )
+        if err:
+            errors.append(f"{name}: {err}")
+        else:
+            ids[_key(name)] = asset_id
+    for asset_id, name, criticality in plan.update:
+        _, err = await _trpc(
+            base_url,
+            headers,
+            "supportingAssets.updateSupportingAsset",
+            "update supporting asset",
+            input={"id": asset_id, "name": name, "criticality": criticality},
+            mutation=True,
+            tenant_id=tenant or "",
         )
         if err:
             errors.append(f"{name}: {err}")
@@ -817,11 +749,11 @@ async def _run_primary_asset_outbound(
         _, err = await _trpc(
             base_url,
             headers,
-            "primaryAssets.deletePrimaryAssets",
-            "delete primary assets",
+            "supportingAssets.deleteSupportingAssets",
+            "delete supporting assets",
             input=gone,
             mutation=True,
-            tenant_id=tenant,
+            tenant_id=tenant or "",
         )
         if err:
             errors.append(f"delete: {err}")

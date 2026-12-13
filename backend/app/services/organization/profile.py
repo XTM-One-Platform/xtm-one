@@ -212,29 +212,34 @@ def is_platform_source(source: str) -> bool:
     return bool(source) and source not in HAND_SOURCES and not source.startswith(AGENT_SOURCE_PREFIX)
 
 
-def _saved_platform_id(data: Any, saved_key: str, platform: str) -> Any:
-    """A row of a profile version saved before #5263 that names its *platform* row by *saved_key*.
+def _legacy_platform_id(data: Any, legacy_key: str, platform: str) -> Any:
+    """A row saved before #1134 with only *legacy_key* reads as a row of *platform* keyed on that id.
 
-    The key is never a field (#5263: a source is ``source`` plus ``external_id``): it is
-    dropped, and a row with no ``source`` and no ``external_id`` reads as the row of
-    *platform* keyed on it, so an old saved version still parses. The store never
-    serves the key.
+    Only a row with no ``source`` at all is such a row: a row a person typed
+    (``manual``, ``csv``, ``api``) or an agent wrote keeps its source and
+    carries *legacy_key* as a link only, so a link set by the OpenCRQ
+    reconcile never hands a typed row to a sync that may remove it (#1473).
     """
-    if not isinstance(data, dict) or saved_key not in data:
+    if not isinstance(data, dict):
+        return data
+    legacy = str(data.get(legacy_key) or "").strip()
+    if not legacy or str(data.get("external_id") or "").strip():
+        return data
+    if str(data.get("source") or "").strip():
         return data
     data = dict(data)
-    saved = str(data.pop(saved_key) or "").strip()
-    if saved and not str(data.get("external_id") or "").strip() and not str(data.get("source") or "").strip():
-        data["external_id"] = saved
-        data["source"] = platform
+    data["external_id"] = legacy
+    data["source"] = platform
     return data
 
 
 class PrimaryAsset(BaseModel):
     """A primary asset; ``source`` / ``external_id`` / ``sync_id`` say where it came from (#1134).
 
-    Every source, OpenCRQ included, is named by ``source`` and ``external_id`` alone (#5263);
-    ``sources`` lists every source holding a record of it.
+    ``opencrq_asset_id`` is the id before #1134, kept readable for one release:
+    a row carrying it with no ``source`` reads as an OpenCRQ row, an OpenCRQ
+    row keeps it equal to ``external_id``, and on a typed row it is the link
+    the OpenCRQ reconcile set, never a change of owner (#1473).
     """
 
     model_config = _Strict
@@ -243,19 +248,18 @@ class PrimaryAsset(BaseModel):
     business_service: str = Field(default="", max_length=200)
     owner: str = Field(default="", max_length=200)
     criticality: Literal["low", "medium", "high", "critical"] = "high"
+    opencrq_asset_id: str = Field(default="", max_length=100)
     #: The ``assets_exposure`` rows (assets or asset groups, by name) this primary asset runs on (#11543).
     asset_names: list[str] = Field(default_factory=list, max_length=200)
     source: str = Field(default="manual", max_length=80)
     external_id: str = Field(default="", max_length=200)
     #: The sync that last wrote the row (empty: typed, a one-off import or an agent).
     sync_id: str = Field(default="", max_length=64)
-    #: Every source holding a record of this primary asset (#5263), served by the store; ignored on a save.
-    sources: list[str] = Field(default_factory=list, max_length=50)
 
     @model_validator(mode="before")
     @classmethod
-    def _saved_opencrq_id(cls, data: Any) -> Any:
-        return _saved_platform_id(data, "opencrq_asset_id", "opencrq")
+    def _legacy_opencrq(cls, data: Any) -> Any:
+        return _legacy_platform_id(data, "opencrq_asset_id", "opencrq")
 
     @field_validator("asset_names")
     @classmethod
@@ -263,8 +267,10 @@ class PrimaryAsset(BaseModel):
         return [name for name in dict.fromkeys(str(v).strip()[:200] for v in value) if name]
 
     @model_validator(mode="after")
-    def _source_lower(self) -> PrimaryAsset:
+    def _opencrq_id_follows(self) -> PrimaryAsset:
         self.source = self.source.strip().lower() or "manual"
+        if self.source == "opencrq" and self.external_id:
+            self.opencrq_asset_id = self.external_id[:100]
         return self
 
 
@@ -2424,9 +2430,6 @@ def agent_dump(profile: OrganizationProfile) -> dict[str, Any]:
     for pa_row in dumped.get("primary_assets") or []:
         if not pa_row.get("asset_names"):
             pa_row.pop("asset_names", None)
-        # #5263: one source that is the row's own says nothing more than its provenance.
-        if pa_row.get("sources") in ([], [pa_row.get("source") or "manual"]):
-            pa_row.pop("sources", None)
     for entry in dumped.get("software") or []:
         if not entry.get("version"):
             entry.pop("version", None)

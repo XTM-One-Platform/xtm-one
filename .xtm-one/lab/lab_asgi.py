@@ -1329,14 +1329,13 @@ stub_model_catalogs(dict(os.environ))
 
 
 #: The primary assets the lab's OpenCRQ sync plans over, in the shape ``PrimaryAsset`` validates: one row per plan kind
-#: against :data:`LAB_OPENCRQ_ASSETS` (a typed row that is an OpenCRQ primary asset by name, an OpenCRQ row, an
-#: ambiguous name, a typed row OpenCRQ lacks; #5263: a source is ``source`` + ``external_id``). Nothing is pushed
-#: since #1591: ``pushed_to_opencrq`` stays empty.
+#: against :data:`LAB_OPENCRQ_ASSETS` (linked by name, ambiguous name, a typed row linked to an asset OpenCRQ
+#: lacks). Nothing is pushed since #1591: ``pushed_to_opencrq`` stays empty.
 LAB_OPENCRQ_PRIMARY_ASSETS = [
     {"name": "Customer portal", "criticality": "high"},
-    {"name": "Payment gateway", "criticality": "critical", "source": "opencrq", "external_id": "lab-asset-payments"},
+    {"name": "Payment gateway", "criticality": "critical", "opencrq_asset_id": "lab-asset-payments"},
     {"name": "Data warehouse", "criticality": "medium"},
-    {"name": "Legacy billing", "criticality": "high", "source": "manual"},
+    {"name": "Legacy billing", "criticality": "high", "opencrq_asset_id": "lab-asset-retired", "source": "manual"},
 ]
 #: The primary assets the lab's OpenCRQ answers (#1591), one row per asset.
 LAB_OPENCRQ_ASSETS = [

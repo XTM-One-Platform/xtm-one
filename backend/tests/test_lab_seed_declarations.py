@@ -2576,15 +2576,9 @@ def test_the_lab_answers_the_opencrq_sync_plan_from_its_fixture(monkeypatch):
     kinds = ("linked", "pulled_from_opencrq", "ambiguous", "not_in_opencrq")
     dry = sync(False)
     assert dry.applied is False and dry.errors == [] and dry.version == 3
-    # #5263: no row carries an OpenCRQ link of its own any more: a same-name row IS the primary asset.
-    assert {kind: len(dry.plan[kind]) for kind in kinds} == {
-        "linked": 0,
-        "pulled_from_opencrq": 1,
-        "ambiguous": 1,
-        "not_in_opencrq": 0,
-    }
+    assert {kind: len(dry.plan[kind]) for kind in kinds} == dict.fromkeys(kinds, 1)
     assert dry.plan["pushed_to_opencrq"] == []  # #1591: nothing is written to OpenCRQ
-    assert dry.plan["pulled_from_opencrq"] == [{"external_id": "lab-asset-idp", "name": "Identity provider"}]
+    assert dry.plan["not_in_opencrq"] == [{"primary_asset": "Legacy billing", "opencrq_asset_id": "lab-asset-retired"}]
     assert dry.plan["ambiguous"] == ["Data warehouse"]
     assert sync(False).plan == dry.plan
 

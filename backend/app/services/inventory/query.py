@@ -34,7 +34,6 @@ from typing import Any
 from sqlalchemy import String, case, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.inventory_primary_assets import InventoryPrimaryAsset
 from app.models.organization_asset import (
     OrganizationAsset,
     OrganizationAssetSoftware,
@@ -1294,15 +1293,6 @@ async def list_asset_groups(
     return page(items, total=int(total), offset=start, limit=size)
 
 
-def _sources(raw: object) -> list[str]:
-    """A primary asset's ``sources`` column read as text (JSON list), ``[]`` when none or unreadable."""
-    try:
-        value = json.loads(str(raw)) if raw else []
-    except ValueError:
-        return []
-    return [str(s) for s in value if str(s or "").strip()] if isinstance(value, list) else []
-
-
 async def list_primary_assets(
     db: AsyncSession,
     organization_id: uuid.UUID,
@@ -1311,13 +1301,8 @@ async def list_primary_assets(
     offset: object = 0,
     limit: object = DEFAULT_PAGE,
 ) -> dict[str, Any]:
-    """The primary assets the inventory supports, with their sources and link counts, one SQL page.
-
-    ``sources`` lists every source holding a record of the primary asset (#5263: typed, an import
-    or a sync of any platform), empty for a link whose primary asset no row names.
-    """
+    """The primary assets the inventory supports, with their direct and group link counts, one SQL page."""
     link = OrganizationPrimaryAssetLink
-    asset = InventoryPrimaryAsset
     size, start = _limit(limit), _offset(offset)
     where = [link.organization_id == organization_id, link.removed.is_(False)]
     if query.strip():
@@ -1329,11 +1314,6 @@ async def list_primary_assets(
                 link.primary_asset_key,
                 func.count(link.record_id),
                 func.count(link.group_id),
-                func.max(cast(asset.sources, String)),
-            )
-            .outerjoin(
-                asset,
-                (asset.organization_id == link.organization_id) & (asset.name_key == link.primary_asset_key),
             )
             .where(*where)
             .group_by(link.primary_asset_key)
@@ -1343,8 +1323,7 @@ async def list_primary_assets(
         )
     ).all()
     items = [
-        {"primary_asset": str(key), "sources": _sources(sources), "records": int(records), "groups": int(groups)}
-        for key, records, groups, sources in rows
+        {"primary_asset": str(key), "records": int(records), "groups": int(groups)} for key, records, groups in rows
     ]
     return page(items, total=int(total), offset=start, limit=size)
 
