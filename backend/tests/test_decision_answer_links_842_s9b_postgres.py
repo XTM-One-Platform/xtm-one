@@ -60,7 +60,6 @@ _TARGETS = {
 @pytest.fixture(autouse=True)
 def _secret(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "secret_key", "s9b-e2e-secret-key-0123456789abcdef")
-    monkeypatch.setattr(settings, "decision_link_previous_secrets", "")
     monkeypatch.setattr(settings, "frontend_url", "https://one.example.test/")
 
 

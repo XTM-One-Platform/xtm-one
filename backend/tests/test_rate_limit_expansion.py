@@ -16,7 +16,6 @@ key instead of the client IP, ``request`` optional).
 
 from __future__ import annotations
 
-import hashlib
 import uuid
 from types import SimpleNamespace
 
@@ -348,53 +347,9 @@ async def test_integration_assignment_webhook_bucket_is_uuid_canonical(fake_redi
     assert list(fake_redis.store) == [f"rl:webhook-assignment:{assignment_id}"]
 
 
-def _legacy_webhook_bucket_key(agent_id: str, path: str) -> str:
-    """Mirror the legacy endpoint's bucket: the ``{path:path}`` segment is
-    attacker-controlled and unbounded, so it is hashed into the Redis key."""
-    digest = hashlib.sha256(path.encode("utf-8")).hexdigest()[:16]
-    return f"rl:webhook-assignment:{agent_id}:{digest}"
-
-
-async def test_legacy_agent_webhook_over_limit_returns_429(fake_redis):
-    agent_id = str(uuid.uuid4())
-    fake_redis.store[_legacy_webhook_bucket_key(agent_id, "github")] = (
-        webhooks_module._webhook_requests_per_minute()
-    )
-
-    with pytest.raises(HTTPException) as exc:
-        await webhooks_module.receive_webhook(agent_id, "github", _WebhookRequest())
-    assert exc.value.status_code == 429
-
-
-async def test_legacy_agent_webhook_bucket_key_is_bounded(fake_redis):
-    """A multi-KB ``{path:path}`` value must not become a multi-KB Redis
-    key — the path segment is hashed into a fixed-size digest."""
-    agent_id = str(uuid.uuid4())
-    long_path = "a/" * 4096  # 8 KiB catch-all path
-
-    with pytest.raises(_BodySentinelError):
-        await webhooks_module.receive_webhook(
-            agent_id, long_path, _WebhookRequest()
-        )
-
-    keys = list(fake_redis.store)
-    assert keys == [_legacy_webhook_bucket_key(agent_id, long_path)]
-    # rl:webhook-assignment: + 36-char UUID + : + 16-char digest
-    assert len(keys[0]) < 100
-
-
-async def test_legacy_agent_webhook_bucket_is_uuid_canonical(fake_redis):
-    """An uppercase / no-hyphen form of the same agent UUID must land in
-    the canonical bucket — formatting variants must not multiply the
-    effective per-target limit."""
-    agent_id = str(uuid.uuid4())
-    fake_redis.store[_legacy_webhook_bucket_key(agent_id, "github")] = (
-        webhooks_module._webhook_requests_per_minute()
-    )
-
-    with pytest.raises(HTTPException) as exc:
-        await webhooks_module.receive_webhook(
-            agent_id.upper(), "github", _WebhookRequest()
-        )
-    assert exc.value.status_code == 429
-    assert list(fake_redis.store) == [_legacy_webhook_bucket_key(agent_id, "github")]
+def test_the_former_agent_webhook_route_is_gone():
+    """No legacy: nothing serves ``/api/hooks/{agent_id}/{path}``."""
+    assert not hasattr(webhooks_module, "receive_webhook")
+    paths = {getattr(route, "path", "") for route in webhooks_module.router.routes}
+    assert "/hooks/{agent_id}/{path:path}" not in paths
+    assert not any(p.startswith("/hooks/{agent_id}") for p in paths)

@@ -509,7 +509,7 @@ function Resolve-Artifact {
     $lastAnswer = $null
     if ($Server) {
         $base = $Server.TrimEnd('/')
-        $manifestUrl = "$base/api/v1/runners/download/manifest"
+        $manifestUrl = "$base/api/v1/runners/update-manifest"
         try {
             $m = Invoke-RestMethod -UseBasicParsing -Uri $manifestUrl
             $entry = $m.artifacts.windows.$arch

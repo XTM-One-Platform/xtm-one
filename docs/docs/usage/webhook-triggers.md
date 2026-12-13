@@ -24,7 +24,6 @@ Send the secret in one of these headers — **verbatim**, except in the `Authori
 | `X-Webhook-Token` | the secret, verbatim |
 | `X-Webhook-Secret` | the same thing, under the name the `Webhook secret` label suggests |
 | `Authorization` | `Bearer <secret>`, for senders that only offer standard authentication fields |
-| `X-OpenCTI-Token` | the original spelling, still accepted so existing senders keep working — use one of the names above for anything new |
 
 This is what almost every SIEM and SOAR webhook action can produce, and it is the scheme to reach for first. A secret with non-ASCII characters is matched whether the sender writes the header in UTF-8 or in latin-1.
 
@@ -62,14 +61,6 @@ A trigger that selects events - an integration event such as GitHub `pull_reques
 - `pull_request` runs on `pull_request` and its actions (`pull_request.opened`, `pull_request.closed`, ...), never on `pull_request_review` or `pull_request_review_comment`, whose names only start with it.
 - An `events` entry works the same way: `issues.opened` matches `issues.opened`, never `issues.opened_by_bot`.
 
-A trigger saved on a version before exact matching keeps the prefix match it always had, so nothing that ran before stops running: `pull_request` also runs on `pull_request_review`, an `events` entry also matches any event whose name starts with it, and a GitHub trigger on its dedicated URL runs on every delivery it receives, `ping` included. It keeps that through every edit that leaves its events alone - a new name, prompt, delay, filter or integration - and through every copy: duplicate, import, catalog clone.
-
-The `Trigger` card says which mode an assignment uses: `Exact event matching` with what it runs on, or `Legacy event matching` with the events it also runs on because of the prefix match. A legacy trigger switches to exact matching when you:
-
-- choose `Use exact matching` on its `Trigger` card, or
-- choose its events again in the trigger editor - another event, provider or trigger type. The editor says so before you save.
-
-Administrators can apply exact matching to every trigger at once: **Settings > Access and security** > `Exact event matching for every trigger`, or `WEBHOOK_EXACT_EVENT_MATCHING=true`, which wins. See [`Configuration`](../deployment/configuration.md).
 
 !!! note "Triggers the agent builder created before this version"
     The agent builder used to store an integration event under `event_type`, a key the platform does not read: such a trigger runs on every event its provider delivers by webhook, and a polled one (a new email, a new message) never runs. It keeps behaving that way until you choose `Use exact matching` on its `Trigger` card: it then runs only on the event it names, and a polled one starts with its next new event. The `Trigger` card and the security audit point these triggers out.
