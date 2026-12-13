@@ -4090,18 +4090,14 @@ async def update_general_assistant_config(
             else None
         )
     if body.image_model is not None:
-        # Auto-remap deprecated OpenAI image model IDs (``dall-e-3`` etc.)
-        # at save time so the persisted value stays in sync with what the
-        # provider will actually call. Without this, the deprecated ID is
-        # silently remapped at runtime in ``OpenAIProvider.generate_image``,
-        # which used to spam a WARNING on every image request — and the
-        # admin UI would still show the broken value forever because nothing
-        # ever rewrote it.
+        # A retired DALL-E id is refused, never rewritten.
         from app.llm.openai_provider import OpenAIProvider
 
-        ps.image_model = OpenAIProvider.canonical_image_model(
-            body.image_model or None
-        )
+        try:
+            OpenAIProvider.refuse_retired_image_model(body.image_model or None)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        ps.image_model = body.image_model or None
     if body.video_provider is not None:
         ps.video_provider = body.video_provider or None
     if "video_provider_id" in body.model_fields_set:

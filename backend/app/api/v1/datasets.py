@@ -1810,13 +1810,10 @@ def _assert_manifest_shape(
         )
 
 
-def _read_and_hash(
-    zf: zipfile.ZipFile, budget: ArchiveBudget, path: str, *, md5: bool
-) -> tuple[bytes, str, str | None]:
-    """*path*'s bytes and their SHA-256 (and MD5 when asked), in one worker thread."""
+def _read_and_hash(zf: zipfile.ZipFile, budget: ArchiveBudget, path: str) -> tuple[bytes, str]:
+    """*path*'s bytes and their SHA-256, in one worker thread."""
     data = budget.read(zf, path)
-    legacy = hashlib.md5(data).hexdigest() if md5 else None  # noqa: S324 - older exports' checksum, compared only
-    return data, hashlib.sha256(data).hexdigest(), legacy
+    return data, hashlib.sha256(data).hexdigest()
 
 
 #: The dataset fields a package carries, read as ``create_dataset`` reads its body.
@@ -2055,17 +2052,9 @@ async def import_dataset_package(
                     logger.warning("Import: file %s missing from ZIP, skipping", path)
                     continue
 
-                data, actual_sha256, actual_md5 = await asyncio.to_thread(
-                    _read_and_hash, zf, budget, path, md5=bool(fm.get("md5"))
-                )
-                # Backward compatibility for older exports that used md5.
+                data, actual_sha256 = await asyncio.to_thread(_read_and_hash, zf, budget, path)
                 if fm.get("sha256") and actual_sha256 != fm["sha256"]:
                     logger.warning("Import: file %s SHA-256 mismatch, skipping", path)
-                    continue
-                if fm.get("md5") and actual_md5 != fm["md5"]:
-                    # Legacy import compatibility for older dataset exports that stored only MD5.
-                    # New exports use SHA-256; this fallback is not used for new security decisions.
-                    logger.warning("Import: file %s MD5 mismatch, skipping", path)
                     continue
 
                 from app.models.file_attachment import FileAttachment
