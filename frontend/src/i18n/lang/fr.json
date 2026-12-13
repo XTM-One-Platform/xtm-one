@@ -15281,8 +15281,6 @@
   "Fields not filled, reported by every agent that needs them:": "Champs non renseignés, signalés par chaque agent qui en a besoin :",
   "Internal": "Interne",
   "Link {name} to its OpenCRQ asset": "Lier {name} à son actif OpenCRQ",
-  "Linked to OpenCRQ": "Lié à OpenCRQ",
-  "Not linked to OpenCRQ": "Non lié à OpenCRQ",
   "Loaded hourly rate": "Coût horaire chargé",
   "Model API": "API de modèle",
   "No AI system yet: the AI security fleet has nothing to test.": "Aucun système d'IA : la flotte de sécurité de l'IA n'a rien à tester.",
