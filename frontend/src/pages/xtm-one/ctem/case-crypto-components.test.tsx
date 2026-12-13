@@ -7,7 +7,7 @@ import { screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
-import type { AssetCrypto } from "@/hooks/api/useOrganizationAssetsApi";
+import type { AssetCrypto } from "@/hooks/api/useInventoryApi";
 import { CaseCryptoComponents } from "./CaseCryptoComponents";
 
 function renderCard(value: AssetCrypto | null) {

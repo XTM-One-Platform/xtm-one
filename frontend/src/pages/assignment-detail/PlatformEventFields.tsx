@@ -29,6 +29,9 @@ import {
   platformDeadlineState,
   platformEventDraft,
   platformEventFamily,
+  platformEventFamilyLabel,
+  platformEventLabel,
+  platformEventMeaning,
   platformWatchState,
   platformEventScope,
   type PlatformEventDraft,
@@ -39,10 +42,20 @@ import { isCtemCaseEvent } from "@/lib/ctem-case-trigger";
 import { useFormatter } from "@/i18n";
 import type { TriggerConfig } from "@/types";
 
+/** The readable name of an event, its key when the catalog does not list it. */
+function useEventName() {
+  const { t_i18n } = useFormatter();
+  return (event: string) => {
+    const label = platformEventLabel(event);
+    return label ? t_i18n(label) : event;
+  };
+}
+
 export function PlatformEventFields({
   draft, onChange, isAdmin,
 }: { draft: PlatformEventDraft; onChange: (next: PlatformEventDraft) => void; isAdmin: boolean }) {
   const { t_i18n } = useFormatter();
+  const eventName = useEventName();
   const { data: events, isLoading } = usePlatformEvents();
   const selected = draft.events[0] ?? "";
   const spec = events?.find((e) => e.event === selected);
@@ -60,15 +73,29 @@ export function PlatformEventFields({
         <SearchableSelect
           id={eventId}
           aria-label={t_i18n("Event Type")}
-          options={(events ?? []).filter((e) => !isCtemCaseEvent(e.event) || draft.events.includes(e.event)).map((e) => ({ value: e.event, label: e.event, description: e.description, group: platformEventFamily(e.event), keywords: [e.description] }))}
+          options={(events ?? []).filter((e) => !isCtemCaseEvent(e.event) || draft.events.includes(e.event)).map((e) => {
+            // A person reads the label and its meaning; the key stays the tooltip and a search word (#5300).
+            const meaning = platformEventMeaning(e.event);
+            const family = platformEventFamilyLabel(e.event);
+            return {
+              value: e.event,
+              label: eventName(e.event),
+              description: meaning ? t_i18n(meaning) : undefined,
+              group: family ? t_i18n(family) : platformEventFamily(e.event),
+              keywords: [e.event],
+              title: e.event,
+            };
+          })}
           value={selected}
           onValueChange={(v) => onChange({ ...draft, events: v ? [v] : [] })}
           placeholder={isLoading ? t_i18n("Loading...") : t_i18n("Select event...")}
         />
         {draft.events.length > 1 && (
-          <p className="content-caption text-default-secondary">{t_i18n("Also subscribed to: {events}", { events: draft.events.slice(1).join(", ") })}</p>
+          <p className="content-caption text-default-secondary">{t_i18n("Also subscribed to: {events}", { events: draft.events.slice(1).map(eventName).join(", ") })}</p>
         )}
-        {spec && <p className="content-caption text-default-secondary">{spec.description}</p>}
+        {spec && platformEventMeaning(spec.event) && (
+          <p className="content-caption text-default-secondary">{t_i18n(platformEventMeaning(spec.event) ?? "")}</p>
+        )}
       </div>
 
       <div className="space-y-1.5" role="group" aria-labelledby={filtersId}>
@@ -202,6 +229,7 @@ function PlatformDeadlineField({ draft, onChange }: { draft: PlatformEventDraft;
 /** The read-only summary of a platform event trigger. */
 export function PlatformEventSummary({ config }: { config: TriggerConfig }) {
   const { t_i18n, intl } = useFormatter();
+  const eventName = useEventName();
   const { user } = useAuth();
   const zone = viewerTimeZone(user?.timezone);
   const draft = platformEventDraft(config);
@@ -222,7 +250,7 @@ export function PlatformEventSummary({ config }: { config: TriggerConfig }) {
       </div>
       <div className="flex flex-wrap gap-2 content-caption">
         {draft.events.map((e) => (
-          <code key={e} className="rounded-sm bg-elevation-hover px-2 py-0.5 text-accent">{e}</code>
+          <span key={e} title={e} className="rounded-sm bg-elevation-hover px-2 py-0.5 text-accent">{eventName(e)}</span>
         ))}
         {draft.rows.map((r) => (
           <span key={r.key} className="rounded-sm bg-elevation-hover px-2 py-0.5">

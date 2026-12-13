@@ -9,7 +9,7 @@ from typing import Any
 
 from app.services import ctem_code_findings as ccf
 from app.services import exposure_findings as ef
-from app.services import organization_context_code as code
+from app.services.inventory.connectors import code
 
 REPO = {
     "id": 4242,

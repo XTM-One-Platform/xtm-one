@@ -20,7 +20,7 @@ import {
   type SoftwareVersion,
   useDeleteSoftware,
   useSoftware,
-} from "@/hooks/api/useOrganizationAssetsApi";
+} from "@/hooks/api/useInventoryApi";
 import { useToast } from "@/components/ui/toast";
 import { useAuth } from "@/hooks/useAuth";
 import { useDebounce } from "@/hooks/useDebounce";

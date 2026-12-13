@@ -5377,7 +5377,7 @@ async def receive_assignment_webhook(
             if provider == "opencti":
                 # A trigger serving tracked organizations (#9157 M4): the run
                 # learns which ones this event concerns.
-                from app.services.organization_events import annotate_payload, named_in_payload
+                from app.services.organization.events import annotate_payload, named_in_payload
 
                 annotate_payload(payload, config)
                 # CTEM-29: a report or incident naming a tracked organization is a
@@ -5567,7 +5567,7 @@ async def receive_assignment_webhook(
             # An event concerning tracked organizations that all used their
             # cap today is held and run tomorrow as one digest run.
             if provider == "opencti":
-                from app.services.organization_run_cap import admit_delivery
+                from app.services.organization.run_cap import admit_delivery
 
                 if not await admit_delivery(db, str(wf.id), payload):
                     return await _finalize_dedup(

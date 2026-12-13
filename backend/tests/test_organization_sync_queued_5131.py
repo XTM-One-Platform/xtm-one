@@ -14,8 +14,8 @@ from typing import Any
 
 import pytest
 
-from app.services import organization_asset_records as records
-from app.services import organization_context_sync as osync
+from app.services.inventory import asset_records as records
+from app.services.inventory import sync as osync
 
 NOW = datetime(2026, 12, 12, 6, 0, tzinfo=UTC)
 
@@ -178,7 +178,7 @@ async def test_the_syncs_are_read_by_every_ctem_reader_written_by_administrators
 ) -> None:
     from fastapi import HTTPException
 
-    from app.api.v1 import organization_context as api
+    from app.api.v1 import organization_profile as api
     from app.core.config import settings
     from app.services import ctem_access
 
@@ -210,7 +210,7 @@ def test_a_reader_never_gets_the_owner_address_as_run_as_name(
     full_name: str | None, admin: bool, expected: str | None
 ) -> None:
     """#5131 review: run_as_name falls back to the owner's address for administrators only."""
-    from app.api.v1 import organization_context as api
+    from app.api.v1 import organization_profile as api
 
     owner = SimpleNamespace(id=uuid.uuid4(), full_name=full_name, email="ada@example.com")
     assert api._run_as_name(owner, admin=admin) == expected
@@ -220,7 +220,7 @@ def test_a_reader_never_gets_the_owner_address_as_run_as_name(
 def test_every_sync_write_stays_administrators_only() -> None:
     """#5131: the reads open to CTEM readers; Run now, create, edit and delete keep require_admin."""
     from app.api.deps import require_admin
-    from app.api.v1 import organization_context as api
+    from app.api.v1 import organization_profile as api
 
     opened = {"/syncs", "/syncs/{sync_id}/history", "/sources"}
     for route in api.router.routes:

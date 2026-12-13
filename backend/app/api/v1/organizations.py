@@ -6,7 +6,7 @@
 first); ``POST`` adds a tracked organization, ``PATCH /{id}`` edits it and
 ``POST /{id}/archive`` archives it (administrators). Each organization's
 profile is ``GET`` / ``PUT /{id}/context`` with the sources of
-``/api/v1/organization-context``, which stays and answers the primary.
+``/api/v1/organization``, which stays and answers the primary.
 Monitoring is never switched on here: a tracked organization starts ``off``
 (``dev-docs/ctem-fleets.md`` section 9.7). The rules are
 ``services/organizations.py``'s.
@@ -17,7 +17,7 @@ OpenCTI Organizations an administrator picks from (``GET
 named in the Edit drawer, #9375 slice 3), ``POST
 /{id}/opencti-identity`` links one (or creates it on ``create``), and
 ``POST /opencti-pirs`` plans the PIRs of the tracked organizations (a dry
-run unless ``apply``), ``services/organization_opencti.py``'s rules.
+run unless ``apply``), ``services/organization/opencti.py``'s rules.
 """
 
 from __future__ import annotations
@@ -35,9 +35,9 @@ from app.api.deps import get_current_user, require_admin
 from app.core.database import get_db
 from app.models.organization import Organization
 from app.models.user import User
-from app.services import organization_context as org_context
 from app.services import organizations as orgs
-from app.services.organization_opencti import Gql
+from app.services.organization import profile as org_context
+from app.services.organization.opencti import Gql
 
 router = APIRouter()
 
@@ -131,7 +131,7 @@ class PirSyncResponse(BaseModel):
 
 
 async def _opencti(db: AsyncSession, admin: User) -> Gql:
-    from app.services.organization_opencti import opencti_gql
+    from app.services.organization.opencti import opencti_gql
 
     gql = await opencti_gql(db, str(admin.id))
     if isinstance(gql, str):
@@ -163,7 +163,7 @@ async def _load(db: AsyncSession, organization_id: uuid.UUID) -> Organization:
 
 async def _context(db: AsyncSession, organization: Organization) -> OrganizationContextResponse:
     row = await org_context.current_version(db, organization.id)
-    profile = orgs.parse_for(organization, row.profile if row else {})
+    profile = orgs.parse_for(organization, org_context.profile_json(row))
     return OrganizationContextResponse(
         organization_id=str(organization.id),
         revision=row.revision if row else None,
@@ -191,7 +191,7 @@ async def search_opencti_identities(
     admin: User = Depends(require_admin),
 ) -> list[OpenCtiIdentity]:
     """OpenCTI Organizations matching *search* by name or alias, exact matches first (administrators)."""
-    from app.services.organization_opencti import search_identities
+    from app.services.organization.opencti import search_identities
 
     if not search.strip():
         raise HTTPException(status_code=422, detail="search is required")
@@ -210,7 +210,7 @@ async def read_opencti_identity(
     admin: User = Depends(require_admin),
 ) -> OpenCtiIdentity:
     """One OpenCTI Organization by id, so a linked organization is named, never shown as its id (administrators)."""
-    from app.services.organization_opencti import read_identity
+    from app.services.organization.opencti import read_identity
 
     if not identity_id.strip() or len(identity_id) > 100:
         raise HTTPException(status_code=422, detail="identity_id must be 1 to 100 characters")
@@ -240,7 +240,7 @@ async def sync_opencti_pirs(
     admin: User = Depends(require_admin),
 ) -> PirSyncResponse:
     """Plan the PIRs of the tracked organizations (D2 = A); ``apply`` writes them and each profile's ``pir_ids``."""
-    from app.services.organization_opencti import sync_pirs
+    from app.services.organization.opencti import sync_pirs
 
     gql = await _opencti(db, admin)
     try:
@@ -320,7 +320,7 @@ async def organization_run_estimate(
     this organization, over the last 30 days, bounded by its daily cap. No
     model call, nothing saved (``dev-docs/ctem-fleets.md`` section 9.7).
     """
-    from app.services.organization_run_cap import estimate_runs
+    from app.services.organization.run_cap import estimate_runs
 
     organization = await _load(db, organization_id)
     if organization.role != "tracked":
@@ -340,7 +340,7 @@ async def link_opencti_identity(
 
     The type is set only when OpenCTI holds none; a new Organization is created only with ``create``.
     """
-    from app.services.organization_opencti import link_identity
+    from app.services.organization.opencti import link_identity
 
     organization = await _load(db, organization_id)
     if organization.role != "tracked":

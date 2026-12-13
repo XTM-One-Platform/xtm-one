@@ -37,7 +37,7 @@ from app.services.builtin_tools import (
 from app.services.builtin_tools.ctem_read import NOT_UPGRADE_RUNNING_VERSIONS, empty_sections, opened_by
 from app.services.builtin_tools.ctem_signals import _since
 from app.services.ctem_signals import provider_name, to_dict
-from app.services.organization_inventory_query import compact_asset
+from app.services.inventory.query import compact_asset
 from app.tools.base import ToolCall
 from tests.test_ctem_case_tools import AGENT, env  # noqa: F401  (the shared fixture)
 

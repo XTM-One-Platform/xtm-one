@@ -73,7 +73,7 @@ function Harness({
 function mockApi(links: { knowledge_base_id: string; label: string; kind: string; readable: boolean }[] = []) {
   get.mockImplementation(async (path: string) => {
     if (path.startsWith("/knowledge-bases")) return [{ id: "kb-1", name: "SOC runbooks" }];
-    if (path === "/organization-context/enterprise-knowledge") return links;
+    if (path === "/organization/enterprise-knowledge") return links;
     return [];
   });
 }

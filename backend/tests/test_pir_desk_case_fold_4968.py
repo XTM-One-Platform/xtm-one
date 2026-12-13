@@ -26,9 +26,9 @@ from app.models.user import User
 from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
 from app.services import ctem_case_loop as loop
 from app.services import ctem_scope_gate as gate
-from app.services import organization_context as oc
 from app.services import pir_desk_case_fold as pir
 from app.services import work_item_case_decision_fold as fold
+from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.work_item_owner import add_owner
 

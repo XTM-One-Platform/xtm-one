@@ -19,7 +19,7 @@ import { Card } from "@/components/ui/card";
 import { Tip } from "@/components/ui/tooltip";
 import { useEffectiveOwners } from "@/hooks/api/useAssetOwnersApi";
 import { useAuth } from "@/hooks/useAuth";
-import type { AssetFieldOrigin, AssetSourceRecord, CanonicalAssetDetail } from "@/hooks/api/useOrganizationAssetsApi";
+import type { AssetFieldOrigin, AssetSourceRecord, CanonicalAssetDetail } from "@/hooks/api/useInventoryApi";
 import { useFormatter } from "@/i18n";
 import { formatCount } from "@/lib/number-format";
 import { cn } from "@/lib/utils";

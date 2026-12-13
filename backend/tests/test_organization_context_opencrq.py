@@ -7,8 +7,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services import organization_context as oc
-from app.services.organization_context_opencrq import plan_sync
+from app.services.inventory.opencrq_primary_assets import plan_sync
+from app.services.organization import profile as oc
 
 
 def _profile(*pa_rows: dict[str, Any]) -> oc.OrganizationProfile:

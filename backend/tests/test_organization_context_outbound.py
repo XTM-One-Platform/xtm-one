@@ -10,10 +10,10 @@ from typing import Any
 
 import pytest
 
-from app.services import organization_context as oc
-from app.services import organization_context_import as imp
-from app.services import organization_context_outbound as outbound
-from app.services import organization_context_sync as osync
+from app.services.inventory import outbound
+from app.services.inventory import platform_import as imp
+from app.services.inventory import sync as osync
+from app.services.organization import profile as oc
 
 OK: dict[str, Any] = {"frequency": "daily", "hour": 6, "minute": 0, "weekday": 0, "timezone": "UTC"}
 

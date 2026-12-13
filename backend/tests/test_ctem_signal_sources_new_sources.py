@@ -13,7 +13,7 @@ import pytest
 from app.agents.builtin_agents import CTEM_OPENAEV_LOOP_EVENTS
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signal_sources as sources
-from app.services.organization_context import SignalSourcesSettings
+from app.services.organization.profile import SignalSourcesSettings
 
 NEW_SOURCES = {
     ("relevant_threat", "opencti", "indicator_sighting"),

@@ -262,7 +262,7 @@ async def list_exposure_destinations(
     """Each outbound sync that pushes findings: its state (ok, error, never run, or not supported by its module),
     the counts of its last run, its last good push and the sources purged from it."""
     _require_xtm_one()
-    from app.models.organization_context import OrganizationContextSync
+    from app.models.organization_profile import OrganizationContextSync
     from app.services import exposure_distribution as distribution
 
     rows = (
@@ -474,7 +474,7 @@ async def switch_destination_module(
 
 
 async def _destination_or_404(db: AsyncSession, sync_id: uuid.UUID) -> Any:
-    from app.models.organization_context import OrganizationContextSync
+    from app.models.organization_profile import OrganizationContextSync
     from app.services import exposure_distribution as distribution
 
     row = await db.get(OrganizationContextSync, sync_id)

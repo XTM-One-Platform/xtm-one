@@ -445,6 +445,11 @@ _EXEMPT_PLATFORM_ADMINISTRATION = {
     "save_organization_context",
     # The field-scoped save of that profile (#1738): the same hand save, its fields alone.
     "patch_organization_context",
+    # The signals, exposure policy and cases settings on their own paths (#5251): the same hand save
+    # of stored settings, one domain at a time; no model involved, editable with AI off.
+    "save_signals_settings",
+    "save_exposure_policy_settings",
+    "save_cases_settings",
     # Settings > Organization (#11533): the platform default of the organization
     # summary cascade; a stored switch reaching no model, editable with AI off.
     "save_organization_context_injection",

@@ -25,7 +25,7 @@ from app.models.organization_asset import (
     OrganizationSoftware,
     OrganizationSoftwareVersion,
 )
-from app.services import organization_inventory_query as q
+from app.services.inventory import query as q
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

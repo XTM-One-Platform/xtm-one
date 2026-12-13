@@ -17,7 +17,6 @@ import pytest
 from app.core import database
 from app.core.config import settings
 from app.services import audit
-from app.services import organization_profile_changes as profile_changes
 from app.services.builtin_tools import ctem_settings
 from app.services.builtin_tools.ctem_settings import (
     CASES_SETTINGS_UPDATE_TOOL,
@@ -26,6 +25,7 @@ from app.services.builtin_tools.ctem_settings import (
     owned_field_refusal,
     settings_owner,
 )
+from app.services.organization import profile_changes
 
 ADMIN = str(uuid.uuid4())
 
@@ -130,7 +130,7 @@ def test_update_organization_refuses_a_ctem_setting_and_names_its_write() -> Non
 
 
 async def test_update_organization_refuses_before_any_write(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services.builtin_tools import organization_context_write as module
+    from app.services.builtin_tools import organization_write as module
 
     async def _must_not_run(*_args: Any, **_kwargs: Any) -> Any:  # pragma: no cover - refused first
         raise AssertionError("apply_changes reached for a CTEM setting")

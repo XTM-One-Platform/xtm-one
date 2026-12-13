@@ -1033,7 +1033,7 @@ async def organization_import_job(ctx: dict[str, object], *, job_id: str, sectio
     under its own hard timeout, and never raises. Not gated on the AI switch: no model is involved.
     """
     del ctx
-    from app.services.organization_import_jobs import run_job
+    from app.services.inventory.import_jobs import run_job
 
     await run_job(job_id, section, source)
 

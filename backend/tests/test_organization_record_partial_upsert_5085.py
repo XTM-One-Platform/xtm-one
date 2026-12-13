@@ -10,8 +10,8 @@ from typing import Any
 
 import pytest
 
-from app.services import organization_asset_records as records
-from app.services import organization_context_rows as rows
+from app.services.inventory import asset_records as records
+from app.services.inventory import rows
 
 _VALIDATE = {"assets": records.validate_asset, "asset_groups": records.validate_group}
 

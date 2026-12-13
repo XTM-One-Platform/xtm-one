@@ -400,16 +400,8 @@ RENAMED_BUILTIN_FUNCTIONS: dict[str, str] = {
     "run_concierge_evaluation": "run_health_evaluation",
     "get_concierge_evaluation": "get_health_evaluation",
     "compare_concierge_runs": "compare_health_runs",
-    # The organization context tools named by domain (#5188), answered for one release.
-    "get_organization_context": "get_organization",
-    "update_organization_context": "update_organization",
-    "upsert_organization_rows": "upsert_inventory_rows",
-    "remove_organization_rows": "remove_inventory_rows",
-    "run_organization_import": "run_inventory_import",
-    "list_organization_syncs": "list_inventory_syncs",
-    "create_organization_sync": "create_inventory_sync",
-    "update_organization_sync": "update_inventory_sync",
-    "run_organization_sync": "run_inventory_sync",
+    # The #5188 former organization tool names are gone with no alias (#5251 S7,
+    # stored lists rewritten by migration ``r5251toolnames01``).
 }
 
 
@@ -435,11 +427,9 @@ RENAMED_BUILTIN_GROUPS: dict[str, str] = {
     # (migration ``s2443ctemgrp01``).
     "ctem_read": "ctem",
     "ctem_repair": "ctem",
-    # Tiles by domain (#5222): the profile write group is retired. Its profile
-    # functions ride with the company context checkbox (update_organization,
-    # refused per call for a non-administrator); its inventory functions are the
-    # "Inventory and findings" tile's (migration ``t5222tiles01``).
-    "organization_context": "inventory",
+    # The #5222 retired profile write group id has no alias (#5251 S7d): every
+    # stored id was rewritten to ``inventory`` (migrations ``t5222tiles01`` and
+    # ``u5251orggrp01``).
 }
 
 

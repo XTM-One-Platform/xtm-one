@@ -19,7 +19,7 @@ import pytest
 from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_mobilize_premise as premise
 from app.services import ctem_ticketing as tk
-from app.services.organization_context import TicketingSync
+from app.services.organization.profile import TicketingSync
 from tests.test_ctem_ticketing import NOW, FakeAdapter, _case
 
 #: The premise a decision filed before #5149 carries.
@@ -81,7 +81,7 @@ def _item(case: Any, *, payload: dict[str, Any] | None = None, description: str 
 
 @pytest.fixture
 def world(monkeypatch):
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     org = uuid.uuid4()
     adapter = FakeAdapter()

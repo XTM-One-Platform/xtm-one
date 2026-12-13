@@ -3,7 +3,7 @@
 """The owner a CTEM case is routed to (#1736 slice 3, #2452, #2560, #5148).
 
 The case owner does the fix. Since #5148 (slice 2 of #5147) it is read from the
-owner references of the inventory (``services/organization_asset_owners.py``,
+owner references of the inventory (``services/inventory/asset_owners.py``,
 #5150): an owner is an XTM One user or a platform group (a team), never text.
 Primary assets are business context only and never give an owner; the device
 user an endpoint source reports is shown, never an owner.
@@ -70,10 +70,10 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.organization_asset_owners import FROM_ASSET as ASSET_FROM_ASSET
-from app.services.organization_asset_owners import FROM_DEFAULT as ASSET_FROM_DEFAULT
-from app.services.organization_asset_owners import FROM_GROUP as ASSET_FROM_GROUP
-from app.services.organization_asset_owners import EffectiveOwner, OwnerRef
+from app.services.inventory.asset_owners import FROM_ASSET as ASSET_FROM_ASSET
+from app.services.inventory.asset_owners import FROM_DEFAULT as ASSET_FROM_DEFAULT
+from app.services.inventory.asset_owners import FROM_GROUP as ASSET_FROM_GROUP
+from app.services.inventory.asset_owners import EffectiveOwner, OwnerRef
 
 logger = logging.getLogger(__name__)
 
@@ -236,7 +236,8 @@ async def default_owner(db: AsyncSession, organization_id: uuid.UUID | None) -> 
 
     Its own savepoint: a failed read answers the seed and never fails a case opening or a sweep.
     """
-    from app.services.organization_context import current_version
+    from app.services.domain_settings import stored_profile
+    from app.services.organization.profile import current_version
 
     try:
         async with db.begin_nested():
@@ -244,7 +245,7 @@ async def default_owner(db: AsyncSession, organization_id: uuid.UUID | None) -> 
     except Exception:
         logger.info("CTEM default case owner unavailable", exc_info=True)
         return default_owner_email()
-    profile = getattr(row, "profile", None) or {}
+    profile = await stored_profile(db, row)
     return default_owner_of(profile.get("case_default_owner") if isinstance(profile, Mapping) else None)
 
 
@@ -519,7 +520,7 @@ async def route_case(
     default case owner text the caller read (:func:`default_owner`); ``None`` reads the environment
     seed alone.
     """
-    from app.services.organization_asset_owners import effective_owners
+    from app.services.inventory.asset_owners import effective_owners
 
     route = Route()
     if default is None:
@@ -548,7 +549,7 @@ async def route_case(
 
 async def _default_route(db: AsyncSession, default: str) -> Route:
     """The instance default owner text as a route: an active account, or a platform group with an active member."""
-    from app.services.organization_asset_owners import lookup, match_text
+    from app.services.inventory.asset_owners import lookup, match_text
 
     users, groups = await lookup(db, [default])
     ref = match_text(default, users, groups)
@@ -810,7 +811,7 @@ async def routing_overview(db: AsyncSession, organization_id: uuid.UUID | None) 
     """
     from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
     from app.models.group import Group
-    from app.services.organization_context import current_version
+    from app.services.organization.profile import current_version
 
     event = CtemCaseEvent
     scope = (CtemCase.organization_id == organization_id, CtemCase.state.in_(OPEN_STATES), CtemCase.demo.is_(False))
@@ -829,8 +830,10 @@ async def routing_overview(db: AsyncSession, organization_id: uuid.UUID | None) 
     groups = (
         await db.execute(select(Group.name).where(Group.id.in_(deciding)).order_by(func.lower(Group.name)))
     ).scalars()
+    from app.services.domain_settings import stored_profile
+
     row = await current_version(db, organization_id)
-    profile = getattr(row, "profile", None) or {}
+    profile = await stored_profile(db, row)
     stored = str(profile.get("case_default_owner") or "").strip() if isinstance(profile, Mapping) else ""
     return {
         "default_owner": stored,

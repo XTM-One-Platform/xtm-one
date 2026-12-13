@@ -5,7 +5,7 @@
 import uuid
 from typing import Any
 
-from app.services.organization_asset_owners import (
+from app.services.inventory.asset_owners import (
     FROM_ASSET,
     FROM_DEFAULT,
     FROM_GROUP,
@@ -63,7 +63,7 @@ def test_an_owner_set_on_the_asset_names_what_removing_it_leaves() -> None:
 
 
 def test_an_unresolved_subject_key_that_is_not_an_id_is_skipped() -> None:
-    from app.services.organization_asset_owners import _uuid
+    from app.services.inventory.asset_owners import _uuid
 
     value = uuid.uuid4()
     assert _uuid(str(value)) == value
@@ -155,7 +155,7 @@ def test_an_administrator_sets_an_asset_owner_by_the_asset_id() -> None:
     """#5152: the inventory addresses an asset by its id; the write route is admin-only and keyed on it."""
     from fastapi.routing import APIRoute
 
-    from app.api.v1 import organization_context as api
+    from app.api.v1 import organization_profile as api
 
     route = next(
         r

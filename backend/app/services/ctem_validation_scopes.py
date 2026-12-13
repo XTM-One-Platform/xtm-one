@@ -93,7 +93,7 @@ async def sample_group_counts(
     from sqlalchemy import select
 
     from app.models.organization_asset_record import OrganizationAssetGroup
-    from app.services import organization_asset_records as records
+    from app.services.inventory import asset_records as records
 
     wanted = sorted({str(g) for g in group_ids if g})
     if not wanted:
@@ -122,7 +122,7 @@ async def for_case(db: AsyncSession, case: Any, rendered: Mapping[str, Any]) -> 
     Never fails the case read: a profile or inventory read that fails answers ``None``. The reads run in a
     savepoint, so a database error rolls back to it and leaves the request's transaction usable.
     """
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     organization_id = getattr(case, "organization_id", None)
     if not isinstance(organization_id, uuid.UUID):
@@ -131,7 +131,7 @@ async def for_case(db: AsyncSession, case: Any, rendered: Mapping[str, Any]) -> 
         async with db.begin_nested():
             row = await org_context.current_version(db, organization_id)
             # Parsed once per saved version on this worker (#3164), not on every case read.
-            profile = org_context.cached_profile(row) if row is not None else org_context.parse_profile({})
+            profile = await org_context.settings_profile(db, row)
             samples = [g.model_dump() for g in profile.validation_sample_groups]
             counts = await sample_group_counts(db, organization_id, (s["asset_group_id"] for s in samples))
     except Exception:

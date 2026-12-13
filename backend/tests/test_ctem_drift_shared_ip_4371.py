@@ -23,9 +23,9 @@ from app.services import ctem_case_asset_retire as retire
 from app.services import ctem_case_drift_declared as drift
 from app.services import ctem_case_rescope as rescope
 from app.services import ctem_openaev_asset_redecide as redecide
-from app.services import organization_asset_identity as identity
-from app.services import organization_asset_store as store
 from app.services.decision_ask import MAX_OPTIONS
+from app.services.inventory import asset_identity as identity
+from app.services.inventory import asset_store as store
 
 NOW = datetime(2026, 12, 8, 21, 0, tzinfo=UTC)
 SHARED_IP = "198.51.100.40"

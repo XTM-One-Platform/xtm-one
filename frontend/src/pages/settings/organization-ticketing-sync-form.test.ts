@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Gate: the CTEM case sync settings (OrganizationTicketingSync) stay on the
+// Gate: the CTEM case sync settings (CasesTicketingSync) stay on the
 // Forms standard (Design standards s.2), as the UX round 1 of the ticketing
 // sync asked: a list is a tag input, never comma-separated text, and every
 // field carries its info bubble in edit and read mode.
@@ -10,10 +10,10 @@ import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-const SOURCE = readFileSync(resolve(__dirname, "OrganizationTicketingSync.tsx"), "utf8");
-const POLICY = readFileSync(resolve(__dirname, "OrganizationTicketingPolicy.tsx"), "utf8");
+const SOURCE = readFileSync(resolve(__dirname, "CasesTicketingSync.tsx"), "utf8");
+const POLICY = readFileSync(resolve(__dirname, "CasesTicketingPolicy.tsx"), "utf8");
 
-describe("OrganizationTicketingSync form standard", () => {
+describe("CasesTicketingSync form standard", () => {
   it("edits the labels with the shared tag input, without platform tag suggestions", () => {
     expect(SOURCE).toMatch(/<TagInput[\s\S]*?id=\{`\$\{idPrefix\}-labels`\}[\s\S]*?suggestFromPlatformTags=\{false\}/);
     expect(SOURCE).not.toMatch(/split\(","\)/);
@@ -79,7 +79,7 @@ describe("OrganizationTicketingSync form standard", () => {
     expect(grid).toMatch(/\{!jiraTarget && dueTile\}\s*\{jiraTarget \? jiraFields/);
     expect(read).toMatch(/const wideTiles = \(\s*<>\s*\{jiraTarget && dueTile\}/);
     // The eligibility policy group (#4904) is a full-row group of its own, drawn after them.
-    expect(grid).toMatch(/\{jiraTarget \? jiraFields\(false, wideTiles\) : wideTiles\}\s*<OrganizationTicketingPolicy [^>]*\/>\s*<\/SettingsReadGrid>/);
+    expect(grid).toMatch(/\{jiraTarget \? jiraFields\(false, wideTiles\) : wideTiles\}\s*<CasesTicketingPolicy [^>]*\/>\s*<\/SettingsReadGrid>/);
   });
 
   it("offers on_reopen off, reopening nothing (#4935)", () => {
@@ -87,8 +87,8 @@ describe("OrganizationTicketingSync form standard", () => {
   });
 
   it("shows the ticket eligibility policy in read and edit mode, every rule with its info bubble (#4904)", () => {
-    expect(SOURCE).toMatch(/<OrganizationTicketingPolicy sync=\{sync\} editing=\{false\}/);
-    expect(SOURCE).toMatch(/<OrganizationTicketingPolicy sync=\{sync\} editing set=/);
+    expect(SOURCE).toMatch(/<CasesTicketingPolicy sync=\{sync\} editing=\{false\}/);
+    expect(SOURCE).toMatch(/<CasesTicketingPolicy sync=\{sync\} editing set=/);
     const fields = POLICY.match(/<Settings(?:Switch)?Field\b[\s\S]*?>/g) ?? [];
     expect(fields.length).toBe(4);
     for (const field of fields) expect(field).toMatch(/info=\{info\("/);
@@ -105,6 +105,6 @@ describe("OrganizationTicketingSync form standard", () => {
     expect(readBranch).toMatch(/md:col-span-full/);
     expect(readBranch).toMatch(/<SettingsReadGrid>/);
     // Same position as edit mode: after the Jira fields and the full-width tiles, last.
-    expect(SOURCE).toMatch(/\{jiraTarget \? jiraFields\(false, wideTiles\) : wideTiles\}\s*<OrganizationTicketingPolicy sync=\{sync\} editing=\{false\}[^>]*\/>\s*<\/SettingsReadGrid>/);
+    expect(SOURCE).toMatch(/\{jiraTarget \? jiraFields\(false, wideTiles\) : wideTiles\}\s*<CasesTicketingPolicy sync=\{sync\} editing=\{false\}[^>]*\/>\s*<\/SettingsReadGrid>/);
   });
 });

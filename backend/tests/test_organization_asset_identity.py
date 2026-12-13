@@ -10,8 +10,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-from app.services import organization_asset_identity as ident
-from app.services.organization_asset_identity import Decisions, RecordRef, SourceRecord
+from app.services.inventory import asset_identity as ident
+from app.services.inventory.asset_identity import Decisions, RecordRef, SourceRecord
 
 
 def _rec(source: str, ext: str, **ids: object) -> SourceRecord:

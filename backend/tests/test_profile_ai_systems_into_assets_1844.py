@@ -9,7 +9,7 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 _MIGRATION = (
     Path(__file__).resolve().parents[1] / "alembic" / "versions" / "r1844noaisys01_profile_ai_systems_into_assets.py"

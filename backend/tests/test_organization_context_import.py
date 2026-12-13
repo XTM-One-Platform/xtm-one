@@ -13,8 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import organization_context as oc
-from app.services import organization_context_import as imp
+from app.services.inventory import platform_import as imp
+from app.services.organization import profile as oc
 
 
 def _profile(**kwargs) -> oc.OrganizationProfile:
@@ -503,7 +503,7 @@ async def test_an_unreadable_platform_is_reported_never_raised(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_preview_counts_what_the_source_answered(monkeypatch):
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     async def current(_db):
         return SimpleNamespace(profile={}, version=3)

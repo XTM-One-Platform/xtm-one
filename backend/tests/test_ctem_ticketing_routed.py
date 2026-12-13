@@ -13,7 +13,7 @@ import pytest
 from app.models.ctem_case import CtemCase
 from app.services import ctem_ticketing as tk
 from app.services import ctem_ticketing_targets as tt
-from app.services.organization_context import NamedTicketingTarget, OrganizationProfile, TicketingRule, TicketingTarget
+from app.services.organization.profile import NamedTicketingTarget, OrganizationProfile, TicketingRule, TicketingTarget
 
 NOW = datetime(2026, 12, 12, 14, 0, tzinfo=UTC)
 LEGACY = "11111111-1111-1111-1111-111111111111"

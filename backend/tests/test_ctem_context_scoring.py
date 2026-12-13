@@ -27,7 +27,7 @@ def _payload() -> dict:
 
 
 def test_every_stage_reads_context_fields_of_the_contract():
-    from app.services.organization_context import CONTRACT_FIELDS
+    from app.services.organization.profile import CONTRACT_FIELDS
 
     paths = {path for path, _label in CONTRACT_FIELDS}
     assert set(STAGE_CONTEXT_FIELDS) == {"scoping", "discovery", "prioritization", "validation", "remediation"}

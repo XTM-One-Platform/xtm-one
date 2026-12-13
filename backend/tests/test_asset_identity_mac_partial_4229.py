@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import itertools
 
-from app.services import organization_asset_identity as ident
-from app.services.organization_asset_identity import SourceRecord
+from app.services.inventory import asset_identity as ident
+from app.services.inventory.asset_identity import SourceRecord
 
 
 def _rec(source: str, ext: str, **ids: str | list[str]) -> SourceRecord:

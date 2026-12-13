@@ -222,7 +222,7 @@ async def ctem_fleet_agent_ids(db: AsyncSession) -> set[str]:
     a tool group a person can set on any agent they own (review of #5193).
     """
     from app.models.fleet import Fleet, FleetMember
-    from app.services.organization_context import is_ctem_fleet
+    from app.services.organization.profile import is_ctem_fleet
 
     rows = (
         await db.execute(
