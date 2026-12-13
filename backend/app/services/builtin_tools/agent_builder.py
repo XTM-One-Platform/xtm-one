@@ -4688,14 +4688,14 @@ def build_agent_builder_tool(
                 # organization_context_mode: inherit (blank) / always / off (#11533).
                 _org_mode = "inherit"
                 if isinstance(organization_context_mode, str) and organization_context_mode.strip():
-                    from app.services.organization_context_injection import check_mode
+                    from app.services.organization.injection import check_mode
 
                     try:
                         _org_mode = check_mode(organization_context_mode)
                     except ValueError as exc:
                         return f"Invalid {exc}."
                 # organization_context_categories: omitted / "inherit" = inherit (#11533).
-                from app.services.organization_context_categories import check_categories
+                from app.services.organization.categories import check_categories
 
                 try:
                     _org_categories = check_categories(organization_context_categories)
@@ -5183,7 +5183,7 @@ def build_agent_builder_tool(
             _agent_max_iterations = _g("max_iterations", None)
             _temperature = _g("temperature", None)
             # The organization summary this agent's chat turns carry (#11533).
-            from app.services.organization_context_injection import effective_for
+            from app.services.organization.injection import effective_for
 
             _org_context_on = await effective_for(_db, agent=agent)
             # web_token authenticates the public ``/public/chat/{web_token}``
@@ -6647,7 +6647,7 @@ def build_agent_builder_tool(
 
             # organization_context_mode — inherit/always/off (#11533).
             if (organization_context_mode or "").strip():
-                from app.services.organization_context_injection import check_mode
+                from app.services.organization.injection import check_mode
 
                 try:
                     agent.organization_context_mode = check_mode(organization_context_mode)
@@ -6656,7 +6656,7 @@ def build_agent_builder_tool(
                 updated.append("organization_context_mode")
             # organization_context_categories: a list, "none" (empty) or "inherit" (#11533).
             if organization_context_categories is not None and organization_context_categories != "":
-                from app.services.organization_context_categories import check_categories
+                from app.services.organization.categories import check_categories
 
                 try:
                     agent.organization_context_categories = check_categories(organization_context_categories)
@@ -8021,7 +8021,7 @@ def build_agent_builder_tool(
                 _assignment_max_iterations_display = "Inherited (platform default)"
 
             # The organization summary this assignment's runs carry (#11533).
-            from app.services.organization_context_injection import effective_for
+            from app.services.organization.injection import effective_for
 
             _org_context_on = await effective_for(_db, agent=agent, assignment=assignment)
 
@@ -8653,7 +8653,7 @@ def build_agent_builder_tool(
 
             # organization_context_mode — inherit/always/off; wins over the agent's (#11533).
             if isinstance(organization_context_mode, str) and organization_context_mode.strip():
-                from app.services.organization_context_injection import check_mode
+                from app.services.organization.injection import check_mode
 
                 try:
                     assignment.organization_context_mode = check_mode(organization_context_mode)
@@ -8662,7 +8662,7 @@ def build_agent_builder_tool(
                 updated.append("organization_context_mode")
             # organization_context_categories: a list, "none" (empty) or "inherit" (#11533).
             if organization_context_categories is not None and organization_context_categories != "":
-                from app.services.organization_context_categories import check_categories
+                from app.services.organization.categories import check_categories
 
                 try:
                     assignment.organization_context_categories = check_categories(organization_context_categories)
