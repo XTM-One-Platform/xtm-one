@@ -960,13 +960,13 @@ async def _connected_integrations(
 
 
 async def _managed_capabilities(db: AsyncSession) -> dict[str, Any]:
-    """The capabilities another surface writes (#5153): Ticketing once ticketing targets are declared."""
+    """The capabilities another surface writes (#5153): Ticketing always follows the ticketing targets."""
     from app.services import organization_context as org_context
     from app.services.fleet_capability_slots import ticketing_managed
 
     current = await org_context.current_version(db)
     if current is None:
-        return {}
+        return ticketing_managed(None)
     return ticketing_managed(org_context.parse_profile(current.profile or {}).ticketing)
 
 

@@ -24494,7 +24494,7 @@
   "Ticket opened": "Ticket ouvert",
   "No ticket was opened": "Aucun ticket n'a été ouvert",
   "Open a ticket": "Ouvrir un ticket",
-  "Set in ticketing targets": "Défini dans les cibles de ticketing",
+  "Set in CTEM settings > Response > Ticketing targets": "Configurer dans Paramètres CTEM > Réponse > Cibles de ticketing",
   "This repository": "Ce dépôt",
   "The repository the finding is on": "Le dépôt du constat",
   "CTEM case sync target": "Cible de la synchronisation des cas CTEM",

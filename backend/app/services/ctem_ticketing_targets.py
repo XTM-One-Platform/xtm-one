@@ -318,8 +318,9 @@ async def rebind_ticketing_capability(db: Any, ticketing: TicketingTarget | None
     """Bind the Ticketing slot of every fleet member that has one to the integrations of the targets.
 
     Runs on a save of the organization profile that changes the ticketing (the
-    caller commits). With no named target and no rule nothing is written: the slot
-    stays hand-bound as before #5153. An integration that no longer exists is left
+    caller commits). The legacy single target counts as the default target; with no
+    target at all every ticketing-typed binding is removed (the row reads Not
+    configured, never a free bind). An integration that no longer exists is left
     out; a non-company-managed one is skipped on a company-managed agent (named in
     ``skipped``). The audit trail is the profile version itself.
     """
@@ -338,9 +339,7 @@ async def rebind_ticketing_capability(db: Any, ticketing: TicketingTarget | None
     )
 
     out = Rebound()
-    managed = ticketing_managed(ticketing).get("ticketing")
-    if managed is None:
-        return out
+    managed = ticketing_managed(ticketing)["ticketing"]
     wanted: list[Any] = []
     for raw in managed.integration_ids:
         try:
