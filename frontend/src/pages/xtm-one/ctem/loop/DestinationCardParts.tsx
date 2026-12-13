@@ -15,6 +15,7 @@ import { InfoTip } from "@/components/ui/info-tip";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SettingsField, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { useToast } from "@/components/ui/toast";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import { useEveryCtemAddedSource, usePurgeDestinationSource, type DestinationModuleView, type DestinationRun, type DestinationRunPoint } from "@/hooks/api/useCtemSignalsApi";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
@@ -79,9 +80,8 @@ export function StatTile({
   return (
     <div className="flex min-w-0 flex-col gap-1 rounded-md border border-elevation-subtle px-2.5 py-2" data-testid={testId} data-tone={tone}>
       <div className="flex min-w-0 items-center gap-1">
-        <span className="min-w-0 truncate content-caption text-default-secondary" title={label}>
-          {label}
-        </span>
+        {/* A cut label is named whole by the design system tooltip, never a native title (lab self-check on #5279: fr 81/63 px at 1728). */}
+        <TruncatedText text={label} className="content-caption text-default-secondary" />
         {info && <InfoTip content={info} label={infoLabel ?? label} className="[&_svg]:size-3.5" />}
       </div>
       <span className={cn("title-xs", tone === "error" && "text-feedback-error-primary")} data-testid={testId ? `${testId}-value` : undefined}>

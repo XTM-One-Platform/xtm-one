@@ -396,7 +396,8 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
 
 /** A fact of the card (scope, a source, a purged source) as a design system Chip; static, so never a tab stop. */
 function FactChip({ label, testId }: { label: string; testId?: string }) {
-  return <Chip label={label} className="max-w-full" title={label} data-testid={testId} />;
+  // The design system Chip names a cut label in its own Tooltip (cut at 250 px); no native title on top of it.
+  return <Chip label={label} className="max-w-full" data-testid={testId} />;
 }
 
 /**
