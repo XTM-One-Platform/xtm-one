@@ -24618,6 +24618,13 @@
   "The module refused the token.": "Le module a refusé le jeton.",
   "The module could not be reached.": "Le module est injoignable.",
   "Check its Base URL and token in Integrations.": "Vérifiez son URL de base et son jeton dans Intégrations.",
+  "Fix available": "Correctif disponible",
+  "Weaknesses (CWE)": "Faiblesses (CWE)",
+  "Identity keys": "Clés d'identité",
+  "Fixed on": "Corrigé le",
+  "Security advisory": "Avis de sécurité",
+  "Affected software": "Logiciel affecté",
+  "Ecosystem": "Écosystème",
   "A note was added to a work item.": "Une note a été ajoutée à un élément de travail.",
   "A work item moved to another status.": "Un élément de travail a changé de statut.",
   "An agent or a run took a work item.": "Un agent ou une exécution a pris en charge un élément de travail.",
@@ -24677,11 +24684,5 @@
   "CTEM cases": "Cas CTEM",
   "CTEM signals": "Signaux CTEM",
   "Timers": "Minuteurs",
-  "Training jobs": "Jobs d'entraînement",
-  "Fix available": "Correctif disponible",
-  "Weaknesses (CWE)": "Faiblesses (CWE)",
-  "Identity keys": "Clés d'identité",
-  "Fixed on": "Corrigé le",
-  "Security advisory": "Avis de sécurité",
-  "Affected software": "Logiciel affecté"
+  "Training jobs": "Jobs d'entraînement"
 }
