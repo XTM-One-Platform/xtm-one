@@ -8,13 +8,10 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 from app.services import exposure_destinations as dest
 from app.services import exposure_distribution as distribution
 from app.services import exposure_distribution_opencrq as crq
 from app.services import organization_context as oc
-from app.services import organization_context_import as imp
 from app.services import organization_context_opencti_outbound as cti
 
 ON = {cti.PUSH_FINDINGS_FILTER: True}
@@ -215,22 +212,3 @@ def test_without_the_inventory_a_finding_off_the_pushed_systems_stays_home() -> 
 def test_skip_counts_keep_positive_integers_only() -> None:
     assert distribution.skip_counts({"b": 2, "a": 1, "z": 0, "x": "3", "t": True}) == {"a": 1, "b": 2}
     assert distribution.skip_counts(None) == {}
-
-
-class _Db:
-    pass
-
-
-@pytest.mark.asyncio
-async def test_defender_findings_are_recorded_with_their_integration(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import organization_context_microsoft as microsoft
-
-    async def _integration(db: Any, user_id: str, provider: str) -> Any:
-        assert provider == microsoft.DEFENDER
-        return SimpleNamespace(id="9f0c0000-0000-4000-8000-000000000001")
-
-    monkeypatch.setattr(microsoft, "_integration", _integration)
-    got = await imp._findings_integration_id(_Db(), "defender", "u1")  # type: ignore[arg-type]
-    assert got == "9f0c0000-0000-4000-8000-000000000001"
-    assert await imp._findings_integration_id(_Db(), "gitlab", "u1") is None  # type: ignore[arg-type]
-    assert await imp._findings_integration_id(_Db(), "defender", None) is None  # type: ignore[arg-type]

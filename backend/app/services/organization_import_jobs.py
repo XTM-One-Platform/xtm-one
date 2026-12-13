@@ -117,9 +117,10 @@ class ImportOutcome:
             "removed": max(0, removed) + len(plan.superseded),
             "rows_written": self.rows_written,
         }
-        warning = plan.software_error or plan.findings_error
+        warning = plan.software_error
         if warning:
-            # Devices imported, their software or findings not read: said, never a silent zero (#1251, #5136).
+            # Devices imported, their software not read: said, never a silent zero (#1251).
+            # #5219: no findings ride an import; each findings source has its own reader.
             result["warning"] = str(warning)[:500]
         return result
 
@@ -163,8 +164,8 @@ async def apply_import(
     if plan.on_records:
         # Assets and asset groups (#1543): row writes on the records, no profile version, no 5,000 cap.
         written = await imp.apply_record_import(db, plan, actor=f"import:{admin.id}") if plan.has_writes else 0
-        # #5136: the findings are stored even when the software inventory was not read.
-        changed = await imp.store_endpoint_software(db, plan, user_id=admin.id) if plan.software or plan.findings else 0
+        # #5219: the software only; findings come from their own readers, never from an import.
+        changed = await imp.store_endpoint_software(db, plan, user_id=admin.id) if plan.software else 0
         await log_audit(
             db,
             user=admin,

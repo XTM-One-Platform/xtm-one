@@ -157,6 +157,22 @@ def test_the_list_sorts_every_column_both_ways_the_name_breaking_ties() -> None:
     assert added.parse_sort("paths:desc") == ("paths", True)
 
 
+def test_the_last_read_column_sorts_reads_then_errors_then_never_read() -> None:
+    """#5219, UX r1 B3 on #5220: Last read sorts on the reader's end time; failed reads and unread sources group."""
+    rows = [
+        _row("never", findings_reader=True, last_run=None),
+        _row("old", findings_reader=True, last_run={"finished_at": "2026-12-10T00:00:00Z", "error": ""}),
+        _row("failed", findings_reader=True, last_run={"finished_at": "2026-12-12T00:00:00Z", "error": "403"}),
+        _row("webhook", findings_reader=False, last_run=None),
+        _row("new", findings_reader=True, last_run={"finished_at": "2026-12-11T00:00:00Z", "error": ""}),
+    ]
+    names = [r["name"] for r in added.sort_rows(rows, "last_read:desc")]
+    assert names[:3] == ["new", "old", "failed"]
+    assert set(names[3:]) == {"never", "webhook"}
+    assert [r["name"] for r in added.sort_rows(rows, "last_read:asc")][-3:] == ["failed", "old", "new"]
+    assert added.parse_sort("last_read:desc") == ("last_read", True)
+
+
 def _routable_provider() -> tuple[str, str, str]:
     """A provider needing an integration, one path its first source feeds, and that source's key."""
     for path, row in sources.PATH_SOURCES.items():

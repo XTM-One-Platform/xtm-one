@@ -316,12 +316,8 @@ class ReadResult:
     software_unread: set[str] = field(default_factory=set)
     #: Why the software read failed (devices still sync): said in the run status, never a silent zero.
     software_error: str = ""
-    #: GitLab dependency vulnerabilities per project (#1331) or Defender vulnerabilities per device (#3927)
-    #: read whole, recorded as CTEM signals at save.
-    findings: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
-    #: Why the source's findings were not read (#5136: a refused Defender vulnerability export names the
-    #: permission), "" when they were. The devices still sync; the run says it, never a silent zero.
-    findings_error: str = ""
+    # #5219: no findings field: an inventory read never carries a finding. Each findings source has its own
+    # reader and schedule (ctem_scanner_findings, ctem_code_findings_sync and the CTEM signal readers).
     #: Name and identity key per repository id (#1331, slice 4): the asset a dependency match lands on.
     repositories: dict[str, dict[str, str]] = field(default_factory=dict)
     #: Ids of this source whose stored rows belong to another layer (#1591: OpenCRQ supporting assets an older
@@ -379,13 +375,6 @@ class ImportPlan:
     software_unread: set[str] = field(default_factory=set)
     #: Why the software read failed for those devices (empty: every read answered).
     software_error: str = ""
-    #: GitLab dependency vulnerabilities per project; recorded by :func:`store_endpoint_software`.
-    findings: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
-    #: Why the findings were not read (#5136), carried from :class:`ReadResult` to the sync's last result.
-    findings_error: str = ""
-    #: What :func:`store_endpoint_software` did with :attr:`findings` (#5136): read, written to the findings
-    #: layer, assets in error, signals recorded; empty until it ran.
-    findings_recorded: dict[str, Any] = field(default_factory=dict)
     #: Name and identity key per repository id; dependencies matched to OpenCTI after the save.
     repositories: dict[str, dict[str, str]] = field(default_factory=dict)
     #: Assets and asset groups since #1543: the organization whose records the plan was made on. Applied
@@ -435,7 +424,6 @@ class ImportPlan:
             "software_rows": self.software_rows,
             "software_unread": len(self.software_unread),
             "software_error": self.software_error or None,
-            "findings_error": self.findings_error or None,
             "sample": self.sample,
             "truncated": self.truncated,
             "error": self.error,
@@ -884,8 +872,6 @@ def plan_import(
         software_rows=read.software_rows,
         software_unread=read.software_unread,
         software_error=read.software_error,
-        findings=read.findings,
-        findings_error=read.findings_error,
         repositories=read.repositories,
     )
     draft = profile.model_copy(deep=True)
@@ -1076,8 +1062,6 @@ def plan_record_import(
         software_rows=read.software_rows,
         software_unread=read.software_unread,
         software_error=read.software_error,
-        findings=read.findings,
-        findings_error=read.findings_error,
         repositories=read.repositories,
         organization_id=organization_id,
         members={} if read.error else read.members,
@@ -1748,10 +1732,7 @@ async def _read_microsoft(db: AsyncSession, user_id: str, source: str, filters: 
     result.software_rows = sum(len(v) for v in result.software.values())
     result.software_unread = {k for k in read.software_unread if k in kept}
     result.software_error = read.software_error if result.software_unread else ""
-    # #3927: Defender vulnerabilities per device kept, recorded as CTEM signals at save.
-    result.findings = {k: v for k, v in getattr(read, "findings", {}).items() if k in kept}
-    # #5136: a refused or cut vulnerability export is said on the sync, never taken for "no vulnerability".
-    result.findings_error = str(getattr(read, "findings_error", "") or "")
+    # #5219: no finding here: the Defender findings reader of ctem_scanner_findings reads every device apart.
     return result
 
 
@@ -2103,13 +2084,7 @@ async def _read_code(db: AsyncSession, user_id: str, source: str, filters: dict[
     result.software = {k: v for k, v in read.software.items() if k in kept}
     result.software_rows = sum(len(v) for v in result.software.values())
     result.software_unread = {k for k in read.software_unread if k in kept}
-    names = {r.name for r in result.rows}
-    # #5173: GitHub findings are keyed by the repository's full name (the webhook's asset key).
-    result.findings = {k: v for k, v in read.findings.items() if k in kept or k in names}
-    gaps = [k for k in read.findings_unread if k in kept]
-    if gaps:
-        # #5173: a repository whose alerts the integration cannot read is an access gap, said on the run.
-        result.findings_error = f"alerts of {len(gaps)} repository(ies) not readable by the integration"
+    # #5219: no finding here: the code findings reader (ctem_code_findings_sync) reads them on its own schedule.
     result.repositories = {
         r.external_id: {"name": r.name, "identity_key": r.cloud_resource_id} for r in result.rows if r.external_id
     }
@@ -2122,52 +2097,6 @@ async def _read_code(db: AsyncSession, user_id: str, source: str, filters: dict[
                 "Organization import: %s archived repository %s refused: %s", source, row.get("external_id"), exc
             )
     return result
-
-
-async def _findings_integration_id(db: AsyncSession, source: str, user_id: Any) -> str | None:
-    """The integration a Defender read used, so its findings count on the Sources tab (#5062); else ``None``.
-
-    Without it every Defender finding was stored with an empty integration id, which the per-integration
-    counts of the Sources tab drop (30 days: 0 while the findings existed).
-    """
-    if source not in ("defender", "github") or not user_id:
-        return None
-    from app.services import organization_context_microsoft as microsoft
-
-    try:
-        # #5173: GitHub too, the integration its webhook deliveries name, so both write one row per finding.
-        integ = await microsoft._integration(db, str(user_id), microsoft.DEFENDER if source == "defender" else source)
-    except Exception:  # an unread integration never stops the findings write
-        logger.debug("Defender integration of the findings not resolved", exc_info=True)
-        return None
-    return str(integ.id) if integ is not None else None
-
-
-async def keep_findings_layer(db: AsyncSession, plan: ImportPlan, *, user_id: Any = None) -> None:
-    """Write the findings layer of *plan*'s read before any asset write takes the organization's lock (#5173).
-
-    The layer has no asset lock of its own: written first, in its own committed transaction, a read whose
-    asset write then meets :class:`OrganizationAssetsBusyError` keeps its findings (a Defender sync lost
-    them at each busy retry). :func:`store_endpoint_software` then routes them without writing them again.
-    """
-    from app.services.organization_asset_store import ENDPOINT_SOFTWARE_FORMATS
-    from app.services.organizations import get_primary
-
-    if not plan.findings or plan.error or plan.source not in ENDPOINT_SOFTWARE_FORMATS:
-        return
-    if plan.findings_recorded.get("layer_kept"):
-        return
-    primary = await get_primary(db)
-    if primary is None:
-        return
-    from app.services import ctem_code_findings
-
-    plan.findings_recorded = await ctem_code_findings.record_layer(
-        plan.findings,
-        organization_id=primary.id,
-        spec=ctem_code_findings.spec_of(plan.source),
-        integration_id=await _findings_integration_id(db, plan.source, user_id),
-    )
 
 
 async def store_endpoint_software(db: AsyncSession, plan: ImportPlan, *, user_id: Any = None) -> int:
@@ -2192,26 +2121,8 @@ async def store_endpoint_software(db: AsyncSession, plan: ImportPlan, *, user_id
     )
     if changed:
         await store.rebuild_from_profile(db, primary.id)
-    if plan.findings:
-        # GitLab dependency vulnerabilities (#1331, slice 3): path 3 signals on the repository.
-        from app.services import ctem_code_findings
-
-        spec = ctem_code_findings.spec_of(plan.source)
-        kept = dict(plan.findings_recorded) if plan.findings_recorded.get("layer_kept") else {}
-        # #4207: a GitLab finding gone from the list while its package is still pinned is not closed.
-        routed = await ctem_code_findings.record_findings(
-            db,
-            plan.findings,
-            organization_id=primary.id,
-            spec=spec,
-            software=plan.software if spec is ctem_code_findings.GITLAB else None,
-            integration_id=await _findings_integration_id(db, plan.source, user_id),
-            # #5136: the findings layer is kept once read, committed apart from the routing that follows.
-            layer_committed=True,
-            # #5173: already written by keep_findings_layer, before the asset lock.
-            layer_kept=bool(kept),
-        )
-        plan.findings_recorded = {**kept, **routed}
+    # #5219: no finding is recorded by an inventory sync: each findings source has its own reader and schedule
+    # (ctem_scanner_findings for Defender, ctem_code_findings_sync for GitHub and GitLab).
     if plan.repositories and user_id:
         # Dependencies matched to OpenCTI vulnerabilities, PURL first (#1331, slice 4).
         from app.services import ctem_dependency_matches

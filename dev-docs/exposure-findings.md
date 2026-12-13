@@ -93,6 +93,33 @@ query); `PUT /intake/{integration_id}` `{"enabled": bool}` switches it. The
 filter (`FindingFilter`, `filter_clauses`) is the one the distributors'
 preview and push use.
 
+## Assets from findings (#5219)
+
+A findings reader keeps what it read whatever the inventory holds: no asset
+sync is needed and none is called (`test_findings_intake_guard_5219`). After
+the read, `exposure_finding_inventory.reconcile` matches each open finding of the
+integration on the one merged inventory asset its asset key or an identity
+key names (`match_asset`, the matcher the OpenCRQ, OpenAEV and OpenCTI pushes
+also use). The integration's option, `assets_from_findings` on its
+`exposure_intake.state`, says what an unmatched finding's asset becomes:
+`match_only` (default) keeps the finding without an asset, still pushable;
+`create` writes one record per unmatched asset from the finding's identity
+keys, source `<provider>_findings`, `sync_id` `findings:<integration id>`,
+deduped by asset key, removed once no open finding of that integration sits
+on it or another source holds it. `PUT /intake/{integration_id}/assets-from-findings`
+`{"mode": "match_only" | "create"}` sets it; `GET /intake` and the Sources
+rows carry it, and the reader's `last_run` carries `matched`, `unmatched`,
+`assets_created` and `assets_removed` once the inventory step ran.
+
+The readers write the keys the asset syncs and the webhooks wrote (Defender
+`<deviceId>:<CVE>:<vendor>/<software>`, GitHub `<repository id>:<alert number>`
+and `<repository id>:code:<alert number>`, GitLab `<project id>:<vulnerability
+id>`), so the switch from an asset sync to a reader reopens and closes nothing;
+a device or project not read whole closes nothing
+(`test_findings_keys_compat_5219`). Every source of
+`ENDPOINT_SOFTWARE_FORMATS` names its findings reader, or none, in
+`test_findings_intake_guard_5219.FINDINGS_OWNER`.
+
 `GET /by-source` (every CTEM right, as the source page, XTM One mode) reads
 the findings of one signal source for the last section of its page
 (`SourceFindingsSection`): `provider`, `integration_id` (empty: every
