@@ -19,6 +19,10 @@ The rows already stored get it from their key and title here (the asset's own
 name cut off the title's end); each delivery then writes it from
 ``services/exposure_findings.main_value``.
 
+Lock profile: one nullable column without a default is a catalog change (no
+table rewrite), added under ``terminate_lock_holders`` and ``set_lock_timeout``
+(rule 5), skipped when it exists.
+
 Downgrade drops ``main_value``; the re-key is kept: the old key carried nothing
 the new one does not.
 
@@ -35,6 +39,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 
 from alembic import op
+from app.core.migration_ddl import column_exists, set_lock_timeout, terminate_lock_holders
 
 revision: str = "f5242fkey01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
@@ -110,10 +115,18 @@ BACKFILL = sa.text(
 def upgrade() -> None:
     done = op.get_bind().execute(REKEY, {"prefix": SOURCE_ID_PREFIX, "key_max": KEY_MAX})
     logger.info("#5242: %s exposure finding(s) keyed on their asset re-keyed on their source id", done.rowcount)
-    op.add_column("exposure_findings", sa.Column("main_value", sa.String(length=VALUE_MAX), nullable=True))
-    op.get_bind().execute(BACKFILL, {"value_max": VALUE_MAX})
+    conn = op.get_bind()
+    if not column_exists(conn, "exposure_findings", "main_value"):
+        terminate_lock_holders(conn, "exposure_findings")
+        set_lock_timeout(conn)
+        op.execute(sa.text(f"ALTER TABLE exposure_findings ADD COLUMN IF NOT EXISTS main_value VARCHAR({VALUE_MAX})"))
+    conn.execute(BACKFILL, {"value_max": VALUE_MAX})
 
 
 def downgrade() -> None:
     """Drop ``main_value``; the re-key stays: the asset key the rows held named nothing the source id does not."""
-    op.drop_column("exposure_findings", "main_value")
+    conn = op.get_bind()
+    if column_exists(conn, "exposure_findings", "main_value"):
+        terminate_lock_holders(conn, "exposure_findings")
+        set_lock_timeout(conn)
+        op.execute(sa.text("ALTER TABLE exposure_findings DROP COLUMN IF EXISTS main_value"))
