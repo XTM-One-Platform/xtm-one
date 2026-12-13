@@ -164,7 +164,6 @@ from app.api.v1 import (
     supabase_console,
     tasks,
     template_containers,
-    ticket_behaviors,
     tool_approvals,
     traces,
     users,
@@ -4434,7 +4433,7 @@ application.add_middleware(LicenseGateMiddleware)
 application.add_middleware(NoIndexMiddleware)
 application.add_middleware(
     DeprecatedAliasMiddleware,
-    aliases={CONCIERGE_ALIAS_PREFIX: HEALTH_API_PREFIX, **organization_context.legacy_aliases()},
+    aliases={CONCIERGE_ALIAS_PREFIX: HEALTH_API_PREFIX},
 )
 # Content-Security-Policy + Referrer-Policy on every HTML document.
 # Keys on ``route_path``, so it stays inside ``BasePathMiddleware`` below.
@@ -4952,23 +4951,15 @@ application.include_router(ctem_signals.router, prefix="/api/v1/ctem-signals", t
 application.include_router(exposure_findings.router, prefix="/api/v1/exposure-findings", tags=["exposure-findings"])
 # #5251 S3: the organization profile under /api/v1/organization, the inventory under
 # /api/v1/inventory, attack surface and ticketing options under their settings domain;
-# /api/v1/organization-context answers the same handlers for one release, unpublished,
-# with a Deprecation header (DeprecatedAliasMiddleware, dev-docs/reference/api-routes.md).
+# the former /api/v1/organization-context prefix is gone, no alias.
 for _org_prefix, _org_router in organization_context.routers_by_prefix().items():
     application.include_router(_org_router, prefix=_org_prefix, tags=[_org_prefix.rsplit("/", 1)[-1]])
-application.include_router(
-    organization_context.router,
-    prefix=organization_context.LEGACY_PREFIX,
-    tags=["organization-context"],
-    include_in_schema=False,
-)
 # #5251: the signals, exposure policy and cases settings, each on its own path.
 application.include_router(domain_settings.signals_router, prefix="/api/v1/signals", tags=["signals"])
 application.include_router(
     domain_settings.exposure_policy_router, prefix="/api/v1/exposure-policy", tags=["exposure-policy"]
 )
 application.include_router(domain_settings.cases_router, prefix="/api/v1/cases", tags=["cases"])
-application.include_router(ticket_behaviors.router, prefix="/api/v1/cases/ticket-behaviors", tags=["cases"])
 application.include_router(
     organizations.router,
     prefix="/api/v1/organizations",
