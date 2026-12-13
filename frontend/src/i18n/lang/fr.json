@@ -24628,7 +24628,6 @@
   "A work item failed too many times and is no longer dispatched.": "Un élément de travail a échoué trop de fois et n'est plus distribué.",
   "An open work item passed its due date.": "Un élément de travail ouvert a dépassé son échéance.",
   "A work item started waiting for a person's decision.": "Un élément de travail attend désormais la décision d'une personne.",
-  "A decision waiting for a person was not opened in time.": "Une décision en attente d'une personne n'a pas été ouverte à temps.",
   "Blocked work items waited on each other and one was released.": "Des éléments de travail bloqués s'attendaient mutuellement et l'un a été libéré.",
   "A run finished.": "Une exécution s'est terminée.",
   "A run failed.": "Une exécution a échoué.",
