@@ -1744,6 +1744,21 @@ def dismissed(row: CtemSignal) -> bool:
     return row.state == "discarded" and (row.decision or {}).get("reason_code") == DISMISSED_CODE
 
 
+def version_not_affected(row: CtemSignal) -> bool:
+    """A signal the gate closed ``version_not_affected`` (#5238): kept eligible for a re-decision.
+
+    The proof holds only for the inventory read at decision time: an asset that later reports a
+    version below the fix, or a new asset running the product, must reach the gate again, so a
+    re-sighting and :func:`recheck_parked` decide it again like a parked signal.
+    """
+    return row.state == "discarded" and (row.decision or {}).get("reason_code") == gate.VERSION_NOT_AFFECTED_CODE
+
+
+def re_decided_on_sighting(row: CtemSignal) -> bool:
+    """Whether a new sighting of *row* decides it again (#1505, #2581, #5238)."""
+    return row.state in RE_DECIDED_ON_SIGHTING or version_not_affected(row)
+
+
 async def evaluate(
     db: AsyncSession,
     row: CtemSignal,
@@ -1901,7 +1916,8 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
     # in any state the gate moves, except a signal a person dismissed.
     gate_changed = bool(getattr(row, "gate_fields_changed", False))
     gate_changed = gate_changed and row.state in GATED_STATES and not dismissed(row)
-    if not created and row.state not in RE_DECIDED_ON_SIGHTING and not gate_changed:
+    # #5238: a ``version_not_affected`` discard too: the asset may now report a version below the fix.
+    if not created and not re_decided_on_sighting(row) and not gate_changed:
         return pending  # any other re-sighting raises nothing (#1409)
 
     def recorded(verdict: str | None) -> None:
@@ -2307,7 +2323,9 @@ async def recheck_parked(
     A change to assets, groups, primary assets, owned domains, software or
     shipped products writes a new profile version; every ``to_validate``
     signal last decided before it is decided again, *batch* per call, oldest
-    first. Each is read with its recorder's OpenCRQ read. A signal the gate
+    first. #5238: so is every ``discarded`` ``version_not_affected`` signal, whose
+    proof holds only for the inventory read when it was decided. Each is read with
+    its recorder's OpenCRQ read. A signal the gate
     confirms waits for the case sweep, which groups it by case key, so a
     profile change never opens one case per host here. The caller commits.
 
@@ -2315,10 +2333,20 @@ async def recheck_parked(
     days; 0, the default every production caller passes since #4282, takes every parked
     signal whatever its age, so a CVE parked for months is placed once its product is added.
     """
+    from sqlalchemy import and_, or_
+
     from app.models.organization_context import OrganizationContextVersion
 
     at = now or datetime.now(UTC)
-    rules = [CtemSignal.state == "to_validate"]
+    rules = [
+        or_(
+            CtemSignal.state == "to_validate",
+            and_(
+                CtemSignal.state == "discarded",
+                CtemSignal.decision["reason_code"].as_string() == gate.VERSION_NOT_AFFECTED_CODE,
+            ),
+        )
+    ]
     if seen_within_days > 0:
         rules.append(CtemSignal.last_seen_at >= at - timedelta(days=seen_within_days))
 

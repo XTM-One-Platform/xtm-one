@@ -283,6 +283,17 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    decision records `version_rule` (`ctem_scope_gate.VERSION_RULE`); the retry
    pass decides once more any one recorded under an older rule, so a change to
    the version check reaches the held backlog, 500 per pass, oldest first.
+   **A version proven outside the CVE closes it** (#5238): when every asset an
+   unproven reach names runs the product only at versions that compare with
+   the fix (each on its branch) or the reference's range and are all outside
+   it, every hop carries `version_not_affected` and the signal is `discarded`
+   with `version_not_affected` (`reason_params.assets`, `reconcile.
+   version_not_affected`). One asset with no version read, a version that
+   does not compare, or no fix and no range keeps `version_not_verified`.
+   The proof holds for the inventory read at decision time only, so such a
+   discard stays eligible: a re-sighting (`re_decided_on_sighting`) and the
+   parked recheck after a profile change (`recheck_parked`) decide it again,
+   and an asset now below the fix reaches the normal gate.
    **An inferred version is never proven** (#4876): a `new_vulnerability`
    signal whose evidence carries `version_basis: inferred` (or `unverified`,
    `deduced`, `assumed`), or `version_verified: false`, goes `to_validate`
