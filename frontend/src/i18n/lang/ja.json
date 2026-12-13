@@ -20610,7 +20610,7 @@
   "The most tokens the Module Analyst may spend in a calendar month, e.g. 10000000. A model call that would cross it is refused.": "Module Analyst が暦月に使えるトークンの上限です (例: 10000000)。上限を超えるモデル呼び出しは拒否されます。",
   "The most the Module Analyst may cost in a calendar month, in US dollars, e.g. 60. A model call that would cross it is refused.": "Module Analyst の暦月あたりの費用上限 (米ドル) です (例: 60)。上限を超えるモデル呼び出しは拒否されます。",
   "No primary asset depends on this organization": "この組織に依存する主要資産はありません",
-  "Mitigation regression of an OpenAEV scenario whose targets are not in your inventory": "ターゲットがインベントリにない OpenAEV シナリオの緩和策リグレッション",
+  "Mitigation regression of an OpenAEV scenario whose targets are not in your inventory": "ターゲットがインベントリにない OpenAEV シナリオの緩和策の後退",
   "Not exposed: the account is disabled": "露出なし: アカウントは無効です",
   "Not in scope: the GitHub asset sync leaves out {reason, select, archived {archived repositories} other {forks}}": "対象外：GitHub アセット同期は{reason, select, archived {アーカイブ済みリポジトリ} other {フォーク}}を除外します",
   "Not in scope: a temporary private fork GitHub opens for a security advisory": "対象外：GitHub がセキュリティアドバイザリ用に開く一時的なプライベートフォーク",
