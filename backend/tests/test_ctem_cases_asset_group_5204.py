@@ -11,7 +11,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.v1 import ctem_cases as route
-from app.api.v1 import organization_context as org_route
+from app.api.v1 import organization_profile as org_route
 
 
 def _row(title: str, state: str, priority: str, due: str | None) -> dict[str, Any]:

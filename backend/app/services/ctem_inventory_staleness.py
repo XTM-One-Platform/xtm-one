@@ -131,7 +131,7 @@ def _reason(detail: str, evidence: dict[str, Any], stale_days: int) -> str:
 
 
 async def _read_syncs(db: AsyncSession) -> list[Any]:
-    from app.models.organization_context import OrganizationContextSync
+    from app.models.organization_profile import OrganizationContextSync
 
     return list((await db.execute(select(OrganizationContextSync))).scalars())
 

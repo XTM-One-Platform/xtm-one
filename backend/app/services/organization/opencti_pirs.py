@@ -140,7 +140,7 @@ async def backfill_pir_names(db: AsyncSession, rows: list[dict[str, str]]) -> in
     """
     from sqlalchemy import update
 
-    from app.models.organization_context import OrganizationProfileRecord
+    from app.models.organization_profile import OrganizationProfileRecord
     from app.services.organization import profile as org_context
 
     row = await org_context.current_version(db)

@@ -10,7 +10,7 @@ import pytest
 
 from app.services.builtin_tool_catalog import build_builtin_tool_catalog
 from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
-from app.services.builtin_tools import organization_context_write as write_mod
+from app.services.builtin_tools import organization_write as write_mod
 from app.services.organization import categories as cats
 
 _MIGRATION = (

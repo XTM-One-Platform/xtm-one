@@ -22,7 +22,7 @@ from app.agents import openaev_detection_desk as desk
 from app.agents.builtin_agents import BUILTIN_AGENTS
 from app.agents.seed import SEED_DATA_DIR
 from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
-from app.services.builtin_tools.organization_context import ORGANIZATION_CONTEXT_TOOL
+from app.services.builtin_tools.organization import ORGANIZATION_CONTEXT_TOOL
 
 _DETECTOR = "remediation-rule-type-detector"
 

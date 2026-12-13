@@ -147,7 +147,7 @@ async def opencrq_tenant(db: AsyncSession, user_id: str) -> str:
     the sole tenant the OpenCRQ connection of *user_id* reaches. Several tenants, no connection
     or a read that fails: ``""`` (no link), never a guess and never an error on the asset page.
     """
-    from app.models.organization_context import OrganizationContextSync
+    from app.models.organization_profile import OrganizationContextSync
 
     filters = (
         (

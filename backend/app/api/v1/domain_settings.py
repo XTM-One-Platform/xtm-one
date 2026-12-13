@@ -28,7 +28,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_admin
-from app.api.v1 import organization_context as profile_api
+from app.api.v1 import organization_profile as profile_api
 from app.core.database import get_db
 from app.models.user import User
 from app.services import domain_settings as ds

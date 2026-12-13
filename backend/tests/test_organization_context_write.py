@@ -17,7 +17,7 @@ from app.services.builtin_tools import (
     offers_organization_context_write,
     refused_admin_bound_ids,
 )
-from app.services.builtin_tools import organization_context_write as module
+from app.services.builtin_tools import organization_write as module
 
 # A fixed id: it is a parametrize value, and pytest-xdist workers must collect the same ids.
 _ADMIN_ID = "00000000-0000-4000-8000-000000011594"
@@ -37,11 +37,12 @@ def _all_write_tools(**kwargs):
 
 
 def test_the_profile_group_is_retired_into_the_company_context():
-    # #5222: no tile; a stored id is renamed to the inventory tile and never admin-bound.
-    from app.services.builtin_tool_aliases import current_group_id
+    # #5222: no tile; #5251 S7d: no alias either (migration u5251orggrp01 rewrote the stored ids).
+    from app.services.builtin_tool_aliases import current_group_id, is_former_builtin_id
 
     assert all(g.id != ORGANIZATION_CONTEXT_WRITE_GROUP for g in BUILTIN_TOOL_GROUPS)
-    assert current_group_id(ORGANIZATION_CONTEXT_WRITE_GROUP) == "inventory"
+    assert current_group_id(ORGANIZATION_CONTEXT_WRITE_GROUP) == ORGANIZATION_CONTEXT_WRITE_GROUP
+    assert not is_former_builtin_id(ORGANIZATION_CONTEXT_WRITE_GROUP)
     assert ORGANIZATION_CONTEXT_WRITE_GROUP not in ADMIN_BOUND_BUILTIN_TOOL_IDS
 
 

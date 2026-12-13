@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from app.api.v1 import organization_context as route
+from app.api.v1 import organization_profile as route
 from app.services import organizations as orgs
 from app.services.organization import profile as org_context
 

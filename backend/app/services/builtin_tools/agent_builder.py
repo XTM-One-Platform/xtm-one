@@ -3959,7 +3959,7 @@ def build_agent_builder_tool(
             if caller is None:
                 return "User not found."
             # An administrator-only group (#11594) is added by an administrator alone.
-            from app.services.builtin_tools.organization_context_write import refused_admin_bound_ids
+            from app.services.builtin_tools.organization_write import refused_admin_bound_ids
 
             _copy_refused = refused_admin_bound_ids(add_tools, caller_is_admin=bool(caller.is_admin))
             if _copy_refused:
@@ -4065,7 +4065,7 @@ def build_agent_builder_tool(
             tools.extend(t for t in add_tools if t not in tools)
             if not caller.is_admin:
                 # A non-administrator's copy never carries an administrator-only group (#11594).
-                from app.services.builtin_tools.organization_context_write import ADMIN_BOUND_BUILTIN_TOOL_IDS
+                from app.services.builtin_tools.organization_write import ADMIN_BOUND_BUILTIN_TOOL_IDS
 
                 tools = [t for t in tools if t not in ADMIN_BOUND_BUILTIN_TOOL_IDS]
             clone.builtin_tool_ids = tools
@@ -6742,7 +6742,7 @@ def build_agent_builder_tool(
                         )
                     _bt_after = _apply_builtin_binding_mode(_bt_before, bt, binding_op)
                     # An administrator-only group (#11594) is bound by an administrator alone.
-                    from app.services.builtin_tools.organization_context_write import refused_admin_bound_ids
+                    from app.services.builtin_tools.organization_write import refused_admin_bound_ids
 
                     _bt_caller = await _load_caller_user_for_builder(_db, uid)
                     _bt_refused = refused_admin_bound_ids(

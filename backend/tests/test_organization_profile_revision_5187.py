@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.services.builtin_tools import build_organization_context_write_tools
-from app.services.builtin_tools import organization_context_write as module
+from app.services.builtin_tools import organization_write as module
 from app.services.organization import profile as org_context
 
 _ADMIN_ID = "00000000-0000-4000-8000-000000005187"

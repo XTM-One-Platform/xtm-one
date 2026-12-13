@@ -530,7 +530,7 @@ async def repositories_left_out(db: AsyncSession) -> tuple[str, ...]:
     repositories may be imported, so their signals resolve or wait as any other. With no enabled
     GitHub assets sync, the sync defaults hold (both left out).
     """
-    from app.models.organization_context import OrganizationContextSync
+    from app.models.organization_profile import OrganizationContextSync
     from app.services.inventory.connectors.code import left_out_kinds
 
     sync = OrganizationContextSync
@@ -567,7 +567,7 @@ async def left_out_repositories(db: AsyncSession) -> dict[str, str]:
     (:func:`repositories_left_out`). The fork-ness of a signal's repository is read from the repository
     the sync read, never from the delivery, whose payload may not say it.
     """
-    from app.models.organization_context import OrganizationContextSync
+    from app.models.organization_profile import OrganizationContextSync
 
     kinds = set(await repositories_left_out(db))
     if not kinds:
@@ -690,7 +690,7 @@ async def default_scenario_reader(db: AsyncSession) -> uuid.UUID | None:
     The owner of the enabled OpenCRQ primary-asset sync: the administrator who
     connected OpenCRQ for the organization. ``None`` when there is none.
     """
-    from app.models.organization_context import OrganizationContextSync
+    from app.models.organization_profile import OrganizationContextSync
 
     sync = OrganizationContextSync
     owner = (
@@ -2335,7 +2335,7 @@ async def recheck_parked(
     """
     from sqlalchemy import and_, or_
 
-    from app.models.organization_context import OrganizationProfileRecord
+    from app.models.organization_profile import OrganizationProfileRecord
 
     at = now or datetime.now(UTC)
     rules = [

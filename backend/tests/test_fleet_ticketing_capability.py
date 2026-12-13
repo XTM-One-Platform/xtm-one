@@ -240,7 +240,7 @@ async def test_a_save_that_leaves_the_ticketing_alone_rebinds_nothing(
     monkeypatch: pytest.MonkeyPatch, before: Any
 ) -> None:
     """A stored version with no ticketing section equals the default one: no rebind, no query."""
-    from app.api.v1 import organization_context as api
+    from app.api.v1 import organization_profile as api
     from app.services.organization import profile as oc
 
     calls: list[Any] = []
@@ -254,7 +254,7 @@ async def test_a_save_that_leaves_the_ticketing_alone_rebinds_nothing(
 
 
 async def test_a_save_that_changes_the_ticketing_rebinds_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.api.v1 import organization_context as api
+    from app.api.v1 import organization_profile as api
     from app.services.organization import profile as oc
 
     calls: list[Any] = []
