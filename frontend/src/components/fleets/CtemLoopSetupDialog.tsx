@@ -15,7 +15,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
 /**
  * The guided CTEM loop setup (#1087, slice 3): six steps in one dialog, each
- * saved on its own (`PUT /organization-context/setup-prompt/steps`), opened on
+ * saved on its own (`PUT /fleets/setup/ctem-loop/steps`), opened on
  * the step `GET /fleets/setup/ctem-loop` says to resume on. It reuses the
  * existing pieces: Settings > Organization for the profile, the capability
  * slots card, the autonomy strip and the Enable fleet dialog, so nothing is

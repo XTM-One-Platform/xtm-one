@@ -1091,58 +1091,11 @@ async def test_every_source_names_the_integrations_it_reads(client: Any, store: 
     assert aikido["integrations"] == []
 
 
-def _watchlisted(store, owner, *, code="below_scope_threshold", criticality="medium"):
-    row = next(r for r in store.rows.values() if r.recorded_by == owner)
-    row.state = "watchlist"
-    row.decision = {"reason_code": code, "scope": {"criticality": criticality, "threshold": "high"}}
-    return row
+def test_the_scope_threshold_is_a_settable_field_of_the_primary_profile_only():
+    from app.services import organization_profile_changes as changes
 
-
-async def test_propose_scope_stores_a_proposal_for_a_readable_watchlisted_signal_only(client, store, monkeypatch):
-    """CTEM-30 (#937): "propose to raise the scope" stores a proposal, never a profile write; another user's signal is 404."""
-    from app.services import organization_context_proposals as proposals
-
-    stored: list[dict] = []
-
-    async def _propose(_db, *, author_user_id, changes=None, **_kw):
-        stored.append({"author": str(author_user_id), "changes": changes})
-        return SimpleNamespace(id=uuid.uuid4(), status="pending")
-
-    monkeypatch.setattr(proposals, "propose", _propose)
-    async with client as http:
-        await http.post("/api/v1/ctem-signals", json=_body("stale_asset", "manual", "asset", "a"))
-        await http.post(
-            "/api/v1/ctem-signals", json=_body("stale_asset", "manual", "asset", "b"), headers={"X-User": BOB}
-        )
-        mine = _watchlisted(store, ALICE)
-        bobs = _watchlisted(store, BOB)
-        ok = await http.post(f"/api/v1/ctem-signals/{mine.id}/propose-scope")
-        other = await http.post(f"/api/v1/ctem-signals/{bobs.id}/propose-scope", headers={"X-User": CAROL})
-        mine.decision = {"reason_code": "criticality_unknown", "scope": {"criticality": None}}
-        unknown = await http.post(f"/api/v1/ctem-signals/{mine.id}/propose-scope")
-    assert ok.status_code == 200
-    assert ok.json()["value"] == "medium"
-    assert stored == [
-        {
-            "author": ALICE,
-            "changes": [
-                {
-                    "field": "prioritization_policy.scope_min_criticality",
-                    "value": "medium",
-                    "basis": "Watchlisted CTEM signal on a: criticality medium below the scope threshold",
-                }
-            ],
-        }
-    ]
-    assert other.status_code == 403  # no CTEM right (#2441)
-    assert unknown.status_code == 409
-
-
-def test_the_scope_threshold_is_a_proposable_field_of_the_primary_profile_only():
-    from app.services import organization_context_proposals as proposals
-
-    assert "prioritization_policy.scope_min_criticality" in proposals._contract_paths("primary")
-    assert "prioritization_policy.scope_min_criticality" not in proposals._contract_paths("tracked")
+    assert "prioritization_policy.scope_min_criticality" in changes._contract_paths("primary")
+    assert "prioritization_policy.scope_min_criticality" not in changes._contract_paths("tracked")
 
 
 async def test_an_invalid_body_is_422_and_copilot_mode_is_404(client, monkeypatch):

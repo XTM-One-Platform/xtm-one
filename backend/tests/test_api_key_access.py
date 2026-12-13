@@ -198,10 +198,9 @@ def test_the_xtm_read_list_names_tools_the_server_offers_and_reads_only():
     # The CTEM reads (#2911), offered to a caller with a CTEM right in XTM One mode.
     offered |= set(CTEM_MCP_READ_TOOLS)
     from app.services.builtin_tools.ctem import CTEM_MCP_ADMIN_TOOLS
-    from app.services.builtin_tools.organization_proposal_review import ORGANIZATION_PROPOSAL_REVIEW_TOOLS
 
     # The administration of this instance by an administrator (#3946).
-    offered |= set(CTEM_MCP_ADMIN_TOOLS) | set(ORGANIZATION_PROPOSAL_REVIEW_TOOLS)
+    offered |= set(CTEM_MCP_ADMIN_TOOLS)
     assert mcp_xtm.XTM_MCP_READ_TOOLS.issubset(offered)
     not_read = {
         name

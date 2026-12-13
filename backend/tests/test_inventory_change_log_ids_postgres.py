@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.organization import Organization
-from app.models.organization_context import OrganizationContextVersion
+from app.models.organization_context import OrganizationProfileRecord
 from app.services import organization_asset_records as records
 from app.services import organization_asset_store as store
 from app.services import organization_inventory_query as q
@@ -40,7 +40,7 @@ async def _merged(session: AsyncSession) -> tuple[uuid.UUID, uuid.UUID, uuid.UUI
     session.add(org)
     await session.flush()
     session.add(
-        OrganizationContextVersion(organization_id=org.id, version=1, profile={"assets_exposure": [HAND]}, source="api")
+        OrganizationProfileRecord(organization_id=org.id, revision=1, profile={"assets_exposure": [HAND]}, source="api")
     )
     await session.flush()
     assert await store.ensure_built(session) == org.id

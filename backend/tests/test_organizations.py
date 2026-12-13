@@ -38,12 +38,13 @@ def _org(role: str = "tracked", name: str = "Acme Cloud", relationship: str | No
 
 
 def _row(profile: dict, version: int = 2):
+    # #5187: the profile is one row with a revision, saved in place (updated_at).
     return SimpleNamespace(
         organization_id=None,  # no asset records read: the session is a stub
-        version=version,
+        revision=version,
         profile=profile,
         source="form",
-        created_at=datetime(2026, 11, 6, 11, 0, tzinfo=UTC),
+        updated_at=datetime(2026, 11, 6, 11, 0, tzinfo=UTC),
     )
 
 
@@ -146,7 +147,7 @@ async def test_no_argument_reads_the_primary_as_before(monkeypatch, tool):
         return _row({"name": "Us"}, version=5)
 
     monkeypatch.setattr(oc, "current_version", _current)
-    assert "version 5" in await tool()
+    assert "saved 2026-11-06 11:00 UTC" in await tool()
     assert seen == [None]
 
 

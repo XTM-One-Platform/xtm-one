@@ -51,8 +51,8 @@ COMPLETE = {
 def _row(profile: dict[str, Any]) -> SimpleNamespace:
     return SimpleNamespace(
         organization_id=None,
-        version=4,
-        created_at=datetime(2026, 11, 29, 6, 0, tzinfo=UTC),
+        revision=4,
+        updated_at=datetime(2026, 11, 29, 6, 0, tzinfo=UTC),
         source="form",
         profile=profile,
     )

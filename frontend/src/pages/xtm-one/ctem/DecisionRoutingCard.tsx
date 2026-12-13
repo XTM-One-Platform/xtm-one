@@ -97,7 +97,7 @@ export function DecisionRoutingCard({ id }: { id?: string }) {
   const onSave = () => {
     if (!context || draft === null) return;
     save.mutate(
-      { fields: { case_decision_fallback: draft }, based_on_version: context.version ?? null },
+      { fields: { case_decision_fallback: draft }, revision: context.revision ?? null },
       {
         onSuccess: () => {
           setDraft(null);

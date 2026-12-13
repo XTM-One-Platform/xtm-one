@@ -75,7 +75,7 @@ class OrganizationAsset(Base):
     possible_matches: Mapped[list[dict[str, str]]] = mapped_column(
         JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
     )
-    #: The profile version the row was built from (``OrganizationContextVersion.version``; 0: none).
+    #: The profile version the row was built from (``OrganizationProfileRecord.version``; 0: none).
     profile_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_now, server_default=text("now()")

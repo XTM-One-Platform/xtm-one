@@ -167,7 +167,7 @@ export function CaseAttentionWeightsDialog({ open, onClose }: { open: boolean; o
     if (!valid || !data?.profile) return;
     save.mutate(
       // #1752: the ranking points alone travel, never the asset rows.
-      { fields: { case_attention: parsed as CaseAttentionProfile }, based_on_version: data.version ?? null },
+      { fields: { case_attention: parsed as CaseAttentionProfile }, revision: data.revision ?? null },
       {
         onSuccess: () => {
           toast({ title: t_i18n("Ranking points saved"), variant: "success" });

@@ -50,7 +50,7 @@ describe("form action buttons at 36 px, Cancel then primary", () => {
   });
 
   it.each([
-    ["Organization profile", ["pages", "settings", "OrganizationSection.tsx"], "{!editing && (", "</Tip>"],
+    ["Organization profile", ["pages", "settings", "OrganizationSection.tsx"], "{!reader && !editing && (", "</Tip>"],
     ["Departments", ["pages", "settings", "DepartmentsSection.tsx"], '<div className="ml-4 flex shrink-0 gap-2">', "</div>"],
     ["General Assistant", ["pages", "settings", "GeneralAssistantSection.tsx"], "{!gaEditing ? (", ")}\n"],
   ])("%s section header buttons at default size", (_name, path, start, end) => {
@@ -60,12 +60,12 @@ describe("form action buttons at 36 px, Cancel then primary", () => {
     for (const button of buttons) expect(button).not.toContain('size="sm"');
   });
 
-  it("Organization profile Draft button matches the 36 px Edit beside it (UX r1 B1 on #10088, one Draft button since #1991)", () => {
+  it("Organization profile header holds Edit alone: no Draft, no overflow menu (#5187)", () => {
     const src = read("pages", "settings", "OrganizationSection.tsx");
     expect(src).not.toContain("<OverflowMenu");
-    const draft = slice(src, "<Button", 'data-testid="settings.organization.draft-open"');
-    const button = draft.slice(draft.lastIndexOf("<Button"));
-    expect(button).not.toMatch(/size="sm"|h-7/);
+    expect(src).not.toContain("settings.organization.draft-open");
+    const header = slice(src, "{!reader && !editing && (", "</Tip>");
+    expect(header).toContain('data-testid="settings.organization.edit"');
   });
 
   it("General Assistant edit labels at body size, help lines at 12 px (UX r1 B2 on #10088)", () => {

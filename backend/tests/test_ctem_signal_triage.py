@@ -243,7 +243,7 @@ async def test_the_triage_route_reads_with_the_callers_rights(monkeypatch):
 
 
 async def test_a_profile_change_checks_the_unmatched_signals_again(fake_io):
-    """The tick decides again the parked signals older than the newest profile version, in one batch."""
+    """The tick decides again the parked signals older than the profile's last change, in one batch."""
     rows = [_row(ref="langfuse.example.com"), _row(ref="other.example.com")]
     statements: list = []
 
@@ -261,7 +261,7 @@ async def test_a_profile_change_checks_the_unmatched_signals_again(fake_io):
     assert counts == {"confirmed": 1, "to_validate": 1}
     assert rows[0].state == "confirmed" and rows[1].updated_at == NOW
     sql = statements[0]
-    assert "organization_context_versions" in sql and "ctem_signals.updated_at <" in sql
+    assert "organization_profiles" in sql and "ctem_signals.updated_at <" in sql
 
 
 def _subject(kind: str, ref: str, state: str = "to_validate", label: str | None = None):

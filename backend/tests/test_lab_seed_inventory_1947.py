@@ -97,5 +97,5 @@ def test_the_seed_runs_in_xtm_one_labs_after_the_profile_stub_and_skips_without_
     seed = _lab_source("seed_entities")
     assert "seeded['inventory'] = seed_inventory(token, base)" in seed
     assert "skipped['inventory']" in seed
-    assert seed.index("seed_org_ai_draft_stub(token, base)") < seed.index("seed_inventory(token, base)")
+    assert seed.index("seed_org_profile(token, base)") < seed.index("seed_inventory(token, base)")
     assert "no organization profile is saved in this lab" in seed

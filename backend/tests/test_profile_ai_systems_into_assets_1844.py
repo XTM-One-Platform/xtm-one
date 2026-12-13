@@ -41,7 +41,8 @@ def test_a_stored_ai_system_moves_to_the_assets_with_nothing_lost() -> None:
     )
     assert out is not None and "ai_systems" not in out
     assert out["onboarding_skipped"] == ["ticketing"]
-    profile = oc.parse_profile(out)
+    # p5187orgprof01 later drops onboarding_skipped (#5187): today's profile refuses it.
+    profile = oc.parse_profile({k: v for k, v in out.items() if k != "onboarding_skipped"})
     rows = {a.name: a for a in profile.assets_exposure}
     assert list(rows) == ["Bot", "Helpdesk", "Planner"]
     helpdesk, planner = rows["Helpdesk"], rows["Planner"]

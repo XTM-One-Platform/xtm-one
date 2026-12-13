@@ -29,7 +29,13 @@ def _profile(count: int) -> oc.OrganizationProfile:
 
 def _row() -> Any:
     return SimpleNamespace(
-        version=3, profile={}, organization_id=_ORG, source="form", sources=None, created_at=None, author_user_id=None
+        revision=3,
+        profile={},
+        organization_id=_ORG,
+        source="form",
+        sources=None,
+        updated_at=None,
+        author_user_id=None,
     )
 
 

@@ -16,7 +16,7 @@ import { type ReactNode } from "react";
 import { Link as RouterLink } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { ctemCaseClosedLine } from "@/hooks/api/useCtemCasesApi";
-import { signalShownState, useCtemSignal, useProposeSignalScope, type CtemDecisionRecord, type CtemSignal } from "@/hooks/api/useCtemSignalsApi";
+import { signalShownState, useCtemSignal, type CtemDecisionRecord, type CtemSignal } from "@/hooks/api/useCtemSignalsApi";
 import { Button } from "@/components/ui/button";
 import { ModulePivotLink } from "@/components/ui/module-pivot-link";
 import { BUILT_IN_SIGNAL_SOURCE_LABEL, SourceBadge, sourceKeys } from "@/components/ui/source-badge";
@@ -690,39 +690,6 @@ function SignalFacts({ signal }: { signal: CtemSignal }) {
 }
 
 /**
- * "Tune scope" on a watchlisted signal (CTEM-30, #937): one optional action
- * that stores a proposal to lower the scope threshold to this signal's
- * criticality. An administrator accepts or rejects it on the Exposure tab of
- * Settings > Organization (card "Proposed changes"); nothing waits on it and
- * the signal stays on the watchlist until then. The button names the change
- * (UX round 1 A3 on #941): the threshold it would set.
- */
-function ProposeScope({ signal }: { signal: CtemSignal }) {
-  const { t_i18n } = useFormatter();
-  const propose = useProposeSignalScope();
-  const criticality = signal.decision?.scope?.criticality;
-  const level = String(levelLabel(criticality, t_i18n));
-  if (signal.state !== "watchlist" || signal.decision?.reason_code !== "below_scope_threshold" || !criticality) return null;
-  return (
-    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 content-caption" data-testid="ctem-signal-propose-scope">
-      {propose.isSuccess ? (
-        <span className="text-default-secondary" role="status">
-          {t_i18n("Proposal saved. An administrator accepts or rejects it in Settings > Organization > Exposure.")}
-        </span>
-      ) : (
-        <>
-          <Button variant="secondary" size="sm" disabled={propose.isPending} onClick={() => propose.mutate(signal.id)}>
-            {t_i18n("Propose scope threshold {level}", { level })}
-          </Button>
-          <span className="text-default-secondary">{t_i18n("Optional: nothing waits on it.")}</span>
-        </>
-      )}
-      {propose.isError && <span className="text-feedback-error-primary" role="alert">{t_i18n("The proposal could not be saved")}</span>}
-    </div>
-  );
-}
-
-/**
  * The case a signal opened or joined, when the trace is read off that case (Sam,
  * 24 Nov 2026: pivot from the trace to the case). None without a case, and none
  * on that case's own page: no link to the page already open.
@@ -898,7 +865,6 @@ function SignalTrace({ signal, currentCaseId }: { signal: CtemSignal; currentCas
       <TraceSection icon="shield-check" title={t_i18n("Primary assets reached")} testId="ctem-loop-trace-primary-assets">
         <PrimaryAssetCards signalId={signal.id} decision={signal.decision} />
       </TraceSection>
-      <ProposeScope signal={signal} />
     </div>
   );
 }
