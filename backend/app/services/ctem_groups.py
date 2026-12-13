@@ -257,11 +257,12 @@ async def join_viewers_at_creation(db: AsyncSession, user: User) -> bool:
     """
     if user.id is None:
         await db.flush()
-    group_ids = (
-        (await db.execute(select(Group.id).where(Group.seed_key.in_(sorted(JOINED_AT_CREATION_KEYS))))).scalars().all()
-    )
     joined = False
-    for group_id in group_ids:
+    for seed_key in sorted(JOINED_AT_CREATION_KEYS):
+        # One lookup per key (two keys): seed_key is unique, so each answers one row or none.
+        group_id = (await db.execute(select(Group.id).where(Group.seed_key == seed_key))).scalar_one_or_none()
+        if group_id is None:
+            continue
         inserted = (
             await db.execute(
                 pg_insert(GroupMember)
