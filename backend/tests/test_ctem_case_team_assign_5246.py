@@ -1,17 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-"""A person gives a CTEM case to a team by hand (#5246), with the routing rule.
+"""A person gives a CTEM case to a team or a person by hand (#5246), one owner only (#5271).
 
-The Assign owner and Accept risk dialogs (single and bulk) send ``owner_group_id``: the case is
-then owned by that platform group, led by its first active manager, else its first active member
-(``ctem_case_owner.team_of``, the rule a routed team uses). The issues check runs on that lead; a
-team with no active member is refused. A person picked by hand keeps the case's team when they
-are an active manager or member of it, and takes the case alone otherwise.
-``ctem_case.owner_changed`` carries ``from_team`` / ``to_team``.
+The Assign owner and Accept risk dialogs (single and bulk) send ``owner_group_id`` or
+``owner_user_id``. A team owns the case alone: no person is stored next to it, and a team with no
+active manager or member is refused; the issues check runs on its active managers and members (one
+who sees the case's issues is enough). A person owns the case alone: the team is cleared.
+``ctem_case.owner_changed`` carries ``from_team`` / ``to_team``; ``from_owner`` / ``to_owner`` is
+``None`` for a team owner.
 """
 
 from __future__ import annotations
 
-import json
 import uuid
 from types import SimpleNamespace
 from typing import Any, cast
@@ -29,6 +28,7 @@ from tests.test_ctem_loop_close_cancels_work_3337 import NOW, _case
 from tests.test_ctem_recompute_close_cancels_work_3560 import _Db
 
 TEAM_ID = uuid.uuid4()
+TEAM = owner_of.Team(TEAM_ID, "CTEM Operators")
 
 
 def _raised(events: loop.PendingEvents) -> list[dict[str, Any]]:
@@ -39,37 +39,21 @@ def _raised(events: loop.PendingEvents) -> list[dict[str, Any]]:
 
 
 @pytest.mark.asyncio
-async def test_team_of_takes_the_first_active_manager_before_a_member() -> None:
-    lead, member = uuid.uuid4(), uuid.uuid4()
-    db = Session([(TEAM_ID, "CTEM Operators", lead)], [(TEAM_ID, "CTEM Operators", member)])
-    assert await owner_of.team_of(cast("Any", db), TEAM_ID) == owner_of.Team(TEAM_ID, "CTEM Operators", lead)
-
-
-@pytest.mark.asyncio
-async def test_team_of_takes_the_first_member_without_a_manager_and_none_without_anyone() -> None:
-    member = uuid.uuid4()
-    db = Session([], [(TEAM_ID, "CTEM Operators", member)])
-    team = await owner_of.team_of(cast("Any", db), TEAM_ID)
-    assert team is not None and team.lead == member
+async def test_team_of_needs_an_active_manager_or_member() -> None:
+    manager, member = uuid.uuid4(), uuid.uuid4()
+    assert await owner_of.team_of(cast("Any", Session([(TEAM_ID, "CTEM Operators", manager)], [])), TEAM_ID) == TEAM
+    assert await owner_of.team_of(cast("Any", Session([], [(TEAM_ID, "CTEM Operators", member)])), TEAM_ID) == TEAM
     assert await owner_of.team_of(cast("Any", Session([], [])), TEAM_ID) is None
 
 
 @pytest.mark.asyncio
-async def test_in_team_reads_managers_and_members() -> None:
-    manager, member, outsider = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    rows = ([(TEAM_ID, "T", manager)], [(TEAM_ID, "T", member)])
-    assert await owner_of.in_team(cast("Any", Session(*rows)), TEAM_ID, member)
-    assert await owner_of.in_team(cast("Any", Session(*rows)), TEAM_ID, manager)
-    assert not await owner_of.in_team(cast("Any", Session(*rows)), TEAM_ID, outsider)
+async def test_team_member_ids_are_the_managers_then_the_members_once() -> None:
+    manager, member = uuid.uuid4(), uuid.uuid4()
+    rows = ([(TEAM_ID, "T", manager)], [(TEAM_ID, "T", member), (TEAM_ID, "T", manager)])
+    assert await owner_of.team_member_ids(cast("Any", Session(*rows)), TEAM_ID) == [manager, member]
 
 
-def test_a_manual_team_is_read_back_as_a_person_basis_with_its_team() -> None:
-    team = owner_of.Team(TEAM_ID, "CTEM Operators", uuid.uuid4())
-    event = SimpleNamespace(kind="owner", actor=str(uuid.uuid4()), reason=None, evidence=owner_of.manual_evidence(team))
-    basis = owner_of.owner_details([event])["owner_basis"]
-    assert basis == {"kind": "person", "team": {"id": str(TEAM_ID), "name": "CTEM Operators"}}
-    assert owner_of.manual_evidence(None) is None
-    # A person alone is still the bare person basis.
+def test_a_person_owner_event_is_the_bare_person_basis() -> None:
     bare = SimpleNamespace(kind="owner", actor="someone", reason=None, evidence=None)
     assert owner_of.owner_details([bare])["owner_basis"] == {"kind": "person"}
 
@@ -78,73 +62,42 @@ def test_a_manual_team_is_read_back_as_a_person_basis_with_its_team() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_team_given_by_hand_sets_team_and_lead_and_raises_both() -> None:
-    old, lead = uuid.uuid4(), uuid.uuid4()
-    team = owner_of.Team(TEAM_ID, "CTEM Operators", lead)
+async def test_a_team_given_by_hand_owns_the_case_alone_and_raises_the_change() -> None:
+    old = uuid.uuid4()
     case = _case(state="remediating", owner_user_id=old)
     db, events = _Db(), loop.PendingEvents()
     await store.update_case(
-        cast("Any", db),
-        case,
-        actor="someone",
-        actor_kind="user",
-        owner_user_id=lead,
-        team=team,
-        set_team=True,
-        events=events,
-        now=NOW,
+        cast("Any", db), case, actor="someone", actor_kind="user", team=TEAM, set_team=True, events=events, now=NOW
     )
-    assert (case.owner_user_id, case.owner_group_id) == (lead, TEAM_ID)
+    assert (case.owner_user_id, case.owner_group_id) == (None, TEAM_ID)
     (data,) = _raised(events)
-    assert (data["from_owner"], data["to_owner"]) == (str(old), str(lead))
+    assert (data["from_owner"], data["to_owner"]) == (str(old), None)
     assert (data["from_team"], data["to_team"]) == (None, str(TEAM_ID))
     owner_events = [r for r in db.added if getattr(r, "kind", None) == "owner"]
-    assert json.loads(owner_events[-1].evidence)["basis"]["team"]["name"] == "CTEM Operators"
+    assert (owner_events[-1].from_value, owner_events[-1].to_value) == (str(old), f"group:{TEAM_ID}")
 
 
 @pytest.mark.asyncio
-async def test_a_team_with_the_same_lead_is_still_a_change() -> None:
-    lead = uuid.uuid4()
-    case = _case(state="remediating", owner_user_id=lead)
+async def test_a_person_takes_a_team_case_alone() -> None:
+    person = uuid.uuid4()
+    case = _case(state="remediating", owner_group_id=TEAM_ID)
     events = loop.PendingEvents()
     await store.update_case(
-        cast("Any", _Db()),
-        case,
-        actor="someone",
-        actor_kind="user",
-        owner_user_id=lead,
-        team=owner_of.Team(TEAM_ID, "CTEM Operators", lead),
-        set_team=True,
-        events=events,
-        now=NOW,
+        cast("Any", _Db()), case, actor="someone", actor_kind="user", owner_user_id=person, events=events, now=NOW
     )
-    assert case.owner_group_id == TEAM_ID
-    (data,) = _raised(events)
-    assert (data["from_owner"], data["to_owner"], data["to_team"]) == (str(lead), str(lead), str(TEAM_ID))
-
-
-@pytest.mark.asyncio
-async def test_a_person_outside_the_team_takes_the_case_alone() -> None:
-    lead, outsider = uuid.uuid4(), uuid.uuid4()
-    case = _case(state="remediating", owner_user_id=lead, owner_group_id=TEAM_ID)
-    events = loop.PendingEvents()
-    await store.update_case(
-        cast("Any", _Db()), case, actor="someone", actor_kind="user", owner_user_id=outsider, events=events, now=NOW
-    )
-    assert (case.owner_user_id, case.owner_group_id) == (outsider, None)
+    assert (case.owner_user_id, case.owner_group_id) == (person, None)
     (data,) = _raised(events)
     assert (data["from_team"], data["to_team"]) == (str(TEAM_ID), None)
 
 
 @pytest.mark.asyncio
 async def test_a_change_that_keeps_the_owner_keeps_the_team() -> None:
-    lead = uuid.uuid4()
-    case = _case(state="remediating", owner_user_id=lead, owner_group_id=TEAM_ID)
+    case = _case(state="remediating", owner_group_id=TEAM_ID)
     events = loop.PendingEvents()
     await store.update_case(
         cast("Any", _Db()), case, actor="someone", actor_kind="user", note="looked at it", events=events, now=NOW
     )
-    assert (case.owner_user_id, case.owner_group_id) == (lead, TEAM_ID)
+    assert (case.owner_user_id, case.owner_group_id) == (None, TEAM_ID)
     assert _raised(events) == []
 
 
@@ -163,46 +116,46 @@ def test_a_fleet_change_carries_no_team_keys() -> None:
 
 @pytest.fixture
 def teams(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    """The platform groups the API resolves: group id -> Team (None: no active member), and members."""
+    """The platform groups the API resolves: group id -> Team (absent: no active member), and members."""
     seen: dict[str, Any] = {"teams": {}, "members": {}}
 
     async def _team_of(_db: object, group_id: uuid.UUID) -> owner_of.Team | None:
         return seen["teams"].get(group_id)
 
-    async def _in_team(_db: object, group_id: uuid.UUID, user_id: uuid.UUID) -> bool:
-        return user_id in seen["members"].get(group_id, set())
+    async def _members(_db: object, group_id: uuid.UUID) -> list[uuid.UUID]:
+        return list(seen["members"].get(group_id, []))
 
     monkeypatch.setattr(owner_of, "team_of", _team_of)
-    monkeypatch.setattr(owner_of, "in_team", _in_team)
+    monkeypatch.setattr(owner_of, "team_member_ids", _members)
     return seen
 
 
-async def test_a_team_assign_owns_the_case_with_its_lead(api, teams):  # noqa: F811
-    teams["teams"][TEAM_ID] = owner_of.Team(TEAM_ID, "CTEM Operators", api.user.id)
+async def test_a_team_assign_owns_the_case_alone(api, teams):  # noqa: F811
+    teams["teams"][TEAM_ID] = TEAM
+    teams["members"][TEAM_ID] = [uuid.uuid4(), api.user.id]
     async with api.client as client:
         response = await client.patch(f"/api/v1/ctem-cases/{api.case.id}", json={"owner_group_id": str(TEAM_ID)})
     assert response.status_code == 200, response.text
     body = response.json()
-    assert (body["owner_user_id"], body["owner_group_id"]) == (str(api.user.id), str(TEAM_ID))
-    assert body["owner_basis"] == {"kind": "person", "team": {"id": str(TEAM_ID), "name": "CTEM Operators"}}
+    assert (body["owner_user_id"], body["owner_group_id"]) == (None, str(TEAM_ID))
     assert api.published.count(loop.CASE_OWNER_CHANGED) == 1
 
 
-async def test_a_team_whose_lead_sees_no_issue_is_refused(api, teams):  # noqa: F811
-    blind = uuid.uuid4()
-    teams["teams"][TEAM_ID] = owner_of.Team(TEAM_ID, "CTEM Operators", blind)
+async def test_a_team_none_of_whose_members_sees_an_issue_is_refused(api, teams):  # noqa: F811
+    teams["teams"][TEAM_ID] = TEAM
+    teams["members"][TEAM_ID] = [uuid.uuid4()]
     async with api.client as client:
         response = await client.patch(f"/api/v1/ctem-cases/{api.case.id}", json={"owner_group_id": str(TEAM_ID)})
     assert response.status_code == 422
-    assert "see this case's issues" in response.json()["detail"]
-    assert api.case.owner_user_id is None and api.db.commits == 0
+    assert response.json()["detail"] == api_module.TEAM_BLIND_MESSAGE
+    assert api.case.owner_group_id is None and api.db.commits == 0
 
 
 async def test_a_team_with_no_active_member_is_refused(api, teams):  # noqa: F811
     async with api.client as client:
         response = await client.patch(f"/api/v1/ctem-cases/{api.case.id}", json={"owner_group_id": str(TEAM_ID)})
     assert response.status_code == 422
-    assert response.json()["detail"] == api_module.NO_TEAM_LEAD_MESSAGE
+    assert response.json()["detail"] == api_module.NO_ACTIVE_MEMBER_MESSAGE
     assert api.db.commits == 0
 
 
@@ -216,22 +169,10 @@ async def test_a_person_and_a_team_together_are_refused(api, teams):  # noqa: F8
     assert api.db.commits == 0
 
 
-async def test_a_member_of_the_case_team_keeps_the_team(api, teams):  # noqa: F811
-    lead = uuid.uuid4()
-    api.case.owner_user_id, api.case.owner_group_id = lead, TEAM_ID
-    teams["teams"][TEAM_ID] = owner_of.Team(TEAM_ID, "CTEM Operators", lead)
-    teams["members"][TEAM_ID] = {lead, api.user.id}
-    async with api.client as client:
-        response = await client.patch(f"/api/v1/ctem-cases/{api.case.id}", json={"owner_user_id": str(api.user.id)})
-    assert response.status_code == 200, response.text
-    assert (api.case.owner_user_id, api.case.owner_group_id) == (api.user.id, TEAM_ID)
-
-
-async def test_a_person_outside_the_case_team_clears_it(api, teams):  # noqa: F811
-    lead = uuid.uuid4()
-    api.case.owner_user_id, api.case.owner_group_id = lead, TEAM_ID
-    teams["teams"][TEAM_ID] = owner_of.Team(TEAM_ID, "CTEM Operators", lead)
-    teams["members"][TEAM_ID] = {lead}
+async def test_a_person_picked_on_a_team_case_clears_the_team(api, teams):  # noqa: F811
+    api.case.owner_user_id, api.case.owner_group_id = None, TEAM_ID
+    teams["teams"][TEAM_ID] = TEAM
+    teams["members"][TEAM_ID] = [api.user.id]
     async with api.client as client:
         response = await client.patch(f"/api/v1/ctem-cases/{api.case.id}", json={"owner_user_id": str(api.user.id)})
     assert response.status_code == 200, response.text
@@ -239,7 +180,8 @@ async def test_a_person_outside_the_case_team_clears_it(api, teams):  # noqa: F8
 
 
 async def test_a_bulk_team_assign_writes_each_case_and_names_the_ones_refused(api, teams):  # noqa: F811
-    teams["teams"][TEAM_ID] = owner_of.Team(TEAM_ID, "CTEM Operators", api.user.id)
+    teams["teams"][TEAM_ID] = TEAM
+    teams["members"][TEAM_ID] = [api.user.id]
     unknown = uuid.uuid4()
     async with api.client as client:
         response = await client.post(
@@ -250,10 +192,10 @@ async def test_a_bulk_team_assign_writes_each_case_and_names_the_ones_refused(ap
     body = response.json()
     assert body["updated"] == [str(api.case.id)]
     assert body["failed"] == [{"id": str(unknown), "reason": "Case not found"}]
-    assert (api.case.owner_user_id, api.case.owner_group_id) == (api.user.id, TEAM_ID)
+    assert (api.case.owner_user_id, api.case.owner_group_id) == (None, TEAM_ID)
 
 
 def test_the_view_helper_is_the_one_the_api_fixture_uses() -> None:
-    # Guards the import above: the fixture's caller sees VISIBLE, so a team led by the caller passes.
+    # Guards the import above: the fixture's caller sees VISIBLE, so a team the caller belongs to passes.
     assert _view(VISIBLE).open_ids == {VISIBLE.member_id}
     assert view_of.ViewerView is not None

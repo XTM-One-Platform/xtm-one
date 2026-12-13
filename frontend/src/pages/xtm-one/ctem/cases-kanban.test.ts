@@ -87,4 +87,9 @@ describe("CTEM cases Kanban (#1503)", () => {
     expect(kanbanDropUpdate(kase({ owner_user_id: "u1" }), "remediating", "me")).toEqual({ state: "remediating" });
     expect(kanbanDropUpdate(kase({}), "validating", "me")).toEqual({ state: "validating" });
   });
+
+  it("keeps the team of a team-owned case moved to remediating (#5271)", () => {
+    expect(kanbanDropUpdate(kase({ owner_group_id: "g1" }), "remediating", "me")).toEqual({ state: "remediating" });
+    expect(kanbanDropRefusal(kase({ owner_group_id: "g1" }), "remediating", null)).toBeNull();
+  });
 });

@@ -1082,8 +1082,8 @@ def queue_owner_changed(
     per case, kind, change and time, so a replayed publish of the same write is one delivery.
     *owner_fleet* stamps the new owning fleet of a fleet switch (a person change is stamped
     with the case's current fleet at publish, ``ctem_case_routing.stamp_owners``). A person change
-    carries ``from_team`` / ``to_team`` (#5246): the platform group owning the case before and after,
-    so a case moved to a team with the same lead is a change too.
+    carries ``from_team`` / ``to_team`` (#5246): the platform group owning the case before and after;
+    a team owner has no person (#5271), so ``from_owner`` / ``to_owner`` are then ``None``.
     """
     same_team = (from_team or None) == (to_team or None)
     if events is None or ((from_owner or None) == (to_owner or None) and same_team):
@@ -1383,9 +1383,9 @@ async def open_from_signal(
         from app.services import ctem_case_owner
 
         route = await ctem_case_owner.route_for_signal(db, signal, case)
-        if route.owner is not None:
+        if not route.empty:
+            # One owner (#5271): a person, or a platform group owning the case as a team (#2577), never both.
             case.owner_user_id = route.owner
-            # A platform group owning the asset group owns the case as a team (#2577).
             case.owner_group_id = route.team_id
             db.add(ctem_case_owner.owner_event(case.id, route, now=now, actor=rules.SYSTEM_ACTOR))
     else:

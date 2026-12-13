@@ -1428,7 +1428,7 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "state": case.state,
         "state_since": case.state_since.isoformat() if case.state_since else None,
         "owner_user_id": str(case.owner_user_id) if case.owner_user_id else None,
-        # The platform group owning the case as a team (#2577); the person owner is its lead.
+        # The platform group owning the case as a team (#2577); ``owner_user_id`` is then None (#5271).
         "owner_group_id": str(gid) if (gid := getattr(case, "owner_group_id", None)) else None,
         "due_at": case.due_at.isoformat() if case.due_at else None,
         "accepted_reason": case.accepted_reason,
@@ -2251,6 +2251,7 @@ def list_for_viewer(
     owner_group_ids: Iterable[str] = (),
     asset_names: Iterable[str] | None = None,
     open_only: bool = False,
+    owner_group_id: str | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """One page of the cases this viewer sees and their counts by state.
 
@@ -2263,6 +2264,7 @@ def list_for_viewer(
     trigger paths, ``none`` the cases with no visible signal (#2556); like *state*,
     it narrows the page, not the counts by state. *owner_user_id* also keeps the
     cases a team owns when *owner_group_ids* (that person's groups) holds the team (#2577).
+    *owner_group_id* keeps the cases that team owns (#5271).
     A demo case (#3475) is on the page when the caller listed it, never in the counts.
     *asset_names* (#5204) keeps the cases one of whose visible issues names one of those assets: the cases of
     an asset group, each case once, the counts included. *open_only* keeps every case not resolved; like
@@ -2290,6 +2292,8 @@ def list_for_viewer(
         rows = [r for r in rows if r["state"] != "resolved"]
     if owner_user_id:
         rows = [r for r in rows if r["owner_user_id"] == owner_user_id or r.get("owner_group_id") in teams]
+    if owner_group_id:
+        rows = [r for r in rows if r.get("owner_group_id") == owner_group_id]
     if priority:
         rows = [r for r in rows if r["priority"] == priority]
     if signal_type:
