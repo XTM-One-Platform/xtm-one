@@ -3768,6 +3768,7 @@
   "Maximum wall-clock time for the entire evaluation job. The worker will kill the job if exceeded.": "Durée maximale (temps réel) pour l'ensemble du job d'évaluation. Le worker arrêtera le job en cas de dépassement.",
   "Media Assets": "Ressources multimédias",
   "Medium": "Moyen terme",
+  "Medium severity": "Moyenne",
   "Medium (priority)": "Moyenne",
   "Medium and up": "Moyenne et plus",
   "Medium-term Memory": "Mémoire à moyen terme",
