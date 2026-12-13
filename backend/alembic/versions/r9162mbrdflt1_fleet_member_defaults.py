@@ -117,7 +117,7 @@ def upgrade() -> None:
             conn.execute(
                 sa.text(
                     f"UPDATE fleet_members SET {column} = NULL "  # noqa: S608
-                    f"WHERE fleet_id = :f AND role = 'connected' AND COALESCE({column}, :fb) = :v"
+                    f"WHERE fleet_id = :f AND role = 'connected' AND COALESCE({column}, CAST(:fb AS text)) = :v"
                 ),
                 {"f": fleet_id, "v": default, "fb": fallback},
             )
@@ -132,7 +132,7 @@ def downgrade() -> None:
     for column, fleet_column, fallback in _FIELDS:
         conn.execute(
             sa.text(
-                f"UPDATE fleet_members m SET {column} = COALESCE(f.{fleet_column}, :fb) "  # noqa: S608
+                f"UPDATE fleet_members m SET {column} = COALESCE(f.{fleet_column}, CAST(:fb AS text)) "  # noqa: S608
                 f"FROM fleets f WHERE m.fleet_id = f.id AND m.{column} IS NULL AND m.role = 'connected'"
             ),
             {"fb": fallback},
