@@ -24612,5 +24612,19 @@
   "The module refused the load.": "モジュールが負荷を拒否しました。",
   "The module refused the token.": "モジュールがトークンを拒否しました。",
   "The module could not be reached.": "モジュールに接続できませんでした。",
-  "Check its Base URL and token in Integrations.": "インテグレーションでベースURLとトークンを確認してください。"
+  "Check its Base URL and token in Integrations.": "インテグレーションでベースURLとトークンを確認してください。",
+  "and {count, plural, one {# more} other {# more}}": "ほか{count}件",
+  "Agent read by {agent}": "{agent}による読み取り",
+  "Why now: {reasons}.": "今対応する理由: {reasons}。",
+  "exploited in the wild (why now)": "実際に悪用されている",
+  "likely to be exploited soon (why now)": "近く悪用される可能性が高い",
+  "our exposure is proven (why now)": "当社への露出が確認済み",
+  "relevant to us above the bar (why now)": "しきい値を超えて当社に関連する",
+  "it reaches primary assets (why now)": "主要資産に及ぶ",
+  "its SLA is past (why now)": "SLAを超過している",
+  "its SLA is close (why now)": "SLAが迫っている",
+  "A threat targeting organizations like ours: the loop checks whether we are exposed.": "当社のような組織を狙う脅威です。ループが当社の露出を確認します。",
+  "A vulnerability on software we run: the loop checks which assets are exposed.": "当社が使用するソフトウェアの脆弱性です。ループが露出している資産を確認します。",
+  "A security control drifted on our assets: the loop checks the impact.": "当社資産のセキュリティ制御が逸脱しました。ループが影響を確認します。",
+  "A new exposure signal: the loop checks whether it matters to us.": "新しい露出シグナルです。ループが当社に関係するか確認します。"
 }
