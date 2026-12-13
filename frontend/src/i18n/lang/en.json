@@ -24705,7 +24705,7 @@
   "Disable or delete rules {ids} in {system}": "Disable or delete rules {ids} in {system}",
   "To undo: {revert}": "To undo: {revert}",
   "Deployed rules": "Deployed rules",
-  "{total, plural, one {Not playable: {playable} of # technique can run; {reasons}} other {Not playable: {playable} of # techniques can run; {reasons}}}": "{total, plural, one {Not playable: {playable} of # technique can run; {reasons}} other {Not playable: {playable} of # techniques can run; {reasons}}}",
+  "{total, plural, one {Not playable: {playable} of # technique can run} other {Not playable: {playable} of # techniques can run}}": "{total, plural, one {Not playable: {playable} of # technique can run} other {Not playable: {playable} of # techniques can run}}",
   "{count, plural, one {# without a payload} other {# without a payload}}": "{count, plural, one {# without a payload} other {# without a payload}}",
   "{count, plural, one {# disabled for safety} other {# disabled for safety}}": "{count, plural, one {# disabled for safety} other {# disabled for safety}}",
   "{count, plural, one {# no scoped platform can run} other {# no scoped platform can run}}": "{count, plural, one {# no scoped platform can run} other {# no scoped platform can run}}"

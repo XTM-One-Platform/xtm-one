@@ -203,12 +203,17 @@ export function CaseValidation({
             )}
             {missing !== null && (
               <ToneBadge tone="yellow" icon={<CaseIcon name="triangle-alert" />} data-testid="ctem-case-scenario-not-playable">
-                {t_i18n("{total, plural, one {Not playable: {playable} of # technique can run; {reasons}} other {Not playable: {playable} of # techniques can run; {reasons}}}", {
+                {t_i18n("{total, plural, one {Not playable: {playable} of # technique can run} other {Not playable: {playable} of # techniques can run}}", {
                   playable: scenario.techniques_playable ?? 0,
                   total: scenario.techniques_total ?? 0,
-                  reasons: intl.formatList(missing, { type: "unit" }),
                 })}
               </ToneBadge>
+            )}
+            {/* The reasons wrap under the short badge (#5355 UX r1): a long locale never pushes the badge past the card. */}
+            {missing !== null && (
+              <p className="basis-full min-w-0 break-words content-compact text-default-secondary" data-testid="ctem-case-scenario-untested-reasons">
+                {intl.formatList(missing, { type: "conjunction" })}
+              </p>
             )}
           </div>
         )}
