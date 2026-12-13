@@ -6,7 +6,8 @@
  * the source's provider can feed the path writes or removes its routes (`/ctem-signals/routes`); a dash where it cannot.
  * A destination column (#4787) is ticked where the module receives findings and the source's are not purged from it;
  * the box purges or restores that source; a module not on (off, paused, not connected, not supported) shows its state. The table scrolls sideways when the paths do not
- * fit, the Source column pinned at the left edge and the column headers wrapped on as many lines as they need; a column can be resized and
+ * fit, the Source column pinned at the left edge; every column header holds on one line (#5284): a path label longer
+ * than its column ends with an ellipsis and is named whole by the design-system tooltip. A column can be resized and
  * is remembered (storageKey).
  */
 import { ProviderLogo } from "@/components/ui/provider-logo";
@@ -33,6 +34,8 @@ import { matrixRoutable, matrixRouted, matrixToggle } from "./signals-overview-m
 import { addedSourceKey, addedSourceName, providerDisplayName } from "./signals-sources-model";
 
 const LENS_ORDER = ["inside", "outside", "world"] as const;
+/** The width of a path column in px: its checkbox and a one-line label of about 16 characters (#5284). */
+export const PATH_COLUMN_WIDTH = 160;
 
 /** `readOnly` (a CTEM viewer, #5130): the same ticks, every box disabled; the routes and destinations are an administrator's to change. */
 export function SignalsRoutingMatrix({ readOnly = false }: { readOnly?: boolean } = {}) {
@@ -82,7 +85,8 @@ export function SignalsRoutingMatrix({ readOnly = false }: { readOnly?: boolean 
         header: t_i18n(p.label),
         hint: p.description ? t_i18n(p.description) : undefined,
         hideable: true,
-        wrapHeader: true,
+        // One line, cut with its tooltip (#5284), never a header of two or three lines.
+        width: PATH_COLUMN_WIDTH,
         cell: (row) =>
           matrixRoutable(providers.get(row.provider), p.id) ? (
             <span className="inline-flex" data-testid="ctem-signals-matrix-cell" data-path={p.id}>
@@ -106,7 +110,6 @@ export function SignalsRoutingMatrix({ readOnly = false }: { readOnly?: boolean 
         key: `destination:${m}`,
         header: providerDisplayName(m),
         hideable: true,
-        wrapHeader: true,
         cell: (row) => {
           const view = moduleOf.get(m);
           const run = view?.destination;

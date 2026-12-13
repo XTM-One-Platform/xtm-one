@@ -282,6 +282,8 @@ async def list_for_assets(
     assets: Any,
     *,
     states: Sequence[str] = (),
+    kinds: Sequence[str] = (),
+    severities: Sequence[str] = (),
     q: str = "",
     sort: str = "",
     order: str = "asc",
@@ -291,7 +293,8 @@ async def list_for_assets(
     """One page of the findings on *assets* (an asset id, or a subquery of asset ids), with the total and state counts.
 
     Default order: open first, then the newest sighting. *sort* is one of :data:`SORT_KEYS`, ``id`` breaks ties.
-    The counts by state ignore *states*, so the filter's choices keep their figures.
+    The counts by state ignore *states*, so the filter's choices keep their figures. *kinds* and *severities*
+    narrow the page, the total and the counts alike (every CTEM findings table filters on them, #5284).
     """
     from app.models.exposure_finding import ExposureFinding as F
     from app.models.organization_asset import OrganizationAsset as A
@@ -313,6 +316,10 @@ async def list_for_assets(
                 func.lower(F.source_provider).like(like),
             )
         )
+    if kinds:
+        base.append(F.kind.in_(list(kinds)))
+    if severities:
+        base.append(func.lower(func.coalesce(F.severity, "")).in_([s.lower() for s in severities]))
     counts = {
         str(state): int(n or 0)
         for state, n in (await db.execute(select(F.state, func.count()).where(*base).group_by(F.state))).all()

@@ -1759,6 +1759,9 @@ async def list_asset_group_members(
 
 
 FindingSort = Literal["finding", "kind", "severity", "state", "source", "first_seen", "last_seen"]
+#: The kind and severity filters of the asset and asset group findings tables (#5284), as the table offers them.
+FindingKindFilter = Literal["vulnerability", "misconfiguration", "code_flaw", "secret", "exposure"]
+FindingSeverityFilter = Literal["critical", "high", "medium", "low"]
 
 
 async def _findings_reader(db: AsyncSession, user: User) -> None:
@@ -1772,6 +1775,8 @@ async def _findings_reader(db: AsyncSession, user: User) -> None:
 async def list_asset_findings(
     asset_id: uuid.UUID,
     state: list[Literal["open", "fixed"]] = Query(default=[]),
+    kind: list[FindingKindFilter] = Query(default=[]),
+    severity: list[FindingSeverityFilter] = Query(default=[]),
     q: str = Query(default="", max_length=100),
     sort: FindingSort | None = Query(default=None),
     order: Literal["asc", "desc"] = Query(default="asc"),
@@ -1804,7 +1809,17 @@ async def list_asset_findings(
     ):
         raise HTTPException(status_code=404, detail="Asset not found")
     return await exposure_finding_assets.list_for_assets(
-        db, org, asset_id, states=state, q=q, sort=sort or "", order=order, limit=limit, offset=offset
+        db,
+        org,
+        asset_id,
+        states=state,
+        kinds=kind,
+        severities=severity,
+        q=q,
+        sort=sort or "",
+        order=order,
+        limit=limit,
+        offset=offset,
     )
 
 
@@ -1812,6 +1827,8 @@ async def list_asset_findings(
 async def list_asset_group_findings(
     group_id: uuid.UUID,
     state: list[Literal["open", "fixed"]] = Query(default=[]),
+    kind: list[FindingKindFilter] = Query(default=[]),
+    severity: list[FindingSeverityFilter] = Query(default=[]),
     q: str = Query(default="", max_length=100),
     sort: FindingSort | None = Query(default=None),
     order: Literal["asc", "desc"] = Query(default="asc"),
@@ -1838,6 +1855,8 @@ async def list_asset_group_findings(
         org,
         assets_in_groups(org, [group.id]),
         states=state,
+        kinds=kind,
+        severities=severity,
         q=q,
         sort=sort or "",
         order=order,

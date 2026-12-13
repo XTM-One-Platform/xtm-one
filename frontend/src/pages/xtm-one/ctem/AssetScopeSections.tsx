@@ -45,9 +45,14 @@ interface TablePage {
   sort?: string;
   order?: "asc" | "desc";
   states: string[];
+  kinds: string[];
+  severities: string[];
 }
 
-const FIRST_PAGE: TablePage = { index: 0, size: PAGE_SIZE, search: "", states: [] };
+const FIRST_PAGE: TablePage = { index: 0, size: PAGE_SIZE, search: "", states: [], kinds: [], severities: [] };
+
+/** The severities a finding carries, most severe first (the filter's order, as on a source's findings table). */
+const SEVERITIES = ["critical", "high", "medium", "low"] as const;
 
 function pageOf(state: DataTableState): TablePage {
   return {
@@ -57,6 +62,8 @@ function pageOf(state: DataTableState): TablePage {
     sort: state.sort?.key,
     order: state.sort?.direction,
     states: [...(state.filters.state ?? [])],
+    kinds: [...(state.filters.kind ?? [])],
+    severities: [...(state.filters.severity ?? [])],
   };
 }
 
@@ -129,11 +136,11 @@ export function ScopedFindingsSection({
 }) {
   const { t_i18n } = useFormatter();
   const [page, setPage] = useState<TablePage>(FIRST_PAGE);
-  const query = { q: page.search, sort: page.sort, order: page.order, state: page.states };
+  const query = { q: page.search, sort: page.sort, order: page.order, state: page.states, kind: page.kinds, severity: page.severities };
   const findings = useAssetFindings(scope, id, { ...query, offset: page.index * page.size, limit: page.size });
   const counts = findings.data?.counts;
   const all = (counts?.open ?? 0) + (counts?.fixed ?? 0);
-  const narrowed = page.search.trim() !== "" || page.states.length > 0;
+  const narrowed = page.search.trim() !== "" || page.states.length > 0 || page.kinds.length > 0 || page.severities.length > 0;
   const columns: DataTableColumn<AssetFinding>[] = [
     {
       key: "finding",
@@ -239,6 +246,9 @@ export function ScopedFindingsSection({
             // Ordinal scale: open, then fixed (the lifecycle order).
             ordered: true,
           },
+          // The same Kind and Severity filters as every CTEM findings table (#5284).
+          { key: "kind", label: "Kind", options: Object.entries(KIND_LABELS).map(([value, label]) => ({ value, label: t_i18n(label) })) },
+          { key: "severity", label: "Severity", options: SEVERITIES.map((value) => ({ value, label: t_i18n(severityLabelKey(value)) })), ordered: true },
         ]}
         facetCounts={counts ? { state: { open: counts.open, fixed: counts.fixed } } : undefined}
         exportName={scope === "asset-groups" ? "ctem-asset-group-findings" : "ctem-asset-findings"}
