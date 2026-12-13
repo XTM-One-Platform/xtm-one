@@ -13,9 +13,14 @@ form at runtime are removed, so every stored one moves to its current form:
   (``c1crq2vertical1`` did it once; this pass covers rows a later release
   wrote through the removed alias), and ``intents.name`` ``grc.<x>`` becomes
   ``crq.<x>`` unless that intent exists.
-- ``assignments.trigger_config`` of an ``integration_event`` trigger: a
-  ``event_type`` key moves to ``event`` (an ``event`` already naming one wins)
-  and the key is dropped.
+- ``assignments.trigger_config`` of an ``integration_event`` trigger: on a
+  trigger marked exact (``event_matching: exact``), the only kind that read
+  ``event_type`` and was polled through it, the key moves to ``event`` (an
+  ``event`` already naming one wins). On any other trigger the key was never
+  read: the row ran on every delivery of its provider and was never polled,
+  so the key is dropped and ``event`` left as stored. Moving it there would
+  make the poller pick the row up with no cursor and run the provider's
+  latest page.
 
 Idempotent: a second pass changes nothing. Downgrade is a no-op: every release
 since the renames reads the current forms, and the former ones cannot be told
@@ -46,6 +51,8 @@ depends_on: str | Sequence[str] | None = None
 
 FORMER_IDENTIFIERS: dict[str, str] = {"openbas": "openaev", "opengrc": "opencrq"}
 FORMER_VERTICALS: dict[str, str] = {"grc": "crq"}
+EVENT_MATCHING_KEY = "event_matching"
+EVENT_MATCHING_EXACT = "exact"
 _BATCH = 5000
 
 #: (table, column, unique key columns besides the renamed one, or None when not unique)
@@ -84,11 +91,18 @@ def _rename_value(conn, table: str, column: str, unique_with: tuple[str, ...] | 
 
 
 def move_event_type(config):
-    """*config* with ``event_type`` moved to ``event`` (pure); anything else as is."""
+    """*config* without ``event_type`` (pure); anything else as is.
+
+    Only a trigger marked exact read that key: there it moves to ``event``.
+    Elsewhere it is dropped, ``event`` kept as stored, so a row that was never
+    polled stays unpolled and its deliveries match as before.
+    """
     if not isinstance(config, dict) or "event_type" not in config:
         return config
     moved = dict(config)
     former = moved.pop("event_type")
+    if moved.get(EVENT_MATCHING_KEY) != EVENT_MATCHING_EXACT:
+        return moved
     current = moved.get("event")
     if current is None or current == "" or (not _names_one(current) and _names_one(former)):
         moved["event"] = former
@@ -137,9 +151,33 @@ def _move_event_type(conn) -> None:
             return
 
 
+def _rename_binding_verticals(conn, old: str, new: str) -> None:
+    """``intent_bindings.vertical`` *old* -> *new* under ``uq_intent_binding``.
+
+    The key is ``(intent_id, vertical, user_id, agent_id)``: a binding already
+    under *new* for the same intent, agent and user is dropped first, the
+    pre-rename row wins, as ``c1crq2vertical1`` did.
+    """
+    if "vertical" not in _columns(conn, "intent_bindings"):
+        return
+    conn.execute(
+        sa.text(
+            "DELETE FROM intent_bindings dup WHERE dup.vertical = :new AND EXISTS ("
+            "SELECT 1 FROM intent_bindings b WHERE b.vertical = :old "
+            "AND b.intent_id = dup.intent_id AND b.agent_id IS NOT DISTINCT FROM dup.agent_id "
+            "AND b.user_id IS NOT DISTINCT FROM dup.user_id)"
+        ),
+        {"old": old, "new": new},
+    )
+    conn.execute(
+        sa.text("UPDATE intent_bindings SET vertical = :new WHERE vertical = :old"),
+        {"old": old, "new": new},
+    )
+
+
 def _move_verticals(conn, old: str, new: str) -> None:
     _rename_value(conn, "verticals", "name", (), old, new)
-    _rename_value(conn, "intent_bindings", "vertical", None, old, new)
+    _rename_binding_verticals(conn, old, new)
     _rename_value(conn, "platform_registrations", "business_vertical", None, old, new)
     if "name" in _columns(conn, "intents"):
         conn.execute(

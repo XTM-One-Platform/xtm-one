@@ -65,11 +65,24 @@ def test_the_rest_update_refuses_event_type():
         UpdateAssignmentRequest(trigger_config={"provider": "microsoft", "event_type": "new_email"})
 
 
-def test_the_migration_moves_event_type_to_event():
+def test_the_migration_moves_event_type_to_event_on_an_exact_trigger():
     move = _migration().move_event_type
-    assert move({"provider": "x", "event_type": "a"}) == {"provider": "x", "event": "a"}
+    exact = {"event_matching": "exact"}
+    assert move({**exact, "provider": "x", "event_type": "a"}) == {**exact, "provider": "x", "event": "a"}
+    assert move({**exact, "event": "b", "event_type": "a"}) == {**exact, "event": "b"}
+    assert move({**exact, "event": "", "event_type": "a"}) == {**exact, "event": "a"}
+
+
+def test_the_migration_drops_event_type_unread_on_a_non_exact_trigger():
+    # Never read nor polled there: moving it to ``event`` would make the poller
+    # pick the row up with no cursor and run the provider's latest page.
+    move = _migration().move_event_type
+    assert move({"provider": "x", "event_type": "a"}) == {"provider": "x"}
     assert move({"event": "b", "event_type": "a"}) == {"event": "b"}
-    assert move({"event": "", "event_type": "a"}) == {"event": "a"}
+
+
+def test_the_migration_keeps_a_config_without_event_type():
+    move = _migration().move_event_type
     canonical = {"event": "b"}
     assert move(canonical) is canonical
     assert move(None) is None
