@@ -78,6 +78,25 @@ async def test_a_team_given_by_hand_owns_the_case_alone_and_raises_the_change() 
 
 
 @pytest.mark.asyncio
+async def test_a_team_given_again_writes_no_owner_event() -> None:
+    """#5363: the owner a reader sees did not change (the same team): no "X -> X" History row."""
+    case = _case(state="remediating", owner_user_id=uuid.uuid4(), owner_group_id=TEAM_ID)
+    db = _Db()
+    await store.update_case(
+        cast("Any", db),
+        case,
+        actor="someone",
+        actor_kind="user",
+        team=TEAM,
+        set_team=True,
+        events=loop.PendingEvents(),
+        now=NOW,
+    )
+    assert (case.owner_user_id, case.owner_group_id) == (None, TEAM_ID)
+    assert [r for r in db.added if getattr(r, "kind", None) == "owner"] == []
+
+
+@pytest.mark.asyncio
 async def test_a_person_takes_a_team_case_alone() -> None:
     person = uuid.uuid4()
     case = _case(state="remediating", owner_group_id=TEAM_ID)

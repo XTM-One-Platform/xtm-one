@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// The drafted detection rules of a case (#5194): one named chip per rule,
+// The drafted detection rules of a case (#5194; in the Fix chosen step since #5346): one named chip per rule,
 // each opening the artifact dialog with the rule's source, and the card left
 // out of the page while no rule is drafted.
 
@@ -10,7 +10,7 @@ import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemCaseDetectionRule } from "@/hooks/api/useCtemCasesApi";
-import { CaseDetectionRules } from "./CaseDetectionRules";
+import { CaseDraftedRules as CaseDetectionRules } from "./CaseDetectionRules";
 
 function rule(over: Partial<CtemCaseDetectionRule>): CtemCaseDetectionRule {
   return {
@@ -43,7 +43,9 @@ describe("CaseDetectionRules", () => {
       </MemoryRouter>,
     );
     const chips = screen.getAllByTestId("ctem-case-detection-rule");
-    expect(chips.map((c) => c.textContent)).toEqual(["T1059.001.sigma", "T1003.kql"]);
+    // #5363: a rule reads by what it detects (its own title), its file name only when it names none.
+    expect(chips.map((c) => c.textContent)).toEqual(["encoded powershell", "T1003.kql"]);
+    expect(screen.getByTestId("ctem-case-detection-rules")).toHaveTextContent("Drafted");
     fireEvent.click(screen.getByRole("button", { name: "Open T1003.kql" }));
     const dialog = screen.getByTestId("artifact-dialog");
     expect(dialog.textContent).toContain("SecurityEvent");

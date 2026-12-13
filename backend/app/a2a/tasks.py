@@ -969,7 +969,7 @@ async def announce_state(db: AsyncSession, task: A2ATask) -> None:
         # differently, and one branching on it to decide whether to read the
         # task would never branch on the other's spelling.
         state = proto.state_wire(
-            resolved, task.protocol_version or proto.PROTOCOL_VERSION_0_3
+            resolved, task.protocol_version or proto.PROTOCOL_VERSION_1_0
         )
         if not await push_svc.notify(db, task, state) and claimed:
             # Nothing took it and the budget is not spent, so the claim is

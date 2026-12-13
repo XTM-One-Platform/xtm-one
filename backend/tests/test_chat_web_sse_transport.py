@@ -79,13 +79,44 @@ class _Asgi:
 _RESPONSE_HANG_GUARD_SECONDS = 60.0
 
 
-async def _wait_until(predicate, timeout: float = 3.0) -> bool:
+async def _wait_until(predicate, timeout: float = _RESPONSE_HANG_GUARD_SECONDS) -> bool:
+    """True as soon as *predicate* holds; the timeout is a hang guard only.
+
+    Every caller waits for something the test itself causes (a Stop, a
+    skip, a stored answer), so a passing run returns at the first poll that
+    sees it and the guard never measures a slow worker.
+    """
     deadline = asyncio.get_running_loop().time() + timeout
     while asyncio.get_running_loop().time() < deadline:
         if predicate():
             return True
         await asyncio.sleep(0.01)
     return False
+
+
+async def _reached(event: asyncio.Event, send: asyncio.Task) -> None:
+    """Wait until the turn sets *event*, or fail at once when *send* ended first.
+
+    The end of the wait is the turn's own signal, never a clock: on a loaded
+    xdist worker the path from the send to the patched agent loop took more
+    than 3 s (merge-group CI run 49153267718, 7.76 s call) and a fixed 3 s
+    deadline failed a turn that was about to start. A send that ends without
+    reaching the turn is a real failure, raised with its own error.
+    """
+    reached = asyncio.ensure_future(event.wait())
+    try:
+        done, _ = await asyncio.wait(
+            {reached, send}, timeout=_RESPONSE_HANG_GUARD_SECONDS, return_when=asyncio.FIRST_COMPLETED
+        )
+    finally:
+        if not reached.done():
+            reached.cancel()
+    if reached in done:
+        return
+    if send in done:
+        send.result()
+        raise AssertionError("the send ended before its turn reached the agent loop")
+    raise AssertionError("the turn never started: hung send")
 
 
 def _auth(env, *, origin: str = "tab-1") -> chat_module.ChatConnectionAuth:
@@ -144,9 +175,9 @@ async def test_a_client_that_goes_away_leaves_the_turn_to_store_its_answer(web_e
     _patch_general_chat(monkeypatch, _run)
     connection, response = _stream(web_env, {"content": "hello"})
     task = asyncio.create_task(response({"type": "http"}, asgi.receive, asgi.send))
-    await asyncio.wait_for(turn_running.wait(), 3)
+    await _reached(turn_running, task)
     asgi.disconnect.set()
-    await asyncio.wait_for(task, 5)
+    await asyncio.wait_for(task, _RESPONSE_HANG_GUARD_SECONDS)
 
     assert _assistant_answers(web_env) == ["the answer nobody watched"]
     assert not any(f.get("type") == "done" for f in asgi.frames)
@@ -491,10 +522,10 @@ async def test_every_end_of_a_send_names_its_turn_and_only_a_provisional_end_say
     _patch_general_chat(monkeypatch, _run)
     _connection, response = _stream(web_env, {"content": "long job"})
     task = asyncio.create_task(response({"type": "http"}, asgi.receive, asgi.send))
-    await asyncio.wait_for(turn_running.wait(), 3)
+    await _reached(turn_running, task)
     if ending == "stop":
         assert await _cancel(web_env) == {"status": "cancelled", "turn": "local"}
-    await asyncio.wait_for(task, 5)
+    await asyncio.wait_for(task, _RESPONSE_HANG_GUARD_SECONDS)
 
     frames = asgi.frames
     turn_id = next(f["turn_id"] for f in frames if f["type"] == "turn_started")
@@ -533,7 +564,7 @@ async def test_a_send_stream_whose_session_locks_ends_on_the_lock_frame_not_an_e
     _patch_general_chat(monkeypatch, _run)
     _connection, response = _stream(web_env, {"content": "long job"})
     task = asyncio.create_task(response({"type": "http"}, asgi.receive, asgi.send))
-    await asyncio.wait_for(turn_running.wait(), 3)
+    await _reached(turn_running, task)
     assert await _wait_until(lambda: asgi.completed), "the stream did not end once its session locked"
 
     assert not any(f["type"] == "error" for f in asgi.frames)
@@ -622,8 +653,8 @@ async def test_a_send_that_fails_after_its_turn_started_stops_refreshing_the_tur
     before = set(_marker_refreshers())
     _connection, response = _stream(web_env, {"content": "long job"})
     task = asyncio.create_task(response({"type": "http"}, asgi.receive, asgi.send))
-    await asyncio.wait_for(turn_running.wait(), 3)
-    await asyncio.wait_for(task, 5)
+    await _reached(turn_running, task)
+    await asyncio.wait_for(task, _RESPONSE_HANG_GUARD_SECONDS)
     await asyncio.sleep(0)
 
     assert any(f["type"] == "error" for f in asgi.frames), "the send did not end on its error"
@@ -651,9 +682,9 @@ async def test_a_stop_keeps_what_the_answer_had_written(web_env, monkeypatch, st
     _patch_general_chat(monkeypatch, _run)
     _connection, response = _stream(web_env, {"content": "long job"})
     task = asyncio.create_task(response({"type": "http"}, asgi.receive, asgi.send))
-    await asyncio.wait_for(turn_running.wait(), 3)
+    await _reached(turn_running, task)
     assert await _cancel(web_env) == {"status": "cancelled", "turn": "local"}
-    await asyncio.wait_for(task, 5)
+    await asyncio.wait_for(task, _RESPONSE_HANG_GUARD_SECONDS)
 
     assert _assistant_answers(web_env) == (["Half an answer"] if streamed else ["The request was cancelled."])
     assert asgi.frames[-1]["type"] == "cancelled"
@@ -673,7 +704,7 @@ async def test_stop_reaches_the_turn_on_this_replica_and_on_another(web_env, mon
     _patch_general_chat(monkeypatch, _run)
     _connection, response = _stream(web_env, {"content": "long job"})
     task = asyncio.create_task(response({"type": "http"}, asgi.receive, asgi.send))
-    await asyncio.wait_for(turn_running.wait(), 3)
+    await _reached(turn_running, task)
     if where == "remote":
         monkeypatch.setattr(chat_web_transport, "live_connection", lambda _cid: None)
         monkeypatch.setattr(chat_web_stream, "live_connection", lambda _cid: None)
@@ -683,7 +714,7 @@ async def test_stop_reaches_the_turn_on_this_replica_and_on_another(web_env, mon
     answer = await chat_web_stream.cancel_web_chat_turn(
         chat_web_stream.WebChatCancelRequest(conversation_id=conversation_id), _request(), db=db, user=user
     )
-    await asyncio.wait_for(task, 5)
+    await asyncio.wait_for(task, _RESPONSE_HANG_GUARD_SECONDS)
 
     assert answer["turn"] == where
     assert web_env.stopped == [conversation_id]
@@ -718,13 +749,13 @@ async def test_a_stop_while_the_answer_is_stored_stops_the_background_work_and_k
     connection, response = _stream(web_env, {"content": "hello"})
     task = asyncio.create_task(response({"type": "http"}, asgi.receive, asgi.send))
     try:
-        await asyncio.wait_for(storing.wait(), 3)
+        await _reached(storing, task)
         assert await _cancel(web_env) == {"status": "cancelled", "turn": "local"}
         assert await chat_turn_guard.recorded_stop(conversation_id) is not None
         assert cascaded == [conversation_id]
     finally:
         store_gate.set()
-        await asyncio.wait_for(task, 5)
+        await asyncio.wait_for(task, _RESPONSE_HANG_GUARD_SECONDS)
 
     assert _assistant_answers(web_env) == ["the final answer"]
     assert asgi.frames[-1]["type"] == "done"
@@ -747,7 +778,7 @@ async def test_continue_now_ends_the_wait_without_ending_the_turn(web_env, monke
     _patch_general_chat(monkeypatch, _run)
     _connection, response = _stream(web_env, {"content": "wait for it"})
     task = asyncio.create_task(response({"type": "http"}, asgi.receive, asgi.send))
-    await asyncio.wait_for(turn_running.wait(), 3)
+    await _reached(turn_running, task)
     if where == "remote":
         monkeypatch.setattr(chat_web_stream, "live_connection", lambda _cid: None)
 
@@ -756,7 +787,7 @@ async def test_continue_now_ends_the_wait_without_ending_the_turn(web_env, monke
     answer = await chat_web_stream.skip_web_chat_wait(
         chat_web_stream.WebChatTurnRequest(conversation_id=conversation_id), db=db, user=user
     )
-    await asyncio.wait_for(task, 5)
+    await asyncio.wait_for(task, _RESPONSE_HANG_GUARD_SECONDS)
 
     assert answer["turn"] == where
     assert _assistant_answers(web_env) == ["carried on"]
@@ -920,7 +951,7 @@ async def test_a_finished_turn_waiting_on_its_title_leaves_the_next_turn_to_redi
         assert steered["turn_id"] == chat_turn_stream.public_turn_id("turn-b")
     finally:
         title_gate.set()
-        await asyncio.wait_for(task, 5)
+        await asyncio.wait_for(task, _RESPONSE_HANG_GUARD_SECONDS)
 
 
 async def test_a_skip_wait_request_names_the_turn_it_is_for(web_env):

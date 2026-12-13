@@ -304,10 +304,10 @@ class TestAGoogleTokenReachesATask:
         assert _send(client, _token(email=None, email_verified=None)).status_code == 200
 
 
-    def test_the_v0_3_dialect_works_through_the_same_auth(self, monkeypatch):
-        # Both dialects must reach the same auth. v0.3 asks for a blocking
-        # send explicitly — the polarity is inverted between versions.
-        client, task, _o = _harness(monkeypatch, pins=[_pins_for()])
+    def test_the_v0_3_dialect_is_refused_after_the_same_auth(self, monkeypatch):
+        # #5257: the v0.3 method is no longer served; an authenticated caller
+        # using it gets UnsupportedOperationError, never a task.
+        client, _task, _o = _harness(monkeypatch, pins=[_pins_for()])
         response = client.post(
             "/a2a/tok/jsonrpc",
             json={
@@ -327,8 +327,8 @@ class TestAGoogleTokenReachesATask:
             headers={"Authorization": f"Bearer {_token()}"},
         )
         assert response.status_code == 200, response.text
-        # v0.3's send result IS the task, with no oneof envelope.
-        assert response.json()["result"]["id"] == str(task.id)
+        assert "result" not in response.json()
+        assert response.json()["error"]["code"] == -32004
 
 
 class TestEveryRefusalLooksTheSame:
