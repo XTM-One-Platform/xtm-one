@@ -377,7 +377,9 @@ export function FleetCapabilitySlotsCard({
     <Button
       type="button"
       variant="outline"
-      className="w-[240px] min-w-0 [&>span]:min-w-0 [&>span]:max-w-full"
+      // [&>span]:block overrides the Button's [&>span]:inline-flex (tailwind-merge keeps the last):
+      // a flex span drops text-overflow, so the label was cut mid-word with no ellipsis (#5247 UX r2).
+      className="w-[240px] min-w-0 [&>span]:block [&>span]:min-w-0 [&>span]:max-w-full"
       asChild
       data-testid={`type-managed-${type.capability}`}
     >

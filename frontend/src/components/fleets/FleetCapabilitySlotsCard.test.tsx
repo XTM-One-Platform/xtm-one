@@ -138,6 +138,9 @@ describe("FleetCapabilitySlotsCard", () => {
     expect(screen.queryByText("None connected")).toBeNull();
     const link = screen.getByRole("link", { name: "Set in CTEM settings > Response > Ticketing targets" });
     expect(link.getAttribute("href")).toContain("card=ticketing_targets");
+    // The label span stays a block so the truncate ellipsis shows: the Button's flex span drops it.
+    expect(link.className).toContain("[&>span]:block");
+    expect(link.className).not.toContain("[&>span]:inline-flex");
     expect(screen.queryByRole("combobox", { name: "Fleet choice for Ticketing" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Connect one" })).toBeNull();
     fireEvent.click(screen.getByText("Ticketing"));
