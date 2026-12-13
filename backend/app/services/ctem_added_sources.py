@@ -369,7 +369,7 @@ async def _pass_runs_on(db: AsyncSession, organization_id: uuid.UUID) -> dict[st
 
     platform = await platform_connected_ids(db, ATTACK_SURFACE_PROVIDERS + EVIDENCE_HEALTH_PROVIDERS)
     version = await org_context.current_version(db, organization_id)
-    profile = org_context.cached_profile(version) if version else org_context.parse_profile({})
+    profile = await org_context.settings_profile(db, version)
     return pass_runs_on(profile, platform, await evidence_health.connected_integration_ids(db))
 
 

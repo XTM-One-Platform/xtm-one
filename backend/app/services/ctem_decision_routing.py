@@ -199,6 +199,7 @@ async def decision_fallback(db: Any, organization_id: uuid.UUID | None) -> Fallb
     """The ``case_decision_fallback`` of *organization_id*'s profile; empty when unread or unset."""
     from collections.abc import Mapping
 
+    from app.services.domain_settings import stored_profile
     from app.services.organization_context import current_version
 
     try:
@@ -207,7 +208,7 @@ async def decision_fallback(db: Any, organization_id: uuid.UUID | None) -> Fallb
     except Exception:
         logger.info("CTEM decision fallback unavailable", exc_info=True)
         return Fallback()
-    profile = getattr(row, "profile", None) or {}
+    profile = await stored_profile(db, row)
     return parse_fallback(profile.get("case_decision_fallback") if isinstance(profile, Mapping) else None)
 
 

@@ -154,3 +154,53 @@ async def test_a_save_naming_a_field_of_another_domain_is_refused():
         await api._save(None, SimpleNamespace(id=uuid.uuid4()), "signals", body)  # type: ignore[arg-type]
     assert refused.value.status_code == 422
     assert "posture_target" in refused.value.detail
+
+
+# Slice 2b: the readers take the moved fields from the tables, the profile JSON only for a field none holds.
+
+
+def _held(monkeypatch, values: dict[str, Any]) -> None:
+    async def stored_fields(_db: Any, _org: object) -> dict[str, Any]:
+        return dict(values)
+
+    monkeypatch.setattr(ds, "stored_fields", stored_fields)
+
+
+async def test_the_tables_win_over_the_profile_json_for_a_moved_field(monkeypatch):
+    _held(monkeypatch, {"posture_target": 70, "case_default_owner": "table@acme.io"})
+    row = SimpleNamespace(
+        id=uuid.uuid4(),
+        version=None,
+        organization_id=uuid.uuid4(),
+        profile={"name": "Acme", "posture_target": 40, "owned_domains": ["acme.io"]},
+    )
+    profile = await oc.settings_profile(None, row)  # type: ignore[arg-type]
+    assert profile.posture_target == 70
+    assert profile.case_default_owner == "table@acme.io"
+    # A field no table holds keeps the profile's value; an organization field is never touched.
+    assert profile.owned_domains == ["acme.io"] and profile.name == "Acme"
+
+
+async def test_a_stored_value_the_model_refuses_keeps_the_profile(monkeypatch):
+    _held(monkeypatch, {"posture_target": 400})
+    row = SimpleNamespace(organization_id=uuid.uuid4(), profile={"posture_target": 40})
+    assert (await oc.settings_profile(None, row)).posture_target == 40  # type: ignore[arg-type]
+
+
+async def test_no_row_answers_the_defaults(monkeypatch):
+    _held(monkeypatch, {"posture_target": 70})
+    assert (await oc.settings_profile(None, None)).posture_target is None  # type: ignore[arg-type]
+    assert await ds.stored_profile(None, None) == {}
+
+
+async def test_the_raw_readers_see_the_table_values(monkeypatch):
+    _held(monkeypatch, {"case_decision_fallback": "group:" + str(uuid.uuid4())})
+    row = SimpleNamespace(organization_id=uuid.uuid4(), profile={"name": "Acme", "case_decision_fallback": ""})
+    raw = await ds.stored_profile(None, row)
+    assert raw["name"] == "Acme" and raw["case_decision_fallback"].startswith("group:")
+
+
+async def test_stored_fields_never_reads_without_a_real_session():
+    """A test double or an unknown organization answers nothing, the profile's values stand."""
+    assert await ds.stored_fields(SimpleNamespace(), uuid.uuid4()) == {}
+    assert await ds.stored_fields(None, None) == {}

@@ -124,7 +124,7 @@ async def with_ticketing_premise(db: Any, correlation_key: object, payload: dict
         row = await oc.current_version(db, getattr(case, "organization_id", None)) if case is not None else None
         if case is None or row is None:
             return payload
-        premise = premise_of(case, oc.parse_profile(row.profile).ticketing.sync)
+        premise = premise_of(case, (await oc.settings_profile(db, row)).ticketing.sync)
     except Exception:  # the item is written whatever the reads answer
         logger.info("CTEM case %s: ticketing premise unreadable; decision filed without it", case_id, exc_info=True)
         return payload

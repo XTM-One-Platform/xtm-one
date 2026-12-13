@@ -213,6 +213,7 @@ async def default_owner(db: AsyncSession, organization_id: uuid.UUID | None) -> 
 
     Its own savepoint: a failed read answers the seed and never fails a case opening or a sweep.
     """
+    from app.services.domain_settings import stored_profile
     from app.services.organization_context import current_version
 
     try:
@@ -221,7 +222,7 @@ async def default_owner(db: AsyncSession, organization_id: uuid.UUID | None) -> 
     except Exception:
         logger.info("CTEM default case owner unavailable", exc_info=True)
         return default_owner_email()
-    profile = getattr(row, "profile", None) or {}
+    profile = await stored_profile(db, row)
     return default_owner_of(profile.get("case_default_owner") if isinstance(profile, Mapping) else None)
 
 
@@ -763,8 +764,10 @@ async def routing_overview(db: AsyncSession, organization_id: uuid.UUID | None) 
     groups = (
         await db.execute(select(Group.name).where(Group.id.in_(deciding)).order_by(func.lower(Group.name)))
     ).scalars()
+    from app.services.domain_settings import stored_profile
+
     row = await current_version(db, organization_id)
-    profile = getattr(row, "profile", None) or {}
+    profile = await stored_profile(db, row)
     stored = str(profile.get("case_default_owner") or "").strip() if isinstance(profile, Mapping) else ""
     return {
         "default_owner": stored,

@@ -199,7 +199,7 @@ async def run_upgrade_repair() -> dict[str, int]:
                     if primary is None:
                         return out
                     version = await org_context.current_version(db, primary.id)
-                    profile = org_context.cached_profile(version) if version else org_context.parse_profile({})
+                    profile = await org_context.settings_profile(db, version)
                     out = await write_upgrade(db, primary.id, profile)
                     await db.commit()
             finally:

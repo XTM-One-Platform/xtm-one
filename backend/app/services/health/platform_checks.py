@@ -872,7 +872,7 @@ async def ticketing_target(db: AsyncSession, now: datetime) -> list[CheckResult]
 
     check_id = "xtm_one.ticketing_target"
     row = await oc.current_version(db)
-    profile = oc.parse_profile(row.profile) if row is not None else None
+    profile = await oc.settings_profile(db, row) if row is not None else None
     target = getattr(profile, "ticketing", None)
     integration = (getattr(target, "integration", "") or "").strip()
     project = (getattr(target, "project", "") or "").strip()

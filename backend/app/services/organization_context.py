@@ -1712,6 +1712,20 @@ def cached_profile(row: Any) -> OrganizationProfile:
     return found
 
 
+async def settings_profile(db: AsyncSession, row: Any) -> OrganizationProfile:
+    """:func:`cached_profile` of *row* with the signals, exposure policy and cases settings of their tables (#5251 S2b).
+
+    What a reader of those settings uses when it does not need the asset lists: the tables are
+    their source, the profile JSON answers a field no table holds yet. ``None``: the defaults.
+    """
+    from app.services.domain_settings import overlay
+
+    if row is None:
+        return parse_profile({})
+    result: OrganizationProfile = await overlay(db, getattr(row, "organization_id", None), cached_profile(row))
+    return result
+
+
 async def current_version(
     db: AsyncSession, organization_id: uuid.UUID | None = None
 ) -> OrganizationProfileRecord | None:
@@ -1789,6 +1803,7 @@ async def hydrated_profile(
     *whole* asks for every record (an outbound sync pushes any estate size, #3923).
     """
     from app.services import organization_asset_records as records
+    from app.services.domain_settings import overlay as settings_overlay
     from app.services.organization_pirs import overlay_profile
 
     if row is None:
@@ -1796,7 +1811,8 @@ async def hydrated_profile(
     if row.organization_id is None or not await records.is_imported(db, row.organization_id):
         # The PIR fields come from the Intelligence policy once PIRs are stored (#2435).
         bare: OrganizationProfile = await overlay_profile(db, parse_profile(row.profile))
-        return bare
+        # The signals, exposure policy and cases settings come from their own tables (#5251 S2b).
+        return await settings_overlay(db, row.organization_id, bare)
     # Built once per saved version, list cap and state of the records on this worker (#4191 S3):
     # a background pass or a chat turn no longer validates every asset record on each read.
     # The pir_names backfill writes a version row in place (cached_profile): its value is in the key.
@@ -1812,7 +1828,7 @@ async def hydrated_profile(
     held = _HYDRATED.get(key) if key is not None else None
     if held is not None:
         shared: OrganizationProfile = await overlay_profile(db, held.model_copy())
-        return shared
+        return await settings_overlay(db, row.organization_id, shared)
     profile = parse_profile(row.profile)
     asset_rows, group_rows, _truncated = await records.profile_lists(
         db, row.organization_id, cap=None if whole else PROFILE_ASSET_CAP
@@ -1835,7 +1851,7 @@ async def hydrated_profile(
         while len(_HYDRATED) > _HYDRATED_MAX:
             _HYDRATED.pop(next(iter(_HYDRATED)))
     hydrated: OrganizationProfile = await overlay_profile(db, built.model_copy())
-    return hydrated
+    return await settings_overlay(db, row.organization_id, hydrated)
 
 
 #: Hydrated profiles before the PIR overlay, by (version id, version, whole, records fingerprint), newest last (#4191 S3).

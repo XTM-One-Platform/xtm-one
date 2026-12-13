@@ -814,12 +814,12 @@ async def read_asset_identity(
     Saved with the profile (``asset_identity``, administrators, ``PUT /organization-context``).
     """
     from app.services import organization_asset_identity as identity
+    from app.services.domain_settings import stored_profile
     from app.services.organization_asset_store import identity_settings
     from app.services.organization_context import current_version
 
     version = await current_version(db, None)
-    profile = (version.profile if version is not None else None) or {}
-    key_order, precedence = identity_settings(profile)
+    key_order, precedence = identity_settings(await stored_profile(db, version))
     return {
         "saved": {"key_order": list(key_order), "precedence": {k: list(v) for k, v in precedence.items()}},
         "defaults": {

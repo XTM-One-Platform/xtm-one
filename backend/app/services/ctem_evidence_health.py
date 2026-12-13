@@ -685,7 +685,7 @@ async def scheduled_pass(db: AsyncSession, *, deadline: float | None = None) -> 
     if primary is None:
         return None
     row = await org_context.current_version(db, primary.id)
-    profile = org_context.parse_profile(row.profile if row else {})
+    profile = await org_context.settings_profile(db, row)
     settings = profile.evidence_health
     declared = (settings.integration or "").strip()
     if settings.enabled is False and declared:

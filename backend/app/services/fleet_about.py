@@ -399,7 +399,7 @@ async def _ticketing_destination(db: AsyncSession) -> tuple[str, Check] | None:
 
     try:
         row = await oc.current_version(db)
-        profile = oc.parse_profile(row.profile) if row is not None else None
+        profile = await oc.settings_profile(db, row) if row is not None else None
     except Exception:
         logger.warning("organization profile not read for the ticketing prerequisite", exc_info=True)
         return None

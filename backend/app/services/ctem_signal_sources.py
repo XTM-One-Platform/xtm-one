@@ -593,7 +593,7 @@ async def excluded_sources(db: AsyncSession, organization_id: Any) -> dict[str, 
         if routed is not None:
             return routed[0]
         version = await org_context.current_version(db, organization_id)
-        return parse_excluded(org_context.cached_profile(version) if version else org_context.parse_profile({}))
+        return parse_excluded(await org_context.settings_profile(db, version))
     except Exception:  # a profile that cannot be read never stops a signal; a default-off source stays off
         return parse_excluded(None)
 
@@ -639,7 +639,7 @@ async def routed_maps(
     from app.services import organization_context as org_context
 
     version = await org_context.current_version(db, organization_id)
-    profile = org_context.cached_profile(version) if version else org_context.parse_profile({})
+    profile = await org_context.settings_profile(db, version)
     settings = getattr(profile, "signal_sources", None)
     for path, keys in (getattr(settings, "excluded", None) or {}).items():
         tuples = {_key_tuple(k) for k in keys if ":" in k}
@@ -710,9 +710,7 @@ async def excluded_integrations(db: AsyncSession, organization_id: Any) -> dict[
         if routed is not None:
             return routed[1]
         version = await org_context.current_version(db, organization_id)
-        return parse_excluded_integrations(
-            org_context.cached_profile(version) if version else org_context.parse_profile({})
-        )
+        return parse_excluded_integrations(await org_context.settings_profile(db, version))
     except Exception:  # a profile that cannot be read never stops a signal: every integration is used
         return {}
 
@@ -966,7 +964,7 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
     if primary is not None:
         platform = await platform_connected_ids(db, ATTACK_SURFACE_PROVIDERS + EVIDENCE_HEALTH_PROVIDERS)
         version = await org_context.current_version(db, primary.id)
-        profile = org_context.cached_profile(version) if version else org_context.parse_profile({})
+        profile = await org_context.settings_profile(db, version)
         bound.excluded = parse_excluded(profile)
         bound.excluded_integrations = parse_excluded_integrations(profile)
         # Once the organization holds routes, they say what records (#4686 slice 2b-ii): the path page reads the
@@ -1075,7 +1073,7 @@ async def measuring_sources(db: AsyncSession) -> list[str]:
         excluded = routed[0]
     else:
         version = await org_context.current_version(db)
-        profile = org_context.cached_profile(version) if version else org_context.parse_profile({})
+        profile = await org_context.settings_profile(db, version)
         excluded = parse_excluded(profile)
     return measuring_source_keys(connected, excluded)
 

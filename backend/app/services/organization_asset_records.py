@@ -1484,10 +1484,11 @@ class Closure(list[uuid.UUID]):
 
 
 async def _settings(db: AsyncSession, organization_id: uuid.UUID) -> tuple[tuple[str, ...], dict[str, tuple[str, ...]]]:
+    from app.services.domain_settings import stored_profile
     from app.services.organization_context import current_version
 
     version = await current_version(db, organization_id)
-    return store.identity_settings(version.profile if version is not None else None)
+    return store.identity_settings(await stored_profile(db, version))
 
 
 async def identity_closure(db: AsyncSession, organization_id: uuid.UUID, record_ids: Iterable[uuid.UUID]) -> Closure:

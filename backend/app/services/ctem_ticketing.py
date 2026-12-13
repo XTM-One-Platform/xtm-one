@@ -847,7 +847,7 @@ async def declared_integration_key(db: AsyncSession, case: CtemCase, given: str)
         row = await oc.current_version(db)
         if row is None or row.organization_id != case.organization_id:
             return value
-        declared = (getattr(oc.parse_profile(row.profile).ticketing, "integration", "") or "").strip()
+        declared = (getattr((await oc.settings_profile(db, row)).ticketing, "integration", "") or "").strip()
         if not declared or value == declared:
             return value
         found = await db.get(Integration, uuid.UUID(declared))
@@ -2149,7 +2149,7 @@ async def sync_cases(
     if row is None:
         counts["not_connected"] = 1
         return counts
-    profile = oc.parse_profile(row.profile)
+    profile = await oc.settings_profile(db, row)
     from app.services.ctem_ticketing_targets import uses_named_targets
 
     routed = uses_named_targets(profile.ticketing)
@@ -2489,7 +2489,7 @@ async def sync_one(
     row = await oc.current_version(db)
     if row is None or row.organization_id != case.organization_id:
         return {"connected": False, "reason": NOT_CONNECTED, "settings": SETTINGS_PATH}
-    profile = oc.parse_profile(row.profile)
+    profile = await oc.settings_profile(db, row)
     from app.services.ctem_ticketing_targets import uses_named_targets
 
     routed = uses_named_targets(profile.ticketing) and not (detach or relink_key.strip() or recreate)
@@ -2941,7 +2941,7 @@ async def apply_inbound_status(
     row = await oc.current_version(db)
     if row is None:
         return None
-    profile = oc.parse_profile(row.profile)
+    profile = await oc.settings_profile(db, row)
     # #5153: a named target's integration counts too; its own sync settings map the status.
     named = next((t for t in profile.ticketing.targets if (t.integration or "").strip() == str(integration_id)), None)
     legacy = (profile.ticketing.integration or "").strip() == str(integration_id)
@@ -3068,7 +3068,7 @@ async def ticketing_target(db: AsyncSession) -> dict[str, Any]:
     row = await oc.current_version(db)
     integration = ""
     if row is not None:
-        target = getattr(oc.cached_profile(row), "ticketing", None)
+        target = getattr(await oc.settings_profile(db, row), "ticketing", None)
         integration = (getattr(target, "integration", "") or "").strip()
     if not integration:
         return {"connected": False, "reason": NOT_CONNECTED, "settings": SETTINGS_PATH}

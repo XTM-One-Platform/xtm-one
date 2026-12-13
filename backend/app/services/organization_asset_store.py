@@ -928,8 +928,10 @@ async def has_conflicting_hostname_merge(db: AsyncSession, organization_id: uuid
         by_asset.setdefault(asset_id, []).append(
             identity.SourceRecord(source=source, external_id=external_id, identifiers=dict(identifiers or {}))
         )
+    from app.services.domain_settings import stored_profile
+
     version = await _current(db, organization_id)
-    key_order, _precedence = identity_settings(version.profile if version is not None else None)
+    key_order, _precedence = identity_settings(await stored_profile(db, version))
     decisions = await load_decisions(db, organization_id)
     order = tuple(key_order or identity.DEFAULT_KEY_ORDER)
     return any(

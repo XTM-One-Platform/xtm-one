@@ -131,7 +131,7 @@ async def for_case(db: AsyncSession, case: Any, rendered: Mapping[str, Any]) -> 
         async with db.begin_nested():
             row = await org_context.current_version(db, organization_id)
             # Parsed once per saved version on this worker (#3164), not on every case read.
-            profile = org_context.cached_profile(row) if row is not None else org_context.parse_profile({})
+            profile = await org_context.settings_profile(db, row)
             samples = [g.model_dump() for g in profile.validation_sample_groups]
             counts = await sample_group_counts(db, organization_id, (s["asset_group_id"] for s in samples))
     except Exception:

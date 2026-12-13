@@ -12,18 +12,23 @@ of every setting. Three domains move out of it, each to its table of
 
 During the move (PR #5251, slice 1) a profile save writes each domain's fields
 to its table as well (:func:`write_from_profile`), so the tables hold the same
-values as the profile; the readers move to :func:`read_settings` next, then the
-fields leave the profile JSON.
+values as the profile. Since slice 2b the readers take these fields from the
+tables (:func:`overlay`, :func:`stored_value`), the profile JSON answering only a
+field no table holds yet; the fields then leave the profile JSON.
 """
 
+import logging
 import uuid
+from collections.abc import Mapping
 from typing import Any
 
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import literal, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.domain_settings import DOMAIN_SETTINGS_MODELS
+
+logger = logging.getLogger(__name__)
 
 #: The profile fields of each settings domain. ``alembic/versions/s5251domset01_*`` copies the same.
 DOMAIN_FIELDS: dict[str, tuple[str, ...]] = {
@@ -117,6 +122,66 @@ async def save_settings(
         row.author_user_id = author_user_id
     await db.flush()
     return row
+
+
+async def stored_fields(db: Any, organization_id: object) -> dict[str, Any]:
+    """Every field the three settings tables hold for *organization_id*, in one read (``{}`` when none).
+
+    Never raises: a session that cannot answer (a test double, a read refused) answers ``{}``
+    and the caller keeps the profile's values. The read runs in its own savepoint, so a refused
+    read never aborts the caller's transaction.
+    """
+    if not isinstance(organization_id, uuid.UUID) or not isinstance(db, AsyncSession):
+        return {}
+    try:
+        parts = [
+            select(literal(domain).label("domain"), model.__table__.c.settings).where(
+                model.__table__.c.organization_id == organization_id
+            )
+            for domain, model in DOMAIN_SETTINGS_MODELS.items()
+        ]
+        async with db.begin_nested():
+            rows = (await db.execute(union_all(*parts))).all()
+        held: dict[str, Any] = {}
+        for domain, settings in rows:
+            if isinstance(settings, Mapping):
+                held.update(domain_values(str(domain), dict(settings)))
+        return held
+    except Exception:  # never a reason to fail a read: the profile's values stand
+        logger.debug("domain settings unreadable for %s", organization_id, exc_info=True)
+        return {}
+
+
+async def overlay[P: BaseModel](db: Any, organization_id: object, profile: P) -> P:
+    """*profile* (an organization profile model) with the domain fields its settings tables hold (#5251 S2b).
+
+    The tables are the source of these fields; a field no table holds keeps the profile's value.
+    A stored value the model refuses is left out (logged), never a failed read.
+    """
+    held = await stored_fields(db, organization_id)
+    if not held:
+        return profile
+    fields = {name: value for name, value in held.items() if name in type(profile).model_fields}
+    if not fields:
+        return profile
+    try:
+        parsed = type(profile).model_validate(fields)
+    except ValueError:
+        logger.warning("domain settings of %s refused by the profile model; profile values kept", organization_id)
+        return profile
+    return profile.model_copy(update={name: getattr(parsed, name) for name in fields})
+
+
+async def stored_profile(db: Any, row: Any) -> dict[str, Any]:
+    """The raw stored profile JSON of *row* with the domain fields of its settings tables laid over it.
+
+    For a reader of the raw JSON (no model validation): ``{}`` when *row* is ``None``.
+    """
+    if row is None:
+        return {}
+    raw = getattr(row, "profile", None)
+    base = dict(raw) if isinstance(raw, Mapping) else {}
+    return {**base, **await stored_fields(db, getattr(row, "organization_id", None))}
 
 
 async def write_from_profile(

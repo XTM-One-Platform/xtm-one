@@ -397,7 +397,7 @@ async def pir_path_selections(db: Any) -> dict[str, list[str]]:
     from app.services.ctem_signal_sources import PIR_PATHS, pir_selection
 
     row = await org_context.current_version(db)
-    profile = org_context.parse_profile(row.profile if row is not None else {})
+    profile = await org_context.settings_profile(db, row)
     rows = (await db.execute(select(OrganizationPir).where(OrganizationPir.enabled.is_(True)))).scalars().all()
     # Before the Intelligence policy stores PIRs, the profile's own ids, of no known type.
     enabled = {r.pir_id: r.pir_type or "" for r in rows} if rows else dict.fromkeys(profile.pir_ids or [], "")
