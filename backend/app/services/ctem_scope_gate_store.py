@@ -530,7 +530,7 @@ async def repositories_left_out(db: AsyncSession) -> tuple[str, ...]:
     repositories may be imported, so their signals resolve or wait as any other. With no enabled
     GitHub assets sync, the sync defaults hold (both left out).
     """
-    from app.models.organization_context import OrganizationContextSync
+    from app.models.organization_profile import OrganizationContextSync
     from app.services.inventory.connectors.code import left_out_kinds
 
     sync = OrganizationContextSync
@@ -567,7 +567,7 @@ async def left_out_repositories(db: AsyncSession) -> dict[str, str]:
     (:func:`repositories_left_out`). The fork-ness of a signal's repository is read from the repository
     the sync read, never from the delivery, whose payload may not say it.
     """
-    from app.models.organization_context import OrganizationContextSync
+    from app.models.organization_profile import OrganizationContextSync
 
     kinds = set(await repositories_left_out(db))
     if not kinds:
@@ -690,7 +690,7 @@ async def default_scenario_reader(db: AsyncSession) -> uuid.UUID | None:
     The owner of the enabled OpenCRQ primary-asset sync: the administrator who
     connected OpenCRQ for the organization. ``None`` when there is none.
     """
-    from app.models.organization_context import OrganizationContextSync
+    from app.models.organization_profile import OrganizationContextSync
 
     sync = OrganizationContextSync
     owner = (
@@ -2335,7 +2335,7 @@ async def recheck_parked(
     """
     from sqlalchemy import and_, or_
 
-    from app.models.organization_context import OrganizationProfileRecord
+    from app.models.organization_profile import OrganizationProfileRecord
 
     at = now or datetime.now(UTC)
     rules = [
@@ -3186,10 +3186,8 @@ async def add_to_inventory(
 ) -> dict[str, Any]:
     """#1505: declare the subjects of the unmatched *rows* in the profile, then decide *rows* again.
 
-    One new profile version holds the assets and domains (``source`` ``ctem-signal`` on
-    each row); a software is a hand-typed Software entity (#5261: the Software store
-    is the one store of the software, the profile never holds it). The gate then runs
-    on *rows* with them. A signal the gate confirms
+    One new profile version holds every addition (``source`` ``ctem-signal`` on
+    each row); the gate then runs on *rows* with it. A signal the gate confirms
     opens its case at the next sweep, grouped by case key, never one per row
     here. ``ValueError`` when the profile would not validate (a list full).
     The caller commits.
@@ -3198,18 +3196,10 @@ async def add_to_inventory(
 
     # The asset lists from the records (#1543): the stored profile JSON no longer holds them (#5251 S4a),
     # and a save based on an empty list would read every record as removed.
-    _current, profile = await org_context.software_profile(db, organization_id)
+    _current, profile = await org_context.current_profile(db, organization_id)
     added = inventory_additions(profile, rows)
     version: int | None = None
-    if added["products"]:
-        from app.services.inventory import software_store
-
-        held = await software_store.software_keys(db, organization_id)
-        for name in added["products"]:
-            vendor, product = software_store.raw_key("", name)[:2]
-            if (vendor, product) not in held:
-                await software_store.create_software(db, organization_id, vendor="", product=name)
-    if added["assets"] or added["domains"]:
+    if any(added.values()):
         data = profile.model_dump(mode="json")
         data["assets_exposure"] = list(data.get("assets_exposure") or []) + [
             {
@@ -3219,12 +3209,15 @@ async def add_to_inventory(
             }
             for name in added["assets"]
         ]
+        data["software"] = list(data.get("software") or []) + [
+            {"product": name, "source": INVENTORY_SOURCE} for name in added["products"]
+        ]
         data["owned_domains"] = list(data.get("owned_domains") or []) + added["domains"]
         updated = org_context.parse_profile(data)
         basis = f"added from the CTEM Signals page by {actor}"[:500]
         touched = [
             f
-            for f, key in (("assets_exposure", "assets"), ("owned_domains", "domains"))
+            for f, key in (("assets_exposure", "assets"), ("software", "products"), ("owned_domains", "domains"))
             if added[key]
         ]
         saved = await org_context.save_version(

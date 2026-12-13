@@ -34,16 +34,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.organization.profile import AGENT_SOURCE_PREFIX, PLATFORM_SOURCES, OrganizationProfile
 
-#: The profile lists that carry a row source, with the section key the syncs and the UI use. The software
-#: is no profile list since #5261: the Software entities hold it, with their own origin and sources.
+#: The profile lists that carry a row source, with the section key the syncs and the UI use.
 SOURCED_FIELDS: dict[str, str] = {
     "primary_assets": "primary_assets",
+    "software": "software",
     "assets_exposure": "assets",
     "asset_groups": "asset_groups",
 }
 #: Where each field is configured (the scopes of ``organization_context_sync.SECTION_SCOPES``).
 FIELD_SCOPES: dict[str, str] = {
     "primary_assets": "inventory",
+    "software": "inventory",
     "assets_exposure": "inventory",
     "asset_groups": "inventory",
 }
@@ -74,11 +75,8 @@ DISPLAY_NAMES: dict[str, str] = {
     "prisma_cloud": "Prisma Cloud",
     "snyk": "Snyk",
 }
-#: The kinds of source, in the order the table lists them. Rows entered by hand (``manual``) are no
-#: source of the table (#5261): each tab shows them through its own origin or source filter.
-KINDS: tuple[str, ...] = ("platform", "agent", "csv", "api")
-#: The key of the rows a person typed: never listed as a source, never purged.
-HAND_KEY = "manual"
+#: The kinds of source, in the order the table lists them.
+KINDS: tuple[str, ...] = ("platform", "agent", "csv", "api", "manual")
 #: How many saved versions :func:`writer_agents` reads back.
 VERSIONS_READ = 300
 #: What the release of a row leaves on it: a person owns it from then on.
@@ -153,8 +151,7 @@ def summarize(
     """Every source of the profile fields of *scope* with its rows, its writer and its syncs.
 
     A platform with a sync or connected is listed even without a row (the table offers to sync it);
-    platforms first, then agents and partners, then CSV and API. The rows a person typed are no
-    source (#5261): they are counted nowhere here.
+    platforms first, then agents and partners, then CSV, API and hand rows.
     """
     writers = writers or {}
     out: dict[str, SourceSummary] = {}
@@ -170,25 +167,21 @@ def summarize(
         if scope and FIELD_SCOPES[attr] != scope:
             continue
         for row in getattr(profile, attr, None) or []:
-            key = source_key(getattr(row, "source", ""))
-            if key == HAND_KEY:
-                continue
-            summary = entry(key)
+            summary = entry(source_key(getattr(row, "source", "")))
             summary.rows[attr] = summary.rows.get(attr, 0) + 1
     for sync in syncs:
-        if not sync.source or source_key(sync.source) == HAND_KEY:
+        if not sync.source:
             continue
         entry(source_key(sync.source)).syncs.append(str(sync.id))
     for platform in connected:
-        if source_key(platform) != HAND_KEY:
-            entry(source_key(platform))
+        entry(source_key(platform))
     order = {kind: index for index, kind in enumerate(KINDS)}
     return sorted(out.values(), key=lambda s: (order.get(s.kind, len(KINDS)), s.display_name.lower()))
 
 
 async def writer_agents(db: AsyncSession, *, limit: int = VERSIONS_READ) -> dict[str, str]:
     """Source key -> the agent that last wrote its rows, read from the profiles' per-field basis (#5187)."""
-    from app.models.organization_context import OrganizationProfileRecord
+    from app.models.organization_profile import OrganizationProfileRecord
 
     found: dict[str, str] = {}
     rows = (
@@ -265,7 +258,7 @@ def plan_rows(
     if mode not in ("purge", "release"):
         raise SourceRefusedError("mode must be purge or release")
     key = source_key(source)
-    if mode == "purge" and key == HAND_KEY:
+    if mode == "purge" and key == "manual":
         raise SourceRefusedError("rows entered by hand are never purged; remove them in their table")
     plan = PurgePlan(source=key, mode=mode)
     draft = profile.model_copy(deep=True)
