@@ -140,6 +140,48 @@ def test_named_targets_become_the_default_and_one_behaviour_per_team() -> None:
     assert counts == {"rules": 1, "untargeted": 1, "dropped_teams": 1, "duplicate_teams": 1}
 
 
+def test_the_named_default_target_keeps_its_tickets_on_the_default() -> None:
+    """davidloiret P2: a named target that becomes the Default hands its tickets over with their correlation."""
+    m = _migration()
+    ticketing = {
+        "targets": [
+            {"id": "main", "integration": JIRA, "project": "SEC"},
+            {"id": "net", "integration": SNOW, "project": "NET", "owner_group": TEAM_A},
+        ],
+        "default_target": "main",
+    }
+    _default, teams, _counts = m.behaviors_of(ticketing, {TEAM_A})
+    assert m.default_slug(ticketing, teams) == "main"
+    tickets = [
+        {"key": "SEC-1", "sync": {"target": "main", "correlation": "xtm-ctem-abc-main", "state": "linked"}},
+        {"key": "NET-1", "sync": {"target": "net", "correlation": "xtm-ctem-abc-net"}},
+        {"key": "OLD-1"},
+    ]
+    moved = m.retarget_tickets(tickets, "main")
+    assert moved is not None
+    assert moved[0] == {"key": "SEC-1", "sync": {"correlation": "xtm-ctem-abc-main", "state": "linked"}}
+    assert moved[1:] == tickets[1:]
+    assert m.retarget_tickets([tickets[1]], "main") is None
+    # The legacy single target, no named target, or a chosen target kept as a team behaviour: nothing moves.
+    assert m.default_slug({"integration": JIRA, "project": "ITS", "targets": ticketing["targets"]}, []) == ""
+    assert m.default_slug(None, []) == ""
+    assert m.default_slug({"targets": [{"id": "net", "owner_group": TEAM_A}]}, [{"slug": "net"}]) == ""
+    assert m.default_slug({"targets": [{"id": "first"}, {"id": "second"}]}, []) == "first"
+
+
+class _NoGroups:
+    async def get(self, _model, _key):
+        return None
+
+
+async def test_an_unknown_team_is_refused_before_the_flush() -> None:
+    """davidloiret P3: a team id that is not a platform group answers 422 unknown_team, never team_taken."""
+    with pytest.raises(tb.BehaviorError) as refused:
+        await tb._require_team(_NoGroups(), uuid.uuid4())  # type: ignore[arg-type]
+    assert refused.value.status == 422 and refused.value.code == "unknown_team"
+    assert refused.value.field == "owner_group_id"
+
+
 def test_an_organization_with_no_ticketing_gets_an_empty_default() -> None:
     m = _migration()
     default, teams, _counts = m.behaviors_of(None, set())

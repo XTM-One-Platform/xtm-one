@@ -27,6 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.group import Group
 from app.models.ticket_behaviors import TicketBehavior
 from app.services.organization.profile import TicketingSync
 
@@ -200,6 +201,15 @@ def _validate(fields: TicketBehaviorFields, *, is_default: bool) -> None:
         raise BehaviorError(422, "project_required", "Choose the project the tickets are opened in.", "project")
 
 
+async def _require_team(db: AsyncSession, group_id: uuid.UUID) -> None:
+    """Refuse an owning team that is not a platform group (422 ``unknown_team``), before the flush.
+
+    The foreign key would refuse it at the flush, where the error reads as a taken team.
+    """
+    if await db.get(Group, group_id) is None:
+        raise BehaviorError(422, "unknown_team", "This team does not exist: choose another one.", "owner_group_id")
+
+
 def _slug_for(name: str, taken: set[str]) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", name.casefold()).strip("-")[:40] or "team"
     if not _SLUG.fullmatch(base):
@@ -217,6 +227,7 @@ async def create(
     if fields.owner_group_id is None:
         raise BehaviorError(422, "team_required", "Choose the team this behavior applies to.", "owner_group_id")
     _validate(fields, is_default=False)
+    await _require_team(db, fields.owner_group_id)
     existing = await rows(db, organization_id)
     if any(r.owner_group_id == fields.owner_group_id for r in existing):
         raise BehaviorError(409, "team_taken", "This team already has a ticket behavior: edit it.", "owner_group_id")
@@ -273,6 +284,7 @@ async def update(
     if not row.is_default:
         if fields.owner_group_id is None:
             raise BehaviorError(422, "team_required", "Choose the team this behavior applies to.", "owner_group_id")
+        await _require_team(db, fields.owner_group_id)
         others = [r for r in await rows(db, organization_id) if r.id != row.id]
         if any(r.owner_group_id == fields.owner_group_id for r in others):
             raise BehaviorError(
@@ -288,7 +300,11 @@ async def update(
     row.sync = fields.sync.model_dump(mode="json")
     row.revision = (row.revision or 0) + 1
     row.author_user_id = author_user_id
-    await db.flush()
+    try:
+        async with db.begin_nested():
+            await db.flush()
+    except IntegrityError as exc:
+        raise BehaviorError(409, "team_taken", "This team already has a ticket behavior: edit it.") from exc
     return row
 
 

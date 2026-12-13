@@ -6,9 +6,12 @@ organization and at most one behaviour per team. The ticketing of the cases sett
 
 - the Default takes the organization's ticket behaviour and eligibility (``sync``) and
   where its tickets went: the legacy single target (``integration``, ``project``), else
-  the named target ``default_target`` names, else the first named target. Its tickets
-  keep the case's own correlation, so a ticket opened before is found again and no
-  second ticket is opened;
+  the named target ``default_target`` names, else the first named target. The legacy
+  target's tickets keep the case's own correlation, so a ticket opened before is found
+  again and no second ticket is opened. A named target that becomes the Default (and is
+  no team's behaviour) has its tickets moved onto the Default on every case of the
+  organization: ``sync.target`` is dropped and the stored ``sync.correlation`` (the
+  remote ticket's ``xtm-ctem-<case16>-<id>``) is kept, so the sync finds the same ticket;
 - each named target with an owning team becomes that team's behaviour (the first one
   per team), its id kept as ``slug`` so its tickets keep their correlation
   (``xtm-ctem-<case16>-<id>``); a team that is no longer a platform group is left out;
@@ -131,6 +134,72 @@ def behaviors_of(ticketing: Any, group_ids: set[str]) -> tuple[dict[str, Any], l
     return default, teams, counts
 
 
+def default_slug(ticketing: Any, teams: list[dict[str, Any]]) -> str:
+    """The id of the named target that becomes the Default, when its tickets must move onto it, else ``""``.
+
+    Only with no legacy ``integration`` and named targets declared; a chosen target that is
+    also a team's behaviour keeps its tickets there (same slug, same correlation).
+    """
+    t = ticketing if isinstance(ticketing, dict) else {}
+    targets = [x for x in (t.get("targets") or []) if isinstance(x, dict)]
+    if _str(t.get("integration"), 100) or not targets:
+        return ""
+    wanted = _str(t.get("default_target"), 48)
+    chosen = next((x for x in targets if wanted and x.get("id") == wanted), None) or targets[0]
+    slug = _str(chosen.get("id"), 48)
+    if not slug or slug == "default" or any(team.get("slug") == slug for team in teams):
+        return ""
+    return slug
+
+
+def retarget_tickets(tickets: Any, slug: str) -> list[dict[str, Any]] | None:
+    """*tickets* with the entries of target *slug* moved onto the Default (``sync.target`` dropped), else ``None``.
+
+    The stored ``sync.correlation`` is kept: it is the one the remote ticket carries.
+    """
+    if not slug or not isinstance(tickets, list):
+        return None
+    out: list[Any] = []
+    changed = False
+    for ticket in tickets:
+        sync = ticket.get("sync") if isinstance(ticket, dict) else None
+        if isinstance(sync, dict) and str(sync.get("target") or "") == slug:
+            ticket = {**ticket, "sync": {k: v for k, v in sync.items() if k != "target"}}
+            changed = True
+        out.append(ticket)
+    return out if changed else None
+
+
+_CASES_PAGE = 5000
+
+
+def _retarget_cases(conn: sa.engine.Connection, org: Any, slug: str) -> int:
+    """Move the tickets of named target *slug* onto the Default on every case of *org*, by pages of 5000."""
+    if not slug or not _has_table(conn, "ctem_cases"):
+        return 0
+    moved, last = 0, None
+    while True:
+        page = conn.execute(
+            sa.text(
+                "SELECT id, tickets FROM ctem_cases WHERE organization_id = :org "
+                "AND (CAST(:last AS uuid) IS NULL OR id > CAST(:last AS uuid)) ORDER BY id LIMIT :n"
+            ),
+            {"org": org, "last": None if last is None else str(last), "n": _CASES_PAGE},
+        ).all()
+        for case_id, tickets in page:
+            value = json.loads(tickets) if isinstance(tickets, str) else tickets
+            rewritten = retarget_tickets(value, slug)
+            if rewritten is not None:
+                conn.execute(
+                    sa.text("UPDATE ctem_cases SET tickets = CAST(:t AS json) WHERE id = :id"),
+                    {"t": json.dumps(rewritten, default=str), "id": case_id},
+                )
+                moved += 1
+        if len(page) < _CASES_PAGE:
+            return moved
+        last = page[-1][0]
+
+
 def ticketing_of(default: dict[str, Any] | None, teams: list[dict[str, Any]]) -> dict[str, Any]:
     """Downgrade: the ``ticketing`` JSON of one organization's behaviours (the Default as the single target)."""
     d = default or {}
@@ -188,7 +257,15 @@ def _insert(conn: sa.engine.Connection, org: Any, row: dict[str, Any], *, is_def
 
 def move_ticketing(conn: sa.engine.Connection) -> dict[str, int]:
     """Each organization's ``ticketing`` into its behaviours, then the key out of its cases settings."""
-    totals = {"organizations": 0, "teams": 0, "rules": 0, "untargeted": 0, "dropped_teams": 0, "duplicate_teams": 0}
+    totals = {
+        "organizations": 0,
+        "teams": 0,
+        "rules": 0,
+        "untargeted": 0,
+        "dropped_teams": 0,
+        "duplicate_teams": 0,
+        "retargeted_cases": 0,
+    }
     if not _has_table(conn, _TABLE):
         return totals
     previous = conn.execute(sa.text("SELECT current_setting('lock_timeout')")).scalar()
@@ -207,6 +284,7 @@ def move_ticketing(conn: sa.engine.Connection) -> dict[str, int]:
             _insert(conn, org, default, is_default=True)
             for team in teams:
                 _insert(conn, org, team, is_default=False)
+            totals["retargeted_cases"] += _retarget_cases(conn, org, default_slug(ticketing, teams))
             if _has_table(conn, _CASES):
                 conn.execute(
                     sa.text(
