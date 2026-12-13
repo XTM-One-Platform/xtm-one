@@ -38,7 +38,8 @@ def _openaev(resource_id: str, value: str) -> dict[str, Any]:
 
 def _row(payload: dict[str, Any]) -> ef.FindingRow:
     row = next(r for r in listeners.LISTENERS if r.provider == "openaev")
-    fields = listeners._openaev_signal(SimpleNamespace(object_types=(), trigger_path=row.trigger_path), payload)
+    listener: Any = SimpleNamespace(object_types=(), trigger_path=row.trigger_path)
+    fields = listeners._openaev_signal(listener, payload)
     assert fields is not None
     out = ef.from_signal_fields(fields, asset_key=HOST, trigger_path="new_exposure")
     assert out is not None
