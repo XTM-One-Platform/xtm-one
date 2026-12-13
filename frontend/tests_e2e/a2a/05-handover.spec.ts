@@ -737,7 +737,8 @@ test.describe.serial('A2A handover from a tasked agent', () => {
     const delegated = artifactsNamed(task, 'delegated-result')[0];
     const part = (delegated.parts as Json[])[0];
     // Always text, whatever the child agent's output format.
-    expect(part.kind).toBe('text');
+    // A v1.0 Part is a flat proto oneof: `text`, and no `kind` discriminator.
+    expect(part).not.toHaveProperty('kind');
     expect(part.text).toContain('Delegated child answer.');
     const responding = (delegated.metadata as Json).respondingAgent as Json;
     expect(responding.id).toBe(delegPeer.id);
