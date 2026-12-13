@@ -15,6 +15,7 @@ import re
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -449,11 +450,95 @@ def test_a_not_relevant_threat_a_confirmed_exposure_could_lift_is_not_settled() 
     assert out["below_bar_settled"] is False
 
 
-def test_a_known_exploited_threat_is_never_settled_under_the_bar() -> None:
+def test_a_known_exploited_threat_without_exposure_reads_is_never_settled_under_the_bar() -> None:
     from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
 
     out = json.loads(correct_relevance_answer(_untargeted(19, _DEV_DEP_FACTORS, known_exploited=True), 50))
     assert out["threats"][0]["below_bar_settled"] is False
+
+
+# #5297: a ransomware family scored 40 < 50 (64 with the software exposure), known exploited, no exposure confirmed.
+_KEV_40_FACTORS = {"sector": 40, "region": 40, "software": 20, "primary_assets": 60, "pir": 40, "activity": 60}
+_CLEAN_READS = [
+    {"product": "FortiOS", "source": "inventory", "result": "none"},
+    {"product": "ESXi", "source": "inventory", "result": "none"},
+    {"product": "FortiOS", "source": "discovery", "result": "none"},
+]
+
+
+def _kev_below_bar(reads: list[dict[str, Any]] | None) -> dict[str, Any]:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+
+    threat = json.loads(_answer(40, False, _KEV_40_FACTORS))["threats"][0]
+    threat.update(known_exploited=True, exposure_confirmed=False)
+    if reads is not None:
+        threat["exposure_reads"] = reads
+    return json.loads(correct_relevance_answer(json.dumps({"threats": [threat]}), 50))["threats"][0]
+
+
+def test_a_known_exploited_threat_under_the_bar_whose_reads_ran_clean_is_settled() -> None:
+    out = _kev_below_bar([dict(r) for r in _CLEAN_READS])
+    assert out["relevant"] is False and out["below_bar_settled"] is True
+
+
+@pytest.mark.parametrize(
+    "reads",
+    [
+        None,
+        [],
+        # A name-only match of an exploited product, no version: a candidate.
+        [{**_CLEAN_READS[0], "result": "candidate"}, *_CLEAN_READS[1:]],
+        [{**_CLEAN_READS[0], "result": "failed"}, *_CLEAN_READS[1:]],
+        [{**_CLEAN_READS[0], "result": "not_run"}, *_CLEAN_READS[1:]],
+        # No discovery read.
+        _CLEAN_READS[:2],
+        # A product read only by discovery: its inventory read is missing.
+        [*_CLEAN_READS, {"product": "Veeam", "source": "discovery", "result": "none"}],
+        [{"product": "FortiOS", "source": "web", "result": "none"}, *_CLEAN_READS],
+    ],
+)
+def test_a_known_exploited_threat_with_a_candidate_or_a_missing_read_is_not_settled(reads: Any) -> None:
+    assert _kev_below_bar(reads)["below_bar_settled"] is False
+
+
+def test_an_unreadable_class_holds_the_threat_unsettled_under_the_literal_reading() -> None:
+    from app.services.builtin_tools import ctem_relevance
+
+    assert ctem_relevance.UNREAD_CLASS_READING == ctem_relevance.UNREAD_LITERAL
+    unread = {"product": "ESXi", "source": "inventory", "result": "unreadable", "pointer": None}
+    assert _kev_below_bar([_CLEAN_READS[0], unread, _CLEAN_READS[2]])["below_bar_settled"] is False
+
+
+def test_an_unreadable_class_under_the_narrow_reading_holds_only_with_a_pointer() -> None:
+    from app.services.builtin_tools.ctem_relevance import UNREAD_NARROW, exposure_reads_clean
+
+    unread = {"product": "ESXi", "source": "inventory", "result": "unreadable", "pointer": None}
+    threat = {"exposure_reads": [_CLEAN_READS[0], unread, _CLEAN_READS[2]]}
+    assert exposure_reads_clean(threat, UNREAD_NARROW) is True
+    unread["pointer"] = "inventory asset of type hypervisor"
+    assert exposure_reads_clean(threat, UNREAD_NARROW) is False
+
+
+def test_a_known_exploited_threat_with_a_confirmed_exposure_keeps_the_floor_whatever_its_reads() -> None:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+
+    threat = json.loads(_answer(40, False, _KEV_40_FACTORS))["threats"][0]
+    threat.update(known_exploited=True, exposure_confirmed=True, exposure_reads=[dict(r) for r in _CLEAN_READS])
+    out = json.loads(correct_relevance_answer(json.dumps({"threats": [threat]}), 50))["threats"][0]
+    assert out["relevant"] is True and out.get("below_bar_settled") is None
+
+
+def test_the_analyst_records_its_exposure_reads_and_the_orchestrator_requires_them() -> None:
+    schema = json.loads((_PERSONAS.parent / "agent_output_schema" / "ctem-threat-relevance-analyst.json").read_text())
+    entry = schema["properties"]["threats"]["items"]
+    reads = entry["properties"]["exposure_reads"]["items"]
+    assert reads["properties"]["result"]["enum"] == ["none", "candidate", "failed", "not_run", "unreadable"]
+    assert "exposure_reads" not in entry["required"]
+    analyst = (_PERSONAS / "ctem-threat-relevance-analyst.md").read_text()
+    assert "`exposure_reads`" in analyst
+    orchestrator = (_PERSONAS / "ctem-threat-response-orchestrator.md").read_text()
+    assert "it never holds a below-bar case open by itself" in orchestrator
+    assert "reads ran and found no candidate (`below_bar_settled` true) is not doubt" in orchestrator
 
 
 def test_a_relevant_threat_carries_no_settled_flag() -> None:

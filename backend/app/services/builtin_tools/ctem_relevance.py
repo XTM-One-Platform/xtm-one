@@ -46,6 +46,13 @@ bar even with a confirmed software exposure (the ``software`` factor at 100, the
 installed version can add). The loop then closes it at scoping instead of filing an evidence
 request that a person would have to answer for nothing.
 
+A known-exploited threat under the bar (#5297) is lifted only by the exploitation floor, that
+is by a confirmed exposure: it settles when the analyst's ``exposure_reads`` show the reads ran
+and found no candidate, an inventory read of every exploited product and a discovery read, each
+with the result ``none``. Fail-safe: no reads recorded, a read that failed or did not run, a
+candidate (a product matched by name, a version unknown, a plausible exposure), or an exploited
+product with no inventory read keeps it unsettled, and the case keeps moving.
+
 A correction is stated in the verdict itself (#5252): the analyst's ``reason`` was written before
 the finalize step, so when the step flips ``relevant`` or rewrites a ``below_bar_settled`` the
 analyst asserted (or named in its ``reason``), it appends a "Platform correction:" sentence to
@@ -121,18 +128,83 @@ def override_reason(score: int, bar: int) -> str:
     )
 
 
+#: The ``source`` of an exposure read (#5297): the inventory read of one exploited product
+#: (``search_software`` / ``find_assets_running``), or the discovery read of the surface.
+READ_INVENTORY = "inventory"
+READ_DISCOVERY = "discovery"
+#: The only ``result`` of an exposure read that settles: the read ran and found no candidate.
+READ_CLEAN = "none"
+#: The ``result`` of an inventory read of a product class no connected source reads (an appliance,
+#: a hypervisor): nothing could be read; ``pointer`` names what read points at that class, if anything.
+READ_UNREADABLE = "unreadable"
+#: How an unreadable product class is weighed (#5297 open point, the owner chooses at review).
+#: ``literal``: every unreadable class holds the threat unsettled (the default until the owner chooses).
+#: ``narrow``: it holds only when a ``pointer`` says something read points at that class being present
+#: (an inventory asset of that type, a profile product, a name or CPE hit, the vendor on the read
+#: surface); without one it is a coverage gap written in the close reason, not a hold.
+UNREAD_LITERAL = "literal"
+UNREAD_NARROW = "narrow"
+UNREAD_CLASS_READING = UNREAD_LITERAL
+
+
+def _pointer(read: dict[str, Any]) -> bool:
+    pointer = read.get("pointer")
+    return isinstance(pointer, str) and bool(pointer.strip())
+
+
+def exposure_reads_clean(threat: dict[str, Any], reading: str | None = None) -> bool:
+    """Whether *threat*'s ``exposure_reads`` prove no candidate exposure to an exploited product (#5297).
+
+    ``exposure_reads`` is ``[{product, source, result, pointer?}]``: ``source`` ``inventory`` (the read
+    of one exploited product) or ``discovery`` (the surface and managed devices), ``result`` ``none``
+    (ran, nothing found), ``candidate``, ``failed``, ``not_run`` or ``unreadable`` (inventory of a
+    product class no source reads). True only when the list holds an inventory read of every product
+    it names and at least one discovery read, every result is ``none``, and each ``unreadable`` read
+    is allowed by *reading* (:data:`UNREAD_CLASS_READING` when None). Anything else is False: a
+    missing or failed read is never proof of absence.
+    """
+    mode = reading or UNREAD_CLASS_READING
+    reads = threat.get("exposure_reads")
+    if not isinstance(reads, list) or not reads:
+        return False
+    inventory: set[str] = set()
+    products: set[str] = set()
+    discovery = False
+    for read in reads:
+        if not isinstance(read, dict):
+            return False
+        product, source, result = read.get("product"), read.get("source"), read.get("result")
+        if not isinstance(product, str) or not product.strip():
+            return False
+        if result == READ_UNREADABLE and source == READ_INVENTORY:
+            if mode != UNREAD_NARROW or _pointer(read):
+                return False
+        elif result != READ_CLEAN:
+            return False
+        key = product.strip().lower()
+        products.add(key)
+        if source == READ_INVENTORY:
+            inventory.add(key)
+        elif source == READ_DISCOVERY:
+            discovery = True
+        else:
+            return False
+    return discovery and bool(inventory) and products <= inventory
+
+
 def settled_below_bar(threat: dict[str, Any], weights: dict[str, int], bar: int) -> bool | None:
     """Whether no unread fact can lift *threat* to *bar* (#4125), ``None`` when its factors cannot be read.
 
-    A known exploited threat is never settled (a confirmed exposure would make it relevant by the
-    exploitation floor). Otherwise the ceiling is the score with the ``software`` factor at 100 and
-    applicable: an unread installed version can only confirm the software exposure.
+    A known exploited threat is lifted only by the exploitation floor, that is a confirmed exposure:
+    it is settled when its exposure reads ran clean (:func:`exposure_reads_clean`, #5297) and its
+    exposure is not confirmed, else never. Otherwise the ceiling is the score with the ``software``
+    factor at 100 and applicable: an unread installed version can only confirm the software exposure.
     """
     factors = threat.get("factors")
     if not isinstance(factors, list) or weighted_score(factors, weights) is None:
         return None
     if threat.get("known_exploited") is True:
-        return False
+        return threat.get("exposure_confirmed") is not True and exposure_reads_clean(threat)
     lifted = [f for f in factors if f.get("name") != "software"]
     lifted.append({"name": "software", "score": 100, "applicable": True})
     ceiling = weighted_score(lifted, weights)
@@ -143,12 +215,18 @@ def _settled_why(threat: dict[str, Any], settled: bool | None, bar: int) -> str:
     """Why the finalize step wrote *settled* as the ``below_bar_settled`` of *threat*."""
     if settled is None:
         return "below_bar_settled cleared: a relevant threat is never settled below the bar."
+    if settled and threat.get("known_exploited") is True:
+        return (
+            "below_bar_settled set to true: known exploited, but the inventory read of every exploited "
+            "product and the discovery read ran and found no candidate exposure."
+        )
     if settled:
         return f"below_bar_settled set to true: no unread fact can lift the score to the bar {bar}."
     if threat.get("known_exploited") is True:
         return (
-            "below_bar_settled set to false: a known-exploited threat is never settled below the bar "
-            "(a confirmed exposure would make it relevant by the exploitation floor)."
+            "below_bar_settled set to false: a known-exploited threat settles below the bar only when its "
+            "exposure reads ran and found no candidate (an inventory read of every exploited product and a "
+            "discovery read, each with the result none); a candidate, a failed or missing read keeps it open."
         )
     return f"below_bar_settled set to false: a confirmed software exposure could lift the score to the bar {bar}."
 
