@@ -282,11 +282,13 @@ async def start_read_now(db: AsyncSession, integration_id: uuid.UUID, *, trigger
 
     The daily read's code path (``sync_provider`` for that integration alone), its run recorded on the
     intake row as the daily read records it. Refused: an unknown integration (404), a provider no reader reads
-    (400), an intake switched off (409), a read of the provider running (409, with its job), no Redis (503).
+    (400), an intake switched off or an integration taken off this source (409), a read of the provider running
+    (409, with its job), no Redis (503).
     """
     from app.models.integration import Integration
     from app.services import exposure_findings
-    from app.services.ctem_signal_sources import platform_connected_ids
+    from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
+    from app.services.organizations import get_primary
 
     integration = await db.get(Integration, integration_id)
     if integration is None:
@@ -302,6 +304,13 @@ async def start_read_now(db: AsyncSession, integration_id: uuid.UUID, *, trigger
     states = await exposure_findings.intake_states(db)
     if not states.get(str(integration_id).lower(), True):
         raise ReadNowRefusedError(409, "This integration's intake is off: switch it on to read its findings")
+    # The daily read skips an integration taken off this source: a read-now would record nothing (#5343 review).
+    primary = await get_primary(db)
+    taken_off = await excluded_integrations(db, primary.id) if primary is not None else {}
+    if integration_excluded(taken_off, provider, SOURCE_KIND, "", str(integration_id)):
+        raise ReadNowRefusedError(
+            409, "This integration is taken off the code findings source: put it back to read its findings"
+        )
     job = _job(provider, str(integration_id), trigger, actor)
     held, running = await _take_run_lock(provider, job)
     if not held:

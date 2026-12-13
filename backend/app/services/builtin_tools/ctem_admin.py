@@ -66,7 +66,7 @@ an administrator, else nothing is read or changed.
   deferral reason, and the first deliveries of the claim order (``head``, no
   payload). Without it the answer carries ``signal_inbox``, the short reading.
 - ``run_ctem_findings_reader`` (#5342): ``POST /exposure-findings/intake/{integration_id}/read-now``,
-  the findings read of one GitHub or GitLab integration started now (``ctem_code_findings_sync.start_read_now``);
+  the findings read of one code findings source integration started now (``ctem_code_findings_sync.start_read_now``);
   a write; refused with the running job while a read of that provider runs.
 
 XTM One mode only (the group is). Design: ``dev-docs/ctem-signals.md``.
@@ -576,7 +576,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
 
         wanted = _uuid(str(integration_id or "").strip())
         if wanted is None:
-            return "Refused: integration_id is the id of a GitHub or GitLab integration. Nothing ran."
+            return "Refused: integration_id is the id of a code findings source integration. Nothing ran."
         try:
             async with async_session() as db:
                 user, _org, fact = await _admin(db)
@@ -1013,7 +1013,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=FINDINGS_READER_TOOL,
-            description="Admin: GitHub/GitLab findings read now.",
+            description="Admin: code findings read now.",
             input_schema={
                 "type": "object",
                 "properties": {"integration_id": {"type": "string"}},

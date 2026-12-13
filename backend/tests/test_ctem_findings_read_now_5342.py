@@ -63,7 +63,7 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> _Redis:
 
 @pytest.fixture
 def wired(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    seen: dict[str, Any] = {"synced": [], "states": {}}
+    seen: dict[str, Any] = {"synced": [], "states": {}, "excluded": {}}
 
     async def _connected(_db: Any, providers: Any) -> dict[str, set[str]]:
         return {p: {str(IID), OTHER} for p in providers}
@@ -71,7 +71,17 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def _states(_db: Any) -> dict[str, bool]:
         return seen["states"]
 
+    async def _excluded(_db: Any, _org: Any) -> dict[str, set[str]]:
+        return seen["excluded"]
+
+    async def _primary(_db: Any) -> Any:
+        return SimpleNamespace(id=uuid.uuid4())
+
+    import app.services.organizations as organizations
+
     monkeypatch.setattr(sources, "platform_connected_ids", _connected)
+    monkeypatch.setattr(sources, "excluded_integrations", _excluded)
+    monkeypatch.setattr(organizations, "get_primary", _primary)
     monkeypatch.setattr(ef, "intake_states", _states)
     return seen
 
@@ -132,6 +142,16 @@ async def test_read_now_refusals(redis: _Redis, wired: dict[str, Any]) -> None:
     with pytest.raises(sync.ReadNowRefusedError) as off:
         await sync.start_read_now(_Db(), IID, trigger="t", actor="a")  # type: ignore[arg-type]
     assert off.value.status == 409 and off.value.job is None
+    assert redis.store == {}
+
+
+@pytest.mark.asyncio
+async def test_read_now_on_an_integration_taken_off_the_source_is_409(redis: _Redis, wired: dict[str, Any]) -> None:
+    # The daily read skips it (sync_provider), so a read-now would answer 202 and record nothing (#5343 review).
+    wired["excluded"] = {sources.source_key("github", sync.SOURCE_KIND): {str(IID)}}
+    with pytest.raises(sync.ReadNowRefusedError) as taken_off:
+        await sync.start_read_now(_Db(), IID, trigger="t", actor="a")  # type: ignore[arg-type]
+    assert taken_off.value.status == 409 and "taken off" in taken_off.value.message
     assert redis.store == {}
 
 
