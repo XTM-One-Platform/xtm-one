@@ -3362,21 +3362,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#saved-versions" class="md-nav__link">
+  <a href="#saving-and-the-audit-log" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Saved versions
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#draft-the-profile-from-your-platforms" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Draft the profile from your platforms
+        Saving and the audit log
       
     </span>
   </a>
@@ -3452,28 +3441,6 @@
         
       </ul>
     </nav>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#draft-the-profile-with-ai" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Draft the profile with AI
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#draft-tracked-organizations-with-ai" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Draft tracked organizations with AI
-      
-    </span>
-  </a>
   
 </li>
       
@@ -4221,21 +4188,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#saved-versions" class="md-nav__link">
+  <a href="#saving-and-the-audit-log" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Saved versions
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#draft-the-profile-from-your-platforms" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Draft the profile from your platforms
+        Saving and the audit log
       
     </span>
   </a>
@@ -4311,28 +4267,6 @@
         
       </ul>
     </nav>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#draft-the-profile-with-ai" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Draft the profile with AI
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#draft-tracked-organizations-with-ai" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Draft tracked organizations with AI
-      
-    </span>
-  </a>
   
 </li>
       
@@ -4489,23 +4423,20 @@
 <li>Once imported, the inventory is visible to every user and every agent of this XTM One platform.</li>
 </ul>
 <p>This applies to the inventory only. Agent integrations, dashboards and every other feature keep each user's own permissions.</p>
-<p>A CSV upload and a row typed by hand read no platform, so they carry the shared-visibility sentence only. The profile writes of the company context (<code>update_organization</code>, <code>propose_organization_context_change</code>) and the inventory writes of the <strong>Inventory and findings</strong> tile (<code>upsert_inventory_rows</code>, <code>run_inventory_import</code>, <code>create_inventory_sync</code>, <code>run_inventory_sync</code>) state the same in their description, and their previews and results carry the notice, so the agent tells the person before it applies.</p>
+<p>A CSV upload and a row typed by hand read no platform, so they carry the shared-visibility sentence only. The profile write of the company context (<code>update_organization</code>) and the inventory writes of the <strong>Inventory and findings</strong> tile (<code>upsert_inventory_rows</code>, <code>run_inventory_import</code>, <code>create_inventory_sync</code>, <code>run_inventory_sync</code>) state the same in their description, and their previews and results carry the notice, so the agent tells the person before it applies.</p>
 <h2 id="let-an-agent-edit-the-profile">Let an agent edit the profile</h2>
 <p>Reading the profile needs nothing. Changing it rides with the agent's <strong>company context</strong> checkbox: no tool group of its own. Every agent the company context is on for is offered <code>update_organization</code>, refused at the call unless the person it acts for is an administrator; an administrator's turn also gets the other profile functions below. The inventory writes (<code>upsert_inventory_rows</code>, <code>remove_inventory_rows</code>, <code>run_inventory_import</code> and the sync tools) belong to the <strong>Inventory and findings</strong> built-in tool tile, with the inventory reads and the exposure findings; anyone can add the tile, and each write is refused at the call unless the acting person is an administrator. The CTEM settings are written by the <strong>Signals</strong> tile (<code>update_ctem_signals_settings</code>) and the <strong>CTEM</strong> tile (<code>update_ctem_cases_settings</code>); <code>update_organization</code> refuses them and names the tool that owns them. The former <strong>Organization Profile Editing</strong> group (<code>organization_context</code>) is retired: an agent that held it now holds <strong>Inventory and findings</strong>, and keeps the profile functions through its company context.</p>
 <ul>
-<li><code>update_organization</code> saves field changes at once, on your profile or a tracked organization's: the whole new value of each field with its basis. Each value is validated like this form. The change is a new saved version authored by the administrator the agent acts for, the agent's name and the basis kept per field, so <strong>Saved versions</strong> below can roll it back. Each save writes an audit log entry.</li>
-<li><code>propose_organization_context_change</code> records a proposal an administrator accepts or rejects here instead.</li>
-<li><code>list_organization_proposals</code> and <code>decide_organization_proposal</code> read the proposals and accept or reject a pending one, as the review on this page does: <code>accept</code> names the fields or organizations kept, an empty list rejects it (a proposal already applied with <code>update_organization</code>, for example). A decided proposal is refused, and each decision writes an audit log entry.</li>
-<li><code>list_organization_versions</code> lists the saved versions of the profile, newest first, with their source, author and primary asset count; with <code>version</code> it reads that version's whole profile. <code>restore_organization_version</code> saves the next version with some fields (or every field) taken from a past one, with the same checks as the restore on this page, and answers the rows it drops; each restore writes an audit log entry.</li>
-<li><code>update_organization</code> and <code>restore_organization_version</code> take <code>based_on_version</code>, the version the agent read: when another version was saved since, nothing is saved and the agent is told to read the profile again.</li>
-<li><code>reconcile_organization_with_opencrq</code> runs the primary-asset reconcile with OpenCRQ of this page: <code>apply</code> false (the default) answers the plan, <code>apply</code> true saves a version of the profile. Nothing is written to OpenCRQ: the assets read are its primary assets.</li>
+<li><code>update_organization</code> saves field changes at once, on your profile or a tracked organization's: the whole new value of each field with its basis. Each value is validated like this form. The profile is saved in place, authored by the administrator the agent acts for, the agent's name and the basis kept per field, and the save writes an audit log entry naming the fields changed.</li>
+<li><code>update_organization</code> takes <code>revision</code>, the revision the agent read: when someone saved since, nothing is saved and the agent is told to read the profile again.</li>
+<li><code>reconcile_organization_with_opencrq</code> runs the primary-asset reconcile with OpenCRQ of this page: <code>apply</code> false (the default) answers the plan, <code>apply</code> true saves the profile. Nothing is written to OpenCRQ: the assets read are its primary assets.</li>
 <li><code>upsert_inventory_rows</code> adds or updates rows of one section without resending the list. Assets and asset groups are keyed on the source the rows come from and their <code>external_id</code> there; a row a person wrote (source <code>manual</code>, <code>csv</code> or <code>api</code>) is never updated or removed, and a field the source does not send (owner, environment, group) keeps the value a person set. Software products are added when their name is new and never overwritten. Rows are validated like the CSV import; a bad row is refused with its reason and the others go on. At most 500 rows per call.</li>
 <li><code>remove_inventory_rows</code> removes the assets or asset groups a source synced, by <code>external_id</code> (a device retired from the source).</li>
-<li><code>run_inventory_import</code> runs the import of <a href="#draft-the-profile-from-your-platforms">Draft the profile from your platforms</a> for one section and one platform, with the same rules.</li>
+<li><code>run_inventory_import</code> runs the import of <a href="#import-one-section-from-a-platform">Import one section from a platform</a> for one section and one platform, with the same rules.</li>
 <li><code>list_inventory_syncs</code>, <code>create_inventory_sync</code> and <code>run_inventory_sync</code> read, add and run now the scheduled syncs of <strong>Settings &gt; Organization &gt; Syncs</strong> (see <a href="#keep-a-section-in-sync">Keep a section in sync</a>). A sync an agent creates is saved with the administrator the agent acts for as its owner: its runs read the platform with that administrator's token, exactly as a sync saved in the dialog. The agent previews the import with <code>run_inventory_import</code> first; <code>create_inventory_sync</code> refuses what the scheduler could not run (an unknown section, a platform that cannot feed it, an unknown time zone) and a second <strong>Sync all</strong> schedule.</li>
 </ul>
-<p>The row and import tools preview by default: they answer what would be added, updated, left unchanged, removed or refused, with the reasons, and save nothing. With <code>apply</code> set to true they save a new version, authored by the administrator the agent acts for, with the agent and the counts kept as the basis.</p>
-<p>The profile and inventory writes are applied only on a turn that acts for an administrator: the verified caller in chat, the run's acting user in an assignment. A non-administrator talking to the same agent does not get them, and a direct call is refused ("only an administrator can change the organization profile"); an identity the platform cannot resolve is refused too. The built-in CTEM Assistant and the Platform Health orchestrator keep their proposal tool without the group.</p>
+<p>The row and import tools preview by default: they answer what would be added, updated, left unchanged, removed or refused, with the reasons, and save nothing. With <code>apply</code> set to true they save the profile, authored by the administrator the agent acts for, with the agent and the counts kept as the basis.</p>
+<p>The profile and inventory writes are applied only on a turn that acts for an administrator: the verified caller in chat, the run's acting user in an assignment. A non-administrator talking to the same agent does not get them, and a direct call is refused ("only an administrator can change the organization profile"); an identity the platform cannot resolve is refused too.</p>
 <h2 id="fill-the-profile-with-an-agent">Fill the profile with an agent</h2>
 <p>An agent bound to the integration (read-only is enough), with its company context on and the <strong>Inventory and findings</strong> tile, fills a section from any platform the integration reaches: an endpoint manager, an EDR, a cloud inventory, a CMDB.</p>
 <p><strong>Intune.</strong> Bind the agent to the Microsoft Intune integration and ask:</p>
@@ -4520,13 +4451,13 @@
 </span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>Then remove with remove_inventory_rows the intune assets whose device id
 </span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>Intune no longer lists. Report the counts and every refused row with its reason.
 </span></code></pre></div>
-<p>The run acts as the assignment's user, who must be an administrator for the tools to be offered. Each run saves at most one version per call, visible in <strong>Saved versions</strong> below.</p>
+<p>The run acts as the assignment's user, who must be an administrator for the tools to be offered. Each call saves the profile at most once, and each save writes an audit log entry (see <a href="#saving-and-the-audit-log">Saving and the audit log</a>).</p>
 <p><strong>A platform sync instead of an assignment.</strong> For a platform the import reads (OpenCTI, OpenAEV, OpenCRQ), the agent can schedule the platform sync itself, with no model call at each run:</p>
 <div class="highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>Preview the OpenCTI import of the assets with run_inventory_import. If it looks right,
 </span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>keep it in sync every day at 06:00 Paris time with create_inventory_sync, then
 </span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>run it once now with run_inventory_sync and report the counts.
 </span></code></pre></div>
-<p><strong>In one click.</strong> On <strong>Settings &gt; Organization</strong>, <strong>Draft &gt; From a connected integration</strong> opens a dialog: pick a connected integration, turn on <strong>Keep the assets in sync every day</strong> if you want the scheduled assignment, then <strong>Open the chat</strong>. The chat opens with the agent and its preview instruction ready to send; nothing is saved until you confirm in the chat. The dialog calls <code>POST /api/v1/organization-context/fill-agent</code>, which, with an <code>integration_id</code>, creates that agent for you: bound to the integration read-only and to the <strong>Inventory and findings</strong> tile, its persona and its first prompt written for the platform (Intune devices are mapped on the server, any other platform's devices are mapped by the agent with their own id as <code>external_id</code>). With <code>schedule</code> true it also creates the assignment <strong>Keep my assets in sync from <integration></integration></strong> (<code>cron</code> <code>0 6 * * *</code> by default, <code>timezone</code> optional). A second call for the same integration reuses the agent and the assignment. The call creates nothing when AI is off or unlicensed.</p>
+<p><strong>By script.</strong> <code>POST /api/v1/organization-context/fill-agent</code>, with an <code>integration_id</code>, creates that agent for you: bound to the integration read-only and to the <strong>Inventory and findings</strong> tile, its persona and its first prompt written for the platform (Intune devices are mapped on the server, any other platform's devices are mapped by the agent with their own id as <code>external_id</code>). With <code>schedule</code> true it also creates the assignment <strong>Keep my assets in sync from <integration></integration></strong> (<code>cron</code> <code>0 6 * * *</code> by default, <code>timezone</code> optional). A second call for the same integration reuses the agent and the assignment. The call creates nothing when AI is off or unlicensed.</p>
 <h2 id="sources">Sources</h2>
 <p>At the top of <strong>Settings &gt; Organization</strong>, the <code>Sources</code> panel says who feeds the profile before the tabs say what it holds. It lists each connected platform (OpenCTI, OpenAEV, OpenCRQ) with its number of syncs, then the rows typed by hand, imported from CSV, written through the API or kept by an agent. Each source shows one chip per section it fills (primary assets, software inventory, assets, asset groups) with its number of rows; a chip opens that section's tab, filtered on the source where its table has a <code>Source</code> filter. <code>Add a sync</code> opens the import stepper: pick a section and a platform, preview the rows, then turn on <code>Keep in sync</code>. With no source yet, the panel says where to start.</p>
 <h2 id="edit-the-profile">Edit the profile</h2>
@@ -4535,7 +4466,7 @@
 <ul>
 <li><code>Organization name</code>, <code>Organization size</code> (a band of employees), <code>Sector</code> and <code>Sub-sector</code>.</li>
 <li><code>Regions of operation</code>: two-letter country codes, separated by commas (<code>FR, DE, US</code>).</li>
-<li><code>Annual loss threshold</code> and <code>Approval threshold</code>: your risk appetite, as amounts. They, the currency, the loaded hourly rate and the <strong>CTEM case sync</strong> card are on <strong>CTEM &gt; Cases &gt; Configuration &gt; Risk and response</strong>: everyone who sees Cases reads them; administrators edit them there with the same <code>Edit</code>, <code>Draft</code> and <code>Save</code>.</li>
+<li><code>Annual loss threshold</code> and <code>Approval threshold</code>: your risk appetite, as amounts. They, the currency, the loaded hourly rate and the <strong>CTEM case sync</strong> card are on <strong>CTEM &gt; Cases &gt; Configuration &gt; Risk and response</strong>: everyone who sees Cases reads them; administrators edit them there with the same <code>Edit</code> and <code>Save</code>.</li>
 <li><code>Currency</code>: a three-letter currency code (<code>EUR</code>), and <code>Loaded hourly rate</code>: the cost of an hour of your team's work.</li>
 <li><code>Ticketing integration</code> and <code>Ticketing project</code>: where CTEM cases become tickets (for example <code>jira</code> and <code>SEC</code>). The target counts as filled only when both are set. Both sit at the top of the <strong>CTEM case sync</strong> card, before the rules that say how a case opens, updates and closes its ticket.</li>
 <li>On a Jira target, the card also sets <strong>Project fields by severity</strong> and the <strong>Default assignee</strong>. A project field is one of the project's create-screen fields (for example a service desk's own Severity field) with a value per case severity, picked from the values the field offers; every ticket carries it on create and update. The default assignee is a user picked from the project's assignable users; new tickets are assigned to them, and a person who reassigns a ticket keeps it. A value Jira does not accept is refused at save on the control that holds it. When the project's fields or users cannot be read, the card says why (for example an integration that is not authorized) with a link to <strong>Integrations</strong> and a <strong>Retry</strong> button. ServiceNow targets do not show these settings.</li>
@@ -4574,19 +4505,10 @@
 <p>The same device read from two sources (an endpoint manager and OpenAEV, for example) is one asset when they share a strong identifier: hardware serial, cloud resource id, code repository path, managed device id, MAC address, FQDN or hostname, in that order by default. A code repository is matched on its path (<code>github.com/owner/repo</code>, read from its URL or from a name such as <code>Owner/Repo</code>, whatever the case or a trailing <code>.git</code>), so the repository OpenAEV lists and the one GitHub or GitLab sends are one asset; two repositories with different GitHub or GitLab ids are never merged on the path. An IP address alone never merges two assets. Each field shows the value of the source that ranks first for it (by default the endpoint manager or EDR for the operating system and software, OpenCRQ for criticality, OpenAEV for exposure), and every source's value is kept. An administrator can change the order of the identifiers, leave one out, or change the source order of a field in the profile's <code>asset_identity</code> part; <code>GET /api/v1/organization-context/assets/identity</code> shows the saved settings, the defaults and what applies.</p>
 <h2 id="ai-targets-are-assets">AI targets are assets</h2>
 <p>The AI your organization runs or exposes is an asset of category <code>AI target</code>, as in OpenAEV, with its subcategory (<code>LLM model</code>, <code>AI agent</code>, <code>MCP server</code> or <code>RAG pipeline</code>), provider, endpoint, model and modality. It is listed, filtered and synced in CTEM &gt; Inventory &gt; Assets like any other asset, and AI security work reads it from there: an agent reads them with the <code>assets_exposure</code> category and the query <code>category:ai_target</code>. The profile has no separate AI list: entries saved in it before were turned into AI target assets, linked to their OpenAEV record when they had one.</p>
-<h2 id="saved-versions">Saved versions</h2>
-<p>Each save is a new version: nothing is overwritten. The page shows the current version and when it was saved. When two administrators save at the same moment, the second save is refused: reload the page and save again.</p>
-<p>Scripts list the saved versions, newest first, with <code>GET /api/v1/organization-context/versions</code> (administrators only). Any signed-in user can read the current profile with <code>GET /api/v1/organization-context</code>. The profile carries its own fields only: assets and asset groups are read and written with <code>/api/v1/organization-context/assets</code> and <code>/api/v1/organization-context/asset-groups</code>, and the profile answers how many there are in <code>row_counts</code>. A save or a restore never changes an asset row, and a row list sent with it is ignored and named in <code>ignored_row_fields</code>. Restoring a version brings back profile fields only: assets keep their own history in CTEM &gt; Inventory.</p>
-<h2 id="draft-the-profile-from-your-platforms">Draft the profile from your platforms</h2>
-<p>XTM One can propose a profile from what your connected platforms already hold:</p>
-<ul>
-<li>OpenCTI: your organization's name, its first sector and your priority intelligence requirements;</li>
-<li>OpenAEV: your security platforms (EDR, SIEM and others), as software inventory entries;</li>
-<li>OpenCRQ: the supporting assets rated high or very high, as primary assets linked to their asset.</li>
-</ul>
+<h2 id="saving-and-the-audit-log">Saving and the audit log</h2>
+<p>The profile is one record per organization, edited in place. Each save writes one entry to the audit log (<strong>Settings &gt; Audit log</strong>) naming who saved, the source (the form, a script or an agent) and the fields that changed. When two administrators save at the same moment, the second save is refused: reload the page and save again.</p>
+<p>Any signed-in user can read the current profile with <code>GET /api/v1/organization-context</code>; it answers the profile, its <code>revision</code> and when it was last saved (<code>updated_at</code>). Scripts send that <code>revision</code> back with <code>PUT</code> or <code>PATCH /api/v1/organization-context</code>: when someone saved since, the answer is 409 and nothing is saved. The profile carries its own fields only: assets and asset groups are read and written with <code>/api/v1/organization-context/assets</code> and <code>/api/v1/organization-context/asset-groups</code>, and the profile answers how many there are in <code>row_counts</code>. A save never changes an asset row, and a row list sent with it is ignored and named in <code>ignored_row_fields</code>. Assets keep their own history in CTEM &gt; Inventory.</p>
 <p>OpenCRQ is also an Assets source: an Inventory sync of its supporting assets brings their criticality, exposure, owner, groups and identifiers (hostname, device id, cloud resource id). A supporting asset that OpenAEV, Intune, Defender or GitHub also reports merges into the same inventory asset, and its criticality shows OpenCRQ's value first (an OpenCRQ <code>unknown</code> never replaces a known value; a row typed by hand and an administrator's precedence still win). Changing a criticality in OpenCRQ changes it in XTM One at the next run of the sync. Nothing is written to OpenCRQ.</p>
-<p>Only empty fields are filled: what a person typed always wins. Each filled field names the platform it came from, and a platform that is not connected or cannot be read is reported instead of failing the draft. Each platform is read with your own access. No model is involved.</p>
-<p>The draft is a proposal, never a save. In <strong>Settings &gt; Organization</strong>, open <strong>Draft &gt; From the platforms</strong>: the form opens on the proposed values, each one named with its platform, and nothing is saved until you select <strong>Save</strong>. A platform that could not be read is named with a link to <strong>Settings &gt; Integrations</strong>. Scripts use <code>POST /api/v1/organization-context/draft</code>.</p>
 <h2 id="import-one-section-from-a-platform">Import one section from a platform</h2>
 <p><strong>Settings &gt; Organization &gt; Import from the platforms</strong> imports one section of the profile from one connected platform, with no model call, in five steps:</p>
 <ol>
@@ -4676,7 +4598,7 @@
 <p><strong>Settings &gt; Organization &gt; Syncs</strong> lists them: the section, the source, the filters, the schedule, the last run (when, rows added, updated and removed, or its error on hover), the next run, the status (<strong>Enabled</strong>, <strong>Paused</strong> with its reason on hover, <strong>Disabled</strong>) and the enabled switch, with <strong>Run now</strong>, <strong>Edit</strong> (schedule and switch) and <strong>Delete</strong> on each row. <strong>Add Sync all</strong> appears once a section sync exists. Deleting a sync stops its schedule; the rows it imported stay in the profile.</p>
 <p>Each run follows the import rules:</p>
 <ul>
-<li>A run saves a new profile version only when something changed. The version names the sync and the administrator who saved it.</li>
+<li>A run saves the profile only when something changed. The save names the sync and the administrator who saved it in the audit log.</li>
 <li>A row typed by hand, uploaded as CSV or written through the API is never overwritten.</li>
 <li>A run reads with the platform token of the administrator who saved the sync. When that administrator is no longer active or no longer an administrator, or the platform token is missing or revoked, the sync pauses and shows the reason. Saving it again resumes it with your own token.</li>
 <li>Two runs of one sync never overlap.</li>
@@ -4688,12 +4610,12 @@
 <p>Deleting a sync asks what becomes of the rows it wrote (<code>DELETE /api/v1/organization-context/syncs/{id}?rows=</code>):</p>
 <ul>
 <li><strong>leave</strong> (the default): the rows stay as they are.</li>
-<li><strong>release</strong>: the rows stay and become editable by hand. The saved version records where they came from ("formerly synced from" the platform).</li>
+<li><strong>release</strong>: the rows stay and become editable by hand. The profile records where they came from ("formerly synced from" the platform).</li>
 <li><strong>purge</strong>: only the rows this sync wrote are removed. A row typed by hand, or written by another source, is kept, even when it has the same name.</li>
 </ul>
-<p><code>GET /api/v1/organization-context/syncs/{id}/rows-preview?mode=purge</code> counts and names the rows first, and the rows of other sources with the same name that are kept. Release and purge save a new profile version and are written to the audit log.</p>
+<p><code>GET /api/v1/organization-context/syncs/{id}/rows-preview?mode=purge</code> counts and names the rows first, and the rows of other sources with the same name that are kept. Release and purge save the profile and are written to the audit log.</p>
 <h3 id="sources_1">Sources</h3>
-<p><code>GET /api/v1/organization-context/sources?scope=profile|inventory</code> lists every source of rows: its kind (a platform sync, an agent or partner writing through the API, a CSV import, the API, or entered by hand), its name (OpenAEV, Microsoft Intune, the agent's name), the agent that last wrote its rows when a saved version names it, its rows per section and its syncs. The rows of an agent, a partner or a CSV import can be purged or released the same way: <code>GET /api/v1/organization-context/sources/{source}/rows-preview?mode=</code> then <code>POST /api/v1/organization-context/sources/{source}/rows</code> with <code>{"mode": "purge"}</code> or <code>{"mode": "release"}</code>. Rows entered by hand are never purged.</p>
+<p><code>GET /api/v1/organization-context/sources?scope=profile|inventory</code> lists every source of rows: its kind (a platform sync, an agent or partner writing through the API, a CSV import, the API, or entered by hand), its name (OpenAEV, Microsoft Intune, the agent's name), the agent that last wrote its rows when the profile names it, its rows per section and its syncs. The rows of an agent, a partner or a CSV import can be purged or released the same way: <code>GET /api/v1/organization-context/sources/{source}/rows-preview?mode=</code> then <code>POST /api/v1/organization-context/sources/{source}/rows</code> with <code>{"mode": "purge"}</code> or <code>{"mode": "release"}</code>. Rows entered by hand are never purged.</p>
 <h3 id="sync-direction">Sync direction</h3>
 <p>Each sync has one direction and one master, never a free two-way merge:</p>
 <ul>
@@ -4812,33 +4734,6 @@
 <p>In <strong>Syncs</strong>, the <strong>Direction</strong> column shows each sync's master, and <strong>Edit</strong> sets it: <strong>Outbound</strong> is offered only where the platform can be written, otherwise it is greyed out with the reason. Changing the direction shows that the new direction starts clean before you save.</p>
 <p><code>GET /api/v1/organization-context/syncs/directions</code> lists, per section and platform, the directions a sync may take and why outbound is not offered.</p>
 <p>The syncs run on the platform's scheduler, with no model call, AI on or off. The API is <code>GET</code>, <code>POST /api/v1/organization-context/syncs</code>, <code>PUT</code> and <code>DELETE /syncs/{id}</code>, and <code>POST /syncs/{id}/run</code>; <code>direction</code> is <code>inbound</code> or <code>outbound</code>.</p>
-<h2 id="draft-the-profile-with-ai">Draft the profile with AI</h2>
-<p><strong>Draft &gt; With AI</strong> proposes values from what you give it, all optional:</p>
-<ul>
-<li>a description of the organization (what it does, where, its main systems), up to 4,000 characters;</li>
-<li>documents, such as an annual report, an asset or CMDB export or a supplier list: 5 files, 10 MB each, used for this draft only and not stored;</li>
-<li>your public website: one page and at most 4 links of the same site, fetched only when you give it;</li>
-<li>the facts <strong>From the platforms</strong> reads, for each connected platform you keep ticked.</li>
-</ul>
-<p>One model call is made when you select <strong>Draft</strong>, never when the page loads, and it counts on your quota like a chat turn.</p>
-<p>The result is a review, never a save. Each proposed field shows its value, its source and a confidence; hover the confidence to read the basis. A field that already holds a value is marked <strong>Replaces your value</strong> and shows the current value. An amount the model inferred is marked <strong>Check this</strong>. Accept or reject each row, or select <strong>Accept all</strong>, which leaves conflicts, <strong>Check this</strong> rows and low confidence rows for you to review. Proposals equal to the current value are collapsed under <strong>Unchanged</strong>, and the fields nothing supports are listed under <strong>Not supported</strong>: they stay empty.</p>
-<p><strong>Save accepted</strong> writes one new version with the source "AI draft"; the version keeps, for each accepted field, its source and basis.</p>
-<p>Without an Enterprise licence, or when AI is switched off, <strong>With AI</strong> shows a lock and opens the licence options; <strong>From the platforms</strong> stays available and calls no model.</p>
-<h2 id="draft-tracked-organizations-with-ai">Draft tracked organizations with AI</h2>
-<p>In <strong>Settings &gt; Organization &gt; Tracked organizations</strong>, <strong>Draft with AI</strong> proposes each organization's details from its name alone: sector, regions, website, relationship, criticality and the matching OpenCTI organization. It needs agentic AI; without it the button opens the trial, license or LLM setup instead.</p>
-<ol>
-<li>Type the names, one per line, or choose a supplier or customer file (CSV or XLSX, 2 MB at most). The first column is read as names and a header row is skipped.</li>
-<li>Choose the relationship to use when the model cannot place a name.</li>
-<li>Read the count line, then select <strong>Draft</strong>. A run drafts at most 50 names and uses one agentic request of your quota per 10 names. Above 50 names, the dialog says how many are left for the next run.</li>
-</ol>
-<p>The proposals open on their own review page. Nothing is created yet.</p>
-<ul>
-<li>Accept or reject each row from its actions, or select rows and use <strong>Accept selected</strong> or <strong>Reject selected</strong>.</li>
-<li>When several OpenCTI organizations match a name, pick one in the row. A row with <strong>No match</strong> is created without a link.</li>
-<li>A name you already track is shown as <strong>Already tracked</strong>. It is never created twice and costs no request.</li>
-<li>When a batch fails, its names are listed with <strong>Retry</strong>. The other batches are kept.</li>
-<li><strong>Create accepted</strong> creates the accepted organizations with monitoring off. <strong>Discard draft</strong> creates nothing.</li>
-</ul>
 <h2 id="next-step">Next step</h2>
 <p><a href="../users-and-groups/">Users and groups</a> explains how to manage who uses the platform.</p>
 
@@ -4863,7 +4758,7 @@
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 23:03:30 UTC"><span class="timeago" datetime="2026-12-12T23:03:30+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 23:03:30 UTC">2026-12-12</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 13, 2026 01:20:41 UTC"><span class="timeago" datetime="2026-12-13T01:20:41+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 13, 2026 01:20:41 UTC">2026-12-13</span>
   </span>
 
     
