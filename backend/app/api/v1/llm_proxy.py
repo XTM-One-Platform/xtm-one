@@ -814,10 +814,12 @@ async def _pass_through_tools(
         return tools
     if await provider._upstream_of(model) != "anthropic":  # type: ignore[attr-defined]
         return tools
-    return stream_document_tool_inputs(tools) or tools
+    return stream_document_tool_inputs(tools, model) or tools
 
 
-def _proxy_tools_to_anthropic(tools: list[dict] | None) -> list[dict] | None:
+def _proxy_tools_to_anthropic(
+    tools: list[dict[str, Any]] | None, model: str | None = None
+) -> list[dict[str, Any]] | None:
     """OpenAI function tools as the Anthropic Messages API takes them
     (``{name, description, input_schema}``), through the provider's own wire
     form: deduplicated by name, top-level schema combinators stripped."""
@@ -826,7 +828,7 @@ def _proxy_tools_to_anthropic(tools: list[dict] | None) -> list[dict] | None:
     definitions = _proxy_tools_to_definitions(tools)
     if not definitions:
         return None
-    return _wire_tools([d for d in definitions if d.name])
+    return _wire_tools([d for d in definitions if d.name], model)
 
 
 def _anthropic_tool_choice(
@@ -1072,7 +1074,7 @@ async def _proxy_via_anthropic(
     if effort := supported_effort(effective_model_name, body.reasoning_effort):
         params["output_config"] = {"effort": effort}
     # Tool calling, as the OpenAI-compatible pass-through forwards it.
-    if anthropic_tools := _proxy_tools_to_anthropic(body.tools):
+    if anthropic_tools := _proxy_tools_to_anthropic(body.tools, effective_model_name):
         params["tools"] = anthropic_tools
         choice = _anthropic_tool_choice(
             _proxy_tool_choice(effective_model_name, body.tool_choice)
