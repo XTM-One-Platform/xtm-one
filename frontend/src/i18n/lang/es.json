@@ -24604,5 +24604,8 @@
   "Empty: the tenant's only category.": "Vacío: la única categoría del tenant.",
   "The OpenCRQ tenant the primary assets are written to, when you have several.": "El tenant de OpenCRQ donde se escriben los activos primarios, si tiene varios.",
   "The OpenCRQ organization a primary asset created by this sync belongs to. Required when the tenant holds several.": "La organización de OpenCRQ de un activo primario creado por esta sincronización. Obligatoria si el tenant tiene varias.",
-  "The OpenCRQ business value category a primary asset created by this sync gets. Required when the tenant holds several.": "La categoría de valor de negocio de OpenCRQ de un activo primario creado por esta sincronización. Obligatoria si el tenant tiene varias."
+  "The OpenCRQ business value category a primary asset created by this sync gets. Required when the tenant holds several.": "La categoría de valor de negocio de OpenCRQ de un activo primario creado por esta sincronización. Obligatoria si el tenant tiene varias.",
+  "Linked assets": "Activos vinculados",
+  "Runs on linked assets": "Se apoya en activos vinculados",
+  "No linked asset": "Ningún activo vinculado"
 }
