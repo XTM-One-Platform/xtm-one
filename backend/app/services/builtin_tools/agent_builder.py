@@ -16746,10 +16746,10 @@ def build_agent_builder_tool(
         ToolDefinition(
             name="update_skill",
             description=(
-                "Update a skill; only the fields given change. 'content' replaces "
-                "the body and detaches any URL; 'url' re-fetches a SKILL.md (not "
-                "both). Change part of a long skill by mode, never resend it whole. "
-                "Every content change writes a skill version. Creator or admin only."
+                "Update a skill; only given fields change. 'content' replaces "
+                "the body, detaching any URL; 'url' re-fetches SKILL.md (not "
+                "both). Edit a long skill by mode, never resend it. "
+                "Content changes write a version. Creator or admin only."
                 + _CATALOG_ACCESS_DESCRIPTION
             ),
             input_schema={
@@ -16781,10 +16781,7 @@ def build_agent_builder_tool(
                     },
                     "customer_notes": {
                         "type": "string",
-                        "description": (
-                            "Built-in skill only, its one writable text: organization notes "
-                            "appended to the seeded body, kept across releases; 'none' clears."
-                        ),
+                        "description": "Built-in skill notes; 'none' clears.",
                         "default": "",
                     },
                     "mode": {
