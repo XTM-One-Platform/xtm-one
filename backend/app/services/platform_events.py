@@ -640,12 +640,13 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
     "ctem_case.owner_changed": {
         "description": (
             "A CTEM case changed owner (#4053): a person clicked Start, was assigned or "
-            "cleared (owner_kind person, user ids), or the fleet running it switched under fleet case "
-            "ownership (owner_kind fleet, owner tokens). Raised once per change, never for an owner written "
-            "unchanged. Payload: case_id, vertical, state, trigger_path, owner_fleet, from_owner, to_owner, "
-            "owner_kind. Heard only by readers of the case."
+            "cleared (owner_kind person, user ids; from_team and to_team the owning group ids, #5246), or "
+            "the fleet running it switched under fleet case ownership (owner_kind fleet, owner tokens). Raised "
+            "once per change, never for an owner written unchanged. Payload: case_id, vertical, state, "
+            "trigger_path, owner_fleet, from_owner, to_owner, owner_kind, from_team, to_team. Heard only by "
+            "readers of the case."
         ),
-        "filter_keys": (*_CTEM_CASE_KEYS, "owner_kind", "from_owner", "to_owner"),
+        "filter_keys": (*_CTEM_CASE_KEYS, "owner_kind", "from_owner", "to_owner", "from_team", "to_team"),
     },
     "ctem_case.rescope_requested": {
         "description": (

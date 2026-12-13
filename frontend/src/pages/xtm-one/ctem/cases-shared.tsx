@@ -197,6 +197,20 @@ export function CaseOwnerTeam({ name }: { name: string | null | undefined }) {
   );
 }
 
+/**
+ * The team owning a case, on its own line under the owner in the Cases list (#5246): the DS users
+ * icon and the team name, cut with an ellipsis under the full name. Nothing when no team owns it.
+ */
+export function CaseOwnerTeamLine({ name }: { name: string | null | undefined }) {
+  if (!name) return null;
+  return (
+    <span className="flex min-w-0 items-center gap-1 content-caption text-default-secondary" data-testid="ctem-cases-owner-team">
+      <Icon name="users" size={16} className="shrink-0" aria-hidden />
+      <TruncatedText text={name} />
+    </span>
+  );
+}
+
 /** The owner as the DS Avatar and their name, or "Unassigned" in secondary text. */
 export function CaseOwner({ name }: { name: string | null | undefined }) {
   const { t_i18n } = useFormatter();

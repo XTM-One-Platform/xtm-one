@@ -19,7 +19,7 @@
  * A person without the CTEM decide right (a CTEM viewer) gets none of them (#5130).
  */
 import { useState } from "react";
-import { Textarea } from "@filigran/design-system";
+import { Icon, Textarea } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { TOOLBAR_CONTROL_HEIGHT } from "@/components/ui/data-table";
 import { DateFilterInput } from "@/components/ui/date-filter-input";
@@ -30,6 +30,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SettingsField, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { useToast } from "@/components/ui/toast";
 import { useMe, useUserDirectory } from "@/hooks/api/useAuthApi";
+import { useGroups } from "@/hooks/api/useGroupApi";
 import {
   useBulkUpdateCtemCases,
   useMergeCtemCases,
@@ -39,7 +40,7 @@ import {
 } from "@/hooks/api/useCtemCasesApi";
 import { useCtemRights } from "@/hooks/useCtemRights";
 import { useFormatter } from "@/i18n";
-import type { UserDirectoryItem } from "@/types";
+import type { Group, UserDirectoryItem } from "@/types";
 import { acceptanceMaxDay } from "./case-acceptance";
 import { BULK_CASE_ACTIONS, caseActionDef, type CaseActionId } from "./case-actions";
 
@@ -52,47 +53,86 @@ function inDays(days: number): string {
   return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 }
 
-/** A person search over the non-admin directory: type two letters, pick one. */
-function OwnerPicker({ id, value, onChange }: { id: string; value: UserDirectoryItem | null; onChange: (u: UserDirectoryItem | null) => void }) {
+/** The owner a case action gives (#5246): a person, or a team (a platform group) led by its first active manager. */
+export type CaseOwnerChoice = { kind: "person"; person: UserDirectoryItem } | { kind: "team"; team: Group };
+
+/** The case update fields of an owner choice: a person id, or a team id (exclusive, #5246). */
+export function ownerFields(choice: CaseOwnerChoice): Pick<CtemCaseUpdate, "owner_user_id" | "owner_group_id"> {
+  return choice.kind === "team" ? { owner_group_id: choice.team.id } : { owner_user_id: choice.person.id };
+}
+
+/** The teams whose name holds *query* (case-insensitive), by name; none under two letters (pure, #5246). */
+export function matchingTeams(groups: readonly Group[], query: string): Group[] {
+  const q = query.trim().toLocaleLowerCase();
+  if (q.length < 2) return [];
+  return groups.filter((g) => g.name.toLocaleLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+const OPTION_CLASS =
+  "flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left content-base hover:bg-elevation-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
+
+/**
+ * A search over people (the non-admin directory) and teams (the platform groups) together (#5246):
+ * type two letters, pick one. Each result says what it is, with its icon and its secondary line.
+ */
+function OwnerPicker({ id, value, onChange }: { id: string; value: CaseOwnerChoice | null; onChange: (c: CaseOwnerChoice | null) => void }) {
   const { t_i18n } = useFormatter();
   const [query, setQuery] = useState("");
   const { data: people } = useUserDirectory(query);
+  const { data: groups } = useGroups();
   if (value) {
+    const label = value.kind === "team" ? value.team.name : value.person.full_name || value.person.email;
     return (
       <div className="flex items-center justify-between gap-2 content-base">
-        <span className="min-w-0 truncate">{value.full_name || value.email}</span>
+        <span className="flex min-w-0 items-center gap-2">
+          <Icon name={value.kind === "team" ? "users" : "user"} size={16} className="shrink-0 text-default-secondary" aria-hidden />
+          <span className="min-w-0 truncate">{label}</span>
+          <span className="shrink-0 content-compact text-default-secondary">{value.kind === "team" ? t_i18n("Team") : t_i18n("Person")}</span>
+        </span>
         <Button variant="ghost" size="sm" onClick={() => onChange(null)}>
           {t_i18n("Change")}
         </Button>
       </div>
     );
   }
+  const persons = query.trim().length >= 2 ? (people ?? []) : [];
+  const teams = matchingTeams(groups ?? [], query);
   return (
     <div className="space-y-1">
       <Input
         id={id}
         aria-labelledby={settingsFieldLabelId(id)}
-        placeholder={t_i18n("Search a person")}
+        placeholder={t_i18n("Search a person or a team")}
         value={query}
         onChange={(e) => setQuery(e.target.value)}
       />
       {query.trim().length >= 2 && (
-        <ul className="max-h-48 overflow-y-auto rounded-sm border border-elevation-subtle" role="listbox" aria-label={t_i18n("People")}>
-          {(people ?? []).length === 0 ? (
+        <ul className="max-h-48 overflow-y-auto rounded-sm border border-elevation-subtle" role="listbox" aria-label={t_i18n("People and teams")}>
+          {persons.length + teams.length === 0 ? (
             <li className="px-3 py-2 content-compact text-default-secondary">{t_i18n("No match")}</li>
           ) : (
-            (people ?? []).map((p) => (
-              <li key={p.id} role="option" aria-selected={false}>
-                <button
-                  type="button"
-                  className="w-full px-3 py-2 text-left content-base hover:bg-elevation-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                  onClick={() => onChange(p)}
-                >
-                  {p.full_name || p.email}
-                  <span className="ml-2 text-default-secondary">{p.email}</span>
-                </button>
-              </li>
-            ))
+            <>
+              {persons.map((p) => (
+                <li key={`person-${p.id}`} role="option" aria-selected={false} data-testid="ctem-owner-option-person">
+                  <button type="button" className={OPTION_CLASS} onClick={() => onChange({ kind: "person", person: p })}>
+                    <Icon name="user" size={16} className="shrink-0 text-default-secondary" aria-hidden />
+                    <span className="min-w-0 truncate">{p.full_name || p.email}</span>
+                    <span className="min-w-0 truncate text-default-secondary">{p.email}</span>
+                  </button>
+                </li>
+              ))}
+              {teams.map((g) => (
+                <li key={`team-${g.id}`} role="option" aria-selected={false} data-testid="ctem-owner-option-team">
+                  <button type="button" className={OPTION_CLASS} onClick={() => onChange({ kind: "team", team: g })}>
+                    <Icon name="users" size={16} className="shrink-0 text-default-secondary" aria-hidden />
+                    <span className="min-w-0 truncate">{g.name}</span>
+                    <span className="shrink-0 text-default-secondary">
+                      {t_i18n("{count, plural, one {Team, # member} other {Team, # members}}", { count: g.member_count })}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </>
           )}
         </ul>
       )}
@@ -127,7 +167,7 @@ export function useCaseActionDialogs({
   const bulk = useBulkUpdateCtemCases();
   const merge = useMergeCtemCases();
   const [dialog, setDialog] = useState<BulkDialog>(null);
-  const [owner, setOwner] = useState<UserDirectoryItem | null>(null);
+  const [owner, setOwner] = useState<CaseOwnerChoice | null>(null);
   const [due, setDue] = useState(inDays(30));
   const [reason, setReason] = useState("");
   const [expiry, setExpiry] = useState(acceptanceMaxDay);
@@ -185,10 +225,10 @@ export function useCaseActionDialogs({
   };
 
   const confirm = () => {
-    if (dialog === "assign" && owner) apply({ owner_user_id: owner.id });
+    if (dialog === "assign" && owner) apply(ownerFields(owner));
     else if (dialog === "due") apply({ due_at: `${due}T23:59:59Z` });
     else if (dialog === "accept" && owner)
-      apply({ state: "accepted_risk", owner_user_id: owner.id, reason: reason.trim(), accepted_until: `${expiry}T23:59:59Z` });
+      apply({ state: "accepted_risk", ...ownerFields(owner), reason: reason.trim(), accepted_until: `${expiry}T23:59:59Z` });
     else if (dialog === "merge" && target)
       merge.mutate(
         { target_id: target, case_ids: cases.filter((c) => c.id !== target).map((c) => c.id) },
@@ -233,7 +273,7 @@ export function useCaseActionDialogs({
             <SettingsField
               id="bulk-owner"
               label={t_i18n("Owner")}
-              helper={t_i18n("The owner must see at least one issue of each case.")}
+              helper={t_i18n("A team leads each case through its first active manager, else its first active member, who must see at least one issue of each case.")}
               required
             >
               <OwnerPicker id="bulk-owner" value={owner} onChange={setOwner} />

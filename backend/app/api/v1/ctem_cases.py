@@ -26,7 +26,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -104,6 +104,9 @@ class CaseUpdate(BaseModel):
 
     state: CaseState | None = None
     owner_user_id: uuid.UUID | None = None
+    #: A platform group owning the case as a team (#5246), led by its first active manager, else its
+    #: first active member (the routing rule); exclusive with ``owner_user_id`` and ``clear_owner``.
+    owner_group_id: uuid.UUID | None = None
     clear_owner: bool = False
     due_at: datetime | None = None
     reason: str | None = Field(default=None, max_length=1000)
@@ -113,6 +116,12 @@ class CaseUpdate(BaseModel):
     #: How a move to resolved closes the case (#4200): checked by the state rules per case, so an
     #: unknown kind fails that case alone in bulk; none keeps the kind a resolve derives (#2675).
     resolution_kind: str | None = Field(default=None, max_length=40)
+
+    @model_validator(mode="after")
+    def _one_owner(self) -> CaseUpdate:
+        if self.owner_group_id is not None and (self.owner_user_id is not None or self.clear_owner):
+            raise ValueError("give the owner as a person (owner_user_id) or a team (owner_group_id), not both")
+        return self
 
 
 class CaseSplit(BaseModel):
@@ -645,8 +654,10 @@ async def _apply_update(
     events: case_loop.PendingEvents | None = None,
 ) -> None:
     """One case change as the caller (the owner check, then the state rules); raises CaseRuleError."""
-    if body.owner_user_id and body.owner_user_id != case.owner_user_id:
-        await check_owner_sees(db, rows, body.owner_user_id, vertical)
+    owner, team, set_team = await _owner_choice(db, case, body)
+    if owner and owner != case.owner_user_id:
+        # A team is checked on the person who leads it (#5246).
+        await check_owner_sees(db, rows, owner, vertical)
     await store.update_case(
         db,
         case,
@@ -654,8 +665,10 @@ async def _apply_update(
         actor_kind="user",
         state=body.state,
         resolution_kind=body.resolution_kind,
-        owner_user_id=body.owner_user_id,
+        owner_user_id=owner,
         clear_owner=body.clear_owner,
+        team=team,
+        set_team=set_team,
         due_at=body.due_at,
         reason=body.reason,
         evidence=body.evidence,
@@ -663,6 +676,34 @@ async def _apply_update(
         note=body.note,
         events=events,
     )
+
+
+#: The refusal of a team that cannot take a case (#5246): none of its members or managers is active.
+NO_TEAM_LEAD_MESSAGE = "this team has no active member to lead the case"
+
+
+async def _owner_choice(db: AsyncSession, case: Any, body: CaseUpdate) -> tuple[uuid.UUID | None, Any, bool]:
+    """The person owner a change writes, the team it gives the case, and whether it sets the team (#5246).
+
+    A team (``owner_group_id``) is led by the person the routing would pick
+    (``ctem_case_owner.team_of``: first active manager, else first active member); a team with no
+    active member is refused. A person keeps the case's team when they are an active manager or
+    member of it, else the case leaves the team. Any other change leaves the team as the store does.
+    """
+    from app.services import ctem_case_owner as owner_of
+
+    if body.owner_group_id is not None:
+        team = await owner_of.team_of(db, body.owner_group_id)
+        if team is None:
+            raise rules.CaseRuleError(NO_TEAM_LEAD_MESSAGE)
+        return team.lead, team, True
+    person = body.owner_user_id
+    current = getattr(case, "owner_group_id", None)
+    if person is None or person == case.owner_user_id or current is None:
+        return person, None, False
+    if await owner_of.in_team(db, current, person):
+        return person, await owner_of.team_of(db, current), True
+    return person, None, False
 
 
 @router.post("/bulk")

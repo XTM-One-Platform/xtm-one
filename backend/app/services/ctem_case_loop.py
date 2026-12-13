@@ -1073,23 +1073,33 @@ def queue_owner_changed(
     owner_kind: str,
     at: datetime,
     owner_fleet: str | None = None,
+    from_team: str | None = None,
+    to_team: str | None = None,
 ) -> bool:
     """Queue ``ctem_case.owner_changed`` for *case* (#4053); whether queued.
 
-    Nothing when *events* is None or the owner is written unchanged. The id is one per case,
-    kind, change and time, so a replayed publish of the same write is one delivery.
+    Nothing when *events* is None or the owner and its team are written unchanged. The id is one
+    per case, kind, change and time, so a replayed publish of the same write is one delivery.
     *owner_fleet* stamps the new owning fleet of a fleet switch (a person change is stamped
-    with the case's current fleet at publish, ``ctem_case_routing.stamp_owners``).
+    with the case's current fleet at publish, ``ctem_case_routing.stamp_owners``). A person change
+    carries ``from_team`` / ``to_team`` (#5246): the platform group owning the case before and after,
+    so a case moved to a team with the same lead is a change too.
     """
-    if events is None or (from_owner or None) == (to_owner or None):
+    same_team = (from_team or None) == (to_team or None)
+    if events is None or ((from_owner or None) == (to_owner or None) and same_team):
         return False
     data = case_data(case)
     data["from_owner"] = from_owner or None
     data["to_owner"] = to_owner or None
     data["owner_kind"] = owner_kind
+    if owner_kind == OWNER_KIND_PERSON:
+        data["from_team"] = from_team or None
+        data["to_team"] = to_team or None
     if owner_fleet:
         data["owner_fleet"] = owner_fleet
     marker = f"{owner_kind}\n{from_owner or ''}\n{to_owner or ''}\n{at.isoformat()}"
+    if not same_team:
+        marker += f"\n{from_team or ''}\n{to_team or ''}"
     events.add(CASE_OWNER_CHANGED, data, _event_id(CASE_OWNER_CHANGED, case, marker))
     return True
 
