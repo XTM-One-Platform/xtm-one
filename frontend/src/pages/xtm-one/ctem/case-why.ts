@@ -56,13 +56,13 @@ function visibleOpenIssues(kase: Pick<WhyCase, "issues">): CtemCaseVisibleIssue[
  * listed in the KEV catalog. The case detail can answer the aggregate null (or 0) while its issues
  * carry `kev`, and the strongest reason, active exploitation, must not be dropped.
  */
-export function caseKevCount(kase: Pick<WhyCase, "kev_count" | "aggregates_restricted" | "issues">): number {
+function caseKevCount(kase: Pick<WhyCase, "kev_count" | "aggregates_restricted" | "issues">): number {
   if (kase.aggregates_restricted === true) return 0;
   return Math.max(kase.kev_count ?? 0, visibleOpenIssues(kase).filter((issue) => issue.kev === true).length);
 }
 
 /** The highest EPSS of a case (UX R2 B1, #5284): the larger of the aggregate and its visible open issues' scores; null when none is known. */
-export function caseMaxEpss(kase: Pick<WhyCase, "max_epss" | "aggregates_restricted" | "issues">): number | null {
+function caseMaxEpss(kase: Pick<WhyCase, "max_epss" | "aggregates_restricted" | "issues">): number | null {
   if (kase.aggregates_restricted === true) return null;
   const scores = visibleOpenIssues(kase)
     .map((issue) => issue.epss)
