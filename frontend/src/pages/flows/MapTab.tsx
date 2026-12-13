@@ -201,7 +201,7 @@ export default function MapTab() {
   useTick(); // keep relative timestamps in the activity feed fresh
 
   // The visibility quick filter of the toolbar. A segment the URL names
-  // (`?vis=`, a [DEPRECATED] alias read once, or a focus link, opened on All)
+  // (`?vis=`, or a focus link, opened on All)
   // wins; otherwise the map lands on every visit, Graph and Schedule, by the
   // rule of the lists once the agents are loaded (`builtinLanding`, below). A
   // pick is written to `?vis=` only, never restored from the preference

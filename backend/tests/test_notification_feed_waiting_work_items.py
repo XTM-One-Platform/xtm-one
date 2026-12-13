@@ -31,8 +31,9 @@ def test_a_waiting_item_is_an_urgent_bell_entry_that_opens_the_item():
     assert item.title == "A or B?"
     assert item.subtitle is None
     assert item.summary is None
-    assert {"decision", "work_item_waiting"} <= feed.URGENT_KINDS
-    assert {"decision", "work_item_waiting"} <= set(feed.NOTIFICATION_KINDS)
+    assert "decision" in feed.URGENT_KINDS
+    assert "decision" in feed.NOTIFICATION_KINDS
+    assert "work_item_waiting" not in feed.NOTIFICATION_KINDS
 
 
 def test_the_bell_says_the_question_and_the_deadline_only():

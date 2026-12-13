@@ -7,7 +7,12 @@ import { describe, expect, it } from "vitest";
 
 import catalog from "@/i18n/lang/ja.json";
 
-import source from "./SignalsDestinationsTab.tsx?raw";
+import parts from "./DestinationCardParts.tsx?raw";
+import tab from "./SignalsDestinationsTab.tsx?raw";
+import labels from "./destination-labels.ts?raw";
+
+// The card, its parts and the labels they share (#5267 split them in three files).
+const source = [tab, parts, labels].join("\n");
 
 const ja = catalog as Record<string, string>;
 

@@ -75,8 +75,10 @@ def test_lists_and_counts_take_owner_agent_id(route):
 
 def test_owners_route_takes_the_list_filters_but_not_the_owner():
     params = inspect.signature(shared_state_api.list_shared_state_owners).parameters
-    for name in ("search", "status", "stale_only", "ownership", "vis", "workspace", "fleet"):
+    for name in ("search", "status", "stale_only", "vis", "workspace", "fleet"):
         assert params[name].default in (None, False)
+    # #5257: ``vis`` is the only visibility parameter.
+    assert "ownership" not in params
     # The picker keeps every owner on offer once one is chosen.
     assert "owner_agent_id" not in params
 
@@ -104,7 +106,6 @@ async def test_owners_route_describes_the_grouped_counts():
             search=None,
             status="active",
             stale_only=False,
-            ownership=None,
             vis=None,
             workspace=None,
             fleet=str(FLEET),
