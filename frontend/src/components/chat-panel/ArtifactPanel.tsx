@@ -20,12 +20,18 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * Two placements of one view: the right drawer (a resizable split with the
  * transcript, the chat column shrinking as the panel slides in) and the
  * dialog (the same view, full width). Rendering per language: Markdown
- * through the chat's own renderer, HTML in a sandboxed iframe (no script, no
- * same origin), CSV as a table, JSON pretty, code highlighted line by line;
+ * through the chat's own renderer, HTML in a sandboxed runnable iframe (its
+ * scripts run, opaque origin, no network), CSV as a table, JSON pretty, code
+ * highlighted line by line;
  * Preview / Source tabs where a rendered view exists.
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { RUNNABLE_FRAME_SANDBOX, runnablePage } from "@/components/chat-panel/artifact-runnable-page";
+import {
+  RUNNABLE_FRAME_SANDBOX,
+  RUNNABLE_FRAME_URL,
+  isFrameReady,
+  runnablePageMessage,
+} from "@/components/chat-panel/artifact-runnable-page";
 import { ArtifactEditor } from "@/components/chat-panel/ArtifactEditor";
 import {
   PANEL_MAX_FRACTION,
@@ -176,19 +182,28 @@ function CsvTable({ text }: { text: string }) {
 
 function HtmlPreview({ html, title }: { html: string; title: string }) {
   // Runnable and isolated: the reasoning is in artifact-runnable-page.ts (#5248).
-  const [url, setUrl] = useState<string | null>(null);
+  // A new frame per text, so a page that navigated its own frame never receives the next one.
+  return <RunnableFrame key={html} html={html} title={title} />;
+}
+
+function RunnableFrame({ html, title }: { html: string; title: string }) {
+  const frame = useRef<HTMLIFrameElement>(null);
   useEffect(() => {
-    const blobUrl = URL.createObjectURL(new Blob([runnablePage(html)], { type: "text/html" }));
-    setUrl(blobUrl);
-    return () => URL.revokeObjectURL(blobUrl);
+    const onMessage = (event: MessageEvent) => {
+      const target = frame.current?.contentWindow;
+      if (!target || event.source !== target || !isFrameReady(event.data)) return;
+      target.postMessage(runnablePageMessage(html), "*");
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
   }, [html]);
-  if (!url) return null;
   return (
     <iframe
+      ref={frame}
       data-testid="artifact-html"
       title={title}
       sandbox={RUNNABLE_FRAME_SANDBOX}
-      src={url}
+      src={RUNNABLE_FRAME_URL}
       referrerPolicy="no-referrer"
       className="h-full w-full border-0"
     />

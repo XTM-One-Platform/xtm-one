@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -51,6 +51,32 @@ PERSON_REVISION_SOURCE = "chat"
 
 #: Shares the "Shared with me" list reads, newest first.
 MAX_SHARED_LISTED = 100
+
+#: The policy of the runnable frame of an HTML artifact (#5248): the page's own
+#: inline scripts and styles run, nothing reaches the network, no form posts,
+#: only the platform frames it, and ``sandbox allow-scripts`` gives it an opaque
+#: origin even when it is opened on its own. Sent as the enforced header in
+#: every CSP mode: the middleware never replaces a policy a handler set.
+ARTIFACT_FRAME_POLICY = (
+    "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; "
+    "img-src data: blob:; font-src data:; media-src data: blob:; form-action 'none'; base-uri 'none'; "
+    "frame-ancestors 'self'; sandbox allow-scripts"
+)
+
+#: The frame's shell: no data, one script that writes the page the panel posts
+#: to it (``frontend/src/components/chat-panel/artifact-runnable-page.ts``).
+#: A blob: or srcdoc frame would inherit the app's policy (``script-src 'self'``)
+#: and block every inline script of the page; a document served here carries
+#: its own policy, which the page it writes keeps.
+ARTIFACT_FRAME_PAGE = (
+    '<!doctype html><html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer">'
+    "</head><body><script>"
+    'addEventListener("message",function(e){var d=e.data;'
+    'if(e.source!==parent||!d||d.type!=="xtm-artifact-page"||typeof d.html!=="string")return;'
+    "document.open();document.write(d.html);document.close();});"
+    'parent.postMessage({type:"xtm-artifact-frame-ready"},"*");'
+    "</script></body></html>"
+)
 
 
 class ArtifactRevisionRequest(BaseModel):
@@ -413,6 +439,21 @@ async def open_artifact_in_chat(
     )
     return ArtifactChatResponse(
         conversation_id=str(conv.id), file_id=str(saved.id), filename=filename, created=True
+    )
+
+
+@router.get("/artifacts/frame", include_in_schema=False)
+async def artifact_frame() -> Response:
+    """The runnable frame of an HTML artifact: no auth, no data, its own policy (#5248)."""
+    return Response(
+        content=ARTIFACT_FRAME_PAGE,
+        media_type="text/html; charset=utf-8",
+        headers={
+            "Content-Security-Policy": ARTIFACT_FRAME_POLICY,
+            "Cache-Control": "no-cache",
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+        },
     )
 
 

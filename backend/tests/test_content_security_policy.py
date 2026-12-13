@@ -227,11 +227,10 @@ def test_the_spa_policy(mode):
     assert policy["object-src"] == ["'none'"]
     assert policy["base-uri"] == ["'self'"]
     assert policy["worker-src"] == ["'self'", "blob:"]
-    # The two video players a deck's video block embeds (presentation_spec.VIDEO_EMBED_ORIGINS), and the
-    # chat artifact's runnable preview, a blob: page framed without allow-same-origin (#5248).
+    # The two video players a deck's video block embeds (presentation_spec.VIDEO_EMBED_ORIGINS); the chat
+    # artifact's runnable preview is a 'self' page with its own policy, never a blob: frame (#5248).
     assert policy["frame-src"] == [
         "'self'",
-        "blob:",
         "https://www.youtube-nocookie.com",
         "https://player.vimeo.com",
     ]
