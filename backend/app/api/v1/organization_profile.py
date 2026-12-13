@@ -1028,6 +1028,8 @@ class SoftwareCreateRequest(BaseModel):
     #: A CPE 2.3 the administrator sets; it wins over every source.
     cpe: str = Field(default="", max_length=300)
     purl: str = Field(default="", max_length=500)
+    #: The version the organization runs (the Add a software form, #5261); empty: none recorded.
+    version: str = Field(default="", max_length=100)
 
 
 class SoftwareUpdateRequest(BaseModel):
@@ -1090,6 +1092,7 @@ async def create_organization_software(
             description=body.description,
             cpe=body.cpe,
             purl=body.purl,
+            version=body.version,
         )
     except SoftwareError as exc:
         await db.rollback()
@@ -1622,6 +1625,7 @@ async def get_asset_record(
 async def list_asset_groups(
     source: list[str] = Query(default_factory=list, max_length=50),
     environment: list[str] = Query(default_factory=list, max_length=50),
+    internet_facing: list[str] = Query(default_factory=list, max_length=10),
     owner: list[str] = Query(default_factory=list, max_length=50),
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
@@ -1630,7 +1634,7 @@ async def list_asset_groups(
     from app.services.inventory import asset_records as records
 
     org = await _built_store(db)
-    filters = {"source": source, "environment": environment, "owner": owner}
+    filters = {"source": source, "environment": environment, "internet_facing": internet_facing, "owner": owner}
     return {"items": await records.groups_out(db, org, filters=filters) if org is not None else []}
 
 
@@ -1638,6 +1642,7 @@ async def list_asset_groups(
 async def read_asset_group_facets(
     source: list[str] = Query(default_factory=list, max_length=50),
     environment: list[str] = Query(default_factory=list, max_length=50),
+    internet_facing: list[str] = Query(default_factory=list, max_length=10),
     owner: list[str] = Query(default_factory=list, max_length=50),
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
@@ -1648,7 +1653,7 @@ async def read_asset_group_facets(
     org = await _built_store(db)
     if org is None:
         return {name: [] for name in records.GROUP_FACET_FIELDS}
-    filters = {"source": source, "environment": environment, "owner": owner}
+    filters = {"source": source, "environment": environment, "internet_facing": internet_facing, "owner": owner}
     return await records.group_facets(db, org, filters=filters)
 
 

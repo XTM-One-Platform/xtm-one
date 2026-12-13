@@ -333,13 +333,30 @@ async def test_the_facets_count_each_value_given_the_other_filters_5261() -> Non
     counts = {name: {f["value"]: f["count"] for f in values} for name, values in every.items()}
     assert list(every) == list(sw.FACET_FIELDS)
     assert counts["origin"]["manual"] == 2 and counts["origin"]["synced"] >= 1
-    assert counts["source"]["manual"] == 1 and counts["source"]["openaev"] == 1
+    # The synced Chrome of the OpenAEV host and the Enterprise the OpenAEV import declared.
+    assert counts["source"]["manual"] == 1 and counts["source"]["openaev"] == 2
     # A facet ignores its own pick (OR within), the others apply it (AND across).
     hand_counts = {name: {f["value"]: f["count"] for f in values} for name, values in hand.items()}
     assert hand_counts["origin"] == counts["origin"]
     assert sum(hand_counts["type"].values()) == 2
-    assert [s["product"] for s in from_openaev.items] == ["Enterprise"]
-    assert from_openaev.items[0]["origin"] == "manual" and from_openaev.items[0]["sources"] == ["openaev"]
+    by_product = {s["product"]: s for s in from_openaev.items}
+    assert sorted(by_product) == ["Chrome", "Enterprise"]
+    assert by_product["Enterprise"]["origin"] == "manual" and by_product["Enterprise"]["sources"] == ["openaev"]
+
+
+async def test_a_software_added_by_hand_keeps_its_version_and_is_counted_as_entered_by_hand_5261() -> None:
+    async with _database() as sessions, sessions() as session:
+        org = await _setup(session, [HOST])
+        made = await sw.create_software(session, org, vendor="Elastic", product="Kibana", version="8.15.0")
+        await session.commit()
+        with pytest.raises(sw.SoftwareError) as twice:
+            await sw.create_software(session, org, vendor="Elastic", product="Kibana")
+        await session.rollback()
+        one = await sw.list_software(session, org, origin=["manual"])
+        facets = await sw.software_facets(session, org)
+    assert twice.value.status == 409
+    assert [s["id"] for s in one.items] == [made["id"]] and one.items[0]["version_count"] == 1
+    assert {f["value"]: f["count"] for f in facets["origin"]}["manual"] == one.total
 
 
 async def test_a_synced_software_is_read_only_but_for_its_cpe_override() -> None:

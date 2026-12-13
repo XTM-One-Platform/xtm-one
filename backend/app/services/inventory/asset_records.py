@@ -2191,12 +2191,16 @@ async def group_detail(db: AsyncSession, organization_id: uuid.UUID, group: Orga
 
 
 #: The facets of the Asset groups tab's filter panel (#5261): the column or ``fields`` key of each.
-GROUP_FACET_FIELDS: tuple[str, ...] = ("source", "environment", "owner")
+GROUP_FACET_FIELDS: tuple[str, ...] = ("source", "environment", "internet_facing", "owner")
 
 
 def _group_facet_column(name: str) -> Any:
     if name == "source":
-        return OrganizationAssetGroup.source
+        # A group typed before sources were stamped holds an empty source: it reads ``manual``, as the tab shows it.
+        return func.coalesce(func.nullif(OrganizationAssetGroup.source, ""), "manual")
+    if name == "internet_facing":
+        # No exposure stored reads ``unknown``, as the tab's Exposure column words it.
+        return func.coalesce(func.nullif(OrganizationAssetGroup.fields[name].astext, ""), "unknown")
     return func.coalesce(OrganizationAssetGroup.fields[name].astext, "")
 
 
