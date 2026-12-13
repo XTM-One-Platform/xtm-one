@@ -1,6 +1,8 @@
 // SegmentedFilter counts read compact from 1,000, like the KPI cards (#5272):
 // the exact value stays on hover and in the segment's accessible name.
 
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { screen } from "@testing-library/react";
 
@@ -43,5 +45,30 @@ describe("SegmentedFilter counts", () => {
     renderWithProviders(<SegmentedFilter options={OPTIONS} value="all" onChange={() => {}} ariaLabel="State" selection="radio" />);
     expect(slotOf("pending")).toBeNull();
     expect(document.querySelector('[data-segment="pending"] [data-count-pending="true"]')).toBeTruthy();
+  });
+
+  it("hides the compact text from the accessible name and reads the exact value instead", () => {
+    renderWithProviders(<SegmentedFilter options={OPTIONS} value="all" onChange={() => {}} ariaLabel="State" selection="radio" />);
+    expect(slotOf("all")?.getAttribute("aria-hidden")).toBe("true");
+    expect(slotOf("all")?.nextElementSibling?.textContent).toBe("99,816");
+    expect(slotOf("small")?.getAttribute("aria-hidden")).toBeNull();
+  });
+});
+
+// One shared component per pattern (UX round 1 on #5277, B1): a compact figure
+// with its exact value on hover is drawn by CompactFigure, never re-implemented.
+describe("compact figures in components/ui", () => {
+  const dir = join(process.cwd(), "src/components/ui");
+
+  it("draws the segment count through CompactFigure", () => {
+    const source = readFileSync(join(dir, "segmented-filter.tsx"), "utf8");
+    expect(source).toMatch(/<CompactFigure\b/);
+  });
+
+  it("writes an exact-value title only in compact-figure.tsx", () => {
+    const offenders = readdirSync(dir)
+      .filter((name) => /\.tsx$/.test(name) && !/\.test\.tsx$/.test(name) && name !== "compact-figure.tsx")
+      .filter((name) => /title=\{\s*(exact\w*|numbers\.exact\w*|nf\.exact\w*)/.test(readFileSync(join(dir, name), "utf8")));
+    expect(offenders).toEqual([]);
   });
 });

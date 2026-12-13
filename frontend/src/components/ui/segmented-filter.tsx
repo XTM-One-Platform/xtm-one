@@ -44,6 +44,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { useFormatter } from "@/i18n";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
+import { CompactFigure } from "@/components/ui/compact-figure";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Tip } from "@/components/ui/tooltip";
 import { OverflowMenu } from "@/components/ui/overflow-menu";
@@ -301,26 +302,15 @@ export function SegmentedFilter<T extends string>({
 
 /**
  * A segment's count, compact from 1,000 like the KPI cards (99816 reads 99.8K,
- * #5272). A compacted figure keeps its exact value, in the reader's locale, on
- * hover and in the segment's accessible name; a figure under 1,000 is drawn as is.
+ * #5272), drawn by the house `CompactFigure`: a compacted figure keeps its exact
+ * value, in the reader's locale, on hover and in the segment's accessible name;
+ * a figure under 1,000 is drawn as is.
  */
 function SegmentCount({ count, spacing, numbers }: { count: number; spacing: string; numbers: ReturnType<typeof useNumberFormat> }) {
-  const shown = numbers.count(count);
-  const exact = numbers.exactCount(count);
-  if (shown === exact) {
-    return (
-      <span data-count-slot="true" className={cn("tabular-nums", spacing)}>
-        {shown}
-      </span>
-    );
-  }
   return (
-    <>
-      <span data-count-slot="true" data-count-exact={exact} title={exact} aria-hidden="true" className={cn("tabular-nums", spacing)}>
-        {shown}
-      </span>
-      <span className="sr-only">{exact}</span>
-    </>
+    <CompactFigure exact={numbers.exactCount(count)} srExact countSlot className={spacing}>
+      {numbers.count(count)}
+    </CompactFigure>
   );
 }
 
