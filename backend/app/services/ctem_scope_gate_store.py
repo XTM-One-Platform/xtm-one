@@ -3211,6 +3211,9 @@ async def add_to_inventory(
                 await software_store.create_software(db, organization_id, vendor="", product=name)
     if added["assets"] or added["domains"]:
         data = profile.model_dump(mode="json")
+        # The store's software (model_copy, never validated) may pass the typed list's 500 cap, and the
+        # profile never saves it (``ENTRY_FIELDS``): left out, so the re-parse checks only what is saved.
+        data["software"] = []
         data["assets_exposure"] = list(data.get("assets_exposure") or []) + [
             {
                 "name": name,
