@@ -40,6 +40,7 @@ import { useFormatter } from "@/i18n";
 import type { CtemCaseRun, CtemCaseState } from "@/hooks/api/useCtemCasesApi";
 import { timelineOutcome, type TimelineOutcome } from "@/lib/ctem-fleet-timeline";
 import { workItemPath } from "@/lib/task-routes";
+import { formatListSlots } from "@/lib/format-list";
 import { cn } from "@/lib/utils";
 import { GATE_LABEL } from "./case-gates";
 import { focusGateDecision, gateDecisionDirection, useGateAnswerState, useGateDecisionItem } from "./CaseGateDecision";
@@ -80,22 +81,30 @@ export function CaseWorkCard({ work, wait = NO_WAIT, loopFleetId, onStart, write
 
 /** The agents that wrote to the case, most active first, each a link to its page with its event count (#5355). */
 function CaseWriters({ writers }: { writers: readonly CaseWriter[] }) {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, locale } = useFormatter();
   if (writers.length === 0) return null;
+  // The locale joins the writers ("a, b, and c", "a et b", "a、b"): no separator string here (UX round 1 B1).
+  const slots = formatListSlots(
+    writers.map((w) => w.name),
+    locale,
+  );
   return (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-1 content-compact text-default-secondary" data-testid="ctem-case-work-writers">
       <span>{t_i18n("Wrote to this case, most active first:")}</span>
-      {writers.map((w, i) => (
-        <span key={w.agent_id} className="inline-flex items-center gap-1">
-          <RouterLink to={`/agents/${w.agent_id}`} className="font-medium text-accent hover:underline" data-testid="ctem-case-work-writer">
-            {w.name}
-          </RouterLink>
-          <span>
-            {t_i18n("{count, plural, one {(# event)} other {(# events)}}", { count: w.events })}
-            {i < writers.length - 1 ? "," : ""}
-          </span>
-        </span>
-      ))}
+      <span>
+        {slots.map((slot, i) => {
+          if (slot.kind === "separator") return <span key={`sep-${i}`}>{slot.text}</span>;
+          const w = writers[slot.index];
+          return (
+            <span key={w.agent_id} className="inline-flex items-center gap-1">
+              <RouterLink to={`/agents/${w.agent_id}`} className="font-medium text-accent hover:underline" data-testid="ctem-case-work-writer">
+                {w.name}
+              </RouterLink>
+              {t_i18n("{count, plural, one {(# event)} other {(# events)}}", { count: w.events })}
+            </span>
+          );
+        })}
+      </span>
     </span>
   );
 }
