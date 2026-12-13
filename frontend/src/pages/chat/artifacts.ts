@@ -38,7 +38,7 @@ export const ARTIFACT_SAVED_EVENT = "artifact_saved";
 export const ARTIFACT_EDIT_ENDED_EVENT = "artifact_edit_ended";
 
 /** The `file_tag` of a file handed to the user: the only file that opens the panel by itself (#5260). */
-export const USER_FILE_TAG = "download_file";
+const USER_FILE_TAG = "download_file";
 
 /** The largest artifact the panel renders (characters), as the backend caps it. */
 export const ARTIFACT_MAX_CHARS = 400_000;
