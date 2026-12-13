@@ -91,12 +91,32 @@ def test_an_older_row_keyed_on_its_asset_shows_its_title_value() -> None:
 
 def test_the_listed_row_carries_its_main_value() -> None:
     row = SimpleNamespace(
-        id="1", source_provider="openaev", source_kind="listener", integration_id="", asset_key=HOST,
-        finding_key="id:f-1", kind="exposure", severity=None, cvss=None, epss=None, kev=None,
-        fix_available=None, installed_version=None, fixed_version=None, state="open",
-        title=f"PORTSCAN 1.2.3.4:443 (http) on {HOST}", source_link=None, external_id="f-1",
-        secret_fingerprint=None, identity_keys=[HOST], asset_quality="weak", trigger_path="new_exposure",
-        first_seen_at=None, last_seen_at=None, fixed_at=None, last_used_at=None,
+        id="1",
+        source_provider="openaev",
+        source_kind="listener",
+        integration_id="",
+        asset_key=HOST,
+        finding_key="id:f-1",
+        kind="exposure",
+        severity=None,
+        cvss=None,
+        epss=None,
+        kev=None,
+        fix_available=None,
+        installed_version=None,
+        fixed_version=None,
+        state="open",
+        title=f"PORTSCAN 1.2.3.4:443 (http) on {HOST}",
+        source_link=None,
+        external_id="f-1",
+        secret_fingerprint=None,
+        identity_keys=[HOST],
+        asset_quality="weak",
+        trigger_path="new_exposure",
+        first_seen_at=None,
+        last_seen_at=None,
+        fixed_at=None,
+        last_used_at=None,
     )
     assert ef.to_dict(row)["main_value"] == "1.2.3.4:443 (http)"
 
