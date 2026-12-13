@@ -1149,10 +1149,16 @@ async def watch_page(
     frame: FrameSource | None,
     seconds: float,
     extra: float = 0.0,
+    fresh: FrameSource | None = None,
 ) -> tuple[float | None, float]:
     """Watch *page* (``page_settle``) every ``SAMPLE_SECONDS`` for *seconds* and, given *extra*, past them until
     it settled, at most *extra* more; its canvases are read on *frame*. ``(when it settled, when the watch ended)`` in
-    seconds since *origin* (seconds since the epoch); settled ``None``: not, or not asked."""
+    seconds since *origin* (seconds since the epoch); settled ``None``: not, or not asked.
+
+    A canvas seen moving stands still only on a frame painted long enough after it moved
+    (``PageWatch.canvas_unproven``): when *frame* has painted nothing that recent - a screencast starved on a busy
+    runner hands the same frame over for seconds while the canvas still repaints, or a page that stopped painting
+    sends none - the canvases are read on a capture taken now by *fresh*, which paints the page as it is."""
 
     def now() -> float:
         return time.time() - origin
@@ -1167,6 +1173,9 @@ async def watch_page(
         boxes = read.boxes()
         if boxes and frame is not None and (latest := await frame()) is not None:
             painted, jpeg, gap = latest
+            stale = fresh is not None and watch.canvas_unproven() and now() - painted >= watch.still_needed()
+            if stale and fresh is not None and (shot := await fresh()) is not None:
+                painted, jpeg = shot[0], shot[1]
             if decoded is not None and decoded[:2] == (painted, boxes):
                 crops = decoded[2]
             else:
@@ -1338,6 +1347,14 @@ class _Recorder:
         settle = page_settle.until_settled(step, self.events)
         extra = (step.timeout if step.timeout is not None else page_settle.TIMEOUT_SECONDS) if settle else 0.0
         watch = page_settle.PageWatch(began=began)
+        # A capture of the page as it is, opened the first time the screencast is too stale to prove a canvas still.
+        shots: list[FrameSource | None] = []
+
+        async def fresh() -> tuple[float, bytes, float] | None:
+            if not shots:
+                shots.append(await _screenshots(self.rb, origin=self.t_start, page=self.page))
+            return await shots[0]() if shots[0] is not None else None
+
         settled, ended = await watch_page(
             self.page,
             watch,
@@ -1346,6 +1363,7 @@ class _Recorder:
             frame=self.screen.frame if self.screen is not None else None,
             seconds=seconds,
             extra=extra,
+            fresh=fresh if settle else None,
         )
         return {"t1": ended, **watch.logged(until_settled=settle, settled=settled, seconds=seconds, ended=ended)}
 
@@ -3608,11 +3626,12 @@ async def snapshot_page(
         )
 
 
-async def _screenshots(rb: ProfileBrowser, *, origin: float) -> FrameSource | None:
-    """A frame source taking a screenshot of the page each time it is asked: a look runs no screencast. CDP's
-    own capture, which puts nothing in the page the settle watch would read as a change."""
+async def _screenshots(rb: ProfileBrowser, *, origin: float, page: Any = None) -> FrameSource | None:
+    """A frame source taking a screenshot of *page* (the browser's page by default) each time it is asked: a look
+    runs no screencast, and a hold's screencast may be stale. CDP's own capture, which puts nothing in the page the
+    settle watch would read as a change."""
     try:
-        cdp = await rb.context.new_cdp_session(rb.page)
+        cdp = await rb.context.new_cdp_session(page if page is not None else rb.page)
     except Exception as exc:  # the canvases go unread; the indicators and the DOM still tell
         logger.debug("No screenshot session for the page's canvases: %s", format_exception_message(exc))
         return None
