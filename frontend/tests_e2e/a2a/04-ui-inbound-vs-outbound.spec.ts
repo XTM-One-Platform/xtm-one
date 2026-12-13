@@ -521,15 +521,16 @@ test.describe.serial('A2A in the UI: inbound versus outbound', () => {
     await expect(inbound.getByText('7 endpoints')).toBeVisible();
     await expect(inbound.getByText('Method', { exact: true })).toBeVisible();
     for (const method of [
-      'message/send',
-      'tasks/get',
-      'tasks/cancel',
-      'tasks/pushNotificationConfig/set',
-      'tasks/pushNotificationConfig/get',
-      'tasks/pushNotificationConfig/list',
-      'tasks/pushNotificationConfig/delete',
+      'SendMessage',
+      'GetTask',
+      'CancelTask',
+      'CreateTaskPushNotificationConfig',
+      'GetTaskPushNotificationConfig',
+      'ListTaskPushNotificationConfigs',
+      'DeleteTaskPushNotificationConfig',
     ]) {
-      await expect(inbound.locator('code', { hasText: method })).toHaveCount(1);
+      // Exact text: `GetTask` is a substring of `GetTaskPushNotificationConfig`.
+      await expect(inbound.locator('code').getByText(method, { exact: true })).toHaveCount(1);
     }
     await expect(
       inbound.getByText(

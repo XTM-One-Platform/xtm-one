@@ -53,7 +53,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.a2a import metrics as a2a_metrics
-from app.a2a import protocol as proto
 from app.a2a.client.destinations import DestinationRefusedError, assert_allowed_async
 from app.core.config import settings
 from app.core.security import decrypt_value, encrypt_value
@@ -249,8 +248,6 @@ def render(config: A2APushConfig, version: str) -> dict[str, Any]:
     body: dict[str, Any] = {"id": str(config.id), "url": config.url}
     if config.auth_scheme:
         body["authentication"] = {"schemes": [config.auth_scheme]}
-    if proto.is_legacy(version):
-        return {"taskId": str(config.task_id), "pushNotificationConfig": body}
     # v1.0 folded the two levels into one: ``TaskPushNotificationConfig``
     # carries ``taskId`` alongside ``url`` and the rest, rather than wrapping a
     # nested ``PushNotificationConfig``. Same fields, one object — a v1.0

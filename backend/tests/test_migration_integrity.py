@@ -652,12 +652,29 @@ def test_only_code_satisfies_the_lock_timeout_belt():
 # ``s5251domset01`` did before #5312) or alone in a select list has no single
 # type and the statement fails with AmbiguousParameterError /
 # IndeterminateDatatypeError, at startup, in production only when the source
-# rows exist (#5311). The tripwire reads every string of every migration
+# rows exist (#5311). A bare bind passed straight to an overloaded or
+# polymorphic function (``to_jsonb(:p)``, ``coalesce(:p, ...)``) has no single
+# type either (#5335). The tripwire reads every string of every migration
 # through the AST and fails on such a bare bind.
 
 _SQL_RE = re.compile(r"\b(SELECT|INSERT|UPDATE|DELETE)\b", re.IGNORECASE)
 _BIND_RE = re.compile(r"(?<![:\w]):([A-Za-z_]\w*)\b")
 _QUOTED_RE = re.compile(r"'(?:[^']|'')*'")
+_OVERLOADED_FUNCTIONS = frozenset(
+    {
+        "TO_JSONB",
+        "TO_JSON",
+        "JSONB_BUILD_OBJECT",
+        "JSONB_BUILD_ARRAY",
+        "JSON_BUILD_OBJECT",
+        "COALESCE",
+        "NULLIF",
+        "GREATEST",
+        "LEAST",
+        "FORMAT",
+    }
+)
+_CALLEE_RE = re.compile(r"([A-Za-z_]\w*)\s*$")
 
 
 def _sql_strings(source: str) -> list[tuple[int, str]]:
@@ -704,8 +721,20 @@ def _select_list_spans(sql: str, depth: list[int]) -> list[tuple[int, int]]:
     return spans
 
 
+def _in_overloaded_call(text: str, depth: list[int], position: int) -> bool:
+    """Whether ``position`` is a direct argument of a function in _OVERLOADED_FUNCTIONS."""
+    level = depth[position]
+    opener = position - 1
+    while opener >= 0 and not (text[opener] == "(" and depth[opener] == level - 1):
+        opener -= 1
+    if opener < 0:
+        return False
+    callee = _CALLEE_RE.search(text[:opener])
+    return bool(callee) and callee.group(1).upper() in _OVERLOADED_FUNCTIONS
+
+
 def _untyped_binds(sql: str) -> list[str]:
-    """Bare binds used twice in one statement or sitting in a select list."""
+    """Bare binds used twice in one statement, sitting in a select list or passed to an overloaded function."""
     text = _QUOTED_RE.sub(lambda m: " " * len(m.group()), sql)
     depth, level = [], 0
     for char in text:
@@ -723,7 +752,7 @@ def _untyped_binds(sql: str) -> list[str]:
         if before.endswith("CAST(") or text[bind.end() : bind.end() + 2] == "::":
             continue
         in_select = any(start <= bind.start() < end and depth[bind.start()] == depth[start] for start, end in spans)
-        if counts[bind.group(1)] > 1 or in_select:
+        if counts[bind.group(1)] > 1 or in_select or _in_overloaded_call(text, depth, bind.start()):
             bare.append(bind.group(1))
     return sorted(set(bare))
 
@@ -760,6 +789,21 @@ def test_untyped_bind_heuristic():
     assert _untyped_binds("UPDATE t SET a = :v, b = :v") == ["v"]
     assert _untyped_binds("SELECT 'a :literal' FROM t WHERE x = :x") == []
     assert _untyped_binds("SELECT x::jsonb FROM t") == []
+    # #5335: a single bare bind passed straight to an overloaded function.
+    assert _untyped_binds("UPDATE t SET d = to_jsonb(:d) WHERE id = :id") == ["d"]
+    assert _untyped_binds("UPDATE t SET d = to_json(:d) WHERE id = :id") == ["d"]
+    assert _untyped_binds("UPDATE t SET d = jsonb_build_object('k', :v) WHERE id = :id") == ["v"]
+    assert _untyped_binds("UPDATE t SET d = jsonb_build_array(:v) WHERE id = :id") == ["v"]
+    assert _untyped_binds("UPDATE t SET d = json_build_object('k', :v) WHERE id = :id") == ["v"]
+    assert _untyped_binds("UPDATE t SET n = COALESCE(n, :n) WHERE id = :id") == ["n"]
+    assert _untyped_binds("UPDATE t SET n = nullif(:n, '') WHERE id = :id") == ["n"]
+    assert _untyped_binds("UPDATE t SET n = greatest(n, :n), m = least(m, :m) WHERE id = :id") == ["m", "n"]
+    assert _untyped_binds("UPDATE t SET s = format('%s', :s) WHERE id = :id") == ["s"]
+    assert _untyped_binds("UPDATE t SET d = to_jsonb(CAST(:d AS text)) WHERE id = :id") == []
+    assert _untyped_binds("UPDATE t SET d = jsonb_build_object('k', :v::int) WHERE id = :id") == []
+    assert _untyped_binds("UPDATE t SET n = coalesce((SELECT n FROM u WHERE u.id = :u), 0) WHERE id = :id") == []
+    assert _untyped_binds("UPDATE t SET n = lower(:n) WHERE id = :id") == []
+    assert _untyped_binds("UPDATE t SET n = my_coalesce(:n) WHERE id = :id") == []
     assert _sql_strings('def f():\n    """SELECT :doc"""\n    q = f"UPDATE {t} SET a = :v, b = :v"\n') == [
         (3, "UPDATE x SET a = :v, b = :v")
     ]

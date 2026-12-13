@@ -37,7 +37,7 @@ REST_CARD = {
     "name": "Vertex Triage Agent",
     "description": "Triages an alert.",
     "supportedInterfaces": [
-        {"url": A2A_BASE, "protocolBinding": "HTTP+JSON", "protocolVersion": "0.3"}
+        {"url": A2A_BASE, "protocolBinding": "HTTP+JSON", "protocolVersion": "1.0"}
     ],
     "defaultInputModes": ["text/plain"],
     "defaultOutputModes": ["text/plain"],
@@ -60,7 +60,7 @@ class TestChoosingAnInterface:
         # ``supportedInterfaces``.
         chosen = self._select(REST_CARD)
         assert isinstance(chosen, Selection)
-        assert chosen == Selection(url=A2A_BASE, transport=TRANSPORT_REST, version="0.3")
+        assert chosen == Selection(url=A2A_BASE, transport=TRANSPORT_REST, version="1.0")
 
     def test_json_rpc_wins_when_a_partner_offers_both(self):
         # Preference is OURS, not the card's: this partner says it would
@@ -70,14 +70,14 @@ class TestChoosingAnInterface:
             {
                 "url": f"{ORIGIN}/rest",
                 "preferredTransport": "HTTP+JSON",
-                "protocolVersions": ["0.3"],
+                "protocolVersions": ["1.0"],
                 "additionalInterfaces": [
                     {"url": f"{ORIGIN}/rpc", "transport": "JSONRPC"}
                 ],
             }
         )
         assert chosen == Selection(
-            url=f"{ORIGIN}/rpc", transport=TRANSPORT_JSONRPC, version="0.3"
+            url=f"{ORIGIN}/rpc", transport=TRANSPORT_JSONRPC, version="1.0"
         )
 
     def test_a_binding_we_do_not_speak_gets_its_own_reason(self):
@@ -102,12 +102,12 @@ class TestChoosingAnInterface:
                 _card(
                     supportedInterfaces=[
                         {"url": A2A_BASE, "protocolBinding": spelling,
-                         "protocolVersion": "0.3"}
+                         "protocolVersion": "1.0"}
                     ]
                 )
             )
             assert chosen == Selection(
-                url=A2A_BASE, transport=TRANSPORT_REST, version="0.3"
+                url=A2A_BASE, transport=TRANSPORT_REST, version="1.0"
             ), spelling
 
     def test_a_patch_level_version_is_a_major_minor_match(self):
@@ -118,11 +118,11 @@ class TestChoosingAnInterface:
             _card(
                 supportedInterfaces=[
                     {"url": A2A_BASE, "protocolBinding": "HTTP+JSON",
-                     "protocolVersion": "0.3.0"}
+                     "protocolVersion": "1.0.0"}
                 ]
             )
         )
-        assert chosen == Selection(url=A2A_BASE, transport=TRANSPORT_REST, version="0.3")
+        assert chosen == Selection(url=A2A_BASE, transport=TRANSPORT_REST, version="1.0")
 
     def test_origin_is_checked_before_the_binding(self):
         # A partner offering a REST interface we like, somewhere we never
@@ -133,7 +133,7 @@ class TestChoosingAnInterface:
             {
                 "supportedInterfaces": [
                     {"url": "https://elsewhere.example/a2a",
-                     "protocolBinding": "HTTP+JSON", "protocolVersion": "0.3"}
+                     "protocolBinding": "HTTP+JSON", "protocolVersion": "1.0"}
                 ]
             }
         )
@@ -150,11 +150,11 @@ class TestChoosingAnInterface:
                     {"url": f"{ORIGIN}/new", "protocolBinding": "HTTP+JSON",
                      "protocolVersion": "9.9"},
                     {"url": A2A_BASE, "protocolBinding": "HTTP+JSON",
-                     "protocolVersion": "0.3"},
+                     "protocolVersion": "1.0"},
                 ],
             }
         )
-        assert chosen == Selection(url=A2A_BASE, transport=TRANSPORT_REST, version="0.3")
+        assert chosen == Selection(url=A2A_BASE, transport=TRANSPORT_REST, version="1.0")
 
 
 class TestVerifyingARestCard:
@@ -168,7 +168,7 @@ class TestVerifyingARestCard:
         assert verdict.usability == USABILITY_USABLE
         assert verdict.transport == TRANSPORT_REST
         assert verdict.invocation_url == A2A_BASE
-        assert verdict.agreed_version == "0.3"
+        assert verdict.agreed_version == "1.0"
 
     @pytest.mark.asyncio
     async def test_applying_it_records_the_binding_beside_the_endpoint(self):
