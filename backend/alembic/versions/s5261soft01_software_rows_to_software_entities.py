@@ -226,7 +226,8 @@ def upgrade() -> None:
             elif plan["action"] == "cpe":
                 conn.execute(
                     sa.text(
-                        "UPDATE organization_software SET cpe_override = :cpe, cpe = :cpe, cpe_state = 'override', "
+                        "UPDATE organization_software SET cpe_override = CAST(:cpe AS VARCHAR), "
+                        "cpe = CAST(:cpe AS VARCHAR), cpe_state = 'override', "
                         "updated_at = now() WHERE id = :id AND cpe_override = '' AND cpe = ''"
                     ),
                     {"id": plan["software_id"], "cpe": plan["cpe"]},
@@ -267,9 +268,10 @@ def downgrade() -> None:
         conn.execute(
             sa.text(
                 "INSERT INTO inventory_entries (id, organization_id, kind, position, name, data, created_at, "
-                "updated_at) SELECT :id, :org, 'software', :position, :name, CAST(:data AS JSONB), now(), now() "
-                "WHERE NOT EXISTS (SELECT 1 FROM inventory_entries WHERE organization_id = :org "
-                "AND kind = 'software' AND position = :position)"
+                "updated_at) SELECT CAST(:id AS UUID), CAST(:org AS UUID), 'software', CAST(:position AS INTEGER), "
+                "CAST(:name AS VARCHAR), CAST(:data AS JSONB), now(), now() "
+                "WHERE NOT EXISTS (SELECT 1 FROM inventory_entries WHERE organization_id = CAST(:org AS UUID) "
+                "AND kind = 'software' AND position = CAST(:position AS INTEGER))"
             ),
             {
                 "id": str(uuid.uuid4()),
