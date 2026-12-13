@@ -28,7 +28,7 @@ import { REPOSITORY_MODE_LABELS, TicketBehaviorDialog } from "./TicketBehaviorDi
 /** The anchor the fleet's Ticketing row and the Response tab link to. */
 export const TICKET_BEHAVIORS_ANCHOR = "ticket-behaviors";
 
-const TicketGlyph = ({ className }: { className?: string }) => <Icon name="ticket" size={16} className={className} aria-hidden />;
+const TicketGlyph = ({ className }: { className?: string }) => <Icon name="refresh-cw" size={16} className={className} aria-hidden />;
 
 /** The dialog state: closed, a new team behaviour, or the behaviour edited. */
 type Editing = { kind: "closed" } | { kind: "new" } | { kind: "edit"; behavior: TicketBehavior };

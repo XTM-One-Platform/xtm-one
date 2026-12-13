@@ -18,7 +18,7 @@ import { useGroups } from "@/hooks/api/useGroupApi";
 import { useIntegrationElements, useIntegrations } from "@/hooks/api/useIntegrationApi";
 import { type RepositoryMode, type TicketBehavior, type TicketBehaviorFields, useSaveTicketBehavior } from "@/hooks/api/useTicketBehaviorsApi";
 import { useFormatter } from "@/i18n";
-import { isSupportedRecordType, TICKETING_PROJECT_ELEMENT, ticketingSyncOf } from "@/lib/organization-profile";
+import { cleanTicketingSync, isSupportedRecordType, TICKETING_PROJECT_ELEMENT, ticketingSyncOf } from "@/lib/organization-profile";
 import { CasesTicketingSync } from "@/pages/settings/CasesTicketingSync";
 import {
   type TicketingRefusal,
@@ -122,6 +122,7 @@ export function TicketBehaviorDialog({ behavior, takenTeams, open, onClose, onSa
       project: provider === "github" ? "" : draft.project.trim(),
       repository: provider === "github" && draft.repository_mode === "fixed" ? draft.repository.trim() : "",
       repository_mode: provider === "github" ? draft.repository_mode : "fixed",
+      sync: cleanTicketingSync(draft.sync),
     };
     setFailure("");
     save.mutate(
