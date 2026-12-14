@@ -63,27 +63,45 @@ class Routed:
     assets: list[AssetFacts] = field(default_factory=list)
 
 
-def target_for(behaviors: TicketBehaviors, asset: AssetFacts) -> tuple[Behavior | None, str]:
-    """The one behaviour *asset* routes to and why: its owning team's configured behaviour, else the Default."""
-    if asset.owner_group:
-        owned = behaviors.for_team(asset.owner_group)
-        if owned is not None and owned.configured:
-            return owned, "owner"
+def _team_behavior(behaviors: TicketBehaviors, group_id: str) -> Behavior | None:
+    """The configured behaviour of the team *group_id*, else ``None``."""
+    owned = behaviors.for_team(group_id) if group_id else None
+    return owned if owned is not None and owned.configured else None
+
+
+def target_for(
+    behaviors: TicketBehaviors, asset: AssetFacts, case_owner_group: str = ""
+) -> tuple[Behavior | None, str]:
+    """The one behaviour *asset* routes to and why: its owning team's configured behaviour, else the Default.
+
+    #5541: an asset whose owner has no configured behaviour (or no owner at all) falls back to the
+    behaviour of the case owner's team, *case_owner_group*, before the Default.
+    """
+    owned = _team_behavior(behaviors, asset.owner_group)
+    if owned is not None:
+        return owned, "owner"
+    by_case = _team_behavior(behaviors, case_owner_group)
+    if by_case is not None:
+        return by_case, "case_owner"
     return behaviors.default(), "default"
 
 
-def route(behaviors: TicketBehaviors, assets: Sequence[AssetFacts]) -> list[Routed]:
+def route(behaviors: TicketBehaviors, assets: Sequence[AssetFacts], case_owner_group: str = "") -> list[Routed]:
     """The behaviours a case's *assets* route to, each with its assets, in first-routed order (one ticket each).
 
-    A case with no asset (an exposure on no listed member) takes the Default alone. An
-    asset no behaviour takes (no team behaviour and an empty Default) is left out.
+    A case with no asset (an exposure on no listed member) takes the case owner team's behaviour
+    (#5541), else the Default alone. An asset no behaviour takes (no team behaviour and an empty
+    Default) is left out.
     """
     if not assets:
+        by_case = _team_behavior(behaviors, case_owner_group)
+        if by_case is not None:
+            return [Routed(by_case, "case_owner")]
         default = behaviors.default()
         return [Routed(default, "default")] if default is not None else []
     out: dict[str, Routed] = {}
     for asset in assets:
-        chosen, reason = target_for(behaviors, asset)
+        chosen, reason = target_for(behaviors, asset, case_owner_group)
         if chosen is None:
             continue
         routed = out.setdefault(chosen.id, Routed(chosen, reason))
@@ -529,6 +547,12 @@ class GitHubIssuesAdapter:
 
     async def comment(self, key: str, text: str) -> None:
         await self._call("post", f"{self._issue_path(key)}/comments", f"comment on {key}", json={"body": text})
+
+    async def add_labels(self, key: str, labels: Sequence[str]) -> None:
+        """Add *labels* to the issue *key*, its own labels kept (#5541: a ticket adopted onto a case)."""
+        wanted = [label for label in dict.fromkeys(labels) if label]
+        if wanted:
+            await self._call("post", f"{self._issue_path(key)}/labels", f"label {key}", json={"labels": wanted})
 
     async def attach(self, key: str, filename: str, text: str) -> None:
         """GitHub issues take no file through the API: the CSV is a comment, cut to the comment limit."""

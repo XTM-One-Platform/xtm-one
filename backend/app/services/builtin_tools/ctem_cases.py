@@ -2254,6 +2254,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             return {"relink_key": key}
         return {"recreate": True} if recreate else {}
 
+    def _move_args(move_to: str, adopt_url: str) -> dict[str, Any]:
+        """The move or adopt argument of sync_one (#5541), only when asked: a plain sync passes none."""
+        if move_to:
+            return {"move_to": move_to}
+        return {"adopt_url": adopt_url} if adopt_url else {}
+
     async def _sync_ticket(
         case_id: str,
         create: bool = False,
@@ -2261,6 +2267,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         recreate: bool = False,
         steps: Any = None,
         detach: bool = False,
+        move_to: str = "",
+        adopt_url: str = "",
     ) -> str:
         """#917 slice 4: the Mobilization role works the ticket through the sync layer only.
 
@@ -2271,6 +2279,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         """
         if detach and (create or recreate or str(relink_key or "").strip()):
             return "Refused: detach goes alone, without create, relink_key or recreate."
+        moving = str(move_to or "").strip()
+        adopting = str(adopt_url or "").strip()
+        if (moving or adopting) and (
+            (moving and adopting) or detach or create or recreate or str(relink_key or "").strip()
+        ):
+            return "Refused: move_to and adopt_url each go alone, without create, relink_key, recreate or detach."
         from app.core.config import settings as app_settings
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
@@ -2309,7 +2323,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     return _dump(answer)
                 # #2901: the daily cap and the policy bind an agent's create (a recreate too, #3174), unless a
                 # person answered the case's Mobilize decision. #5149: no create_on rule, any case stage.
-                opens = bool(create) or (bool(recreate) and not str(relink_key or "").strip())
+                # #5541: a move opens the new team's ticket as a create does.
+                opens = bool(create) or bool(moving) or (bool(recreate) and not str(relink_key or "").strip())
                 by_person = opens and await ctem_ticketing.mobilize_answered(db, shown[0].id)
                 # #2947: the chosen option's preconditions go into the ticket the create or recreate opens.
                 preconditions = await ctem_ticketing.remediation_preconditions(db, shown[0].id) if opens else []
@@ -2325,6 +2340,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     by_person=by_person,
                     preconditions=preconditions,
                     steps=plan,
+                    **_move_args(moving, adopting),
                     **_relink_args(relink_key, recreate),
                 )
                 await db.commit()
@@ -3753,20 +3769,18 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="sync_ctem_case_ticket",
-            description=("Create (Mobilize gate), sync, relink/recreate or detach a CTEM ticket."),
+            description=("Create (Mobilize gate), sync, relink/recreate, detach, move_to or adopt_url a CTEM ticket."),
             input_schema={
                 "type": "object",
                 "properties": {
                     "case_id": {"type": "string"},
-                    "create": {"type": "boolean", "description": "First ticket."},
+                    "create": {"type": "boolean"},
                     "relink_key": {"type": "string"},
                     "recreate": {"type": "boolean"},
                     "detach": {"type": "boolean"},
-                    "steps": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "Approved steps, in order (create/recreate).",
-                    },
+                    "move_to": {"type": "string"},
+                    "adopt_url": {"type": "string"},
+                    "steps": {"type": "array", "items": {"type": "string"}},
                 },
                 "required": ["case_id"],
             },
