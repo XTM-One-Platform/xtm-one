@@ -140,6 +140,13 @@ _NO_COLLECTOR_SOURCE = (
     "so there is nothing to read."
 )
 
+_NO_BOUND_COLLECTOR = (
+    "Expectation {expectation_id} is scored through its agent rows, and no "
+    "collector bound to a security platform could be listed to read their "
+    "traces. Pass source_id (the collector id a target_results row lists), or "
+    "locate the row with inject_id + target_id + target_type."
+)
+
 
 def _collector_sources(row: dict[str, Any]) -> list[tuple[str, str]]:
     """The ``(sourceId, label)`` of each collector result on an expectation row.
@@ -276,22 +283,57 @@ async def _find_row(
     return row, None
 
 
+def _collector_ref(value: Any) -> str:
+    """A collector id from a ``security_platform_collectors`` entry (an id or an object)."""
+    if isinstance(value, dict):
+        value = value.get("collector_id") or value.get("id")
+    return str(value or "").strip()
+
+
 async def _probe_collectors(base_url: str, headers: dict[str, str]) -> tuple[list[tuple[str, str]] | None, str | None]:
-    """The collectors a traces read can address, when the row is not located.
+    """The collectors a traces read can address, when the row names none.
 
     The traces endpoint resolves the collector's security platform, so only a
-    collector bound to one can hold traces.
+    collector bound to one can hold traces. ``GET /api/collectors`` answers a
+    ``CollectorOutput``, which does not carry that binding (#5538): it is read
+    from ``GET /api/security_platforms``, whose ``security_platform_collectors``
+    lists the collectors managing each platform; the collector list gives the
+    names. A collector entry that still carries ``collector_security_platform``
+    (an older OpenAEV) is kept as bound.
     """
     resp, err = await _api(base_url, headers, "get", "/api/collectors", "list collectors")
     if err or resp is None:
         return None, err
-    sources = []
+    names: dict[str, str] = {}
+    bound: list[str] = []
     for c in resp.json() or []:
-        if not isinstance(c, dict) or not c.get("collector_security_platform"):
+        if not isinstance(c, dict):
             continue
         cid = str(c.get("collector_id") or "").strip()
-        if cid:
-            sources.append((cid, str(c.get("collector_name") or cid)))
+        if not cid:
+            continue
+        names[cid] = str(c.get("collector_name") or cid)
+        if c.get("collector_security_platform"):
+            bound.append(cid)
+    sp_resp, sp_err = await _api(base_url, headers, "get", "/api/security_platforms", "list security platforms")
+    if sp_err or sp_resp is None:
+        if not bound:
+            return None, sp_err
+    else:
+        for sp in sp_resp.json() or []:
+            if not isinstance(sp, dict):
+                continue
+            for ref in sp.get("security_platform_collectors") or []:
+                cid = _collector_ref(ref)
+                if cid:
+                    bound.append(cid)
+                    names.setdefault(cid, str(sp.get("asset_name") or cid))
+    seen: set[str] = set()
+    sources = []
+    for cid in bound:
+        if cid not in seen:
+            seen.add(cid)
+            sources.append((cid, names.get(cid, cid)))
     return sources, None
 
 
@@ -350,6 +392,8 @@ async def _traces_answer(
                     f"{expectation_id}. Pass source_id (the collector id a "
                     f"target_results row lists), {locators}."
                 )
+        if not sources and row is not None and _scored_through_leaves(row):
+            return _NO_BOUND_COLLECTOR.format(expectation_id=expectation_id)
         if not sources:
             return _NO_COLLECTOR_SOURCE.format(expectation_id=expectation_id)
 

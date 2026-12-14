@@ -221,6 +221,80 @@ async def test_traces_with_exercise_id_on_an_asset_row_probes_the_collectors(
     assert "Suspicious LSASS access" in result.content
 
 
+async def test_traces_with_exercise_id_on_an_asset_row_reads_the_binding_from_security_platforms(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#5538 reopened: ``GET /api/collectors`` answers a ``CollectorOutput``.
+
+    That output carries no ``collector_security_platform``, so the probe read
+    the binding from ``GET /api/security_platforms`` (``security_platform_collectors``)
+    and the asset row read through exercise_id answers the collector's trace,
+    as the inject/target locator and source_id do.
+    """
+    asset_row = {
+        "inject_expectation_id": "x1",
+        "inject_expectation_type": "DETECTION",
+        "inject_expectation_status": "SUCCESS",
+        "inject_expectation_score": 100,
+        "inject_expectation_asset": "asset-1",
+        "inject_expectation_agent": None,
+        "inject_expectation_results": [],
+        "target_id": "asset-1",
+    }
+    fake = _RoutedApi(
+        {
+            _EXERCISE_EXPECTATIONS: [asset_row],
+            "/api/collectors": [
+                {"collector_id": "c-edr", "collector_name": "Microsoft Defender", "collector_type": "defender"},
+                {"collector_id": "c-internal", "collector_name": "Built-in", "collector_type": "internal"},
+            ],
+            "/api/security_platforms": [
+                {
+                    "asset_id": "sp1",
+                    "asset_name": "Microsoft Defender",
+                    "security_platform_type": "EDR",
+                    "security_platform_collectors": ["c-edr"],
+                },
+                {"asset_id": "sp2", "asset_name": "Manual", "security_platform_collectors": []},
+            ],
+            _TRACES: lambda p: [_TRACE] if p.get("sourceId") == "c-edr" else [],
+        }
+    )
+    result = await _traces(monkeypatch, fake, exercise_id="e1")
+    assert not result.is_error, result.content
+    assert "No collector scored" not in result.content
+    assert [c["params"] for c in fake.traces_calls()] == [{"injectExpectationId": "x1", "sourceId": "c-edr"}]
+    assert "Alert evidence (1)" in result.content
+    assert "Source Microsoft Defender (c-edr)" in result.content
+
+
+async def test_traces_with_exercise_id_on_an_asset_row_without_bound_collector_names_the_locators(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An asset row no listed collector can read never answers "No collector scored"."""
+    asset_row = {
+        "inject_expectation_id": "x1",
+        "inject_expectation_type": "DETECTION",
+        "inject_expectation_score": 100,
+        "inject_expectation_asset": "asset-1",
+        "inject_expectation_agent": None,
+        "inject_expectation_results": [],
+    }
+    fake = _RoutedApi(
+        {
+            _EXERCISE_EXPECTATIONS: [asset_row],
+            "/api/collectors": [{"collector_id": "c-edr", "collector_name": "Microsoft Defender"}],
+            "/api/security_platforms": [],
+        }
+    )
+    result = await _traces(monkeypatch, fake, exercise_id="e1")
+    assert not result.is_error, result.content
+    assert fake.traces_calls() == []
+    assert "No collector scored" not in result.content
+    assert "scored through its agent rows" in result.content
+    assert "source_id" in result.content
+
+
 async def test_traces_with_exercise_id_on_a_manual_only_leaf_makes_no_traces_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
