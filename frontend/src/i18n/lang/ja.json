@@ -23214,6 +23214,7 @@
   "Confirmed on {date}: OpenCRQ prices {lifetime} of sensitivity against a decryption horizon of {horizon}.": "{date} に確定: OpenCRQ は解読までの期間 {horizon} に対し秘密保持期間 {lifetime} で算定します。",
   "Confirmed: OpenCRQ prices {lifetime} of sensitivity against a decryption horizon of {horizon}.": "確定済み: OpenCRQ は解読までの期間 {horizon} に対し秘密保持期間 {lifetime} で算定します。",
   "{count, plural, one {# data store not mapped} other {# data stores not mapped}}": "{count, plural, other {未対応のデータストア # 件}}",
+  "These data stores match no asset of this case. Add them to the asset inventory, or rename the matching asset, and the next read maps them.": "これらのデータストアは、このケースのどの資産にも対応していません。資産インベントリに追加するか、対応する資産の名前を変更すると、次回の読み取りで対応付けられます。",
   "Recorded the data context": "データコンテキストを記録しました",
   "Single-turn": "シングルターン",
   "Agent trajectories": "エージェントのトラジェクトリ",
