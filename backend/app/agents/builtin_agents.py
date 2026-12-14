@@ -2769,6 +2769,19 @@ CTEM_OPERATOR_LEARNING_RULE = (
     "says so."
 )
 
+#: How every CTEM agent keeps its learned skills under the cap (#5437): a full skill
+#: loses every later lesson, so a size answer is consolidated and the lesson retried.
+CTEM_LEARNED_SKILL_CONSOLIDATION_RULE = (
+    "\n- Keep learned skills small: a learned skill (yours or the organization's operator decisions) "
+    "holds durable lessons, never a run log or a diary of what a run did. When a record_learned_lesson "
+    "answer says near_cap, or a lesson is not written because the skill would pass its size limit, "
+    "consolidate in the same turn: merge the largest related sections into one with mode revise, or "
+    "drop an obsolete or duplicate one with mode remove (the answer lists the sections, largest first), "
+    "then call record_learned_lesson again once with the same lesson. Never end the run on that "
+    "answer and never keep the lesson only in your memory. If the second call is still not written, "
+    "say so in your result: the lesson, its scope and the skill size."
+)
+
 #: The guardrails every seeded CTEM agent carries (#1837, gap ctem-seed-agent-hygiene):
 #: facts the agent decides with, never a gate, an approval card or a refusal inside a run.
 _CTEM_SEED_GUARDRAILS_BASE = """\
@@ -2781,7 +2794,7 @@ what could not be read is said, never filled in.
 about how the organization runs its loop (what to propose, recommend, skip or route, and to whom) \
 is an organization lesson that applies to the later cases it covers.
 """
-CTEM_SEED_GUARDRAILS = _CTEM_SEED_GUARDRAILS_BASE + CTEM_OPERATOR_LEARNING_RULE
+CTEM_SEED_GUARDRAILS = _CTEM_SEED_GUARDRAILS_BASE + CTEM_OPERATOR_LEARNING_RULE + CTEM_LEARNED_SKILL_CONSOLIDATION_RULE
 
 for _ctem_agent in BUILTIN_AGENTS:
     if "ctem" in (_ctem_agent.get("tags") or []):
