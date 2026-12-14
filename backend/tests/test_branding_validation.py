@@ -42,6 +42,8 @@ def _data_url(mime: str, nbytes: int) -> str:
         ("platform_og_image", _data_url("image/jpeg", 128)),
         ("platform_og_image", "https://cdn.example.com/og.png"),
         ("platform_og_image", "http://example.com/og.png"),
+        # platform_logo took over the dropped platform_logo_url (#5257): it accepts a URL too.
+        ("platform_logo", "https://cdn.example.com/logo.png"),
     ],
     ids=[
         "logo_data_url",
@@ -49,6 +51,7 @@ def _data_url(mime: str, nbytes: int) -> str:
         "og_image_data_url",
         "og_image_https_url",
         "og_image_http_url",
+        "logo_https_url",
     ],
 )
 def test_validate_branding_image_accepts(field: str, value: str) -> None:
@@ -58,8 +61,7 @@ def test_validate_branding_image_accepts(field: str, value: str) -> None:
 @pytest.mark.parametrize(
     ("field", "value", "match"),
     [
-        # platform_og_image-only: data URL still required for non-og fields
-        ("platform_logo", "https://cdn.example.com/logo.png", "data URL"),
+        # The favicon still requires a data URL
         ("platform_favicon", "https://cdn.example.com/favicon.ico", "data URL"),
         # Unsupported MIME
         ("platform_logo", _data_url("image/bmp", 32), "unsupported MIME"),
@@ -79,7 +81,6 @@ def test_validate_branding_image_accepts(field: str, value: str) -> None:
         ("platform_og_image", "ftp://example.com/x.png", "data URL"),
     ],
     ids=[
-        "logo_rejects_url",
         "favicon_rejects_url",
         "bad_mime",
         "svg_rejected",

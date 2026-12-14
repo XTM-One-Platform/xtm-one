@@ -7731,7 +7731,7 @@ _BRANDING_IMAGE_FIELD_TO_KIND: dict[str, str] = {
     "platform_og_image": "og-image",
 }
 
-# Cap for absolute-URL branding values (currently only ``platform_og_image``).
+# Cap for absolute-URL branding values (``platform_logo`` and ``platform_og_image``).
 _BRANDING_URL_MAX_LEN = 2048
 
 _HEX_COLOR_RE = _branding_re.compile(
