@@ -15969,6 +15969,8 @@
   "Answer by {date}": "{date} までに回答",
   "Answer differently": "別の回答をする",
   "Answer sent": "回答を送信しました",
+  "Sending your answer: {option}.": "回答を送信しています: {option}。",
+  "Sending your answer.": "回答を送信しています。",
   "The work item is back with its agent, with your answer.": "作業項目はあなたの回答とともにエージェントに戻りました。",
   "Failed to send the answer": "回答を送信できませんでした",
   "Try again, or reload the item if it changed.": "もう一度お試しください。項目が変更された場合は再読み込みしてください。",
