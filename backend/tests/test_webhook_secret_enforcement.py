@@ -183,6 +183,7 @@ def assignments_client(monkeypatch):
         id=uuid.uuid4(),
         user_id=fake_user.id,
         is_company_managed=False,
+        is_builtin=False,
         name="Agent",
     )
 
@@ -1158,7 +1159,7 @@ async def test_builder_update_assignment_ensures_secret_on_trigger_edit(
     db = _BuilderSeqDb([])
     _builder_env(db, _make_viewer(user_id=caller_id))
 
-    async def _load_writable(_db, _uid, _assignment_uuid, *, action="modify", written=frozenset()):
+    async def _load_writable(_db, _uid, _assignment_uuid, *, action="modify", written=frozenset(), trigger_config=None):
         return assignment, agent, None
 
     monkeypatch.setattr(
@@ -1190,7 +1191,7 @@ async def test_builder_update_without_trigger_edit_never_flips_legacy(
     db = _BuilderSeqDb([])
     _builder_env(db, _make_viewer(user_id=caller_id))
 
-    async def _load_writable(_db, _uid, _assignment_uuid, *, action="modify", written=frozenset()):
+    async def _load_writable(_db, _uid, _assignment_uuid, *, action="modify", written=frozenset(), trigger_config=None):
         return assignment, agent, None
 
     monkeypatch.setattr(

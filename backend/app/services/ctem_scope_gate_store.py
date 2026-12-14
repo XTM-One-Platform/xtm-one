@@ -1368,6 +1368,8 @@ async def _with_remote_software(
     software (#2523), the CVEs' fixed versions when a versionless match needs them (#2829),
     then the CVEs' scores when the policy needs them (#2631)."""
     kw = {"remote": remote, "release": release, "reuse_failure": reuse_failure}
+    # #5383: the evidence hosts past the profile's capped asset list, read from the inventory records first.
+    facts = await _with_evidence_inventory(db, row, facts, profile)
     facts = await _with_cve_software(db, row, facts, profile, primary_assets, **kw)
     # #4409: a bulk prefetch stops between the steps of a row too: the local work around each bounded
     # read (the resolve, the credential lookup) carried one row seconds past the read deadline.
@@ -1380,6 +1382,115 @@ async def _with_remote_software(
     if _read_deadline_passed():
         return facts
     return await _with_cve_scores(db, row, facts, profile, **kw)
+
+
+#: #5383: the evidence host values one signal reads from the inventory records at most, and the records answered.
+EVIDENCE_INVENTORY_VALUES_MAX = 200
+EVIDENCE_INVENTORY_ROWS_MAX = 400
+
+
+async def _with_evidence_inventory(
+    db: AsyncSession, row: CtemSignal, facts: gate.SignalFacts, profile: Any
+) -> gate.SignalFacts:
+    """#5383: *facts* with the inventory records its evidence hosts name past the profile's capped asset list.
+
+    The profile holds at most ``PROFILE_ASSET_CAP`` assets; an evidence host past it was matched neither as an
+    asset nor as unmatched, so its case left out its own origin host. Read only when the list is capped, with one
+    keyed query over the hosts the profile does not hold (by name, hostname, FQDN or IP), never the whole
+    inventory. An unreadable store leaves *facts* as they are (``evidence_inventory`` ``None``: skipped).
+    """
+    if profile is None or not isinstance(facts, gate.SignalFacts) or facts.evidence_inventory is not None:
+        return facts
+    if not gate.profile_assets_capped(profile):
+        return facts
+    values = gate.evidence_hosts_past_cap(profile, facts)
+    # #5387 review: the MACs and external references (#3509) no profile asset carries are read too.
+    macs, refs = gate.evidence_identities_past_cap(profile, facts)
+    if not values and not macs and not refs:
+        return replace(facts, evidence_inventory=())
+    # A value past this bound reads as unmatched here; _drop_inventory_held then takes off what the inventory holds.
+    values = values[:EVIDENCE_INVENTORY_VALUES_MAX]
+    macs = macs[:EVIDENCE_INVENTORY_VALUES_MAX]
+    refs = refs[:EVIDENCE_INVENTORY_VALUES_MAX]
+    org = row.organization_id
+    key = (
+        "evidence-inventory",
+        org,
+        tuple(sorted(gate.stable_key(v) for v in values)),
+        tuple(sorted(macs)),
+        tuple(sorted(gate.stable_key(v) for v in refs)),
+    )
+    try:
+        found = await _session_cached(
+            db, key, lambda: _evidence_inventory_rows(db, org, values, macs=macs, references=refs)
+        )
+    except Exception:
+        logger.warning("CTEM gate: evidence hosts of %s not read from the inventory", row.id, exc_info=True)
+        return facts
+    return replace(facts, evidence_inventory=tuple(found))
+
+
+async def _evidence_inventory_rows(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    values: list[str],
+    *,
+    macs: list[str] | tuple[str, ...] = (),
+    references: list[str] | tuple[str, ...] = (),
+) -> list[Any]:
+    """#5383: the asset records *values* name (name key, or a hostname, FQDN or IP identifier), as profile rows.
+
+    #5387 review: also the records *macs* (normalised, a ``mac`` identifier) or *references* (the record's
+    external id) identify, the identity evidence the gate matches in-profile (#3509).
+    """
+    from sqlalchemy import or_, tuple_
+
+    from app.models.organization_asset_record import OrganizationAssetIdentifier, OrganizationAssetRecord
+    from app.services.inventory.asset_identity import normalize_identifier
+    from app.services.inventory.asset_records import record_row
+    from app.services.organization.profile import AssetEntry
+
+    names = list(dict.fromkeys(k for k in (" ".join(str(v).split()).casefold()[:200] for v in values) if k))
+    pairs = list(
+        dict.fromkeys(
+            (kind, key)
+            for v in values
+            for kind in ("hostname", "fqdn", "ip")
+            if (key := normalize_identifier(kind, gate.stable_key(v) or v))
+        )
+    )
+    pairs += [("mac", m) for m in dict.fromkeys(macs) if m and ("mac", m) not in pairs]
+    external_ids = list(dict.fromkeys(v for r in references for v in (str(r).strip(), gate.stable_key(r)) if v))
+    record = OrganizationAssetRecord
+    ident = OrganizationAssetIdentifier
+    named: list[Any] = [record.name_key.in_(names)] if names else []
+    if pairs:
+        held = select(ident.record_id).where(
+            ident.organization_id == organization_id, tuple_(ident.kind, ident.value).in_(pairs)
+        )
+        named.append(record.id.in_(held))
+    if external_ids:
+        named.append(record.external_id.in_(external_ids))
+    if not named:
+        return []
+    async with db.begin_nested():
+        rows = list(
+            (
+                await db.execute(
+                    select(record)
+                    .where(record.organization_id == organization_id, or_(*named))
+                    .order_by(record.name_key, record.id)
+                    .limit(EVIDENCE_INVENTORY_ROWS_MAX)
+                )
+            ).scalars()
+        )
+    out: list[Any] = []
+    for found in rows:
+        try:
+            out.append(AssetEntry.model_validate({k: v for k, v in record_row(found).items() if k != "software"}))
+        except ValueError:
+            continue  # a record a newer release wrote with a field this one does not know
+    return out
 
 
 def _read_deadline_passed() -> bool:

@@ -57,6 +57,7 @@ from typing import Any
 from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
 from app.agents.gate_answered import gate_answered_assignment
 from app.services import opencrq_job_events
+from app.services.builtin_tool_wiring import seed_selection
 
 ORCHESTRATOR = "opencrq-risk-desk-orchestrator"
 REGISTER_ANALYST = "opencrq-register-analyst"
@@ -239,7 +240,7 @@ RISK_BUDGET_DESK_AGENTS: list[dict[str, Any]] = [
         "temperature": 0.2,
         "tags": ["builtin", "opencrq", "risk", "fleet", "risk-budget-desk"],
         "platform_targets": _TARGETS,
-        "builtin_tool_ids": ["work_items", "shared_state", "generate_file"],
+        **seed_selection(sub_suites=("work_items", "shared_state", "generate_file")),
         "integration_template_bindings": ["opencrq"],
         "handover_agent_slugs": list(_DELEGATES),
         "handover_type_slugs": dict.fromkeys(_DELEGATES, "delegate"),
@@ -257,7 +258,7 @@ RISK_BUDGET_DESK_AGENTS: list[dict[str, Any]] = [
         "icon": "TrendingUp",
         "output_schema": _REGISTER_SCHEMA,
         "tags": ["builtin", "opencrq", "risk", "fleet"],
-        "builtin_tool_ids": ["shared_state"],
+        **seed_selection(sub_suites=("shared_state",)),
     },
     {
         **_ROLE_BASE,
@@ -285,7 +286,7 @@ RISK_BUDGET_DESK_AGENTS: list[dict[str, Any]] = [
         "icon": "BarChart3",
         "output_schema": _BOARD_SCHEMA,
         "tags": ["builtin", "opencrq", "risk", "fleet"],
-        "builtin_tool_ids": ["shared_state", "generate_file"],
+        **seed_selection(sub_suites=("shared_state", "generate_file")),
     },
 ]
 

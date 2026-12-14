@@ -1092,11 +1092,13 @@ def test_notification_verification_follows_the_stored_switch(env):
 def test_teams_channel_notifications_follow_the_same_stored_switch(env):
     from app.channels import teams
 
-    legacy = {"changeType": "created", "subscriptionId": "sub-x", "clientState": "copilot_team-1"}
-    assert teams._notification_verdict(None, legacy, "team-1") == ("unverified", "no_record")
-    assert teams.verification_required() is False  # acted on, as before
+    derivable = {"changeType": "created", "subscriptionId": "sub-x", "clientState": "copilot_team-1"}
+    # No legacy (#5257): a derivable clientState without a record is refused whatever the switch says.
+    assert teams._notification_verdict(None, derivable, "team-1") == ("refused", "")
+    assert teams.verification_required() is False
     so.publish_stored({"integration_notifications_require_verification": True})
     assert teams.verification_required() is True
+    assert teams._notification_verdict(None, derivable, "team-1") == ("refused", "")
     env("INTEGRATION_NOTIFICATIONS_REQUIRE_VERIFICATION", "false")  # the variable wins
     assert teams.verification_required() is False
 

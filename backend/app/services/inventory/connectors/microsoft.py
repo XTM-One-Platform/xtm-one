@@ -29,6 +29,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -346,6 +348,42 @@ VULNERABILITIES_URL = f"{MDE_BASE}/machines/SoftwareVulnerabilitiesByMachine?pag
 MAX_VULNERABILITY_ROWS = 2_000_000
 
 
+#: #5380: a KB article id as Defender writes it (``KB5034441``, or the bare number ``5034441``).
+_KB_ID = re.compile(r"^(?:kb)?(\d{6,8})$", re.IGNORECASE)
+#: #5380: a text that is a version and nothing else (``122.0.2365.80``, ``v1.0.1``, ``2:1.1.1w-0ubuntu1``).
+_VERSION_ONLY = re.compile(r"^v?\d+(?:[.\-_+~:][0-9A-Za-z]+)+$")
+
+
+def defender_fixed_version(entry: Mapping[str, Any]) -> str:
+    """#5380: the fixed version of one export row: a KB id, or the update when it is a version; else ``""`` (pure).
+
+    For third-party software Defender writes the vendor advisory's sentence in
+    ``recommendedSecurityUpdate``; that text is kept as ``recommended_update`` and never read as a version.
+    """
+    from app.services.ctem_fixed_version import parse_version
+
+    for key in ("recommendedSecurityUpdateId", "fixingKbId", "recommendedSecurityUpdate"):
+        text = _text(entry.get(key), 100)
+        kb = _KB_ID.match(text)
+        if kb and (key != "recommendedSecurityUpdate" or text.lower().startswith("kb")):
+            return f"KB{kb.group(1)}"
+    update = _text(entry.get("recommendedSecurityUpdate"), 100)
+    if _VERSION_ONLY.match(update) and parse_version(update) is not None:
+        return update
+    return ""
+
+
+def defender_cvss(value: Any) -> float | None:
+    """#5380: the export's ``cvssScore`` as a CVSS base score (0 excluded, at most 10), else ``None`` (pure)."""
+    if isinstance(value, bool):
+        return None
+    try:
+        score = float(value)
+    except (TypeError, ValueError):
+        return None
+    return score if 0 < score <= 10 else None
+
+
 def defender_vulnerabilities_by_machine(
     entries: list[dict[str, Any]], machines: dict[str, dict[str, Any]], *, keep_unlisted: bool = False
 ) -> dict[str, list[dict[str, Any]]]:
@@ -382,12 +420,13 @@ def defender_vulnerabilities_by_machine(
             "version": _text(entry.get("softwareVersion"), 100),
             "severity": _text(entry.get("vulnerabilitySeverityLevel"), 40),
             "exploitability": _text(entry.get("exploitabilityLevel"), 60),
-            "recommended_update": _text(
-                entry.get("recommendedSecurityUpdate")
-                or entry.get("fixingKbId")
-                or entry.get("recommendedSecurityUpdateId"),
-                200,
-            ),
+            # #5380: the update Defender names, as it names it (a KB title, a vendor advisory's sentence).
+            "recommended_update": _text(entry.get("recommendedSecurityUpdate"), 200),
+            "fixed_version": defender_fixed_version(entry),
+            "fix_available": entry.get("securityUpdateAvailable")
+            if isinstance(entry.get("securityUpdateAvailable"), bool)
+            else None,
+            "cvss": defender_cvss(entry.get("cvssScore")),
             "first_seen": _seen(entry.get("firstSeenTimestamp")),
             "last_seen": _seen(entry.get("lastSeenTimestamp")),
             "device_id": machine,

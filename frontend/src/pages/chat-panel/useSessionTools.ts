@@ -122,7 +122,7 @@ export function useSessionTools({ agentId, conversation, createdHere }: UseSessi
   const { data: mcpServers } = useMCPServers();
   // Never a workspace's own knowledge base: it reaches a turn through the workspace.
   const { data: knowledgeBases } = useBindableKnowledgeBases();
-  const { offeredInChat, canonicalIds: canonicalBuiltinIds, isReady: builtinToolsReady } = useBuiltinTools();
+  const { offeredInChat, isReady: builtinToolsReady } = useBuiltinTools();
 
   const [builtinIds, setBuiltinIds] = useState<string[]>([]);
   const [customToolIds, setCustomToolIds] = useState<string[]>([]);
@@ -324,8 +324,7 @@ export function useSessionTools({ agentId, conversation, createdHere }: UseSessi
       sessionIntegrationIds: integrationIds,
       sessionMCPServerIds: mcpServerIds,
       sessionKBIds: kbIds,
-      // A former id in the session toggles as its group's chip.
-      onToggleBuiltin: (id: string) => setBuiltinIds((prev) => toggleArrayItem(canonicalBuiltinIds(prev), id)),
+      onToggleBuiltin: (id: string) => setBuiltinIds((prev) => toggleArrayItem(prev, id)),
       onToggleCustomTool: (id: string) => setCustomToolIds((prev) => toggleArrayItem(prev, id)),
       onToggleIntegration: (id: string) => setIntegrationIds((prev) => toggleArrayItem(prev, id)),
       onToggleMCPServer: (id: string) => setMcpServerIds((prev) => toggleArrayItem(prev, id)),

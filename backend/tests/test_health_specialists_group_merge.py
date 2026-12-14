@@ -40,13 +40,13 @@ def _migration():
     return module
 
 
-def test_no_retired_id_is_a_group_or_an_alias():
-    from app.services.builtin_tool_aliases import is_former_builtin_id
+def test_no_retired_id_is_a_group_or_a_wiring_key():
+    from app.services.builtin_tool_wiring import sub_suite_group
 
     group_ids = {group.id for group in BUILTIN_TOOL_GROUPS}
     for retired in _RETIRED:
         assert retired not in group_ids
-        assert not is_former_builtin_id(retired)
+        assert sub_suite_group(retired) is None
 
 
 def test_the_internal_group_keeps_every_function_the_retired_groups_granted():

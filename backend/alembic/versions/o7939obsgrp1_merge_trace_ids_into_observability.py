@@ -2,7 +2,7 @@
 
 Built-in tools consolidation, stage 2b PR 4. ``inspect_my_traces`` and
 ``inspect_agent_traces`` become the ``observability`` group; the former ids
-stay accepted as [DEPRECATED] aliases (``app.services.builtin_tool_aliases``),
+stay accepted as [DEPRECATED] aliases (``app.core.migration_builtin_fold`` (frozen; the runtime refuses former ids since #5257)),
 so this migration only rewrites stored rows into the canonical form:
 
 - ``agents.builtin_tool_ids`` / ``assignments.builtin_tool_ids`` (when the
@@ -82,7 +82,7 @@ def _write(conn, table: str, row_id, ids, allowed, has_ids: bool) -> None:
 
 
 def upgrade() -> None:
-    from app.services.builtin_tool_aliases import canonical_builtin_selection
+    from app.core.migration_builtin_fold import canonical_builtin_selection
 
     conn = op.get_bind()
     for table in _TABLES:
@@ -98,7 +98,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    from app.services.builtin_tool_aliases import runtime_builtin_tool_ids
+    from app.core.migration_builtin_fold import runtime_builtin_tool_ids
 
     conn = op.get_bind()
     for table in _TABLES:

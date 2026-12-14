@@ -188,17 +188,16 @@ def builtin_suite_tools(suite: str) -> tuple[str, ...]:
     Not the right set for deciding whether a suite is WIRED for an agent -
     that is :func:`builtin_tool_witnesses`.
 
-    A [DEPRECATED] former id (``builtin_tool_aliases``) is no
-    catalog key since its group took its place; it still names exactly the
-    functions it granted, so an agent row or an assignment that carries one
-    is read the way the runtime wires it.
+    An internal sub-suite key (``builtin_tool_wiring.GROUP_SUB_SUITES``) is
+    no catalog key; it names the functions it wires, so the runtime's wiring
+    keys are read the way they are wired.
     """
-    from app.services.builtin_tool_aliases import alias_scoped_functions
+    from app.services.builtin_tool_wiring import sub_suite_functions
 
     listed = _index().suite_tools.get(suite)
     if listed is not None:
         return listed
-    return alias_scoped_functions(suite)
+    return sub_suite_functions(suite)
 
 
 def builtin_suite_catalog() -> dict[str, tuple[str, ...]]:

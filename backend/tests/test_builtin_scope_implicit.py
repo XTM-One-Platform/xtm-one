@@ -21,7 +21,7 @@ from app.services.builtin_allowed_tools import (
     record_person_scope,
     with_implicit_scope,
 )
-from app.services.builtin_tool_aliases import fold_builtin_selection, platform_scoped_groups
+from app.services.builtin_tool_wiring import seed_selection
 from app.services.fleets import grant_group_functions
 
 _NEW = "fixture_new_platform_tool"
@@ -45,18 +45,17 @@ def test_marker_round_trip_drops_the_key_when_empty() -> None:
     assert implicit_scope_groups(None) == []
 
 
-def test_a_former_id_fold_marks_the_group_it_scopes() -> None:
-    agent = _agent(["fleets"], None, {})
-    assert fold_builtin_selection(agent)
-    assert agent.builtin_tool_ids == ["platform"]
-    assert agent.builtin_allowed_tools and agent.builtin_allowed_tools.get("platform")
-    assert implicit_scope_groups(agent.config) == ["platform"]
+def test_a_seed_scoped_to_a_sub_suite_marks_the_group_it_scopes() -> None:
+    selection = seed_selection(sub_suites=("fleets",))
+    assert selection["builtin_tool_ids"] == ["platform"]
+    assert selection["builtin_allowed_tools"] and selection["builtin_allowed_tools"].get("platform")
+    assert selection["implicit_builtin_scope"] == ["platform"]
 
 
-def test_a_list_a_person_named_is_not_marked() -> None:
-    assert platform_scoped_groups({"platform": ["list_agents"]}, {"platform": ["list_agents"]}) == []
-    assert platform_scoped_groups({"fleets": ["list_fleets"]}, {"platform": ["list_fleets"]}) == []
-    assert platform_scoped_groups(None, {"platform": ["list_fleets"]}) == ["platform"]
+def test_a_list_a_definition_names_is_not_marked() -> None:
+    assert seed_selection(allowed={"platform": ["list_agents"]})["implicit_builtin_scope"] == []
+    assert seed_selection(sub_suites=("fleets",), allowed={"platform": ["list_fleets"]})["implicit_builtin_scope"] == []
+    assert seed_selection(("platform",), sub_suites=("fleets",))["builtin_allowed_tools"] is None
 
 
 def test_a_fleet_grant_marks_a_group_it_adds_scoped_only() -> None:

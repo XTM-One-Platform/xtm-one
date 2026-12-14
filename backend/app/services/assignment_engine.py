@@ -3216,7 +3216,7 @@ async def _activation_check_executor(
     """The agent's tools an activation check may call, as the run would build them.
 
     The built-in coordination tools the agent holds (the ``coordination``
-    group or its former ids ``work_items`` / ``shared_state``), then - only when the
+    group), then - only when the
     check's tool is not among them - the integration tools of the bindings the
     run resolves for its person (``resolve_run_integration_bindings``),
     read-only bindings and the enforced Scope(s) applied; when the tool is
@@ -3225,7 +3225,7 @@ async def _activation_check_executor(
     for a check.
     """
     from app.services.assignment_activation_check import resolve_check_tool, withheld_for_check
-    from app.services.builtin_tool_aliases import runtime_builtin_tool_ids
+    from app.services.builtin_tool_wiring import builtin_wiring_keys
     from app.services.email_signature_settings import SIGNATURE_CONTEXT_KEY
     from app.services.integration_credentials import unavailable_integration_reasons
     from app.services.integration_live_writes import LIVE_WRITES_CONTEXT_KEY, live_writes_overrides
@@ -3238,10 +3238,10 @@ async def _activation_check_executor(
 
     composite = CompositeToolExecutor()
     file_owner_id = _resolve_run_file_owner_id(run) or ""
-    # The ids the run wires from: a merged group (``coordination``) expands
-    # into the former ids its allow list keeps, as the run's own tools do.
+    # The keys the run wires from: ``coordination`` adds the sub-suites its
+    # allow list keeps (``builtin_tool_wiring``), as the run's own tools do.
     builtin_ids = set(
-        runtime_builtin_tool_ids(agent.builtin_tool_ids or [], getattr(agent, "builtin_allowed_tools", None))
+        builtin_wiring_keys(agent.builtin_tool_ids or [], getattr(agent, "builtin_allowed_tools", None))
     )
     # The person the run acts for is an administrator: the check reads past
     # every governor's narrowing, as the run's own tools do (#2161).
@@ -4088,7 +4088,7 @@ async def _ended_elsewhere(
         await db.execute(
             select(AssignmentRun.status, AssignmentRun.trigger_context)
             .where(AssignmentRun.id == run.id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             .execution_options(autoflush=False)
         )
     ).all()
@@ -5351,7 +5351,7 @@ async def execute_assignment_run(
         _run_replay = None
         if _resuming:
             from app.services import schedule_overlap
-            from app.services.builtin_tool_aliases import runtime_builtin_tool_ids as _resume_builtin_ids
+            from app.services.builtin_tool_wiring import builtin_wiring_keys as _resume_builtin_ids
             from app.services.code_interpreter import code_interpreter_callable
             from app.services.turn_checkpoint import file_reader_callable
 
@@ -5858,7 +5858,7 @@ async def execute_assignment_run(
                 await db.execute(
                     select(AssignmentRun.trigger_payload)
                     .where(AssignmentRun.id == run.id)
-                    .with_for_update()
+                    .with_for_update(key_share=True)
                     .execution_options(autoflush=False)
                 )
             ).scalar_one_or_none()
@@ -7019,11 +7019,10 @@ async def execute_assignment_run(
             agent_builtin_tool_ids: list[str] = ensure_deck_tools(
                 list(agent.builtin_tool_ids or [])
             )
-            # A merged group wires under the ids it had before the merge, and a
-            # former id under its group (``builtin_tool_aliases``).
-            from app.services.builtin_tool_aliases import runtime_builtin_tool_ids
+            # A group wired function by function adds its sub-suite keys (``builtin_tool_wiring``).
+            from app.services.builtin_tool_wiring import builtin_wiring_keys
 
-            agent_builtin_tool_ids = runtime_builtin_tool_ids(
+            agent_builtin_tool_ids = builtin_wiring_keys(
                 agent_builtin_tool_ids, getattr(agent, "builtin_allowed_tools", None)
             )
 
@@ -7517,7 +7516,7 @@ async def execute_assignment_run(
 
             if "agent_builder" in agent_builtin_tool_ids:
                 from app.models.user import User as _ActingUser
-                from app.services.builtin_tool_aliases import caller_may_run
+                from app.services.builtin_tool_wiring import caller_may_run
                 from app.services.builtin_tools import (
                     build_agent_builder_tool,
                     build_evaluation_tools,
@@ -12280,7 +12279,7 @@ async def _fold_into_queued_run(
             AssignmentRun.trigger_context[event_coalescing.CONTEXT_KEY].as_string() == coalesce_key,
         )
         .order_by(AssignmentRun.created_at.asc())
-        .with_for_update()
+        .with_for_update(key_share=True)
     )
     if not debounced:
         query = query.limit(1)
@@ -12357,7 +12356,7 @@ async def _split_batch_run(db: AsyncSession, assignment: Assignment, run: Assign
         await db.execute(
             select(AssignmentRun.trigger_payload)
             .where(AssignmentRun.id == run.id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             .execution_options(autoflush=False)
         )
     ).scalar_one_or_none()
@@ -12423,7 +12422,7 @@ async def _join_waiting_batch(
         )
         .order_by(AssignmentRun.created_at.desc())
         .limit(1)
-        .with_for_update()
+        .with_for_update(key_share=True)
     )
     run = result.scalar_one_or_none()
     if run is None:
@@ -12473,7 +12472,7 @@ async def _merge_into_waiting_turn(
         )
         .order_by(AssignmentRun.created_at.desc())
         .limit(1)
-        .with_for_update()
+        .with_for_update(key_share=True)
     )
     run = result.scalar_one_or_none()
     if run is None:

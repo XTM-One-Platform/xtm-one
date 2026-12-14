@@ -75,9 +75,8 @@ from app.services.assignment_pause import (
     mark_schedule_resumed,
     pause_assignment,
 )
-from app.services.builtin_allowed_tools import with_implicit_scope
+from app.services.builtin_allowed_tools import validate_builtin_tool_ids, with_implicit_scope
 from app.services.builtin_customer_layer import seed_keeps_field, seed_keeps_model
-from app.services.builtin_tool_aliases import canonical_builtin_selection, platform_scoped_groups
 from app.services.kb_helpers import bump_kb_revision, reset_changed_document
 from app.services.skill_versioning import version_skill_if_changed
 
@@ -340,13 +339,10 @@ def _sync_agent_fields(
         # model: the deployment's own lightweight model, which no seed can name.
         agent.llm_model_source = data.get("llm_model_source")
     agent.tool_deny_list = data.get("tool_deny_list") or []
-    # Stored canonical (#1837): a [DEPRECATED] former id of a definition is written as its
-    # group, scoped to the functions the former id granted, so a seeded agent reads as
-    # the builder shows it and grants exactly what it granted before.
-    agent.builtin_tool_ids, agent.builtin_allowed_tools = canonical_builtin_selection(
-        data.get("builtin_tool_ids") or [], data.get("builtin_allowed_tools")
-    )
-    agent.builtin_tool_ids = agent.builtin_tool_ids or []
+    # Current group ids only (#5257): a definition naming anything else fails the seed
+    # (and ``tests/test_seed_builtin_ids_5257.py``), never a silent fold.
+    agent.builtin_tool_ids = validate_builtin_tool_ids(data.get("builtin_tool_ids") or [])
+    agent.builtin_allowed_tools = data.get("builtin_allowed_tools") or None
     # Template-bound providers and their read-only set are seeded defaults of
     # the customer layer (#914): once a person set one, the seed leaves it.
     if not seed_keeps_field(agent, "integration_template_bindings"):
@@ -373,10 +369,9 @@ def _sync_agent_fields(
     agent.skip_llm = data.get("skip_llm", False)
     # Per-agent runtime config (generic JSON blob for engine-level behaviour)
     agent.config = data.get("config") or None
-    # A group the canonical fold scoped while the definition named no list for it is a
-    # list the platform wrote (#2327, as ``fold_builtin_selection`` marks it, #39): the
-    # functions later releases add to the group reach the agent.
-    implicit = platform_scoped_groups(data.get("builtin_allowed_tools"), agent.builtin_allowed_tools)
+    # A group a definition scopes to sub-suites (``builtin_tool_wiring.seed_selection``) is a
+    # list the platform wrote (#2327, #39): the functions later releases add to it reach the agent.
+    implicit = list(data.get("implicit_builtin_scope") or [])
     if implicit:
         agent.config = with_implicit_scope(agent.config, add=implicit)
     # Memory tiers
@@ -830,7 +825,8 @@ async def seed_builtin_assignments(
     # agents we seed assignments for; built-in agents are read-only for
     # non-admins, so this won't touch user-authored automations elsewhere.
     # A fleet orchestrator's weekly health check (#11700) and its answer listener (#1406) are not seed rows:
-    # the fleet service owns it, so it is never removed as stale here.
+    # the fleet service owns it, so it is never removed as stale here. Nor is an operator's
+    # own assignment on a built-in agent (#5350, ``Assignment.operator_added``).
     from app.services.fleets import FLEET_HEALTH_ASSIGNMENT_NAMES
 
     removed = 0
@@ -844,6 +840,7 @@ async def seed_builtin_assignments(
             select(Assignment).where(
                 Assignment.agent_id == agent.id,
                 Assignment.name.notin_(names),
+                Assignment.operator_added.is_not(True),
             )
         )
         for stale in stale_res.scalars().all():

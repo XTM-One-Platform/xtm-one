@@ -63,6 +63,7 @@ from app.channels.router import (
 )
 from app.channels.teams_graph_verdict import (
     _BatchDecision,
+    _compatible_client_state,
     _grace_open,
     _issued_client_state,
     _lifecycle_notification_proven,
@@ -2706,12 +2707,6 @@ def _prune_replaced_subscriptions(record: dict) -> bool:
 
 # Why a notification was acted on without proving its subscription, as logged.
 _UNVERIFIED_REASONS = {
-    "no_record": "its channel has no subscription record, and it carries the value subscriptions were created "
-    "with before 2026-07-02",
-    "unreadable_record": "its channel's subscription record cannot be read, and it carries the value "
-    "subscriptions were created with before 2026-07-02",
-    "derivable_client_state": "it carries the value subscriptions were created with before 2026-07-02, "
-    "not under the subscription id recorded for its channel",
     "subscription_not_matched": "it carries its channel's clientState under another subscription id or tenant",
     "unreadable_client_state": "its channel's clientState cannot be decrypted (a SECRET_KEY change), and it "
     "names the subscription recorded for the channel",
@@ -2755,7 +2750,7 @@ async def _graph_notification_accepted(notif: dict, team_id: str, channel_id: st
     redis = await redis_client()
     raw = await redis.get(_subscription_key(team_id, channel_id))
     record = _read_subscription_record(raw) if raw else None
-    verdict, reason = _notification_verdict(record, notif, team_id, recorded=bool(raw))
+    verdict, reason = _notification_verdict(record, notif, team_id)
     if verdict == "proven":
         return True
     if verdict == "unverified" and not verification_required():
@@ -2777,7 +2772,7 @@ async def _replace_channel_subscription(
     tenant_id: str,
     graph_token: str,
 ) -> bool:
-    """Replace a subscription whose clientState is derivable or unreadable; whether anything changed.
+    """Replace a subscription whose clientState is not recorded or unreadable; whether anything changed.
 
     Its clientState cannot be changed and no second subscription can exist
     beside it, so it is deleted first: if that fails, nothing changes and the
@@ -2826,9 +2821,7 @@ class GraphNotificationHealth:
     monitored: int
     #: How many of the monitored channels were read (at most ``_HEALTH_MAX_CHANNELS``).
     checked: int
-    #: Subscriptions created with the derivable ``copilot_{team_id}`` value.
-    derivable: int
-    #: Records that cannot be read, or whose clientState cannot be decrypted.
+    #: Records that cannot be read, record no clientState, or whose clientState cannot be decrypted.
     unreadable: int
     #: Monitored channels with no subscription record.
     missing: int
@@ -2847,7 +2840,7 @@ async def graph_notification_health() -> GraphNotificationHealth:
     redis = await redis_client()
     channels = sorted(await redis.smembers("teams:priv_ch_subs"))
     checked = [key for key in channels if ":" in key][:_HEALTH_MAX_CHANNELS]
-    derivable = unreadable = missing = 0
+    unreadable = missing = 0
     for start in range(0, len(checked), 200):
         chunk = checked[start : start + 200]
         raws = await redis.mget([_subscription_key(*key.split(":", 1)) for key in chunk])
@@ -2857,9 +2850,7 @@ async def graph_notification_health() -> GraphNotificationHealth:
                 continue
             record = _read_subscription_record(raw)
             state = _record_state(record, key.split(":", 1)[0]) if record is not None else "unprovable"
-            if state == "legacy":
-                derivable += 1
-            elif state == "unprovable":
+            if state == "unprovable":
                 unreadable += 1
     marker = await redis.hgetall(UNVERIFIED_NOTIFICATIONS_KEY) or {}
     try:
@@ -2870,7 +2861,6 @@ async def graph_notification_health() -> GraphNotificationHealth:
     return GraphNotificationHealth(
         monitored=len(channels),
         checked=len(checked),
-        derivable=derivable,
         unreadable=unreadable,
         missing=missing,
         unverified=unverified,
@@ -4099,16 +4089,20 @@ async def _maintain_channel_subscription(
         # Graph cannot change a clientState: only how it is stored changes.
         record["client_state_enc"] = encrypt_value(record.pop("client_state"))
         await _write_subscription_record(redis, sub_key, record)
-    elif state != "current" and verification_required():
+    elif state != "current" and (verification_required() or _compatible_client_state(record, team_id) == ""):
+        # A record that holds no usable clientState compares with nothing: its
+        # notifications are refused in every mode, so keeping it only keeps the
+        # channel on catch-ups. Replaced whatever the setting is (#5257).
         if await _replace_channel_subscription(
             redis, sub_key, record, team_id, channel_id, tenant_id, graph_token
         ):
             return actions + 1
         # It could not be deleted, so no other can exist: it keeps notifying,
         # and the next pass tries again.
-    # Otherwise a derivable or unreadable clientState is kept and renewed as
-    # before: deleting the subscription could silence the channel if Graph
-    # then refused the new one.
+    # Otherwise a clientState that can no longer be decrypted is kept and
+    # renewed: its notifications are still acted on by the recorded
+    # subscription id, and deleting it could silence the channel if Graph then
+    # refused the new one.
     sub_id = record.get("subscription_id")
     if not (isinstance(sub_id, str) and sub_id):
         return actions  # names no subscription to renew: it expires with its record

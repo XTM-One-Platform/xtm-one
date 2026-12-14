@@ -1,9 +1,9 @@
-"""The client-credentials grant, and its binding to exactly one exposure.
+"""The client-credentials grant, and its binding to the ``oauth_a2a`` integration.
 
 The token endpoint serves ``authorization_code`` and ``refresh_token``
 alongside it. This grant is deliberately narrow - a
-client that did not come from an exposure is refused even if it asks for the
-grant, because A2A partner credentials have a different lifecycle from the
+client that is not an ``oauth_a2a`` integration's credential is refused even
+if it asks for the grant (the per-exposure credential is gone, #5257), because A2A partner credentials have a different lifecycle from the
 DCR-registered clients the authorization-code flow serves.
 
 Every rejection returns the SAME ``invalid_client``: distinguishing "no such
@@ -28,16 +28,13 @@ class _Client:
         *,
         secret_hash="h",  # noqa: S107 - placeholder, not a credential
         grants=None,
-        exposure_id=None,
         integration_id=None,
     ):
         self.client_id = "a2a-abc"
         self.client_secret_hash = secret_hash
         self.grant_types = grants if grants is not None else ["client_credentials"]
-        # The two partner-credential shapes: an exposure's (the older
-        # per-agent flow) and an ``oauth_a2a`` integration's (one partner,
-        # every agent binding it). A client carries one or the other.
-        self.a2a_exposure_id = exposure_id
+        # The one partner-credential shape: an ``oauth_a2a`` integration's
+        # (one partner, every agent binding it). No exposure shape (#5257).
         self.a2a_integration_id = integration_id
 
 
@@ -62,6 +59,28 @@ class _DB:
 
     async def execute(self, _s):
         return _Result(self._r.pop(0) if self._r else None)
+
+
+@pytest.fixture(autouse=True)
+def _reachable_from_the_queue(monkeypatch):
+    """The integration's reachable exposures are the next queued answer: an
+    exposure stands for one live agent binding it, ``None`` for none."""
+    from app.a2a import exposure as expo_mod
+    from app.a2a import refusals
+
+    async def _reachable(db, _iid, _provider):
+        found = (await db.execute(None)).scalar_one_or_none()
+        return [found] if found is not None else []
+
+    async def _no_owner(_db, _iid):
+        return None
+
+    async def _no_refusal_log(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(expo_mod, "resolvable_exposures_for_integration", _reachable)
+    monkeypatch.setattr(a2a_grants, "_integration_owner", _no_owner)
+    monkeypatch.setattr(refusals, "note_refusal", _no_refusal_log)
 
 
 @pytest.fixture
@@ -129,27 +148,26 @@ class TestRejections:
         assert r.status_code == 401
 
     async def test_wrong_secret(self, bad_bcrypt):
-        exposure = _Exposure()
-        client = _Client(exposure_id=exposure.id)
+        client = _Client(integration_id=uuid.uuid4())
         r = await a2a_grants.handle_client_credentials(DATA, _DB([client]))
         assert r.status_code == 401
 
     async def test_client_without_the_grant(self, ok_bcrypt):
-        client = _Client(grants=["authorization_code"], exposure_id=uuid.uuid4())
+        client = _Client(grants=["authorization_code"], integration_id=uuid.uuid4())
         r = await a2a_grants.handle_client_credentials(DATA, _DB([client]))
         assert r.status_code == 401
 
     async def test_non_a2a_client_is_refused(self, ok_bcrypt):
         """A DCR-registered MCP client must not be able to use this grant."""
         r = await a2a_grants.handle_client_credentials(
-            DATA, _DB([_Client(exposure_id=None)])
+            DATA, _DB([_Client()])
         )
         assert r.status_code == 401
 
     async def test_revoked_exposure_revokes_the_credential(self, ok_bcrypt):
         """There is no separate credential-revocation step to forget: the
         exposure lookup filters revoked rows, so the token simply stops."""
-        client = _Client(exposure_id=uuid.uuid4())
+        client = _Client(integration_id=uuid.uuid4())
         r = await a2a_grants.handle_client_credentials(DATA, _DB([client, None]))
         assert r.status_code == 401
 
@@ -157,8 +175,8 @@ class TestRejections:
         bodies = set()
         for results in (
             [None],
-            [_Client(exposure_id=None)],
-            [_Client(exposure_id=uuid.uuid4()), None],
+            [_Client()],
+            [_Client(integration_id=uuid.uuid4()), None],
         ):
             r = await a2a_grants.handle_client_credentials(DATA, _DB(results))
             bodies.add(bytes(r.body))
@@ -169,7 +187,7 @@ class TestSuccess:
     async def test_token_is_issued_for_a_live_bound_exposure(self, ok_bcrypt):
         run_as_user = uuid.uuid4()
         exposure = _Exposure(run_as_user_id=run_as_user)
-        client = _Client(exposure_id=exposure.id)
+        client = _Client(integration_id=uuid.uuid4())
         r = await a2a_grants.handle_client_credentials(DATA, _DB([client, exposure]))
         assert r.status_code == 200
         import json
@@ -189,7 +207,7 @@ class TestSuccess:
         run_as_user = uuid.uuid4()
         exposure = _Exposure(run_as_user_id=run_as_user)
         r = await a2a_grants.handle_client_credentials(
-            DATA, _DB([_Client(exposure_id=exposure.id), exposure])
+            DATA, _DB([_Client(integration_id=uuid.uuid4()), exposure])
         )
         token = json.loads(r.body)["access_token"]
         claims = jwt.decode(
@@ -200,7 +218,7 @@ class TestSuccess:
     async def test_response_is_not_cacheable(self, ok_bcrypt):
         exposure = _Exposure(run_as_user_id=uuid.uuid4())
         r = await a2a_grants.handle_client_credentials(
-            DATA, _DB([_Client(exposure_id=exposure.id), exposure])
+            DATA, _DB([_Client(integration_id=uuid.uuid4()), exposure])
         )
         assert r.headers.get("cache-control") == "no-store"
 
@@ -209,7 +227,7 @@ class TestSuccess:
 
         exposure = _Exposure(run_as_user_id=uuid.uuid4())
         r = await a2a_grants.handle_client_credentials(
-            DATA, _DB([_Client(exposure_id=exposure.id), exposure])
+            DATA, _DB([_Client(integration_id=uuid.uuid4()), exposure])
         )
         assert json.loads(r.body)["scope"] == a2a_tokens.A2A_TOKEN_SCOPE
 
@@ -238,7 +256,7 @@ class TestTheTokenCannotLeaveTheA2ASurface:
 
         exposure = _Exposure(run_as_user_id=uuid.uuid4())
         r = await a2a_grants.handle_client_credentials(
-            DATA, _DB([_Client(exposure_id=exposure.id), exposure])
+            DATA, _DB([_Client(integration_id=uuid.uuid4()), exposure])
         )
         return decode_access_token(json.loads(r.body)["access_token"])
 
@@ -271,7 +289,7 @@ class TestTheTokenCannotLeaveTheA2ASurface:
 
         exposure = _Exposure(run_as_user_id=uuid.uuid4())
         r = await a2a_grants.handle_client_credentials(
-            DATA, _DB([_Client(exposure_id=exposure.id), exposure])
+            DATA, _DB([_Client(integration_id=uuid.uuid4()), exposure])
         )
         token = json.loads(r.body)["access_token"]
         with pytest.raises(HTTPException) as exc:
@@ -279,7 +297,7 @@ class TestTheTokenCannotLeaveTheA2ASurface:
         assert exc.value.status_code == 401
         assert exc.value.detail == "Invalid token type"
 
-    async def test_the_a2a_surface_accepts_only_its_own_token_kind(self):
+    async def test_the_a2a_surface_accepts_only_its_own_token_kind(self, monkeypatch):
         """And the converse. Both tokens here are bound to the right exposure
         and carry the right ``client_id``, so the ONLY thing separating them is
         the kind - which is what makes this a real check rather than a
@@ -288,7 +306,12 @@ class TestTheTokenCannotLeaveTheA2ASurface:
         from app.api.v1 import a2a_server
 
         exposure = _Exposure(run_as_user_id=uuid.uuid4())
-        client = _Client(exposure_id=exposure.id)
+        client = _Client(integration_id=uuid.uuid4())
+
+        async def _covers(_db, _client, _exposure):
+            return True
+
+        monkeypatch.setattr(a2a_server, "_client_covers_exposure", _covers)
 
         a2a_token = a2a_tokens.create_a2a_access_token(
             str(exposure.run_as_user_id), client_id=client.client_id

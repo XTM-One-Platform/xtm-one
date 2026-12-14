@@ -143,6 +143,7 @@ from app.tools.base import (
     ToolCall,
     ToolDefinition,
     ToolResult,
+    finalizing_after,
     inlined_user_message_file_ids,
 )
 
@@ -961,6 +962,33 @@ async def _load_pipeline_tool_unbound(
     return None
 
 
+def _turn_tool_call_names(messages: list[ChatMessage], trace_ctx: dict[str, Any] | None) -> list[str]:
+    """The tool calls of a turn, one name per call, for its FINALIZE step (#5381).
+
+    Read from the turn's log and from its trace's ledger, each name counted the
+    larger number of times the two hold it: a compaction or a prune may have
+    dropped calls from the log, and a turn with no trace has only its log.
+    """
+    from collections import Counter
+
+    logged: Counter[str] = Counter(
+        call.name for message in messages for call in (message.tool_calls or []) if getattr(call, "name", None)
+    )
+    traced: Counter[str] = Counter()
+    try:
+        traced.update(
+            str(call.get("name") or "")
+            for call in ledger_from_trace(trace_ctx).get("calls") or []
+            if call.get("kind") == "tool" and call.get("name")
+        )
+    except Exception:  # the ledger is a second witness: an unreadable one leaves the log's count
+        logger.warning("Pipeline FINALIZE: the turn's ledger was not read", exc_info=True)
+    names: list[str] = []
+    for name in dict.fromkeys([*logged, *traced]):
+        names.extend([name] * max(logged[name], traced[name]))
+    return names
+
+
 def _build_native_structured_output(
     llm: "BaseLLMProvider",
     schema: dict,
@@ -1517,13 +1545,13 @@ def _add_platform_builder_tools(
     account (``owner_writing``) gets them as in a chat with the agent.
     *caller_is_admin*: the person the turn acts for is an administrator. A
     function of the platform group only an administrator may run
-    (``builtin_tool_aliases.PLATFORM_ADMIN_FUNCTIONS``) is wired for them
+    (``builtin_tool_wiring.PLATFORM_ADMIN_FUNCTIONS``) is wired for them
     alone (Sam's decision 2): anyone else is never offered it.
     *agent_id*: the agent the turn runs, which the improvement tools compare
     with the Platform Health principal's own. *run_id*: the delegated run the turn
     works in, whose Platform Health cycle books what the Platform Health tools spend.
     """
-    from app.services.builtin_tool_aliases import caller_may_run
+    from app.services.builtin_tool_wiring import caller_may_run
     from app.services.health.identity import health_acts_alone
 
     actor_id, read_only = _platform_builder_actor(user_id)
@@ -2955,7 +2983,7 @@ async def run_agent_chat(
             async with _adopt_session() as _sdb:
                 _run = (
                     await _sdb.execute(
-                        select(AssignmentRun).where(AssignmentRun.id == run_uuid).with_for_update()
+                        select(AssignmentRun).where(AssignmentRun.id == run_uuid).with_for_update(key_share=True)
                     )
                 ).scalar_one_or_none()
                 if _run is None or not adoptable_parent_run(
@@ -4706,11 +4734,10 @@ async def run_agent_chat(
         from app.services.builtin_tools import ensure_deck_tools
 
         agent_builtin_tool_ids = ensure_deck_tools(agent_builtin_tool_ids)
-        # A merged group wires under the ids it had before the merge, and a
-        # former id under its group (``builtin_tool_aliases``).
-        from app.services.builtin_tool_aliases import runtime_builtin_tool_ids
+        # A group wired function by function adds its sub-suite keys (``builtin_tool_wiring``).
+        from app.services.builtin_tool_wiring import builtin_wiring_keys
 
-        agent_builtin_tool_ids = runtime_builtin_tool_ids(
+        agent_builtin_tool_ids = builtin_wiring_keys(
             agent_builtin_tool_ids, getattr(agent, "builtin_allowed_tools", None)
         )
         if getattr(agent, "is_sandbox", False):
@@ -4994,7 +5021,7 @@ async def run_agent_chat(
                     *build_user_admin_tools(user_id=user_id, caller_is_admin=_caller_admin, agent_name=agent.name)
                 )
             # No CTEM tool of any kind for a person with no CTEM right (#2441): the
-            # built-in CTEM agents' tools and the ctem group (former ctem_read / ctem_repair ids, #2443).
+            # built-in CTEM agents' tools and the ctem group (#2443).
             from app.services import ctem_access as _ctem_access
 
             _ctem_ok = await _ctem_access.wires_ctem(user_id)
@@ -9018,7 +9045,9 @@ async def run_agent_chat(
                                     "source": "pipeline",
                                 }
                             )
-                        _fin_result = await _fin_exec.execute_tool(_fin_call)
+                        # The step reads what the turn really called (#5381).
+                        with finalizing_after(_turn_tool_call_names(messages, trace_ctx)):
+                            _fin_result = await _fin_exec.execute_tool(_fin_call)
                         if _effective_on_event:
                             await _effective_on_event(
                                 {

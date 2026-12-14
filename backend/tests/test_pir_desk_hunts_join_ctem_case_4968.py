@@ -63,7 +63,12 @@ def test_the_orchestrator_holds_the_case_subset_of_the_ctem_group_only():
     agent = _orchestrator()
     # #5222: the signal write rides the signals tile, the case read the ctem tile.
     assert {"signals", "ctem"} <= set(agent["builtin_tool_ids"])
-    assert agent["builtin_allowed_tools"] == {"signals": ["record_ctem_signal"], "ctem": ["get_ctem_case"]}
+    allowed = agent["builtin_allowed_tools"]
+    assert allowed["signals"] == ["record_ctem_signal"]
+    assert allowed["ctem"] == ["get_ctem_case"]
+    # #5257: the coordination and files sub-suites are written as platform-scoped lists of their groups.
+    assert set(allowed) == {"signals", "ctem", "coordination", "files"}
+    assert set(agent["implicit_builtin_scope"]) == {"coordination", "files"}
 
 
 def test_the_desk_link_field_is_the_one_the_case_fold_reads():

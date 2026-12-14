@@ -984,6 +984,78 @@ async def read_sentinelone(token: str, *, client: Any = None) -> ScannerRead:
 
 #: Machines asked for identity at most: a device of the export past it is kept with the export's own name.
 DEFENDER_MACHINES = 100_000
+#: #5380: the distinct CVEs of one Defender read scored with CISA KEV and FIRST EPSS, and the CVEs per EPSS call.
+MAX_SCORED_CVES = 5_000
+EPSS_BATCH = 100
+
+
+async def _json(http: Any, url: str) -> Any:
+    """The JSON body of a GET on *url*, ``None`` on any failure (#5380; never raises).
+
+    Redirects followed and the platform User-Agent sent per request, as the Vulnerability Intelligence
+    reader asks the same feeds, so a CDN redirect or a default-UA refusal never leaves the scores unknown.
+    """
+    from app.integrations.http import PLATFORM_USER_AGENT
+
+    try:
+        resp = await http.get(
+            url,
+            headers={"Accept": "application/json", "User-Agent": PLATFORM_USER_AGENT},
+            follow_redirects=True,
+        )
+        return resp.json() if getattr(resp, "status_code", 0) == 200 else None
+    except Exception as exc:  # a score source that fails leaves the scores unknown, never the read
+        logger.info("CVE score read failed: %s", type(exc).__name__)
+        return None
+
+
+async def kev_and_epss(http: Any, cves: Sequence[str]) -> tuple[frozenset[str] | None, dict[str, float]]:
+    """#5380: the CVEs in CISA KEV (``None``: catalog unread) and the FIRST EPSS of *cves* (never raises).
+
+    The sources the Vulnerability Intelligence integration reads, so a Defender finding carries the KEV and EPSS
+    a GitHub advisory carries; a source that does not answer leaves its scores unknown.
+    """
+    from urllib.parse import quote
+
+    from app.integrations.providers.vuln_intel import EPSS_BASE, KEV_FEED_URL
+
+    asked = list(dict.fromkeys(c for c in cves if _CVE.match(c)))[:MAX_SCORED_CVES]
+    if not asked:
+        return None, {}
+    feed = await _json(http, KEV_FEED_URL)
+    listed = (feed or {}).get("vulnerabilities") if isinstance(feed, dict) else None
+    kev = (
+        frozenset(str((e or {}).get("cveID") or "").upper() for e in listed if isinstance(e, dict))
+        if isinstance(listed, list)
+        else None
+    )
+    epss: dict[str, float] = {}
+    for start in range(0, len(asked), EPSS_BATCH):
+        body = await _json(http, f"{EPSS_BASE}?cve={quote(','.join(asked[start : start + EPSS_BATCH]))}")
+        if not isinstance(body, dict):
+            break  # EPSS unreachable: the rest is not asked
+        for row in body.get("data") or []:
+            row = row if isinstance(row, dict) else {}
+            try:
+                score = float(str(row.get("epss")))
+            except ValueError:
+                continue
+            if 0 <= score <= 1:
+                epss[str(row.get("cve") or "").upper()] = score
+    return kev, epss
+
+
+def with_cve_scores(
+    records: dict[str, list[dict[str, Any]]], kev: frozenset[str] | None, epss: Mapping[str, float]
+) -> None:
+    """#5380: each Defender record gets ``kev`` (when the catalog was read) and ``epss`` (when scored), in place."""
+    for items in records.values():
+        for record in items:
+            cve = str(record.get("cve_id") or "").upper()
+            if kev is not None:
+                record["kev"] = cve in kev
+            if cve in epss:
+                record["epss"] = epss[cve]
 
 
 async def read_defender(token: str, *, client: Any = None) -> ScannerRead:
@@ -1021,6 +1093,9 @@ async def read_defender(token: str, *, client: Any = None) -> ScannerRead:
             return result
         result.rows = len(entries)
         result.records = mde.defender_vulnerabilities_by_machine(entries, identity, keep_unlisted=True)
+        # #5380: Defender's export gives a CVSS score but no KEV nor EPSS: read once per pass for its CVEs.
+        cves = [str(r.get("cve_id") or "") for items in result.records.values() for r in items]
+        with_cve_scores(result.records, *await kev_and_epss(http, cves))
         return result
     except Exception as exc:  # reported, never guessed
         logger.warning("Defender vulnerability read failed: %s", type(exc).__name__)
@@ -1121,6 +1196,8 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
     taken_off = await excluded_integrations(db, organization_id)
     # #4642: an integration whose intake is off is never read and keeps nothing.
     intake = await exposure_findings.intake_states(db)
+    # #5382: the last run of each integration, read before this pass overwrites it: a cut read is continued.
+    previous = await exposure_findings.last_runs(db)
     for integration_id in sorted(connected.get(provider) or set()):
         if integration_excluded(taken_off, provider, SOURCE_KIND, "", integration_id):
             continue
@@ -1151,13 +1228,18 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
             continue
         findings = read.records or {asset: [f.as_record() for f in items] for asset, items in read.findings.items()}
         found = sum(len(items) for items in findings.values())
+        resume = exposure_findings.resume_point(previous.get(str(integration_id).lower()))
+        resume_from = resume.isoformat() if resume is not None else ""
+        progress = {"routed": 0}
         # #5314: the run is on the Sources row before the routing, then after each batch; a worker killed
         # mid-routing leaves it running, and the row shows "reader interrupted" once it stops moving.
         await exposure_findings.record_run(
             db,
             integration_id,
             provider,
-            exposure_findings.run_status(started, read=read.rows or found, written=0, running=True, routed=0),
+            exposure_findings.run_status(
+                started, read=read.rows or found, written=0, running=True, routed=0, resume_from=resume_from
+            ),
         )
 
         async def _batch(
@@ -1166,13 +1248,18 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
             _started: str = started,
             _found: int = found,
             _rows: int = read.rows,
+            _resume: str = resume_from,
+            _progress: dict[str, int] = progress,
         ) -> None:
+            _progress["routed"] = routed
             await _keep_slot(provider, RUN_LEASE_SECONDS)
             await exposure_findings.record_run(
                 db,
                 _iid,
                 provider,
-                exposure_findings.run_status(_started, read=_rows or _found, running=True, routed=routed),
+                exposure_findings.run_status(
+                    _started, read=_rows or _found, running=True, routed=routed, resume_from=_resume
+                ),
             )
 
         done = await ctem_code_findings.record_findings(
@@ -1186,6 +1273,8 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
             # #5314: routed and committed by batches; the gone findings close only once all were routed.
             batch_size=ROUTE_BATCH,
             on_batch=_batch,
+            # #5382: a read cut mid-routing is continued: the findings it routed are not routed again.
+            resume_after=resume,
         )
         if done.get("error"):
             # #5314: the batches committed are kept; the batch cut by the error is routed again after the backoff.
@@ -1215,7 +1304,9 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
                 skipped=int(done.get("layer_skipped", 0)),
                 error=str(done.get("error") or done.get("layer_error") or reconciled.error),
                 reconciled=reconciled.as_run(),
-                routed=done.get("routed"),
+                # #5382: a run that ends on an error keeps what its batches routed, and is continued from its start.
+                routed=done.get("routed", progress["routed"] if done.get("error") else None),
+                resume_from=_continued_from(bool(done.get("error")), resume_from, started, progress["routed"]),
             ),
         )
     # One store per pass, every integration's components together: with every integration read the
@@ -1227,6 +1318,17 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
     if provider not in CRYPTO_READERS:
         await _store_crypto(db, provider, organization_id, crypto, complete=counts["failed"] == 0)
     return counts
+
+
+def _continued_from(failed: bool, resume_from: str, started: str, routed: int) -> str:
+    """#5382: the start the next read continues from, kept on a run that failed after it routed something (pure).
+
+    A completed run continues nothing. A failed run keeps the start of the read it was continuing, else its own
+    start once a batch was committed; a run that failed before any batch is read and routed whole again.
+    """
+    if not failed:
+        return ""
+    return resume_from or (started if routed else "")
 
 
 async def _store_crypto(

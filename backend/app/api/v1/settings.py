@@ -3508,30 +3508,17 @@ async def get_general_assistant_config(
 
 
 def _refuse_suites_the_ga_cannot_run(requested: list[str], stored: list | None) -> None:
-    """Refuse to add a built-in suite ``general_chat`` does not wire.
+    """Refuse a built-in id that is no group ``general_chat`` wires.
 
-    Only what the write ADDS is checked: an id saved before this gate existed
-    stays until someone removes it, so an unrelated edit never fails on it.
-    The three gates below compare with the configuration this request read, so
-    two administrators saving at once can at worst keep an entry that was
-    stored a moment before, never add one a gate refuses.
+    Every id the write names is checked, a stored one included (#5257: a former
+    id is refused; migration ``u5257bltnids01`` rewrote every stored row).
+    *stored* is kept for the callers' shared signature with the other gates.
     """
-    from app.models.general_assistant_config import (
-        GENERAL_ASSISTANT_BUILTIN_GROUP_IDS,
-        GENERAL_ASSISTANT_BUILTIN_TOOL_IDS,
-    )
+    from app.models.general_assistant_config import GENERAL_ASSISTANT_BUILTIN_GROUP_IDS
 
-    kept = {str(tool_id) for tool_id in stored or []}
-    # A group and its [DEPRECATED] former ids are both accepted.
-    runnable = set(GENERAL_ASSISTANT_BUILTIN_TOOL_IDS) | set(GENERAL_ASSISTANT_BUILTIN_GROUP_IDS)
-    refused = sorted(
-        {
-            str(tool_id)
-            for tool_id in requested
-            if str(tool_id) not in kept
-            and tool_id not in runnable
-        }
-    )
+    del stored
+    runnable = set(GENERAL_ASSISTANT_BUILTIN_GROUP_IDS)
+    refused = sorted({str(tool_id) for tool_id in requested if str(tool_id) not in runnable})
     if refused:
         raise HTTPException(
             status_code=422,
@@ -4881,6 +4868,8 @@ async def update_preferences(
     # When the key is present in the request, update the column.
     # The frontend sends the value (or null to reset to platform defaults).
     if "ga_builtin_tool_ids" in body.model_fields_set:
+        if body.ga_builtin_tool_ids is not None:
+            _refuse_suites_the_ga_cannot_run(list(body.ga_builtin_tool_ids), None)
         user.ga_builtin_tool_ids = body.ga_builtin_tool_ids
     if "ga_custom_tool_ids" in body.model_fields_set:
         user.ga_custom_tool_ids = body.ga_custom_tool_ids
