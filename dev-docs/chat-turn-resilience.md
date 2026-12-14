@@ -193,6 +193,15 @@ logs (WARNING+) were empty.
   down the same way, the nudge saying how many paid attempts were rejected -
   a model rewording each generation a little is never left to spend the
   whole iteration budget.
+  The brake on a failing tool keeps ONE closing iteration (#5470): the
+  iteration after it engages offers only `_BRAKE_CLOSING_TOOLS`
+  (`arm_timer`, `update_work_item`, `complete_work_item`) the run holds,
+  minus the failing tool, and the nudge asks the model to record its next
+  step before answering and never to call the failing tool again; the
+  iteration after that is tool-free as before. A run holding none of them,
+  or whose next iteration is stripped anyway (the iteration cap, the token
+  budget), gets the plain brake. `turn_wound_down` still answers
+  `tool_failure_brake`; the rejected-work brake keeps no closing set.
 - **P4.2 Turn-budget surfacing.** When a turn crosses ~50% of its wall-clock
   budget, inject a budget-warning nudge (the `_emit_budget_warning` channel
   already exists) so the model starts consolidating instead of exploring.
