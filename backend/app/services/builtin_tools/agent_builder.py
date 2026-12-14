@@ -16747,9 +16747,9 @@ def build_agent_builder_tool(
             name="update_skill",
             description=(
                 "Update a skill; only given fields change. 'content' replaces "
-                "the body, detaching any URL; 'url' re-fetches SKILL.md (not "
-                "both). Edit a long skill by mode, never resend it. "
-                "Content changes write a version. Creator or admin only."
+                "the body, drops any URL; 'url' re-fetches SKILL.md (not "
+                "both). Edit long skills by mode, never resend. "
+                "Content edits write a version. Creator or admin only."
                 + _CATALOG_ACCESS_DESCRIPTION
             ),
             input_schema={
