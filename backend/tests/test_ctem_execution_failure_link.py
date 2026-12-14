@@ -382,7 +382,9 @@ async def test_route_files_a_repair_item_and_the_card_waits_on_it() -> None:
     repair = await link.route_on_answer(db, failure, option="route", now=NOW)
     assert repair is not None and repair in db.rows
     assert repair.correlation_key == link.repair_key(failure.id)
-    assert repair.owner_agent_id == failure.owner_agent_id and repair.status == "open"
+    # #5486: the repair waits for a person, the fault card's recipient, never for an agent inbox.
+    assert repair.owner_agent_id == failure.owner_agent_id and repair.status == "blocked"
+    assert repair.needs_human is True and repair.user_id == failure.user_id
     assert repair.payload[link.REPAIR_OF_KEY] == str(failure.id) and repair.payload["case_id"] == CASE
     assert failure.blocked_on == [str(repair.id)] and link.is_waiting_repair(failure.blocked_reason)
     assert failure.payload[link.REPAIR_ITEM_KEY] == str(repair.id)
@@ -487,6 +489,145 @@ async def test_the_sweep_routes_a_fault_answered_before_the_routing_once(monkeyp
     # Routed once: the next tick leaves it alone.
     assert await link.route_unrouted_answers(now=NOW) == 0
     assert sum(1 for r in db.rows if r.correlation_key == link.repair_key(failure.id)) == 1
+
+
+# #5486: the repair item a route answer filed was open, owned by an agent whose inboxes never take its
+# prefix: not_picked_up for good, the re-run parked forever. It is a decision for a person now.
+def test_the_repair_card_asks_a_person_whether_it_is_repaired() -> None:
+    failure = _routable(
+        ask={
+            "question": "Two Nuclei checks were refused: route, fix or accept?",
+            "context": "Refused.",
+            "options": [
+                {"key": "fixed", "label": "Fixed"},
+                {"key": "route", "label": "Route to the scenario owner", "effect": "The owner fixes the targeting"},
+            ],
+            "recommendation": "route",
+        }
+    )
+    ask = link.repair_ask(failure)
+    assert [o["key"] for o in ask["options"]] == [link.REPAIRED, link.CANNOT_REPAIR]
+    assert ask["kind"] == "attestation" and "recommendation" not in ask
+    assert "Two Nuclei checks were refused" in ask["context"] and "Route to the scenario owner" in ask["context"]
+    assert ask["links"][0]["url"].endswith(f"/tasks/work-items/{failure.id}")
+    # A card text a person should not read is left out, never refused.
+    keyed = _routable(ask={"question": f"Fault {uuid.uuid4()}?", "options": [{"key": "route", "label": "Route"}]})
+    assert "Fault" not in link.repair_ask(keyed)["context"]
+
+
+async def test_route_gives_the_repair_the_card_recipients_and_raises_its_card_event(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    person, group = uuid.uuid4(), str(uuid.uuid4())
+    failure = _routable(waits_for_user_id=person, waits_for_group_ids=[group])
+    repair = await link.route_on_answer(_RouteDb([failure]), failure, option="route", now=NOW)
+    assert repair.waits_for_user_id == person and repair.waits_for_group_ids == [group]
+    assert repair.blocked_reason.startswith(link.REPAIR_WAITS_LEAD) and repair.claimed_by_agent_id is None
+    published: list[tuple[str, dict[str, Any]]] = []
+
+    async def _publish_many(events: Any) -> None:
+        published.extend(events)
+
+    from app.services import platform_events
+
+    monkeypatch.setattr(platform_events, "publish_many", _publish_many)
+    await link.publish_waiting([repair])
+    assert [name for name, _ in published] == ["work_item.needs_human"]
+    assert published[0][1]["waits_for_user_id"] == str(person)
+
+
+@pytest.mark.parametrize(("answer", "status"), [("repaired", "done"), ("cannot_repair", "cancelled")])
+async def test_answering_the_repair_ends_it_and_the_fault_card_comes_back(answer: str, status: str) -> None:
+    failure = _routable(
+        ask={
+            "question": "Refused: route, fix or accept?",
+            "options": [{"key": "fixed"}, {"key": "accept"}, {"key": "route"}],
+            "recommendation": "route",
+        }
+    )
+    gate = _parked_gate([str(failure.id)])
+    db = _RouteDb([failure, gate])
+    repair = await link.route_on_answer(db, failure, option="route", now=NOW)
+    back = await link.end_repair_on_answer(db, repair, option=answer, now=NOW)
+    assert back is failure
+    assert repair.status == status and repair.needs_human is None and repair.completed_at == NOW
+    assert failure.needs_human is True and failure.blocked_on is None and "answer" not in failure.payload
+    assert failure.ask["recommendation"] == ("route" if answer == "repaired" else "accept")
+    # The re-run stays parked until the fault is answered fixed or accept.
+    assert link.is_parked(gate.blocked_reason) and gate.needs_human is None
+
+
+async def test_other_answers_and_other_items_leave_the_repair_as_it_is() -> None:
+    failure = _routable()
+    db = _RouteDb([failure])
+    repair = await link.route_on_answer(db, failure, option="route", now=NOW)
+    assert await link.end_repair_on_answer(db, repair, option="fixed", now=NOW) is None
+    assert repair.status == "blocked" and repair.needs_human is True
+    assert await link.end_repair_on_answer(db, failure, option="repaired", now=NOW) is None
+
+
+class _RepairDb(_RouteDb):
+    """Answers the repair sweep's select with the open repair items."""
+
+    async def execute(self, query: Any) -> _Result:
+        text = str(query.compile(compile_kwargs={"literal_binds": True}))
+        if "execution-repair" in text:
+            return _Result([r for r in self.rows if link.is_repair_item(r.correlation_key) and r.status == "open"])
+        return await super().execute(query)
+
+
+def _legacy_repair(failure: Any) -> SimpleNamespace:
+    """A repair item as filed before #5486: open, no person, no card."""
+    return _row(
+        link.repair_key(failure.id),
+        status="open",
+        needs_human=None,
+        ask=None,
+        user_id=None,
+        payload={link.REPAIR_OF_KEY: str(failure.id)},
+        created_at=NOW,
+        result=None,
+        completed_at=None,
+    )
+
+
+async def test_the_tick_carries_over_repairs_filed_before_the_fix_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    failure = _routable(status="blocked")
+    stranded = _legacy_repair(failure)
+    failure.payload = {**failure.payload, link.REPAIR_ITEM_KEY: str(stranded.id)}
+    ended = _routable(status="done")
+    orphan = _legacy_repair(ended)
+    db = _RepairDb([failure, stranded, ended, orphan])
+
+    async def commit() -> None:
+        return None
+
+    db.commit = commit  # type: ignore[attr-defined]
+
+    class _Session:
+        async def __aenter__(self) -> _RepairDb:
+            return db
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+    import app.core.database as database
+    from app.services import platform_events
+
+    published: list[Any] = []
+
+    async def _publish_many(events: Any) -> None:
+        published.extend(events)
+
+    monkeypatch.setattr(database, "async_session", _Session)
+    monkeypatch.setattr(platform_events, "publish_many", _publish_many)
+    assert await link.give_repairs_an_audience(now=NOW) == 2
+    assert stranded.status == "blocked" and stranded.needs_human is True and stranded.user_id == failure.user_id
+    assert stranded.ask["options"][0]["key"] == link.REPAIRED
+    assert orphan.status == "cancelled" and orphan.completed_at == NOW
+    assert [name for name, _ in published] == ["work_item.needs_human"]
+    # Idempotent: the next tick finds nothing to carry.
+    assert await link.give_repairs_an_audience(now=NOW) == 0
 
 
 def test_the_desk_prompt_recommends_routing_never_fixed() -> None:

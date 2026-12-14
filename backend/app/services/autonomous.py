@@ -2074,6 +2074,16 @@ async def _run_autonomous_tick_inner() -> int:
                 logger.info("Routed %d execution fault(s) answered route with no repair item", routed)
         except Exception as e:
             logger.error("Execution-fault routing sweep error: %s", format_exception_message(e), exc_info=True)
+        # A repair item filed before #5486 with nobody to answer it: it waits for its fault's recipients.
+        _tick_clock.mark("3a-quater repair audience")
+        try:
+            from app.services.ctem_execution_failure_link import give_repairs_an_audience
+
+            carried = await give_repairs_an_audience()
+            if carried:
+                logger.info("Gave %d execution repair item(s) a person to answer them", carried)
+        except Exception as e:
+            logger.error("Execution repair audience sweep error: %s", format_exception_message(e), exc_info=True)
         # A kept answer no agent followed up within its days: the card is back on the person's lists (#5447).
         _tick_clock.mark("3a-quater kept answers")
         try:

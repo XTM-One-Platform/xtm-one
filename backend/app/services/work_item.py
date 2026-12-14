@@ -6166,8 +6166,12 @@ async def answer_work_item(
 
             # An execution fault answered route files its repair item and waits on it (#5447): the card
             # comes back on the person's list when the repair ends (``release_satisfied_dependencies``).
-            await ctem_execution_failure_link.route_on_answer(db, item, option=key, now=now)
+            had_repair = (item.payload or {}).get(ctem_execution_failure_link.REPAIR_ITEM_KEY)
+            repair = await ctem_execution_failure_link.route_on_answer(db, item, option=key, now=now)
             await db.commit()
+            if repair is not None and str(repair.id) != str(had_repair or ""):
+                # The repair waits for the fault card's recipients: they hear it now (#5486).
+                await ctem_execution_failure_link.publish_waiting([repair])
             return await _read_back(work_item_id, user_id=user_id, writer=writer)
         note = stamped_note(f"ANSWERED{who}: {said}", now)
         item.description = f"{note}\n\n{item.description}" if item.description else note
@@ -6274,6 +6278,8 @@ async def answer_work_item(
 
         # The case events an accept on the card queues (#5174), published after the commit.
         case_events: ctem_case_loop.PendingEvents | None = None
+        # The execution fault a repair answer gave its card back (#5486), announced after the commit.
+        repaired_fault: Any = None
         # The decisions row (#842, S2) records who answered by id, not by name: set before
         # needs_human clears, since a query below autoflushes and may close the row (#4179).
         token = answer_actor.set(uid)
@@ -6298,6 +6304,8 @@ async def answer_work_item(
 
                 # An injector fault answered fixed or accept gives the CTEM re-run gate it held its card (#4334).
                 await ctem_execution_failure_link.release_on_answer(db, item, option=key, now=now)
+                # A repair item answered repaired or cannot repair ends, and its fault card is back (#5486).
+                repaired_fault = await ctem_execution_failure_link.end_repair_on_answer(db, item, option=key, now=now)
             from app.services import ctem_gate_answer
 
             # A CTEM gate's answer pairs its wait on the case and moves it out of waiting_decision when
@@ -6354,6 +6362,10 @@ async def answer_work_item(
             answer_actor.reset(token)
     if case_events is not None:
         await ctem_case_loop.publish_pending(case_events)
+    if repaired_fault is not None:
+        from app.services.ctem_execution_failure_link import publish_waiting
+
+        await publish_waiting([repaired_fault])
     for fanned_id in fanned:
         await publish_transition(fanned_id, previous_status="blocked", note=note, answered=True)
     # A group answered whole is done: its cases carry the answer, nothing reopens it.
