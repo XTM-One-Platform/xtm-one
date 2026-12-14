@@ -36,7 +36,7 @@ from app.agents.openaev_detection_desk import DETECTION_DESK_AGENTS, DETECTION_D
 from app.agents.opencrq_risk_budget_desk import RISK_BUDGET_DESK_AGENTS, RISK_BUDGET_DESK_ASSIGNMENTS
 from app.agents.opencti_pir_desk import PIR_DESK_AGENTS, PIR_DESK_ASSIGNMENTS
 from app.agents.output_schema import NlqOutputSchema, cti_stix_transformer_schema
-from app.agents.retest_end_of_run import RETEST_END_OF_RUN_RULE
+from app.agents.retest_end_of_run import RETEST_END_OF_RUN_RULE, RETEST_RETIRED_INJECT_RULE
 from app.core.config import settings
 from app.core.feature_flags import FeatureFlag
 from app.models.agent_skill import INTERNAL_SKILL_TAG
@@ -3404,6 +3404,8 @@ CTEM_F2_ASSIGNMENTS: list[dict] = [
             "else the default scope first and recommended, a sample of "
             "the group second, each with its asset count; your recommendation) and end the run: the 'Gate "
             "answered' assignment launches it on approval. "
+            + RETEST_RETIRED_INJECT_RULE
+            + " "
             + CTEM_RETEST_GATE_BLOCK_RULE
             + " When the gate runs, launch it now on the "
             "default scope (the case's assets on a bounded case) and write the gate on the case. "
@@ -4219,6 +4221,8 @@ CTEM_F1_ASSIGNMENTS: list[dict] = [
             "scope choice, else the default scope first and recommended, a "
             "sample of the group second, each with its asset count; your recommendation) "
             "and end the run: the 'Gate answered' assignment launches it on approval. "
+            + RETEST_RETIRED_INJECT_RULE
+            + " "
             + CTEM_RETEST_GATE_BLOCK_RULE
             + " When the gate runs, "
             "launch it now on the default scope (the case's assets on a bounded case) and write the gate on the case. "
