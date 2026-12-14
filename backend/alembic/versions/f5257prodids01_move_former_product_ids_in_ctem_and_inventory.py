@@ -70,20 +70,50 @@ def _columns(conn, table: str) -> set[str]:
     return {row[0] for row in rows}
 
 
+def _in_batches(conn: sa.engine.Connection, statement: str, params: dict[str, str]) -> None:
+    """Run *statement* (bounded by ``LIMIT :limit``) until it touches fewer than ``_BATCH`` rows.
+
+    Each pass removes its rows from the next pass's filter (deleted, or moved off
+    ``:old``), so the loop ends; one statement never holds more than ``_BATCH``
+    row locks (backend/AGENTS.md, migration rule 4: no unbounded backfill).
+    """
+    while True:
+        result = conn.execute(sa.text(statement), {**params, "limit": _BATCH})
+        if result.rowcount is None or result.rowcount < _BATCH:
+            return
+
+
+def move_column_statements(
+    table: str, column: str, unique_with: tuple[str, ...] | None, key: str = "id"
+) -> tuple[str | None, str]:
+    """The batched duplicate DELETE (``None`` when the column is not unique) and the batched UPDATE (pure)."""
+    delete = None
+    if unique_with is not None:
+        same = "".join(f" AND d.{c} IS NOT DISTINCT FROM t.{c}" for c in unique_with)
+        delete = (
+            f"DELETE FROM {table} WHERE {key} IN ("
+            f"SELECT t.{key} FROM {table} t WHERE t.{column} = :old AND EXISTS ("
+            f"SELECT 1 FROM {table} d WHERE d.{column} = :new{same}) LIMIT :limit)"
+        )
+    update = (
+        f"UPDATE {table} SET {column} = :new WHERE {key} IN ("
+        f"SELECT {key} FROM {table} WHERE {column} = :old LIMIT :limit)"
+    )
+    return delete, update
+
+
 def _move_column(conn, table: str, column: str, unique_with: tuple[str, ...] | None, old: str, new: str) -> None:
     present = _columns(conn, table)
     if column not in present:
         return
-    if unique_with is not None and set(unique_with) <= present:
-        same = "".join(f" AND d.{c} IS NOT DISTINCT FROM t.{c}" for c in unique_with)
-        conn.execute(
-            sa.text(
-                f"DELETE FROM {table} t WHERE t.{column} = :old AND EXISTS ("
-                f"SELECT 1 FROM {table} d WHERE d.{column} = :new{same})"
-            ),
-            {"old": old, "new": new},
-        )
-    conn.execute(sa.text(f"UPDATE {table} SET {column} = :new WHERE {column} = :old"), {"old": old, "new": new})
+    # ``ctid`` (PostgreSQL row address) bounds a table without an ``id`` column.
+    key = "id" if "id" in present else "ctid"
+    unique = unique_with if unique_with is not None and set(unique_with) <= present else None
+    delete, update = move_column_statements(table, column, unique, key)
+    params = {"old": old, "new": new}
+    if delete is not None:
+        _in_batches(conn, delete, params)
+    _in_batches(conn, update, params)
 
 
 def moved_validations(entries):

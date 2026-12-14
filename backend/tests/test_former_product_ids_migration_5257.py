@@ -3,18 +3,21 @@
 The readers that accepted ``openbas`` (OpenAEV) and ``opengrc`` (OpenCRQ) are gone; these tests pin
 that every store they read is covered by the move and that no reader is left.
 """
+# ruff: noqa: S608 - the asserted statements are the migration's own, built from its table names.
 
 from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from typing import Any
 
 BACKEND = Path(__file__).resolve().parents[1]
 _MIGRATION = BACKEND / "alembic/versions/f5257prodids01_move_former_product_ids_in_ctem_and_inventory.py"
 
 
-def _migration():
+def _migration() -> Any:
     spec = importlib.util.spec_from_file_location("f5257prodids01", _MIGRATION)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -58,6 +61,28 @@ def test_validation_entries_move_and_are_idempotent():
     ]
     assert moved(out) is None
     assert moved(None) is None
+
+
+def test_every_source_move_is_bounded_by_a_batch() -> None:
+    """backend/AGENTS.md migration rule 4: no unbounded backfill, the duplicate delete included."""
+    module = _migration()
+    assert module._BATCH > 0
+    for table, column, unique_with in module.SOURCE_COLUMNS:
+        delete, update = module.move_column_statements(table, column, unique_with)
+        assert "LIMIT :limit" in update
+        assert update.startswith(f"UPDATE {table} SET {column} = :new WHERE id IN (")
+        if unique_with is None:
+            assert delete is None
+        else:
+            assert delete is not None
+            assert "LIMIT :limit" in delete
+            assert delete.startswith(f"DELETE FROM {table} WHERE id IN (")
+
+
+def test_a_table_without_an_id_is_bounded_by_its_row_address() -> None:
+    delete, update = _migration().move_column_statements("t", "source", ("organization_id",), key="ctid")
+    assert update == "UPDATE t SET source = :new WHERE ctid IN (SELECT ctid FROM t WHERE source = :old LIMIT :limit)"
+    assert delete is not None and delete.startswith("DELETE FROM t WHERE ctid IN (SELECT t.ctid FROM t t ")
 
 
 def test_no_reader_accepts_a_former_product_id():
