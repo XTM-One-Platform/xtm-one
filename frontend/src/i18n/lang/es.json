@@ -24356,6 +24356,7 @@
   "Owner set on the asset removed": "Propietario definido en el activo quitado",
   "Suggested owners to map": "Propietarios sugeridos por asignar",
   "No suggested owner matches these filters.": "Ningún propietario sugerido coincide con estos filtros.",
+  "Nothing was changed": "No se cambió nada",
   "No suggested owner to map.": "Ningún propietario sugerido por asignar.",
   "Search by owner, asset or group...": "Buscar por propietario, activo o grupo...",
   "Asset or group": "Activo o grupo",
@@ -24853,5 +24854,11 @@
   "Set by your organization": "Definido por su organización",
   "{min} to {max} at a time": "{min} a {max} a la vez",
   "In seconds, {min} to {max}; 0 = no limit": "En segundos, de {min} a {max}; 0 = sin límite",
-  "{min} to {max}, empty = inherited": "{min} a {max}, vacío = heredado"
+  "{min} to {max}, empty = inherited": "{min} a {max}, vacío = heredado",
+  "{count, plural, one {# suggestion dismissed} other {# suggestions dismissed}}": "{count, plural, one {# sugerencia descartada} other {# sugerencias descartadas}}",
+  "{count, plural, one {# suggestion restored} other {# suggestions restored}}": "{count, plural, one {# sugerencia restaurada} other {# sugerencias restauradas}}",
+  "{count, plural, one {Owner set on # asset or group} other {Owner set on # assets or groups}}": "{count, plural, one {Propietario definido en # activo o grupo} other {Propietario definido en # activos o grupos}}",
+  "{count, plural, one {Set the owner of # asset or group} other {Set the owner of # assets or groups}}": "{count, plural, one {Definir el propietario de # activo o grupo} other {Definir el propietario de # activos o grupos}}",
+  "The team or person picked owns each of them; the suggestions leave the list.": "El equipo o la persona elegidos pasan a ser propietarios de cada uno; las sugerencias salen de la lista.",
+  "A dismissed suggestion leaves the list until its source suggests another owner. Show dismissed lists them with Restore.": "Una sugerencia descartada sale de la lista hasta que su fuente sugiera otro propietario. Mostrar descartadas las lista con Restaurar."
 }
