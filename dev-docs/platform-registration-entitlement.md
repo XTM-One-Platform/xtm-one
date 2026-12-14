@@ -234,9 +234,10 @@ Filigran-signed license behind it. Two consequences stay open:
 The certificate carries the customer name, the license type and validity dates,
 the agentic quotas and the sub-licensed platform ids of every product type.
 None of that is new to a caller: `GET /api/v1/platform/config`, which needs no
-authentication, already publishes all of it but the start date (`xtm_license`).
-The certificate adds its start date, the XTM One instance it was issued for
-(`OU`, or `global`) and its creator - and Filigran's signature over the whole,
+authentication, already publishes all of it, and since the Filigran Experience card the start date
+and whether the license is `global` too (`xtm_license`).
+The certificate adds the XTM One instance it was issued for
+(`OU`, when it is not `global`) and its creator - and Filigran's signature over the whole,
 which is what turns the list into a license (see above). XTM One returns it
 only to a caller that presented the registration token, and only when it
 proves the Enterprise Edition of the platform that caller says it is. That

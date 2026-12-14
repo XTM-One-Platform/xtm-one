@@ -13,7 +13,7 @@ import pytest
 
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 TODAY = date(2026, 11, 21)
 
@@ -26,7 +26,8 @@ def _profile(**policy) -> oc.OrganizationProfile:
                     "name": "Customer SaaS",
                     "criticality": "critical",
                     "asset_names": ["DMZ"],
-                    "opencrq_asset_id": "crq-saas",
+                    "source": "opencrq",
+                    "external_id": "crq-saas",
                 },
                 {"name": "Wiki", "criticality": "medium", "asset_names": ["wiki.example.com"]},
             ],

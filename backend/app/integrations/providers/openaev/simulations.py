@@ -71,7 +71,7 @@ from ._common import (
 from .copy_naming import NAMING_RULE, PURPOSE_PARAM, copy_answer, json_of, names_of, rename_copy
 from .core import _SCENARIO_UPDATE_FIELDS
 from .export_targets import ExportNeutraliseError, neutralise_export
-from .injects import stored_inject_input
+from .injects import stored_inject_input, superseded_by
 from .read_scope import area_scope, count_text, with_scope
 
 logger = logging.getLogger(__name__)
@@ -560,7 +560,7 @@ def register(
         return errors
 
     async def _sample_plan(
-        scenario_id: str, asset_ids: list[str], inject_ids: list[str]
+        scenario_id: str, asset_ids: list[str], inject_ids: list[str], approved: list[str] | None = None
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str], str]:
         """Which injects of the scenario a sample copy runs, read before any write.
 
@@ -570,6 +570,12 @@ def register(
         refusal that stops the launch before anything is created. Named
         injects are never left out: one that is unknown, disabled or does not
         run on every sampled asset's platform refuses the launch.
+
+        #5431: *approved* is the set a case's validation gate approved (in place only). An inject
+        named outside it refuses the launch; without *inject_ids* the plan is the approved set,
+        never the scenario's enabled state, and an approved inject built disabled for safety is
+        planned (the caller enables it for the launch). An approved inject that is not of the
+        scenario or does not run on the sampled platforms is left out with its reason.
         """
         resp, err = await _api(
             base_url, headers, "get", f"/api/scenarios/{scenario_id}/injects", "list scenario injects"
@@ -578,7 +584,27 @@ def register(
             return [], [], [], f"the scenario's injects could not be read ({err})."
         rows = _scenario_inject_rows(resp.json() if resp is not None else None)
         by_id = {str(r["inject_id"]): r for r in rows}
-        if inject_ids:
+        named = bool(inject_ids)
+        unapproved: list[str] = []
+        if approved is not None:
+            outside = [i for i in inject_ids if i not in approved]
+            if outside:
+                return (
+                    rows,
+                    [],
+                    [],
+                    (
+                        f"inject(s) {', '.join(outside)} are outside the injects the validation gate approved "
+                        f"({', '.join(approved)}); a case launch runs only those."
+                    ),
+                )
+            unapproved = [f"{i}: not an inject of scenario {scenario_id}" for i in approved if i not in by_id]
+            if named:
+                unknown = [i for i in inject_ids if i not in by_id]
+                if unknown:
+                    return rows, [], [], f"inject(s) {', '.join(unknown)} are not injects of scenario {scenario_id}."
+            candidates = [by_id[i] for i in (inject_ids or approved) if i in by_id]
+        elif inject_ids:
             unknown = [i for i in inject_ids if i not in by_id]
             if unknown:
                 return rows, [], [], f"inject(s) {', '.join(unknown)} are not injects of scenario {scenario_id}."
@@ -589,6 +615,8 @@ def register(
         else:
             candidates = [r for r in rows if r.get("inject_enabled") is not False]
         if not candidates:
+            if unapproved:
+                return rows, [], [], "none of the approved injects is in the scenario: " + "; ".join(unapproved) + "."
             return rows, [], [], "the scenario holds no enabled inject."
         platforms = await _asset_platforms(asset_ids) if asset_ids else {}
         cache: dict[str, list[str] | None] = {}
@@ -608,9 +636,17 @@ def register(
                 kept.append({"row": row, "platforms": contract_platforms or []})
                 continue
             line = f"{row['inject_id']} ({row.get('inject_title') or 'untitled'}): {reason}"
-            if inject_ids:
+            if named:
                 return rows, [], [], f"inject {line}. An inject is never retargeted across platforms."
             excluded.append(line)
+        excluded += unapproved
+        if not kept and approved is not None:
+            return (
+                rows,
+                [],
+                [],
+                "no approved inject runs on the sampled assets' platforms: " + "; ".join(excluded) + ".",
+            )
         if not kept:
             return (
                 rows,
@@ -780,11 +816,16 @@ def register(
         return copy_id, "\n".join(lines)
 
     async def _complete_in_place(
-        scenario_id: str, asset_ids: list[str], inject_ids: list[str], case_id: str, stagger_seconds: int = 0
-    ) -> tuple[bool, str, list[str], dict[str, int]]:
+        scenario_id: str,
+        asset_ids: list[str],
+        inject_ids: list[str],
+        case_id: str,
+        stagger_seconds: int = 0,
+        approved: list[str] | None = None,
+    ) -> tuple[bool, str, list[str], dict[str, int], list[str]]:
         """#4584: complete a case's own scenario in place before it is launched.
 
-        Returns ``(ok, note, restore, delays)``. #5008: the executor concurrency check of the sample
+        Returns ``(ok, note, restore, delays, redisable)``. #5008: the executor concurrency check of the sample
         copy runs on the planned in-place injects too; a ``WARN executor_concurrency`` refuses the
         launch before any write unless *stagger_seconds* is set, and then the run implant injects
         (chained ones excepted) start at least that many seconds apart. *delays* maps each inject
@@ -803,16 +844,25 @@ def register(
         (placeholders) stay disabled; with *asset_ids* each kept inject targets
         exactly those assets, no asset group. Everything is read before the first
         write, so a refusal changes nothing.
+
+        #5431: *approved* is the inject set the case's validation gate approved. Only those run: an
+        enabled inject outside it is disabled for this launch and re-enabled after it (in *restore*),
+        and an approved inject built disabled for safety that runs on the sampled platforms is enabled
+        for this launch and disabled again after it (*redisable*). The note lists the approved injects
+        that run, those left disabled and why, and confirms nothing outside the approved set runs.
         """
-        rows, kept, excluded, refusal = await _sample_plan(scenario_id, asset_ids, inject_ids)
+        rows, kept, excluded, refusal = await _sample_plan(scenario_id, asset_ids, inject_ids, approved)
         if refusal:
-            return False, f"Case validation refused: {refusal} Nothing was changed or launched.", [], {}
+            return False, f"Case validation refused: {refusal} Nothing was changed or launched.", [], {}, []
         kept_ids = {str(k["row"]["inject_id"]) for k in kept}
         stored_of: dict[str, dict[str, Any]] = {}
+        built_off: set[str] = set()
         for row in rows:
             iid = str(row["inject_id"])
             if row.get("inject_enabled") is False:
-                continue
+                if approved is None or iid not in kept_ids:
+                    continue
+                built_off.add(iid)
             stored, err = await _get_json(f"/api/scenarios/{scenario_id}/injects/{iid}", "read case inject")
             if err or not isinstance(stored, dict):
                 return (
@@ -823,22 +873,54 @@ def register(
                     ),
                     [],
                     {},
+                    [],
                 )
             stored_of[iid] = stored
+        # #5478: an approved inject retired by 'replace' is never enabled for a launch; only one
+        # built disabled for safety is. The refusal names the successor to approve instead.
+        retired = [(i, superseded_by(stored_of[i])) for i in sorted(built_off)]
+        retired_lines = [
+            f"inject {i} ({stored_of[i].get('inject_title') or 'untitled'}) was replaced by {found[0]} on "
+            f"{found[1]}: approve {found[0]}"
+            for i, found in retired
+            if found
+        ]
+        if retired_lines:
+            return (
+                False,
+                (
+                    "Case validation refused: an approved inject was retired on purpose and is never re-enabled: "
+                    + "; ".join(retired_lines)
+                    + ". File the validation gate again with the successor in approved_inject_ids. "
+                    "Nothing was changed or launched."
+                ),
+                [],
+                {},
+                [],
+            )
         runs = [i for i in stored_of if i in kept_ids and inject_decides(stored_of[i])]
+        left_off = [
+            f"- {i} ({stored_of[i].get('inject_title') or 'untitled'}): approved, left disabled, "
+            "no expectation, cannot decide the case"
+            for i in sorted(built_off)
+            if i not in runs
+        ]
         if not runs:
             return (
                 False,
                 (
-                    "Case validation refused: no enabled inject of the case scenario can decide the case "
+                    "Case validation refused: no "
+                    + ("approved" if approved is not None else "enabled")
+                    + " inject of the case scenario can decide the case "
                     "(each one lacks an expectation or does not run on the case assets). Nothing was changed or launched."
                 ),
                 [],
                 {},
+                [],
             )
         # #5008: the same executor concurrency check as the sample copy, on the sample as launched
         # (a full-scope case launch is checked by healthcheck, as a default launch).
-        sampled = bool(asset_ids or inject_ids)
+        sampled = bool(asset_ids or inject_ids) or approved is not None
         contracts: dict[str, bool | None] = {}
         planned = (
             []
@@ -866,6 +948,7 @@ def register(
                 ),
                 [],
                 {},
+                [],
             )
         staggered: dict[str, int] = {}
         chained: list[str] = []
@@ -878,8 +961,9 @@ def register(
         delays: dict[str, int] = {}
         off: list[str] = []
         restore: list[str] = []
+        redisable: list[str] = []
         for iid, stored in stored_of.items():
-            if iid in runs:
+            if iid in runs or iid in built_off:
                 continue
             _, err = await _api(
                 base_url,
@@ -895,8 +979,12 @@ def register(
                     f"Case validation stopped: inject {iid} could not be disabled ({err}). Nothing was launched.",
                     restore,
                     delays,
+                    redisable,
                 )
-            if not inject_decides(stored):
+            if approved is not None and iid not in approved:
+                why = "not approved by the validation gate, re-enabled once the simulation is created"
+                restore.append(iid)
+            elif not inject_decides(stored):
                 why = "no expectation, cannot decide the case"
             elif sampled:
                 why = "not run by this sample, re-enabled once the simulation is created"
@@ -910,7 +998,13 @@ def register(
                 change["inject_depends_duration"] = moved[iid]
             body, bad = stored_inject_input(stored_of[iid], change)
             if bad:
-                return False, f"Case validation stopped: inject {iid}: {bad} Nothing was launched.", restore, delays
+                return (
+                    False,
+                    f"Case validation stopped: inject {iid}: {bad} Nothing was launched.",
+                    restore,
+                    delays,
+                    redisable,
+                )
             _, err = await _api(
                 base_url,
                 headers,
@@ -925,9 +1019,30 @@ def register(
                     f"Case validation stopped: inject {iid} could not be retargeted ({err}). Nothing was launched.",
                     restore,
                     delays,
+                    redisable,
                 )
             if iid in moved:
                 delays[iid] = original_delay[iid]
+        # #5431: the approved injects built disabled for safety run for this launch only (after the
+        # retarget, whose full PUT carries the stored activation), and are disabled again after it.
+        for iid in [i for i in runs if i in built_off]:
+            _, err = await _api(
+                base_url,
+                headers,
+                "put",
+                f"/api/scenarios/{scenario_id}/injects/{iid}/activation",
+                "enable approved case inject for this launch",
+                json={"inject_enabled": True},
+            )
+            if err:
+                return (
+                    False,
+                    f"Case validation stopped: approved inject {iid} could not be enabled ({err}). Nothing was launched.",
+                    restore,
+                    delays,
+                    redisable,
+                )
+            redisable.append(iid)
         target = (
             f"exactly {len(asset_ids)} case asset(s) [{', '.join(asset_ids)}], no asset group"
             if asset_ids
@@ -936,9 +1051,19 @@ def register(
         lines = [
             f"Case {case_id}: scenario {scenario_id} completed in place and launched itself (no copy); "
             f"{len(runs)} inject(s) run on {target}.",
-            *[f"- {i} ({stored_of[i].get('inject_title') or 'untitled'}): runs" for i in runs],
+            *[
+                f"- {i} ({stored_of[i].get('inject_title') or 'untitled'}): runs"
+                + (", enabled for this launch, disabled again once the simulation is created" if i in redisable else "")
+                for i in runs
+            ],
             *off,
+            *left_off,
         ]
+        if approved is not None:
+            lines.append(
+                f"Approved by the validation gate: {len(approved)} inject(s); {len(runs)} run. Nothing outside "
+                "the approved set runs."
+            )
         if excluded:
             lines.append("Left out, never retargeted across platforms:")
             lines += [f"- {line}" for line in excluded]
@@ -961,7 +1086,7 @@ def register(
             lines.append("Not staggered (their delay counts from a parent inject): " + ", ".join(chained) + ".")
         if crowding and not staggered:
             lines += crowding
-        return True, "\n".join(lines), restore, delays
+        return True, "\n".join(lines), restore, delays, redisable
 
     async def _restore_delays(scenario_id: str, delays: dict[str, int]) -> str:
         """#5008: write back the delays a staggered case launch changed; a note line, empty when none."""
@@ -989,6 +1114,32 @@ def register(
                 "Set those delays back on the case scenario before its next launch; write it on the case."
             )
         return f"Delays restored after the staggered launch: {len(delays)} inject(s) back to their own start delays."
+
+    async def _redisable_injects(scenario_id: str, inject_ids: list[str]) -> str:
+        """#5431: disable again the approved injects built disabled for safety that one case launch enabled."""
+        failed: list[str] = []
+        for iid in inject_ids:
+            _, err = await _api(
+                base_url,
+                headers,
+                "put",
+                f"/api/scenarios/{scenario_id}/injects/{iid}/activation",
+                "disable approved case inject again after its launch",
+                json={"inject_enabled": False},
+            )
+            if err:
+                failed.append(f"{iid} ({err})")
+        if not inject_ids:
+            return ""
+        if failed:
+            return (
+                f"Disable after the launch FAILED for {len(failed)} approved inject(s): {', '.join(failed)}. "
+                "Disable them on the case scenario before its next launch; write it on the case."
+            )
+        return (
+            f"Disabled again after the launch: {len(inject_ids)} approved inject(s) ({', '.join(inject_ids)}); "
+            "the case scenario is back to its safety state."
+        )
 
     async def _reenable_injects(scenario_id: str, inject_ids: list[str]) -> str:
         """#4934 review: re-enable the injects a case sample disabled; a note line, empty when none."""
@@ -1306,15 +1457,26 @@ def register(
                         "launched as a case launch (case_id), in place, never a copy (#4934).\n"
                     )
             restore: list[str] = []
+            redisable: list[str] = []
             delays: dict[str, int] = {}
             if case_ref:
-                ok, case_note, restore, delays = await _complete_in_place(
-                    scenario_id, list(dict.fromkeys(sample)), list(dict.fromkeys(chosen)), case_ref, stagger
+                from app.services.ctem_copy_simulation import approved_injects
+
+                # #5431: the validation gate's approved set binds what a case launch runs.
+                approved = await approved_injects(case_ref)
+                ok, case_note, restore, delays, redisable = await _complete_in_place(
+                    scenario_id,
+                    list(dict.fromkeys(sample)),
+                    list(dict.fromkeys(chosen)),
+                    case_ref,
+                    stagger,
+                    approved,
                 )
                 if not ok:
                     reset = "\n".join(
                         line
                         for line in (
+                            await _redisable_injects(scenario_id, redisable),
                             await _reenable_injects(scenario_id, restore),
                             await _restore_delays(scenario_id, delays),
                         )
@@ -1338,6 +1500,9 @@ def register(
                 f"/api/scenarios/{launched_id}/exercise/running",
                 "launch scenario",
             )
+            if redisable:
+                # #5431: the approved injects built disabled for safety go back to disabled.
+                prefix += await _redisable_injects(launched_id, redisable) + "\n"
             if restore:
                 # The simulation holds its own copy of the injects: the case scenario is whole again.
                 prefix += await _reenable_injects(launched_id, restore) + "\n"

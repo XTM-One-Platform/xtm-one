@@ -1113,8 +1113,6 @@ BUILTIN_TEMPLATES: list[dict] = [
                 # KB write access is inherited: ``write_knowledge_base_ids`` stays
                 # unset (NULL) so the assignment can write to every KB the agent
                 # has a "write" permission on (see resolve_assignment_kb_access).
-                # The deprecated ``write_knowledge_base_enabled`` flag is no
-                # longer consulted at run time and must not be reintroduced.
                 "ai_label": False,
                 "notify_on_complete": True,
                 "show_in_digest": True,

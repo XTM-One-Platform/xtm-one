@@ -1,6 +1,6 @@
 """#2144: the category sizes an agent reads name what the paged read answers.
 
-``get_organization_context(category="*")`` and the prompt summary counted
+``get_organization(category="*")`` and the prompt summary counted
 ``software`` from the profile's hand-typed rows and ``assets_exposure`` from the
 asset records, while the paged reads answer from the Software entities and the
 merged inventory: 73 stated against 7948 paged, 2049 against 1789.
@@ -15,8 +15,8 @@ from typing import Any
 import pytest
 
 from app.models.organization_asset import OrganizationAsset, OrganizationSoftware
-from app.services import organization_context as oc
-from app.services.organization_context_injection import category_counts
+from app.services.organization import profile as oc
+from app.services.organization.injection import category_counts
 
 _ORG = uuid.uuid4()
 

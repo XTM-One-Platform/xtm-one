@@ -58,7 +58,6 @@ import app.services.ovhcloud_ai_endpoints_llm_provider  # noqa: F401
 from app.api.deps import (
     AfterCommit,
     get_current_user,
-    require_agentic_ai_licensed,
     require_chat_enabled,
     run_after_commit,
 )
@@ -85,7 +84,6 @@ from app.api.v1.helpers import (
 from app.api.v1.integration_catalog import (
     PLATFORM_MANAGED_NEEDS_BASE_URL,
     PROVIDER_CATALOG,
-    build_dummy_token,
     build_provider_tools,
     credential_fields_by_auth_type,
     integration_owns_oauth_scopes,
@@ -2007,9 +2005,12 @@ async def create_integration(
     request: Request,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-    _agentic_gate: None = Depends(require_agentic_ai_licensed),
 ):
-    """Create a new integration with all credentials configured via the UI."""
+    """Create a new integration with all credentials configured via the UI.
+
+    Community Edition (#5155): integration configuration and setup carries no
+    licence gate. An A2A provider alone answers to agentic chat, below.
+    """
     await require_vault_writer(db, user, api_key=body.api_key, client_secret=body.client_secret)
     await require_secret_variable_references(
         db, {"api_key": body.api_key, "client_secret": body.client_secret}, viewer_ids=[user.id]
@@ -4835,7 +4836,9 @@ async def list_integration_tools(
     """List available tools for an integration (based on its provider).
 
     Returns the tool definitions the agent would receive when this integration
-    is bound — useful for the frontend tool-scoping UI.
+    is bound — useful for the frontend tool-scoping UI. A builder's opt-in
+    tools (Live writes) are listed whatever the setting, flagged ``opt_in``:
+    the same catalog ``provider_tool_names`` validates a scope against.
     """
     user_group_ids = await get_user_group_ids(db, user.id)
     integration = await get_user_integration(
@@ -4843,7 +4846,6 @@ async def list_integration_tools(
     )
 
     from app.services.integration_tools import PROVIDER_TOOLS as _BUILDERS
-    from app.tools.base import CallableToolExecutor
 
     # OpenAPI integrations list THEIR spec's selected tools, exactly as an
     # agent receives them (credential parameters removed, same runtime view).
@@ -4875,36 +4877,30 @@ async def list_integration_tools(
                 }
         return {"tools": []}
 
-    # Build tools with a dummy token / executor just to get definitions.
-    # Compound-token providers need their specific token shape or their
-    # build_tools() early-returns — build_dummy_token() is the single
-    # source of truth.
-    dummy_exec = CallableToolExecutor()
-    try:
-        defs = builder(
-            build_dummy_token(integration.provider),
-            dummy_exec,
-            refresh_fn=lambda: None,
-        )
-    except Exception:
+    # The provider's catalog, built with a dummy credential (default build
+    # plus the opt-in tools), read by the scope validator too.
+    from app.services.tool_scope_names import provider_catalog_definitions
+
+    catalog = provider_catalog_definitions(integration.provider)
+    if catalog is None:
         logger.debug(
             "Failed to build tools for integration %s (%s)",
             integration.id,
             integration.provider,
-            exc_info=True,
         )
         return {"tools": []}
 
-    return {
-        "tools": [
-            {
-                "name": d.name,
-                "description": d.description,
-                "input_schema": d.input_schema,
-            }
-            for d in defs
-        ]
-    }
+    rows: list[dict[str, Any]] = []
+    for d, opt_in in catalog:
+        row: dict[str, Any] = {
+            "name": d.name,
+            "description": d.description,
+            "input_schema": d.input_schema,
+        }
+        if opt_in:
+            row["opt_in"] = opt_in
+        rows.append(row)
+    return {"tools": rows}
 
 
 # ---------------------------------------------------------------------------

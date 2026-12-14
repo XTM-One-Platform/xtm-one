@@ -7,6 +7,7 @@ import asyncio
 import importlib.util
 import sys
 import types
+import uuid
 from pathlib import Path
 
 import pytest
@@ -19,7 +20,7 @@ pytestmark = pytest.mark.skipif(not LAB.is_file() or not ASGI.is_file(), reason=
 
 
 def _asgi(monkeypatch, env: dict[str, str]):
-    from app.services import organization_context_import as imp
+    from app.services.inventory import platform_import as imp
 
     async def backend(scope, receive, send):  # pragma: no cover - never called here
         return None
@@ -51,9 +52,13 @@ def test_the_fixture_reads_rows_through_the_real_mappers(monkeypatch, section, s
     module, imp = _asgi(monkeypatch, {})
     read = module.lab_org_import_read(section, source)
     assert read is not None and read.error is None and read.rows and read.total == len(read.rows)
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
-    plan = imp.plan_import(org_context.parse_profile({}), section, source, read)
+    if section in imp.SOFTWARE_SECTIONS:
+        # #5261: software rows are Software entities, planned by the software import, never a profile row.
+        plan = imp.plan_software_import(source, read, existing=set(), organization_id=uuid.uuid4())
+    else:
+        plan = imp.plan_import(org_context.parse_profile({}), section, source, read)
     assert plan.error is None and len(plan.new) == len(read.rows)
 
 
@@ -142,14 +147,14 @@ def test_every_lab_sets_the_switch_unless_a_declaration_says_otherwise():
 def test_the_seed_saves_both_syncs_pauses_one_reads_back_and_logs_it():
     helper = _source("seed_org_syncs")
     for part in (
-        "'/organization-context/syncs'",
+        "'/inventory/syncs'",
         "ORG_SYNC_OWNER_EMAIL",
         "'role': 'admin'",
         "/role",
         "{'role': 'user'}",
         "/run",
         "paused_reason",
-        "/organization-context/import/sources",
+        "/inventory/import/sources",
         "seeded organization syncs:",
         "/settings/organization",
     ):

@@ -36,8 +36,8 @@ export const CASE_SECTION_ICON = {
   data_context: "database",
   crypto: "key-round",
   validation: "shield-check",
-  scoping: "file-search",
-  closure: "rotate-ccw",
+  detection_rules: "file-text",
+  decisions: "list-checks",
 } as const satisfies Record<string, IconName>;
 
 /** The icon of each kind of fact a decision or an event carries. */

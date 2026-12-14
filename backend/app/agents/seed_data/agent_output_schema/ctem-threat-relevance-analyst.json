@@ -27,13 +27,45 @@
           },
           "exposure_confirmed": {"type": "boolean", "description": "True only on a running version proven vulnerable (CPE match or host version)."},
           "known_exploited": {"type": "boolean", "description": "True when the vulnerability is in CISA KEV or reported exploited in the wild."},
+          "known_exploited_evidence": {
+            "type": "array",
+            "description": "The sources behind known_exploited. With a search integration bound, a known_exploited true needs a web entry, else the platform marks it unconfirmed.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "source": {"type": "string", "enum": ["web", "opencti"]},
+                "ref": {"type": "string", "description": "The KEV entry, advisory or report named."},
+                "url": {"type": ["string", "null"]},
+                "date": {"type": ["string", "null"]}
+              },
+              "required": ["source", "ref", "url", "date"],
+              "additionalProperties": false
+            }
+          },
+          "known_exploited_unconfirmed": {"type": ["boolean", "null"], "description": "Null; the platform writes true when known_exploited has no web evidence while search is bound."},
           "relevance_override": {"type": ["string", "null"], "description": "Why the threat is relevant under the bar (the exploitation floor), else null."},
+          "exposure_unbacked": {"type": ["boolean", "null"], "description": "Null; the platform writes true when exposure_confirmed and exposure_reads contradict each other."},
           "below_bar_settled": {"type": ["boolean", "null"], "description": "Null; the platform writes it on a threat not relevant: true when no unread fact can lift it to the bar."},
+          "exposure_reads": {
+            "type": "array",
+            "description": "Every exposure read run: one inventory read per exploited product and the discovery read. A read that found the vulnerable version running is confirmed. The platform sets a read no tool call of the run backs to not_run. No list, a failed or missing read: the threat is never settled below the bar.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "product": {"type": "string"},
+                "source": {"type": "string", "enum": ["inventory", "discovery"]},
+                "result": {"type": "string", "enum": ["none", "candidate", "confirmed", "failed", "not_run", "unreadable"]},
+                "pointer": {"type": ["string", "null"], "description": "A confirmed read: the evidence (asset, version). An unreadable class: what read points at it being present. Else null."}
+              },
+              "required": ["product", "source", "result"],
+              "additionalProperties": false
+            }
+          },
           "context_fields": {"type": "array", "items": {"type": "string"}, "description": "Organization profile fields used."},
           "missing_context": {"type": "array", "items": {"type": "string"}, "description": "Organization profile fields that were empty."},
           "reason": {"type": "string", "description": "One sentence: why relevant or not."}
         },
-        "required": ["stix_id", "name", "relevant", "score", "factors", "exposure_confirmed", "known_exploited", "relevance_override", "context_fields", "missing_context", "reason"],
+        "required": ["stix_id", "name", "relevant", "score", "factors", "exposure_confirmed", "known_exploited", "known_exploited_evidence", "relevance_override", "context_fields", "missing_context", "reason"],
         "additionalProperties": false
       }
     }

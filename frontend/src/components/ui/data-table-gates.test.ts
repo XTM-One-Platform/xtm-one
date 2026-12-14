@@ -56,6 +56,8 @@ const matching = (pattern: RegExp) => FILES.filter(({ text }) => pattern.test(te
 /** Tables that ARE the content (a document, a slide, a chart), not a list of records: allowed for good. */
 const CONTENT = [
   "components/chat/ChatMarkdown.tsx",
+  // The preview of a CSV artifact the agent wrote (#5194): the file's own rows, a document, not a list of records.
+  "components/chat-panel/ArtifactPanel.tsx",
   "components/custom-dashboard/charts/DataTable.tsx",
   // The part lengths of ONE snapshot element (original, placebo, deviation; at most four parts), not a list of records (#9378 slice 5).
   "components/evaluation/PlaceboSnapshotCard.tsx",
@@ -80,12 +82,14 @@ const CONTENT = [
   // Inline per-case score grid inside one case; confirmed or migrated by slice 5.
   "pages/EvaluationRunDetail.tsx",
   // The fixed field mapping of ONE source and section in the import stepper (#11780): source field to profile field, read from a constant, not a list of records.
-  "pages/settings/OrganizationImportDialog.tsx",
+  "pages/settings/InventoryImportDialog.tsx",
   // The fixed retention categories (#396, six rows read from the policy) with their figures: a settings grid, not a list of records (UX r2 on #405, s.3 n/a).
   "pages/settings/FileRetentionSection.tsx",
   // The fixed Platform Health schedules (#735, four specialists read from the settings) with their cron, next and last run: a settings grid, not a list of records.
   "pages/settings/HealthTriggerBlocks.tsx",
   "pages/xtm-one/ctem/CoverageMatrixCard.tsx",
+  // The relevance formula of ONE case (#5355): the six fixed factors x weight, score and reason, the computation is the content.
+  "pages/xtm-one/ctem/CaseRelevancePanel.tsx",
   // The two readings of ONE CTEM score in a hover card (#11689): Measured x In your context, not a list of records.
   "pages/xtm-one/ctem/CtemScoreTip.tsx",
   // The posture formula (#11689): the five fixed stages x weight and both readings, the computation is the content.
@@ -237,7 +241,6 @@ const PENDING_TITLED_CUTS: string[] = [
   "pages/profile/agent-accounts/AgentAccountOverview.tsx",
   "pages/settings/FleetMemberPresetsSection.tsx",
   "pages/settings/TrackedOrganizations.tsx",
-  "pages/settings/TrackedOrganizationsAiDraftReview.tsx",
   "pages/Traces.tsx",
   "pages/TraceSessions.tsx",
   "pages/Value.tsx",

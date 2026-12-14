@@ -50,19 +50,14 @@ OpenCTI query go to the real caller, which answers the route's 409 here (nothing
 URL).
 
 With ``LAB_OPENCTI_PIRS=1`` (set by ``lab.py`` unless the declaration's env says ``0``) the PIR picker's list
-(``GET /api/v1/organization-context/pirs``) is answered from :data:`LAB_OPENCTI_PIRS` (nine named PIRs, one name
+(``GET /api/v1/organization/pirs``) is answered from :data:`LAB_OPENCTI_PIRS` (nine named PIRs, one name
 over 60 characters) with ``unavailable`` null, so Settings > Organization > Profile renders its answered list, and a
 profile saved with an id outside the fixture renders the "PIR no longer in OpenCTI" state. A saved profile whose
 PIR ids hold :data:`LAB_OPENCTI_PIRS_ERROR` answers ``unreadable``, and an administrator with no OpenCTI token
 answers ``not_connected``, as the route does.
 
-With ``LAB_ORG_AI_DRAFT=1`` (set by ``lab.py`` unless the declaration's env says ``0``) a Draft with AI request
-(``POST /api/v1/organization-context/ai-draft``) whose description starts ``lab:quota`` is answered the route's
-429 with the platform's quota message, so the dialog's inline quota alert renders on a real answer. Every other
-description goes to the application, whose model call the stub model answers with a proposal set.
-
 With ``LAB_OPENCRQ_SYNC=1`` (set by ``lab.py`` unless the declaration's env says ``0``) Check against OpenCRQ
-(``POST /api/v1/organization-context/opencrq-sync``) answers a deterministic plan, one row of each kind, from
+(``POST /api/v1/inventory/opencrq-sync``) answers a deterministic plan, one row of each kind, from
 :data:`LAB_OPENCRQ_PRIMARY_ASSETS` and :data:`LAB_OPENCRQ_ASSETS` through the real ``plan_sync``; Apply answers ``applied``
 and writes nothing, and the next check answers the plan where everything agrees, once. Nothing answers OpenCRQ
 here, so the real ``run_sync`` would answer the route's 409.
@@ -125,7 +120,9 @@ import whatsapp_decision_preview  # beside this file
 
 from app.api.v1 import ctem_metrics
 from app.main import application as backend
-from app.services import organization_context_import, organization_opencti, trigger_provisioning
+from app.services import trigger_provisioning
+from app.services.inventory import platform_import as organization_context_import
+from app.services.organization import opencti as organization_opencti
 
 #: The one repository the lab's GitHub integration lists, in the shape ``integration_elements`` answers.
 LAB_REPOSITORY = {
@@ -850,7 +847,9 @@ def stub_opencti_pirs(environ: dict) -> bool:
     """
     if environ.get("LAB_OPENCTI_PIRS") != "1":
         return False
-    from app.services import ctem_metrics_collector, organization_context, organization_context_draft
+    from app.services import ctem_metrics_collector
+    from app.services.organization import profile as organization_context
+    from app.services.organization import opencti_pirs as organization_opencti_pirs
 
     answered = lab_pirs(environ)
 
@@ -866,7 +865,7 @@ def stub_opencti_pirs(environ: dict) -> bool:
             return [], "unreadable", link_base
         return [dict(row) for row in answered], None, link_base
 
-    organization_context_draft.list_pirs = list_pirs
+    organization_opencti_pirs.list_pirs = list_pirs
     return True
 
 
@@ -1330,13 +1329,14 @@ stub_model_catalogs(dict(os.environ))
 
 
 #: The primary assets the lab's OpenCRQ sync plans over, in the shape ``PrimaryAsset`` validates: one row per plan kind
-#: against :data:`LAB_OPENCRQ_ASSETS` (linked by name, ambiguous name, a typed row linked to an asset OpenCRQ
-#: lacks). Nothing is pushed since #1591: ``pushed_to_opencrq`` stays empty.
+#: against :data:`LAB_OPENCRQ_ASSETS` (a typed row that is an OpenCRQ primary asset by name, an OpenCRQ row, an
+#: ambiguous name, a typed row OpenCRQ lacks; #5263: a source is ``source`` + ``external_id``). Nothing is pushed
+#: since #1591: ``pushed_to_opencrq`` stays empty.
 LAB_OPENCRQ_PRIMARY_ASSETS = [
     {"name": "Customer portal", "criticality": "high"},
-    {"name": "Payment gateway", "criticality": "critical", "opencrq_asset_id": "lab-asset-payments"},
+    {"name": "Payment gateway", "criticality": "critical", "source": "opencrq", "external_id": "lab-asset-payments"},
     {"name": "Data warehouse", "criticality": "medium"},
-    {"name": "Legacy billing", "criticality": "high", "opencrq_asset_id": "lab-asset-retired", "source": "manual"},
+    {"name": "Legacy billing", "criticality": "high", "source": "manual"},
 ]
 #: The primary assets the lab's OpenCRQ answers (#1591), one row per asset.
 LAB_OPENCRQ_ASSETS = [
@@ -1358,7 +1358,8 @@ def stub_opencrq_sync(environ: dict) -> bool:
     """
     if environ.get("LAB_OPENCRQ_SYNC") != "1":
         return False
-    from app.services import organization_context, organization_context_opencrq
+    from app.services.organization import profile as organization_context
+    from app.services.inventory import opencrq_primary_assets as organization_context_opencrq
 
     agreed = [False]
 
@@ -1377,41 +1378,6 @@ def stub_opencrq_sync(environ: dict) -> bool:
 
 
 stub_opencrq_sync(dict(os.environ))
-
-
-#: The Draft with AI route, and the description prefix ``lab_asgi`` refuses with the quota's 429.
-LAB_ORG_AI_DRAFT_PATH = "/api/v1/organization-context/ai-draft"
-LAB_ORG_AI_DRAFT_QUOTA = "lab:quota"
-#: ``app.services.agent_chat.QUOTA_EXCEEDED_MESSAGE``, copied: importing it here would load the chat service.
-LAB_QUOTA_MESSAGE = (
-    "You have reached your agentic execution quota for the current period. "
-    "Please contact your administrator or wait for the quota to reset."
-)
-
-
-def asks_lab_quota(body: bytes) -> bool:
-    """Whether the multipart *body* of a Draft with AI request carries a description starting ``lab:quota``."""
-    marker = b'name="description"'
-    at = body.find(marker)
-    if at < 0:
-        return False
-    start = body.find(b"\r\n\r\n", at)
-    return start >= 0 and body[start + 4 :].lstrip().startswith(LAB_ORG_AI_DRAFT_QUOTA.encode())
-
-
-async def _read_body(receive) -> tuple[bytes, list[dict]]:
-    """The whole request body and the messages it came in, to replay them to the application."""
-    messages: list[dict] = []
-    body = b""
-    while True:
-        message = await receive()
-        messages.append(message)
-        if message.get("type") != "http.request":
-            break
-        body += message.get("body", b"")
-        if not message.get("more_body"):
-            break
-    return body, messages
 
 
 #: The Nova engine status route ``lab_asgi`` answers as available under ``LAB_NOVA_ENGINE=1``.
@@ -1662,24 +1628,6 @@ async def application(scope, receive, send):
         await answer_stale_build(scope, receive, send, stale_build)
         return
     answer, status = lab_answer(scope, os.environ.get("LAB_GITHUB_INTEGRATION_ID", "")), 200
-    if (
-        answer is None
-        and os.environ.get("LAB_ORG_AI_DRAFT") == "1"
-        and scope.get("type") == "http"
-        and scope.get("method") == "POST"
-        and scope.get("path") == LAB_ORG_AI_DRAFT_PATH
-    ):
-        body, messages = await _read_body(receive)
-        if asks_lab_quota(body):
-            answer, status = {"detail": LAB_QUOTA_MESSAGE}, 429
-        else:
-            pending = list(messages)
-
-            async def replay():
-                return pending.pop(0) if pending else await receive()
-
-            await backend(scope, replay, send)
-            return
     if answer is None:
         await backend(scope, receive, send)
         return

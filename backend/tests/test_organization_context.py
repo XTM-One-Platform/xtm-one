@@ -16,12 +16,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import organization_context as oc
 from app.services.builtin_tools import (
     ORGANIZATION_CONTEXT_TOOL,
     apply_tool_deny_list,
     build_organization_context_tool,
 )
+from app.services.organization import profile as oc
 from app.tools.base import ToolCall
 
 APP_DIR = Path(__file__).resolve().parents[1] / "app"
@@ -40,18 +40,17 @@ FULL = {
     "risk_appetite": {"annual_loss_threshold": 2_000_000, "approval_threshold": 50_000},
     "loaded_hourly_rate": 95,
     "currency": "eur",
-    "ticketing": {"integration": "jira", "project": "SEC"},
 }
 
 
 def _row(profile: dict, version: int = 3, source: str = "form"):
     return SimpleNamespace(
         organization_id=None,  # no asset records read: the session is a stub
-        version=version,
+        revision=version,
         profile=profile,
         source=source,
         author_user_id=uuid.uuid4(),
-        created_at=datetime(2026, 11, 5, 18, 0, tzinfo=UTC),
+        updated_at=datetime(2026, 11, 5, 18, 0, tzinfo=UTC),
     )
 
 
@@ -74,9 +73,11 @@ def test_an_empty_profile_misses_every_contract_field_in_order():
     assert oc.missing_fields(oc.parse_profile({})) == [path for path, _ in oc.CONTRACT_FIELDS]
 
 
-def test_a_half_filled_ticketing_target_is_missing():
-    profile = oc.parse_profile({**FULL, "ticketing": {"integration": "jira", "project": ""}})
-    assert oc.missing_fields(profile) == ["ticketing"]
+def test_ticketing_is_not_an_organization_field():
+    """#5258: the ticket behaviours have their own table; the profile refuses the former key."""
+    assert "ticketing" not in dict(oc.CONTRACT_FIELDS)
+    with pytest.raises(ValueError, match="ticketing"):
+        oc.parse_profile({**FULL, "ticketing": {"integration": "jira", "project": "SEC"}})
 
 
 def test_a_zero_threshold_is_a_value_not_a_missing_field():
@@ -112,7 +113,7 @@ def test_an_agent_reads_no_profile_as_every_field_missing_and_no_guess():
 def test_an_agent_reads_the_filled_fields_quarantined_and_the_missing_ones_named():
     partial = {k: v for k, v in FULL.items() if k not in ("size", "loaded_hourly_rate")}
     text = oc.render_for_agent(_row(partial))
-    assert "version 3" in text
+    assert "saved 2026-11-05 18:00 UTC" in text
     assert "Fields not filled: organization size, loaded hourly rate." in text
     assert "Cite the fields you used" in text
     assert "UNTRUSTED" in text
@@ -136,16 +137,15 @@ def test_the_tool_is_core_read_only_and_survives_a_deny_list():
     from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
 
     definitions, executor = build_organization_context_tool()
-    # The inventory query functions ride with the profile read (#2443), each core like it.
-    assert [d.name for d in definitions] == [ORGANIZATION_CONTEXT_TOOL, *INVENTORY_QUERY_TOOLS]
+    # The company context offers the profile alone (#5222): the inventory reads are the inventory tile's.
+    assert [d.name for d in definitions] == [ORGANIZATION_CONTEXT_TOOL]
     assert all(d.core for d in definitions)
     # Optional arguments only: a tracked organization (#9157), a category by page (#11533); none reads the primary.
     assert set(definitions[0].input_schema["properties"]) == {"organization", "category", "query", "offset", "limit"}
     assert definitions[0].input_schema["required"] == []
-    assert set(executor.tool_names) == {ORGANIZATION_CONTEXT_TOOL, *INVENTORY_QUERY_TOOLS}
+    assert not set(executor.tool_names) & set(INVENTORY_QUERY_TOOLS)
     assert [d.name for d in apply_tool_deny_list(definitions, [ORGANIZATION_CONTEXT_TOOL])] == [
-        ORGANIZATION_CONTEXT_TOOL,
-        *INVENTORY_QUERY_TOOLS,
+        ORGANIZATION_CONTEXT_TOOL
     ]
 
 
@@ -168,7 +168,7 @@ async def test_the_tool_reads_the_current_version(monkeypatch):
     result = await executor.execute_tool(
         ToolCall(id="1", name=ORGANIZATION_CONTEXT_TOOL, arguments={})
     )
-    assert "version 7" in str(result.content)
+    assert "saved 2026-11-05 18:00 UTC" in str(result.content)
 
 
 async def test_a_fleet_member_run_starts_from_the_profile(monkeypatch):
@@ -188,7 +188,7 @@ async def test_a_fleet_member_run_starts_from_the_profile(monkeypatch):
     monkeypatch.setattr(oc, "ctem_fleet", _ctem)
     text = await oc.fleet_run_context(None, uuid.uuid4())  # type: ignore[arg-type]
     assert text.startswith(f"\n\n{oc.FLEET_RUN_CONTEXT_HEADER}\n")
-    assert "version 4" in text
+    assert "saved 2026-11-05 18:00 UTC" in text
     assert "Fields not filled: loaded hourly rate." in text
     assert "UNTRUSTED" in text
 
@@ -216,7 +216,7 @@ async def test_a_member_of_a_fleet_that_is_not_ctem_is_not_told_the_ctem_only_fi
     assert "Organization context incomplete" not in text
     # The same fleet run of an agent holding CTEM tools keeps the notice (#1384).
     agent = SimpleNamespace(
-        id=uuid.uuid4(), slug="ctem-risk-quantifier", is_builtin=False, builtin_tool_ids=["ctem_read"]
+        id=uuid.uuid4(), slug="ctem-risk-quantifier", is_builtin=False, builtin_tool_ids=["ctem"]
     )
     text = await oc.fleet_run_context(None, agent.id, agent=agent)  # type: ignore[arg-type]
     assert "Fields not filled: organization size, loaded hourly rate." in text
@@ -277,11 +277,11 @@ def test_every_assignment_run_appends_the_fleet_block():
         and getattr(node.func, "id", None) == "assignment_run_organization_context"
     ]
     assert calls, "assignment_run_organization_context is not called from services/assignment_engine.py"
-    injection = ast.parse((APP_DIR / "services/organization_context_injection.py").read_text(encoding="utf-8"))
+    injection = ast.parse((APP_DIR / "services/organization/injection.py").read_text(encoding="utf-8"))
     assert any(
         isinstance(node, ast.Call) and getattr(node.func, "id", None) == "fleet_run_context"
         for node in ast.walk(injection)
-    ), "fleet_run_context is not called from services/organization_context_injection.py"
+    ), "fleet_run_context is not called from services/organization/injection.py"
 
 
 @pytest.mark.parametrize("source", ["services/agent_chat.py", "services/assignment_engine.py"])

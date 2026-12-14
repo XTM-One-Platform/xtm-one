@@ -220,7 +220,7 @@ class TestItIsSafeToRunTwice:
         [
             "jsonb_typeof({column}::jsonb) = 'object' ",
             "jsonb_typeof({column}::jsonb) = 'array' ",
-            "LIKE '%' || :old || '%'",
+            "LIKE '%' || CAST(:old AS text) || '%'",
             # A row no cast can read, even repaired, is left out - never an aborted upgrade.
             'f"AND CASE WHEN CAST(id AS text) = ANY(CAST(:skip AS text[])) THEN false ELSE "',
         ],

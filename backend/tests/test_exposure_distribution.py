@@ -9,8 +9,8 @@ from types import SimpleNamespace
 from typing import Any
 
 from app.services import exposure_distribution as dist
-from app.services.organization_context_opencti_outbound import NOT_SUPPORTED as OPENCTI_NOT_SUPPORTED
-from app.services.organization_context_outbound import OutboundPlan
+from app.services.inventory.outbound import OutboundPlan
+from app.services.inventory.outbound_opencti import NOT_SUPPORTED as OPENCTI_NOT_SUPPORTED
 
 
 def _stats(sync: Any, plan: Any) -> dist.RunStats:
@@ -26,7 +26,7 @@ def _sync(source: str = "opencti", filters: dict[str, Any] | None = None, **kw: 
     return SimpleNamespace(
         id="s1",
         source=source,
-        section="assets",
+        section="findings",
         direction="outbound",
         filters=filters or {},
         enabled=True,
@@ -90,25 +90,19 @@ def test_an_opencrq_without_evidence_is_not_supported_and_counts_its_evidence_ot
 
 
 def test_openaev_run_counts_its_finding_plan_and_its_rejections() -> None:
-    """#4787: the OpenAEV destination reads the finding plan summary (the ``aevf:`` outbound ids).
-
-    #4943: OpenAEV withdraws nothing; the run counts the pushed and, of those, the refreshed.
-    """
+    """#4787: the OpenAEV destination reads the finding plan summary (the ``aevf:`` outbound ids)."""
     plan = OutboundPlan(
         platform="openaev",
-        evidence={"state": "ready", "push": 6, "refresh": 4, "stale": 2, "skipped": {"rejected": 1}, "error": ""},
+        evidence={"state": "ready", "push": 6, "withdraw": 2, "skipped": {"rejected": 1}, "error": ""},
     )
     stats = _stats(_sync("openaev", {"findings": True}), plan)
-    assert (stats.destination, stats.pushed, stats.refreshed, stats.withdrawn, stats.rejected, stats.outcome) == (
+    assert (stats.destination, stats.pushed, stats.withdrawn, stats.rejected, stats.outcome) == (
         "openaev",
         5,
-        4,
-        0,
+        2,
         1,
         "ok",
     )
-    block = dist.distribution_block(stats, None, NOW)
-    assert block["refreshed"] == 4 and block["withdrawn"] == 0
     assert dist.run_stats(_sync("openaev", {}), plan) is None
 
 
@@ -129,6 +123,23 @@ def test_the_last_good_push_survives_a_failed_run() -> None:
     later = datetime(2026, 12, 11, tzinfo=UTC)
     failed = dist.distribution_block(dist.RunStats("opencti", error="x"), ok, later)
     assert failed["last_success_at"] == NOW.isoformat() and failed["state"] == "error"
+
+
+def test_the_block_keeps_a_bounded_run_history_for_the_card() -> None:
+    block: dict[str, Any] | None = None
+    for i in range(dist.HISTORY_RUNS + 3):
+        at = datetime(2026, 12, 1 + i, tzinfo=UTC)
+        stats = dist.RunStats("opencti", pushed=i, error="x" if i % 2 else "")
+        block = dist.distribution_block(stats, block, at)
+    assert block is not None
+    history = block["history"]
+    assert len(history) == dist.HISTORY_RUNS
+    assert history[-1]["pushed"] == dist.HISTORY_RUNS + 2 and history[-1]["failed"] is False
+    assert history[0]["at"] == datetime(2026, 12, 4, tzinfo=UTC).isoformat()
+    sync = _sync()
+    sync.last_result, sync.last_run_at = {"distribution": block}, NOW
+    assert dist.destination_view(sync)["history"] == history
+    assert dist.destination_view(_sync())["history"] == []
 
 
 def test_purge_by_source_keeps_the_other_sources_and_restores() -> None:

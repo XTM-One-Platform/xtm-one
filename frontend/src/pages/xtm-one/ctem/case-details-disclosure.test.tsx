@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// One "Details" disclosure on the case page (#4805, UX round 1 on #4838, B3): a gate's Details, the rest of a
-// validation note and the options of a decided remediation open the same way, with the same panel.
+// One "Details" disclosure on the case page (#4805, UX round 1 on #4838, B3): a gate's Details and the rest of a
+// validation note open the same way, with the same panel.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";

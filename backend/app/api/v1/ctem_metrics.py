@@ -117,10 +117,6 @@ def _require_xtm_one() -> None:
         )
 
 
-def _canon(identifier: str) -> str:
-    return "openaev" if identifier in ("openaev", "openbas") else identifier
-
-
 def _fact(label: str, value: Any, *, unit: str = "", kind: str = "fact") -> dict:
     # Percentages / ratios arrive from pct() as raw floats with full precision
     # (e.g. 5.751765893037336). Round numeric values to whole numbers for display
@@ -328,15 +324,9 @@ async def _build_posture_payload(
         select(PlatformRegistration).where(PlatformRegistration.status == "active")
     )
     registrations = reg_result.scalars().all()
-    # OpenAEV and OpenBAS both canonicalize to "openaev"; when both are active,
-    # deterministically prefer the row whose identifier matches the canonical key
-    # so the surfaced url/version does not depend on DB row ordering.
     reg_by_provider: dict[str, PlatformRegistration] = {}
     for r in registrations:
-        key = _canon(r.platform_identifier)
-        existing = reg_by_provider.get(key)
-        if existing is None or r.platform_identifier == key:
-            reg_by_provider[key] = r
+        reg_by_provider.setdefault(r.platform_identifier, r)
 
     stage_facts, present = await build_posture_for_user(db, str(user.id), vertical)
     posture = compute_posture(stage_facts, present, vertical)
@@ -430,7 +420,8 @@ async def _build_posture_payload(
         "version": grc_reg.platform_version if grc_reg else None,
         "healthy": grc_reg.is_healthy(now) if grc_reg else False,
         "last_sync": None,
-        "coming_soon": grc_reg is None,
+        # OpenCRQ is generally available: never a coming-soon module (#5185).
+        "coming_soon": False,
     }
 
     blind_spots = [
@@ -869,7 +860,7 @@ async def _with_context(db: AsyncSession, payload: dict[str, Any]) -> dict[str, 
     ``context_missing_fields``): the asset records and the software matcher
     rebuilt on every load were most of the posture's response time.
     """
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     has_profile = False
     missing: list[str] = []

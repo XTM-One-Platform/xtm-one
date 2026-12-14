@@ -2,8 +2,9 @@
 
 /**
  * The tabs of the organization profile (#12329, #1975): every card of the profile, and every field of the profile
- * contract, sits in exactly one tab. Settings draws two of them (Organization, Risk and response); the other three
- * are the CTEM > Inventory pages the business, technology and exposure cards moved to (#1178, #1690).
+ * contract, sits in exactly one tab. Settings draws one of them (Organization); Risk and response and Exposure are the
+ * two tabs of CTEM > Cases > Configuration (#5131), Business and Technology the CTEM > Inventory pages their cards
+ * moved to (#1178, #1690).
  * The tab is a segment of the page path (`/settings/organization/profile/<tab>`, the
  * first tab the bare `/settings/organization`; path routes, not a query, #10203), so a
  * tab can be linked to and the browser's Back returns to the previous one. A missing field, a refused Save,
@@ -17,21 +18,38 @@ export const PROFILE_TABS = ["organization", "risk", "business", "technology", "
 export type ProfileTab = (typeof PROFILE_TABS)[number];
 
 /**
- * The tabs Settings > Organization > Profile draws (#1975, Sam 24 Nov 2026): who you are and what agents read
- * (Organization), how CTEM decides and acts (Risk and response). The Business, Technology and Exposure cards live on
- * CTEM > Inventory (#1178, #1690); the five tabs stay the grouping of fields (drafts, unsaved markers, missing fields).
+ * The tab Settings > Organization > Profile draws (#5131, Sam 12 Dec 2026): who you are and what agents read. Risk and
+ * response and Exposure live on CTEM > Cases > Configuration, Business and Technology on CTEM > Inventory; the five
+ * tabs stay the grouping of fields (drafts, unsaved markers, missing fields).
  */
-export const SETTINGS_PROFILE_TABS = ["organization", "risk"] as const satisfies readonly ProfileTab[];
+export const SETTINGS_PROFILE_TABS = ["organization"] as const satisfies readonly ProfileTab[];
 
-/** Whether a tab's cards live on CTEM > Inventory instead of Settings. */
+/** The tabs the whole profile form edits, with its Draft (#1991): Settings' Organization and the Cases' Risk and response. */
+export const FORM_PROFILE_TABS = ["organization", "risk"] as const satisfies readonly ProfileTab[];
+
+/** Whether a tab's cards live on a CTEM page (Cases > Configuration or Inventory) instead of Settings. */
 export function isInventoryTab(tab: ProfileTab): boolean {
   return !(SETTINGS_PROFILE_TABS as readonly ProfileTab[]).includes(tab);
 }
 
+/** CTEM > Cases > Configuration (#5131, #5151): Exposure policy (the bare path), Risk and Response. */
+export const CASES_CONFIGURATION_PATH = "/ctem/cases/configuration";
+export const CASES_RISK_PATH = `${CASES_CONFIGURATION_PATH}/risk`;
+export const CASES_RESPONSE_PATH = `${CASES_CONFIGURATION_PATH}/response`;
+
+/** The cards of the Risk tab of CTEM > Cases > Configuration (#5151), edited by the profile form. */
+export const RISK_TAB_CARDS = ["risk_appetite"] as const satisfies readonly ProfileCard[];
+
+/**
+ * The cards of the Response tab of CTEM > Cases > Configuration (#5151, #5258): the ticket behaviours, one per team
+ * and the Default (TicketBehaviorsSection, no profile field: the key is the link a fleet's Ticketing row lands on).
+ */
+export const RESPONSE_TAB_CARDS = ["ticketing_targets"] as const satisfies readonly ProfileCard[];
+
 /** The tab names (at most three words). @i18n-keys */
 export const PROFILE_TAB_LABELS = {
   organization: "Organization",
-  risk: "Risk and response",
+  risk: "Risk",
   business: "Business",
   technology: "Technology",
   exposure: "Exposure",
@@ -41,7 +59,8 @@ export const PROFILE_TAB_LABELS = {
 export const PROFILE_CARD_TAB = {
   identity: "organization",
   risk_appetite: "risk",
-  ticketing: "risk",
+  // The ticket behaviours (#5258, formerly the ticketing targets of #5153): a link lands on the Response tab.
+  ticketing_targets: "risk",
   primary_assets: "business",
   shipped_products: "business",
   tracked_organizations: "business",
@@ -69,10 +88,14 @@ export const INVENTORY_CARD_PATH: Partial<Record<ProfileCard, string>> = {
   tracked_organizations: "/ctem/inventory/business",
   assets_exposure: "/ctem/inventory",
   // The settings cards have their own Inventory tab (#1511), never an edit view opened by URL only.
-  prioritization_policy: "/ctem/inventory/exposure",
-  intelligence_policy: "/ctem/inventory/exposure",
-  outside_lens: "/ctem/inventory/exposure",
-  evidence_health: "/ctem/inventory/exposure",
+  // The settings cards of the loop are the Exposure policy tab of CTEM > Cases > Configuration (#5131).
+  prioritization_policy: CASES_CONFIGURATION_PATH,
+  intelligence_policy: CASES_CONFIGURATION_PATH,
+  outside_lens: CASES_CONFIGURATION_PATH,
+  evidence_health: CASES_CONFIGURATION_PATH,
+  // Risk and response moved from Settings to CTEM > Cases > Configuration (#5131), then split in Risk and Response (#5151).
+  risk_appetite: CASES_RISK_PATH,
+  ticketing_targets: CASES_RESPONSE_PATH,
   asset_groups: "/ctem/inventory/asset-groups",
 };
 
@@ -101,7 +124,6 @@ export const PROFILE_FIELD_CARD = {
   risk_appetite: "risk_appetite",
   annual_loss_threshold: "risk_appetite",
   approval_threshold: "risk_appetite",
-  ticketing: "ticketing",
   pir_ids: "intelligence_policy",
   pir_names: "intelligence_policy",
   primary_assets: "primary_assets",
@@ -120,11 +142,32 @@ export const PROFILE_FIELD_CARD = {
   tracked_organizations: "tracked_organizations",
 } as const satisfies Record<string, ProfileCard>;
 
-/** The tab of a field, by form key or contract path ("risk_appetite.approval_threshold", "ticketing.project"); null when unknown. */
-export function tabOfField(path: string): ProfileTab | null {
+/** The card of a field, by form key or contract path ("risk_appetite.approval_threshold"); null when unknown. */
+function cardOfField(path: string): ProfileCard | null {
   const fields = PROFILE_FIELD_CARD as Record<string, ProfileCard>;
-  const card = fields[path] ?? fields[path.split(".").pop() ?? ""] ?? fields[path.split(".")[0]];
+  return fields[path] ?? fields[path.split(".").pop() ?? ""] ?? fields[path.split(".")[0]] ?? null;
+}
+
+/** The tab of a field, by form key or contract path ("risk_appetite.approval_threshold"); null when unknown. */
+export function tabOfField(path: string): ProfileTab | null {
+  const card = cardOfField(path);
   return card ? PROFILE_CARD_TAB[card] : null;
+}
+
+/**
+ * The page that edits a field of the profile form (#5151, UX r1 B1 on #5195): the Organization profile on Settings,
+ * or the Risk or the Response tab of CTEM > Cases > Configuration, which share the form's "risk" tab.
+ */
+export const PROFILE_FORM_PAGES = ["organization", "risk", "response"] as const;
+export type ProfileFormPage = (typeof PROFILE_FORM_PAGES)[number];
+
+/** The page of a field of the profile form; null for a field the form does not edit. */
+export function formPageOfField(path: string): ProfileFormPage | null {
+  const card = cardOfField(path);
+  if (!card) return null;
+  if ((RESPONSE_TAB_CARDS as readonly ProfileCard[]).includes(card)) return "response";
+  const tab = PROFILE_CARD_TAB[card];
+  return tab === "organization" || tab === "risk" ? tab : null;
 }
 
 /** The tab a URL names; anything else is the first tab. */
@@ -139,6 +182,9 @@ const PROFILE_TAB_SEGMENT = /^\/settings\/organization\/profile\/([^/]+)\/?$/;
 export function profileTabPath(tab: ProfileTab): string {
   return tab === PROFILE_TABS[0] ? PROFILE_PATH : `${PROFILE_PATH}/profile/${tab}`;
 }
+
+/** The former Settings path of Risk and response (#1975), redirected to CTEM > Cases > Configuration (#5131). */
+export const RETIRED_RISK_PATH = profileTabPath("risk");
 
 /** The query parameter a link sets to land on one card of its tab (read once by the page, then dropped). */
 export const PROFILE_CARD_PARAM = "card";

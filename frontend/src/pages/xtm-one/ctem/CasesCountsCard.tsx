@@ -7,8 +7,9 @@
  * colours of 7.0, then "N overdue" and "N accepted risks expire in 14 days",
  * each a link to the filtered Cases list. The counts are the list's own
  * (`GET /ctem-cases`, computed on the cases the caller sees, #11613), so the
- * row never counts a case the list would hide. No case and nothing to build
- * them from (no software inventory, no OpenAEV): one dismissible setup row.
+ * row never counts a case the list would hide. No case yet: the same rows,
+ * every count at zero (Sam, 12 Dec 2026, #5185); the exposure funnel above
+ * says how to get signals in.
  *
  * Cases in motion (#1621): "Waiting for a decision: N, oldest X", a link to
  * the case that waits longest (`GET /ctem-cases/overview`), absent at 0. No
@@ -18,11 +19,9 @@
  * the closed ones, one row each: state chip, a thin bar of its share of every
  * case, the exact count; the waiting, overdue and expiring links below.
  */
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Link } from "react-router-dom";
-import { Icon } from "@filigran/design-system";
 
-import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { CTEM_CASE_STATES, CTEM_OPEN_CASE_STATES, useCtemCases, useCtemCasesOverview, type CtemCaseState } from "@/hooks/api/useCtemCasesApi";
 import { useNow } from "@/hooks/useTick";
@@ -33,7 +32,6 @@ import { cn } from "@/lib/utils";
 
 import { CASE_STATE_LABEL, CaseStateChip } from "./cases-shared";
 import { caseDueFlags, casesListHref, EXPIRING_DAYS } from "./cases-due";
-import { profileFieldHref } from "@/lib/organization-profile-tabs";
 
 /**
  * The segment fill of each state: the feedback token of its hot tone
@@ -53,20 +51,12 @@ const SEGMENT_FILL: Record<CtemCaseState, string> = {
 
 const LINK = cn("content-compact font-medium text-accent hover:underline", BUTTON_ROLE_FOCUS_RING);
 
-export interface CasesCountsCardProps {
-  /** Whether cases can be built at all: a software inventory or OpenAEV connected. */
-  configured: boolean;
-  /** Open the OpenAEV connect dialog of the page. */
-  onConnectOpenAev: () => void;
-}
-
-export function CasesCountsCard({ configured, onConnectOpenAev }: CasesCountsCardProps) {
+export function CasesCountsCard() {
   const { t_i18n, intl } = useFormatter();
   const now = useNow();
   // One section of the command center: a failed read stays in this row.
   const { data, isLoading, isError, refetch } = useCtemCases({ throwOnError: false });
   const { data: overview } = useCtemCasesOverview();
-  const [setupClosed, setSetupClosed] = useState(false);
   const counts = data?.counts;
   const total = counts ? CTEM_CASE_STATES.reduce((sum, s) => sum + (counts[s] ?? 0), 0) : null;
   const due = useMemo(() => {
@@ -104,30 +94,6 @@ export function CasesCountsCard({ configured, onConnectOpenAev }: CasesCountsCar
         <button type="button" onClick={() => void refetch()} className={LINK}>
           {t_i18n("Retry")}
         </button>
-      </p>
-    );
-  } else if (total === 0 && !configured) {
-    if (setupClosed) return null;
-    return (
-      <Card className="flex h-full flex-col overflow-hidden" data-testid="ctem-cases-card">
-        <CardContent className="flex flex-1 flex-wrap items-center gap-3 p-4">
-          <p className="min-w-0 flex-1 content-compact">{t_i18n("Build cases from your software")}</p>
-          <Button asChild variant="outline">
-            <Link to={profileFieldHref("software")}>{t_i18n("Add software")}</Link>
-          </Button>
-          <Button variant="outline" onClick={onConnectOpenAev}>
-            {t_i18n("Connect OpenAEV")}
-          </Button>
-          <Button variant="ghost" size="icon" aria-label={t_i18n("Close")} onClick={() => setSetupClosed(true)}>
-            <Icon name="x" size={16} />
-          </Button>
-        </CardContent>
-      </Card>
-    );
-  } else if (total === 0) {
-    body = (
-      <p className="content-compact text-default-secondary">
-        {t_i18n("No case yet: cases appear when open issues on your software share a fix.")}
       </p>
     );
   } else {

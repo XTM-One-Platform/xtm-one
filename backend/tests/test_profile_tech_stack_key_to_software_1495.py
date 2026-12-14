@@ -3,7 +3,7 @@
 import importlib.util
 from pathlib import Path
 
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 _PATH = Path(__file__).resolve().parents[1] / "alembic/versions/s1495swfield01_profile_tech_stack_key_to_software.py"
 _SPEC = importlib.util.spec_from_file_location("s1495swfield01", _PATH)
@@ -27,7 +27,9 @@ def test_profile_key_is_renamed_rows_kept() -> None:
     assert out["assets_exposure"] == [{"name": "web-1", "tech_stack": ["nginx"]}]
     assert out["onboarding_skipped"] == ["software", "pir_ids"]
     # s1495products01 renames the per-asset list later; the model reads it as ``products``.
-    parsed = {**out, "assets_exposure": [{"name": "web-1", "products": ["nginx"]}]}
+    # p5187orgprof01 later drops onboarding_skipped (#5187): today's profile refuses it.
+    parsed = {k: v for k, v in out.items() if k != "onboarding_skipped"}
+    parsed["assets_exposure"] = [{"name": "web-1", "products": ["nginx"]}]
     assert oc.parse_profile(parsed).software[0].product == "nginx"
     assert mig.rename_profile(out) is None  # re-run: no-op
 

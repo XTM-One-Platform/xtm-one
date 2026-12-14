@@ -11,45 +11,71 @@
       "footer": "dev fixture"
     },
     {
-      "layout": "generic",
+      "layout": "content",
       "title": "Executive summary",
-      "bullets": [
-        "Exposure down, coverage up, one vendor regression",
-        "Recommendation: buy, not build"
+      "blocks": [
+        {
+          "type": "list",
+          "items": [
+            "Exposure down, coverage up, one vendor regression",
+            "Recommendation: buy, not build"
+          ]
+        }
       ],
       "notes": "New slide, inserted second."
     },
     {
-      "layout": "two_columns",
+      "layout": "content",
       "title": "What changed this quarter",
-      "left": {
-        "heading": "Improved",
-        "bullets": [
-          "Patch latency down from 9 to 3 days",
-          "Detection coverage on edge assets",
-          "Two runbooks fully automated"
+      "columns": [
+        [
+          { "type": "heading", "content": "Improved", "level": 3 },
+          {
+            "type": "list",
+            "items": [
+              "Patch latency down from 9 to 3 days",
+              "Detection coverage on edge assets",
+              "Two runbooks fully automated"
+            ]
+          }
+        ],
+        [
+          { "type": "heading", "content": "Regressed", "level": 3 },
+          {
+            "type": "list",
+            "items": [
+              "Third-party posture - one vendor stopped reporting",
+              "Inventory drift on the lab network"
+            ]
+          }
         ]
-      },
-      "right": {
-        "heading": "Regressed",
-        "rich_text": "<ul><li>Third-party posture — one vendor stopped reporting</li><li>Inventory drift on the lab network</li></ul>"
-      }
-    },
-    {
-      "layout": "dashboard",
-      "title": "Posture at a glance",
-      "metrics": [
-        { "label": "Critical exposures", "value": "12", "delta": "-4", "trend": "down" },
-        { "label": "Mean time to remediate", "value": "3.1h", "delta": "-40m", "trend": "down" },
-        { "label": "Asset coverage", "value": "87%", "delta": "+6 pts", "trend": "up" }
       ]
     },
     {
-      "layout": "generic",
+      "layout": "content",
+      "title": "Posture at a glance",
+      "blocks": [
+        {
+          "type": "metrics_grid",
+          "items": [
+            { "label": "Critical exposures", "value": "12", "delta": "-4", "trend": "down" },
+            { "label": "Mean time to remediate", "value": "3.1h", "delta": "-40m", "trend": "down" },
+            { "label": "Asset coverage", "value": "87%", "delta": "+6 pts", "trend": "up" }
+          ]
+        }
+      ]
+    },
+    {
+      "layout": "content",
       "title": "Next steps",
-      "bullets": [
-        "Close the twelve critical exposures",
-        "Onboard the lab network into inventory"
+      "blocks": [
+        {
+          "type": "list",
+          "items": [
+            "Close the twelve critical exposures",
+            "Onboard the lab network into inventory"
+          ]
+        }
       ]
     }
   ]

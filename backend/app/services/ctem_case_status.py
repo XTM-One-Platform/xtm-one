@@ -20,7 +20,9 @@ call :func:`move` and add the event it answers:
   status the gate's next step implies (:data:`GATE_NEXT`).
 - :func:`after_ticket`: a ticket or a remediation plan moves the case to
   ``remediating``; the ticket done on a case with a re-test plan moves it to
-  ``validating``.
+  ``validating``. Neither a ticket, a plan nor an applied change takes a case
+  out of ``waiting_decision`` while it waits on an open gate (#4974, #5115):
+  state and ``waiting_on`` never disagree.
 - :func:`after_validation`: a pending re-test moves it to ``validating``; a
   failed one sends an open case back to ``remediating``.
 
@@ -43,14 +45,15 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import UTC, datetime
 
-from app.models.ctem_case import CLOSED_STATES, LEGACY_STATES, OPEN_STATES, CtemCase, CtemCaseEvent
+from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent
 
 #: Lifecycle order of the open statuses; a loop move never goes back in it (but see the module doc).
 RANK: dict[str, int] = {state: index for index, state in enumerate(OPEN_STATES)}
 
 #: The status a gate's next step implies once it is answered or passed (CTEM gate catalog,
 #: ``builtin_fleet_docs.CTEM_GATE_KEYS``). ``None``: the gate does not move the case by itself
-#: (accepting risk and closing without a re-test are a person's state change).
+#: (accepting risk and closing without a re-test are a person's state change). An answer that
+#: accepts the risk on any gate starts nothing either (``ctem_gate_answer.starts_work``, #5170).
 GATE_NEXT: dict[str, str | None] = {
     # #2798: the close at scoping is the agent's own state change, recorded with its reason.
     "ctem.scoping.not_relevant": None,
@@ -73,13 +76,6 @@ EVIDENCE_PARK_FROM: tuple[str, ...] = ("new", "analyzing")
 #: Ticket statuses that say the change is in flight, and the one that says it landed.
 TICKET_ACTIVE = ("open", "in_progress")
 TICKET_DONE = "done"
-
-
-def normalize(state: str | None) -> str | None:
-    """A status as the case model knows it today: the two first-model states read as their new names."""
-    if state is None:
-        return None
-    return LEGACY_STATES.get(state, state)
 
 
 def move(
@@ -247,15 +243,30 @@ def after_ticket(
     return None
 
 
-def after_remediation_plan(case: CtemCase, at: datetime, *, actor: str, evidence: str | None) -> CtemCaseEvent | None:
-    """A treatment plan attached to the case records the remediation decided."""
+def after_remediation_plan(
+    case: CtemCase, at: datetime, *, actor: str, evidence: str | None, gated: bool = False
+) -> CtemCaseEvent | None:
+    """A treatment plan attached to the case records the remediation decided.
+
+    *gated* (#5115): the case waits on an open gate (``ctem_gate_order.waits_on_gate``); it stays in
+    ``waiting_decision`` and the gate's answer sets the next state, as for a ticket (#4974).
+    """
+    if gated and case.state == "waiting_decision":
+        return None
     if case.state not in OPEN_STATES or not (case.state == "waiting_decision" or _forward(case.state, "remediating")):
         return None
     return move(case, "remediating", at, actor=actor, reason="remediation decided", evidence=evidence)
 
 
-def after_applied_change(case: CtemCase, at: datetime, *, actor: str, evidence: str) -> CtemCaseEvent | None:
-    """A change applied through an integration (#2061) means the remediation is under way."""
+def after_applied_change(
+    case: CtemCase, at: datetime, *, actor: str, evidence: str, gated: bool = False
+) -> CtemCaseEvent | None:
+    """A change applied through an integration (#2061) means the remediation is under way.
+
+    *gated* (#5115): a case in ``waiting_decision`` on an open gate is never moved here (#4974).
+    """
+    if gated and case.state == "waiting_decision":
+        return None
     if case.state not in OPEN_STATES or not (case.state == "waiting_decision" or _forward(case.state, "remediating")):
         return None
     return move(case, "remediating", at, actor=actor, reason="change applied through an integration", evidence=evidence)

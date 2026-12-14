@@ -17,7 +17,7 @@ import pytest
 
 from app.services import ctem_evidence_health as health
 from app.services import ctem_signal_sources as sources
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 ONE = str(uuid.uuid4())
 TWO = str(uuid.uuid4())

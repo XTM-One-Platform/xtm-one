@@ -42,7 +42,6 @@ const CAPTION_TEXT_PENDING: Record<string, number> = {
   "ModelDirectory.tsx": 4,
   "ModelPricingSection.tsx": 8,
   "OAuthDefaultsSection.tsx": 5,
-  "OrganizationAiDraftDialog.tsx": 1,
   "PlatformModelSetting.tsx": 1,
   "PronunciationLexiconSection.tsx": 3,
   "ProviderCard.tsx": 17,
@@ -217,7 +216,8 @@ describe("settings form kit guards", () => {
   });
 
   it("validates the required licence PEM inline on an empty submit, never a silent return", () => {
-    const source = readFileSync(join(SETTINGS, "ParametersSection.tsx"), "utf8");
+    // The install flow lives in license-flow.tsx, shared by Settings > Platform and Filigran Experience (#3595).
+    const source = readFileSync(join(SETTINGS, "license-flow.tsx"), "utf8");
     const start = source.indexOf("const handleInstall = () => {");
     expect(start).toBeGreaterThan(-1);
     const body = source.slice(start, source.indexOf("update.mutate(", start));

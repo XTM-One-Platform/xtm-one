@@ -13,7 +13,9 @@ import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { type CtemCasePriority, type CtemCaseState, isClosedCaseState } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
+import { ProviderLogo } from "@/components/ui/provider-logo";
 import { CTEM_PRODUCT_INFO } from "@/lib/constants";
+import { providerOfSystem } from "./integration-provider";
 import { formatList } from "@/lib/format-list";
 
 /**
@@ -86,6 +88,48 @@ export function CaseStateChip({ state }: { state: CtemCaseState }) {
   return (
     <ToneBadge tone={CASE_STATE_TONE[state]} icon={icon ? <Icon name={icon} size={16} aria-hidden /> : undefined}>
       {t_i18n(CASE_STATE_LABEL[state])}
+    </ToneBadge>
+  );
+}
+
+/** A severity in words (a detection rule's level, a finding's severity). @i18n-keys */
+const CASE_SEVERITY_LABEL = {
+  critical: "Critical",
+  high: "High",
+  // A severity key of its own: "Medium" is a time horizon in fr / es / ja (UX R1 B2 on #5346).
+  medium: "Medium severity",
+  low: "Low",
+} as const satisfies Record<CtemCasePriority, string>;
+
+/**
+ * THE severity chip of the CTEM surface (critical / high / medium / low): the hot tone of the case
+ * priority chip, so a severity reads in the same colour wherever it is drawn (Sam, 13 Dec 2026). A
+ * page never draws a severity as a plain fact chip (guard: cases-shared-chips.test.ts).
+ */
+export function CaseSeverityChip({ severity, testId }: { severity: CtemCasePriority; testId?: string }) {
+  const { t_i18n } = useFormatter();
+  return (
+    <ToneBadge tone={CASE_PRIORITY_TONE[severity]} icon={<Icon name="activity" size={16} aria-hidden />} data-testid={testId}>
+      {t_i18n(CASE_SEVERITY_LABEL[severity])}
+    </ToneBadge>
+  );
+}
+
+/**
+ * THE integration chip of the CTEM surface: the provider's logo and the system's name, wherever a
+ * card names the integration a change, a ticket or a push went to (Sam, 13 Dec 2026). The provider
+ * is resolved from the name when the event carries none; an unknown one keeps the generic mark.
+ */
+export function CaseIntegrationChip({ system, provider, testId }: { system: string; provider?: string | null; testId?: string }) {
+  const key = provider || providerOfSystem(system);
+  return (
+    <ToneBadge
+      tone="neutral"
+      icon={key ? <ProviderLogo provider={key} decorative className="size-4" /> : <Icon name="network" size={16} aria-hidden />}
+      data-testid={testId}
+      className="max-w-full"
+    >
+      <TruncatedText text={system} />
     </ToneBadge>
   );
 }
@@ -173,33 +217,35 @@ export function useCasesEmptyLabel(
 }
 
 /**
- * The platform group owning a case as a team (#2577, shown since #2586), next to
- * its lead in the case header: the DS users icon and the team name, cut with an
- * ellipsis, under ONE tooltip that names the team in full and says what a team
+ * A team owning a case (#2577; alone since #5271): the DS users icon and the team name on one
+ * line, cut with an ellipsis, under ONE tooltip that names the team in full and says what a team
  * owner means (UX r1 B1 on #2587: no TruncatedText tooltip inside the Tip).
- * Nothing when a person owns the case.
  */
-export function CaseOwnerTeam({ name }: { name: string | null | undefined }) {
+function CaseOwnerTeam({ name }: { name: string }) {
   const { t_i18n } = useFormatter();
   const tabIndex = useTriggerTabIndex();
-  if (!name) return null;
   return (
     <Tip content={t_i18n("{team}: the team owns this case, every member sees it as theirs.", { team: name })}>
       <span
         tabIndex={tabIndex}
-        className={`inline-flex min-w-0 max-w-[200px] items-center gap-1 text-default-secondary ${TIP_WRAP_FOCUS_RING}`}
+        className={`inline-flex min-w-0 max-w-full items-center gap-2 ${TIP_WRAP_FOCUS_RING}`}
         data-testid="ctem-case-owner-team"
       >
-        <Icon name="users" size={16} className="shrink-0" aria-hidden />
+        <Icon name="users" size={16} className="shrink-0 text-default-secondary" aria-hidden />
         <span className="min-w-0 truncate">{name}</span>
       </span>
     </Tip>
   );
 }
 
-/** The owner as the DS Avatar and their name, or "Unassigned" in secondary text. */
-export function CaseOwner({ name }: { name: string | null | undefined }) {
+/**
+ * The ONE owner of a case (#5271), on one line: a team (the DS users icon and its name) or a
+ * person (the DS Avatar and their name), else "Unassigned" in secondary text. *team* wins: a case
+ * a team owns has no person owner.
+ */
+export function CaseOwner({ name, team = null }: { name: string | null | undefined; team?: string | null }) {
   const { t_i18n } = useFormatter();
+  if (team) return <CaseOwnerTeam name={team} />;
   if (!name) return <span className="text-default-secondary">{t_i18n("Unassigned")}</span>;
   return (
     <span className="flex min-w-0 items-center gap-2">

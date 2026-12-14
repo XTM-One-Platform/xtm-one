@@ -45,15 +45,47 @@ can lift it to the bar, that is when it is not known exploited and its score sta
 bar even with a confirmed software exposure (the ``software`` factor at 100, the most an unread
 installed version can add). The loop then closes it at scoping instead of filing an evidence
 request that a person would have to answer for nothing.
+
+A known-exploited threat under the bar (#5297) is lifted only by the exploitation floor, that
+is by a confirmed exposure: it settles when the analyst's ``exposure_reads`` show the reads ran
+and found no candidate, an inventory read of every exploited product and a discovery read, each
+with the result ``none``. Fail-safe: no reads recorded, a read that failed or did not run, a
+candidate (a product matched by name, a version unknown, a plausible exposure), or an exploited
+product with no inventory read keeps it unsettled, and the case keeps moving.
+
+A correction is stated in the verdict itself (#5252): the analyst's ``reason`` was written before
+the finalize step, so when the step flips ``relevant`` or rewrites a ``below_bar_settled`` the
+analyst asserted (or named in its ``reason``), it appends a "Platform correction:" sentence to
+``reason`` saying what it set and why. The fields and the prose never contradict each other.
+
+A ``known_exploited`` the web did not confirm (#5344): when a search integration is bound to the
+analyst, a threat marked ``known_exploited`` with no ``web`` entry in ``known_exploited_evidence``
+skipped the mandated KEV and in-the-wild check. The step marks it ``known_exploited_unconfirmed``
+and says "web KEV check not run" in ``reason``, on every verdict (first score or rescore, either
+side of the bar, relevant by the PIR rule included). An unconfirmed value never fires the
+exploitation floor and never settles the threat below the bar: it keeps the case moving.
+
+Exposure reads are checked against the verdict and the run (#5381). ``exposure_reads`` records every
+exposure read of every assessed threat; a read that found the vulnerable version running is
+``confirmed``, its ``pointer`` naming the evidence. Run as the pipeline's FINALIZE step, the step
+knows the turn's tool calls (``finalize_turn_calls``), spent across every threat of the answer (one
+inventory call backs one inventory read of the whole answer): an inventory read with no inventory
+tool call left to back it, or a discovery read in a run that made no discovery call, is set to ``not_run``,
+so a read that never ran never settles a threat. Then ``exposure_confirmed`` true with no
+``confirmed`` read (nor a ``candidate`` with a pointer), or a ``confirmed`` read beside
+``exposure_confirmed`` false, is a contradiction: the step marks ``exposure_unbacked`` and says so in
+``reason``, and neither the exploitation floor nor the below-bar settle relies on the claim. A threat
+with no ``exposure_reads`` list is not checked.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Sequence
 from typing import Any
 
-from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult, finalize_turn_calls
 
 logger = logging.getLogger(__name__)
 
@@ -104,8 +136,57 @@ def weighted_score(factors: Any, weights: dict[str, int] | None = None) -> int |
 
 
 def exploitation_floor(threat: dict[str, Any]) -> bool:
-    """Whether *threat* is known exploited with a confirmed exposure: relevant whatever its score (#3948)."""
-    return threat.get("known_exploited") is True and threat.get("exposure_confirmed") is True
+    """Whether *threat* is known exploited with a confirmed exposure: relevant whatever its score (#3948).
+
+    A ``known_exploited`` the web check did not confirm (``known_exploited_unconfirmed``, #5344) never
+    fires it, nor an ``exposure_confirmed`` its exposure reads contradict (``exposure_unbacked``, #5381).
+    """
+    return (
+        threat.get("known_exploited") is True
+        and threat.get("known_exploited_unconfirmed") is not True
+        and threat.get("exposure_confirmed") is True
+        and threat.get("exposure_unbacked") is not True
+    )
+
+
+#: The ``source`` of a ``known_exploited_evidence`` entry read on the open web (#5344).
+EVIDENCE_WEB = "web"
+#: The phrase the finalize step writes in ``reason`` on an unconfirmed ``known_exploited`` (#5344).
+WEB_CHECK_NOT_RUN = "web KEV check not run"
+
+
+def has_web_evidence(threat: dict[str, Any]) -> bool:
+    """Whether *threat*'s ``known_exploited_evidence`` holds a ``web`` entry naming its source (#5344)."""
+    evidence = threat.get("known_exploited_evidence")
+    for entry in evidence if isinstance(evidence, list) else []:
+        if not isinstance(entry, dict) or entry.get("source") != EVIDENCE_WEB:
+            continue
+        if any(isinstance(entry.get(key), str) and entry[key].strip() for key in ("ref", "url")):
+            return True
+    return False
+
+
+def search_bound(bindings: Any) -> bool:
+    """Whether *bindings* (an agent's ``integration_bindings``) bind a Search engine provider (#5344)."""
+    if not isinstance(bindings, dict) or not bindings:
+        return False
+    try:
+        from app.api.v1.integration_catalog import PROVIDER_CATALOG
+        from app.services.fleet_capability_slots import bound_ids, providers_for
+
+        held = {provider for provider, ids in bound_ids(bindings).items() if ids}
+        return bool(held & providers_for("search_engine", PROVIDER_CATALOG))
+    except Exception:  # the check is a guard: an unreadable catalog leaves the verdict as written
+        logger.warning("CTEM relevance: the search binding was not read", exc_info=True)
+        return False
+
+
+def _unconfirmed_why() -> str:
+    return (
+        f"known_exploited_unconfirmed set to true: {WEB_CHECK_NOT_RUN} (a search integration is bound and "
+        "no web source is cited in known_exploited_evidence); the exploitation floor and the below-bar "
+        "settle do not rely on it."
+    )
 
 
 def override_reason(score: int, bar: int) -> str:
@@ -116,31 +197,337 @@ def override_reason(score: int, bar: int) -> str:
     )
 
 
+#: The ``source`` of an exposure read (#5297): the inventory read of one exploited product
+#: (``search_software`` / ``find_assets_running``), or the discovery read of the surface.
+READ_INVENTORY = "inventory"
+READ_DISCOVERY = "discovery"
+#: The only ``result`` of an exposure read that settles: the read ran and found no candidate.
+READ_CLEAN = "none"
+#: The ``result`` of a read that found the vulnerable version running; ``pointer`` names the evidence (#5381).
+READ_CONFIRMED = "confirmed"
+READ_CANDIDATE = "candidate"
+READ_NOT_RUN = "not_run"
+#: The results that say a read ran: each needs a tool call of the run behind it (#5381).
+_RAN_RESULTS = frozenset({READ_CLEAN, READ_CANDIDATE, READ_CONFIRMED})
+#: The tools an inventory read of one product runs (#5381): one call backs one read.
+INVENTORY_READ_TOOLS = frozenset(
+    {"search_software", "get_software", "find_assets_running", "search_assets", "lookup_assets", "get_asset"}
+)
+#: The tools a discovery read of the surface and the managed devices runs (#5381): one call backs the reads.
+DISCOVERY_READ_TOOLS = INVENTORY_READ_TOOLS | frozenset(
+    {"aggregate_inventory", "list_asset_groups", "list_exposure_findings", "get_exposure_finding"}
+)
+#: The ``result`` of an inventory read of a product class no connected source reads (an appliance,
+#: a hypervisor): nothing could be read; ``pointer`` names what read points at that class, if anything.
+READ_UNREADABLE = "unreadable"
+#: How an unreadable product class is weighed (#5297 open point, settled by the owner: the narrow reading).
+#: ``literal``: every unreadable class holds the threat unsettled.
+#: ``narrow``: it holds only when a ``pointer`` says something read points at that class being present
+#: (an inventory asset of that type, a profile product, a name or CPE hit, the vendor on the read
+#: surface); without one it is a coverage gap named in the close reason (:func:`unread_kinds`), not a hold.
+UNREAD_LITERAL = "literal"
+UNREAD_NARROW = "narrow"
+UNREAD_CLASS_READING = UNREAD_NARROW
+
+
+def _pointer(read: dict[str, Any]) -> bool:
+    pointer = read.get("pointer")
+    return isinstance(pointer, str) and bool(pointer.strip())
+
+
+def exposure_reads_clean(threat: dict[str, Any], reading: str | None = None) -> bool:
+    """Whether *threat*'s ``exposure_reads`` prove no candidate exposure to an exploited product (#5297).
+
+    ``exposure_reads`` is ``[{product, source, result, pointer?}]``: ``source`` ``inventory`` (the read
+    of one exploited product) or ``discovery`` (the surface and managed devices), ``result`` ``none``
+    (ran, nothing found), ``candidate``, ``failed``, ``not_run`` or ``unreadable`` (inventory of a
+    product class no source reads). True only when the list holds an inventory read of every product
+    it names and at least one discovery read, every result is ``none``, and each ``unreadable`` read
+    is allowed by *reading* (:data:`UNREAD_CLASS_READING` when None). Anything else is False: a
+    missing or failed read is never proof of absence.
+    """
+    mode = reading or UNREAD_CLASS_READING
+    reads = threat.get("exposure_reads")
+    if not isinstance(reads, list) or not reads:
+        return False
+    inventory: set[str] = set()
+    products: set[str] = set()
+    discovery = False
+    for read in reads:
+        if not isinstance(read, dict):
+            return False
+        product, source, result = read.get("product"), read.get("source"), read.get("result")
+        if not isinstance(product, str) or not product.strip():
+            return False
+        if result == READ_UNREADABLE and source == READ_INVENTORY:
+            if mode != UNREAD_NARROW or _pointer(read):
+                return False
+        elif result != READ_CLEAN:
+            return False
+        key = product.strip().lower()
+        products.add(key)
+        if source == READ_INVENTORY:
+            inventory.add(key)
+        elif source == READ_DISCOVERY:
+            discovery = True
+        else:
+            return False
+    return discovery and bool(inventory) and products <= inventory
+
+
+def unread_kinds(threat: dict[str, Any]) -> list[str]:
+    """The product classes of *threat* no connected source reads and nothing read points at (#5297).
+
+    The ``unreadable`` inventory reads without a ``pointer``, in read order, each named once: under the
+    narrow reading they do not hold the settle, so the close reason names them as a coverage gap.
+    """
+    reads = threat.get("exposure_reads")
+    kinds: list[str] = []
+    for read in reads if isinstance(reads, list) else []:
+        if not isinstance(read, dict) or read.get("result") != READ_UNREADABLE:
+            continue
+        product = read.get("product")
+        if read.get("source") == READ_INVENTORY and not _pointer(read) and isinstance(product, str):
+            name = product.strip()
+            if name and name.lower() not in {k.lower() for k in kinds}:
+                kinds.append(name)
+    return kinds
+
+
+def unread_kinds_why(kinds: list[str]) -> str:
+    """The close reason sentence naming the unread *kinds* of a settled known-exploited threat (#5297)."""
+    return (
+        f"Not read: {', '.join(kinds)} (no connected source reads this kind of system and nothing read "
+        "points at it being present); a human check is suggested, or better coverage: an inventory or "
+        "integration bound to the loop that reads it."
+    )
+
+
 def settled_below_bar(threat: dict[str, Any], weights: dict[str, int], bar: int) -> bool | None:
     """Whether no unread fact can lift *threat* to *bar* (#4125), ``None`` when its factors cannot be read.
 
-    A known exploited threat is never settled (a confirmed exposure would make it relevant by the
-    exploitation floor). Otherwise the ceiling is the score with the ``software`` factor at 100 and
-    applicable: an unread installed version can only confirm the software exposure.
+    A known exploited threat is lifted only by the exploitation floor, that is a confirmed exposure:
+    it is settled when its exposure reads ran clean (:func:`exposure_reads_clean`, #5297) and its
+    exposure is not confirmed, else never. Otherwise the ceiling is the score with the ``software``
+    factor at 100 and applicable: an unread installed version can only confirm the software exposure.
     """
     factors = threat.get("factors")
     if not isinstance(factors, list) or weighted_score(factors, weights) is None:
         return None
     if threat.get("known_exploited") is True:
-        return False
+        if threat.get("known_exploited_unconfirmed") is True:
+            # Unconfirmed (#5344): the web check that could lift it never ran, so it never settles.
+            return False
+        if threat.get("exposure_unbacked") is True:
+            # Reads and verdict disagree on the exposure (#5381): a contradiction never settles.
+            return False
+        return threat.get("exposure_confirmed") is not True and exposure_reads_clean(threat)
     lifted = [f for f in factors if f.get("name") != "software"]
     lifted.append({"name": "software", "score": 100, "applicable": True})
     ceiling = weighted_score(lifted, weights)
     return ceiling is not None and ceiling < bar
 
 
-def _correct_threat(threat: dict[str, Any], weights: dict[str, int], bar: int) -> dict[str, tuple[Any, Any]] | None:
-    """The correction of one threat entry (``{score: (old, new), relevant: (old, new)}``), or ``None``."""
+def _settled_why(threat: dict[str, Any], settled: bool | None, bar: int) -> str:
+    """Why the finalize step wrote *settled* as the ``below_bar_settled`` of *threat*."""
+    if settled is None:
+        return "below_bar_settled cleared: a relevant threat is never settled below the bar."
+    if settled and threat.get("known_exploited") is True:
+        return (
+            "below_bar_settled set to true: known exploited, but the inventory read of every exploited "
+            "product and the discovery read ran and found no candidate exposure."
+        )
+    if settled:
+        return f"below_bar_settled set to true: no unread fact can lift the score to the bar {bar}."
+    if threat.get("known_exploited") is True and threat.get("known_exploited_unconfirmed") is True:
+        return f"below_bar_settled set to false: known_exploited is unconfirmed ({WEB_CHECK_NOT_RUN})."
+    if threat.get("known_exploited") is True:
+        return (
+            "below_bar_settled set to false: a known-exploited threat settles below the bar only when its "
+            "exposure reads ran and found no candidate (an inventory read of every exploited product and a "
+            "discovery read, each with the result none); a candidate, a failed or missing read keeps it open."
+        )
+    return f"below_bar_settled set to false: a confirmed software exposure could lift the score to the bar {bar}."
+
+
+class ReadBudget:
+    """The run's read tool calls, spent by the exposure reads of every threat of one answer (#5381).
+
+    One budget is built per answer and shared across its threats, so one inventory call backs one
+    inventory read of the whole answer, never one read per threat.
+    """
+
+    def __init__(self, calls: Sequence[str]) -> None:
+        self.inventory_calls = sum(1 for name in calls if name in INVENTORY_READ_TOOLS)
+        self.discovery_ran = any(name in DISCOVERY_READ_TOOLS for name in calls)
+
+
+def unbacked_reads(threat: dict[str, Any], calls: Sequence[str] | ReadBudget) -> list[int]:
+    """The positions of *threat*'s exposure reads that say they ran with no tool call of *calls* behind them (#5381).
+
+    *calls* names the turn's tool calls, one entry per call, or is the :class:`ReadBudget` the
+    answer's threats share (spent in place). Each inventory call backs one inventory read (in read
+    order) whose result says it ran (``none``, ``candidate``, ``confirmed``); a discovery read is
+    backed when the run made at least one discovery call. ``failed``, ``not_run`` and ``unreadable``
+    reads claim no call and are never counted.
+    """
+    budget = calls if isinstance(calls, ReadBudget) else ReadBudget(calls)
+    reads = threat.get("exposure_reads")
+    unbacked: list[int] = []
+    for index, read in enumerate(reads if isinstance(reads, list) else []):
+        if not isinstance(read, dict) or read.get("result") not in _RAN_RESULTS:
+            continue
+        if read.get("source") == READ_INVENTORY:
+            if budget.inventory_calls > 0:
+                budget.inventory_calls -= 1
+            else:
+                unbacked.append(index)
+        elif read.get("source") == READ_DISCOVERY and not budget.discovery_ran:
+            unbacked.append(index)
+    return unbacked
+
+
+def exposure_contradiction(threat: dict[str, Any]) -> str | None:
+    """How *threat*'s ``exposure_confirmed`` contradicts its ``exposure_reads`` (#5381), ``None`` when it does not.
+
+    Checked only on a threat that records a non-empty list: ``exposure_confirmed`` true needs a
+    ``confirmed`` read (or a ``candidate`` with a pointer naming the evidence), and a ``confirmed``
+    read needs ``exposure_confirmed`` true.
+    """
+    reads = threat.get("exposure_reads")
+    if not isinstance(reads, list) or not reads:
+        return None
+    entries = [read for read in reads if isinstance(read, dict)]
+    confirmed = [read for read in entries if read.get("result") == READ_CONFIRMED]
+    backing = confirmed or [r for r in entries if r.get("result") == READ_CANDIDATE and _pointer(r)]
+    if threat.get("exposure_confirmed") is True and not backing:
+        return (
+            "exposure_confirmed is true but no exposure read is confirmed (nor a candidate with a pointer "
+            "to the evidence)"
+        )
+    if threat.get("exposure_confirmed") is not True and confirmed:
+        return "an exposure read is confirmed but exposure_confirmed is not true"
+    return None
+
+
+def _not_run_why(count: int) -> str:
+    reads = "read" if count == 1 else "reads"
+    return (
+        f"{count} exposure {reads} set to not_run: no tool call of the run backs {'it' if count == 1 else 'them'}, "
+        "so a read that never ran settles nothing."
+    )
+
+
+def _unbacked_why(contradiction: str) -> str:
+    return (
+        f"exposure_unbacked set to true: {contradiction}; the exploitation floor and the below-bar settle "
+        "do not rely on exposure_confirmed."
+    )
+
+
+def _relevant_why(threat: dict[str, Any], relevant: bool, score: int, bar: int) -> str:
+    """Why the finalize step wrote *relevant* on *threat*."""
+    if relevant and exploitation_floor(threat) and score < bar:
+        why = "known exploited with a confirmed exposure, the exploitation floor"
+    elif score >= bar:
+        why = f"score {score} at or over the bar {bar}"
+    else:
+        why = f"score {score} under the bar {bar}"
+    return f"relevant set to {str(relevant).lower()}: {why}."
+
+
+def _state_corrections(threat: dict[str, Any], changes: dict[str, tuple[Any, Any]], bar: int) -> None:
+    """Append to ``reason`` the corrections a reader of the verdict would otherwise see contradicted (#5252).
+
+    ``relevant`` flipped is always stated. A ``below_bar_settled`` is the platform's field: writing
+    it over a null is the normal finalize and is stated only when the analyst's ``reason`` names
+    it (or says "settled"); rewriting a value the analyst asserted is always stated.
+    """
+    reason = threat.get("reason")
+    prose = reason if isinstance(reason, str) else ""
+    sentences: list[str] = []
+    if "known_exploited_unconfirmed" in changes:
+        sentences.append(_unconfirmed_why())
+    if "exposure_reads_not_run" in changes:
+        sentences.append(_not_run_why(len(changes["exposure_reads_not_run"][1])))
+    if "exposure_unbacked" in changes:
+        old, new = changes["exposure_unbacked"]
+        if new is True:
+            sentences.append(_unbacked_why(exposure_contradiction(threat) or "the exposure reads contradict it"))
+        elif old is True:
+            sentences.append("exposure_unbacked cleared: the exposure reads back exposure_confirmed.")
+    if "relevant" in changes:
+        sentences.append(_relevant_why(threat, changes["relevant"][1], threat["score"], bar))
+    if "below_bar_settled" in changes:
+        old, new = changes["below_bar_settled"]
+        if isinstance(old, bool) or "settled" in prose.lower():
+            sentences.append(_settled_why(threat, new, bar))
+    if "unread_kinds" in changes:
+        # Not a correction: the coverage gap of a settled known-exploited threat, always named (#5297).
+        coverage = unread_kinds_why(changes["unread_kinds"][1])
+        prose = f"{prose.rstrip()} {coverage}" if prose.strip() else coverage
+        threat["reason"] = prose
+    if not sentences:
+        return
+    correction = "Platform correction: " + " ".join(sentences)
+    threat["reason"] = f"{prose.rstrip()} {correction}" if prose.strip() else correction
+
+
+def _check_exposure_reads(
+    threat: dict[str, Any], calls: ReadBudget | None, changes: dict[str, tuple[Any, Any]]
+) -> None:
+    """Check *threat*'s exposure reads against *calls* and its ``exposure_confirmed`` (#5381), into *changes*.
+
+    *calls*: the budget the answer's threats share; ``None``: the run's tool calls are unknown and no
+    read is downgraded.
+    """
+    reads = threat.get("exposure_reads")
+    if calls is not None and isinstance(reads, list):
+        unbacked = unbacked_reads(threat, calls)
+        if unbacked:
+            changes["exposure_reads_not_run"] = (None, unbacked)
+            for index in unbacked:
+                reads[index]["result"] = READ_NOT_RUN
+    flagged = exposure_contradiction(threat) is not None
+    previous = threat.get("exposure_unbacked")
+    if flagged and previous is not True:
+        changes["exposure_unbacked"] = (previous, True)
+        threat["exposure_unbacked"] = True
+    elif not flagged and previous is True:
+        changes["exposure_unbacked"] = (True, None)
+        threat["exposure_unbacked"] = None
+
+
+def _correct_threat(
+    threat: dict[str, Any],
+    weights: dict[str, int],
+    bar: int,
+    *,
+    search: bool = False,
+    calls: ReadBudget | None = None,
+) -> dict[str, tuple[Any, Any]] | None:
+    """The correction of one threat entry (``{score: (old, new), relevant: (old, new)}``), or ``None``.
+
+    Every correction a reader would see contradicted by the analyst's prose is also stated at the
+    end of ``reason`` (:func:`_state_corrections`). *search*: a search integration is bound to the
+    analyst, so a ``known_exploited`` with no web evidence is marked unconfirmed (#5344). *calls*: the
+    budget of the run's tool calls the answer's threats share, which backs the exposure reads (#5381);
+    ``None`` when unknown.
+    """
     computed = weighted_score(threat.get("factors"), weights)
     submitted = threat.get("score")
     if computed is None or "score" not in threat:
         return None
     changes: dict[str, tuple[Any, Any]] = {}
+    if (
+        search
+        and threat.get("known_exploited") is True
+        and threat.get("known_exploited_unconfirmed") is not True
+        and not has_web_evidence(threat)
+    ):
+        changes["known_exploited_unconfirmed"] = (threat.get("known_exploited_unconfirmed"), True)
+        threat["known_exploited_unconfirmed"] = True
+    _check_exposure_reads(threat, calls, changes)
     if submitted != computed:
         changes["score"] = (submitted, computed)
         threat["score"] = computed
@@ -166,13 +553,20 @@ def _correct_threat(threat: dict[str, Any], weights: dict[str, int], bar: int) -
         # A relevant threat is never settled below the bar: the flag is cleared, never left stale.
         changes["below_bar_settled"] = (threat["below_bar_settled"], None)
         threat["below_bar_settled"] = None
+    if threat.get("below_bar_settled") is True and threat.get("known_exploited") is True:
+        kinds = unread_kinds(threat)
+        reason = threat.get("reason")
+        if kinds and unread_kinds_why(kinds) not in (reason if isinstance(reason, str) else ""):
+            changes["unread_kinds"] = (None, kinds)
+    if changes:
+        _state_corrections(threat, changes, bar)
     return changes or None
 
 
 async def live_relevance_bar() -> int:
     """The policy's ``relevance_min_score_threat`` (#2798), ``CTEM_RELEVANCE_MIN_SCORE`` when unreadable."""
     from app.core.database import async_session
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     default = _weights()[1]
     try:
@@ -185,11 +579,17 @@ async def live_relevance_bar() -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else default
 
 
-def correct_relevance_answer(content: str, bar: int | None = None) -> str:
+def correct_relevance_answer(
+    content: str, bar: int | None = None, *, search: bool = False, calls: Sequence[str] | None = None
+) -> str:
     """*content* with every readable threat's ``score`` and ``relevant`` recomputed.
 
     *bar* is the live relevance bar of the policy (:func:`live_relevance_bar`), the
-    default when ``None``. Returned unchanged (the same string) when nothing needed a
+    default when ``None``. *search*: a search integration is bound to the analyst
+    (:func:`search_bound`), so an unconfirmed ``known_exploited`` is marked (#5344).
+    *calls*: the run's tool call names (:func:`app.tools.base.finalize_turn_calls`),
+    against which the exposure reads are checked (#5381); ``None`` when unknown.
+    Returned unchanged (the same string) when nothing needed a
     correction or the answer is not a JSON object with a ``threats`` list.
     """
     from app.services.structured_output import extract_json_text
@@ -203,10 +603,12 @@ def correct_relevance_answer(content: str, bar: int | None = None) -> str:
     weights, default = _weights()
     bar = default if bar is None else bar
     corrected = False
+    # One budget for the whole answer: a call backs one read across every threat (#5381).
+    budget = None if calls is None else ReadBudget(calls)
     for threat in payload["threats"]:
         if not isinstance(threat, dict):
             continue
-        changes = _correct_threat(threat, weights, bar)
+        changes = _correct_threat(threat, weights, bar, search=search, calls=budget)
         if changes:
             corrected = True
             logger.warning(
@@ -217,11 +619,18 @@ def correct_relevance_answer(content: str, bar: int | None = None) -> str:
     return json.dumps(payload, ensure_ascii=False) if corrected else content
 
 
-def build_ctem_relevance_score_tool() -> tuple[list[ToolDefinition], CallableToolExecutor]:
-    """The analyst's finalize tool: one ``response`` string in, the corrected answer out."""
+def build_ctem_relevance_score_tool(*, search: bool = False) -> tuple[list[ToolDefinition], CallableToolExecutor]:
+    """The analyst's finalize tool: one ``response`` string in, the corrected answer out.
+
+    *search*: a search integration is bound to the agent the step finalizes (#5344).
+    """
 
     async def _score(response: str = "") -> ToolResult:
-        return ToolResult(tool_call_id="", content=correct_relevance_answer(response, await live_relevance_bar()))
+        # The turn's tool calls, set by the pipeline FINALIZE step (#5381).
+        corrected = correct_relevance_answer(
+            response, await live_relevance_bar(), search=search, calls=finalize_turn_calls()
+        )
+        return ToolResult(tool_call_id="", content=corrected)
 
     executor = CallableToolExecutor()
     executor.register(TOOL_NAME, _score)

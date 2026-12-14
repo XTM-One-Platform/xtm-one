@@ -216,7 +216,8 @@ async def test_a_failed_pass_indexes_the_text_says_so_and_a_reprocess_retries_it
 
 async def test_a_refused_gate_stops_the_job_at_its_entry_and_keeps_the_pdf(platform):
     """The background gate is asked where the document job starts: a refused
-    job leaves the document pending with its PDF kept, and no model is called."""
+    job leaves the document deferred (re-queued once AI is usable, #5185) with
+    its PDF kept, and no model is called."""
     from app import worker
 
     platform.refusal = "license_required"
@@ -228,7 +229,7 @@ async def test_a_refused_gate_stops_the_job_at_its_entry_and_keeps_the_pdf(platf
         doc = await _document(scratch, doc_id)
         assert platform.vision.calls == 0
         assert platform.embedder.inputs == []
-        assert doc.status == "pending"
+        assert doc.status == "deferred"
         assert doc.figure_reading["status"] == kb_figures.STATUS_PENDING
         assert list(platform.objects) == [kb_figure_pass.source_object_name(kb_id, doc_id)]
 

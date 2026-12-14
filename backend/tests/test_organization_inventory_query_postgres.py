@@ -32,8 +32,8 @@ from app.models.organization_asset_record import (
     OrganizationAssetRecord,
     OrganizationPrimaryAssetLink,
 )
-from app.services import organization_inventory_query as q
-from app.services.organization_inventory_query import group_source_id  # the real one: conftest stubs q's
+from app.services.inventory import query as q
+from app.services.inventory.query import group_source_id  # the real one: conftest stubs q's
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -198,7 +198,7 @@ async def test_the_inventory_is_queried_by_pages_with_bounded_statements() -> No
         assert groups["items"] == [
             {"id": str(world["group"]), "name": "DMZ", "source": "manual", "source_id": "g-1", "members": 1}
         ]
-        assert primary["items"] == [{"primary_asset": "payments", "records": 1, "groups": 0}]
+        assert primary["items"] == [{"primary_asset": "payments", "sources": [], "records": 1, "groups": 0}]
         assert len(seen) == 4
 
         sizes = await q.inventory_sizes(session, org)

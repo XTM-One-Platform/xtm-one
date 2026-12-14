@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The two phase sections of the case page that hold the decisions no other
- * section owns (#2798, Sam 28 Nov 2026: every decision inside its phase, no
- * standalone "Waits for a decision" block):
+ * The Decisions card of the case page: the decisions no other section owns
+ * (#2798, Sam 28 Nov 2026: every decision inside the page, no standalone
+ * "Waits for a decision" block), in one card since #5128 (Sam, 12 Dec 2026:
+ * no Scoping card, the case notes stay the log, the header says the why):
  *
- * - Scoping: the close at scoping as not relevant (`ctem.scoping.not_relevant`),
- *   its record once decided, the evidence requests of the case (a fact scoping
- *   could not read, asked instead of a close) and every waiting decision of the
- *   scoping phase.
- * - Re-test and closure: the end-of-loop closes (`ctem.close_without_retest`,
- *   `ctem.accept_risk`), their records once decided, and every other waiting
- *   decision no section owns.
+ * - the close at scoping as not relevant (`ctem.scoping.not_relevant`) once
+ *   decided, and the evidence requests of the case (a fact scoping could not
+ *   read, asked instead of a close);
+ * - the end-of-loop closes (`ctem.close_without_retest`, `ctem.accept_risk`)
+ *   once decided;
+ * - every waiting decision no other section owns.
  *
- * Each is left out of the page while it holds nothing (#2786).
+ * The card is left out of the page while it holds nothing (#2786).
  */
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { CtemCaseEvent, CtemCaseGateRecord, CtemCaseState } from "@/hooks/api/useCtemCasesApi";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useFormatter } from "@/i18n";
 import { ACCEPT_RISK_GATE, CLOSE_WITHOUT_RETEST_GATE, GATE_LABEL, GATE_SHORT_LABEL, SCOPING_GATE } from "./case-gates";
 import { EVIDENCE_REQUEST_STATUS_LABEL, evidenceRequestStep } from "./case-events";
@@ -60,7 +60,12 @@ export function evidenceRequests(history: readonly CtemCaseEvent[] | undefined):
   return [...byWhat.values()];
 }
 
-interface PhaseSectionProps {
+/** Whether a waiting record is drawn by the Decisions card: a scoping-phase or an end-of-loop decision. */
+export function isCaseDecision(record: Pick<CtemCaseGateRecord, "key" | "phase">): boolean {
+  return isScopingDecision(record) || isClosureDecision(record);
+}
+
+interface DecisionsProps {
   state: CtemCaseState | null | undefined;
   gates?: readonly CtemCaseGateRecord[];
   otherDecisions?: readonly CtemCaseGateRecord[];
@@ -75,18 +80,18 @@ function decidedRecords(gates: readonly CtemCaseGateRecord[] | undefined, keys: 
     .filter((record): record is CtemCaseGateRecord => !!record && record.status !== "waiting");
 }
 
-export function CaseScoping({ state, gates, otherDecisions, history, personName }: PhaseSectionProps) {
+export function CaseDecisions({ state, gates, otherDecisions, history, personName }: DecisionsProps) {
   const { t_i18n, intl } = useFormatter();
-  const decided = decidedRecords(gates, [SCOPING_GATE]);
+  const decided = decidedRecords(gates, [SCOPING_GATE, CLOSE_WITHOUT_RETEST_GATE, ACCEPT_RISK_GATE]);
   const requests = evidenceRequests(history);
-  const waiting = waitingGateRecords(state, gates, otherDecisions).filter(isScopingDecision);
+  const waiting = waitingGateRecords(state, gates, otherDecisions).filter(isCaseDecision);
   if (useHideEmptySection(decided.length === 0 && requests.length === 0 && waiting.length === 0)) return null;
 
   return (
-    <Card data-testid="ctem-case-scoping">
+    <Card data-testid="ctem-case-decisions">
       <CardHeader>
         <CardTitle>
-          <CaseCardTitleText icon={CASE_SECTION_ICON.scoping}>{t_i18n("Scoping")}</CaseCardTitleText>
+          <CaseCardTitleText icon={CASE_SECTION_ICON.decisions}>{t_i18n("Decisions")}</CaseCardTitleText>
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3 content-base">
@@ -94,9 +99,10 @@ export function CaseScoping({ state, gates, otherDecisions, history, personName 
           <GateDecisionRecord
             key={record.key}
             record={record}
-            // One gate: the card names the phase, the record its outcome (#4805). Closure holds two: each is named.
+            // By its short name: the card holds several gates (UX round 1 on #4838, B1).
+            title={t_i18n(GATE_SHORT_LABEL[record.key] ?? GATE_LABEL[record.key] ?? "Gate")}
             byLabel={gateAnswererName(record, history, personName)}
-            testId="ctem-case-scoping-record"
+            testId="ctem-case-decision-record"
           />
         ))}
         {requests.length > 0 && (
@@ -126,44 +132,7 @@ export function CaseScoping({ state, gates, otherDecisions, history, personName 
           otherDecisions={otherDecisions}
           history={history}
           personName={personName}
-          include={isScopingDecision}
-        />
-      </CardContent>
-    </Card>
-  );
-}
-
-export function CaseClosure({ state, gates, otherDecisions, history, personName }: PhaseSectionProps) {
-  const { t_i18n } = useFormatter();
-  const decided = decidedRecords(gates, [CLOSE_WITHOUT_RETEST_GATE, ACCEPT_RISK_GATE]);
-  const waiting = waitingGateRecords(state, gates, otherDecisions).filter(isClosureDecision);
-  if (useHideEmptySection(decided.length === 0 && waiting.length === 0)) return null;
-
-  return (
-    <Card data-testid="ctem-case-closure">
-      <CardHeader>
-        <CardTitle>
-          <CaseCardTitleText icon={CASE_SECTION_ICON.closure}>{t_i18n("Re-test and closure")}</CaseCardTitleText>
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3 content-base">
-        {decided.map((record) => (
-          <GateDecisionRecord
-            key={record.key}
-            record={record}
-            // By its short name, as Mobilization titles its gates (UX round 1 on #4838, B1).
-            title={t_i18n(GATE_SHORT_LABEL[record.key] ?? GATE_LABEL[record.key] ?? "Gate")}
-            byLabel={gateAnswererName(record, history, personName)}
-            testId="ctem-case-closure-record"
-          />
-        ))}
-        <CaseWaitingGates
-          state={state}
-          gates={gates}
-          otherDecisions={otherDecisions}
-          history={history}
-          personName={personName}
-          include={isClosureDecision}
+          include={isCaseDecision}
         />
       </CardContent>
     </Card>

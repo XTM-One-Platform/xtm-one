@@ -8,10 +8,10 @@ the profile (#1878), so no route serves it.
 
 from __future__ import annotations
 
-from app.api.v1 import organization_context as organization_context_api
+from app.api.v1 import organization_profile as organization_context_api
 from app.services.fleet_about import PROFILE_CHECK_FIELDS
 from app.services.fleet_docs import PREREQUISITE_CHECKS
-from app.services.organization_context import OrganizationProfile
+from app.services.organization.profile import OrganizationProfile
 
 
 def test_every_profile_field_check_of_the_documentation_is_mapped_to_a_real_profile_field():

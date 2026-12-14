@@ -20,9 +20,9 @@
  *   people who can complete it), dismissible, the close stored per user
  *   server-side with the fields missing then; it comes back only when a field
  *   outside them becomes missing. No permanent block on the home dashboard.
- * - `brief` (a stage page, the exposure briefing): for every reader, never
- *   dismissible, since it explains the quality of the analysis; the link to
- *   Settings for administrators only.
+ * - `brief` (a stage page, the exposure briefing): for every reader, since it
+ *   explains the quality of the analysis; the link to Settings and the close
+ *   for administrators only (#5043), with the dashboard's stored list and rule.
  */
 import { Icon } from "@filigran/design-system";
 
@@ -95,7 +95,8 @@ export function CompanyContextNotice({
   // on a row of its own.
   if (context.state === "complete") return null;
 
-  if (onDashboard && (!isAdmin || !contextNoticeVisible(context.missing_fields, dismissed))) return null;
+  if (onDashboard && !isAdmin) return null;
+  if (isAdmin && !contextNoticeVisible(context.missing_fields, dismissed)) return null;
 
   const missing = context.state === "missing";
   const fields = context.missing_fields.map((f) => t_i18n(contextFieldLabel(f))).join(", ");
@@ -113,6 +114,8 @@ export function CompanyContextNotice({
         className={className}
         title={missing ? t_i18n("No organization context") : t_i18n("Organization context incomplete")}
         actions={action}
+        onDismiss={isAdmin ? () => dismiss(context.missing_fields) : undefined}
+        dismissLabel={isAdmin ? t_i18n("Dismiss until a new field is missing") : undefined}
       >
         <span data-testid={testId} data-placement="brief">
           {missing

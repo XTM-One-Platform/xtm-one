@@ -150,33 +150,25 @@ describe("GateDecisionRecord", () => {
     expect(screen.getByTestId("ctem-gate-record").textContent).not.toContain("CTEM loop orchestrator");
   });
 
-  it("shows an answered decision on one line: who chose what, when, a link; the rest behind Details (#4805)", () => {
+  it("shows an answered decision as the one-line Decision taken tile: who chose what, when, Open; no Details (#4805, #5346)", () => {
     render(<GateDecisionRecord record={rec({})} />);
-    expect(screen.getByTestId("ctem-gate-record-status").textContent).toBe("Answered");
+    expect(screen.getByTestId("ctem-gate-record-status").textContent).toBe("Decision taken");
     expect(screen.getByTestId("ctem-gate-record-by").textContent).toBe("Samuel Hassine chose Launch the atomic test");
     expect(screen.getByTestId("ctem-gate-record-option").textContent).toBe("Launch the atomic test");
-    expect(screen.getByTestId("ctem-gate-record-comment").textContent).toContain("Go, the asset is in the lab group.");
     expect(screen.getByTestId("ctem-gate-record-at").textContent).toMatch(/Nov 23/);
     expect((screen.getByTestId("ctem-gate-record-decision").querySelector("a") as HTMLAnchorElement).getAttribute("href")).toBe("/tasks/work-items/w-1");
-    // No repeated Asked / Asked by / Asked at labels on the card: the facts wait behind Details, closed.
-    expect(screen.queryByTestId("ctem-gate-record-details")).toBeNull();
+    // The tile alone: no Details toggle, no asked of / asked at / waited, no comment, no next step, no Answered chip.
+    expect(screen.queryByTestId("ctem-gate-record-details-toggle")).toBeNull();
+    expect(screen.queryByTestId("ctem-gate-record-comment")).toBeNull();
     expect(screen.queryByText("Asked by")).toBeNull();
     expect(screen.queryByText("Waited")).toBeNull();
-    const toggle = screen.getByTestId("ctem-gate-record-details-toggle");
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByTestId("ctem-gate-record-wait").textContent).toContain("45");
-    expect(screen.getByTestId("ctem-gate-record-surface").textContent).toContain("Teams card");
-    expect(screen.getByTestId("ctem-gate-record-next").textContent).toContain("Recorded a validation");
-    expect(screen.getByTestId("ctem-gate-record-next").textContent).toContain("Atomic test launched in OpenAEV");
-    expect(screen.queryByText("Waited for a person")).toBeNull();
+    expect(screen.queryByText("Answered")).toBeNull();
     expect(screen.queryByTestId("ctem-gate-record-pending")).toBeNull();
   });
 
-  it("shows a rejection as Rejected, never as a green Answered", () => {
+  it("shows a rejection as a Decision taken in the rejected tone, never as a green Answered", () => {
     render(<GateDecisionRecord record={rec({ key: "ctem.analyst_review", option: { key: "reject", label: "Reject the package" } })} />);
-    expect(screen.getByTestId("ctem-gate-record-status").textContent).toBe("Rejected");
+    expect(screen.getByTestId("ctem-gate-record-status").textContent).toBe("Decision taken");
     expect(screen.getByTestId("ctem-gate-record").getAttribute("data-chip")).toBe("rejected");
     expect(screen.getByTestId("ctem-gate-record-option").textContent).toBe("Reject the package");
   });
@@ -198,11 +190,10 @@ describe("GateDecisionRecord", () => {
     expect(screen.getByTestId("ctem-gate-record-meaning").textContent).toContain("withdrawn");
   });
 
-  it("keeps the asking agent as an info chip in Details, never the green link colour (#1679)", () => {
-    render(<GateDecisionRecord record={rec({})} />);
+  it("keeps the asking agent as an info chip in a waiting gate's Details, never the green link colour (#1679)", () => {
+    render(<GateDecisionRecord record={rec({ status: "waiting", answered_at: null, answered_by: null, option: null, comment: null, surface: null, next: null })} />);
     fireEvent.click(screen.getByTestId("ctem-gate-record-details-toggle"));
     expect(screen.getByTestId("ctem-gate-record-asked-by").querySelector("[data-tone]")?.getAttribute("data-tone")).toBe("blue");
-    expect(screen.getByTestId("ctem-gate-record-comment").tagName).toBe("BLOCKQUOTE");
   });
 
   it("draws a CTEM option key by its label when the ask did not list it", () => {
@@ -221,35 +212,16 @@ describe("GateDecisionRecord", () => {
     expect(screen.getByTestId("ctem-gate-record-option").textContent).toBe("Option C");
   });
 
-  it("names the next step in words, never its raw kind", () => {
-    const states = rec({ next: { at: "2026-11-23T12:42:00Z", kind: "state", from: "waiting_decision", to: "remediating", headline: null, actor_type: "agent", actor_name: null } });
-    const { unmount } = render(<GateDecisionRecord record={states} />);
-    fireEvent.click(screen.getByTestId("ctem-gate-record-details-toggle"));
-    expect(screen.getByTestId("ctem-gate-record-next").textContent).toContain("Changed the state to");
-    expect(screen.getByTestId("ctem-gate-record-next").textContent).toContain("Remediating");
-    const parts = Array.from(screen.getByTestId("ctem-gate-record-next").querySelectorAll("dd span span")).map((s) => s.textContent);
-    expect(parts).not.toContain("state");
-    unmount();
-    const gate = rec({ next: { at: "2026-11-23T12:42:00Z", kind: "gate", from: "ctem.analyst_review", to: "answered", headline: null, actor_type: "system", actor_name: null } });
-    render(<GateDecisionRecord record={gate} />);
-    fireEvent.click(screen.getByTestId("ctem-gate-record-details-toggle"));
-    expect(screen.getByTestId("ctem-gate-record-next").textContent).toContain("Review: an analyst checks the threat package");
-    expect(screen.getByTestId("ctem-gate-record-next").textContent).toContain("Answered by a person");
-  });
-
-  it("draws both links through the design-system link", () => {
+  it("draws the decision link through the design-system link", () => {
     render(<GateDecisionRecord record={rec({})} />);
-    fireEvent.click(screen.getByTestId("ctem-gate-record-details-toggle"));
     const decision = screen.getByRole("link", { name: "Open the decision" });
-    const agent = screen.getByRole("link", { name: "CTEM Validator" });
     expect(decision.getAttribute("href")).toBe("/tasks/work-items/w-1");
-    expect(agent.getAttribute("href")).toBe("/agents/a-1");
   });
 
-  it("says the case has not recorded an answer yet, and still reads as answered", () => {
+  it("reads as a decision taken even before the case recorded the answer (#5346: no pending line on the tile)", () => {
     render(<GateDecisionRecord record={rec({ recorded_on_case: false, next: null })} />);
-    expect(screen.getByTestId("ctem-gate-record-status").textContent).toBe("Answered");
-    expect(screen.getByTestId("ctem-gate-record-pending")).toBeTruthy();
+    expect(screen.getByTestId("ctem-gate-record-status").textContent).toBe("Decision taken");
+    expect(screen.queryByTestId("ctem-gate-record-pending")).toBeNull();
   });
 
   it("never prints the id of a person it cannot name", () => {
@@ -271,8 +243,7 @@ describe("GateDecisionRecord", () => {
     );
     expect(screen.getByTestId("ctem-gate-record-at").textContent).toMatch(/Nov 23/);
     expect(screen.queryByText(/Nov 22/)).toBeNull();
-    fireEvent.click(screen.getByTestId("ctem-gate-record-details-toggle"));
-    expect(screen.getByTestId("ctem-gate-record-asked-at").textContent).toMatch(/Nov 22/);
+    expect(screen.queryByTestId("ctem-gate-record-details-toggle")).toBeNull();
   });
 
   it("never titles an expired or cancelled gate Decided (UX r3 B7 on #1708)", () => {
@@ -289,7 +260,7 @@ describe("GateDecisionRecord", () => {
   });
 
   it("draws the Asked by agent chip label through TruncatedText so a cut name gets its tooltip (UX r3 B6 on #1708)", () => {
-    render(<GateDecisionRecord record={rec({})} />);
+    render(<GateDecisionRecord record={rec({ status: "waiting", answered_at: null, answered_by: null, option: null, comment: null, surface: null, next: null })} />);
     fireEvent.click(screen.getByTestId("ctem-gate-record-details-toggle"));
     const link = screen.getByTestId("ctem-gate-record-asked-by").querySelector("a");
     expect(link).toBeTruthy();
@@ -345,7 +316,7 @@ describe("GateDecisionRecord", () => {
 describe("the gate cards read the record first", () => {
   it("Validation: an answered record wins over a waited event, no false sentence", () => {
     render(<CaseValidation caseId="c1" validations={[]} history={[ev({})]} gates={[rec({ recorded_on_case: false })]} />);
-    expect(screen.getByTestId("ctem-case-validation-record-status").textContent).toBe("Answered");
+    expect(screen.getByTestId("ctem-case-validation-record-status").textContent).toBe("Decision taken");
     expect(screen.queryByText("Waited for a person")).toBeNull();
     expect(screen.queryByTestId("ctem-case-validation-elsewhere")).toBeNull();
   });

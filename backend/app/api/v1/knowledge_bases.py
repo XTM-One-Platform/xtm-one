@@ -943,7 +943,6 @@ async def delete_knowledge_base(
             or_(
                 sa_cast(Assignment.read_knowledge_base_ids, SAText).contains(kid),
                 sa_cast(Assignment.write_knowledge_base_ids, SAText).contains(kid),
-                sa_cast(Assignment.target_knowledge_base_id, SAText) == kid,
             )
         )
     )
@@ -964,11 +963,6 @@ async def delete_knowledge_base(
             assignment.write_knowledge_base_ids = [
                 v for v in assignment.write_knowledge_base_ids if v != kid
             ]
-        if (
-            assignment.target_knowledge_base_id
-            and str(assignment.target_knowledge_base_id) == kid
-        ):
-            assignment.target_knowledge_base_id = None
 
     # Clean up embeddings and documents first
     doc_ids_result = await db.execute(
@@ -1841,7 +1835,7 @@ async def list_global_documents(
             where_clauses.append(KnowledgeBase.id.in_(parsed_kb_ids))
 
     if status:
-        allowed = {"ready", "pending", "processing", "error"}
+        allowed = {"ready", "pending", "processing", "deferred", "error"}
         statuses = [s.strip().lower() for s in status.split(",") if s.strip()]
         invalid = [s for s in statuses if s not in allowed]
         if invalid:
@@ -2510,7 +2504,7 @@ async def reprocess_documents(
     kb = await get_user_knowledge_base(db, user.id, kb_id, is_admin=user.is_admin)
     await assert_knowledge_base_not_package_origin(db, kb.id)
 
-    target_statuses = ["pending", "processing", "error"]
+    target_statuses = ["pending", "processing", "deferred", "error"]
     if include_ready:
         target_statuses.append("ready")
 

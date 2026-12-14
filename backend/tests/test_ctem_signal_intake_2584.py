@@ -116,7 +116,6 @@ async def _deliver(monkeypatch: Any, *, signed: bool, verify_fails: bool) -> tup
     monkeypatch.setattr(webhooks, "async_session", lambda: _Db(integration, source))
     monkeypatch.setattr(webhooks, "enforce_rate_limit", throttle)
     monkeypatch.setattr(webhooks, "_try_verify_webhook_signature", verify)
-    monkeypatch.setattr(webhooks, "_verify_opencti_token_header", lambda *_a, **_kw: None)
     monkeypatch.setattr(webhooks, "_signed_with_webhook_secret", lambda _enc: signed)
     request = SimpleNamespace(body=body)
     try:
@@ -185,6 +184,7 @@ async def test_a_tick_drains_batch_after_batch_until_the_inbox_is_empty(monkeypa
         "retried": 0,
         "dead_lettered": 0,
         "coalesced": 150,
+        "absorbed": 0,
         "deferred": 0,
     }
 

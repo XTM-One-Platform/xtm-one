@@ -45,7 +45,7 @@ from app.services.ctem_verticals import (
     VERTICAL_FRAUD,
     normalize_vertical,
 )
-from app.services.integration_tools import _get_token
+from app.services.integration_tools import _get_token, run_as_headers
 
 logger = logging.getLogger(__name__)
 
@@ -184,10 +184,9 @@ async def _user_creds(
     # connection on the session's next use (the post-collection snapshot write).
     if release:
         await release_db_connection_before_loop(db)
-    return base_url, {
-        "Authorization": f"Bearer {api_token}",
-        "Content-Type": "application/json",
-    }
+    # A platform_managed row's headers carry the JWT re-minter (its own DB session, never this
+    # one), so a collection or a destination push that outlives the token keeps going (#5072).
+    return base_url, run_as_headers(integ, user_id, api_token)
 
 
 # ── OpenCTI (GraphQL) ────────────────────────────────────────────────────────
@@ -1142,8 +1141,8 @@ async def _funnel_scope(db: AsyncSession | None, stack: list[dict[str, Any]]) ->
     from datetime import UTC, datetime
 
     from app.services import ctem_primary_assets
-    from app.services import organization_context as org_context
     from app.services.ctem_funnel import funnel_scope
+    from app.services.organization import profile as org_context
 
     try:
         row, profile = await org_context.current_profile(db)
@@ -1213,34 +1212,33 @@ async def _octi_scope_counts(
 async def _organization_software(db: AsyncSession | None) -> list[dict[str, Any]]:
     """What the primary organization runs, as the CVE matcher reads it (#1495), ``[]`` when nothing.
 
-    The Software entities of the asset store (synced and hand-typed), with the
-    installed version when only one known version runs, plus the profile rows
-    typed before the move to Software that no entity carries yet
-    (``organization_software_store.matcher_entries``).
+    The Software entities of the asset store (synced and hand-typed, the one
+    store since #5261), with the installed version when only one known version
+    runs (``organization_software_store.matcher_entries``).
     """
     if db is None:
         return []
-    from app.services import organization_context as org_context
-    from app.services import organization_software_store as software_store
+    from app.services.inventory import software_store
+    from app.services.organization import profile as org_context
 
     try:
         row = await org_context.current_version(db)
         if row is None:
             return []
-        profile = org_context.parse_profile(row.profile)
+        if row.organization_id is None:
+            return []
         software = await software_store.matcher_software(db, row.organization_id)
     except Exception as exc:  # a bad stored profile or store never breaks the posture
         logger.info("CTEM organization software unreadable: %s", format_exception_message(exc))
         return []
-    typed = [{"vendor": e.vendor, "product": e.product, "cpe": e.cpe, "version": e.version} for e in profile.software]
-    return software_store.matcher_entries(software, typed)
+    return software_store.matcher_entries(software)
 
 
 async def _profile_asset_rows(db: AsyncSession | None) -> tuple[list[Any], list[Any]] | None:
     """The primary organization profile's ``(assets, asset groups)``, ``None`` when it holds no asset."""
     if db is None:
         return None
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     try:
         row, profile = await org_context.current_profile(db)  # assets from the records (#1543)
@@ -1278,8 +1276,8 @@ async def _inventory_exposed_labels(
     if db is None or not stack:
         return None
     from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware
-    from app.services import organization_context as org_context
-    from app.services.organization_software_store import display_name
+    from app.services.inventory.software_store import display_name
+    from app.services.organization import profile as org_context
 
     inst = OrganizationAssetSoftware
     try:

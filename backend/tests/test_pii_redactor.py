@@ -7,7 +7,7 @@ Tests cover:
   - Empty / whitespace / non-PII input (no false positives)
   - RedactionConfig entity-type toggle (opt-out of specific types)
   - RedactionResult metadata (was_redacted, summary counts, events)
-  - Integration: create_github_issue strips PII before the HTTP call
+  - Integration: create_github_issue redacts secrets only before the HTTP call (#5433)
 """
 
 from __future__ import annotations
@@ -505,7 +505,7 @@ def test_was_redacted_false_when_clean():
 
 
 # ---------------------------------------------------------------------------
-# Integration: create_github_issue redacts PII
+# Integration: create_github_issue redacts secrets only (#5433)
 # ---------------------------------------------------------------------------
 
 
@@ -525,8 +525,8 @@ def _get_tool_fn(executor_mock: MagicMock, name: str):
 
 
 @pytest.mark.asyncio
-async def test_create_github_issue_redacts_email_in_title():
-    """PII in the issue title should be stripped before the HTTP call."""
+async def test_create_github_issue_keeps_email_in_title():
+    """GitHub writes redact secrets only (#5433): an email in the title is sent as written."""
     executor = MagicMock()
     executor.register = MagicMock()
     fn = _get_tool_fn(executor, "create_github_issue")
@@ -544,16 +544,14 @@ async def test_create_github_issue_redacts_email_in_title():
         )
 
     assert "42" in result
-    # Inspect the JSON payload sent to GitHub
-    call_kwargs = mock_req.call_args[1]
-    sent_payload = call_kwargs["json"]
-    assert "hacker@evil.com" not in sent_payload["title"]
-    assert "[EMAIL]" in sent_payload["title"]
+    assert "redacted before writing" not in result
+    sent_payload = mock_req.call_args[1]["json"]
+    assert sent_payload["title"] == "Error for user hacker@evil.com on prod"
 
 
 @pytest.mark.asyncio
-async def test_create_github_issue_redacts_ip_in_body():
-    """PII in the issue body should be stripped before the HTTP call."""
+async def test_create_github_issue_keeps_ip_in_body():
+    """GitHub writes never redact IP addresses (#5433): the body is sent as written."""
     executor = MagicMock()
     executor.register = MagicMock()
     fn = _get_tool_fn(executor, "create_github_issue")
@@ -570,10 +568,9 @@ async def test_create_github_issue_redacts_ip_in_body():
             body="Request from 203.0.113.42 caused a 500 error.",
         )
 
-    call_kwargs = mock_req.call_args[1]
-    sent_payload = call_kwargs["json"]
-    assert "203.0.113.42" not in sent_payload["body"]
-    assert "[IP_ADDRESS]" in sent_payload["body"]
+    sent_payload = mock_req.call_args[1]["json"]
+    assert sent_payload["body"] == "Request from 203.0.113.42 caused a 500 error."
+    assert "[IP_ADDRESS]" not in sent_payload["body"]
 
 
 @pytest.mark.asyncio
@@ -602,8 +599,8 @@ async def test_create_github_issue_clean_input_unchanged():
 
 
 @pytest.mark.asyncio
-async def test_create_github_issue_logs_warning_on_pii(caplog):
-    """A warning should be emitted when PII is detected and redacted."""
+async def test_create_github_issue_logs_warning_on_secret(caplog):
+    """A redacted secret is logged with its type and count, never its value."""
     import logging
 
     executor = MagicMock()
@@ -616,27 +613,19 @@ async def test_create_github_issue_logs_warning_on_pii(caplog):
         "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
     ) as mock_req:
         mock_req.return_value = (_mock_http_response(issue_response), None)
-        with caplog.at_level(logging.WARNING, logger="app.integrations.providers.github.issues"):
-            await fn(
+        with caplog.at_level(logging.WARNING, logger="app.integrations.providers.github.write_redaction"):
+            result = await fn(
                 repo="org/repo",
                 title="Incident for alice@corp.com",
-                body="No PII here.",
+                body="Leaked key AKIAIOSFODNN7EXAMPLE in the logs.",
             )
 
-    # A warning must be emitted
-    warning_records = [r for r in caplog.records if "PII redacted" in r.message]
-    assert warning_records, "Expected a 'PII redacted' warning log record"
-
-    # ``LogRecord.args`` carries only the % substitution arguments — the
-    # format string itself lives in ``LogRecord.msg``. The production
-    # call is ``_log.warning("... %s: %s", repo, redaction_summary)``,
-    # so ``args == (repo, redaction_summary)`` and the summary dict is
-    # at index 1.
-    log_record = warning_records[0]
-    summary_arg = log_record.args[1] if len(log_record.args) >= 2 else None
-    assert isinstance(summary_arg, dict), (
-        f"Expected redaction summary dict in log args, got: {log_record.args!r}"
-    )
-    assert summary_arg.get("title_EMAIL", 0) >= 1, (
-        f"Expected title_EMAIL >= 1 in redaction summary, got: {summary_arg!r}"
-    )
+    warning_records = [r for r in caplog.records if "Secrets redacted before" in r.getMessage()]
+    assert warning_records, "Expected a 'Secrets redacted before' warning log record"
+    message = warning_records[0].getMessage()
+    assert "AWS_KEY: 1" in message
+    assert "AKIAIOSFODNN7EXAMPLE" not in message
+    assert "1 value redacted before writing (AWS_KEY: 1)" in result
+    sent_payload = mock_req.call_args[1]["json"]
+    assert "AKIAIOSFODNN7EXAMPLE" not in sent_payload["body"]
+    assert sent_payload["title"] == "Incident for alice@corp.com"

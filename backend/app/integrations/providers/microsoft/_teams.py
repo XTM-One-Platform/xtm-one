@@ -182,32 +182,21 @@ def _validate_teams_message_id(
     return None
 
 
-#: The reaction names Teams used before any emoji could be one, in Unicode.
-_LEGACY_REACTIONS = {
-    "like": "\U0001f44d",  # thumbs up
-    "heart": "\u2764\ufe0f",  # red heart
-    "laugh": "\U0001f606",  # laughing
-    "surprised": "\U0001f62e",  # open mouth
-    "sad": "\U0001f622",  # crying
-    "angry": "\U0001f621",  # pouting
-}
-
-
 def teams_reaction_emoji(reaction_type: object) -> str | None:
-    """A Teams ``reactionType`` as Unicode: a legacy name translated, an emoji as is.
+    """A Teams ``reactionType`` as Unicode: an emoji as is, a reaction name never translated.
 
     ``custom`` (an organization's own reaction) is no emoji: ``None``.
     """
     if not isinstance(reaction_type, str) or not reaction_type or reaction_type == "custom":
         return None
-    return _LEGACY_REACTIONS.get(reaction_type.lower(), reaction_type)
+    return reaction_type
 
 
 def teams_reaction_type(reaction: object) -> str | None:
     """*reaction* as Graph's ``reactionType`` (Unicode), or ``None`` when it is no emoji.
 
-    A Teams legacy name (``like``, ``heart``...) becomes its emoji, and the
-    emoji rules of reaction feedback decide what is one. An emoji is
+    The emoji rules of reaction feedback decide what is one: a reaction
+    name (``like``, ``heart``...) is not. An emoji is
     sent as given, so a skin tone is kept and ``unsetReaction`` removes what
     ``setReaction`` set. Shared by the channel and the chat reaction tools.
     """
@@ -218,8 +207,7 @@ def teams_reaction_type(reaction: object) -> str | None:
 def teams_reaction_refusal(tool: str, reaction: object) -> str:
     """The error a reaction tool answers for a *reaction* that is no single emoji."""
     return (
-        f"Error: {tool} needs one emoji (for example \U0001f44d) or a Teams reaction name "
-        f"(like, heart, laugh, surprised, sad, angry); got {str(reaction)[:40]!r}."
+        f"Error: {tool} needs one emoji (for example \U0001f44d); got {str(reaction)[:40]!r}."
     )
 
 

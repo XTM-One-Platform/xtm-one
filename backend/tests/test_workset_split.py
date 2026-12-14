@@ -67,6 +67,7 @@ class TestTextSplit:
                 title_pattern=r"^## (Case \d+: .+)$",
                 ref_pattern=r"^## Case (\d+):",
                 date_pattern=r"^Date: (\S+)",
+                url_pattern=r"^Link: (\S+)",
                 date_order="MDY",
             ),
         )
@@ -127,7 +128,43 @@ class TestTextSplit:
         assert len(result.items) == 1
         assert result.items[0].content == "one report\nhttps://example.test/r"
         assert result.items[0].title == "one report"
-        assert result.items[0].source_url == "https://example.test/r"
+        # A result stored whole never takes a URL of its body as its source (#5063).
+        assert result.items[0].source_url is None
+
+
+class TestSourceUrl:
+    """An item's source_url is its own link, never the first URL of the data (#5063)."""
+
+    _DEEP = "\n".join([*(f"incident {n}: status active" for n in range(1, 50)), "see https://example.org", "tail"])
+
+    def test_a_whole_result_with_a_url_on_its_50th_line_has_no_source_url(self) -> None:
+        assert self._DEEP.splitlines()[49] == "see https://example.org"
+        result = split_result(self._DEEP, SplitSpec.from_argument({}))
+        assert len(result.items) == 1
+        assert result.items[0].source_url is None
+
+    def test_a_whole_result_whose_first_line_is_a_link_has_no_source_url(self) -> None:
+        # Stored whole, the result is the call's, not the link's.
+        result = split_result("https://api.example.test/v1\nrows", SplitSpec.from_argument(True))
+        assert result.items[0].source_url is None
+
+    def test_an_item_start_that_falls_back_takes_no_url_from_the_body(self) -> None:
+        result = split_result(_CASES, _spec(item_start=r"^### Article"))
+        assert result.fallback
+        assert result.items[0].source_url is None
+
+    def test_a_url_pattern_keeps_the_matched_url(self) -> None:
+        result = split_result(self._DEEP, _spec(url_pattern=r"^see (\S+)"))
+        assert result.items[0].source_url == "https://example.org"
+
+    def test_split_items_whose_first_line_is_a_link_keep_it(self) -> None:
+        text = "https://example.test/a\nbody a https://other.test/x\nhttps://example.test/b\nbody b\n"
+        result = split_result(text, _spec(item_start=r"^https://example\.test/"))
+        assert [item.source_url for item in result.items] == ["https://example.test/a", "https://example.test/b"]
+
+    def test_split_items_take_no_url_below_their_first_line(self) -> None:
+        result = split_result(_CASES, _spec(item_start=r"^## Case \d+:"))
+        assert [item.source_url for item in result.items] == [None, None]
 
 
 class TestJsonSplit:

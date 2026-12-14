@@ -26,11 +26,8 @@ left the case's scope, never as gone from the inventory, and is not counted amon
 that changed below the fix (#3940). A snapshot recorded before the case had a scope holds those
 assets as devices: the next record names them the same way.
 
-Events written before scope tracking (#3971) are never rewritten. ``evidence.elsewhere`` is written
-on every event since, an empty list included, so its absence marks an event of the old writer:
-:func:`history_of` serves such an event of a scoped case with ``legacy_wording`` and
-:data:`LEGACY_NOTE` when it names a device gone from the inventory, since that exit may have been a
-scope exit. When the latest event is such an event and the assets outside the scope do not move,
+``evidence.elsewhere`` is written on every event since scope tracking (#3971), an empty list
+included, so its absence marks an event of the old writer. When the latest event is such an event and the assets outside the scope do not move,
 :func:`record` writes one scope baseline event, so a later re-entry reads as entering the scope.
 
 The latest snapshot also gives the Cases list its asset count when the issues
@@ -67,8 +64,6 @@ LEFT_SCOPE = "left this case's scope (still running the product elsewhere)"
 ENTERED_SCOPE = "entered this case's scope"
 #: Why a device left the counted set and the inventory no longer reports it.
 GONE = "no longer reported by the inventory"
-#: The note a history entry written before scope tracking carries (#3971).
-LEGACY_NOTE = "written before scope tracking: an exit may be a scope exit"
 
 Device = Mapping[str, Any]
 
@@ -247,27 +242,13 @@ def elsewhere_of(event: Any | None) -> list[str]:
     return [str(a) for a in raw] if isinstance(raw, list) else []
 
 
-def _legacy_wording(data: Mapping[str, Any], changes: list[Any]) -> bool:
-    """Whether an event written before scope tracking names a device gone from the inventory (#3971)."""
-    if "elsewhere" in data:
-        return False
-    return any(isinstance(c, Mapping) and c.get("reason") == GONE for c in changes)
-
-
 def history_of(events: Iterable[Any], limit: int = MAX_HISTORY) -> list[dict[str, Any]]:
-    """The newest ``versions`` events first: ``{at, summary, changes, more_changes}`` (pure).
-
-    On a scoped case (an event recorded assets outside its scope), an entry written before scope
-    tracking that names a device gone from the inventory also carries ``legacy_wording`` and
-    ``note`` (:data:`LEGACY_NOTE`): that exit may have been a scope exit (#3971). Stored events
-    are never rewritten.
-    """
+    """The newest ``versions`` events first: ``{at, summary, changes, more_changes}`` (pure)."""
     found = sorted(
         (e for e in events if getattr(e, "kind", None) == KIND and getattr(e, "at", None) is not None),
         key=lambda e: e.at,
         reverse=True,
     )
-    scoped = any(elsewhere_of(e) for e in found)
     out: list[dict[str, Any]] = []
     for event in found[: max(0, limit)]:
         data = _evidence(event) or {}
@@ -279,9 +260,6 @@ def history_of(events: Iterable[Any], limit: int = MAX_HISTORY) -> list[dict[str
             "changes": changes[:MAX_REASON_LINES],
             "more_changes": max(0, len(changes) - MAX_REASON_LINES) + int(data.get("more_changes") or 0),
         }
-        if scoped and data and _legacy_wording(data, changes):
-            entry["legacy_wording"] = True
-            entry["note"] = LEGACY_NOTE
         out.append(entry)
     return out
 

@@ -3,7 +3,7 @@
  *
  * Read off the source: the hook needs React and the `@/` alias, and
  * `yarn test:unit` has neither. The Inventory Assets tab and the asset page
- * read ["organization-assets", ...] (useOrganizationAssetsApi); Add, Update and
+ * read ["organization-assets", ...] (useInventoryApi); Add, Update and
  * Delete save the profile, so the save must invalidate that prefix (#1375 review).
  */
 import { test } from "node:test";
@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const hook = readFileSync(new URL("./useOrganizationContextApi.ts", import.meta.url), "utf8");
-const assets = readFileSync(new URL("./useOrganizationAssetsApi.ts", import.meta.url), "utf8");
+const assets = readFileSync(new URL("./useInventoryApi.ts", import.meta.url), "utf8");
 const start = hook.indexOf("export function useSaveOrganizationContext(");
 const save = hook.slice(start, start + hook.slice(start).search(/\r?\n\}\r?\n/));
 

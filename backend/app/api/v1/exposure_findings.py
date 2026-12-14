@@ -2,10 +2,11 @@
 
 """Exposure findings API (#4642): read the findings each source read, switch an integration's intake.
 
-XTM One mode only, administrators only, no model call. ``GET /`` pages the
+XTM One mode only, administrators only (the destinations reads: every CTEM right, #5130), no model call. ``GET /`` pages the
 findings newest sighting first with the filter the distributors' preview uses
 (``services/exposure_findings.FindingFilter``); ``GET /intake`` lists each
-integration's intake switch; ``PUT /intake/{integration_id}`` switches it. The
+integration's intake switch; ``PUT /intake/{integration_id}`` switches it; ``POST
+/intake/{integration_id}/read-now`` reads a code source now (#5342). The
 CTEM routing (``/ctem-signals/sources``) is unchanged and separate. The design:
 ``dev-docs/exposure-findings.md``.
 """
@@ -21,7 +22,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import require_admin
+from app.api.deps import get_current_user, require_admin
 from app.core.config import settings
 from app.core.database import get_db
 from app.models.exposure_finding import FINDING_KINDS, FINDING_STATES
@@ -40,11 +41,21 @@ def _require_xtm_one() -> None:
         raise HTTPException(status_code=404, detail="Exposure findings are only available in XTM One mode")
 
 
-async def _organization_id(db: AsyncSession) -> uuid.UUID:
-    primary = await get_primary(db)
-    if primary is None:
-        raise HTTPException(status_code=404, detail="No organization set up yet")
-    return primary.id
+async def require_ctem_reader(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> User:
+    """A read of the signals configuration (#5130): an administrator or a CTEM view or decide right, else 403.
+
+    The Destinations tab is shown read only to a CTEM viewer; every write of this API stays ``require_admin``.
+    """
+    from app.services import ctem_access
+
+    _require_xtm_one()
+    reason = await ctem_access.refusal(db, user, write=False)
+    if reason is not None:
+        raise HTTPException(status_code=403, detail=reason)
+    return user
 
 
 @router.get("")
@@ -84,7 +95,51 @@ async def list_exposure_findings(
         seen_since=seen_since,
         query=q.strip(),
     )
-    return await findings.list_findings(db, await _organization_id(db), flt, limit=limit, cursor=after)
+    primary = await get_primary(db)
+    if primary is None:
+        # No organization context (optional, #5020): every finding belongs to one, so none exists yet.
+        return {"findings": [], "next_cursor": None, "total": 0}
+    return await findings.list_findings(db, primary.id, flt, limit=limit, cursor=after)
+
+
+@router.get("/by-source")
+async def list_source_findings(
+    provider: str = Query(..., min_length=1, max_length=40, description="The source's provider"),
+    integration_id: str = Query(default="", max_length=64, description="Its integration; empty: every integration"),
+    kind: list[FindingKind] = Query(default=[]),
+    state: list[FindingState] = Query(default=[]),
+    severity: list[str] = Query(default=[]),
+    seen_since: datetime | None = None,
+    q: str = Query(default="", max_length=100),
+    sort: str = Query(default="last_seen"),
+    direction: Literal["asc", "desc"] = "desc",
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=findings.SOURCE_PAGE_MAX),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_ctem_reader),
+) -> dict[str, Any]:
+    """One page of the findings one signal source produced (#5213, the source page's Findings table).
+
+    Read by every CTEM right, as the source page itself (#5130); organization-scoped; each row carries the case its
+    signal joined. Sorted and offset-paged on the server, with the total of every match.
+    """
+    if sort not in findings.SOURCE_SORT_KEYS:
+        raise HTTPException(status_code=400, detail=f"Unknown sort: {sort}")
+    flt = findings.FindingFilter(
+        providers=(provider,),
+        integration_ids=(integration_id,) if integration_id else (),
+        kinds=tuple(kind),
+        states=tuple(state),
+        severities=tuple(severity),
+        seen_since=seen_since,
+        query=q.strip(),
+    )
+    primary = await get_primary(db)
+    if primary is None:
+        return {"findings": [], "total": 0}
+    return await findings.list_source_findings(
+        db, primary.id, flt, sort=sort, direction=direction, offset=offset, limit=limit
+    )
 
 
 class IntakeSwitch(BaseModel):
@@ -116,7 +171,10 @@ async def list_exposure_intake(
             )
         )
     ).all()
+    from app.services import exposure_finding_inventory
+
     states = await findings.intake_states(db)
+    options = await exposure_finding_inventory.modes(db)
     primary = await get_primary(db)
     counts = await findings.intake_counts(db, primary.id) if primary is not None else {}
     out = []
@@ -133,6 +191,10 @@ async def list_exposure_intake(
                 "paths": sorted(paths.get(prov, ())),
                 "findings_30d": seen.get("findings_30d", 0),
                 "last_seen_at": seen.get("last_seen_at"),
+                # #5219 S4: what an unmatched finding's asset becomes (match only unless set to create).
+                exposure_finding_inventory.STATE_KEY: options.get(
+                    str(iid).lower(), exposure_finding_inventory.MATCH_ONLY
+                ),
             }
         )
     return {"integrations": out}
@@ -159,18 +221,72 @@ async def set_exposure_intake(
     return out
 
 
+class AssetsFromFindings(BaseModel):
+    mode: Literal["match_only", "create"]
+
+
+@router.put("/intake/{integration_id}/assets-from-findings")
+async def set_assets_from_findings(
+    integration_id: uuid.UUID,
+    body: AssetsFromFindings,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """#5219 S4: one source's "Assets from findings" option, applied at its next read.
+
+    ``match_only`` (default): a finding on no inventory asset is kept and pushable, no asset is created.
+    ``create``: its asset is created in the inventory from the finding's identity keys, owned by the source,
+    and removed once no open finding of that source sits on it or another source holds it.
+    """
+    _require_xtm_one()
+    from app.models.integration import Integration
+    from app.services import exposure_finding_inventory
+
+    integration = await db.get(Integration, integration_id)
+    if integration is None:
+        raise HTTPException(status_code=404, detail="Integration not found")
+    out = await exposure_finding_inventory.set_mode(
+        db, integration_id, provider=str(integration.provider), mode=body.mode, actor=str(user.id)
+    )
+    await db.commit()
+    return out
+
+
+@router.post("/intake/{integration_id}/read-now", status_code=202)
+async def read_exposure_intake_now(
+    integration_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """#5342: start the findings read of one code source integration now (GitHub, GitLab), as its daily read.
+
+    Detached: answers the job at once; the run lands on the intake row (the Sources row) as the daily read's.
+    409 with the running job while a read of that provider runs, 409 when the intake is off or the integration
+    not connected, 400 for a provider no findings reader reads, 404 for an unknown integration.
+    """
+    _require_xtm_one()
+    from app.services import ctem_code_findings_sync as code_sync
+
+    try:
+        job = await code_sync.start_read_now(db, integration_id, trigger="read_now", actor=str(user.id))
+    except code_sync.ReadNowRefusedError as exc:
+        detail: Any = {"message": exc.message, "job": exc.job} if exc.job is not None else exc.message
+        raise HTTPException(status_code=exc.status, detail=detail) from None
+    return {"job": job}
+
+
 # ── destinations (#4645, distribution S5) ─────────────────────────────────
 
 
 @router.get("/destinations")
 async def list_exposure_destinations(
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_admin),
+    user: User = Depends(require_ctem_reader),
 ) -> dict[str, Any]:
     """Each outbound sync that pushes findings: its state (ok, error, never run, or not supported by its module),
     the counts of its last run, its last good push and the sources purged from it."""
     _require_xtm_one()
-    from app.models.organization_context import OrganizationContextSync
+    from app.models.organization_profile import OrganizationContextSync
     from app.services import exposure_distribution as distribution
 
     rows = (
@@ -219,16 +335,21 @@ async def _run_as(db: AsyncSession, user: User, module: str, raw: Any) -> uuid.U
 @router.get("/destination-modules")
 async def list_destination_modules(
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_admin),
+    user: User = Depends(require_ctem_reader),
 ) -> dict[str, Any]:
-    """One card per module (OpenCRQ, OpenCTI, OpenAEV): not connected, unreachable, not supported, off, on or paused."""
+    """One card per module (OpenCRQ, OpenCTI, OpenAEV): not connected, unreachable, not supported, off, on or paused.
+
+    ``layer_providers`` (#5173): the open findings of the layer per provider key, what the Sources choices list.
+    """
     _require_xtm_one()
     from app.services import exposure_destinations as dest
     from app.services import exposure_distribution as distribution
 
+    primary = await get_primary(db)
     return {
         "modules": [await dest.module_view(db, m, user.id) for m in distribution.DESTINATIONS],
         "not_supported_text": distribution.NOT_SUPPORTED,
+        "layer_providers": await findings.open_by_provider(db, primary.id) if primary is not None else {},
     }
 
 
@@ -282,15 +403,17 @@ async def enable_destination_module(
     """Switch findings on for the module with these filters and run-as; the outbound assets sync is created when absent."""
     _require_xtm_one()
     from app.services import exposure_destinations as dest
+    from app.services.dashboard_platform import PLATFORM_NAMES
 
     async def go() -> Any:
         dest.check_module(module)
+        name = PLATFORM_NAMES[module]
         run_as = await _run_as(db, user, module, body.run_as_user_id)
         connected, supported, unreachable = await dest.readiness(db, module, run_as)
         if not connected:
-            raise dest.DestinationRefusedError(400, f"{module} is not connected for the run-as user")
+            raise dest.DestinationRefusedError(400, f"{name} is not connected for the run-as user")
         if unreachable:
-            raise dest.DestinationRefusedError(502, f"{module} did not answer: {unreachable}")
+            raise dest.DestinationRefusedError(502, f"{name} did not answer: {unreachable}")
         if not supported:
             raise dest.DestinationRefusedError(409, "Module does not support this push yet")
         return await dest.enable(db, module, run_as=run_as, finding=dest.clean_filters(module, body.filters))
@@ -327,6 +450,31 @@ async def _audit_destination(db: AsyncSession, user: User, row: Any, summary: st
     )
 
 
+# Declared before the pause / resume / disable route: its {action} would match "sync-now" and refuse it (422).
+@router.post("/destination-modules/{module}/sync-now")
+async def sync_destination_module_now(
+    module: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Queue the destination's run for the scheduler's next tick (#5058): 409 when off or paused, nothing
+    queued twice while a run is queued or running. The card polls ``run_status`` until the run lands."""
+    _require_xtm_one()
+    from app.services import exposure_destinations as dest
+
+    row = await _module_sync_or_404(db, module)
+
+    async def go() -> bool:
+        return await dest.sync_now(row, module)
+
+    # A run already queued or running writes nothing, so nothing is rolled back: a rollback would expire the
+    # session's rows (the user included) and the view would lazy-load them outside the greenlet (UX r1 B1).
+    if await _module_call(go):
+        await _audit_destination(db, user, row, f"Queued a sync now of the findings push to {module}")
+        await db.commit()
+    return await dest.module_view(db, module, user.id)
+
+
 @router.post("/destination-modules/{module}/{action}")
 async def switch_destination_module(
     module: str,
@@ -350,7 +498,7 @@ async def switch_destination_module(
 
 
 async def _destination_or_404(db: AsyncSession, sync_id: uuid.UUID) -> Any:
-    from app.models.organization_context import OrganizationContextSync
+    from app.models.organization_profile import OrganizationContextSync
     from app.services import exposure_distribution as distribution
 
     row = await db.get(OrganizationContextSync, sync_id)

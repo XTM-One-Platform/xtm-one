@@ -89,9 +89,8 @@ async def ee_platform_status(
     return (has_ee, len(active_regs))
 
 
-# Every platform type a Filigran license sub-licenses (``openbas`` and
-# ``opengrc`` are the legacy identifiers of OpenAEV and OpenCRQ).
-_MODULE_PLATFORM_TYPES = frozenset({"opencti", "openaev", "openbas", "opencrq", "opengrc"})
+# Every platform type a Filigran license sub-licenses.
+_MODULE_PLATFORM_TYPES = frozenset({"opencti", "openaev", "opencrq"})
 
 
 def xtm_sublicensed_ids(
@@ -99,8 +98,7 @@ def xtm_sublicensed_ids(
 ) -> list[str]:
     """Sub-licensed platform ids of the Filigran license for a platform type.
 
-    Single source of truth for the platform-type → ids mapping (including
-    the legacy ``openbas`` alias for OpenAEV) shared by the platform API's
+    Single source of truth for the platform-type → ids mapping shared by the platform API's
     ``_registration_ee_enabled`` and :func:`ee_platform_status`, so the two
     EE-resolution paths can never drift.
 
@@ -114,11 +112,6 @@ def xtm_sublicensed_ids(
     type_to_ids: dict[str, list[str]] = {
         "opencti": xtm_info.opencti_ids,
         "openaev": xtm_info.openaev_ids,
-        "openbas": xtm_info.openaev_ids,
         "opencrq": xtm_info.opencrq_ids,
-        # Legacy identifier for OpenCRQ. New registrations are normalised
-        # before they reach here, so this only covers a row that predates
-        # both the rename migration and that normalisation.
-        "opengrc": xtm_info.opencrq_ids,
     }
     return type_to_ids.get(platform_identifier) or []

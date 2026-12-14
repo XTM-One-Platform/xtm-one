@@ -114,14 +114,6 @@ class FleetAgentSpec:
     disable_chat: bool = True
     #: ``(agent slug, handover type)`` of the members it may hand work to.
     handovers: tuple[tuple[str, str], ...] = ()
-    #: Slugs the seed gave this agent before (the Concierge's, until S1 of #101):
-    #: the next seed adopts the company-managed row still carrying one.
-    former_slugs: tuple[str, ...] = ()
-
-    @property
-    def slugs(self) -> tuple[str, ...]:
-        """The current slug first, then every former one."""
-        return (self.slug, *self.former_slugs)
 
     @property
     def allowed_tools(self) -> dict[str, list[str]] | None:
@@ -135,8 +127,7 @@ class FleetAgentSpec:
 class FleetAssignmentSpec:
     key: AssignmentKey
     agent_slug: str
-    #: The seed's key with the agent. A rename keeps the former name in
-    #: ``former_names``: the next seed renames the row still carrying it.
+    #: The seed's key with the agent.
     name: str
     description: str
     prompt: str
@@ -144,19 +135,11 @@ class FleetAssignmentSpec:
     timeout_seconds: int = 3600
     max_iterations: int = FLEET_MAX_ITERATIONS
     extra: dict = field(default_factory=dict)
-    #: Names the seed gave this assignment before (Platform Health, until S1 of #101).
-    former_names: tuple[str, ...] = ()
-
-    @property
-    def names(self) -> tuple[str, ...]:
-        """The current name first, then every former one."""
-        return (self.name, *self.former_names)
 
 
 ORCHESTRATOR_SLUG: Final = "platform-health"
-#: The tag every seeded member carries (``concierge`` until S1 of #101).
+#: The tag every seeded member carries.
 FLEET_AGENT_TAG: Final = "health"
-FORMER_FLEET_AGENT_TAGS: Final = frozenset({"concierge"})
 
 FLEET_AGENTS: Final[tuple[FleetAgentSpec, ...]] = (
     FleetAgentSpec(
@@ -181,11 +164,9 @@ FLEET_AGENTS: Final[tuple[FleetAgentSpec, ...]] = (
             ("health-openaev-checker", "delegate"),
             ("health-opencrq-checker", "delegate"),
         ),
-        former_slugs=("concierge",),
     ),
     FleetAgentSpec(
         slug="health-memory-steward",
-        former_slugs=("concierge-memory-steward",),
         role="memory_steward",
         name="Memory Steward",
         description="Consolidates agents' memory lanes, reversibly, within the managers' opt-in and users' opt-out.",
@@ -196,7 +177,6 @@ FLEET_AGENTS: Final[tuple[FleetAgentSpec, ...]] = (
     ),
     FleetAgentSpec(
         slug="health-quality-analyst",
-        former_slugs=("concierge-quality-analyst",),
         role="quality_analyst",
         name="Quality Analyst",
         description="Diagnoses agents from traces, ratings and analytics, and drafts the variants worth measuring.",
@@ -208,7 +188,6 @@ FLEET_AGENTS: Final[tuple[FleetAgentSpec, ...]] = (
     ),
     FleetAgentSpec(
         slug="health-flow-lab",
-        former_slugs=("concierge-flow-lab",),
         role="flow_lab",
         name="Flow Lab",
         description="Diagnoses flows and authors repairs, optimizations and new flows on sandbox copies.",
@@ -220,7 +199,6 @@ FLEET_AGENTS: Final[tuple[FleetAgentSpec, ...]] = (
     ),
     FleetAgentSpec(
         slug="health-experimenter",
-        former_slugs=("concierge-experimenter",),
         role="experimenter",
         name="Experimenter",
         description="Measures variants on sandbox copies with evaluations and files the improvement proposals.",
@@ -230,11 +208,8 @@ FLEET_AGENTS: Final[tuple[FleetAgentSpec, ...]] = (
         skill_slugs=("health-experimenter",),
     ),
     # One health checker per module (#101 S15, dev-docs/platform-health.md section 13.1).
-    # The OpenCTI checker is the S14 Module Analyst renamed in place, so its cycles,
-    # recommendations, spend rows and agentic findings keep their history.
     FleetAgentSpec(
         slug="health-opencti-checker",
-        former_slugs=("health-module-analyst",),
         role="opencti_checker",
         name="OpenCTI Health Checker",
         description="Runs the OpenCTI health checks read-only, with evidence, and recommends on the module's findings.",
@@ -275,7 +250,6 @@ FLEET_ASSIGNMENTS: Final[tuple[FleetAssignmentSpec, ...]] = (
         key="memory",
         agent_slug="health-memory-steward",
         name="Platform Health memory consolidation",
-        former_names=("Concierge memory consolidation",),
         description="Consolidates every memory lane Platform Health may read. Started by its schedule in Settings > Agents and automations > Platform Health.",
         prompt=f"List the memory lanes you may consolidate, then consolidate each one. {_REPORT}",
     ),
@@ -283,7 +257,6 @@ FLEET_ASSIGNMENTS: Final[tuple[FleetAssignmentSpec, ...]] = (
         key="quality",
         agent_slug="health-quality-analyst",
         name="Platform Health quality review",
-        former_names=("Concierge quality review",),
         description="Reviews the quality signals of the enrolled agents. Started by its schedule in Settings > Agents and automations > Platform Health.",
         prompt=(
             "Review the quality signals of the agents you supervise, record the findings the evidence "
@@ -294,7 +267,6 @@ FLEET_ASSIGNMENTS: Final[tuple[FleetAssignmentSpec, ...]] = (
         key="flows",
         agent_slug="health-flow-lab",
         name="Platform Health flow review",
-        former_names=("Concierge flow review",),
         description="Reviews the enrolled flows and assignments. Started by its schedule in Settings > Agents and automations > Platform Health.",
         prompt=(
             "Diagnose the flows and assignments you supervise, author the candidates worth measuring on "
@@ -305,7 +277,6 @@ FLEET_ASSIGNMENTS: Final[tuple[FleetAssignmentSpec, ...]] = (
         key="investigation",
         agent_slug=ORCHESTRATOR_SLUG,
         name="Platform Health investigation",
-        former_names=("Concierge investigation",),
         description="Investigates one agent or flow after a signal or an on-demand request.",
         prompt=(
             "Investigate the target the trigger names (`target_type`, `target_id`) and, for a signal, the "
@@ -317,7 +288,6 @@ FLEET_ASSIGNMENTS: Final[tuple[FleetAssignmentSpec, ...]] = (
         key="digest",
         agent_slug=ORCHESTRATOR_SLUG,
         name="Platform Health weekly digest",
-        former_names=("Concierge weekly digest",),
         description="Summarizes the Platform Health cycles closed since the last digest. Started by its schedule in Settings > Agents and automations > Platform Health.",
         prompt=(
             "List the Platform Health cycles closed since `since` and summarize them for administrators: "
@@ -340,8 +310,6 @@ FLEET_ASSIGNMENTS: Final[tuple[FleetAssignmentSpec, ...]] = (
             key=f"{module}_checks",  # type: ignore[arg-type]
             agent_slug=f"health-{module}-checker",
             name=f"Platform Health {label} checks",
-            # The S14 Module Analyst's assignment, renamed in place with its agent.
-            former_names=("Platform Health module investigation",) if module == "opencti" else (),
             description=f"Runs the {label} health checks on one registration: daily, after its findings changed, or on demand.",
             prompt=(
                 f"Run every check of your {label} health playbook on the registration the trigger names "
@@ -366,10 +334,6 @@ CHECKS_KEY_BY_PROVIDER: Final[dict[str, AssignmentKey]] = {
 }
 
 ROLE_BY_SLUG: Final[dict[str, str]] = {spec.slug: spec.role for spec in FLEET_AGENTS}
-#: Former seed slug -> current slug (the Concierge's agents, until S1 of #101).
-RENAMED_FLEET_AGENT_SLUGS: Final[dict[str, str]] = {
-    former: spec.slug for spec in FLEET_AGENTS for former in spec.former_slugs
-}
 ASSIGNMENT_BY_KEY: Final[dict[str, FleetAssignmentSpec]] = {spec.key: spec for spec in FLEET_ASSIGNMENTS}
 
 
@@ -384,7 +348,7 @@ def checks_assignment_names(role: str | None) -> tuple[str, ...]:
         role = CHECKER_ROLE_BY_PROVIDER["opencti"]
     for provider, checker_role in CHECKER_ROLE_BY_PROVIDER.items():
         if checker_role == role:
-            return ASSIGNMENT_BY_KEY[CHECKS_KEY_BY_PROVIDER[provider]].names
+            return (ASSIGNMENT_BY_KEY[CHECKS_KEY_BY_PROVIDER[provider]].name,)
     return ()
 
 
@@ -468,48 +432,12 @@ async def _sync_agent(db: AsyncSession, agent: Agent, spec: FleetAgentSpec, name
     )
 
 
-def _adopt_former_slugs(rows: list[Agent]) -> dict[str, Agent]:
-    """The fleet's rows by current slug, a row still on a former slug renamed in place.
-
-    The row keeps its id, so its handovers, fleet membership, assignments,
-    enrolments and history stay with it: no migration. A row already on the
-    current slug wins; a former one beside it is left as it is (logged), never
-    deleted. A personal agent is never renamed (the caller skips it).
-    """
-    by_slug: dict[str, Agent] = {}
-    for agent in rows:
-        if agent.slug and agent.slug not in RENAMED_FLEET_AGENT_SLUGS:
-            by_slug[agent.slug] = agent
-    for agent in rows:
-        current = RENAMED_FLEET_AGENT_SLUGS.get(agent.slug or "")
-        if current is None or not agent.is_company_managed:
-            continue
-        if current in by_slug:
-            logger.warning(
-                "Platform Health seed: %r and its former slug %r both exist; the former row is left as is",
-                current,
-                agent.slug,
-            )
-            continue
-        logger.info("Platform Health seed: agent %s renamed from %r to %r", agent.id, agent.slug, current)
-        agent.slug = current
-        tags = [tag for tag in (agent.tags or []) if tag not in FORMER_FLEET_AGENT_TAGS]
-        agent.tags = tags if FLEET_AGENT_TAG in tags else [*tags, FLEET_AGENT_TAG]
-        by_slug[current] = agent
-    return by_slug
-
-
 async def _ensure_assignment(db: AsyncSession, spec: FleetAssignmentSpec, agent: Agent) -> bool:
-    rows = (
-        (await db.execute(select(Assignment).where(Assignment.agent_id == agent.id, Assignment.name.in_(spec.names))))
+    existing = (
+        (await db.execute(select(Assignment).where(Assignment.agent_id == agent.id, Assignment.name == spec.name)))
         .scalars()
-        .all()
+        .first()
     )
-    existing = next((row for row in rows if row.name == spec.name), None)
-    if existing is None and rows:
-        # Seeded under a former name: renamed in place, so its history stays with it.
-        existing = rows[0]
-        existing.name = spec.name
     if existing is not None:
         # Built in: the seeded definition is rewritten on every boot (the cycle
         # runner, never the row, decides when it runs).
@@ -635,15 +563,13 @@ async def seed_health_fleet(db: AsyncSession) -> int:
     owner_id = await resolve_company_managed_owner_id(db)
     # Built in: the rows carry the platform's name, never a saved or hand-made one.
     name = DEFAULT_NAME
-    by_slug = _adopt_former_slugs(
-        list(
-            (
-                await db.execute(
-                    select(Agent).where(Agent.slug.in_([slug for spec in FLEET_AGENTS for slug in spec.slugs]))
-                )
-            ).scalars()
-        )
-    )
+    by_slug: dict[str, Agent] = {
+        agent.slug: agent
+        for agent in (
+            await db.execute(select(Agent).where(Agent.slug.in_([spec.slug for spec in FLEET_AGENTS])))
+        ).scalars()
+        if agent.slug
+    }
     created = 0
     for spec in FLEET_AGENTS:
         agent = by_slug.get(spec.slug)
@@ -705,9 +631,8 @@ async def fleet_assignment(db: AsyncSession, key: AssignmentKey) -> tuple[Assign
             .where(
                 Agent.health_role == role,
                 Agent.is_company_managed.is_(True),
-                Assignment.name.in_(spec.names),
+                Assignment.name == spec.name,
             )
-            .order_by((Assignment.name == spec.name).desc())
             .limit(1)
         )
     ).first()

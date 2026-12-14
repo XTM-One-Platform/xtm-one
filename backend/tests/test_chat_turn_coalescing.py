@@ -249,7 +249,7 @@ async def test_another_chat_starts_beside_a_busy_one(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_the_merge_query_locks_the_newest_waiting_run_of_the_conversation(monkeypatch):
-    """The SQL of the merge: same assignment and key, queued or delayed, newest, FOR UPDATE."""
+    """The SQL of the merge: same assignment and key, queued or delayed, newest, FOR NO KEY UPDATE."""
     agent, assignment = _chat_assignment()
     waiting = ae.AssignmentRun(
         id=uuid.uuid4(),
@@ -266,6 +266,7 @@ async def test_the_merge_query_locks_the_newest_waiting_run_of_the_conversation(
     assert waiting.trigger_payload["message_ids"] == ["m1", "m2"]
     sql = str(session.statements[0])
     assert "FOR UPDATE" in sql and "ORDER BY" in sql
+    assert session.statements[0]._for_update_arg.key_share is True
 
 
 @pytest.mark.asyncio

@@ -187,14 +187,15 @@ async def _events(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[uuid.UUID
 
 
 #: The providers whose validation references name a simulation (#4802).
-SIMULATION_PROVIDERS = frozenset({"openaev", "openbas"})
+SIMULATION_PROVIDERS = frozenset({"openaev"})
 #: An entry field that names its simulation explicitly, whatever the entry's provider or kind (#4802).
 SIMULATION_FIELD = "simulation"
 #: Validation kinds that read an inventory or a source, never a simulation (#4802).
 NON_SIMULATION_KINDS = frozenset(
     {"inventory", "rescan", "agent_status", "agent-status", "first_measurement", "source", "scanner"}
 )
-#: Evidence types a simulation never writes: a passive read or a version inventory (#4802).
+#: Evidence types of a passive read or a version inventory (#4802); an active entry of these types
+#: is the verdict of the simulation it ran and still names it (#5026).
 NON_SIMULATION_EVIDENCE = frozenset({"exposure", "remediation"})
 
 
@@ -214,7 +215,8 @@ def simulation_of(entry: Any) -> str | None:
     """The simulation a validation *entry* names, ``None`` for an asset or inventory read (#4802).
 
     An explicit ``simulation`` field wins. Else the ``ref`` of an OpenAEV entry whose kind is not
-    an inventory or source read, whose evidence is not an exposure or remediation read, that is not
+    an inventory or source read, whose evidence is not an exposure or remediation read (unless the
+    entry is ``source_mode: active``: a simulation verdict labelled as exposure proof, #5026), that is not
     a ``scheme:id`` reference and is not the module id of an asset the entry itself attached: an
     agent-status read records the OpenAEV asset id as its ref, and that id is shared by every case
     on the asset, so it never ties a work item to one case.
@@ -228,7 +230,8 @@ def simulation_of(entry: Any) -> str | None:
         return None
     if str(entry.get("kind") or "").strip().lower() in NON_SIMULATION_KINDS:
         return None
-    if str(entry.get("evidence_type") or "").strip().lower() in NON_SIMULATION_EVIDENCE:
+    active = str(entry.get("source_mode") or "").strip().lower() == "active"
+    if not active and str(entry.get("evidence_type") or "").strip().lower() in NON_SIMULATION_EVIDENCE:
         return None
     # A passive read (an agent status, an inventory) or a version read runs no simulation.
     if str(entry.get("source_mode") or "").strip().lower() == "passive" or entry.get("running_versions"):
@@ -624,7 +627,7 @@ async def deleted_with_prefix(db: AsyncSession, prefix: str, *, limit: int = 5) 
     from sqlalchemy import String, cast
 
     from app.models.audit_log import AuditLog
-    from app.services.organization_asset_store import id_prefix
+    from app.services.inventory.asset_store import id_prefix
 
     text = id_prefix(prefix)
     if text is None:

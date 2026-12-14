@@ -21,7 +21,8 @@ read covered whole has its no-longer-listed findings marked ``fixed``.
 The read API (:func:`list_findings`) and the distributors' preview share one
 filter (:class:`FindingFilter`, :func:`filter_clauses`). Findings no path and no
 destination used for ``exposure_findings_unused_retention_days`` are deleted by
-:func:`expire_unused`. Rules only, no model call; nothing is written to a source.
+:func:`expire_unused`, unless they are on an inventory asset (#5204, the link is
+``exposure_finding_assets``). Rules only, no model call; nothing is written to a source.
 """
 
 from __future__ import annotations
@@ -35,8 +36,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, delete, func, or_, select, true, update
+from sqlalchemy import and_, delete, false, func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.services.software_names import display_software
 
 logger = logging.getLogger(__name__)
 
@@ -53,9 +56,29 @@ PATH_KINDS: dict[str, str] = {
     "control_decay": "misconfiguration",
     "mitigation_regression": "misconfiguration",
 }
-_MAX = {"key": 300, "title": 300, "version": 200, "link": 1000}
-#: A cap on one read's writes: a finding past it is skipped and counted, never a partial close.
-MAX_FINDINGS_PER_READ = 50_000
+_MAX = {
+    "key": 300,
+    "title": 300,
+    "version": 200,
+    "link": 1000,
+    "vendor": 200,
+    "product": 300,
+    "ecosystem": 50,
+    "purl": 500,
+}
+#: #5230: the CWE ids one finding keeps (OpenCRQ's ``REPORTED_CWE_IDS_MAX``, opencrq#788, takes as many).
+CWES_MAX = 10
+_CWE = re.compile(r"(?:^|/)cwe-0*(\d{1,7})$", re.IGNORECASE)
+#: A cap on one read's writes: a finding past it is skipped and counted, never a partial close. #5136: a Defender
+#: tenant of 240 devices answers about 200,000 vulnerability rows; the writes are batched per asset, so the cap
+#: only bounds memory.
+MAX_FINDINGS_PER_READ = 500_000
+#: Rows one upsert statement carries (#5136): one statement per row held the sync for minutes and a rollout
+#: cut it before its commit, so nothing of the read was ever kept.
+UPSERT_BATCH = 500
+#: Integration ids a complete read naming its own integration replaces on the same assets (#5062, #5173): an
+#: older build's empty id, and the provider-level webhook route's (``ctem_signal_sources.OAUTH_DEFAULT_INTEGRATION``).
+REPLACED_INTEGRATION_IDS: tuple[str, ...] = ("", "oauth_default")
 
 
 def _now() -> datetime:
@@ -74,6 +97,21 @@ def _float(value: Any) -> float | None:
     return out if out == out else None  # NaN is no score
 
 
+def cwe_ids(values: Any) -> tuple[str, ...]:
+    """#5230: the CWE ids of *values* as ``CWE-<n>``, in order, deduplicated, capped (pure).
+
+    Reads ``CWE-89``, ``cwe-089`` and a code scanning rule tag ``external/cwe/cwe-089``; anything else is dropped.
+    """
+    items = values if isinstance(values, list | tuple) else ([] if values in (None, "") else [values])
+    out: list[str] = []
+    for item in items:
+        raw = item.get("cwe_id") if isinstance(item, Mapping) else item
+        match = _CWE.search(str(raw or "").strip())
+        if match:
+            out.append(f"CWE-{int(match.group(1))}")
+    return tuple(dict.fromkeys(out))[:CWES_MAX]
+
+
 def _bool(value: Any) -> bool | None:
     if isinstance(value, bool):
         return value
@@ -90,8 +128,68 @@ def fingerprint(secret_ref: str) -> str:
     return hashlib.sha256(secret_ref.encode("utf-8")).hexdigest()
 
 
+#: #5242: the prefix of the key of a finding known by the source's own finding id (an OpenAEV port or service).
+SOURCE_ID_PREFIX = "id:"
+
+#: #5231: the one severity scale every finding is stored, filtered and sorted on, most severe first.
+SEVERITIES: tuple[str, ...] = ("critical", "high", "medium", "low", "info")
+#: #5231: the words sources write for a level of :data:`SEVERITIES`.
+_SEVERITY_WORDS: dict[str, str] = {
+    "critical": "critical",
+    "urgent": "critical",
+    "high": "high",
+    "important": "high",
+    "serious": "high",
+    "medium": "medium",
+    "moderate": "medium",
+    "low": "low",
+    "minimal": "low",
+    "info": "info",
+    "informational": "info",
+    "information": "info",
+    "none": "info",
+    "negligible": "info",
+}
+#: #5231: a whole level from 1 to 5 (Qualys and the scanners that number their levels), 5 the most severe.
+_SEVERITY_LEVELS: dict[int, str] = {5: "critical", 4: "high", 3: "medium", 2: "low", 1: "info", 0: "info"}
+
+
+def normalize_severity(value: Any) -> str:
+    """#5231: *value* on :data:`SEVERITIES`, ``""`` when it names no level (pure).
+
+    A word is mapped (``moderate`` is ``medium``); a whole number from 0 to 5 is a scanner level (Qualys ``4`` is
+    ``high``); any other number is a CVSS score (9.0 and up ``critical``, 7.0 ``high``, 4.0 ``medium``, above 0
+    ``low``, 0 ``info``).
+    """
+    text = str(value or "").strip().lower()
+    if not text:
+        return ""
+    word = _SEVERITY_WORDS.get(text.split()[0].strip(".:;,"))
+    if word:
+        return word
+    try:
+        number = float(text)
+    except ValueError:
+        return ""
+    if number != number or number < 0 or number > 10:
+        return ""
+    if number.is_integer() and number <= 5 and "." not in text:
+        return _SEVERITY_LEVELS[int(number)]
+    if number >= 9:
+        return "critical"
+    if number >= 7:
+        return "high"
+    if number >= 4:
+        return "medium"
+    return "low" if number > 0 else "info"
+
+
 def finding_key(evidence: Mapping[str, Any], *, ref: str = "") -> str:
-    """CVE, else the scanner's check id, else the code rule and location, else the signal's subject (pure)."""
+    """CVE, else the scanner's check id, else the source's finding id, else the code rule and location, else the subject.
+
+    #5242: ``source_finding_id`` is the id a source gives one finding of its own (an OpenAEV port, service or host
+    it found), so two exposures of one asset are two findings, never one keyed on the asset (pure).
+    """
     for candidate in (evidence.get("cve_id"), ref):
         cve = str(candidate or "").strip().upper()
         if _CVE.match(cve):
@@ -99,11 +197,116 @@ def finding_key(evidence: Mapping[str, Any], *, ref: str = "") -> str:
     check = _text(evidence.get("check_id") or evidence.get("plugin_id") or evidence.get("rule_id"), 200)
     if check:
         return f"check:{check}"
+    # #5228: a cloud posture finding is its policy on its resource (Prisma Cloud ``policy_id``, the signal's ref):
+    # two policies on one resource and one policy on two resources of one account are separate rows.
+    policy = _text(evidence.get("policy_id"), 200)
+    if policy:
+        resource = _text(ref, _MAX["key"] - len("check:") - len(policy) - 1)
+        return f"check:{policy}@{resource}" if resource else f"check:{policy}"
+    own = _text(evidence.get("source_finding_id"), _MAX["key"] - len(SOURCE_ID_PREFIX))
+    if own:
+        return f"{SOURCE_ID_PREFIX}{own}"
     rule = _text(evidence.get("rule") or evidence.get("affected_package") or evidence.get("policy"), 150)
     where = _text(evidence.get("manifest_path") or evidence.get("location") or evidence.get("path"), 140)
     if rule:
         return f"code:{rule}@{where}" if where else f"code:{rule}"
     return _text(ref, _MAX["key"]) or ""
+
+
+_GHSA = re.compile(r"\bGHSA(?:-[23456789cfghjmpqrvwx]{4}){3}\b", re.IGNORECASE)
+#: #5242: the type word a source writes before the value of a finding (OpenAEV ``PORTSCAN 10.0.0.1:443 (http)``).
+_TYPE_WORD = re.compile(r"^(?:PORTSCAN|PORT|IPV4|IPV6|COMPUTER|ASSET|TEXT|VULNERABILITY|WEAKNESS)\s+(?=\S)")
+#: #5242: the key prefixes that only tell how a key was built, never shown.
+_KEY_PREFIXES: tuple[str, ...] = ("check:", "code:", "id:")
+
+
+def _without_asset(title: str, assets: Iterable[str]) -> str:
+    """*title* without its trailing ``on <asset>`` when it names one of *assets* (pure)."""
+    lowered = title.lower()
+    for asset in sorted({a.strip() for a in assets if a and a.strip()}, key=len, reverse=True):
+        cut = lowered.rfind(f" on {asset.lower()}")
+        if cut > 0 and lowered[cut + 4 :].startswith(asset.lower()):
+            return title[:cut].strip()
+    return title.strip()
+
+
+def main_value(finding: Mapping[str, Any]) -> str:
+    """#5242: what one finding is, its asset aside: the primary line of every findings list (pure).
+
+    A vulnerability: its CVE (or advisory), with its installed version only when no software is named (the
+    Software column names the software and its version, #5293: never twice on one row); a
+    secret: its type and a short fingerprint; any other kind: the source's own words without the
+    ``on <asset>`` it appends and the type word it starts with (``135.148.64.35:443 (http)``), else the
+    check, rule or location of its key. Never the asset key, unless the finding names nothing else.
+    *finding* is a :func:`to_dict` row.
+    """
+    key = str(finding.get("finding_key") or "").strip()
+    asset = str(finding.get("asset_key") or "").strip()
+    assets = [asset, *(str(a) for a in finding.get("identity_keys") or [])]
+    title = _without_asset(str(finding.get("title") or ""), assets)
+    kind = str(finding.get("kind") or "")
+    if _CVE.match(key):
+        # #5293: the Software column names the software and its version; the value keeps the CVE alone then.
+        if display_software(finding.get("software_vendor"), finding.get("software_product")):
+            return key
+        version = str(finding.get("installed_version") or "").strip()
+        return " ".join(part for part in (key, version) if part)
+    if kind == "secret":
+        # Never a server word for a secret without a title: the client labels the kind (UX A1 on #5245).
+        stamp = str(finding.get("secret_fingerprint") or "")[:8]
+        return f"{title} ({stamp})" if title and stamp else title or stamp
+    if title:
+        bare = _TYPE_WORD.sub("", title).strip()
+        return bare or title
+    for prefix in _KEY_PREFIXES:
+        if key.startswith(prefix) and prefix != SOURCE_ID_PREFIX:
+            return key[len(prefix) :]
+    if key and key.lower() != asset.lower() and not key.startswith(SOURCE_ID_PREFIX):
+        return key
+    # #5284: a key built from the source's own id (``id:1418672846``) is never the value: the asset it sits on is.
+    return asset or ("" if key.startswith(SOURCE_ID_PREFIX) else key)
+
+
+def bare_title(finding: Mapping[str, Any]) -> str:
+    """#5245: the source's title without the ``on <asset>`` it appends, the caption under the main value (pure)."""
+    asset = str(finding.get("asset_key") or "").strip()
+    assets = [asset, *(str(a) for a in finding.get("identity_keys") or [])]
+    return _without_asset(str(finding.get("title") or ""), assets)
+
+
+def ghsa_id(value: Any) -> str:
+    """#5173: the first GitHub advisory id in *value* as GitHub writes it (``GHSA-xxxx-xxxx-xxxx``), else ``""`` (pure)."""
+    found = _GHSA.search(str(value or ""))
+    return "GHSA" + found.group(0)[4:].lower() if found else ""
+
+
+def provider_key(name: str | None) -> str:
+    """#5173: the one provider key a finding is stored, filtered and matched under (pure).
+
+    The CTEM signal source key :func:`ctem_signal_sources.signal_provider_key` reads in the name
+    (``microsoft_defender_tvm`` and ``Defender`` give ``defender``, ``GitHub`` gives ``github``), else the
+    name folded to lower case, so a reader, a destination's Sources choice and a Loop check never
+    disagree on the spelling of one provider.
+    """
+    from app.services.ctem_signal_sources import signal_provider_key
+
+    folded = str(name or "").strip().lower()
+    return (signal_provider_key(folded) or folded)[:40]
+
+
+def provider_keys(names: Iterable[str | None]) -> tuple[str, ...]:
+    """#5173: the stored keys a filter on *names* matches: each normalised key and its folded spelling (pure).
+
+    The folded spelling keeps a row an older build wrote under a vendor form (``microsoft_defender``) in reach
+    until its next read rewrites it under the key.
+    """
+    out: dict[str, None] = {}
+    for name in names:
+        folded = str(name or "").strip().lower()[:40]
+        if folded:
+            out[provider_key(folded)] = None
+            out[folded] = None
+    return tuple(out)
 
 
 def asset_quality(identity_keys: Iterable[str]) -> str:
@@ -126,6 +329,13 @@ class FindingRow:
     fix_available: bool | None = None
     installed_version: str = ""
     fixed_version: str = ""
+    #: #5293: the affected software as its source names it (Defender's vendor and software, a package name).
+    software_vendor: str = ""
+    software_product: str = ""
+    #: #5293: a package's ecosystem (``npm``, ``pip``) and Package URL, when the source names them.
+    software_ecosystem: str = ""
+    software_purl: str = ""
+    cwes: tuple[str, ...] = ()
     title: str = ""
     source_link: str = ""
     secret_fingerprint: str = ""
@@ -145,13 +355,34 @@ class FindingRow:
             "fix_available": self.fix_available,
             "installed_version": self.installed_version or None,
             "fixed_version": self.fixed_version or None,
+            "software_vendor": self.software_vendor or None,
+            "software_product": self.software_product or None,
+            "software_ecosystem": self.software_ecosystem or None,
+            "software_purl": self.software_purl or None,
+            "cwes": list(self.cwes) or None,
             "title": self.title or None,
             "source_link": self.source_link or None,
             "secret_fingerprint": self.secret_fingerprint or None,
             "identity_keys": list(self.identity_keys),
             "asset_quality": asset_quality(self.identity_keys),
             "trigger_path": self.trigger_path or None,
-        }
+        } | {"main_value": self.stored_main_value()}
+
+    def stored_main_value(self) -> str:
+        """#5245: :func:`main_value` as the column keeps it, what the Finding column sorts and searches on."""
+        return main_value(
+            {
+                "asset_key": self.asset_key,
+                "finding_key": self.finding_key,
+                "kind": self.kind,
+                "title": self.title,
+                "installed_version": self.installed_version,
+                "software_vendor": self.software_vendor,
+                "software_product": self.software_product,
+                "secret_fingerprint": self.secret_fingerprint,
+                "identity_keys": list(self.identity_keys),
+            }
+        )[: _MAX["title"]]
 
 
 def from_signal_fields(fields: Mapping[str, Any], *, asset_key: str, trigger_path: str) -> FindingRow | None:
@@ -165,6 +396,10 @@ def from_signal_fields(fields: Mapping[str, Any], *, asset_key: str, trigger_pat
     evidence: Mapping[str, Any] = fields.get("evidence") or {}
     key = finding_key(evidence, ref=str(fields.get("ref") or ""))
     asset = _text(asset_key, _MAX["key"])
+    external = _text(fields.get("external_id"), _MAX["key"] - len(SOURCE_ID_PREFIX))
+    if key and key.strip().lower() == asset.lower() and external:
+        # #5242: a key that fell back to the asset would fold every finding of the asset into one row.
+        key = f"{SOURCE_ID_PREFIX}{external}"
     if not key or not asset:
         return None
     kind = PATH_KINDS[trigger_path]
@@ -172,7 +407,8 @@ def from_signal_fields(fields: Mapping[str, Any], *, asset_key: str, trigger_pat
     if kind == "secret":
         # Only a fingerprint of what the source names the secret by; a value in the evidence is never read.
         secret = fingerprint(str(fields.get("external_id") or key))
-    fixed = _text(evidence.get("fixed_version") or evidence.get("recommended_update"), _MAX["version"])
+    # #5380: a fixed version is a version (or a KB id); an update named in words (Defender) never is one.
+    fixed = _text(evidence.get("fixed_version"), _MAX["version"])
     fix_flag = _bool(evidence.get("fix_available"))
     identity = tuple(dict.fromkeys(_text(a, 300) for a in (evidence.get("assets") or []) if _text(a, 300)))
     return FindingRow(
@@ -180,19 +416,43 @@ def from_signal_fields(fields: Mapping[str, Any], *, asset_key: str, trigger_pat
         finding_key=key[: _MAX["key"]],
         kind=kind,
         external_id=_text(fields.get("external_id"), _MAX["key"]),
-        severity=_text(evidence.get("severity"), 20).lower(),
+        severity=normalize_severity(evidence.get("severity")),
         cvss=_float(evidence.get("cvss") or evidence.get("cvss_score")),
         epss=_float(evidence.get("epss") or evidence.get("epss_score")),
         kev=_bool(evidence.get("kev") if "kev" in evidence else evidence.get("cisa_kev")),
         fix_available=fix_flag if fix_flag is not None else (True if fixed else None),
         installed_version=_text(evidence.get("installed_version"), _MAX["version"]),
         fixed_version=fixed,
+        software_vendor=_text(evidence.get("vendor"), _MAX["vendor"]),
+        software_product=software_product(evidence),
+        software_ecosystem=software_ecosystem(evidence),
+        software_purl=_text(evidence.get("purl"), _MAX["purl"]),
+        cwes=cwe_ids(evidence.get("cwes")),
         title=_text(fields.get("label") or evidence.get("summary") or evidence.get("check_name"), _MAX["title"]),
         source_link=_text(evidence.get("finding_url") or evidence.get("link") or evidence.get("url"), _MAX["link"]),
         secret_fingerprint=secret,
         identity_keys=identity,
         trigger_path=trigger_path,
     )
+
+
+def software_product(evidence: Mapping[str, Any]) -> str:
+    """#5293: the software a finding's evidence names (pure): Defender's ``software``, else the affected package."""
+    named = evidence.get("software")
+    first = named[0] if isinstance(named, list | tuple) and named else named
+    name = first if isinstance(first, str) and first.strip() else evidence.get("affected_package")
+    return _text(name, _MAX["product"])
+
+
+def software_ecosystem(evidence: Mapping[str, Any]) -> str:
+    """#5293: a package's ecosystem (pure): the source's own word (GitHub ``npm``, ``pip``), else its purl's type."""
+    named = _text(evidence.get("ecosystem"), _MAX["ecosystem"]).lower()
+    if named:
+        return named
+    from app.services.ctem_product_identity import purl_fields
+
+    found = purl_fields(str(evidence.get("purl") or ""))
+    return found[0][: _MAX["ecosystem"]] if found else ""
 
 
 def rows_of_read(
@@ -278,6 +538,148 @@ async def set_intake(
     return {"integration_id": str(integration_id), "provider": row.provider, "enabled": row.enabled}
 
 
+#: The inventory counts a run carries once its findings were reconciled (#5219 S4, ``exposure_finding_assets``).
+RECONCILE_COUNTS: tuple[str, ...] = ("matched", "unmatched", "assets_created", "assets_removed")
+
+
+def run_status(
+    started: str,
+    *,
+    read: int = 0,
+    written: int = 0,
+    skipped: int = 0,
+    error: str = "",
+    finished: str = "",
+    reconciled: Mapping[str, Any] | None = None,
+    running: bool = False,
+    routed: int | None = None,
+    resume_from: str = "",
+) -> dict[str, Any]:
+    """The last run of a findings reader on one integration, as the Sources row shows it (#5219, pure).
+
+    *reconciled* (S4): the findings matched on an inventory asset, those on none, and the assets the source's
+    "Assets from findings" option created and removed; absent when the run did not reach the inventory step.
+    #5314: *running* marks a run still routing (written before the routing, then once per batch with *routed*);
+    its ``finished_at`` is then the time of its last batch, and :func:`last_runs` shows a running run that
+    stopped moving past :data:`RUN_STALE_SECONDS` as an error, never as a healthy read.
+    #5382: *resume_from* is the start of the cut read this run continues (:func:`resume_point`).
+    """
+    out: dict[str, Any] = {
+        "started_at": started,
+        "finished_at": finished or _now().isoformat(),
+        "read": max(0, int(read)),
+        "written": max(0, int(written)),
+        "skipped": max(0, int(skipped)),
+        "error": _text(error, 300),
+    }
+    if running:
+        out["running"] = True
+    if routed is not None:
+        out["routed"] = max(0, int(routed))
+    if resume_from:
+        out["resume_from"] = _text(resume_from, 40)
+    if reconciled is not None:
+        out.update({k: max(0, int(reconciled.get(k) or 0)) for k in RECONCILE_COUNTS})
+    return out
+
+
+async def record_run(db: AsyncSession, integration_id: Any, provider: str, run: Mapping[str, Any]) -> None:
+    """Keep *run* as the last findings read of *integration_id* on its intake row (#5219); commits, never raises.
+
+    A reader that ran says so on the Sources row (rows read, written, skipped, its error); the intake switch
+    is left as it is (a row created here is on, as no row is).
+    """
+    from app.models.exposure_finding import ExposureIntake
+
+    try:
+        iid = uuid.UUID(str(integration_id))
+        row = (
+            await db.execute(select(ExposureIntake).where(ExposureIntake.integration_id == iid))
+        ).scalar_one_or_none()
+        if row is None:
+            row = ExposureIntake(integration_id=iid, provider=provider[:40], enabled=True, state={})
+            db.add(row)
+        row.state = {**(row.state if isinstance(row.state, dict) else {}), "last_run": dict(run)}
+        await db.commit()
+    except Exception:
+        logger.warning("findings reader run of %s not kept on its intake row", provider, exc_info=True)
+        try:
+            await db.rollback()
+        except Exception:
+            logger.debug("rollback after a lost reader run failed", exc_info=True)
+
+
+#: #5314: a run still marked running whose last batch is older than this was cut (a worker killed for memory, a
+#: rollout): the Sources row says "reader interrupted". The scanner reader renews its slot on the same lease.
+RUN_STALE_SECONDS = 3600
+INTERRUPTED_ERROR = "reader interrupted: the run stopped before it finished; it is read again after the backoff"
+
+
+#: #5382: a cut read is continued by the next read started within this window of its start; an older one is read
+#: and routed whole again (its signals' sightings would be too old to tell what it routed).
+RESUME_WINDOW_SECONDS = 2 * 24 * 3600
+
+
+def resume_point(run: Mapping[str, Any] | None, *, now: datetime | None = None) -> datetime | None:
+    """#5382: the start of the read *run* (the last run kept) was cut in, when the next read should continue it (pure).
+
+    A run cut mid-routing is still marked running (a worker killed, a rollout) or ended on an error after it routed
+    some batches; the next read skips the findings routed since that start. A run that resumed one keeps the first
+    start (``resume_from``), so a read cut twice still continues. ``None`` for a run that completed, one that routed
+    nothing, or one older than :data:`RESUME_WINDOW_SECONDS`.
+    """
+    if not run:
+        return None
+    cut = bool(run.get("running")) or (bool(run.get("error")) and run.get("routed") is not None)
+    if not cut or (not int(run.get("routed") or 0) and not run.get("resume_from")):
+        return None
+    try:
+        start = datetime.fromisoformat(str(run.get("resume_from") or run.get("started_at") or ""))
+    except ValueError:
+        return None
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=UTC)
+    if (now or _now()) - start > timedelta(seconds=RESUME_WINDOW_SECONDS):
+        return None
+    return start
+
+
+def shown_run(run: Mapping[str, Any], *, now: datetime | None = None) -> dict[str, Any]:
+    """The run as the Sources row shows it (#5314, pure): a running run gone quiet is an interrupted read."""
+    out = dict(run)
+    if not out.get("running") or out.get("error"):
+        return out
+    try:
+        last = datetime.fromisoformat(str(out.get("finished_at") or out.get("started_at")))
+    except ValueError:
+        last = None
+    if last is not None and last.tzinfo is None:
+        last = last.replace(tzinfo=UTC)
+    if last is None or (now or _now()) - last > timedelta(seconds=RUN_STALE_SECONDS):
+        out["error"] = INTERRUPTED_ERROR
+    return out
+
+
+async def last_runs(db: AsyncSession) -> dict[str, dict[str, Any]]:
+    """Integration id to the last run its findings reader kept (#5219); an integration never read is absent.
+
+    #5314: a run left running past :data:`RUN_STALE_SECONDS` comes back with the interrupted error.
+    """
+    from app.models.exposure_finding import ExposureIntake
+
+    try:
+        rows = (await db.execute(select(ExposureIntake.integration_id, ExposureIntake.state))).all()
+    except Exception:  # an unread run never stops the Sources tab
+        logger.debug("findings reader runs not read", exc_info=True)
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for iid, state in rows:
+        run = state.get("last_run") if isinstance(state, dict) else None
+        if isinstance(run, dict):
+            out[str(iid).lower()] = shown_run(run)
+    return out
+
+
 async def intake_counts(db: AsyncSession, organization_id: uuid.UUID, *, days: int = 30) -> dict[str, dict[str, Any]]:
     """Per integration id: its open findings seen in the last *days* and its last sighting (#4640, Sources tab)."""
     from app.models.exposure_finding import ExposureFinding as F
@@ -325,10 +727,22 @@ class RecordResult:
     written: int = 0
     fixed: int = 0
     skipped: int = 0
+    #: Assets whose write failed (#5136): rolled back alone, counted, never the whole read.
+    errors: int = 0
+    #: The first reason an asset's write failed, "" when none did.
+    error: str = ""
     keys: dict[str, str] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, int]:
-        return {"written": self.written, "fixed": self.fixed, "skipped": self.skipped}
+        return {"written": self.written, "fixed": self.fixed, "skipped": self.skipped, "errors": self.errors}
+
+
+def _unique_rows(items: list[FindingRow]) -> list[FindingRow]:
+    """One row per finding key of one asset, the last read winning (pure): an upsert never meets a key twice."""
+    by_key: dict[str, FindingRow] = {}
+    for row in items:
+        by_key[row.finding_key] = row
+    return list(by_key.values())
 
 
 async def record(
@@ -342,11 +756,18 @@ async def record(
     complete: bool = True,
     close_gone: bool = True,
     now: datetime | None = None,
+    written_before: int = 0,
 ) -> RecordResult:
     """Upsert the findings of one read (per asset, each read whole) and mark the gone ones fixed; never raises.
 
     *complete* false (a cut or partial read): nothing is written and nothing closed. *close_gone* false (a
     webhook delivery carries one finding, never a whole asset): nothing is closed. The caller commits.
+
+    #5136: each asset is written in a savepoint of its own, its rows by batches of :data:`UPSERT_BATCH` per
+    statement; an asset whose write fails is rolled back alone and counted in ``errors``, never the whole read.
+
+    #5403: *written_before* is what the earlier chunks of the same read wrote (a read written chunk by chunk,
+    ``ctem_code_findings.record_findings``): the cap :data:`MAX_FINDINGS_PER_READ` counts them.
     """
     result = RecordResult()
     if not complete or not rows:
@@ -356,43 +777,50 @@ async def record(
     from app.models.exposure_finding import ExposureFinding
 
     at = now or _now()
+    # #5173: one provider key at write, the key every filter, destination and Loop check reads.
+    provider = provider_key(provider) or "xtm_one"
     iid = str(integration_id or "").lower()[:64]
-    try:
-        async with db.begin_nested():
-            for asset, items in rows.items():
-                seen: set[str] = set()
-                for row in items:
-                    if result.written >= MAX_FINDINGS_PER_READ:
-                        result.skipped += 1
-                        continue
-                    values = {
-                        **row.values(),
-                        "organization_id": organization_id,
-                        "source_provider": provider[:40],
-                        "source_kind": source_kind[:20],
-                        "integration_id": iid,
-                        "state": "open",
-                        "first_seen_at": at,
-                        "last_seen_at": at,
-                        "fixed_at": None,
-                        "created_at": at,
-                        "updated_at": at,
-                    }
-                    stmt = pg_insert(ExposureFinding).values(id=uuid.uuid4(), **values)
-                    keep = {"first_seen_at", "created_at", "organization_id", "source_provider", "integration_id"}
+    keep = {"first_seen_at", "created_at", "organization_id", "source_provider", "integration_id"}
+    common = {
+        "organization_id": organization_id,
+        "source_provider": provider,
+        "source_kind": source_kind[:20],
+        "integration_id": iid,
+        "state": "open",
+        "first_seen_at": at,
+        "last_seen_at": at,
+        "fixed_at": None,
+        "created_at": at,
+        "updated_at": at,
+    }
+    written_assets: list[str] = []
+    for asset, items in rows.items():
+        unique = _unique_rows(items)
+        room = max(0, MAX_FINDINGS_PER_READ - written_before - result.written)
+        if len(unique) > room:
+            result.skipped += len(unique) - room
+            unique = unique[:room]
+        try:
+            async with db.begin_nested():
+                for start in range(0, len(unique), UPSERT_BATCH):
+                    batch = [
+                        {"id": uuid.uuid4(), **row.values(), **common} for row in unique[start : start + UPSERT_BATCH]
+                    ]
+                    stmt = pg_insert(ExposureFinding).values(batch)
                     stmt = stmt.on_conflict_do_update(
                         constraint="uq_exposure_findings_source_asset_finding",
-                        set_={k: stmt.excluded[k] for k in values if k not in keep | {"asset_key", "finding_key"}},
+                        set_={
+                            k: stmt.excluded[k] for k in batch[0] if k not in keep | {"id", "asset_key", "finding_key"}
+                        },
                     )
                     await db.execute(stmt)
-                    seen.add(row.finding_key)
-                    result.written += 1
                 if close_gone and result.skipped == 0:
+                    seen = [row.finding_key for row in unique]
                     gone = await db.execute(
                         update(ExposureFinding)
                         .where(
                             ExposureFinding.organization_id == organization_id,
-                            ExposureFinding.source_provider == provider[:40],
+                            ExposureFinding.source_provider == provider,
                             ExposureFinding.integration_id == iid,
                             ExposureFinding.asset_key == asset,
                             ExposureFinding.state == "open",
@@ -401,14 +829,73 @@ async def record(
                         .values(state="fixed", fixed_at=at, updated_at=at)
                     )
                     result.fixed += int(getattr(gone, "rowcount", 0) or 0)
-            for items in rows.values():
-                for row in items:
-                    if row.external_id:
-                        result.keys[row.external_id] = row.finding_key
-    except Exception:
-        logger.warning("exposure findings of a %s read not written", provider, exc_info=True)
-        return RecordResult()
+        except Exception as exc:  # one asset never discards the read (#5136)
+            result.errors += 1
+            result.error = result.error or f"{type(exc).__name__}: {str(exc)[:200]}"
+            logger.warning("exposure findings of %s asset %s not written", provider, asset, exc_info=True)
+            continue
+        result.written += len(unique)
+        written_assets.append(asset)
+        for row in items:
+            if row.external_id:
+                result.keys[row.external_id] = row.finding_key
+    if iid and close_gone and result.skipped == 0 and written_assets:
+        # #5062: a complete read that names its integration replaces the rows of the same assets an older
+        # build wrote without one, so a finding is never held twice nor pushed twice. #5173: and the rows the
+        # provider-level webhook route wrote under ``oauth_default`` (a GitHub sync and its deliveries).
+        try:
+            async with db.begin_nested():
+                await db.execute(
+                    delete(ExposureFinding).where(
+                        ExposureFinding.organization_id == organization_id,
+                        ExposureFinding.source_provider == provider,
+                        ExposureFinding.integration_id.in_(REPLACED_INTEGRATION_IDS),
+                        ExposureFinding.asset_key.in_(written_assets),
+                    )
+                )
+        except Exception:
+            logger.warning("exposure findings of a %s read: legacy rows not replaced", provider, exc_info=True)
+    if written_assets:
+        # #5204: the inventory asset of each asset the read wrote; a failure leaves them to the hourly pass.
+        from app.services import exposure_finding_assets
+
+        await exposure_finding_assets.link_read(
+            db,
+            organization_id=organization_id,
+            provider=provider,
+            integration_id=iid,
+            rows=rows,
+            assets=written_assets,
+            now=at,
+        )
+    logger.info(
+        "exposure findings of a %s read: %d written, %d fixed, %d skipped, %d asset(s) in error",
+        provider,
+        result.written,
+        result.fixed,
+        result.skipped,
+        result.errors,
+    )
     return result
+
+
+async def record_committed(**kwargs: Any) -> RecordResult:
+    """:func:`record` in a session and a transaction of its own, committed (#5136).
+
+    The findings layer is an intake apart from the CTEM routing (#4642): a sync's read is kept once read, even
+    when the routing that follows (one signal per finding) is cut by a rollout before the sync's own commit.
+    """
+    from app.core.database import async_session
+
+    async with async_session() as own:
+        done = await record(own, **kwargs)
+        try:
+            await own.commit()
+        except Exception as exc:
+            await own.rollback()
+            logger.warning("exposure findings of a %s read not committed", kwargs.get("provider"), exc_info=True)
+            return RecordResult(errors=len(kwargs.get("rows") or {}), error=f"{type(exc).__name__}: {str(exc)[:200]}")
+    return done
 
 
 async def mark_used(
@@ -430,7 +917,7 @@ async def mark_used(
             update(ExposureFinding)
             .where(
                 ExposureFinding.organization_id == organization_id,
-                ExposureFinding.source_provider == provider[:40],
+                ExposureFinding.source_provider.in_(provider_keys([provider])),
                 ExposureFinding.finding_key.in_(keys),
             )
             .values(last_used_at=now or _now())
@@ -441,8 +928,50 @@ async def mark_used(
         return 0
 
 
+async def mark_fixed_at_source(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    provider: str,
+    external_ids: Iterable[str],
+    now: datetime | None = None,
+) -> int:
+    """#5229: mark fixed the open findings of *provider* its source closed (by their ``external_id``); never raises.
+
+    A closing delivery or a sync's resolved ids name the source's own finding ids: the findings written for them
+    leave the open state with a ``fixed_at``, so the next push of a destination withdraws them. The caller commits.
+    """
+    from app.models.exposure_finding import ExposureFinding
+
+    ids = [str(i).strip() for i in dict.fromkeys(external_ids) if str(i or "").strip()]
+    if not ids:
+        return 0
+    at = now or _now()
+    try:
+        async with db.begin_nested():
+            done = await db.execute(
+                update(ExposureFinding)
+                .where(
+                    ExposureFinding.organization_id == organization_id,
+                    ExposureFinding.source_provider.in_(provider_keys([provider])),
+                    ExposureFinding.external_id.in_(ids),
+                    ExposureFinding.state == "open",
+                )
+                .values(state="fixed", fixed_at=at, updated_at=at)
+            )
+        return int(getattr(done, "rowcount", 0) or 0)
+    except Exception:
+        logger.warning("exposure findings of %s not marked fixed at source", provider, exc_info=True)
+        return 0
+
+
 async def expire_unused(db: AsyncSession, *, days: int | None = None, now: datetime | None = None) -> int:
-    """Delete the findings no path and no destination used for *days* (the setting by default); 0 keeps them."""
+    """Delete the findings no path and no destination used for *days* (the setting by default); 0 keeps them.
+
+    #5204: only a finding on no inventory asset, and only once its link was resolved: a finding linked to an
+    asset is kept whatever its age, and one the linker has not tried yet is kept until it has (the hourly pass
+    links before it expires). A finding whose asset left the inventory is unlinked by that pass, then expires.
+    """
     from app.core.config import settings
     from app.models.exposure_finding import ExposureFinding
 
@@ -454,9 +983,54 @@ async def expire_unused(db: AsyncSession, *, days: int | None = None, now: datet
         delete(ExposureFinding).where(
             ExposureFinding.last_seen_at < cut,
             or_(ExposureFinding.last_used_at.is_(None), ExposureFinding.last_used_at < cut),
+            ExposureFinding.asset_id.is_(None),
+            ExposureFinding.asset_linked_at.is_not(None),
         )
     )
     return int(getattr(done, "rowcount", 0) or 0)
+
+
+# ── case-backed findings (#5062 gate filter) ──────────────────────────────
+
+#: Pairs read per query when matching findings to the signals that opened or joined a case.
+CASE_MATCH_BATCH = 500
+
+
+async def case_backed(db: AsyncSession, organization_id: uuid.UUID, findings: Iterable[Mapping[str, Any]]) -> set[str]:
+    """The ids of *findings* whose signal passed the scope gate and joined a case (#5062 gate filter).
+
+    A finding is the same observation as the signal its reader recorded: same source provider, and the
+    finding's ``external_id`` is the signal's ``source_external_id``. A finding with no external id matches
+    no signal, so it is never case-backed. *findings* are :func:`to_dict` rows (``id``, ``source_provider``,
+    ``external_id``).
+    """
+    from sqlalchemy import tuple_
+
+    from app.models.ctem_signal import CtemSignal as S
+
+    by_pair: dict[tuple[str, str], list[str]] = {}
+    for finding in findings:
+        external_id = str(finding.get("external_id") or "").strip()
+        if not external_id or not finding.get("id"):
+            continue
+        pair = (str(finding.get("source_provider") or "").strip().lower(), external_id)
+        by_pair.setdefault(pair, []).append(str(finding["id"]))
+    pairs = list(by_pair)
+    out: set[str] = set()
+    for start in range(0, len(pairs), CASE_MATCH_BATCH):
+        batch = pairs[start : start + CASE_MATCH_BATCH]
+        rows = await db.execute(
+            select(func.lower(S.source_provider), S.source_external_id)
+            .where(
+                S.organization_id == organization_id,
+                S.case_id.is_not(None),
+                tuple_(func.lower(S.source_provider), S.source_external_id).in_(batch),
+            )
+            .distinct()
+        )
+        for provider, external_id in rows.all():
+            out.update(by_pair.get((str(provider), str(external_id)), []))
+    return out
 
 
 # ── read ──────────────────────────────────────────────────────────────────
@@ -477,6 +1051,9 @@ class FindingFilter:
     stable_assets_only: bool = False
     seen_since: datetime | None = None
     query: str = ""
+    #: #5136 (decision recorded on the PR): a ``code_flaw`` whose finding key is a CVE (a Dependabot or GitLab
+    #: dependency alert) is read as a vulnerability when ``kinds`` names ``vulnerability``.
+    cve_code_flaws_as_vulnerabilities: bool = False
 
 
 def filter_clauses(organization_id: uuid.UUID, flt: FindingFilter) -> list[Any]:
@@ -485,15 +1062,24 @@ def filter_clauses(organization_id: uuid.UUID, flt: FindingFilter) -> list[Any]:
 
     clauses: list[Any] = [F.organization_id == organization_id]
     if flt.providers:
-        clauses.append(F.source_provider.in_(flt.providers))
+        # #5007: provider keys are written lower-case by every intake; the filter is folded the same way, and the
+        # column is compared as stored so its index still serves.
+        # #5173: a Sources choice and a stored row meet on one key (provider_key), the folded form kept for rows
+        # an older build wrote under a vendor spelling.
+        clauses.append(F.source_provider.in_(provider_keys(flt.providers)))
     if flt.integration_ids:
         clauses.append(F.integration_id.in_([i.lower() for i in flt.integration_ids]))
     if flt.kinds:
-        clauses.append(F.kind.in_(flt.kinds))
+        if flt.cve_code_flaws_as_vulnerabilities and "vulnerability" in flt.kinds and "code_flaw" not in flt.kinds:
+            clauses.append(or_(F.kind.in_(flt.kinds), and_(F.kind == "code_flaw", F.finding_key.like("CVE-%"))))
+        else:
+            clauses.append(F.kind.in_(flt.kinds))
     if flt.states:
         clauses.append(F.state.in_(flt.states))
     if flt.severities:
-        clauses.append(F.severity.in_([s.lower() for s in flt.severities]))
+        # #5231: the stored severity is on :data:`SEVERITIES`; the filter is read on the same scale.
+        wanted = [s for s in dict.fromkeys(normalize_severity(v) for v in flt.severities) if s]
+        clauses.append(F.severity.in_(wanted) if wanted else false())
     if flt.kev is not None:
         clauses.append(F.kev.is_(flt.kev))
     if flt.min_cvss is not None:
@@ -511,12 +1097,45 @@ def filter_clauses(organization_id: uuid.UUID, flt: FindingFilter) -> list[Any]:
                 func.lower(F.finding_key).like(like),
                 func.lower(F.asset_key).like(like),
                 func.lower(func.coalesce(F.title, "")).like(like),
+                func.lower(func.coalesce(F.main_value, "")).like(like),
+                func.lower(func.coalesce(F.software_vendor, "")).like(like),
+                func.lower(func.coalesce(F.software_product, "")).like(like),
             )
         )
     return clauses
 
 
+async def open_by_provider(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, int]:
+    """#5173: the open findings of the organization per provider key (:func:`provider_key`), largest first.
+
+    What the destination Sources choices and :func:`exposure_distribution.explain_zero` name: a row an older build
+    wrote under a vendor spelling counts under its key, so one provider is never listed twice.
+    """
+    from app.models.exposure_finding import ExposureFinding as F
+
+    rows = await db.execute(
+        select(F.source_provider, func.count())
+        .where(F.organization_id == organization_id, F.state == "open")
+        .group_by(F.source_provider)
+    )
+    out: dict[str, int] = {}
+    for provider, n in rows.all():
+        key = provider_key(provider)
+        if key:
+            out[key] = out.get(key, 0) + int(n or 0)
+    return dict(sorted(out.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
 def to_dict(row: Any) -> dict[str, Any]:
+    out = _row_dict(row)
+    out["main_value"] = main_value(out)  # #5242: the primary line of every findings list
+    # #5293: the software it hits, readable (Defender names it ``google`` / ``chrome``); null: none named.
+    out["software"] = display_software(out.get("software_vendor"), out.get("software_product")) or None
+    out["title_bare"] = bare_title(out)  # #5245: the caption under it, never ending on the asset
+    return out
+
+
+def _row_dict(row: Any) -> dict[str, Any]:
     return {
         "id": str(row.id),
         "source_provider": row.source_provider,
@@ -532,6 +1151,11 @@ def to_dict(row: Any) -> dict[str, Any]:
         "fix_available": row.fix_available,
         "installed_version": row.installed_version,
         "fixed_version": row.fixed_version,
+        "software_vendor": row.software_vendor,
+        "software_product": row.software_product,
+        "software_ecosystem": row.software_ecosystem,
+        "software_purl": row.software_purl,
+        "cwes": list(row.cwes or []),
         "state": row.state,
         "title": row.title,
         "source_link": row.source_link,
@@ -572,6 +1196,159 @@ async def list_findings(
     if with_total:
         answer["total"] = int((await db.execute(select(func.count()).select_from(F).where(*clauses))).scalar() or 0)
     return answer
+
+
+# ── one source's findings (#5213, the source page) ─────────────────────────
+
+#: The sortable columns of the source page's Findings table (its column keys).
+SOURCE_SORT_KEYS: tuple[str, ...] = (
+    "finding",
+    "software",
+    "kind",
+    "trigger_path",
+    "severity",
+    "asset",
+    "state",
+    "first_seen",
+    "last_seen",
+)
+#: Most rows one page of the source page's table answers.
+SOURCE_PAGE_MAX = 500
+_SEVERITY_RANK = {name: rank for rank, name in enumerate(SEVERITIES)}
+
+
+def finding_sort_column() -> Any:
+    """#5245: the Finding column's sort, the stored :func:`main_value`, else the title, else the key."""
+    from app.models.exposure_finding import ExposureFinding as F
+
+    return func.lower(func.coalesce(func.nullif(F.main_value, ""), F.title, F.finding_key))
+
+
+def software_sort_column() -> Any:
+    """#5293: the Software column's sort, on the name the column shows, a finding without software last ascending.
+
+    :func:`display_software` leads with the vendor (``google`` / ``chrome`` -> ``Google Chrome``), so the key is
+    the vendor then the product, the product alone when no vendor is named (a package), and a finding with no
+    product (a vendor alone names no software) last.
+    """
+    from sqlalchemy import case as sql_case
+
+    from app.models.exposure_finding import ExposureFinding as F
+
+    product = func.nullif(func.trim(F.software_product), "")
+    vendor = func.nullif(func.trim(F.software_vendor), "")
+    return sql_case(
+        (product.is_(None), "\uffff"),
+        (vendor.is_(None), func.lower(product)),
+        else_=func.lower(vendor + " " + product),
+    )
+
+
+def _source_order(sort: str, direction: str) -> list[Any]:
+    """The ORDER BY of one sort key of :data:`SOURCE_SORT_KEYS`, ``id`` last so a page is stable."""
+    from sqlalchemy import case as sql_case
+
+    from app.models.exposure_finding import ExposureFinding as F
+
+    severity_rank = sql_case(
+        *[(F.severity == name, rank) for name, rank in _SEVERITY_RANK.items()],
+        else_=9,
+    )
+    column: Any = {
+        # #5245: what the Finding column shows, so a sort reads in the order of the values on screen.
+        "finding": finding_sort_column(),
+        # #5293: the Software column, by the product its source names (a finding without one last ascending).
+        "software": software_sort_column(),
+        "kind": F.kind,
+        "trigger_path": func.coalesce(F.trigger_path, ""),
+        # Ascending reads most severe first: the rank, never the word.
+        "severity": severity_rank,
+        "asset": func.lower(F.asset_key),
+        # #5287: open first when ascending (the lifecycle order), as every findings table sorts its state.
+        "state": sql_case((F.state == "open", 0), else_=1),
+        "first_seen": F.first_seen_at,
+        "last_seen": F.last_seen_at,
+    }.get(sort, F.last_seen_at)
+    if direction == "desc":
+        return [column.desc(), F.id.desc()]
+    return [column.asc(), F.id.asc()]
+
+
+async def cases_of_findings(
+    db: AsyncSession, organization_id: uuid.UUID, findings: Iterable[Mapping[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """Finding id -> ``{id, title, state}`` of the case its signal joined (#5213), the :func:`case_backed` match.
+
+    A finding is the same observation as the signal its reader recorded: same provider, and its ``external_id``
+    is the signal's ``source_external_id``. Several signals in several cases: the most recently updated case.
+    """
+    from sqlalchemy import tuple_
+
+    from app.models.ctem_case import CtemCase as C
+    from app.models.ctem_signal import CtemSignal as S
+
+    by_pair: dict[tuple[str, str], list[str]] = {}
+    for finding in findings:
+        external_id = str(finding.get("external_id") or "").strip()
+        if not external_id or not finding.get("id"):
+            continue
+        pair = (str(finding.get("source_provider") or "").strip().lower(), external_id)
+        by_pair.setdefault(pair, []).append(str(finding["id"]))
+    pairs = list(by_pair)
+    out: dict[str, dict[str, Any]] = {}
+    for start in range(0, len(pairs), CASE_MATCH_BATCH):
+        batch = pairs[start : start + CASE_MATCH_BATCH]
+        rows = await db.execute(
+            select(func.lower(S.source_provider), S.source_external_id, C.id, C.title, C.state)
+            .join(C, C.id == S.case_id)
+            .where(
+                S.organization_id == organization_id,
+                C.organization_id == organization_id,
+                tuple_(func.lower(S.source_provider), S.source_external_id).in_(batch),
+            )
+            .order_by(C.updated_at.desc())
+        )
+        for provider, external_id, case_id, title, state in rows.all():
+            for finding_id in by_pair.get((str(provider), str(external_id)), []):
+                out.setdefault(finding_id, {"id": str(case_id), "title": title, "state": state})
+    return out
+
+
+async def list_source_findings(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    flt: FindingFilter,
+    *,
+    sort: str = "last_seen",
+    direction: str = "desc",
+    offset: int = 0,
+    limit: int = 50,
+) -> dict[str, Any]:
+    """One page of the findings *flt* keeps (the source page, #5213): sorted on the server, offset-paged, the total
+    of every match, each row with the case its signal joined (``case``, else ``None``)."""
+    from app.models.exposure_finding import ExposureFinding as F
+
+    clauses = filter_clauses(organization_id, flt)
+    limit = max(1, min(int(limit), SOURCE_PAGE_MAX))
+    rows = list(
+        (
+            await db.execute(
+                select(F)
+                .where(*clauses)
+                .order_by(*_source_order(sort, direction))
+                .offset(max(0, int(offset)))
+                .limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    page = [to_dict(r) for r in rows]
+    cases = await cases_of_findings(db, organization_id, page)
+    for finding in page:
+        finding["case"] = cases.get(finding["id"])
+    total = int((await db.execute(select(func.count()).select_from(F).where(*clauses))).scalar() or 0)
+    return {"findings": page, "total": total}
 
 
 def parse_cursor(raw: str | None) -> tuple[datetime, uuid.UUID] | None:

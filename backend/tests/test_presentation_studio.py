@@ -83,12 +83,12 @@ def _deck(owner: uuid.UUID, *, slides: int = 3, aspect_ratio: str = "16:9", **co
         id=uuid.uuid4(),
         user_id=owner,
         title="Quarterly review",
-        theme="filigran",
+        theme="dark",
         slide_count=slides,
         revision=4,
         spec={
             "title": "Quarterly review",
-            "theme": "filigran",
+            "theme": "dark",
             "aspect_ratio": aspect_ratio,
             "slides": _slides(slides),
         },
@@ -255,10 +255,9 @@ def test_prompt_names_the_deck_and_restates_edit_in_place():
     assert f"presentation_id={deck.id}" in prompt
     assert '"Quarterly review"' in prompt
     assert "deck, 3 slides, revision 4" in prompt
-    # The fixture stores the retired ``filigran`` theme name: the prompt speaks
-    # the scheme it is, never a theme the tool would not accept back.
+    # The theme is the colour scheme only (u5257presv101 rewrote the retired
+    # ``filigran`` name to ``dark`` in stored decks).
     assert "theme dark" in prompt
-    assert "filigran" not in prompt
     assert "Never create a new presentation" in prompt
     assert "get_presentation" in prompt
     # The outline is the tool's own edit map — one line per slide, 1-based.
@@ -606,17 +605,17 @@ def test_frontend_studio_picker_offers_only_agents_that_carry_the_deck_tool():
     shared = _read("src/hooks/useToolAgents.ts")
     pure = _read("src/lib/tool-agents.ts")
     # The list itself is filtered - not a badge on an unfiltered list. The
-    # filter goes through ``carriesJob`` so an agent storing a
-    # [DEPRECATED] former id of a merged group still counts.
+    # filter goes through ``carriesJob``: the group, and its allow list when
+    # it has one (#5257: stored ids are group ids, no former id is read).
     assert re.search(
         r"\.filter\(\(a\) => a\.enabled && !a\.disable_chat && "
-        r"carriesJob\(a\.builtin_tool_ids, a\.builtin_allowed_tools, job, aliases\)\)",
+        r"carriesJob\(a\.builtin_tool_ids, a\.builtin_allowed_tools, job\)\)",
         pure,
     )
     # The General Assistant follows general_chat's precedence: the user's own
     # override, else the platform configuration - and a General Assistant linked
     # to an agent is that agent (offered on its own merits, not twice).
-    assert "carriesJob(user?.ga_builtin_tool_ids ?? gaConfig?.builtin_tool_ids ?? [], null, suite, aliases)" in shared
+    assert "carriesJob(user?.ga_builtin_tool_ids ?? gaConfig?.builtin_tool_ids ?? [], null, suite)" in shared
     assert "!linkedAgentId &&" in shared
     assert "none: toolAgents.length === 0 && !generalAssistantOffered" in shared
     # The rail's picker is the panel's, fed by the web chat's agent list under

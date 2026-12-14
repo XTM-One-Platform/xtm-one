@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.services import ctem_attack_surface as surface
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 NOW = datetime(2026, 11, 28, 18, 0, tzinfo=UTC)
 PREVIOUS = surface.PreviousPass(at=NOW - timedelta(days=1), statuses={"shodan|filigran.io": "complete"})

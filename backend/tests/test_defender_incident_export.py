@@ -68,6 +68,12 @@ def _pages(total: int, size: int = 50) -> list[dict[str, Any]]:
     return pages
 
 
+@pytest.fixture(autouse=True)
+def _no_retry_wait(monkeypatch):
+    """#5095: the jittered wait before a 500 is tried again is not slept in tests."""
+    monkeypatch.setattr(df, "_INCIDENTS_RETRY_DELAY", 0.0)
+
+
 async def _run(monkeypatch, graph: _Graph, name: str, **arguments: Any):
     monkeypatch.setattr(df, "safe_request", graph)
     return await _run_with_request(monkeypatch, name, **arguments)
@@ -331,7 +337,9 @@ async def test_two_timeouts_answer_the_error(monkeypatch):
 @pytest.mark.asyncio
 async def test_a_failure_after_the_first_page_says_where_to_resume(monkeypatch):
     first = {"value": [_incident(n) for n in range(50)], "@odata.nextLink": f"{_URL}?$skiptoken=p50"}
-    graph = _Graph([first, "Error: Microsoft Defender server error (500) while trying to list incidents."])
+    error = "Error: Microsoft Defender server error (500) while trying to list incidents."
+    # #5095: the 500 is tried once more before the partial answer.
+    graph = _Graph([first, error, error])
 
     result = await _run(monkeypatch, graph, "list_defender_incidents", count=100)
 
@@ -347,7 +355,8 @@ async def test_a_failure_after_the_first_page_says_where_to_resume(monkeypatch):
 async def test_a_server_error_after_pages_keeps_the_json_export_partial(monkeypatch):
     """#4770: a 5xx takes the same path as a timeout: what was read, partial, a token and a hint."""
     error = "Error: Microsoft Defender server error (500) while trying to list incidents."
-    graph = _Graph([*_skip_pages(100), error])
+    # #5095: the page is tried twice, then once more without $expand=alerts.
+    graph = _Graph([*_skip_pages(100), error, error, error])
 
     result = await _run(
         monkeypatch, graph, "list_defender_incidents", created_after="2026-06-01", count=1000, output="json"
@@ -360,8 +369,7 @@ async def test_a_server_error_after_pages_keeps_the_json_export_partial(monkeypa
     assert body["error"] == error
     assert _skip_of(body["next_page"]) == "100"
     assert "output='text'" in body["hint"]
-    # A 5xx is not a timeout: the page is not tried a second time.
-    assert len(graph.calls) == 3
+    assert len(graph.calls) == 5
 
 
 def _skip_of(url: str) -> str:
@@ -501,9 +509,9 @@ async def test_the_call_timeout_stops_before_a_page_that_cannot_finish(monkeypat
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("call_timeout", [None, 300])
+@pytest.mark.parametrize("call_timeout", [None])
 async def test_without_a_tighter_call_timeout_the_150_s_budget_is_unchanged(monkeypatch, call_timeout):
-    """#4830: no known timeout (or one above the budget): pages run to 150 s, no per-request cap."""
+    """#4830: no known timeout (outside an agent loop): pages run to 150 s, no per-request cap."""
     monkeypatch.setattr(df, "_INCIDENTS_JSON_INLINE_CHARS", 10_000_000)
     graph = _SlowGraph(_skip_pages(1000), seconds=12)
     monkeypatch.setattr(df.time, "monotonic", graph.clock)
@@ -555,9 +563,147 @@ def test_the_budget_follows_the_call_timeout():
     assert df._incidents_budget(30) == 20
     # A very short call keeps half of it rather than nothing.
     assert df._incidents_budget(12) == 6
-    # A call timeout that leaves the fixed budget whole changes nothing.
-    assert df._incidents_budget(160) is None
-    assert df._incidents_budget(300) is None
+    # #5054: a known timeout always bounds the call, the 180 s tool limit included,
+    # never past the fixed 150 s budget, with up to 25 s kept for the answer and an ingest.
+    assert df._incidents_budget(160) == 135
+    assert df._incidents_budget(180) == 150
+    assert df._incidents_budget(300) == 150
+
+
+class _HangingGraph(_SlowGraph):
+    """12 s pages; from page *hang_from* on, a GET hangs until its own timeout, then times out."""
+
+    def __init__(self, answers: list[dict[str, Any] | str], hang_from: int):
+        super().__init__(answers, seconds=12)
+        self.hang_from = hang_from
+        self.ends: list[float] = []
+
+    async def __call__(self, _client, method, url, provider, op, **kwargs):
+        self.calls.append({"method": method, "url": url, **kwargs})
+        # No request may be sent with a timeout reaching past the deadline.
+        self.ends.append(self.now + float(kwargs.get("timeout", 10_000)))
+        if len(self.calls) >= self.hang_from:
+            self.now += float(kwargs.get("timeout", df._INCIDENTS_TIMEOUT))
+            return None, _TIMEOUT
+        self.now += self.seconds
+        return _Resp(self.answers.pop(0)), None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("output", ["text", "json"])
+async def test_at_the_180_s_tool_limit_a_late_timeout_answers_the_partial_read(monkeypatch, output):
+    """#5054: at the default 180 s limit, a page timing out near the end returns what was read, with a token."""
+    monkeypatch.setattr(df, "_INCIDENTS_JSON_INLINE_CHARS", 10_000_000)
+    graph = _HangingGraph(_skip_pages(1000), hang_from=12)
+    monkeypatch.setattr(df.time, "monotonic", graph.clock)
+
+    with timing_tool_call(180):
+        result = await _run(
+            monkeypatch, graph, "list_defender_incidents", created_after="2026-06-01", count=1000, output=output
+        )
+
+    assert not result.is_error
+    # 11 pages of 12 s (132 s), then page 12 hangs until the 150 s deadline: no retry past it.
+    assert graph.now <= 150 < 180
+    assert len(graph.calls) == 12
+    assert all("timeout" in call and "max_total_seconds" in call for call in graph.calls)
+    assert max(graph.ends) <= 150
+    if output == "json":
+        body = json.loads(result.content)
+        assert body["count"] == 550
+        assert body["partial"] is True
+        assert "timed out" in body["error"]
+        assert _skip_of(body["next_page"]) == "550"
+    else:
+        assert "Incident 549" in result.content
+        token = result.content.split("page_token=")[1].split()[0]
+        assert _skip_of(token) == "550"
+
+
+@pytest.mark.asyncio
+async def test_at_the_180_s_tool_limit_the_slowest_page_guard_stops_before_the_deadline(monkeypatch):
+    """#5054: steady 12 s pages at 180 s stop before a page that would end past the 150 s deadline."""
+    monkeypatch.setattr(df, "_INCIDENTS_JSON_INLINE_CHARS", 10_000_000)
+    graph = _SlowGraph(_skip_pages(1000), seconds=12)
+    monkeypatch.setattr(df.time, "monotonic", graph.clock)
+
+    with timing_tool_call(180):
+        result = await _run(
+            monkeypatch, graph, "list_defender_incidents", created_after="2026-06-01", count=1000, output="json"
+        )
+
+    body = json.loads(result.content)
+    # Page 12 ends at 144 s: 6 s left is less than the slowest page, page 13 is not started.
+    assert len(graph.calls) == 12
+    assert graph.now == 144
+    assert body["count"] == 600
+    assert body["partial"] is True
+    assert "time limit (180 s)" in body["stopped"]
+    assert _skip_of(body["next_page"]) == "600"
+    assert all(call["timeout"] <= 60 and call["max_total_seconds"] <= 150 for call in graph.calls)
+
+
+@pytest.mark.asyncio
+async def test_at_the_180_s_tool_limit_to_workset_ingests_the_partial_read_and_its_token(monkeypatch):
+    """#5054: through to_workset the partial read is ingested and the receipt carries the resume token."""
+    from app.services.workset_split import SplitSpec, split_result
+    from app.tools.base import WORKSET_INGEST_ARGUMENT, CompositeToolExecutor, ToolDefinition, ToolResult
+
+    monkeypatch.setattr(df, "_INCIDENTS_JSON_INLINE_CHARS", 10_000_000)
+    # Pages 1-7 end at 84 s, page 8 hangs to the deadline (one call ingests 500 items at most).
+    graph = _HangingGraph(_skip_pages(500), hang_from=8)
+    monkeypatch.setattr(df.time, "monotonic", graph.clock)
+    monkeypatch.setattr(df, "safe_request", graph)
+
+    async def _token(*_a, **_k):
+        return "dummy-token"
+
+    monkeypatch.setattr(df, "_get_token", _token)
+    defender = CallableToolExecutor()
+    definitions = df.build_tools(token="tenant||client||secret", executor=defender)
+
+    ingested: list[Any] = []
+
+    class _Ingestor:
+        async def ingest(self, *, call, result, spec, personal_records=False):
+            split = split_result(result.content, SplitSpec.from_argument(spec), result.structured)
+            ingested.append(split)
+            return ToolResult(tool_call_id=result.tool_call_id, content=f"RECEIPT {split.preamble}")
+
+    class _Workset(CallableToolExecutor):
+        def on_composite(self, composite) -> None:
+            composite.workset_ingestor = _Ingestor()
+
+    composite = CompositeToolExecutor()
+    composite.add_tools(list(definitions), defender)
+    composite.add_tools(
+        [ToolDefinition(name="workset_list_items", description="t", input_schema={"type": "object"}, source="t")],
+        _Workset(),
+    )
+
+    with timing_tool_call(180):
+        result = await composite.execute_tool(
+            ToolCall(
+                id="call-1",
+                name="list_defender_incidents",
+                arguments={
+                    "created_after": "2026-06-01",
+                    "count": 500,
+                    "output": "json",
+                    WORKSET_INGEST_ARGUMENT: {"json_path": "value", "ref_field": "id"},
+                },
+            )
+        )
+
+    assert graph.now <= 150
+    assert len(ingested) == 1
+    assert max(graph.ends) <= 150
+    assert len(ingested[0].items) == 350
+    assert result.content.startswith("RECEIPT ")
+    # The values next to the list (what the receipt quotes) carry the partial flag and the token.
+    assert "partial: true" in result.content
+    token = result.content.split("next_page: ")[1].split(",")[0].strip('"')
+    assert _skip_of(token) == "350"
 
 
 @pytest.mark.asyncio
@@ -727,3 +873,67 @@ async def test_get_incident_without_resolved_time_is_unchanged(monkeypatch):
 
     assert "Resolved:" not in result.content
     assert "Last update: 2026-11-20T09:00:00" in result.content
+
+
+def _alerts(total: int) -> list[dict[str, Any]]:
+    return [{"id": f"al{n}", "title": f"Alert {n}", "severity": "high"} for n in range(1, total + 1)]
+
+
+@pytest.mark.asyncio
+async def test_get_incident_with_more_alerts_than_a_page_names_the_next_offset(monkeypatch):
+    """#5100: alerts past the first page are never dropped silently."""
+    graph = _Graph([_incident(7, alerts=_alerts(35))])
+
+    result = await _run(monkeypatch, graph, "get_defender_incident", incident_id="7")
+
+    assert "Alerts (35):" in result.content
+    assert "(id: al25)" in result.content
+    assert "(id: al26)" not in result.content
+    assert "Listed alerts 1 to 25 of 35" in result.content
+    assert "alert_offset=25" in result.content
+    assert "list_defender_alerts with incident_id=7" in result.content
+
+
+@pytest.mark.asyncio
+async def test_get_incident_alert_offset_reads_the_rest(monkeypatch):
+    graph = _Graph([_incident(7, alerts=_alerts(35))])
+
+    result = await _run(monkeypatch, graph, "get_defender_incident", incident_id="7", alert_offset=25)
+
+    assert "Alerts (35):" in result.content
+    assert "(from alert 26)" in result.content
+    assert "(id: al25)" not in result.content
+    for n in range(26, 36):
+        assert f"(id: al{n})" in result.content
+    assert "Listed alerts" not in result.content
+
+
+@pytest.mark.asyncio
+async def test_get_incident_alert_offset_past_the_end_says_so(monkeypatch):
+    graph = _Graph([_incident(7, alerts=_alerts(3))])
+
+    result = await _run(monkeypatch, graph, "get_defender_incident", incident_id="7", alert_offset=10)
+
+    assert "alert_offset=10 is past the last alert (3)" in result.content
+
+
+@pytest.mark.asyncio
+async def test_get_incident_with_a_page_of_alerts_or_less_has_no_paging_line(monkeypatch):
+    graph = _Graph([_incident(7, alerts=_alerts(25))])
+
+    result = await _run(monkeypatch, graph, "get_defender_incident", incident_id="7")
+
+    assert "(id: al25)" in result.content
+    assert "Listed alerts" not in result.content
+    assert "past the last alert" not in result.content
+
+
+@pytest.mark.asyncio
+async def test_list_alerts_filters_on_incident_id(monkeypatch):
+    graph = _Graph([{"value": [{"id": "al1", "title": "A", "incidentId": "7"}]}])
+
+    result = await _run(monkeypatch, graph, "list_defender_alerts", incident_id="7", status="new")
+
+    assert graph.calls[0]["url"].endswith("/security/alerts_v2")
+    assert graph.calls[0]["params"]["$filter"] == "status eq 'new' and incidentId eq '7'"
+    assert "al1" in result.content

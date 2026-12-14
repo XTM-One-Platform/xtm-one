@@ -17,9 +17,9 @@ from typing import Any
 
 import pytest
 
-from app.services import organization_assets_import as imp
-from app.services import organization_context as oc
-from app.services import organization_enterprise_knowledge as ek
+from app.services.inventory import assets_import as imp
+from app.services.organization import enterprise_knowledge as ek
+from app.services.organization import profile as oc
 
 #: A profile as stored before #11543 (every field it had then).
 LEGACY = {
@@ -28,27 +28,23 @@ LEGACY = {
     "sub_sector": "",
     "regions": ["FR"],
     "size": "1001-5000",
-    "primary_assets": [
-        {"name": "SCADA", "business_service": "Grid", "owner": "OT", "criticality": "critical", "opencrq_asset_id": ""}
-    ],
+    "primary_assets": [{"name": "SCADA", "business_service": "Grid", "owner": "OT", "criticality": "critical"}],
     "software": [{"product": "Windows Server 2019", "vendor": "Microsoft", "cpe": ""}],
     "pir_ids": ["pir-1"],
     "pir_names": {"pir-1": "Ransomware"},
     "risk_appetite": {"annual_loss_threshold": 2000000.0, "approval_threshold": None},
     "loaded_hourly_rate": None,
     "currency": "EUR",
-    "ticketing": {"integration": "", "project": ""},
-    "onboarding_skipped": [],
 }
 
 
 def _row(profile: dict, version: int = 4):
     return SimpleNamespace(
         organization_id=None,  # no asset records read: the session is a stub
-        version=version,
+        revision=version,
         profile=profile,
         source="form",
-        created_at=datetime(2026, 11, 13, 8, 0, tzinfo=UTC),
+        updated_at=datetime(2026, 11, 13, 8, 0, tzinfo=UTC),
     )
 
 
@@ -57,7 +53,7 @@ def _row(profile: dict, version: int = 4):
 
 def test_a_legacy_profile_reads_back_identical_through_the_legacy_dump():
     profile = oc.parse_profile(LEGACY)
-    assert oc.legacy_dump(profile) == LEGACY
+    assert oc.agent_dump(profile) == LEGACY
 
 
 def test_the_new_parts_default_to_nothing_on_a_legacy_profile():
@@ -100,13 +96,13 @@ def test_the_agent_block_of_a_legacy_profile_carries_no_new_text():
 def test_a_legacy_profile_has_no_posture_target_and_dumps_as_before():
     profile = oc.parse_profile(LEGACY)
     assert profile.posture_target is None
-    assert "posture_target" not in oc.legacy_dump(profile)
+    assert "posture_target" not in oc.agent_dump(profile)
 
 
 def test_the_posture_target_is_a_score_and_stays_out_of_the_agent_block():
     profile = oc.parse_profile({**LEGACY, "posture_target": 75})
     assert profile.posture_target == 75
-    assert oc.legacy_dump(profile) == LEGACY
+    assert oc.agent_dump(profile) == LEGACY
     assert "posture_target" not in oc.render_for_agent(_row({**LEGACY, "posture_target": 75}))
     assert "posture_target" not in dict(oc.CONTRACT_FIELDS)
     assert oc.missing_fields(profile) == oc.missing_fields(oc.parse_profile(LEGACY))
@@ -386,7 +382,7 @@ def test_the_csv_merge_upserts_by_name_keeps_other_rows_and_adds_the_links():
     assert merged.assets_exposure[1].owner == ""
     assert merged.primary_assets[0].asset_names == ["web-1"]
     assert imp.check_links(merged) == []
-    assert oc.legacy_dump(merged)["software"] == LEGACY["software"]
+    assert oc.agent_dump(merged)["software"] == LEGACY["software"]
 
 
 @pytest.mark.parametrize(
@@ -459,8 +455,8 @@ FILLED = {
 
 
 def test_the_three_categories_are_in_the_registry_with_their_counts() -> None:
-    from app.services import organization_context_categories as cats
-    from app.services import organization_context_injection as inj
+    from app.services.organization import categories as cats
+    from app.services.organization import injection as inj
 
     for name in ("assets_exposure", "prioritization_policy", "enterprise_knowledge"):
         assert cats.get(name) is not None, name
@@ -481,20 +477,18 @@ def test_the_three_categories_are_in_the_registry_with_their_counts() -> None:
 
 
 def test_the_basic_block_indexes_the_new_categories_by_one_line_and_keeps_its_cap() -> None:
-    from app.services import organization_context_injection as inj
+    from app.services.organization import injection as inj
 
     text = inj.render_summary(_row(FILLED), tracked_count=0)
-    assert "- assets_exposure (assets and exposure): 120 rows;" in text
-    assert "- prioritization_policy (prioritization policy): 3 rows;" in text
     assert "- enterprise_knowledge (procedures and reference documents, read by query): 1 row;" in text
+    # #5331: the inventory and CTEM categories are read with their domain tools, never indexed here.
+    assert "- assets_exposure (" not in text and "- prioritization_policy (" not in text
     assert "web-7" not in text and "CVE-2024-0001" not in text, "rows never in the basic block"
     assert len(text) <= inj.SUMMARY_MAX_CHARS
-    legacy = inj.render_summary(_row(LEGACY), tracked_count=0)
-    assert "- assets_exposure (assets and exposure): not filled" in legacy
 
 
 def test_the_policy_rows_are_its_explicit_rules_only() -> None:
-    from app.services import organization_context_categories as cats
+    from app.services.organization import categories as cats
 
     rows = cats.policy_rows(oc.parse_profile(FILLED))
     assert rows[0] == {"rule": "cvss_min", "value": 7.0}
@@ -505,8 +499,8 @@ def test_the_policy_rows_are_its_explicit_rules_only() -> None:
 
 def test_the_agent_reads_the_ctem_bars_at_their_default_without_filling_the_policy() -> None:
     """#2862: a policy never edited still names the bars the CTEM loop applies, marked default."""
-    from app.services import organization_context_categories as cats
-    from app.services import organization_context_injection as inj
+    from app.services.organization import categories as cats
+    from app.services.organization import injection as inj
 
     category = cats.get("prioritization_policy")
     assert category is not None
@@ -517,13 +511,11 @@ def test_the_agent_reads_the_ctem_bars_at_their_default_without_filling_the_poli
         {"rule": "pir_min_score_vulnerability", "value": 70, "default": True},
     ]
     assert cats.rows_of(profile, category) == []
-    assert "- prioritization_policy (prioritization policy): not filled" in inj.render_summary(
-        _row(LEGACY), tracked_count=0
-    )
+    assert "- prioritization_policy (" not in inj.render_summary(_row(LEGACY), tracked_count=0)
 
 
 def test_a_bar_set_away_from_its_default_is_read_as_set_and_counted_once() -> None:
-    from app.services import organization_context_categories as cats
+    from app.services.organization import categories as cats
 
     category = cats.get("prioritization_policy")
     assert category is not None
@@ -576,24 +568,13 @@ def tool(monkeypatch: pytest.MonkeyPatch) -> Callable[..., _Call]:
     return build
 
 
-def test_the_assets_category_pages_and_filters_by_query(tool: Callable[..., _Call]) -> None:
+def test_the_assets_and_policy_categories_are_refused_their_rows_never_read(tool: Callable[..., _Call]) -> None:
+    # #5331: read with search_assets and get_ctem_cases_settings; get_organization refuses them.
     call = tool()
-    first = asyncio.run(call(category="assets_exposure", limit=50))
-    assert "rows 1-50 of 120" in first and "offset=50" in first
-    last = asyncio.run(call(category="assets_exposure", offset=100, limit=50))
-    assert "rows 101-120 of 120" in last and "End of the category." in last
-    found = asyncio.run(call(category="assets_exposure", query="web-11"))
-    assert "of 11 matching 'web-11'" in found  # web-11 and web-110 to web-119
-
-
-def test_the_policy_category_answers_its_rules_and_a_query_narrows_them(tool: Callable[..., _Call]) -> None:
-    call = tool()
-    page = asyncio.run(call(category="prioritization_policy"))
-    # 3 explicit rules, then the 3 CTEM bars at their default (#2862).
-    assert "rows 1-6 of 6" in page and "cvss_min" in page and "Legacy CRM" in page
-    assert '"rule": "relevance_min_score_threat", "value": 50, "default": true' in page
-    narrowed = asyncio.run(call(category="prioritization_policy", query="ciso"))
-    assert "of 1 matching 'ciso'" in narrowed and "CVE-2024-0001" in narrowed
+    for name in ("assets_exposure", "prioritization_policy"):
+        page = asyncio.run(call(category=name, limit=50))
+        assert page.startswith(f"No category '{name}'.")
+        assert "web-11" not in page and "cvss_min" not in page
 
 
 def test_the_knowledge_category_searches_only_what_the_caller_can_read(

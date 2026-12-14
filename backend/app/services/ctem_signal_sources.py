@@ -45,6 +45,7 @@ excluded map, so each recording point keeps reading one map.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
@@ -386,20 +387,56 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
 INVENTORY_SOURCE_SUBJECT = "inventory:source:"
 
 
+#: #5161: product short names an agent writes for a signal provider that hold none of its key's words.
+#: A vendor or product prefix or suffix around the key (``microsoft_defender_tvm``, ``tenable_io``) is
+#: matched by :func:`signal_provider_key` without an entry here.
+SIGNAL_PROVIDER_ALIASES: dict[str, str] = {
+    "mde": "defender",
+    "mdatp": "defender",
+    "falcon": "crowdstrike",
+    "insightvm": "rapid7",
+    "aad": "entra",
+}
+
+_PROVIDER_SEPARATORS = re.compile(r"[^a-z0-9]+")
+
+
+def signal_provider_key(name: str | None) -> str:
+    """#5161: the :data:`PATH_SOURCES` provider key a provider name stands for, ``""`` when none (pure).
+
+    The name is lower-cased and split on any separator; the key is the exact name, an alias of
+    :data:`SIGNAL_PROVIDER_ALIASES`, or the longest run of its words that spells a key, with or without
+    the separator (``microsoft_defender_tvm`` and ``ms-defender`` give ``defender``, ``sentinel_one``
+    gives ``sentinelone``). A name holding no key's words gives ``""``.
+    """
+    words = [w for w in _PROVIDER_SEPARATORS.split(str(name or "").lower()) if w]
+    if not words:
+        return ""
+    providers = {s.provider for sources in PATH_SOURCES.values() for s in sources}
+    for size in range(len(words), 0, -1):
+        for start in range(len(words) - size + 1):
+            run = words[start : start + size]
+            for candidate in ("_".join(run), "".join(run)):
+                key = candidate if candidate in providers else SIGNAL_PROVIDER_ALIASES.get(candidate, "")
+                if key in providers:
+                    return key
+    return ""
+
+
 def signal_provider_named_as_inventory_gap(trigger_path: str, subject_ref: str | None) -> str:
     """#4815: the provider a ``blind_spot`` names as a missing inventory source when it is a signal source.
 
     A provider listed in :data:`PATH_SOURCES` feeds signals; "seen by that source, absent from the
-    inventory" is not a coverage gap (owner ruling on #4815). ``""`` for any other signal (pure).
+    inventory" is not a coverage gap (owner ruling on #4815). The name in the subject is read through
+    :func:`signal_provider_key`, so a vendor or product form of the key matches too (#5161).
+    ``""`` for any other signal (pure).
     """
     if trigger_path != "blind_spot":
         return ""
     ref = str(subject_ref or "").strip().lower()
     if not ref.startswith(INVENTORY_SOURCE_SUBJECT):
         return ""
-    provider = ref[len(INVENTORY_SOURCE_SUBJECT) :].split(":", 1)[0].strip()
-    providers = {s.provider for sources in PATH_SOURCES.values() for s in sources}
-    return provider if provider in providers else ""
+    return signal_provider_key(ref[len(INVENTORY_SOURCE_SUBJECT) :].split(":", 1)[0])
 
 
 #: The paths a PIR playbook feeds (#2436), with the OpenCTI entity types its playbook delivers.
@@ -549,14 +586,14 @@ async def excluded_sources(db: AsyncSession, organization_id: Any) -> dict[str, 
     Read by every system recording point (listeners, PIR playbook, the scheduled
     passes) before it records: an excluded source records nothing on that path.
     """
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     try:
         routed = await routed_maps(db, organization_id)
         if routed is not None:
             return routed[0]
         version = await org_context.current_version(db, organization_id)
-        return parse_excluded(org_context.cached_profile(version) if version else org_context.parse_profile({}))
+        return parse_excluded(await org_context.settings_profile(db, version))
     except Exception:  # a profile that cannot be read never stops a signal; a default-off source stays off
         return parse_excluded(None)
 
@@ -599,10 +636,10 @@ async def routed_maps(
         connected.setdefault(provider, set()).add(OAUTH_DEFAULT_INTEGRATION)
     flags = {(ref.provider, ref.integration_id): paused for ref, paused in sources.items()}
     excluded, taken_off = maps_from_routes(routes, flags, connected)
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     version = await org_context.current_version(db, organization_id)
-    profile = org_context.cached_profile(version) if version else org_context.parse_profile({})
+    profile = await org_context.settings_profile(db, version)
     settings = getattr(profile, "signal_sources", None)
     for path, keys in (getattr(settings, "excluded", None) or {}).items():
         tuples = {_key_tuple(k) for k in keys if ":" in k}
@@ -666,16 +703,14 @@ def parse_excluded_integrations(profile: Any) -> dict[str, set[str]]:
 
 async def excluded_integrations(db: AsyncSession, organization_id: Any) -> dict[str, set[str]]:
     """The integrations taken off each source in the organization's current profile; ``{}`` on a read failure."""
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     try:
         routed = await routed_maps(db, organization_id)
         if routed is not None:
             return routed[1]
         version = await org_context.current_version(db, organization_id)
-        return parse_excluded_integrations(
-            org_context.cached_profile(version) if version else org_context.parse_profile({})
-        )
+        return parse_excluded_integrations(await org_context.settings_profile(db, version))
     except Exception:  # a profile that cannot be read never stops a signal: every integration is used
         return {}
 
@@ -905,7 +940,7 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
     from app.api.v1.helpers import integration_visible_filter
     from app.models.integration import Integration
     from app.services import ctem_evidence_health as evidence_health
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
     from app.services.organizations import get_primary
 
     providers = {s.provider for sources in PATH_SOURCES.values() for s in sources}
@@ -929,7 +964,7 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
     if primary is not None:
         platform = await platform_connected_ids(db, ATTACK_SURFACE_PROVIDERS + EVIDENCE_HEALTH_PROVIDERS)
         version = await org_context.current_version(db, primary.id)
-        profile = org_context.cached_profile(version) if version else org_context.parse_profile({})
+        profile = await org_context.settings_profile(db, version)
         bound.excluded = parse_excluded(profile)
         bound.excluded_integrations = parse_excluded_integrations(profile)
         # Once the organization holds routes, they say what records (#4686 slice 2b-ii): the path page reads the
@@ -989,6 +1024,58 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
         if connected.get(pair[0]) and pair not in bound and pair not in bound.error and pair not in bound.off
     }
     return bound
+
+
+#: #5173: the paths whose sources measure a weakness a control_decay case asks for (a scanner's findings).
+MEASURING_PATHS: tuple[str, ...] = ("code_flaw", "new_vulnerability")
+#: #5173: providers of those paths that are no scanner of the organization (threat intelligence, simulations).
+_NOT_SCANNERS = frozenset({"opencti", "openaev", "cloudflare"})
+
+
+def measuring_source_keys(connected: Any, excluded: dict[str, set[tuple[str, ...]]] | None = None) -> list[str]:
+    """#5173: the scanner sources of :data:`MEASURING_PATHS` that feed, ``provider:kind[:name]`` sorted (pure).
+
+    A source counts when its provider is *connected* (a listener or a sync needs nothing else) and it is
+    not excluded from the path; a default-off source counts only once routed or included, which *excluded*
+    says (:func:`parse_excluded` lists every default-off source). Threat intelligence and simulation
+    providers are no scanner.
+    """
+    excluded = excluded or {}
+    keys: set[str] = set()
+    for path in MEASURING_PATHS:
+        for s in PATH_SOURCES.get(path, ()):
+            if s.provider in _NOT_SCANNERS or s.kind not in {"listener", "sync"} or s.provider not in connected:
+                continue
+            if _key_tuple(s.key) in excluded.get(path, set()):
+                continue
+            keys.add(s.key)
+    return sorted(keys)
+
+
+async def measuring_sources(db: AsyncSession) -> list[str]:
+    """#5173: the connected scanner sources of the platform (:func:`measuring_source_keys`), whoever reads.
+
+    The routes answer the exclusions once the organization holds them, else the profile's lists; an
+    OAuth default app counts as a connected provider (its webhook route delivers with no integration).
+    """
+    from app.models.oauth_default import OAuthDefault
+    from app.services.organization import profile as org_context
+
+    providers = tuple(sorted({s.provider for p in MEASURING_PATHS for s in PATH_SOURCES.get(p, ())}))
+    connected = set(await platform_connected_ids(db, providers))
+    connected |= set(
+        (await db.execute(select(OAuthDefault.provider).where(OAuthDefault.provider.in_(providers)))).scalars()
+    )
+    if not connected:
+        return []
+    routed = await routed_maps(db, None)
+    if routed is not None:
+        excluded = routed[0]
+    else:
+        version = await org_context.current_version(db)
+        profile = await org_context.settings_profile(db, version)
+        excluded = parse_excluded(profile)
+    return measuring_source_keys(connected, excluded)
 
 
 #: The ``(provider, kind)`` sources XTM One must provision in the source platform before they deliver.

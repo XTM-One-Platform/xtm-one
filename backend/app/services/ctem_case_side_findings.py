@@ -1,0 +1,431 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""Side findings of a CTEM case become signals, before any close (#4994).
+
+A side finding is an exposure an agent met while working one case that is about another
+subject (an identity, an IP, another asset). It used to live only as free text in the case
+history, so a close (a person's, an agent's, the re-scope sweep's) lost it. Now:
+
+* the case write carries it structured (``side_findings`` on ``update_ctem_case``): each one is
+  recorded at once as a signal through :func:`ctem_signals.record_signal` (the signal's dedupe key
+  joins a subject already recorded, never a duplicate) and one ``side_finding`` history event links
+  the signal (``issue`` ``signal:<id>``);
+* every close first records the side findings of the case not recorded yet
+  (:func:`record_pending_before_close`); one that still cannot be recorded holds the close;
+* a one-off pass at upgrade (:func:`run_upgrade_repair`, dry run first) reads the notes of the cases
+  closed in the last :data:`BACKFILL_DAYS` days and records the side findings an agent marked there.
+
+A ``side_finding`` event: ``from_value`` the trigger path, ``to_value`` :data:`RECORDED` or
+:data:`UNRECORDED`, ``issue`` the signal when recorded, ``reason`` the finding as JSON,
+``evidence`` why it is not recorded yet.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import uuid
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.utils import format_exception_message
+
+logger = logging.getLogger(__name__)
+
+#: The case history event kind of a side finding.
+EVENT_KIND = "side_finding"
+#: ``to_value`` of a side finding recorded as a signal (or kept for the replay at resume).
+RECORDED = "recorded"
+#: ``to_value`` of a side finding whose signal is not recorded yet: the next close records it first.
+UNRECORDED = "unrecorded"
+#: The ``issue`` prefix that links the signal.
+SIGNAL_REF = "signal"
+#: Side findings one write takes.
+MAX_PER_WRITE = 20
+#: The provider a side finding without a source is recorded under.
+DEFAULT_SOURCE = "ctem-case"
+#: The lead of the refusal of a close a side finding holds.
+CLOSE_HELD = "close held: a side finding of this case could not be recorded as a signal"
+#: The fields of one side finding.
+FIELDS = ("subject", "subject_kind", "trigger_path", "source", "evidence")
+
+#: Days of closed cases the backfill reads.
+BACKFILL_DAYS = 30
+#: The repair version the boot pass last ran; a new rule bumps it so the next boot runs again.
+UPGRADE_REPAIR_VERSION = "4994"
+UPGRADE_MARKER_KEY = f"ctem:side-finding-backfill:{UPGRADE_REPAIR_VERSION}"
+_UPGRADE_LOCK_KEY = "ctem-side-finding-backfill"
+#: A note line an agent marked as a side finding.
+_MARKED_LINE = re.compile(r"\bside[ -]findings?\b", re.IGNORECASE)
+_IPV4 = re.compile(r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])")
+_ACCOUNT = re.compile(r"(?<![\w.@-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?![\w-])")
+#: The path and kind a backfilled finding takes: an account is an identity leak, an IP a new exposure.
+BACKFILL_IDENTITY = ("credential_leak", "identity")
+BACKFILL_ADDRESS = ("new_exposure", "asset")
+
+
+class SideFindingError(ValueError):
+    """A side finding the write refuses (shape, path or kind): nothing is written."""
+
+
+@dataclass(frozen=True)
+class SideFinding:
+    """One side finding, as the case write carries it."""
+
+    subject: str
+    subject_kind: str
+    trigger_path: str
+    source: str = DEFAULT_SOURCE
+    evidence: dict[str, Any] = field(default_factory=dict)
+
+    def as_json(self) -> str:
+        return json.dumps(
+            {
+                "subject": self.subject,
+                "subject_kind": self.subject_kind,
+                "trigger_path": self.trigger_path,
+                "source": self.source,
+                "evidence": self.evidence,
+            },
+            sort_keys=True,
+            default=str,
+        )
+
+
+def parse(raw: Any) -> list[SideFinding]:
+    """The side findings of a write, each checked against the signal rules; :class:`SideFindingError` otherwise."""
+    from app.services import ctem_signals as signals
+
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise SideFindingError("side_findings must be a list of objects")
+    if len(raw) > MAX_PER_WRITE:
+        raise SideFindingError(f"side_findings takes at most {MAX_PER_WRITE} per write")
+    out: list[SideFinding] = []
+    for n, item in enumerate(raw, 1):
+        if not isinstance(item, dict):
+            raise SideFindingError(f"side finding {n} must be an object with {', '.join(FIELDS)}")
+        evidence = item.get("evidence")
+        if isinstance(evidence, str):
+            evidence = {"summary": evidence}
+        finding = SideFinding(
+            subject=str(item.get("subject") or "").strip(),
+            subject_kind=str(item.get("subject_kind") or "").strip(),
+            trigger_path=str(item.get("trigger_path") or "").strip(),
+            source=str(item.get("source") or "").strip() or DEFAULT_SOURCE,
+            evidence=dict(evidence or {}),
+        )
+        try:
+            signals.normalize(signal_input(finding, case_id=None))
+        except signals.SignalError as exc:
+            raise SideFindingError(f"side finding {n} ({finding.subject or 'no subject'}): {exc}") from exc
+        out.append(finding)
+    return out
+
+
+def signal_input(finding: SideFinding, *, case_id: uuid.UUID | None) -> Any:
+    """The signal a side finding records: subject + source make its dedupe key."""
+    from app.services import ctem_signals as signals
+
+    evidence = dict(finding.evidence)
+    if case_id is not None:
+        evidence.setdefault("found_on_case", str(case_id))
+    return signals.SignalInput(
+        trigger_path=finding.trigger_path,
+        source_provider=finding.source,
+        subject_kind=finding.subject_kind,
+        subject_ref=finding.subject,
+        evidence=evidence,
+    )
+
+
+def finding_of(event: Any) -> SideFinding | None:
+    """The side finding a history event holds, else None."""
+    if getattr(event, "kind", None) != EVENT_KIND:
+        return None
+    try:
+        data = json.loads(getattr(event, "reason", None) or "{}")
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    return SideFinding(
+        subject=str(data.get("subject") or ""),
+        subject_kind=str(data.get("subject_kind") or ""),
+        trigger_path=str(data.get("trigger_path") or ""),
+        source=str(data.get("source") or DEFAULT_SOURCE),
+        evidence=dict(data.get("evidence") or {}),
+    )
+
+
+def _identity(finding: SideFinding) -> tuple[str, str, str]:
+    return (finding.trigger_path, finding.source.lower(), finding.subject.lower())
+
+
+async def record(
+    db: AsyncSession,
+    case: Any,
+    finding: SideFinding,
+    *,
+    actor: str,
+    now: datetime,
+    recorded_via: str = "listener",
+    agent_id: str | None = None,
+    pending: list[Any] | None = None,
+    held: Any | None = None,
+) -> tuple[Any, str | None]:
+    """Record *finding* as a signal and write its history event; ``(event, why not recorded)``.
+
+    The record runs in a savepoint: a refusal leaves the event :data:`UNRECORDED` with the reason, for
+    the next close to record. A signal kept for the replay at resume (#2821) counts as recorded.
+    *pending* collects the case events to raise after the caller's commit. *held* is the finding's
+    :data:`UNRECORDED` event a retry starts from: a retry that fails again refreshes its reason instead
+    of adding one more event, so a held close retried daily keeps one event per finding.
+    """
+    from app.services import ctem_cases as rules
+    from app.services import ctem_scope_gate_store
+    from app.services import ctem_signals as signals
+
+    why: str | None = None
+    ref: str | None = None
+    try:
+        async with db.begin_nested():
+            row, created = await signals.record_signal(
+                db,
+                organization_id=case.organization_id,
+                signal=signal_input(finding, case_id=case.id),
+                recorded_via=recorded_via,
+                recorded_by=actor or rules.SYSTEM_ACTOR,
+                now=now,
+                recorded_by_agent_id=agent_id,
+            )
+            ref = f"{SIGNAL_REF}:{row.id}"
+            outcome = await ctem_scope_gate_store.evaluate_after_record(db, row, created=created)
+            if pending is not None:
+                pending.append(outcome)
+    except signals.SignalIntakePausedError as exc:
+        if not exc.kept:
+            why = str(exc)
+    except signals.SignalError as exc:
+        why = str(exc)
+    if why and held is not None and getattr(held, "to_value", None) == UNRECORDED:
+        held.evidence = why[:2000]
+        return held, why
+    event = _event(case.id, actor, finding, now=now, ref=ref, why=why)
+    db.add(event)
+    return event, why
+
+
+def _event(
+    case_id: uuid.UUID, actor: str, finding: SideFinding, *, now: datetime, ref: str | None, why: str | None
+) -> Any:
+    from app.models.ctem_case import CtemCaseEvent
+    from app.services import ctem_cases as rules
+
+    return CtemCaseEvent(
+        case_id=case_id,
+        actor=(actor or rules.SYSTEM_ACTOR)[:64],
+        kind=EVENT_KIND,
+        at=now,
+        issue=ref[:220] if ref else None,
+        from_value=finding.trigger_path[:300],
+        to_value=UNRECORDED if why else RECORDED,
+        reason=finding.as_json(),
+        evidence=why[:2000] if why else None,
+    )
+
+
+async def history_of(db: AsyncSession, case_id: uuid.UUID) -> list[Any]:
+    """The side-finding events of a case, oldest first."""
+    from app.models.ctem_case import CtemCaseEvent
+
+    rows = await db.execute(
+        select(CtemCaseEvent)
+        .where(CtemCaseEvent.case_id == case_id, CtemCaseEvent.kind == EVENT_KIND)
+        .order_by(CtemCaseEvent.at.asc())
+    )
+    return [e for e in list(rows.scalars()) if getattr(e, "kind", None) == EVENT_KIND]
+
+
+def unrecorded(history: list[Any]) -> list[SideFinding]:
+    """The side findings of *history* whose subject has no recorded event, each once."""
+    return [finding for finding, _ in _held(history)]
+
+
+def _held(history: list[Any]) -> list[tuple[SideFinding, Any]]:
+    """Each unrecorded side finding of *history* once, with its latest unrecorded event."""
+    done = {_identity(f) for e in history if e.to_value == RECORDED and (f := finding_of(e))}
+    out: dict[tuple[str, str, str], tuple[SideFinding, Any]] = {}
+    for event in history:
+        finding = finding_of(event)
+        if finding and event.to_value != RECORDED and _identity(finding) not in done:
+            first = out.get(_identity(finding))
+            out[_identity(finding)] = (first[0] if first else finding, event)
+    return list(out.values())
+
+
+async def record_pending_before_close(
+    db: AsyncSession, case: Any, *, actor: str, now: datetime, pending: list[Any] | None = None
+) -> list[str]:
+    """The close guard (#4994): record every side finding of *case* not recorded yet; the ones that still fail.
+
+    Answers one line per finding that could not be recorded: the caller holds the close on it
+    (a person's or an agent's close is refused with the lines, the sweep proposes the close).
+    """
+    waiting = _held(await history_of(db, case.id))
+    failed: list[str] = []
+    for finding, held in waiting:
+        _, why = await record(db, case, finding, actor=actor, now=now, pending=pending, held=held)
+        if why:
+            failed.append(f"{finding.subject} ({finding.trigger_path}): {why}")
+    return failed
+
+
+def held_close_message(failed: list[str]) -> str:
+    return f"{CLOSE_HELD}: " + "; ".join(failed)
+
+
+def merge_pending(events: Any, outcomes: list[Any]) -> None:
+    """Fold the case events the records answered into *events* (a ``PendingEvents``), raised after the commit."""
+    if events is None:
+        return
+    for outcome in outcomes:
+        if outcome is None:
+            continue
+        events.items.extend(getattr(outcome, "items", []))
+        events.verticals.update(getattr(outcome, "verticals", set()))
+        events.frames.extend(getattr(outcome, "frames", []))
+
+
+# -- the one-off backfill at upgrade -------------------------------------------------------------
+
+
+def marked_findings(note: str) -> list[SideFinding]:
+    """The side findings an agent marked in a note: accounts and IPv4 addresses on a line naming a side finding."""
+    found: dict[tuple[str, str], SideFinding] = {}
+    for line in (note or "").splitlines():
+        if not _MARKED_LINE.search(line):
+            continue
+        excerpt = line.strip()[:500]
+        for account in _ACCOUNT.findall(line):
+            path, kind = BACKFILL_IDENTITY
+            found.setdefault(
+                (kind, account.lower()),
+                SideFinding(account, kind, path, DEFAULT_SOURCE, {"summary": excerpt, "backfill": "4994"}),
+            )
+        for address in _IPV4.findall(line):
+            path, kind = BACKFILL_ADDRESS
+            found.setdefault(
+                (kind, address),
+                SideFinding(address, kind, path, DEFAULT_SOURCE, {"summary": excerpt, "backfill": "4994"}),
+            )
+    return list(found.values())
+
+
+async def backfill(
+    db: AsyncSession,
+    *,
+    dry_run: bool,
+    now: datetime | None = None,
+    days: int = BACKFILL_DAYS,
+    pending: list[Any] | None = None,
+) -> dict[str, int]:
+    """Record the side findings marked in the notes of the cases closed in the last *days*; the counts.
+
+    Idempotent: a finding whose subject the case already holds as a ``side_finding`` event is skipped,
+    and the signal's dedupe key joins a subject recorded elsewhere. The caller commits.
+    """
+    from app.models.ctem_case import CLOSED_STATES, CtemCase, CtemCaseEvent
+
+    now = now or datetime.now(UTC)
+    counts = {"cases_read": 0, "findings_found": 0, "already_held": 0, "recorded": 0, "unrecorded": 0}
+    cases = (
+        await db.execute(
+            select(CtemCase).where(
+                CtemCase.state.in_(CLOSED_STATES), CtemCase.state_since >= now - timedelta(days=days)
+            )
+        )
+    ).scalars()
+    for case in list(cases):
+        counts["cases_read"] += 1
+        read = (
+            await db.execute(
+                select(CtemCaseEvent)
+                .where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind.in_(("note", EVENT_KIND)))
+                .order_by(CtemCaseEvent.at.asc())
+            )
+        ).scalars()
+        events = list(read)
+        held = {_identity(f) for e in events if (f := finding_of(e))}
+        for event in events:
+            if event.kind != "note":
+                continue
+            for finding in marked_findings(event.reason or ""):
+                counts["findings_found"] += 1
+                if _identity(finding) in held:
+                    counts["already_held"] += 1
+                    continue
+                held.add(_identity(finding))
+                if dry_run:
+                    continue
+                _, why = await record(db, case, finding, actor="system", now=now, pending=pending)
+                counts["unrecorded" if why else "recorded"] += 1
+    return counts
+
+
+async def _marker(write: bool) -> bool | None:
+    try:
+        from app.core.redis import redis_client
+
+        client: Any = await redis_client()
+        if write:
+            await client.set(UPGRADE_MARKER_KEY, datetime.now(UTC).isoformat())
+            return True
+        return bool(await client.exists(UPGRADE_MARKER_KEY))
+    except Exception as exc:
+        logger.warning("CTEM side-finding backfill: marker not read or written (%s)", format_exception_message(exc))
+        return None
+
+
+async def run_upgrade_repair() -> dict[str, int]:
+    """#4994: the backfill once per repair version, a dry run logged first, one replica at a time. Never raises."""
+    from app.core.database import async_session
+    from app.services import ctem_case_loop
+
+    totals: dict[str, int] = {}
+    pending: list[Any] = []
+    try:
+        if await _marker(write=False):
+            return totals
+        async with async_session() as lock_db:
+            taken = await lock_db.scalar(
+                text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY}
+            )
+            if not taken:
+                return totals
+            try:
+                async with async_session() as db:
+                    planned = await backfill(db, dry_run=True)
+                    logger.info("CTEM #4994 side-finding backfill, dry run: %s", planned)
+                    await db.rollback()
+                if planned.get("findings_found", 0) - planned.get("already_held", 0) > 0:
+                    async with async_session() as db:
+                        totals = await backfill(db, dry_run=False, pending=pending)
+                        await db.commit()
+                    for outcome in pending:
+                        await ctem_case_loop.publish_pending(outcome)
+                else:
+                    totals = planned
+                await _marker(write=True)
+            finally:
+                await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY})
+        logger.info("CTEM #4994 side-finding backfill at upgrade: %s", totals)
+    except Exception as exc:
+        logger.error("CTEM side-finding backfill at upgrade not run: %s", format_exception_message(exc))
+    return totals

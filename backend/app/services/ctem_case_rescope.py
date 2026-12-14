@@ -352,7 +352,7 @@ def silent_everywhere(
 
 def _record_keys(record: Any, host: str = "") -> list[str]:
     """The device keys of an inventory record: its canonical asset and its host name keys."""
-    from app.services.organization_context_rows import name_key
+    from app.services.inventory.rows import name_key
 
     keys: list[str] = []
     asset_id = getattr(record, "asset_id", None)
@@ -445,7 +445,7 @@ def _decide_blind_spot(
         )
     record = next((coverage.agents[i.lower()] for i in ids if i.lower() in coverage.agents), None)
     if record is None and host:
-        from app.services.organization_context_rows import name_key
+        from app.services.inventory.rows import name_key
 
         record = coverage.agents.get(name_key(host))
     if record is None:
@@ -490,7 +490,7 @@ def _decide_by_executor(
     sighting: datetime | None = None,
 ) -> Verdict:
     """An agent gap judged on the executor OpenAEV actually uses (#4391), never on the agent heartbeat."""
-    from app.services.organization_context_rows import name_key
+    from app.services.inventory.rows import name_key
 
     names = ", ".join(coverage.mode.executors) or "another executor"
     record = next((coverage.agents[i.lower()] for i in ids if i.lower() in coverage.agents), None)
@@ -928,9 +928,9 @@ def _surface_host(key: str) -> str:
 
 async def _drift_context(db: AsyncSession, organization_id: uuid.UUID, profile: Any) -> DriftContext | None:
     """The ``surface_drift`` rule's reads (#4201), or ``None`` when the inventory is unreadable (every drift holds)."""
-    from app.services import organization_asset_store as store
     from app.services.ctem_attack_surface import _declared, _previous_pass
     from app.services.ctem_case_drift_declared import DeclaredIndex
+    from app.services.inventory import asset_store as store
 
     try:
         # #4233: "declared" is the profile index and the merged inventory lookup_assets reads.
@@ -956,7 +956,7 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
     """The ``blind_spot`` rule's reads (#4216), or ``None`` when the inventory is unreadable (every gap holds)."""
     from app.models.organization_asset_record import OrganizationAssetRecord as Rec
     from app.services.ctem_sensor_coverage import EDR_SOURCES
-    from app.services.organization_context_rows import name_key
+    from app.services.inventory.rows import name_key
 
     devices: set[str] = set()
     agent_ids: set[str] = set()
@@ -1058,7 +1058,7 @@ async def _device_seen(
     device-management and other inventory records included), keyed by ``asset:<id>``, ``record:<id>`` and
     host name key, so the rule tells a device offline everywhere from a sensor dead on a living device."""
     from app.models.organization_asset_record import OrganizationAssetRecord as Rec
-    from app.services.organization_context_rows import name_key
+    from app.services.inventory.rows import name_key
 
     by_key: dict[str, dict[str, datetime | None]] = defaultdict(dict)
 
@@ -1163,8 +1163,8 @@ async def refused_premise(
     """
     if trigger_path != "blind_spot" or not dedupe_key:
         return None
-    from app.services import organization_context as org_context
     from app.services.ctem_inventory_staleness import DEFAULT_STALE_DAYS
+    from app.services.organization import profile as org_context
 
     try:
         # A savepoint: a failed read rolls back alone and never aborts the caller's transaction,
@@ -1226,7 +1226,7 @@ async def _edr_by_host(
     """Host name key -> latest ``last_seen_at`` of an EDR record of that host (#4391)."""
     from app.models.organization_asset_record import OrganizationAssetRecord as Rec
     from app.services.ctem_sensor_coverage import EDR_SOURCES
-    from app.services.organization_context_rows import name_key
+    from app.services.inventory.rows import name_key
 
     keys = set(hosts)
     for record in agents.values():
@@ -1277,7 +1277,7 @@ async def _refile_for_executor(
 
 
 async def _sync_ids(db: AsyncSession) -> set[str]:
-    from app.models.organization_context import OrganizationContextSync
+    from app.models.organization_profile import OrganizationContextSync
 
     return {str(i) for i in (await db.execute(select(OrganizationContextSync.id))).scalars()}
 
@@ -1358,10 +1358,10 @@ async def rescope(
     """
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
-    from app.services import organization_context as org_context
     from app.services.ctem_case_delete import cancel_case_work
     from app.services.ctem_cases_store import answer_open_evidence_requests
     from app.services.ctem_inventory_staleness import DEFAULT_STALE_DAYS
+    from app.services.organization import profile as org_context
 
     paths = list(dict.fromkeys(trigger_paths or RESCOPED_PATHS))
     unknown = [p for p in paths if p not in RESCOPED_PATHS]
@@ -1481,6 +1481,29 @@ async def rescope(
             by_reason[why] -= 1
             if held:
                 through_held.pop()
+            continue
+        # #4994: the case's side findings become signals before the close; one that cannot be recorded
+        # turns the close into a proposed close, the reason in the history.
+        from app.services import ctem_case_side_findings as side
+
+        recorded: list[Any] = []
+        unrecorded = await side.record_pending_before_close(
+            db, locked, actor=actor or rules.SYSTEM_ACTOR, now=at, pending=recorded
+        )
+        side.merge_pending(pending, recorded)
+        if unrecorded:
+            closing.pop()
+            by_reason[why] -= 1
+            if held:
+                through_held.pop()
+            proposing.append(str(case.id))
+            await _propose_close(
+                db,
+                locked,
+                reason=f"{side.held_close_message(unrecorded)}; {EVIDENCE_LEAD}: no longer holds: {why}",
+                resolution=close_resolution(why),
+                now=at,
+            )
             continue
         evidence_text = clip_at_word(
             f"{lead}; threshold {stale_days} days (profile version {version_no}); decided {at.isoformat()}: "

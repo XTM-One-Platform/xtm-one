@@ -3,6 +3,8 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  assetAgeDaysOf,
+  breachedLeadDaysOf,
   DEFAULT_TICKETING_SYNC,
   formatAmount,
   fromForm,
@@ -11,6 +13,7 @@ import {
   splitList,
   isSupportedRecordType,
   mapsTicketResolutions,
+  cleanTicketingSync,
   ticketingDefaults,
   ticketingSyncOf,
   toForm,
@@ -24,14 +27,13 @@ const PROFILE: ProfileLike = {
   sub_sector: "",
   regions: ["FR", "DE"],
   size: "251-1000",
-  primary_assets: [{ name: "Payments", business_service: "Cards", owner: "CISO", criticality: "critical", opencrq_asset_id: "a-1" }],
+  primary_assets: [{ name: "Payments", business_service: "Cards", owner: "CISO", criticality: "critical" }],
   software: [],
   pir_ids: ["pir-1"],
   pir_names: { "pir-1": "Ransomware on energy" },
   risk_appetite: { annual_loss_threshold: 1000000, approval_threshold: null },
   loaded_hourly_rate: null,
   currency: "EUR",
-  ticketing: { integration: "", project: "" },
 };
 
 describe("organization profile form", () => {
@@ -130,7 +132,7 @@ describe("organization profile form", () => {
 
   it("drops rows with no name and normalises the currency", () => {
     const form = toForm(PROFILE);
-    form.primary_assets.push({ name: "  ", business_service: "", owner: "", criticality: "high", opencrq_asset_id: "" });
+    form.primary_assets.push({ name: "  ", business_service: "", owner: "", criticality: "high" });
     form.currency = " usd ";
     const result = fromForm(form);
     assert.ok("profile" in result);
@@ -145,14 +147,15 @@ describe("organization profile form", () => {
     assert.equal(unreadablePlatform("something else"), "");
   });
 
-  it("keeps the CTEM ticketing sync through a save, cleaned, and adds none to a profile without one (#917)", () => {
-    const sync = { ...DEFAULT_TICKETING_SYNC, create_on: "mobilize_p1" as const, labels: ["ctem"], priority_map: { P1: "Highest" }, status_map: { "Ready for QA": "done" } };
-    const withSync: ProfileLike = { ...PROFILE, ticketing: { integration: "int-1", project: "SEC", sync } };
-    const kept = fromForm(toForm(withSync));
-    assert.ok("profile" in kept);
-    assert.deepEqual(kept.profile.ticketing, withSync.ticketing);
-    const form = toForm(withSync);
-    form.ticketing.sync = {
+  it("drops the removed create_on of a profile saved before #5149, so a save never sends it back", () => {
+    const legacy = { ...DEFAULT_TICKETING_SYNC, create_on: "mobilize_p1" };
+    assert.equal("create_on" in ticketingSyncOf(legacy), false);
+    assert.equal("create_on" in DEFAULT_TICKETING_SYNC, false);
+  });
+
+  it("cleans a ticket behaviour's sync as the dialog saves it, and the profile carries no ticketing (#917, #5258)", () => {
+    const sync = { ...DEFAULT_TICKETING_SYNC, labels: ["ctem"], priority_map: { P1: "Highest" }, status_map: { "Ready for QA": "done" } };
+    const typed = {
       ...sync,
       record_type: " Bug ",
       labels: ["ctem", " ctem", ""],
@@ -160,12 +163,10 @@ describe("organization profile form", () => {
       status_map: { " ": "done", " QA ": "in_progress" },
       resolution_map: { "": "cancelled", " Out of scope ": "cancelled" },
     };
-    const cleaned = fromForm(form);
-    assert.ok("profile" in cleaned);
-    assert.deepEqual(cleaned.profile.ticketing.sync, { ...sync, record_type: "Bug", labels: ["ctem"], priority_map: { P2: "High" }, status_map: { QA: "in_progress" }, resolution_map: { "Out of scope": "cancelled" } });
-    const none = fromForm(toForm(PROFILE));
-    assert.ok("profile" in none);
-    assert.equal("sync" in none.profile.ticketing, false);
+    assert.deepEqual(cleanTicketingSync(typed), { ...sync, record_type: "Bug", labels: ["ctem"], priority_map: { P2: "High" }, status_map: { QA: "in_progress" }, resolution_map: { "Out of scope": "cancelled" } });
+    const saved = fromForm(toForm(PROFILE));
+    assert.ok("profile" in saved);
+    assert.equal("ticketing" in saved.profile, false);
   });
 
   it("fills a partial stored sync with the program defaults, and names the backend default per provider (#917)", () => {
@@ -174,6 +175,24 @@ describe("organization profile form", () => {
     assert.deepEqual(ticketingSyncOf(undefined), DEFAULT_TICKETING_SYNC);
     assert.equal(ticketingDefaults("servicenow").record_type, "incident");
     assert.equal(ticketingDefaults("jira").priority.P1, "Highest");
+  });
+
+  it("keeps the ticket eligibility policy off by default and reads a typed asset age (#4904)", () => {
+    const sync = ticketingSyncOf({});
+    assert.equal(sync.max_asset_age_days, null);
+    assert.equal(sync.require_enabled_owner || sync.require_managed || sync.require_steps, false);
+    assert.equal(ticketingSyncOf({ max_asset_age_days: 7 }).max_asset_age_days, 7);
+    assert.equal(assetAgeDaysOf("7"), 7);
+    assert.equal(assetAgeDaysOf(""), null);
+    assert.equal(assetAgeDaysOf("0"), null);
+    assert.equal(assetAgeDaysOf("99999"), 3650);
+  });
+
+  it("reads a typed breached lead as a whole number from 0 to 30, never clamped nor defaulted (#5418 UX r1 B2)", () => {
+    assert.equal(breachedLeadDaysOf("0"), 0);
+    assert.equal(breachedLeadDaysOf(" 5 "), 5);
+    assert.equal(breachedLeadDaysOf("30"), 30);
+    for (const bad of ["", "31", "59", "-1", "2.5", "abc"]) assert.equal(breachedLeadDaysOf(bad), null, bad);
   });
 
   it("accepts only the three ServiceNow tables the case sync writes to, any Jira issue type", () => {

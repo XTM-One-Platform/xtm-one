@@ -74,8 +74,10 @@ import {
   cueMoves,
   duckGainAt,
   followStep,
+  followTarget,
   formatTimecode,
   mediaHolds,
+  nextSeekLead,
   sameBedLoad as same,
   sceneJump,
   spokenOffsets,
@@ -567,14 +569,27 @@ export function PreviewStage({
       }
       return compositor.holds && !compositor.holds(t, ahead) ? "media" : null;
     };
-    // A sound follows the playhead at the transport's speed, moved only past a gap, stopped past its end.
+    // Each sound's seek lead (output seconds a seek of it while playing takes) and the seek under way, if any.
+    const seekLeads = new WeakMap<HTMLAudioElement, number>();
+    const seeksSince = new WeakMap<HTMLAudioElement, number>();
+    // A sound follows the playhead at the transport's speed, moved only past a gap, stopped past its end. A playing
+    // sound is sent ahead by its measured seek lead, so it lands on the playhead rather than behind it (#3507).
     const follow = (sound: HTMLAudioElement, target: number) => {
       if (Number.isFinite(sound.duration) && target >= sound.duration) {
         if (!sound.paused) sound.pause();
         return;
       }
+      const since = seeksSince.get(sound);
+      if (since !== undefined && !sound.seeking) {
+        seeksSince.delete(sound);
+        seekLeads.set(sound, nextSeekLead(seekLeads.get(sound) ?? null, performance.now() - since, rate));
+      }
       const step = followStep(sound, target, rate);
-      if (step.seek) sound.currentTime = target;
+      if (step.seek) {
+        const playing = !sound.paused;
+        sound.currentTime = followTarget(target, seekLeads.get(sound) ?? 0, !playing);
+        if (playing) seeksSince.set(sound, performance.now());
+      }
       if (Math.abs(sound.playbackRate - step.rate) > 0.01) sound.playbackRate = step.rate;
       if (step.play) void sound.play().catch(() => undefined);
     };

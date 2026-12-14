@@ -1,14 +1,12 @@
-"""The partner grant issues tokens for BOTH credential shapes.
+"""The partner grant issues tokens for the ``oauth_a2a`` integration's credential.
 
-An ``oauth_a2a`` integration's credential carries ``a2a_integration_id`` and
-no ``a2a_exposure_id`` — the shape that exists because one partner
-relationship now reaches every agent that binds it. The grant refused
-exactly that shape when it landed, so the partner could never mint a token
-and every exchange answered 401 with nothing in the log to explain it.
+An ``oauth_a2a`` integration's credential carries ``a2a_integration_id``: one
+partner relationship reaches every agent that binds it. The per-exposure
+credential of the old explicit toggle is gone (#5257, no legacy).
 
-The invariant both shapes share: a credential stays mintable only while it
-addresses a surface that still answers, resolved through the same
-``_resolvable_exposures`` filter the task surface uses.
+The invariant: a credential stays mintable only while it addresses a surface
+that still answers, resolved through the same ``_resolvable_exposures``
+filter the task surface uses.
 """
 
 import json
@@ -20,9 +18,8 @@ from app.a2a import grants
 
 
 class _Client:
-    def __init__(self, *, exposure_id=None, integration_id=None):
+    def __init__(self, *, integration_id=None):
         self.client_id = "a2a-test"
-        self.a2a_exposure_id = exposure_id
         self.a2a_integration_id = integration_id
 
 
@@ -35,7 +32,7 @@ class _Exposure:
 @pytest.fixture
 def grant(monkeypatch):
     """Authenticate the client successfully; each test scripts the rest."""
-    state = {"client": None, "reachable": [], "exposure": None, "owner": None}
+    state = {"client": None, "reachable": [], "owner": None}
 
     async def _auth(_db, _cid, _secret, grant_type=None):
         return state["client"]
@@ -43,8 +40,8 @@ def grant(monkeypatch):
     async def _reachable(_db, _iid, _provider):
         return state["reachable"]
 
-    async def _one(_db, _eid):
-        return state["exposure"]
+    async def _no_refusal_log(*_a, **_k):
+        return None
 
     async def _owner(_db, _iid):
         return state["owner"]
@@ -56,7 +53,9 @@ def grant(monkeypatch):
     monkeypatch.setattr(
         expo_mod, "resolvable_exposures_for_integration", _reachable
     )
-    monkeypatch.setattr(expo_mod, "get_resolvable_exposure", _one)
+    from app.a2a import refusals
+
+    monkeypatch.setattr(refusals, "note_refusal", _no_refusal_log)
     monkeypatch.setattr(grants, "_integration_owner", _owner)
     return state
 
@@ -125,21 +124,21 @@ class TestIntegrationScopedCredential:
         assert json.loads(resp.body)["error"] == "invalid_client"
 
 
-class TestExposureScopedCredential:
-    async def test_legacy_shape_still_mints(self, grant):
-        """Credentials minted by the older per-agent flow are still in
-        partners' hands; this grant must keep honouring them."""
-        exposure = _Exposure()
-        grant["client"] = _Client(exposure_id=exposure.id)
-        grant["exposure"] = exposure
+class TestExposureScopedCredentialIsRefused:
+    async def test_a_client_without_an_integration_never_mints(self, grant):
+        """#5257, no legacy: a registration carrying no ``a2a_integration_id``
+        (what a per-exposure credential of the old toggle was) is refused with
+        the uniform invalid_client."""
+        grant["client"] = _Client()
+        grant["reachable"] = [_Exposure()]
+        resp = await _exchange()
+        assert resp.status_code == 401
+        assert json.loads(resp.body)["error"] == "invalid_client"
 
-        claims = _claims(await _exchange())
-        assert claims["sub"] == str(exposure.run_as_user_id)
+    def test_the_model_has_no_per_exposure_column(self):
+        from app.models.oauth_client import OAuthClient
 
-    async def test_revoked_exposure_stops_minting(self, grant):
-        grant["client"] = _Client(exposure_id=uuid.uuid4())
-        grant["exposure"] = None
-        assert (await _exchange()).status_code == 401
+        assert not hasattr(OAuthClient, "a2a_exposure_id")
 
 
 class TestNonPartnerClient:

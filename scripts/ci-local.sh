@@ -51,6 +51,11 @@ Environment overrides (optional):
   ADMIN_PASSWORD         Admin password for local platform startup/e2e login.
   E2E_USER_EMAIL         E2E login email (defaults to ADMIN_EMAIL).
   E2E_USER_PASSWORD      E2E login password (defaults to ADMIN_PASSWORD).
+  ENABLED_FEATURES       Feature flags of the e2e platform (default:
+                         FLOW_BUILDER,EVALUATION,VIDEO_STUDIO, the union of the
+                         flags CI sets per Playwright project).
+  REDIS_MAX_CONNECTIONS  Redis pool of the e2e platform (default: 500, as CI).
+  MAX_REQUESTS           Worker recycling of the e2e platform (default: 0, as CI).
   MKDOCS_GIT_COMMITTERS_APIKEY
                          GitHub token for the docs contributors section (defaults
                          to GITHUB_TOKEN, then `gh auth token`; with none, the docs
@@ -471,6 +476,16 @@ if [[ $RUN_E2E -eq 1 ]]; then
   trap cleanup_e2e_stack EXIT
   E2E_STACK_STARTED=1
   compose docker-compose.yml build platform
+  # The platform environment of .github/workflows/e2e.yml. CI starts one stack
+  # per Playwright project, each with its own flags; this run starts one stack
+  # for every project, so it enables the union. Without FLOW_BUILDER the flow
+  # specs find no flow library ("Page not found"); without EVALUATION and
+  # VIDEO_STUDIO those projects' pages are gone. The pool and worker settings
+  # keep a full run from exhausting Redis connections or recycling the lone
+  # worker mid-run (see the comment in e2e.yml). A value already set wins.
+  export ENABLED_FEATURES="${ENABLED_FEATURES:-FLOW_BUILDER,EVALUATION,VIDEO_STUDIO}"
+  export REDIS_MAX_CONNECTIONS="${REDIS_MAX_CONNECTIONS:-500}"
+  export MAX_REQUESTS="${MAX_REQUESTS:-0}"
   # ADMIN_EMAIL / ADMIN_PASSWORD are already exported above, so compose picks
   # them up without an assignment prefix — which, in front of a function call,
   # would leak into the rest of the script instead of scoping to the call.

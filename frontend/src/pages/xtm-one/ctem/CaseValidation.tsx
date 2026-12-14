@@ -21,7 +21,7 @@ import { useWorkItems } from "@/hooks/api/useWorkItemApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
 import { GATE_CARD_STATUS_LABEL, latestGate } from "./case-gates";
-import { VALIDATION_GATE, autoPassReason, chosenOptionLabel, latestValidations, validationDecisionKey } from "./case-validation";
+import { VALIDATION_GATE, autoPassReason, chosenOptionLabel, latestValidations, untestedReasons, validationDecisionKey } from "./case-validation";
 import { CaseSectionReason, useHideEmptySection } from "./CaseSectionReason";
 import { CaseGateApplyingNotice, GateDecisionAnchor, useCaseGateApplying, useGateDecisionItem } from "./CaseGateDecision";
 import { recordGateAnswer } from "./gate-applying";
@@ -177,7 +177,8 @@ export function CaseValidation({
   const who = answered && gate ? ((gate.reason && personName?.(gate.reason)) || t_i18n("a person")) : null;
   // The scenario link, as the threat package's (#2468): only for an OpenAEV reader, only a safe URL.
   const scenarioHref = scenario && !scenario.restricted ? safeExternalUrl(scenario.url ?? undefined) : undefined;
-  const missing = scenario?.playable === false && typeof scenario.techniques_missing === "number" ? scenario.techniques_missing : null;
+  const untested = scenario?.playable === false ? untestedReasons(scenario, t_i18n) : [];
+  const missing = untested.length > 0 ? untested : null;
   const validating = caseState === "validating";
   const showNext = validating && Boolean(nextCheck?.due_at || stalledSince);
   if (useHideEmptySection(rows.length === 0 && !gate && !record && !scenario && !showNext, "openaev")) return null;
@@ -202,11 +203,17 @@ export function CaseValidation({
             )}
             {missing !== null && (
               <ToneBadge tone="yellow" icon={<CaseIcon name="triangle-alert" />} data-testid="ctem-case-scenario-not-playable">
-                {t_i18n("{total, plural, one {Not playable: {missing} of # technique has no payload} other {Not playable: {missing} of # techniques have no payload}}", {
-                  missing,
+                {t_i18n("{total, plural, one {Not playable: {playable} of # technique can run} other {Not playable: {playable} of # techniques can run}}", {
+                  playable: scenario.techniques_playable ?? 0,
                   total: scenario.techniques_total ?? 0,
                 })}
               </ToneBadge>
+            )}
+            {/* The reasons wrap under the short badge (#5355 UX r1): a long locale never pushes the badge past the card. */}
+            {missing !== null && (
+              <p className="basis-full min-w-0 break-words content-compact text-default-secondary" data-testid="ctem-case-scenario-untested-reasons">
+                {intl.formatList(missing, { type: "conjunction" })}
+              </p>
             )}
           </div>
         )}
@@ -268,7 +275,7 @@ export function CaseValidation({
         {waiting && !applying.applying && item && (
           <GateDecisionAnchor gate={VALIDATION_GATE}>
             <WorkItemDecisionCard item={item} inCase canAnswer={mayAnswerCaseGate(item, user, Boolean(isAdmin))}
-                readOnlyNote={t_i18n("Only an administrator or a member of a group with View and decide can answer this decision.")}
+                readOnlyNote={t_i18n("Only an administrator or a member of a group whose role carries Decide on CTEM cases can answer this decision.")}
                 onAnswered={open.refetch}
                 onAnswerSent={({ label }) => recordGateAnswer(item.id, label)}
               />

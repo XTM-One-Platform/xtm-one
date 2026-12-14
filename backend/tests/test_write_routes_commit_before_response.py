@@ -76,33 +76,45 @@ EXEMPTIONS: dict[str, tuple[frozenset[str], str]] = {
         "False either before writing anything or when its guarded UPDATE matched "
         "no row, and every cancel write sits on the True path, which commits",
     ),
-    "GET /api/v1/organization-context/pirs": (
-        frozenset({"app.integrations.providers.opencti._common._drop_dead_draft"}),
-        "the PIR picker's OpenCTI read: _drop_dead_draft marks the plain headers "
-        "dict _user_creds builds (setattr on a non-ORM object), never a row of "
-        "the request session",
+    "GET /api/v1/organization/pirs": (
+        frozenset(
+            {
+                "app.integrations.providers.opencti._common._drop_dead_draft",
+                "app.integrations.providers.opencti.draft_scope.count_draft_write",
+            }
+        ),
+        "the PIR picker's OpenCTI read: _drop_dead_draft and count_draft_write "
+        "(#5450) mark the plain headers dict _user_creds builds (setattr on a "
+        "non-ORM object), never a row of the request session",
     ),
-    # The draft and the rows previews plan on current_profile (#1543): a pydantic copy of the profile, never a row.
-    "POST /api/v1/organization-context/draft": (
-        frozenset({"app.services.organization_context_draft.merge_draft.<_fill>"}),
-        "merge_draft fills a model_copy of the OrganizationProfile current_profile answers "
-        "(a pydantic model, not an ORM row); the draft route saves nothing",
-    ),
-    "GET /api/v1/organization-context/syncs/{sync_id}/rows-preview": (
-        frozenset({"app.services.organization_context_sources.plan_rows"}),
+    # The rows preview plans on current_profile (#1543): a pydantic copy of the profile, never a row.
+    "GET /api/v1/inventory/syncs/{sync_id}/rows-preview": (
+        frozenset({"app.services.inventory.sources.plan_rows"}),
         "plan_rows edits a model_copy of the OrganizationProfile current_profile answers "
         "(a pydantic model, not an ORM row); the preview saves nothing",
     ),
-    "GET /api/v1/organization-context/sources/{source}/rows-preview": (
-        frozenset({"app.services.organization_context_sources.plan_rows"}),
+    "GET /api/v1/inventory/sources/{source}/rows-preview": (
+        frozenset({"app.services.inventory.sources.plan_rows"}),
         "plan_rows edits a model_copy of the OrganizationProfile current_profile answers "
         "(a pydantic model, not an ORM row); the preview saves nothing",
+    ),
+    # The suggested owners table (#5393) pages, counts and facets the owner rows of live subjects.
+    "GET /api/v1/inventory/assets/owners/unresolved": (
+        frozenset({"app.services.inventory.asset_owners.unresolved_owners"}),
+        "unresolved_owners executes the facet and page queries as with_only_columns() of the SELECT "
+        "_unresolved_query builds (the analysis does not track that value); the table writes nothing",
     ),
     # The import filter picker (#11886) lists the platform's values with the same read.
-    "GET /api/v1/organization-context/import/options": (
-        frozenset({"app.integrations.providers.opencti._common._drop_dead_draft"}),
-        "the import filter options' OpenCTI read: _drop_dead_draft marks the plain "
-        "headers dict _user_creds builds, never a row of the request session",
+    "GET /api/v1/inventory/import/options": (
+        frozenset(
+            {
+                "app.integrations.providers.opencti._common._drop_dead_draft",
+                "app.integrations.providers.opencti.draft_scope.count_draft_write",
+            }
+        ),
+        "the import filter options' OpenCTI read: _drop_dead_draft and "
+        "count_draft_write (#5450) mark the plain headers dict _user_creds "
+        "builds, never a row of the request session",
     ),
     # The Disable dialog's cascade preview (#122) counts what a deactivation would touch.
     "GET /api/v1/users/{user_id}/deactivation-preview": (
@@ -145,6 +157,19 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "member_of_disabled_group only reads (the AI-disabled groups and one membership "
         "row); the isolated form runs it under no_autoflush in a savepoint. Past the "
         "depth since the platform flow route (#4749) deepened the shared summaries"
+    ),
+    r"depth limit at (_read_asset_rows|_read_scope_ids) in app\.services\.ctem_case_versions\._read_newest_versions": (
+        "version reads only; reached past the depth since a case close records its side findings first "
+        "(#4994); the PATCH and bulk case routes commit after update_case before answering"
+    ),
+    r"depth limit at _waiting_on in app\.services\.ctem_case_delete\._waiting_items": (
+        "reads the items a case close cancels; past the depth since #4994; the case routes commit "
+        "after update_case before answering"
+    ),
+    r"depth limit at (home_fleet_defaults|person_of_work_item|resolve_declaration|units_of_ctem_case_item) in "
+    r"app\.services\.roi_records\.record_work_item_units": (
+        "the ROI units of a cancelled case item: reads, then rows added in the caller's transaction, "
+        "which the case routes commit after update_case before answering (past the depth since #4994)"
     ),
     r"db\.run_sync\(\) in app\.a2a\.hooks\.converge_exposures": (
         "the A2A exposure converge (#11786) adds exposures and notices on the caller's "

@@ -163,7 +163,7 @@ async def test_the_integration_route_refuses_before_the_dedup_cache(monkeypatch,
     ("provider", "pairs", "body"),
     [
         ("opencti", [], b'{"type":"create"}'),
-        ("opencti", [("X-OpenCTI-Token", SECRET.encode())], b'{"type":"create"}'),
+        ("opencti", [("X-Webhook-Token", SECRET.encode())], b'{"type":"create"}'),
         ("hubspot", [], b"[]"),
     ],
     ids=["generic", "opencti-token", "hubspot"],

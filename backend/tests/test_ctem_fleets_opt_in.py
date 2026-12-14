@@ -257,8 +257,8 @@ def _active_fleets(monkeypatch):
 
 async def test_allowlisted_automation_prompts_unchanged_with_fleets_active(monkeypatch):
     """(a) No organization block on any of the 14 allowlisted automations, F1 and F4 active."""
-    from app.services import organization_context as oc
     from app.services.fleet_runs import NO_FLEET, assignment_fleet_context
+    from app.services.organization import profile as oc
 
     _active_fleets(monkeypatch)
     for slug, name in sorted(ENABLED_BY_DEFAULT_ALLOWLIST):

@@ -103,6 +103,10 @@ async def _require_ctem_right(
 router.dependencies.append(Depends(_require_ctem_right))
 
 
+#: Why no attack surface pass ran when the organization context was never filled (#5020).
+NO_ORGANIZATION_SURFACE_REASON = "No organization context is set up, so the outside lens has no scope to read."
+
+
 async def _organization_id(db: AsyncSession) -> uuid.UUID:
     primary = await get_primary(db)
     if primary is None:
@@ -123,14 +127,25 @@ async def count_ctem_signals(
     stage nests in the one before it (``dev-docs/ctem-signals.md``). 422 on an unknown dimension.
     *recorded_since* keeps the signals created at or after it: the number tiles read their hourly
     buckets over the last 7 days only, never the whole history.
+
+    No primary organization (the organization context is optional, #5020): every signal belongs
+    to one, so none exists yet and the answer is an empty count, never a 404 the home cards would
+    show as a failed read. An unknown dimension still answers 422.
     """
     _require_xtm_one()
-    organization_id = await _organization_id(db)
+    primary = await get_primary(db)
+    if primary is None:
+        unknown = [d for d in group_by if d not in signals.COUNT_DIMENSIONS]
+        if unknown or not group_by:
+            raise HTTPException(
+                status_code=422, detail=f"group_by takes one or more of: {', '.join(signals.COUNT_DIMENSIONS)}"
+            )
+        return {"total": 0, "group_by": list(dict.fromkeys(group_by)), "rows": []}
     reader = await _reader(db, user)
     try:
         total, rows = await signals.count_signals(
             db,
-            organization_id=organization_id,
+            organization_id=primary.id,
             recorded_by=reader,
             group_by=group_by,
             recorded_since=recorded_since,
@@ -207,9 +222,12 @@ class SignalSourceEnable(BaseModel):
 @router.get("/sources")
 async def list_ctem_signal_sources(
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_admin),
+    user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     """The platform signal sources XTM One provisions, with switch, run-as, status and reason (#2434).
+
+    Read by every CTEM right (the router's dependency, #5130): a viewer sees the configuration read only;
+    the switches stay administrator routes. No credential is in the row.
 
     One row per provisioned ``(provider, kind)`` and connected integration of
     that provider; a source never switched on reads ``off``.
@@ -412,9 +430,9 @@ def _with_url(item: dict[str, Any]) -> dict[str, Any]:
 @router.get("/webhook-sources")
 async def list_ctem_webhook_sources(
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_admin),
+    user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """The generic signed webhook sources of the trigger paths (#2506), never their secrets."""
+    """The generic signed webhook sources of the trigger paths (#2506), never their secrets; every CTEM right (#5130)."""
     _require_xtm_one()
     from app.services import ctem_webhook_sources as webhook_sources
 
@@ -552,9 +570,9 @@ def _routes_of(body: SignalRoutesChange) -> list[Any]:
 @router.get("/routes")
 async def list_ctem_signal_routes(
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_admin),
+    user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """The explicit signal routes of the organization (#4686), who wrote each and when.
+    """The explicit signal routes of the organization (#4686), who wrote each and when; every CTEM right (#5130).
 
     No recording point reads them yet: until the routes take over from the exclusion lists, this
     is the routing being built, not the one in force.
@@ -562,7 +580,11 @@ async def list_ctem_signal_routes(
     _require_xtm_one()
     from app.services import ctem_signal_route_store as store
 
-    return {"routes": await store.list_rows(db, await _organization_id(db))}
+    primary = await get_primary(db)
+    if primary is None:
+        # No organization context (optional, #5020): no route exists yet.
+        return {"routes": []}
+    return {"routes": await store.list_rows(db, primary.id)}
 
 
 @router.post("/routes")
@@ -644,9 +666,9 @@ def _refs_of(body: AddedSourcesChange) -> list[Any]:
 
 @router.get("/added-sources/catalog")
 async def ctem_added_source_catalog(
-    user: User = Depends(require_admin),
+    user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """The providers that produce signals (#4686): their sources and the paths each can feed, the suggested ones."""
+    """The providers that produce signals (#4686): their sources and the paths each can feed; every CTEM right (#5130)."""
     _require_xtm_one()
     from app.services import ctem_added_sources as added
 
@@ -665,9 +687,11 @@ async def list_ctem_added_sources(
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_admin),
+    user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     """One page of the signal sources a person added (#4686), searched, filtered and sorted on the server.
+
+    Every CTEM right reads it (#5130); adding, pausing, resuming and removing stay administrator routes.
 
     ``provider`` may repeat (the Provider filter is multi-select); ``integration_id`` with one ``provider``
     reads one source (its page). Each row carries the paths it feeds, its
@@ -679,9 +703,13 @@ async def list_ctem_added_sources(
     _require_xtm_one()
     from app.services import ctem_added_sources as added
 
+    primary = await get_primary(db)
+    if primary is None:
+        # No organization context (optional, #5020): no source was added yet.
+        return {"total": 0, "offset": offset, "limit": limit, "sources": []}
     return await added.list_sources(
         db,
-        await _organization_id(db),
+        primary.id,
         q=q,
         providers=[p[:40] for p in provider],
         integration_id=integration_id,
@@ -1238,7 +1266,11 @@ async def list_attack_surface_passes(
     _require_xtm_one()
     from app.services import ctem_attack_surface as surface
 
-    organization_id = await _organization_id(db)
+    primary = await get_primary(db)
+    if primary is None:
+        # No organization context (optional, #5020): no scope, so no pass ran.
+        return {"passes": [], "why_empty": NO_ORGANIZATION_SURFACE_REASON}
+    organization_id = primary.id
     rows = await surface.list_passes(db, organization_id, limit=limit)
     answer: dict[str, Any] = {"passes": [surface.pass_to_dict(r) for r in rows]}
     if not rows:
@@ -1669,61 +1701,6 @@ async def add_ctem_signals_to_inventory(
         raise HTTPException(status_code=422, detail=str(exc)) from None
     await db.commit()
     return {"matched": len(rows), **result}
-
-
-#: The scope gate outcomes a scope proposal answers: the subject's criticality was known and below the threshold.
-SCOPE_PROPOSAL_CODES = frozenset({"below_scope_threshold"})
-
-
-@router.post("/{signal_id}/propose-scope")
-async def propose_ctem_signal_scope(
-    signal_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
-) -> dict[str, Any]:
-    """Propose to lower the scope threshold to this watchlisted signal's criticality (CTEM-30, #937).
-
-    Stores one organization context proposal and nothing else: the profile
-    changes only when an administrator accepts it in Settings > Organization.
-    It is a suggestion, never a gate. 404 for a signal the caller cannot read,
-    409 when the signal is not on the watchlist below the threshold.
-    """
-    _require_xtm_one()
-    from app.services import organization_context_proposals as proposals
-
-    row = await signals.get_signal(
-        db, signal_id, organization_id=await _organization_id(db), recorded_by=await _writer(db, user)
-    )
-    if row is None:
-        raise HTTPException(status_code=404, detail="No such signal")
-    decision = row.decision or {}
-    criticality = ((decision.get("scope") or {}).get("criticality")) or ""
-    if row.state != "watchlist" or decision.get("reason_code") not in SCOPE_PROPOSAL_CODES or not criticality:
-        raise HTTPException(
-            status_code=409, detail="Only a watchlisted signal below the scope threshold can propose a scope change"
-        )
-    label = row.subject_label or row.subject_ref
-    try:
-        proposal = await proposals.propose(
-            db,
-            author_user_id=user.id,
-            changes=[
-                {
-                    "field": "prioritization_policy.scope_min_criticality",
-                    "value": criticality,
-                    "basis": f"Watchlisted CTEM signal on {label}: criticality {criticality} below the scope threshold",
-                }
-            ],
-        )
-    except proposals.ProposalError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    await db.commit()
-    return {
-        "proposal_id": str(proposal.id),
-        "status": proposal.status,
-        "field": "prioritization_policy.scope_min_criticality",
-        "value": criticality,
-    }
 
 
 @router.get("/{signal_id}/primary-assets/{primary_asset}/supporting-assets")

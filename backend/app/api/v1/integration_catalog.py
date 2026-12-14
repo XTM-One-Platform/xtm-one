@@ -547,15 +547,14 @@ _A2A_SEND_INSTANCE_IDENTITY_OPTIONS = [
 # everything else is refused (see ``app.a2a.protocol``). Shared by BOTH A2A
 # providers: the operations belong to the protocol, not to either credential
 # mechanism, so a partner reads the same surface whichever it authenticates
-# with. Named by their v0.3 spelling with the v1.0 alias in the description,
-# because both are served and the method name decides the response dialect.
+# with. Named by their v1.0 method name, the only vocabulary served (#5257).
 # ``write`` marks the two that change platform state (a submission starts a
 # billable run; a cancel stops one).
 _A2A_OPERATIONS = [
     {
-        "name": "message/send",
+        "name": "SendMessage",
         "description": (
-            "v1.0: SendMessage — submit a task. Runs the agent as "
+            "Submit a task. Runs the agent as "
             "the exposure's run-as user and returns the task id. "
             "Deduplicated per (client, message id), so a retry never "
             "starts a second run."
@@ -563,27 +562,27 @@ _A2A_OPERATIONS = [
         "tool_type": "write",
     },
     {
-        "name": "tasks/get",
+        "name": "GetTask",
         "description": (
-            "v1.0: GetTask — poll one task's state and artifacts. "
+            "Poll one task's state and artifacts. "
             "Scoped to the calling registration: a partner can never "
             "read another's task."
         ),
         "tool_type": "read",
     },
     {
-        "name": "tasks/cancel",
+        "name": "CancelTask",
         "description": (
-            "v1.0: CancelTask — request cancellation of the "
+            "Request cancellation of the "
             "underlying run. Crosses replicas, so it works even when "
             "the request lands away from the executing worker."
         ),
         "tool_type": "write",
     },
     {
-        "name": "tasks/pushNotificationConfig/set",
+        "name": "CreateTaskPushNotificationConfig",
         "description": (
-            "v1.0: CreateTaskPushNotificationConfig — register where to "
+            "Register where to "
             "be told this task finished, instead of polling for it. "
             "The credential is encrypted at rest and delivery is "
             "bounded; polling remains the floor under it."
@@ -591,18 +590,18 @@ _A2A_OPERATIONS = [
         "tool_type": "write",
     },
     {
-        "name": "tasks/pushNotificationConfig/get",
-        "description": "v1.0: GetTaskPushNotificationConfig — read one registered callback.",
+        "name": "GetTaskPushNotificationConfig",
+        "description": "Read one registered callback.",
         "tool_type": "read",
     },
     {
-        "name": "tasks/pushNotificationConfig/list",
-        "description": "v1.0: ListTaskPushNotificationConfigs — every callback on one task.",
+        "name": "ListTaskPushNotificationConfigs",
+        "description": "Every callback on one task.",
         "tool_type": "read",
     },
     {
-        "name": "tasks/pushNotificationConfig/delete",
-        "description": "v1.0: DeleteTaskPushNotificationConfig — stop being told.",
+        "name": "DeleteTaskPushNotificationConfig",
+        "description": "Stop being told.",
         "tool_type": "write",
     },
 ]
@@ -7061,7 +7060,7 @@ PROVIDER_CATALOG = {
         "fields": ["api_key"],
         "extra_fields": {
             "base_url": "OpenCTI instance URL (e.g. https://opencti.mycompany.com)",
-            "webhook_secret": "Webhook secret (needed for OpenCTI events; OpenCTI sends it as X-OpenCTI-Token)",
+            "webhook_secret": "Webhook secret (needed for OpenCTI events; OpenCTI sends it as X-Webhook-Token)",
             "live_writes": "Live writes (knowledge changes skip the draft and its human review)",
         },
         # Off unless an admin picks "on": agents then write knowledge to the live
@@ -11404,9 +11403,8 @@ _URL_DUMMY_PROVIDERS = {
     # builders return no tools.
     "recorded_future",
     "thehive",
-    # Channel bots: Teams' token is tenant_id||client_id||client_secret (the
-    # legacy two-part form is accepted), WhatsApp's phone_number_id||token.
-    "teams_bot",
+    # Channel bots: WhatsApp's token is phone_number_id||token (Teams' three
+    # parts are in _SHAPED_DUMMIES).
     "whatsapp_bot",
     # WhatsApp's integration token is phone_number_id||access_token, like its bot.
     "whatsapp",
@@ -11448,6 +11446,9 @@ _SHAPED_DUMMIES: dict[str, str] = {
     "prisma_cloud": "https://dummy.example.com||__dummy__||__dummy__",
     # Zscaler's token is vanity_domain||cloud||customer_id||client_id||client_secret.
     "zscaler": "dummy||||__dummy__||__dummy__||__dummy__",
+    # Teams bot's token is tenant_id||client_id||client_secret (an empty tenant
+    # reads the botframework.com endpoint; the two-part form is refused).
+    "teams_bot": "||__dummy__||__dummy__",
 }
 
 # Sentinel needs a 6-part compound token (tenant||client_id||secret||sub||rg||ws)

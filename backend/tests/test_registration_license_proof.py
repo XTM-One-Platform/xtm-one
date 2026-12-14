@@ -328,8 +328,6 @@ def register(monkeypatch, pki):
         ("opencrq", None, {"opencrq_ids": ["instance-1"]}, False, []),
         ("opencrq", "instance-1", {"opencti_ids": ["global"]}, False, []),
         # Legacy identifiers read their product's sub-license.
-        ("openbas", "instance-1", {"openaev_ids": ["instance-1"]}, False, ["xtm_sublicense"]),
-        ("opengrc", "instance-1", {"opencrq_ids": ["instance-1"]}, False, ["xtm_sublicense"]),
         # The platform's own license: nothing to prove from XTM One.
         ("opencrq", "instance-1", None, True, ["platform_license"]),
         ("opencrq", "instance-1", {"opencrq_ids": ["instance-2"]}, True, ["platform_license"]),
@@ -358,9 +356,7 @@ def test_the_proof_travels_exactly_when_the_xtm_sub_license_grants_ee(
 
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["platform_identifier"] == platform_api._canonical_platform_identifier(
-        identifier
-    )
+    assert body["platform_identifier"] == identifier
     assert body["ee_sources"] == expected_sources
     # Unchanged for older products: the platform's own license OR the XTM
     # sub-license, the rule ``ee_enabled`` followed before the proof existed.
@@ -1012,25 +1008,16 @@ def test_a_published_default_heartbeat_takes_only_a_global_first_license_without
     assert body["ee_sources"] == (["platform_license"] if recorded else [])
 
 
-def test_a_published_default_heartbeat_reads_the_stored_license_under_the_registered_identifier(
-    register, pki, monkeypatch
-):
-    """Mid-rename, a platform still sending the old identifier keeps the license an upgraded one recorded.
-
-    The legacy identifier only accepts the legacy product OID, while the one
-    the registration is stored under accepts both (``PRODUCT_CA_CERTS``).
-    """
+def test_a_heartbeat_under_a_former_identifier_is_refused(register, pki, monkeypatch):
+    """No translation of ``opengrc`` (#5257): the registration is refused, the stored license untouched."""
     monkeypatch.setattr(settings, "platform_registration_token", PUBLISHED_DEFAULT_REGISTRATION_TOKEN)
-    monkeypatch.setitem(plv.PRODUCT_CA_CERTS, "opencrq", (pki.product.pem, ("opencrq", "opengrc")))
-    monkeypatch.setitem(plv.PRODUCT_CA_CERTS, "opengrc", (pki.product.pem, ("opengrc",)))
     stored = _product_license(pki)
     existing = _licensed_registration(stored)
 
-    body = register(existing=existing, identifier="opengrc", token=PUBLISHED_DEFAULT_REGISTRATION_TOKEN).json()
+    response = register(existing=existing, identifier="opengrc", token=PUBLISHED_DEFAULT_REGISTRATION_TOKEN)
 
-    assert (existing.license_validated, existing.contract) == (True, "EE")
+    assert response.status_code == 422
     assert _stored_pem(existing) == stored
-    assert body["ee_sources"] == ["platform_license"]
 
 
 def test_a_published_default_heartbeat_takes_a_new_holders_license_once_the_stored_one_lapsed(

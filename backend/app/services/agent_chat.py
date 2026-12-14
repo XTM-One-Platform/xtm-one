@@ -143,6 +143,7 @@ from app.tools.base import (
     ToolCall,
     ToolDefinition,
     ToolResult,
+    finalizing_after,
     inlined_user_message_file_ids,
 )
 
@@ -947,15 +948,45 @@ async def _load_pipeline_tool_unbound(
             defs, executor = build_fimi_analytics_composite()
             return (defs, executor) if defs else None
         if tool_name == "ctem_relevance_score":
-            from app.services.builtin_tools.ctem_relevance import build_ctem_relevance_score_tool
+            from app.services.builtin_tools.ctem_relevance import build_ctem_relevance_score_tool, search_bound
 
-            defs, executor = build_ctem_relevance_score_tool()
+            # A bound Search engine makes the web KEV check mandatory (#5344).
+            defs, executor = build_ctem_relevance_score_tool(
+                search=search_bound(getattr(agent, "integration_bindings", None))
+            )
             return (defs, executor) if defs else None
         logger.warning("Pipeline: unsupported builtin tool '%s'", tool_name)
         return None
 
     logger.warning("Pipeline: unknown tool source '%s'", source)
     return None
+
+
+def _turn_tool_call_names(messages: list[ChatMessage], trace_ctx: dict[str, Any] | None) -> list[str]:
+    """The tool calls of a turn, one name per call, for its FINALIZE step (#5381).
+
+    Read from the turn's log and from its trace's ledger, each name counted the
+    larger number of times the two hold it: a compaction or a prune may have
+    dropped calls from the log, and a turn with no trace has only its log.
+    """
+    from collections import Counter
+
+    logged: Counter[str] = Counter(
+        call.name for message in messages for call in (message.tool_calls or []) if getattr(call, "name", None)
+    )
+    traced: Counter[str] = Counter()
+    try:
+        traced.update(
+            str(call.get("name") or "")
+            for call in ledger_from_trace(trace_ctx).get("calls") or []
+            if call.get("kind") == "tool" and call.get("name")
+        )
+    except Exception:  # the ledger is a second witness: an unreadable one leaves the log's count
+        logger.warning("Pipeline FINALIZE: the turn's ledger was not read", exc_info=True)
+    names: list[str] = []
+    for name in dict.fromkeys([*logged, *traced]):
+        names.extend([name] * max(logged[name], traced[name]))
+    return names
 
 
 def _build_native_structured_output(
@@ -1514,13 +1545,13 @@ def _add_platform_builder_tools(
     account (``owner_writing``) gets them as in a chat with the agent.
     *caller_is_admin*: the person the turn acts for is an administrator. A
     function of the platform group only an administrator may run
-    (``builtin_tool_aliases.PLATFORM_ADMIN_FUNCTIONS``) is wired for them
+    (``builtin_tool_wiring.PLATFORM_ADMIN_FUNCTIONS``) is wired for them
     alone (Sam's decision 2): anyone else is never offered it.
     *agent_id*: the agent the turn runs, which the improvement tools compare
     with the Platform Health principal's own. *run_id*: the delegated run the turn
     works in, whose Platform Health cycle books what the Platform Health tools spend.
     """
-    from app.services.builtin_tool_aliases import caller_may_run
+    from app.services.builtin_tool_wiring import caller_may_run
     from app.services.health.identity import health_acts_alone
 
     actor_id, read_only = _platform_builder_actor(user_id)
@@ -2952,7 +2983,7 @@ async def run_agent_chat(
             async with _adopt_session() as _sdb:
                 _run = (
                     await _sdb.execute(
-                        select(AssignmentRun).where(AssignmentRun.id == run_uuid).with_for_update()
+                        select(AssignmentRun).where(AssignmentRun.id == run_uuid).with_for_update(key_share=True)
                     )
                 ).scalar_one_or_none()
                 if _run is None or not adoptable_parent_run(
@@ -3516,7 +3547,7 @@ async def run_agent_chat(
         # The organization summary opens the prompt when the cascade agent >
         # platform resolves on (#11533): every chat turn, any channel, a
         # sub-agent, handover or background copy alike.
-        from app.services.organization_context_injection import organization_summary_for
+        from app.services.organization.injection import organization_summary_for
 
         _organization_summary = await organization_summary_for(db, agent=agent)
         if _organization_summary:
@@ -4703,11 +4734,10 @@ async def run_agent_chat(
         from app.services.builtin_tools import ensure_deck_tools
 
         agent_builtin_tool_ids = ensure_deck_tools(agent_builtin_tool_ids)
-        # A merged group wires under the ids it had before the merge, and a
-        # former id under its group (``builtin_tool_aliases``).
-        from app.services.builtin_tool_aliases import runtime_builtin_tool_ids
+        # A group wired function by function adds its sub-suite keys (``builtin_tool_wiring``).
+        from app.services.builtin_tool_wiring import builtin_wiring_keys
 
-        agent_builtin_tool_ids = runtime_builtin_tool_ids(
+        agent_builtin_tool_ids = builtin_wiring_keys(
             agent_builtin_tool_ids, getattr(agent, "builtin_allowed_tools", None)
         )
         if getattr(agent, "is_sandbox", False):
@@ -4944,7 +4974,7 @@ async def run_agent_chat(
             # and scopes from it and names what is not filled (#8987); an
             # agent whose organization context is explicitly off has none (#11533).
             from app.services.builtin_tools import build_organization_context_tool
-            from app.services.organization_context_injection import tools_enabled_for
+            from app.services.organization.injection import tools_enabled_for
 
             if tools_enabled_for(agent=agent):
                 # The person the turn acts for scopes the enterprise knowledge passages (#11543).
@@ -4955,42 +4985,33 @@ async def run_agent_chat(
                         agent=agent,
                     )
                 )
-            # The write-proposal tool of the profile (#9484, S-a2): the CTEM
-            # Assistant and Platform Health, for an administrator only; it
-            # stores a pending proposal and never writes the profile.
-            from app.services.builtin_tools import build_organization_proposal_tool, offers_organization_proposals
-
             _caller_admin = bool(getattr(user_record, "is_admin", False))
-            if offers_organization_proposals(agent.slug, is_builtin=agent.is_builtin, caller_is_admin=_caller_admin):
-                composite.add_tools(
-                    *build_organization_proposal_tool(
-                        user_id=user_id,
-                        caller_is_admin=_caller_admin,
-                        conversation_id=str(conversation_id) if conversation_id else None,
-                    )
-                )
-            # The organization profile write group (#11594): bound to the
-            # agent by an administrator, wired only when the verified caller
-            # of this turn is an administrator; each executor checks again.
-            from app.services.builtin_tools import (
-                build_organization_context_write_tools,
-                offers_organization_context_write,
-            )
+            # The profile writes ride with the company context checkbox (#5222): update_organization
+            # for every agent it is on for, refused per call unless the person is an administrator.
+            from app.services.builtin_tools import build_company_context_write_tools
 
-            if offers_organization_context_write(
-                agent_builtin_tool_ids, acting_user_id=user_id, acting_is_admin=_caller_admin
-            ):
+            if tools_enabled_for(agent=agent) and user_id and not is_anonymous_user:
                 composite.add_tools(
-                    *build_organization_context_write_tools(
+                    *build_company_context_write_tools(
                         user_id=user_id,
                         caller_is_admin=_caller_admin,
                         agent_name=agent.name,
                         conversation_id=str(conversation_id) if conversation_id else None,
-                        include_proposal=not offers_organization_proposals(
-                            agent.slug, is_builtin=agent.is_builtin, caller_is_admin=_caller_admin
-                        ),
                     )
                 )
+            # The "Inventory and findings" tile (#5222): reads, summary, findings and writes, each
+            # checked per call (the writes for an administrator).
+            from app.services.builtin_tools import inventory_tile_tools_for
+
+            _inventory_tile = inventory_tile_tools_for(
+                agent_builtin_tool_ids,
+                user_id=None if is_anonymous_user else user_id,
+                caller_is_admin=_caller_admin,
+                agent_name=agent.name,
+                conversation_id=str(conversation_id) if conversation_id else None,
+            )
+            if _inventory_tile is not None:
+                composite.add_tools(*_inventory_tile)
             # User and group administration (#250): the same rule, bound by an
             # administrator, wired for an administrator's turn; each executor checks again.
             from app.services.builtin_tools import build_user_admin_tools, offers_user_admin
@@ -5000,7 +5021,7 @@ async def run_agent_chat(
                     *build_user_admin_tools(user_id=user_id, caller_is_admin=_caller_admin, agent_name=agent.name)
                 )
             # No CTEM tool of any kind for a person with no CTEM right (#2441): the
-            # built-in CTEM agents' tools and the ctem group (former ctem_read / ctem_repair ids, #2443).
+            # built-in CTEM agents' tools and the ctem group (#2443).
             from app.services import ctem_access as _ctem_access
 
             _ctem_ok = await _ctem_access.wires_ctem(user_id)
@@ -5016,11 +5037,15 @@ async def run_agent_chat(
             if _ctem_ok and offers_ctem_signal_tools(agent.slug, is_builtin=agent.is_builtin):
                 composite.add_tools(*build_ctem_signal_tools(user_id=user_id))
             # The CTEM group (#1748): the signal and case tools on any agent, the owner's rights.
-            from app.services.builtin_tools import ctem_tools_for
+            # One call per tile (#5222): ctem (cases) and signals.
+            from app.services.builtin_tools import CTEM_GROUP, SIGNALS_GROUP, ctem_tools_for
 
-            ctem_group = ctem_tools_for(agent, agent_builtin_tool_ids, user_id=user_id) if _ctem_ok else None
-            if ctem_group is not None:
-                composite.add_tools(*ctem_group)
+            for _tile in (SIGNALS_GROUP, CTEM_GROUP):
+                ctem_group = (
+                    ctem_tools_for(agent, agent_builtin_tool_ids, user_id=user_id, group=_tile) if _ctem_ok else None
+                )
+                if ctem_group is not None:
+                    composite.add_tools(*ctem_group)
             # The attack surface passes read (#1778, #2443): the CTEM case agents not bound to ctem.
             from app.services.builtin_tools import ctem_repair_tools_for
 
@@ -5030,14 +5055,8 @@ async def run_agent_chat(
             # The learned skill (#914): a built-in agent records durable lessons.
             from app.services.builtin_tools import build_learned_lesson_tool, offers_learned_lesson_tool
 
-            if offers_learned_lesson_tool(is_builtin=agent.is_builtin):
+            if await offers_learned_lesson_tool(is_builtin=agent.is_builtin, agent=agent):
                 composite.add_tools(*build_learned_lesson_tool(agent_id=str(agent.id), user_id=user_id))
-            # The onboarding interview of the profile (#11224): an
-            # administrator's turn only, the profile API being admin-only.
-            if _caller_admin:
-                from app.services.builtin_tools import build_organization_onboarding_tool
-
-                composite.add_tools(*build_organization_onboarding_tool(user_id=user_id, caller_is_admin=True))
             # The agent accounts it operates for the person asking:
             # for them alone, under the same conditions.
             await _add_own_account_tools(composite, db, user_id, agent, agent_builtin_tool_ids)
@@ -6972,6 +6991,23 @@ async def run_agent_chat(
                     "and synthesize it into your answer. Summarize in natural "
                     "language; don't dump raw JSON unless asked."
                 )
+
+        # --- Task-result readers of a consulted turn (#5454) ---
+        # A consulted peer starts no background task (its turn offers consult
+        # only), but its records may point at a task its agent spawned in
+        # another turn ("artefact in task ID"). It READS that task with the
+        # same three tools, scoped to the identity the chain runs as, instead
+        # of answering that it does not hold the artefact. A turn that already
+        # holds the spawning toolset (a one-off consult of an owned agent) has
+        # them.
+        if (
+            (handover_context or {}).get("type") == "consult"
+            and _delegation_user_id is not None
+            and composite.get_tool_definition("get_full_task_result") is None
+        ):
+            from app.services.builtin_tools import build_task_result_reader_tools
+
+            composite.add_tools(*build_task_result_reader_tools(db, _delegation_user_id, str(agent.id)))
 
         # ── Prompt injection scan (logging, not blocking) ────────────
         from app.services.prompt_guard import scan_user_input
@@ -9026,7 +9062,9 @@ async def run_agent_chat(
                                     "source": "pipeline",
                                 }
                             )
-                        _fin_result = await _fin_exec.execute_tool(_fin_call)
+                        # The step reads what the turn really called (#5381).
+                        with finalizing_after(_turn_tool_call_names(messages, trace_ctx)):
+                            _fin_result = await _fin_exec.execute_tool(_fin_call)
                         if _effective_on_event:
                             await _effective_on_event(
                                 {

@@ -200,26 +200,6 @@ TYPE_TO_VIEW: dict[str, str | None] = {value: key for key, value in VIEW_TO_TYPE
 #: The validation views (``outcomes`` data).
 OUTCOME_TYPES: tuple[str, ...] = tuple(VIEW_TO_TYPE[view] for view in ("outcomematrix", "pathgraph", "exposureconsole", "scoregauge", "ringgauge", "domaincards"))
 
-#: Validation views XTM One drew before it reproduced its modules' own, and the view each became
-#: (a stored definition is upgraded on read, :func:`upgrade`). A platform widget takes the view its
-#: module draws it with when that is one of the replacements (an attack path drawn as a grid
-#: becomes a path graph).
-LEGACY_TYPES: dict[str, str] = {
-    "xtm.validationgates": "xtm.exposureconsole",
-    "xtm.exposuregauge": "xtm.scoregauge",
-    "xtm.resiliencerings": "xtm.ringgauge",
-    "xtm.outcomecards": "xtm.domaincards",
-    "xtm.outcomegrid": "xtm.outcomematrix",
-}
-#: The same views as a version 1 platform widget names them.
-LEGACY_VIEWS: dict[str, str] = {
-    "gates": "xtm.validationgates",
-    "exposure": "xtm.exposuregauge",
-    "resilience": "xtm.resiliencerings",
-    "outcomecards": "xtm.outcomecards",
-    "outcomegrid": "xtm.outcomegrid",
-}
-
 FIRST_LAYOUT = "layout_1"
 
 
@@ -1226,45 +1206,11 @@ def _structure(widgets: list[dict]) -> list[dict]:
     return [{"item": w["id"], "type": "block", "position": dict(w["layout"])} for w in widgets]
 
 
-def _replacement(viz_type: str, source: object) -> str:
-    """The view a legacy validation view became: its module's own for a platform widget, when the
-    module draws it with a validation view, else the legacy view's replacement."""
-    if isinstance(source, dict) and source.get("type") == "platform":
-        from app.services.dashboard_platform import NativeError, check_native
-
-        options = source.get("options") if isinstance(source.get("options"), dict) else {}
-        try:
-            preferred = VIEW_TO_TYPE.get(check_native(str(options.get("source")), options.get("native")).preferred_view)
-        except (NativeError, TypeError, ValueError, KeyError, AttributeError):
-            preferred = None
-        if preferred in OUTCOME_TYPES:
-            return preferred
-    return LEGACY_TYPES[viz_type]
-
-
-def _upgrade_types(definition: dict) -> dict:
-    """*definition* with every legacy validation view (:data:`LEGACY_TYPES`) drawn by its replacement."""
-    visualizations = definition.get("visualizations")
-    sources = definition.get("dataSources") if isinstance(definition.get("dataSources"), dict) else {}
-    for viz in visualizations.values() if isinstance(visualizations, dict) else []:
-        if isinstance(viz, dict) and viz.get("type") in LEGACY_TYPES:
-            primary = (viz.get("dataSources") or {}).get("primary") if isinstance(viz.get("dataSources"), dict) else None
-            viz["type"] = _replacement(viz["type"], sources.get(primary) if isinstance(primary, str) else None)
-    defaults = (definition.get("defaults") or {}).get("visualizations") if isinstance(definition.get("defaults"), dict) else None
-    if isinstance(defaults, dict):
-        for legacy, replacement in LEGACY_TYPES.items():
-            if legacy in defaults:
-                moved = defaults.pop(legacy)
-                defaults.setdefault(replacement, moved)
-    return definition
-
-
 def upgrade(spec: object) -> dict:
     """A stored dashboard as the working definition: a version 2 one as it is, a manifest (version 3,
     ``dashboard_native``) read back, a version 1 one converted.
 
-    A legacy validation view becomes its replacement (:data:`LEGACY_TYPES`). Never
-    validates: what was stored is read; a write validates what it writes.
+    Never validates: what was stored is read; a write validates what it writes.
     """
     from app.services.dashboard_native import is_native
 
@@ -1272,18 +1218,15 @@ def upgrade(spec: object) -> dict:
         from app.services.dashboard_native import NativeFormatError, from_native
 
         try:
-            return _upgrade_types(from_native(spec))  # type: ignore[arg-type]
+            return from_native(spec)  # type: ignore[arg-type]
         except NativeFormatError as exc:
             # Only XTM One writes a stored manifest; one it cannot read is shown empty, never a crash of the page.
             logger.error("A stored dashboard manifest could not be read: %s", exc)
             return {**upgrade({}), "title": str((spec.get("x_xtm_one") or {}).get("title") or "Dashboard")}  # type: ignore[union-attr]
     if is_definition(spec):
-        return _upgrade_types(copy.deepcopy(spec))  # type: ignore[arg-type]
+        return copy.deepcopy(spec)  # type: ignore[arg-type]
     spec = spec if isinstance(spec, dict) else {}
     widgets = fill_layouts([dict(w) for w in spec.get("widgets") or [] if isinstance(w, dict) and w.get("id")])
-    for widget in widgets:
-        if widget.get("view") in LEGACY_VIEWS:
-            widget["view"] = TYPE_TO_VIEW[_replacement(LEGACY_VIEWS[widget["view"]], {"type": "platform", "options": widget})]
     data_sources: dict = {}
     visualizations: dict = {}
     for widget in widgets:

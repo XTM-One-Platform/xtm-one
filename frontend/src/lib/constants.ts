@@ -226,6 +226,8 @@ export const TRIGGER_ICONS: Record<string, React.ElementType> = {
   platform_event: Radio,
   // The CTEM signal tile of the trigger picker (#1409), a platform_event trigger underneath.
   ctem_signal: Radar,
+  // The CTEM case tile of the trigger picker (#5222), a platform_event trigger on the ctem_case.* events.
+  ctem_case: Briefcase,
 };
 
 export const TRIGGER_LABELS: Record<string, string> = {
@@ -236,7 +238,18 @@ export const TRIGGER_LABELS: Record<string, string> = {
   work_item: "Work item",
   platform_event: "Platform event",
   ctem_signal: "CTEM signal",
+  ctem_case: "CTEM case",
   followup: "Follow-up",
+};
+
+/**
+ * The label of each tile of the trigger picker (the assignment form and the trigger card, #5222):
+ * a noun with a capital in every locale, never the raw trigger type.
+ */
+export const TRIGGER_TILE_LABELS: Record<string, string> = {
+  ...TRIGGER_LABELS,
+  schedule: "Schedule",
+  integration_event: "Event",
 };
 
 // ── Cron helpers ────────────────────────────────────────────────────────────
@@ -1199,7 +1212,6 @@ const AUDIT_ENTITY_LABELS = {
   agent_account: "Agent account",
   agent_config_version: "Agent config version",
   agent_delegations: "Agent delegations",
-  agent_group: "Flow", // legacy alias for historical audit entries
   agent_memory: "Agent memory",
   agent_persona_version: "Persona version",
   agent_skill: "Agent skill",
@@ -1211,9 +1223,6 @@ const AUDIT_ENTITY_LABELS = {
   browser_profile: "Browser profile",
   channel_bot: "Channel Bot",
   chat_tool_calls: "Chat tool calls",
-  concierge_cycle: "Platform Health cycle", // legacy alias for historical audit entries
-  concierge_pet: "Platform Health pet", // legacy alias for historical audit entries
-  concierge_settings: "Platform Health settings", // legacy alias for historical audit entries
   health_cycle: "Platform Health cycle",
   health_pet: "Platform Health pet",
   health_settings: "Platform Health settings",
@@ -2534,6 +2543,21 @@ export const VIDEO_SHARE_PERMISSION_DESCRIPTIONS = {
   config: "Also edit, render and share it, here or through their own assistant",
 } as const;
 /**
+ * The two tiers of a chat artifact grant (#5194): `read_only` opens, copies and
+ * exports every version; `config` also saves new versions. Mirrors
+ * `file_access.shared_artifact_permission` and `chat_artifacts.may_edit_artifact`.
+ * @i18n-keys
+ */
+export const ARTIFACT_SHARE_PERMISSION_LABELS = {
+  read_only: "Can view",
+  config: "Can edit",
+} as const;
+/** What each tier lets an artifact's grantee do, translated where the picker renders it. @i18n-keys */
+export const ARTIFACT_SHARE_PERMISSION_DESCRIPTIONS = {
+  read_only: "Open, copy and export every version",
+  config: "Also save new versions",
+} as const;
+/**
  * The same two tiers, said for a workspace: a `config` grantee may
  * FILE conversations into it - their agents then write its work items and
  * shared state - which a `read_only` one may not.
@@ -2680,8 +2704,8 @@ export const CTEM_PRIORITY_CONFIG: Record<string, { label: string; tone: HotTone
 };
 
 /** Products that feed the CTEM command center. OpenCRQ is registration-driven
- *  like the others (the Filigran license carries `sub_licenses.opencrq_ids`); its
- *  dashboard pill shows a "Soon" placeholder only until an instance registers.
+ *  like the others (the Filigran license carries `sub_licenses.opencrq_ids`) and
+ *  generally available: its pill is the same Connect / connected pill (#5185).
  *
  *  NOTE on connecting: OpenCTI / OpenAEV / OpenCRQ are `registration_only` - they are
  *  NOT connected from XTM One; the platform registers itself inbound by adding

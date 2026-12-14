@@ -15,32 +15,32 @@ import { DEFAULT_TICKETING_SYNC, ticketingSyncOf } from "@/lib/organization-prof
 
 import { ticketingRefusalOf, ticketingSyncRefusalOf, ticketingSyncRefusalText, ticketingSyncUnreadCause } from "./organization-ticketing-refusal";
 
-const SOURCE = readFileSync(resolve(__dirname, "OrganizationTicketingJiraFields.tsx"), "utf8");
-const CARD = readFileSync(resolve(__dirname, "OrganizationTicketingSync.tsx"), "utf8");
+const SOURCE = readFileSync(resolve(__dirname, "CasesTicketingJiraFields.tsx"), "utf8");
+const CARD = readFileSync(resolve(__dirname, "CasesTicketingSync.tsx"), "utf8");
 const HOOKS = readFileSync(resolve(__dirname, "../../hooks/api/useOrganizationContextApi.ts"), "utf8");
 const echo = (text: string) => text;
 
 describe("ticketing sync refusals (#4899)", () => {
   it("names the refused field and severity of a field_map value", () => {
-    const refusal = ticketingSyncRefusalOf({ detail: { field: "ticketing.sync.field_map.customfield_10049.P1", code: "fix_ticketing_field" } });
+    const refusal = ticketingSyncRefusalOf({ detail: { field: "sync.field_map.customfield_10049.P1", code: "fix_ticketing_field" } });
     expect(refusal).toEqual({ code: "fix_ticketing_field", setting: "field_map", fieldId: "customfield_10049", severity: "P1" });
     expect(ticketingSyncRefusalText(refusal!, echo)).toContain("does not offer this value");
   });
 
   it("names a refused field without a severity", () => {
-    const refusal = ticketingSyncRefusalOf({ detail: { field: "ticketing.sync.field_map.customfield_1", code: "x" } });
+    const refusal = ticketingSyncRefusalOf({ detail: { field: "sync.field_map.customfield_1", code: "x" } });
     expect(refusal).toMatchObject({ setting: "field_map", fieldId: "customfield_1", severity: "" });
     expect(ticketingSyncRefusalText(refusal!, echo)).toContain("has no such field");
   });
 
   it("names a refused assignee", () => {
-    const refusal = ticketingSyncRefusalOf({ detail: { field: "ticketing.sync.assignee", code: "x" } });
+    const refusal = ticketingSyncRefusalOf({ detail: { field: "sync.assignee", code: "x" } });
     expect(refusal).toMatchObject({ setting: "assignee" });
     expect(ticketingSyncRefusalText(refusal!, echo)).toContain("cannot be assigned");
   });
 
   it("leaves the project refusal and any other error to their own handlers", () => {
-    const project = { detail: { field: "ticketing.project", code: "fix_ticketing_project", project: "SEC" } };
+    const project = { detail: { field: "project", code: "fix_ticketing_project", project: "SEC" } };
     expect(ticketingSyncRefusalOf(project)).toBeNull();
     expect(ticketingRefusalOf(project)).not.toBeNull();
     expect(ticketingSyncRefusalOf(new Error("boom"))).toBeNull();
@@ -67,7 +67,7 @@ describe("ticketing sync options key inputs (UX r4 B1 of #4918)", () => {
   // [...prefix, integration, project, record_type, assignee, user search]
   const key = (over: Partial<Record<"integration" | "project" | "record_type" | "assignee" | "q", string>> = {}) => {
     const k = { integration: "jira-1", project: "SEC", record_type: "Bug", assignee: "", q: "", ...over };
-    return ["organization-context", "ticketing-sync-options", k.integration, k.project, k.record_type, k.assignee, k.q];
+    return ["organization", "ticketing-sync-options", k.integration, k.project, k.record_type, k.assignee, k.q];
   };
 
   it("keeps the previous answer when only the assignee changes", () => {
@@ -108,7 +108,7 @@ describe("ticketing sync form values (#4899)", () => {
   });
 });
 
-describe("OrganizationTicketingJiraFields form standard (#4899)", () => {
+describe("CasesTicketingJiraFields form standard (#4899)", () => {
   it("gives every field an info bubble in edit and read mode", () => {
     const fields = SOURCE.match(/<SettingsField\b[\s\S]*?>/g) ?? [];
     expect(fields.length).toBe(3);
@@ -155,7 +155,10 @@ describe("OrganizationTicketingJiraFields form standard (#4899)", () => {
 
   it("shows a reading state, never the not-read state, while a target's read is pending (UX r3 B1 of #4918)", () => {
     expect(SOURCE).toMatch(/useDebounce\(target\.project, TARGET_DEBOUNCE_MS\)/);
-    expect(SOURCE).toMatch(/const reading = settledProject !== target\.project \|\| settledRecordType !== sync\.record_type \|\| options\.isPending;/);
+    // A reader never reads the options (#5131): the reading state is an administrator's alone.
+    expect(SOURCE).toMatch(
+      /const reading = isAdmin && \(settledProject !== target\.project \|\| settledRecordType !== sync\.record_type \|\| options\.isPending\);/,
+    );
     expect(SOURCE).toMatch(/const fields = reading \? null :/);
     expect(SOURCE).toMatch(/const cause = reading \? null :/);
     expect(SOURCE).toMatch(/reading\s*\?\s*t_i18n\("Reading the project's fields…"\)/);
@@ -174,6 +177,16 @@ describe("OrganizationTicketingJiraFields form standard (#4899)", () => {
     expect(SOURCE).toMatch(/users\.find\(\(user\) => user\.account_id === sync\.assignee\)\?\.name/);
     expect(SOURCE).toMatch(/!options\.isPlaceholderData && options\.data\?\.assignee_name/);
     expect(SOURCE).toMatch(/disabled=\{reading\}\s*clearable\s*placeholder=\{t_i18n\("Unassigned"\)\}/);
+  });
+
+  it("pairs the default assignee with the card's last half tile and draws the wide tiles after it (#5036)", () => {
+    const read = SOURCE.slice(SOURCE.indexOf("if (!editing) {"), SOURCE.indexOf("const cause ="));
+    const assignee = read.indexOf('t_i18n("Default assignee")');
+    expect(assignee).toBeGreaterThan(-1);
+    expect(read.indexOf("{wideTiles}")).toBeGreaterThan(assignee);
+    expect(read.indexOf('t_i18n("Project fields by severity")')).toBeGreaterThan(read.indexOf("{wideTiles}"));
+    // Edit view: the assignee is alone in its grid, so it spans the row.
+    expect(SOURCE).toMatch(/<SettingsField\s+wide\s+id=\{`\$\{idPrefix\}-assignee`\}/);
   });
 
   it("shows the Jira controls for a Jira target only", () => {

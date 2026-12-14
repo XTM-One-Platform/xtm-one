@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
@@ -61,18 +62,59 @@ _NOTIFICATION_APPLIES: dict[str, frozenset[str]] = {
     "delete": frozenset({"notification_id"}),
 }
 
-# Built-in notifier connector IDs, copied verbatim from OpenCTI's
-# ``notifier-statics.ts`` (NOTIFIER_CONNECTOR_*). These are the exact values the
-# OpenCTI API expects, so they must NOT be "normalised" — in particular the
-# User interface connector ID intentionally has a 9-character first segment
-# (``f39b8ab2c``); it is not a typo and matching it exactly is what makes the
-# built-in UI notifier resolvable.
-_BUILTIN_CONNECTORS = (
-    "Email (full template): 6f5e30a8-56d5-4ff1-8b8d-f90243f771dc; "
-    "Simplified email: 9f73d9f8-cc4c-432b-b5b0-be6b6d6c8d87; "
-    "Webhook: 08f9f00f-4e52-4466-ae27-be9fa9813a88; "
-    "User interface: f39b8ab2c-8f5c-4167-a249-229f34d9442b"
-)
+# Built-in notifier CONNECTOR IDs, copied verbatim from OpenCTI's
+# ``notifier-statics.ts`` (NOTIFIER_CONNECTOR_*). They are the values
+# ``notifier_connector_id`` takes when a notifier is created or tested, never a
+# trigger's ``notifier_ids`` (#5021). They must NOT be "normalised": the User
+# interface connector ID intentionally has a 9-character first segment.
+_CONNECTOR_NAMES: dict[str, str] = {
+    "6f5e30a8-56d5-4ff1-8b8d-f90243f771dc": "Email (full template)",
+    "9f73d9f8-cc4c-432b-b5b0-be6b6d6c8d87": "Simplified email",
+    "08f9f00f-4e52-4466-ae27-be9fa9813a88": "Webhook",
+    "f39b8ab2c-8f5c-4167-a249-229f34d9442b": "User interface",
+}
+_BUILTIN_CONNECTORS = "; ".join(f"{name}: {cid}" for cid, name in _CONNECTOR_NAMES.items())
+# The static notifiers OpenCTI serves next to the stored ones (STATIC_NOTIFIERS,
+# returned by ``notificationNotifiers``): the ids a trigger takes for them.
+_STATIC_NOTIFIERS: dict[str, str] = {
+    "f4ee7b33-006a-4b0d-b57d-411ad288653d": "User interface",
+    "44fcf1f4-8e31-4b31-8dbc-cd6993e1b822": "Default mailer",
+}
+_USABLE_NOTIFIERS_QUERY = "query UsableNotifiers { notificationNotifiers { id name notifier_connector_id } }"
+
+
+def _connector_of(notifier_id: str) -> str | None:
+    """The built-in connector id a mistaken notifier id names, the 8-character guess included."""
+    tail = notifier_id.split("-", 1)[-1]
+    for cid in _CONNECTOR_NAMES:
+        if notifier_id == cid or tail == cid.split("-", 1)[-1]:
+            return cid
+    return None
+
+
+def _format_notifier(n: dict[str, Any]) -> str:
+    nid = n.get("id") or ""
+    conn = _CONNECTOR_NAMES.get(n.get("notifier_connector_id") or "", n.get("notifier_connector_id") or "?")
+    tag = " [built-in]" if nid in _STATIC_NOTIFIERS else ""
+    return f"{n.get('name')}{tag} [{conn}] (id: {nid})"
+
+
+def _refuse_unknown_notifiers(notifier_ids: list[str], usable: list[dict[str, Any]]) -> str | None:
+    """Name every id that is not a usable notifier, with a hint for a connector id; None when all resolve."""
+    known = {n.get("id") for n in usable}
+    unknown = [i for i in notifier_ids if i not in known]
+    if not unknown:
+        return None
+    lines = [f"Unknown notifier id(s): {', '.join(unknown)}. Nothing was written."]
+    for i in unknown:
+        cid = _connector_of(i)
+        if cid is None:
+            continue
+        matches = [n for n in usable if n.get("notifier_connector_id") == cid]
+        use = ", ".join(f"{n.get('name')} (id: {n.get('id')})" for n in matches) or "none yet: create a notifier on it"
+        lines.append(f"{i} is the {_CONNECTOR_NAMES[cid]} notifier CONNECTOR id, not a notifier id; use: {use}.")
+    lines.append("Usable notifiers: " + ("; ".join(_format_notifier(n) for n in usable) or "none"))
+    return "\n".join(lines)
 
 
 def register(
@@ -81,6 +123,21 @@ def register(
     async def _gql(query: str, variables: dict | None = None) -> tuple[dict, str | None]:
         async with _client(headers, timeout=30) as client:
             return await _graphql(client, base_url, headers, query, variables)
+
+    async def _usable_notifiers() -> tuple[list[dict[str, Any]], str | None]:
+        # Stored plus static notifiers, the set a trigger's notifiers resolve in (#5021).
+        data, err = await _gql(_USABLE_NOTIFIERS_QUERY)
+        if err:
+            return [], err
+        return [n for n in (data.get("notificationNotifiers") or []) if n], None
+
+    async def _check_notifier_ids(notifier_ids: list[str] | None) -> str | None:
+        if not notifier_ids:
+            return None
+        usable, err = await _usable_notifiers()
+        if err:
+            return err
+        return _refuse_unknown_notifiers(notifier_ids, usable)
 
     # ── Notifiers ──────────────────────────────────────────────────────
     async def manage_opencti_notifier(
@@ -117,24 +174,18 @@ def register(
             return refused
 
         if action == "list":
-            query = (
-                "query Notifiers($first: Int, $search: String) {"
-                "  notifiers(first: $first, search: $search) {"
-                "    edges { node { id name description"
-                "      notifier_connector { name } } } } }"
-            )
-            data, err = await _gql(
-                query, {"first": min(max(limit, 1), 200), "search": search or None}
-            )
+            # The usable notifiers (stored and the static built-ins): the ids a
+            # trigger's notifier_ids take (#5021). search filters by name here.
+            nodes, err = await _usable_notifiers()
             if err:
                 return err
-            nodes = _edges(data, "notifiers")
+            if search:
+                nodes = [n for n in nodes if search.lower() in (n.get("name") or "").lower()]
+            nodes = nodes[: min(max(limit, 1), 200)]
             if not nodes:
                 return "No notifiers found."
-            lines = [f"Notifiers ({len(nodes)}):"]
-            for n in nodes:
-                conn = (n.get("notifier_connector") or {}).get("name", "?")
-                lines.append(f"- {n.get('name')} [{conn}] (id: {n.get('id')})")
+            lines = [f"Notifiers usable in a trigger's notifier_ids ({len(nodes)}):"]
+            lines.extend(f"- {_format_notifier(n)}" for n in nodes)
             return "\n".join(lines)
 
         if action == "get":
@@ -405,6 +456,12 @@ def register(
                 lines.append(f"  filters: {t['filters']}")
             return "\n".join(lines)
 
+        if action in ("create_live", "create_digest", "update"):
+            # Every notifier id resolves first; an unknown one writes nothing (#5021).
+            notifier_refusal = await _check_notifier_ids(notifier_ids)
+            if notifier_refusal:
+                return notifier_refusal
+
         if action == "create_live":
             if not name:
                 return "name is required for action 'create_live'."
@@ -494,11 +551,21 @@ def register(
             field = "triggerActivityFieldPatch" if is_activity else "triggerKnowledgeFieldPatch"
             query = (
                 f"mutation($id: ID!, $input: [EditInput!]!) {{"
-                f"  {field}(id: $id, input: $input) {{ id name }} }}"
+                f"  {field}(id: $id, input: $input) {{ id name notifiers {{ id name }} }} }}"
             )
-            _, err = await _gql(query, {"id": trigger_id, "input": edits})
+            data, err = await _gql(query, {"id": trigger_id, "input": edits})
             if err:
                 return err
+            if notifier_ids is not None:
+                # Read back: never report success when the stored notifiers differ.
+                stored = (data.get(field) or {}).get("notifiers") or []
+                stored_ids = {n.get("id") for n in stored if n}
+                if stored_ids != set(notifier_ids):
+                    names = ", ".join(f"{n.get('name')} (id: {n.get('id')})" for n in stored if n) or "none"
+                    return (
+                        f"Trigger {trigger_id} was patched but its notifiers do not match the request: "
+                        f"stored {names}, requested {', '.join(notifier_ids) or 'none'}. Check it with 'get'."
+                    )
             return f"Updated {kind} trigger {trigger_id}."
 
         if action == "delete":
@@ -608,8 +675,9 @@ def register(
                 "(notifier_id), 'create' (name + notifier_connector_id + "
                 "notifier_configuration JSON), 'update' (notifier_id + fields), "
                 "'delete' (notifier_id), 'test' (notifier_connector_id + "
-                "notifier_configuration, optional notifier_test_id). Built-in "
-                f"connector IDs -> {_BUILTIN_CONNECTORS}."
+                "notifier_configuration, optional notifier_test_id). 'list' gives the "
+                "notifier ids triggers take, built-ins included. Built-in CONNECTOR ids "
+                f"(create/test only, never trigger notifier_ids) -> {_BUILTIN_CONNECTORS}."
             ),
             input_schema={
                 "type": "object",
@@ -647,8 +715,9 @@ def register(
                 "trigger_ids + period [hour/day/week/month] + optional trigger_time + "
                 "notifier_ids), 'update' (trigger_id + name/description/filters/"
                 "notifier_ids), 'delete' (trigger_id). 'filters' is a JSON STRING "
-                "(serialized FilterGroup), not an object. notifier_ids and recipients "
-                "are arrays of OpenCTI member/notifier IDs."
+                "(serialized FilterGroup), not an object. notifier_ids are notifier ids "
+                "from manage_opencti_notifier 'list' (unknown ids are refused); "
+                "recipients are member IDs."
             ),
             input_schema={
                 "type": "object",

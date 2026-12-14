@@ -79,9 +79,9 @@ test.describe.serial('Chat - a turn outlives its connection', () => {
     if (skipWhy) return;
     scripted = await ScriptedModel.connect();
     const stamp = Date.now();
-    longAgent = await createAgent(`E2E resume ${stamp}`, { builtin_tool_ids: ['web_fetch'] });
+    longAgent = await createAgent(`E2E resume ${stamp}`, { builtin_tool_ids: ['web'] });
     askingAgent = await createAgent(`E2E resume approval ${stamp}`, {
-      builtin_tool_ids: ['generate_file'],
+      builtin_tool_ids: ['files'],
       approve_tool_calls: true,
     });
   });

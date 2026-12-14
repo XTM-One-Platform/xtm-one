@@ -154,13 +154,13 @@ def test_name_tags_and_freeze():
     assert learned.is_frozen(_Skill())
 
 
-def test_tool_is_offered_to_built_ins_only(monkeypatch):
+async def test_tool_is_offered_to_built_ins_only(monkeypatch):
     from app.core.config import settings
     from app.services.builtin_tools import LEARNED_LESSON_TOOL, build_learned_lesson_tool, offers_learned_lesson_tool
 
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda self: False), raising=False)
-    assert offers_learned_lesson_tool(is_builtin=True)
-    assert not offers_learned_lesson_tool(is_builtin=False)
+    assert await offers_learned_lesson_tool(is_builtin=True)
+    assert not await offers_learned_lesson_tool(is_builtin=False)
     definitions, _ = build_learned_lesson_tool(agent_id="00000000-0000-0000-0000-000000000001", user_id=None)
     assert [d.name for d in definitions] == [LEARNED_LESSON_TOOL]
     assert len(definitions[0].description) <= 300

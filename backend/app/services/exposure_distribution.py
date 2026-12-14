@@ -5,9 +5,9 @@
 Each distributor (OpenCRQ evidence #4646, OpenCTI vulnerabilities #4648, OpenAEV #4647) rides an outbound
 organization sync. This module reads, for any of them, what one run did with the findings and turns it into:
 
-- the ``distribution`` block of the sync's ``last_result`` (pushed, refreshed, withdrawn, rejected, error, the
-  time of the last good push), the one record the health check and the admin view read; OpenAEV withdraws
-  nothing (#4943): what it no longer receives ages there by its last seen, and its run counts the refreshed;
+- the ``distribution`` block of the sync's ``last_result`` (pushed, withdrawn, rejected, error, the time of the
+  last good push, and since #5062 the findings in scope and the skips per reason), the one record the health
+  check, the admin view and the destination card read;
 - the Prometheus series per destination (findings pushed, withdrawn, rejected, the run duration);
 - the support state: a module that lacks the push answers :data:`NOT_SUPPORTED`, never an error.
 
@@ -18,7 +18,7 @@ without one has no distributor, and its syncs are not destinations. Pure but for
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -58,8 +58,6 @@ class RunStats:
 
     destination: str
     pushed: int = 0
-    #: Among :attr:`pushed`, the findings this sync had already pushed: their last seen is refreshed (OpenAEV, #4943).
-    refreshed: int = 0
     withdrawn: int = 0
     rejected: int = 0
     error: str = ""
@@ -69,6 +67,18 @@ class RunStats:
     matched: int | None = None
     #: The read stopped at its cap, so the run withdrew nothing (#4944).
     partial: bool = False
+    #: The findings the card's filters selected before the destination's own rules (#5062). None: not counted.
+    in_scope: int | None = None
+    #: Why a finding in scope stayed home, per reason (#5062): ``asset_not_pushed``, ``no_cve``... A run
+    #: that pushed 0 says why from these.
+    skipped: Mapping[str, int] = field(default_factory=dict)
+    #: OpenCTI (#5270): why the run failed (timeout, overload, auth, connection, other; "" when it did not), the
+    #: bundles it sent and lost, the errors of the lost ones (``{bundle, error, at}``), and the volume it sent.
+    error_kind: str = ""
+    bundles_total: int | None = None
+    bundles_failed: int | None = None
+    bundle_errors: tuple[Mapping[str, str], ...] = ()
+    volume: Mapping[str, Any] = field(default_factory=dict)
 
     @property
     def outcome(self) -> str:
@@ -87,17 +97,21 @@ def _opencrq_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
     if crq.NEEDS_OPENCRQ_EVIDENCE in error:
         return RunStats("opencrq", supported=False)
     planned = int(evidence.get("push") or 0)
+    in_scope = evidence.get("in_scope")
     return RunStats(
         "opencrq",
         pushed=0 if error else planned,
         withdrawn=0 if error else int(evidence.get("withdraw") or 0),
         rejected=planned if error else 0,
         error=error[:500],
+        in_scope=int(in_scope) if isinstance(in_scope, int) else None,
+        skipped=skip_counts(evidence.get("skipped")),
+        partial=evidence.get("complete") is False,
     )
 
 
 def _opencti_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
-    from app.services import organization_context_opencti_outbound as octi
+    from app.services.inventory import outbound_opencti as octi
 
     if not octi.pushes_findings(filters):
         return None
@@ -105,22 +119,40 @@ def _opencti_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
     if octi.NOT_SUPPORTED in error:
         return RunStats("opencti", supported=False)
     planned = len(getattr(plan, "findings", []) or [])
+    withdrawals = len(getattr(plan, "findings_delete", []) or [])
+    total = int(getattr(plan, "bundles_total", 0) or 0)
+    if error and not total:
+        # #5270: failed before any bundle (read, registration, work): nothing of the plan reached OpenCTI.
+        failed, delete_failed = planned, withdrawals
+    else:
+        # A failed bundle loses only its own findings (#5270): the others count as pushed.
+        failed = int(getattr(plan, "findings_failed", 0) or 0)
+        delete_failed = int(getattr(plan, "findings_delete_failed", 0) or 0)
+    kind = str(getattr(plan, "error_kind", "") or "") or octi.error_kind(error)
     return RunStats(
         "opencti",
-        pushed=0 if error else planned,
-        withdrawn=0 if error else len(getattr(plan, "findings_delete", []) or []),
-        rejected=planned if error else 0,
+        pushed=max(planned - failed, 0),
+        withdrawn=max(withdrawals - delete_failed, 0),
+        rejected=failed,
         error=error[:500],
+        error_kind=kind,
+        bundles_total=total if total or error else None,
+        bundles_failed=int(getattr(plan, "bundles_failed", 0) or 0) if total else None,
+        bundle_errors=tuple(dict(e) for e in getattr(plan, "bundle_errors", []) or []),
+        volume={
+            "objects": int(getattr(plan, "push_objects", 0) or 0),
+            "bytes": int(getattr(plan, "push_bytes", 0) or 0),
+            **dict(getattr(plan, "push_volume", None) or {}),
+        },
         matched=None if error else int(getattr(plan, "findings_matched", 0) or 0),
         partial=bool(getattr(plan, "findings_partial", False)),
+        in_scope=None if error else int(getattr(plan, "findings_in_scope", 0) or 0),
+        skipped=skip_counts(getattr(plan, "findings_skipped", None)),
     )
 
 
 def _openaev_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
-    """The OpenAEV run (#4647): its ``evidence`` is the finding plan's summary (``aevf:`` outbound ids).
-
-    OpenAEV withdraws nothing (#4943): the run counts what it pushed and, of those, what it refreshed.
-    """
+    """The OpenAEV run (#4647): its ``evidence`` is the finding plan's summary (``aevf:`` outbound ids)."""
     from app.services import exposure_distribution_openaev as aev
 
     if not aev.enabled(filters):
@@ -132,13 +164,29 @@ def _openaev_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
     planned = int(evidence.get("push") or 0)
     skipped = evidence.get("skipped") if isinstance(evidence.get("skipped"), Mapping) else {}
     refused = min(int(skipped.get("rejected") or 0), planned)
+    in_scope = evidence.get("in_scope")
     return RunStats(
         "openaev",
         pushed=0 if error else planned - refused,
-        refreshed=0 if error else min(int(evidence.get("refresh") or 0), planned - refused),
+        withdrawn=0 if error else int(evidence.get("withdraw") or 0),
         rejected=planned if error else refused,
         error=error[:500],
+        skipped={k: v for k, v in skip_counts(skipped).items() if k != "rejected"},
+        in_scope=int(in_scope) if isinstance(in_scope, int) else None,
+        partial=evidence.get("complete") is False,
     )
+
+
+def skip_counts(raw: Any) -> dict[str, int]:
+    """``{reason: count}`` of a plan's skips, the positive integer counts only, sorted by reason (pure)."""
+    if not isinstance(raw, Mapping):
+        return {}
+    out: dict[str, int] = {}
+    for reason, count in raw.items():
+        if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
+            continue
+        out[str(reason)[:60]] = count
+    return dict(sorted(out.items()))
 
 
 def _opencrq_on(filters: Mapping[str, Any]) -> bool:
@@ -148,7 +196,7 @@ def _opencrq_on(filters: Mapping[str, Any]) -> bool:
 
 
 def _opencti_on(filters: Mapping[str, Any]) -> bool:
-    from app.services import organization_context_opencti_outbound as octi
+    from app.services.inventory import outbound_opencti as octi
 
     return octi.pushes_findings(filters)
 
@@ -163,10 +211,11 @@ StatsReader = Callable[[Any, Mapping[str, Any]], RunStats | None]
 
 #: ``(sync source, sync section) -> (switched on?, reader of one run)``; a module without a merged
 #: distributor has no entry, so none of its syncs is a destination.
+#: #5082: the findings push is its own sync (section ``findings``); an inventory (``assets``) sync is never one.
 _READERS: dict[tuple[str, str], tuple[Callable[[Mapping[str, Any]], bool], StatsReader]] = {
-    ("opencrq", "assets"): (_opencrq_on, _opencrq_stats),
-    ("opencti", "assets"): (_opencti_on, _opencti_stats),
-    ("openaev", "assets"): (_openaev_on, _openaev_stats),
+    ("opencrq", "findings"): (_opencrq_on, _opencrq_stats),
+    ("opencti", "findings"): (_opencti_on, _opencti_stats),
+    ("openaev", "findings"): (_openaev_on, _openaev_stats),
 }
 
 
@@ -194,7 +243,7 @@ def run_stats(sync: Any, plan: Any) -> RunStats | None:
 
 #: The sync filter key of the purge by source: the providers whose findings never leave for this destination.
 #: A provider added here makes the next run withdraw what it pushed for that source, as any finding that leaves
-#: the filters is withdrawn (the closure rule of OpenCRQ and OpenCTI); OpenAEV only stops refreshing them (#4943).
+#: the filters is withdrawn (the closure rule of every distributor).
 EXCLUDED_PROVIDERS_FILTER = "finding_excluded_providers"
 
 
@@ -208,6 +257,144 @@ def keep_finding(finding: Mapping[str, Any], filters: Mapping[str, Any] | None) 
     """Whether a finding read for a distributor stays in its run (its source is not purged from it)."""
     excluded = excluded_providers(filters)
     return not excluded or str(finding.get("source_provider") or "").strip().lower() not in excluded
+
+
+# --------------------------------------------------------------------------- asset scope (#5136, #5062)
+
+#: The sync filter key of the asset scope (Sam, 12 Dec 2026), three nested levels, each a subset of the one above:
+#: ``all`` every finding the other filters select, with or without an inventory asset; ``inventory`` (the default)
+#: the findings that sit on an inventory asset, case or not; ``cases`` those of them whose signal joined a case.
+SCOPE_FILTER = "finding_scope"
+SCOPE_ALL, SCOPE_INVENTORY, SCOPE_CASES = "all", "inventory", "cases"
+SCOPES: tuple[str, ...] = (SCOPE_ALL, SCOPE_INVENTORY, SCOPE_CASES)
+#: The skip reasons of a finding the scope keeps home.
+NOT_ON_INVENTORY = "not_on_inventory"
+NOT_A_CASE = "not_a_case"
+
+
+def finding_scope(filters: Mapping[str, Any] | None) -> str:
+    """The asset scope a sync's filters name (pure): :data:`SCOPE_INVENTORY` when none is saved."""
+    f = filters or {}
+    raw = str(f.get(SCOPE_FILTER) or "").strip().lower()
+    return raw if raw in SCOPES else SCOPE_INVENTORY
+
+
+def cases_only(filters: Mapping[str, Any] | None) -> bool:
+    return finding_scope(filters) == SCOPE_CASES
+
+
+def on_inventory(finding: Mapping[str, Any], index: Mapping[str, str]) -> bool:
+    """Whether *finding* sits on an inventory asset: its asset key or an identity key names one (pure)."""
+    from app.services.exposure_distribution_opencrq import match_asset
+
+    _asset, reason = match_asset(finding, index)
+    return reason != "asset_unresolved"
+
+
+async def gate_filter(
+    db: Any,
+    organization_id: Any,
+    findings: list[dict[str, Any]],
+    filters: Mapping[str, Any] | None,
+    *,
+    assets: Mapping[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """``(kept, skipped)``: the findings the sync's asset scope keeps, and the others counted by reason.
+
+    ``all`` keeps *findings* whole; ``inventory`` keeps those on an asset of *assets* (the XTM One inventory,
+    ``{asset id: rows}``), the rest counted :data:`NOT_ON_INVENTORY`; ``cases`` then keeps those whose signal
+    joined a case, the rest counted :data:`NOT_A_CASE`. An excluded finding leaves the run, so what this sync
+    pushed for it is withdrawn, as for any finding out of the filters. Without *assets* the inventory step is
+    skipped (a caller that holds no inventory).
+    """
+    scope = finding_scope(filters)
+    skipped: dict[str, int] = {}
+    if scope == SCOPE_ALL or not findings:
+        return findings, skipped
+    kept = findings
+    if assets is not None:
+        from app.services.exposure_distribution_opencrq import asset_key_index
+
+        index = asset_key_index(assets)
+        kept = [f for f in findings if on_inventory(f, index)]
+        if len(kept) < len(findings):
+            skipped[NOT_ON_INVENTORY] = len(findings) - len(kept)
+    if scope == SCOPE_CASES and kept and organization_id is not None:
+        from app.services.exposure_findings import case_backed
+
+        backed = await case_backed(db, organization_id, kept)
+        cased = [f for f in kept if str(f.get("id") or "") in backed]
+        if len(cased) < len(kept):
+            skipped[NOT_A_CASE] = len(kept) - len(cased)
+        kept = cased
+    return kept, skipped
+
+
+#: The filters :func:`explain_zero` removes one after another, in the order the card names them.
+ZERO_STEPS: tuple[str, ...] = ("provider", "kind", "severity", "kev", "cvss", "epss")
+
+
+async def explain_zero(db: Any, organization_id: Any, filters: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Why a run found nothing in scope (#5136): the open findings of the layer, then what each filter removed.
+
+    ``{"layer_open": N, "removed_by": {step: M}, "biggest": step}``: the open findings of the organization, then
+    the count each filter of :data:`ZERO_STEPS` took away, applied in that order; ``biggest`` names the step that
+    removed the most (``""`` when the layer itself is empty). When the Sources filter removed findings,
+    ``removed_providers`` names each provider it left out with its open count (#5173), largest first. Never raises:
+    ``{}`` when the count fails.
+    """
+    from dataclasses import replace
+
+    from sqlalchemy import func, select
+
+    from app.models.exposure_finding import ExposureFinding as F
+    from app.services.exposure_distribution_opencrq import finding_filter
+    from app.services.exposure_findings import FindingFilter, filter_clauses
+
+    if organization_id is None:
+        return {}
+    full = finding_filter(filters)
+    steps = {
+        "provider": {"providers": full.providers},
+        "kind": {"kinds": full.kinds, "cve_code_flaws_as_vulnerabilities": full.cve_code_flaws_as_vulnerabilities},
+        "severity": {"severities": full.severities},
+        "kev": {"kev": full.kev},
+        "cvss": {"min_cvss": full.min_cvss},
+        "epss": {"min_epss": full.min_epss},
+    }
+    flt = FindingFilter(states=("open",))
+    try:
+
+        async def count(f: FindingFilter) -> int:
+            stmt = select(func.count()).select_from(F).where(*filter_clauses(organization_id, f))
+            # A savepoint of its own: a failed count never leaves the run's transaction to roll back.
+            async with db.begin_nested():
+                return int((await db.execute(stmt)).scalar() or 0)
+
+        total = await count(flt)
+        out: dict[str, Any] = {"layer_open": total, "removed_by": {}}
+        left = total
+        for step in ZERO_STEPS:
+            flt = replace(flt, **steps[step])
+            now = await count(flt) if left else 0
+            if left - now:
+                out["removed_by"][step] = left - now
+            left = now
+        if out["removed_by"].get("provider"):
+            from app.services.exposure_findings import open_by_provider, provider_keys
+
+            chosen = set(provider_keys(full.providers))
+            async with db.begin_nested():
+                per_provider = await open_by_provider(db, organization_id)
+            out["removed_providers"] = {p: n for p, n in per_provider.items() if p not in chosen}
+    except Exception:  # an explanation never fails the run
+        import logging
+
+        logging.getLogger(__name__).debug("findings zero not explained", exc_info=True)
+        return {}
+    removed = out["removed_by"]
+    out["biggest"] = max(removed, key=removed.get) if removed else ""
+    return out
 
 
 def with_purged(filters: Mapping[str, Any] | None, provider: str) -> dict[str, Any]:
@@ -227,21 +414,67 @@ def with_restored(filters: Mapping[str, Any] | None, provider: str) -> dict[str,
     return out
 
 
+#: The runs a destination keeps in its block for the card's charts (#5267): oldest first, bounded.
+HISTORY_RUNS = 12
+
+
+def run_history(previous: Mapping[str, Any] | None, stats: RunStats, now: datetime) -> list[dict[str, Any]]:
+    """The last :data:`HISTORY_RUNS` runs (time, pushed, rejected, withdrawn, error flag), this one appended (pure)."""
+    raw = previous.get("history") if isinstance(previous, Mapping) else None
+    kept = [dict(r) for r in raw if isinstance(r, Mapping)] if isinstance(raw, list) else []
+    kept.append(
+        {
+            "at": now.isoformat(),
+            "pushed": stats.pushed,
+            "rejected": stats.rejected,
+            "withdrawn": stats.withdrawn,
+            "failed": bool(stats.error),
+        }
+    )
+    return kept[-HISTORY_RUNS:]
+
+
+def _history_view(raw: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for r in raw[-HISTORY_RUNS:]:
+        if not isinstance(r, Mapping) or not isinstance(r.get("at"), str):
+            continue
+        out.append(
+            {
+                "at": r["at"],
+                "pushed": int(r.get("pushed") or 0),
+                "rejected": int(r.get("rejected") or 0),
+                "withdrawn": int(r.get("withdrawn") or 0),
+                "failed": bool(r.get("failed")),
+            }
+        )
+    return out
+
+
 def distribution_block(stats: RunStats, previous: Mapping[str, Any] | None, now: datetime) -> dict[str, Any]:
-    """The ``last_result["distribution"]`` block of a run: its counts and the time of the last good push."""
+    """The ``last_result["distribution"]`` block of a run: its counts, the time of the last good push, the history."""
     previous = previous if isinstance(previous, Mapping) else {}
     good = stats.supported and not stats.error
     return {
+        "history": run_history(previous, stats, now) if stats.supported else _history_view(previous.get("history")),
         "destination": stats.destination,
         "supported": stats.supported,
         "state": "not_supported" if not stats.supported else ("error" if stats.error else "ok"),
         "pushed": stats.pushed,
-        "refreshed": stats.refreshed,
         "withdrawn": stats.withdrawn,
         "rejected": stats.rejected,
         "matched": stats.matched,
         "partial": stats.partial,
+        "in_scope": stats.in_scope,
+        "skipped": dict(stats.skipped),
         "error": stats.error,
+        "error_kind": stats.error_kind,
+        "bundles_total": stats.bundles_total,
+        "bundles_failed": stats.bundles_failed,
+        "bundle_errors": [dict(e) for e in stats.bundle_errors],
+        "volume": dict(stats.volume),
         "last_success_at": now.isoformat() if good else previous.get("last_success_at"),
     }
 
@@ -271,13 +504,29 @@ def destination_view(sync: Any) -> dict[str, Any]:
         "state": str(block.get("state") or ("never_run" if last_run is None else "ok")),
         "status_text": NOT_SUPPORTED if block.get("state") == "not_supported" else "",
         "pushed": int(block.get("pushed") or 0),
-        "refreshed": int(block.get("refreshed") or 0),
         "withdrawn": int(block.get("withdrawn") or 0),
         "rejected": int(block.get("rejected") or 0),
         "matched": int(block["matched"]) if isinstance(block.get("matched"), int) else None,
         "partial": bool(block.get("partial")),
+        "in_scope": int(block["in_scope"]) if isinstance(block.get("in_scope"), int) else None,
+        "skipped": skip_counts(block.get("skipped")),
+        # #5136: why nothing was in scope (the layer total, then what each filter removed), when it was 0.
+        "zero": dict(block["zero"]) if isinstance(block.get("zero"), Mapping) else None,
+        "scope": finding_scope(getattr(sync, "filters", None)),
         "error": str(block.get("error") or ""),
+        # #5270: the card tells a slow OpenCTI from a wrong Base URL or token, and how many bundles failed.
+        "error_kind": str(block.get("error_kind") or ""),
+        "bundles_total": int(block["bundles_total"]) if isinstance(block.get("bundles_total"), int) else None,
+        "bundles_failed": int(block["bundles_failed"]) if isinstance(block.get("bundles_failed"), int) else None,
+        "bundle_errors": [
+            {"bundle": str(e.get("bundle") or ""), "error": str(e.get("error") or ""), "at": str(e.get("at") or "")}
+            for e in block.get("bundle_errors") or []
+            if isinstance(e, Mapping)
+        ],
+        "volume": dict(block["volume"]) if isinstance(block.get("volume"), Mapping) else None,
         "last_run_at": last_run.isoformat() if last_run else None,
         "last_success_at": block.get("last_success_at"),
         "purged_providers": sorted(excluded_providers(getattr(sync, "filters", None))),
+        # #5267: the last runs, oldest first, for the card's charts.
+        "history": _history_view(block.get("history")),
     }

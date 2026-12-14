@@ -21,9 +21,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals, organization_context, organizations
+from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals, organizations
 from app.services import ctem_inventory_staleness as staleness
 from app.services import ctem_signal_sources as sources
+from app.services.organization import profile as organization_context
 
 ORG = uuid.uuid4()
 NOW = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)

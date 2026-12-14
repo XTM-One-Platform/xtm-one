@@ -33,6 +33,7 @@ works alone and gains them when they land.
 from __future__ import annotations
 
 from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
+from app.services.builtin_tool_wiring import seed_selection
 
 ORCHESTRATOR = "ctem-ai-security-orchestrator"
 THREAT_ANALYST = "ctem-ai-threat-analyst"
@@ -148,7 +149,7 @@ AI_SECURITY_AGENTS: list[dict] = [
         "temperature": 0.2,
         "tags": ["builtin", "ctem", "fleet", "ai-security"],
         "platform_targets": _TARGETS,
-        "builtin_tool_ids": ["work_items", "shared_state"],
+        **seed_selection(sub_suites=("work_items", "shared_state")),
         "integration_template_bindings": ["opencti", "openaev"],
         "handover_agent_slugs": [THREAT_ANALYST, *SHARED_AGENTS],
         "handover_type_slugs": {THREAT_ANALYST: "delegate", **{s: "delegate" for s in SHARED_AGENTS}},

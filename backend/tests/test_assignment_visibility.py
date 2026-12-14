@@ -517,15 +517,15 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
         "user's own) for a tool-suffix uniqueness count, never a caller tier; the "
         "route already checked the caller may edit it"
     ),
-    ("services/organization_context_opencrq.py", "_opencrq_connection"): (
+    ("services/inventory/opencrq_primary_assets.py", "_opencrq_connection"): (
         "the company-wide OpenCRQ an administrator's sync writes the profile against, "
         "on top of integration_visible_filter for that signed-in administrator; never a caller tier"
     ),
-    ("services/organization_opencti.py", "opencti_gql"): (
+    ("services/organization/opencti.py", "opencti_gql"): (
         "the company-wide OpenCTI an administrator's identity link and PIR sync write against, "
         "on top of integration_visible_filter for that signed-in administrator; never a caller tier"
     ),
-    ("services/organization_pirs.py", "_opencti_integrations"): (
+    ("services/organization/pirs.py", "_opencti_integrations"): (
         "the company-wide OpenCTIs the scheduled Intelligence policy refresh reads PIRs from, "
         "with no acting user; lists nothing to a caller, never a caller tier (#2435)"
     ),
@@ -559,9 +559,22 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
         "finds a built-in agent's own learned skill, a company-managed skill by construction, by its "
         "learned-for-agent tag for the record_learned_lesson tool; lists nothing to a caller (#914)"
     ),
+    ("services/builtin_learned_skill.py", "find_operator_decisions_skill"): (
+        "finds the organization's CTEM operator-decisions skill, a company-managed skill by construction, "
+        "by its tag for the record_learned_lesson tool to bind and write; lists nothing to a caller (#5190)"
+    ),
     ("services/fleet_reset.py", "_seeded_bindings"): (
         "finds the platform-seeded skills a built-in agent's seed binds, by their slug tag, to rewrite "
         "that agent at an administrator's fleet reset; lists nothing to a caller, never a caller tier (#1508)"
+    ),
+    ("services/pir_desk_case_fold.py", "organization_reader"): (
+        "names the owner of the organization's company-managed OpenCTI integration, whose own access reads "
+        "the entity of a PIR desk card with no person at boot; lists nothing to a caller, never a caller tier (#5088)"
+    ),
+    ("services/pir_desk_case_fold.py", "reader_candidates"): (
+        "orders the owners of the organization's company-managed OpenCTI integrations as fallback readers of a "
+        "PIR desk card or fold case, each read with that person's own access; lists nothing to a caller, never a "
+        "caller tier (#5088 reopen)"
     ),
 }
 

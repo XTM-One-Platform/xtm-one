@@ -62,6 +62,33 @@ NOT_APPLIED_KEY = "not_applied"
 #: Its value.
 NOT_APPLIED_STALE = "stale_target"
 
+#: The payload key set when a signal joined the case after the decision was filed (#5169).
+STALE_EVIDENCE_KEY = "stale_evidence"
+#: The payload key of the signal ids that joined after the filing, oldest first.
+JOINED_SIGNALS_KEY = "joined_signals"
+#: The payload key of the time the newest of them joined (ISO 8601).
+JOINED_AT_KEY = "joined_at"
+#: The ``payload.answer`` ``not_applied`` value of a close answered on facts a joined signal changed.
+NOT_APPLIED_EVIDENCE = "stale_evidence"
+JOIN_NOTE = (
+    "Signal {signal} joined this case after this decision was filed: its question and options do not count it. "
+    "A close answered on it is recorded, not applied; the case runs again to file it anew naming the joined signal."
+)
+JOIN_NOT_APPLIED_NOTE = (
+    "not applied: signal(s) {signals} joined the case after this decision was filed; the case is analysed again "
+    "and the decision filed anew naming them"
+)
+#: The words a close option starts with, as a person reads its key or label (#5169).
+_CLOSE_LEADS: tuple[str, ...] = (
+    "reject and close",
+    "close",
+    "not relevant",
+    "mark not relevant",
+    "accept risk",
+    "accept the risk",
+    "resolve",
+)
+
 
 def _version(value: object) -> str | None:
     text = value.strip() if isinstance(value, str) else ""
@@ -249,29 +276,172 @@ def not_applied_note(filed: str, current: str) -> str:
 def decision_version(payload: object, fixed_version: object = None) -> dict[str, Any]:
     """``{filed_for_version, stale}`` of a decision's *payload* against the case's *fixed_version*. Pure.
 
-    Stale when the retarget flagged it, or when it was filed for a version the
-    case no longer holds.
+    Stale when the retarget flagged it, when it was filed for a version the
+    case no longer holds, or when a signal joined the case after it was filed
+    (#5169): then ``stale_evidence`` and ``joined_signals`` are served too.
     """
     data = payload if isinstance(payload, dict) else {}
     filed = _version(data.get(FILED_FOR_KEY))
     current = _version(fixed_version)
+    joined = joined_signals(data)
     stale = bool(data.get(STALE_KEY)) or (filed is not None and current is not None and filed != current)
-    return {FILED_FOR_KEY: filed, "stale": stale}
+    out: dict[str, Any] = {FILED_FOR_KEY: filed, "stale": stale or bool(joined)}
+    if joined:
+        out[STALE_EVIDENCE_KEY] = True
+        out[JOINED_SIGNALS_KEY] = joined
+    return out
+
+
+def joined_signals(payload: object) -> list[str]:
+    """The signal ids that joined the case after the decision of *payload* was filed (#5169), ``[]`` when none. Pure."""
+    data = payload if isinstance(payload, dict) else {}
+    if not data.get(STALE_EVIDENCE_KEY):
+        return []
+    raw = data.get(JOINED_SIGNALS_KEY)
+    return [str(s) for s in raw if str(s).strip()] if isinstance(raw, list) else []
+
+
+def closes_on_answer(option: object) -> bool:
+    """Whether an answer with *option* (key or label) closes the case: not relevant, accept risk, resolve (#5169). Pure."""
+    import re
+
+    text = re.sub(r"[\s_-]+", " ", str(option or "").strip().casefold())
+    return bool(text) and text.startswith(_CLOSE_LEADS)
+
+
+def stale_evidence_close(item: Any, *options: object) -> list[str] | None:
+    """The joined signal ids when an answer (any of its *options*: key, label, text) closes the case and *item* was
+    filed before they joined, else ``None``. Pure."""
+    joined = joined_signals(getattr(item, "payload", None))
+    if not joined or not any(closes_on_answer(o) for o in options):
+        return None
+    return joined
+
+
+def stale_evidence_answer(item: Any, key: str, label: str | None, words: str | None) -> list[str] | None:
+    """``stale_evidence_close`` on an answer: the chosen option (*key*, *label*) decides; the typed *words* are read
+    only when no option was chosen, so a note such as "Resolve after the patch ships" never turns an approve into
+    a close. Pure."""
+    if key:
+        return stale_evidence_close(item, key, label)
+    return stale_evidence_close(item, words)
+
+
+def join_not_applied_note(signals: list[str]) -> str:
+    """The words a close answered on a decision a joined signal outdated is recorded with (pure)."""
+    return JOIN_NOT_APPLIED_NOTE.format(signals=", ".join(signals))
+
+
+def _created_before(item: Any, at: datetime) -> bool:
+    created = getattr(item, "created_at", None)
+    if not isinstance(created, datetime):
+        return True  # no filing time known: the join may postdate it, so it is flagged
+    created = created if created.tzinfo is not None else created.replace(tzinfo=at.tzinfo)
+    return created <= at
+
+
+async def flag_on_join(db: Any, case: Any, *, signal_id: str, now: datetime) -> list[Any]:
+    """Note and mark ``stale_evidence`` every open decision of *case* filed before *signal_id* joined it (#5169).
+
+    The retarget's flag (#3484) for the other way a case's facts move under a
+    waiting decision: a confirmed signal joining the case. Only a case waiting
+    on a person (``waiting_decision``) is read; a decision already naming the
+    signal is left as it is. Never fails the join: an unreadable list flags none.
+    """
+    if getattr(case, "state", None) != "waiting_decision" or not str(signal_id or "").strip():
+        return []
+    from app.services.work_item import stamped_note
+
+    case_id = str(case.id)
+    try:
+        found = await open_decisions(db, case_id)
+    except Exception:  # the join commits whatever the work-item read answers
+        logger.warning("CTEM case %s: open decisions unreadable at signal join; none flagged", case_id, exc_info=True)
+        return []
+    flagged: list[Any] = []
+    for item in found:
+        if str(_case_id(getattr(item, "correlation_key", None)) or "") != case_id or not _created_before(item, now):
+            continue
+        payload = dict(getattr(item, "payload", None) or {})
+        joined = joined_signals(payload)
+        if signal_id in joined:
+            continue
+        item.payload = {
+            **payload,
+            STALE_EVIDENCE_KEY: True,
+            JOINED_SIGNALS_KEY: [*joined, signal_id],
+            JOINED_AT_KEY: now.isoformat(),
+        }
+        note = stamped_note(JOIN_NOTE.format(signal=signal_id), now)
+        item.description = f"{note}\n\n{item.description}" if item.description else note
+        item.last_activity_at = now
+        flagged.append(item)
+    return flagged
+
+
+async def rerun_for_joined_signals(db: Any, item: Any, *, signals: list[str], actor: str, now: datetime) -> Any:
+    """Put the case of *item* back to ``analyzing`` and ask its loop to run again (#5169); the events to publish.
+
+    A close answered on a decision a joined signal outdated is not applied: the
+    case goes back to analysis and the loop's run (``ctem_case.rescope_requested``,
+    as ``request_loop`` raises it) re-scores the case and files the decision
+    anew naming the joined signals. The caller commits, then publishes the
+    answered events (``ctem_case_loop.publish_pending``). ``None`` when the case
+    is unreadable, closed or a demo.
+    """
+    from app.models.ctem_case import OPEN_STATES
+    from app.services import ctem_case_loop as case_loop
+    from app.services import ctem_case_status as case_status
+    from app.services import ctem_cases_store as store
+
+    case_id = _case_id(getattr(item, "correlation_key", None))
+    if case_id is None:
+        return None
+    try:
+        case = await case_loop.locked_case(db, case_id)
+    except Exception:  # the answer is recorded whatever the case read answers
+        logger.warning("CTEM case %s unreadable; stale close recorded without a re-run", case_id, exc_info=True)
+        return None
+    if case is None or case.state not in OPEN_STATES or getattr(case, "demo", False):
+        return None
+    events = case_loop.PendingEvents()
+    reason = (
+        f"close answered on decision {getattr(item, 'id', '')} filed before signal(s) {', '.join(signals)} joined: "
+        "re-score the case, cancel that decision and file it again naming the joined signal(s)"
+    )
+    if case.state == "waiting_decision":
+        moved = case_status.move(case, "analyzing", now, actor=actor, reason=reason)
+        if moved is not None:
+            db.add(moved)
+            events.frame(case, "state", now)
+    history = (await store.events_of(db, [case.id])).get(case.id, [])
+    case_loop.request_loop(db, events, case, actor=actor, reason=reason, history=list(history), now=now)
+    return events
 
 
 __all__ = [
     "FILED_FOR_KEY",
     "FILED_FOR_PACKAGE_KEY",
+    "JOINED_AT_KEY",
+    "JOINED_SIGNALS_KEY",
     "NOTE",
+    "NOT_APPLIED_EVIDENCE",
     "NOT_APPLIED_KEY",
     "NOT_APPLIED_NOTE",
     "NOT_APPLIED_STALE",
     "RETARGETED_TO_KEY",
+    "STALE_EVIDENCE_KEY",
     "STALE_KEY",
+    "closes_on_answer",
     "decision_version",
+    "flag_on_join",
     "flag_open_decisions",
+    "join_not_applied_note",
+    "joined_signals",
     "not_applied_note",
     "open_decisions",
+    "rerun_for_joined_signals",
+    "stale_evidence_close",
     "stale_retarget",
     "with_filed_for_package",
     "with_filed_for_version",

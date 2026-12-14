@@ -185,12 +185,17 @@ Common rules:
   run cancels each and files it again for the new version),
   `ctem_case.deadline_at_risk` and `ctem_case.rescope_requested` (#4353: a
   person or a supervising run asked the loop to run again on one open case with
-  `update_ctem_case` `request_loop` and a reason, e.g. an approved re-scope). A case never waits
+  `update_ctem_case` `request_loop` and a reason; a loop request, not a re-scope despite the
+  name; since #5114 the ticket sync asks it too when it detaches a ticket its owner closed without
+  the work done from an open case). A case never waits
   on nobody: the hourly case sweep raises `ctem_case.stalled` on an open case
   with no open needs_human `ctem:` item of the case (a decision flagged stale
   by a retarget does not count), no armed `ctem-loop-reminder:` timer and no case event for
   `CTEM_CASE_STALL_HOURS` (default 6), once per stall window, and the owning
-  fleet re-runs its loop; every loop run ends on an ask to a named person with a
+  fleet re-runs its loop. A case no loop run worked for one window (in its
+  state for as long) is raised the same way whatever its case events, so a
+  run that ended on a refused gate card never leaves it silent while its
+  signals keep joining it; every loop run ends on an ask to a named person with a
   deadline, an armed reminder, or a terminal state. A deferred or not-validated
   answer records when to ask again and arms `ctem-loop-reminder:<case id>`. A
   case opened from a signal starts with an owner (`services/ctem_case_owner.py`):
@@ -621,17 +626,15 @@ drops every `x-xtm-*` keyword before a schema goes to a provider
 ## 6. Organization context contract
 
 "Driven by the context of the organization" means these fields, held once
-in the versioned store `organization_context_versions` (S3, #8987;
-`services/organization_context.py` validates them and names the missing
-ones). Every agent reads it with the core tool `get_organization_context`;
-`GET /api/v1/organization-context` serves it, `PUT` (administrators) saves
-the next version with its source (`form`, `draft`, `api`). A `PUT` carrying
-`based_on_version` answers 409 when another version was saved since, and
-every save answers `removed_rows` (list field -> the rows the version before
-held and this one no longer holds). `GET /organization-context/versions/{n}`
-reads a past version whole and `POST /organization-context/versions/{n}/restore`
-(`fields`, `based_on_version`) saves the next version with those fields taken
-from it, provenance `restored from v<n>` (administrators). The free-text
+in one row per organization, `organization_profiles` (S3, #8987; one row
+edited in place since #5187; `services/organization/profile.py` validates
+them and names the missing ones). Every agent reads it with the core tool
+`get_organization`; `GET /api/v1/organization-context` serves it
+with its `revision` and `updated_at`, `PUT` (administrators) saves it in
+place with its source (`form`, `api`). A `PUT` carrying `revision` answers
+409 when another save came in between, and every save answers
+`removed_rows` (list field -> the rows the save before held and this one no
+longer holds) and writes one audit log entry with the fields changed. The free-text
 `company-context` knowledge base stays as background prose only:
 
 | Field | Type | Read by |
@@ -655,7 +658,7 @@ wins) and cites the rate, its date and its source, or, with no such rate,
 reports the comparison as unknown (`above_approval_threshold: null` in the
 Risk Quantifier's output) and names the missing rate. The rates are set by
 the API (`PUT /api/v1/organization-context` with `fx_rates`) or through an
-agent (`update_organization_context` / a proposal on `fx_rates`); a form
+agent (`update_organization` / a proposal on `fx_rates`); a form
 save that does not send the key keeps the stored rates. They are shown in
 the always-on summary next to the currency, at most ten, and are not a
 category of the index.
@@ -665,14 +668,14 @@ step; a missing field is reported in the run output, never guessed.
 
 Fleet runs (slice 3b): the prompt of every assignment run of an agent that
 has a home fleet ends with a `--- Organization context ---` block
-(`services/organization_context.fleet_run_context`, appended after the run
+(`services/organization/profile.fleet_run_context`, appended after the run
 context line): the current version, the filled fields quarantined and the
-missing fields named, the text `get_organization_context` answers. An agent
+missing fields named, the text `get_organization` answers. An agent
 in no fleet gets no block and keeps the tool; an unreadable profile never
 fails the run.
 
 Organization summary in every agent (#11533,
-`services/organization_context_injection.py`): one cascade decides whether
+`services/organization/injection.py`): one cascade decides whether
 a prompt carries the organization, the most specific explicit value
 winning: `assignments.organization_context_mode` (unless `inherit`) >
 `agents.organization_context_mode` (unless `inherit`) >
@@ -685,13 +688,13 @@ Resolved on, the system prompt starts with a `--- Organization summary ---`
 block, "basic + categories" (`render_summary`): the identity (name,
 sector, regions, size, risk appetite, currency, the identity fields not
 filled, quarantined) and the CATEGORY INDEX, one line per category of
-`services/organization_context_categories.py` with its row count and the
+`services/organization/categories.py` with its row count and the
 call that reads it, at most `SUMMARY_MAX_CHARS` = 2,000 characters (about
 500 tokens), never growing with a list's length. The categories are
 generated from `OrganizationProfile`: every list field but `regions` and
 `onboarding_skipped` (`pir_ids` read as `pirs`), plus
 `tracked_organizations`; a list added to the model is a category without a
-change there. `get_organization_context(category, query, offset, limit)`
+change there. `get_organization(category, query, offset, limit)`
 reads one by page (at most 200 rows, `query` a case-insensitive substring
 over the row's values); `category="*"` lists them with their sizes. No
 list is preloaded into a prompt (#2443): after the block comes one
@@ -727,9 +730,10 @@ The #11543 categories ride the same registry: `assets_exposure` and
 is the one object field declared in `_OBJECT_CATEGORIES` and read as one
 row per rule set away from its default, per exclusion and per accepted risk
 (`policy_rows`, the count `exposure_counts` gives). An agent writes a rule
-the way it reads it, one dotted path per rule: `update_organization_context`
-(administrator) and `propose_organization_context_change` take every scalar
-rule of `POLICY_SETTABLE_PATHS` (`organization_context.py`: the scope
+the way it reads it, one dotted path per rule: `update_ctem_cases_settings`
+of the ctem tile (administrator; `update_organization` refuses a rule and names
+it, #5222) takes every scalar
+rule of `POLICY_SETTABLE_PATHS` (`services/organization/profile.py`: the scope
 threshold, `cvss_min`, `epss_min`, `kev_always_in`,
 `internet_exposure_required`, `min_primary_asset_criticality`,
 `require_risk_scenario`, `sla_hours`, the PIR minimum scores and
@@ -750,383 +754,51 @@ from the linked knowledge bases the person the turn acts for can read
 prompt builders pass that person to `build_organization_context_tool`.
 
 OpenCRQ primary-asset sync (slice 3d,
-`services/organization_context_opencrq.py`): an administrator calls
+`services/inventory/opencrq_primary_assets.py`): an administrator calls
 `POST /api/v1/organization-context/opencrq-sync` (`{"apply": false}` answers
 the plan, `true` writes it) and the primary assets are reconciled with the
 company-managed OpenCRQ's supporting assets, read with a token minted for
 that administrator:
 
-- a primary asset with no `opencrq_asset_id` whose name matches exactly one asset
-  (case-insensitive) is linked to it; several matches are reported as
-  `ambiguous`, never picked;
+- a primary asset of another source whose name matches exactly one OpenCRQ
+  primary asset (case-insensitive) IS that primary asset (#5263: one entity,
+  two sources, no link written); several matches are reported as `ambiguous`,
+  never picked;
 - profile to OpenCRQ: a linked primary asset's criticality is written to the asset
   (`low`, `medium`, `high`, `critical` -> `very_high`) when they differ;
 - OpenCRQ to profile: a `very_high` asset no primary asset names joins the profile
   as a `critical` primary asset linked to it;
 - a primary asset whose asset OpenCRQ no longer holds is reported
   (`not_in_opencrq`) and kept;
-- a link never makes a typed primary asset an OpenCRQ row: it stays `manual` with
-  `opencrq_asset_id` as a link (only a row with no `source` at all, saved
-  before provenance, reads as an OpenCRQ row);
+- a typed primary asset never becomes an OpenCRQ row: it keeps its `manual`
+  record next to the OpenCRQ one (#5263; `opencrq_asset_id` was removed, a row
+  saved before provenance with only that key migrated to an `opencrq` record);
 - a synced primary asset whose pushed criticality falls below the primary-asset sync's
   `min_criticality` becomes a typed row linked to its asset
   (`kept_below_sync_threshold`), so the sync never removes a primary asset for a
   criticality the reconcile wrote. A sync with `remove_gone` removes only the
   rows stamped with its own `sync_id`; the others are reported (`gone_kept`).
 
-A changed profile is saved as the next version with source `api`.
+A changed profile is saved in place, at the next revision, with source `api`.
 
-Draft from the platforms (slice 2b, `services/organization_context_draft.py`):
-an administrator calls `POST /api/v1/organization-context/draft` and gets a
-proposed profile, nothing saved, read with a token minted for that
-administrator. OpenCTI gives the platform organization's name and first
-sector and the PIR ids; OpenAEV gives its security platforms as tech stack
-entries; OpenCRQ gives its `high` and `very_high` supporting assets as primary
-assets linked to their asset (`very_high` -> `critical`). Only an empty field
-of the current profile is filled, each filled field names its platform
-(`filled`), and a platform not connected or unreadable is listed in
-`unavailable`, never guessed and never a failure. No model is involved. The
-administrator reviews the draft and saves it with `PUT` and source `draft`.
+### 6.1 Removed with #5187: drafts, proposals, onboarding, versions
 
-### 6.1 Draft with AI (design, #9484)
-
-Every organization definition (the primary profile, each tracked
-organization of section 9, the first-login setup of #9173) can be drafted
-with a model on top of the deterministic draft above. The deterministic
-draft stays as it is: free, no model, the same `filled` and `unavailable`.
-
-**Inputs**, all optional, chosen by the administrator in the draft panel:
-
-| Input | Read when | Bound |
-|---|---|---|
-| Description | typed | 4,000 characters |
-| Documents (annual report, CMDB or asset export CSV/XLSX, architecture doc, supplier list) | uploaded in the panel | 5 files, 10 MB each, text extracted with `chunking.extract_text_from_file_async`, 60,000 characters in total to the model |
-| Public website | a URL is given | one page and at most 4 same-site links, `web_fetch.fetch_url_bytes` (module SSRF policy, private hosts refused) |
-| Platform facts | the box is ticked (default on) | the facts `collect_facts` reads today |
-
-Uploaded documents are held for the draft request only (in memory, never
-written to a knowledge base or the file store) and never leave the
-administrator's tenant; a website is fetched only when given.
-
-**Output: a proposal, never a save.** `POST
-/api/v1/organization-context/ai-draft` (administrators; the same under
-`/api/v1/organizations/{id}/context/ai-draft` for a tracked organization)
-answers:
-
-```json
-{
-  "based_on_version": 3,
-  "proposals": [
-    {"field": "tech_stack", "value": [{"vendor": "Salesforce", "product": "Sales Cloud", "cpe": ""}],
-     "source": "document:suppliers.xlsx", "confidence": "high", "basis": "row 12", "check": false,
-     "current": [], "conflict": false}
-  ],
-  "not_supported": ["ticketing", "risk_appetite.approval_threshold"],
-  "unavailable": ["OpenCRQ: not connected (Settings > Integrations > OpenCRQ)"],
-  "usage": {"input_tokens": 18400, "output_tokens": 1200}
-}
-```
-
-- One proposal per contract field (section 6) the inputs support; a field
-  nothing supports is listed in `not_supported`, never guessed.
-- `source` is one of `description`, `document:<name>`, `website:<url>`,
-  `opencti`, `openaev`, `opencrq`; `confidence` is `high`, `medium` or
-  `low`; `basis` quotes where the value was read.
-- Values come out typed and validated by `OrganizationProfile` before they
-  are answered: ISO regions and currency, the size band, tech stack entries
-  with vendor, product and a CPE only when one is matched, primary assets
-  linked to an OpenCRQ asset when the name matches exactly one (the rule of
-  the OpenCRQ sync above), AI targets with kind and exposure, PIRs matched
-  to existing OpenCTI PIR ids. A PIR the model suggests creating is answered
-  under `suggested_pirs` and never created.
-- Amounts (risk appetite thresholds, loaded hourly rate) carry their
-  currency and `basis`; an inferred amount has `check: true` and shows
-  "Check this".
-- `conflict: true` when the current version already holds a value: the UI
-  never pre-accepts such a proposal.
-- Saving the accepted fields is the existing `PUT` with the new source
-  `ai_draft`; the version stores the accepted proposals' `source` and
-  `basis` (`sources` column of the version), shown in the version history.
-
-**Quota and editions.** The model runs only on the administrator's click
-(or a chat request, below): one call metered as one agentic request on that
-user's quota (`enforce_agentic_quota`, source `organization_ai_draft`), a
-refusal answered before any read. The panel shows the estimate ("about one
-chat turn") before running. No model at page load, no background run, no
-seeded automation. Community Edition or no LLM configured: the one "Draft"
-button still opens the dialog, which drafts from the connected platforms
-alone and says in one line that documents and AI need a model (#1991).
-
-**Tracked organizations.** From a name alone the draft proposes sector,
-regions, website, the OpenCTI organization matched by search (the
-administrator picks when several match), relationship, criticality and
-PIRs. In bulk, the input is a centred dialog (`components/ui/dialog.tsx`,
-DialogTitle "Draft organizations with AI"): a `Textarea` with one name per
-line, or a file picker for a supplier or customer file (CSV or XLSX, the
-first column read as names), then the count of names read and the quota
-line ("12 names, 2 agentic requests of your quota") before Draft. The N
-proposals then open as a page section with its own URL
-(`/settings/organization/tracked/ai-draft/<run id>`), never a dialog, in
-the shared data table, the same table as the tracked organizations list:
-- columns: name, match confidence, sector, relationship, criticality, the
-  OpenCTI organization; sortable by name, match confidence and criticality;
-  search on the name, filters on relationship, criticality and match
-  confidence;
-- the OpenCTI organization cell is a search-as-you-type picker when several
-  match, empty with "No match" when none does;
-- the shared `SelectionBox` selects rows for Accept selected or Reject
-  selected; a row is accepted or rejected on its own from its actions;
-- a row whose name already matches a tracked organization is a conflict
-  row ("Already tracked", link to it): never created twice, never
-  pre-selected;
-- states: loading (one line per batch of 10), empty (the file held no
-  organization name), no results for the search, and an inline error with
-  Retry on a failed batch (the other batches kept);
-- more than 50 names: "50 of 120 names drafted; run again for the next
-  50", before running.
-Every accepted organization is created with `monitoring` `off` (section
-9.7). At most 50 rows per run, one metered call per 10 rows, the count
-shown before running.
-
-API (S-c1, backend). `POST /api/v1/organizations/tracked/ai-draft`
-(multipart: `names` one per line, `relationship` used when the model is
-unsure, `file` a CSV or XLSX whose first column is read, a header row
-skipped; administrators, `require_agentic_ai`) drafts the rows with
-`services/organization_tracked_ai_draft.py` and stores them as ONE pending
-`new_tracked` `OrganizationContextProposal`; its id is the `<run id>` of
-the review URL, read back with `GET /tracked/ai-draft/{proposal_id}`. A
-row carries `name, relationship, criticality, sector, regions, website,
-confidence, basis, opencti_matches, opencti_organization_id,
-already_tracked_id, error, notes, status` (`pending`, `conflict`, `error`,
-then `accepted` or `rejected`). The first batch is metered before any
-model call (429 on a spent quota); each further batch is metered before
-its call and a refusal fails that batch only. A name already tracked
-costs no call. OpenCTI is searched by name (no model); the match is
-pre-set only when exactly one Organization matches exactly. The decision
-is `POST /api/v1/organization-context/proposals/{id}/decide` with
-`accept` (names) and `opencti_ids` (name to the Organization picked);
-a conflict or failed row is refused, a drafted sector and regions become
-the organization's first profile version (source `ai_draft`).
-
-UI (S-c2). "Draft with AI" sits next to "Add an organization" on the
-Tracked organizations card (`TrackedOrganizationsAiDraftDialog.tsx`; the
-licence CTA of #9173 when agentic AI is off). Draft navigates to the review
-page `TrackedOrganizationsAiDraftReview.tsx`, route
-`/settings/organization/tracked/ai-draft/:proposalId` (on the shared
-`EntityPageHeader`, back to Organization). The page's rules (decidable rows,
-the decide body, the run estimate, failed batches) live in
-`lib/tracked-organizations-ai-draft.ts` with their tests. Retry on a failed
-batch reopens the dialog with that batch's names, as a new run.
-
-**Chat.** A built-in tool `propose_organization_context_change` (CTEM
-Assistant and Platform Health; administrators only, refused otherwise) takes the
-field changes or a new tracked organization from the conversation and
-stores them as a pending proposal (`organization_context_proposals`: id,
-organization, proposals, author, conversation, created_at, decided_at). It
-answers an approval card in chat and the proposal appears in Settings >
-Organization; accepting it is the same `PUT` with source `ai_draft`. The
-tool never writes the profile. Shipped in S-a2: the service
-`services/organization_context_proposals.py` validates every value against
-the organization's contract before storing it (a value already set is
-`conflict: true`, applied only when named), and the administrators review
-with `GET /organization-context/proposals` and
-`POST /organization-context/proposals/{id}/decide` (`accept`: the fields or
-organization names kept; empty rejects; accepted organizations are created
-with monitoring `off`). On the page, a pending proposal shows as one
-status line above the form, "1 proposal from chat, 2 fields", with its
-author, a link to its conversation and a Review link that opens the same
-review diff. A proposal whose `based_on_version` is older than the current
-version is re-diffed against the current values when opened (a field
-changed since becomes a conflict row) and says "Made on version 3, the
-profile is now version 5".
-
-**The page header (read mode).** Edit stays the one primary action (on
-main it renders `variant="secondary"`, `OrganizationSection.tsx`; S-b makes
-it the filled primary). The
-drafts are ONE secondary button "Draft" (#1991, Sam 24 Nov 2026; it
-replaced the menu "From the platforms", "With AI", "From a connected
-integration"), so the header is one row at 1024 in en, fr, es and ja. One
-click runs one pass: the connected platforms (`POST
-/organization-context/draft`, free, no model) always, and the AI (`POST
-/organization-context/ai-draft`, metered) when a model is available; the
-platform values come first, the AI completes the fields they left, and both
-land in the one review below. The draft proposes only the fields of the two
-Settings tabs (Organization; Risk and response): the frontend
-`isSettingsDraftField` and the backend `OUT_OF_SCOPE_PATHS`
-(`services/organization_context_ai_draft.py`) drop primary assets, software,
-the inventory rows and the PIRs, which CTEM > Inventory > Sources and the
-Prioritization policy card import. The fill agent of "From a connected
-integration" (#11888) was removed: Inventory > Sources imports assets from
-every platform and asset integration. The card of a tracked organization
-(section 9.8) keeps its own "Draft with AI" button.
-
-**The panel.** "Draft" opens a centred dialog (`components/ui/dialog.tsx`;
-no drawer anywhere in the app, Sam 7 Nov 2026, #9502): the `DialogTitle`
-"Draft", one line of description ("Draft reads your platforms and documents
-and proposes values to review. Nothing is saved until you click Save."),
-the connected platforms first; without a model, one line "Documents and AI
-need a model: this draft reads the connected platforms only." in place of
-the AI inputs, never a lock; then the inputs in a body that
-scrolls inside the dialog, and a footer with Cancel then Draft (primary).
-The review diff replaces the inputs in the same dialog, footer Cancel then
-Save accepted (n). Draft is disabled while no input is given and no
-platform is connected, with the reason beside it ("Add a description, a
-document or a website, or connect a platform"). Each input is a
-`SettingsField`: label
-above the control at 14 px, one help line at 12 px with an example, and an
-`InfoTip` saying what is read, the bound and what happens when it is empty:
-
-| Input | Control | Help line | InfoTip |
-|---|---|---|---|
-| Description | `Textarea`, full width, character count | "What the company does, where, its main systems. Example: insurer, 2,000 staff, France and Spain, Guidewire." | read as typed, 4,000 characters; empty: not used |
-| Documents | file picker; each file listed with its name, size and a remove button named "Remove <file name>" | "Used for this draft only, not stored." | 5 files, 10 MB each, 60,000 characters in total; a file that cannot be read is skipped with its reason; empty: not used |
-| Website | URL `Input`, full size, inline error with `aria-invalid` ("Enter a public https URL") | "Example: https://www.example.com" | one page and at most 4 same-site links; private hosts refused; empty: nothing fetched |
-| Platform facts | `Checkbox` per connected platform (only the connected ones are listed), default on | "What the connected platforms already know." | the facts "Draft from the platforms" reads; none connected: the row says so and links Settings > Integrations |
-
-Under the inputs, before Draft: "About one chat turn of your quota" (the
-estimate, section Quota below).
-
-```
-HEADER (read mode, one row at 1024)
-+------------------------------------------------------------+
-| Organization                       [Draft v]  [Edit]       |
-|                                     From the platforms     |
-|                                     With AI                |
-+------------------------------------------------------------+
-
-DRAFT WITH AI (centred dialog)
-+------------------------------------------------+
-| Draft with AI                                  |
-| Proposes values from what you give; nothing    |
-| is saved until you accept.                     |
-|                                                |
-| Description (i)                                |
-| [............................................] |
-| What the company does, where, its main systems |
-|                                                |
-| Documents (i)                                  |
-| [Add files]                                    |
-|  suppliers.xlsx  48 KB                    [x]  |
-| Used for this draft only, not stored.          |
-|                                                |
-| Website (i)                                    |
-| [https://www.example.com.....................] |
-| Example: https://www.example.com               |
-|                                                |
-| Platform facts (i)                             |
-| [x] OpenCTI   [x] OpenAEV                      |
-| What the connected platforms already know.     |
-|                                                |
-| About one chat turn of your quota              |
-|------------------------------------------------|
-| [Cancel]                              [Draft]  |
-+------------------------------------------------+
-([x] is an icon button, accessible name "Remove suppliers.xlsx", tooltip
-with the same text)
-
-REVIEW (diff, same dialog)
-+------------------------------------------------+
-| Review: 3 proposals              [Accept all]  |
-|  Tech stack   + Salesforce Sales Cloud  (high) |
-|                         [Edit][Accept][Reject] |
-|  Industry     Insurance -> Reinsurance         |
-|               Replaces your value     (medium) |
-|                         [Edit][Accept][Reject] |
-|  Hourly rate  + 95 EUR   Check this     (low)  |
-|                         [Edit][Accept][Reject] |
-|  > Unchanged (1)                               |
-|  Not supported: ticketing target, approval     |
-|  threshold                                     |
-|  OpenCRQ not connected: Settings > Integrations|
-|------------------------------------------------|
-| [Cancel]                 [Save accepted (1)]   |
-+------------------------------------------------+
-```
-
-**The review diff.**
-- A row shows the field, the proposed value and its confidence tag; the
-  `source` and `basis` show in a hover card on the tag (keyboard focusable),
-  not in the row.
-- A conflict row (`conflict: true`) shows the current value and the
-  proposed value side by side with the tag "Replaces your value"; it is
-  never pre-accepted.
-- A low-confidence proposal carries the tag "Low confidence" and an
-  inferred amount (`check: true`) the tag "Check this"; neither is
-  pre-accepted.
-- No row is pre-accepted at all: the administrator accepts each one, or
-  uses Accept all.
-- Accept all accepts the proposals that are neither a conflict nor "Check
-  this" nor low confidence, and says what it skipped ("Accepted 4, skipped
-  2 to review").
-- A value equal to the current one is not a row to accept: the API answers
-  it with `current` equal to `value` and `conflict` false, and the review
-  groups it under "Unchanged (n)", collapsed.
-- Edit turns the proposed value into the field's own control (the same as
-  in the form) before accepting; an edited value keeps its `source` and
-  is saved with `basis` "edited by <user>".
-- Save accepted (n) counts the accepted rows only and is disabled at 0.
-- One rule for the save path: the dialog never saves over an open form.
-  Opened from read mode (the header menu), there is no form open, so Save
-  accepted (n) writes one new version with source `ai_draft` and the
-  accepted rows' `source` and `basis`, which the page Save could not carry
-  field by field. Opened from edit mode (the form toolbar) or from the
-  first-login step, the footer reads Apply accepted (n): the accepted
-  values fill the form and the form's own Save writes them, like "From the
-  platforms" on main.
-
-**States of the panel.** Every state is inline in the dialog, never a toast
-only. The error of "From the platforms" (a toast only on main,
-`OrganizationSection.tsx`) becomes inline with Retry in S-b, since S-b
-rewrites that header.
-
-| State | What the panel shows |
-|---|---|
-| Drafting | one progress line per source (description, each document, website, each platform): reading, read, or skipped and why; Cancel stops the request |
-| Quota refused | before any read: "Your agentic quota is used up (n of n this month), it resets on <date>." and a link to Settings > Usage; Draft disabled, inputs kept |
-| Model failed or timed out | an inline error under the inputs naming the cause ("The model did not answer in 60 s"), Retry, inputs and uploaded files kept |
-| Document not extracted | its line in the progress list: "suppliers.pdf: no text could be extracted (scanned image)"; the draft goes on with the other sources |
-| Website refused | its line: "www.example.local: refused, private or unreachable host"; the draft goes on |
-| Zero proposals | the empty state "Nothing in what you gave supports a field", the `not_supported` list, and a hint to add a document or a description; Back to inputs |
-
-In edit mode the summary cards leave the page and the form starts at the
-top. The completeness line and the summary cards read the same
-`missing_fields`, so a counted field is never listed as not filled. A
-platform that could not be read always says why and links where to fix it.
-
-**Slices.** S-a backend service, the two endpoints, the proposals table and
-the chat tool; S-b the profile panel, the review diff and the three staging
-defects above; S-c tracked organizations, single and bulk; S-d the hook in
-the first-login setup (#9173). Each UI slice passes the UX gate.
-
-**First-login hook (S-d).** In the organization step of the first-login
-setup (#9173), the same "Draft" menu (From the platforms, With AI) is the
-secondary action under the step's form, and "With AI" opens the same panel; the
-review diff fills the step's form (Apply accepted (n)), nothing is saved
-before the step's own Save. Community Edition or no LLM configured: "With
-AI" stays in the menu with a lock and opens the single CTA of #9173, the
-deterministic draft stays.
-
-**Tests that gate S-a.** No model call without the request (the service is
-never imported by the page load or a scheduler); a proposal on a filled
-field is answered with `conflict: true` and a `PUT` of an unaccepted field
-leaves it unchanged; no fetch without a URL and no document read without an
-upload; an unsupported field is in `not_supported`; a document of one
-tenant is never visible to another; `draft_profile` and the 14 built-in
-automations unchanged.
-
-**Tests that gate S-b** (frontend unit tests, no class-name assertion): a
-conflict row is never pre-accepted; Accept all skips conflict, "Check
-this" and low-confidence rows and announces the count it skipped; Save accepted (n) counts
-only the accepted rows; an unchanged value is not a proposal row; the
-quota refusal, the model error with Retry (inputs kept) and the zero
-proposal empty state render inline, never as a toast only; the header
-actions render on one row at 1024 in fr and es (the Draft menu button, not
-two buttons); the panel is a dialog (role `dialog`, labelled by its title
-"Draft with AI") and focus returns to the Draft menu button on close;
-Draft is disabled with its reason when no input is given and no platform
-is connected; from edit mode the footer is Apply accepted (n) and nothing
-is saved before the form's Save; the "With AI" entry shows the lock and
-the #9173 CTA in Community Edition or without an LLM.
+The profile drafts (from the platforms and with AI, for the organization and
+for tracked organizations), the proposals recorded from chat and their review
+card, the chat onboarding, the first-login setup prompt and the version
+history with its restore were removed with #5187. The profile is one row per
+organization in `organization_profiles` (model `OrganizationProfileRecord`),
+edited in place: `PUT` and `PATCH /api/v1/organization-context` take the
+`revision` read and answer 409 when another save came in between; each save
+writes one audit log entry (`entity_type` `organization_profile`) naming its
+author, its source and the fields it changed (`changed_fields`). The agent
+write path is `update_organization` (administrators), validated by
+`services/organization/profile_changes.py`. Migration `p5187orgprof01` keeps
+the latest version of each organization as its row and drops
+`organization_context_versions`, `organization_context_proposals` and the
+setup prompt columns; its downgrade recreates them empty (history is not
+restored). The guided CTEM loop setup steps live under
+`/fleets/setup/ctem-loop/steps` (section 14.4).
 
 ## 7. Gaps, inputs of the next slices
 
@@ -1134,7 +806,7 @@ the #9173 CTA in Community Edition or without an LLM.
 |---|---|
 | S1 seed infrastructure | Shipped in #8988: `fleets.is_builtin`, `BUILTIN_FLEETS` (`backend/app/agents/builtin_fleets.py`, entry shape in its docstring) seeded by `app.agents.fleet_seed.seed_builtin_fleets` at boot in xtm_one and dev modes (company-managed, by slug, members by agent slug, gated member skipped with reports moved up, workspace per fleet, `entry_handovers` to the orchestrator, stale ones swept); REST, `fleets` tools and `apply_fleet_spec` refuse writes except `BUILTIN_FLEET_WRITABLE_FIELDS`. Left: max_iterations 100 on single-shot generators |
 | S2 reactive modules | No OpenAEV or OpenCRQ event; OpenCTI event filters by entity type and label to verify; debounce for F4 refresh |
-| S3 organization context | Store, API and `get_organization_context` shipped (#8987 slice 1); S2 trigger filters derived from the profile's PIRs (section 8.3); injection in fleet runs (section 6, slice 3b); filters from sector and regions (section 8.3, slice 3c); OpenCRQ primary-asset sync (section 6, slice 3d); onboarding form in Settings > Organization (administrators: every contract field, the missing fields named, each save a version with source `form`, the OpenCRQ check as a dry-run plan then apply; slice 2a); draft from OpenCTI, OpenAEV and OpenCRQ (`POST /organization-context/draft`, section 6, slice 2b); "Draft from the platforms" in Settings > Organization opens the form on the draft, names the platform of each filled field and each platform not read, saves with source `draft` (slice 2c). S3 complete |
+| S3 organization context | Store, API and `get_organization` shipped (#8987 slice 1); S2 trigger filters derived from the profile's PIRs (section 8.3); injection in fleet runs (section 6, slice 3b); filters from sector and regions (section 8.3, slice 3c); OpenCRQ primary-asset sync (section 6, slice 3d); onboarding form in Settings > Organization (administrators: every contract field, the missing fields named, each save a version with source `form`, the OpenCRQ check as a dry-run plan then apply; slice 2a); draft from OpenCTI, OpenAEV and OpenCRQ (`POST /organization-context/draft`, section 6, slice 2b); "Draft from the platforms" in Settings > Organization opens the form on the draft, names the platform of each filled field and each platform not read, saves with source `draft` (slice 2c). S3 complete |
 | S4 ROI engine | Units in output schemas, baselines, rate, aggregation per agent and fleet, last-30-day usage |
 | F1 to F3 | F1 shipped in #9114: `ctem-threat-response` in `BUILTIN_FLEETS`, the orchestrator and the three shared role agents (`CTEM_FLEET_AGENTS`, F2 and F3 reuse them by slug, with their ROI units), the three orchestrator assignments (`CTEM_F1_ASSIGNMENTS`; the OpenCTI trigger provisioned from the profile's sector and regions). Approval work items are the orchestrator's persona (`needs_human`, keys `ctem:f1:`). Left: OpenCRQ write path for expected loss (UC7; the quantifier drafts, never writes); ticketing integration |
 | F4 | Orchestrator, event refresh assignment |
@@ -1158,7 +830,7 @@ The scheduler tick (`services/trigger_provisioning.py`, provider registry;
 OpenCTI pass in `services/opencti_trigger_provisioning.py`) creates in
 OpenCTI, under the bound integration's identity, a Generic webhook notifier
 posting to `/api/hooks/integrations/<integration>/assignments/<assignment>`
-with `X-OpenCTI-Token` set to the integration's `webhook_secret` (no secret:
+with `X-Webhook-Token` set to the integration's `webhook_secret` (no secret:
 nothing is provisioned, the state says why; a platform-managed integration,
 which the registration writes without one, gets a secret generated and stored
 in its extra config by the first pass that needs it,
@@ -1234,7 +906,7 @@ the filters (`entity_type`, `objectLabel` by resolved label id,
   to OpenCTI) holds a PIR playbook delivery (below) to the minimum score of
   each delivered PIR on the Intelligence policy (`organization_pirs`, one row
   per OpenCTI PIR, refreshed hourly from every connected OpenCTI by the
-  scheduler, `services/organization_pirs.py`). Only the PIRs enabled in
+  scheduler, `services/organization/pirs.py`). Only the PIRs enabled in
   signals count: the hydrated profile derives `pir_ids`, `pir_names`,
   `pir_details` and `pir_min_scores` from the enabled rows, so
   `organization_context: ["pir_ids"]` resolves to them and a PIR disabled on
@@ -1494,7 +1166,7 @@ provisioning states, so an edit never removes what was created.
 
 Status: decided (6 Nov 2026: D1 A, D2 A, D3 A, section 9.9). Built in
 slices M1 to M6 (section 9.10); M1 (model, migration, API, the
-`organization` argument of `get_organization_context`) and M2 (the tracked
+`organization` argument of `get_organization`) and M2 (the tracked
 organizations list and form under Settings > Organization,
 `TrackedOrganizations.tsx`) are implemented, the rest is design. Read from `main` at `dcfbdcc597d9` (xtm-one),
 OpenCTI `master` (`modules/pir/pir.graphql`, `vocabulary-utils.ts`) and
@@ -1511,7 +1183,7 @@ in an expected loss for the primary organization and proposed actions.
 
 | Platform | Exists | Gap |
 |---|---|---|
-| XTM One | One profile, `organization_context_versions` (unique `version`, section 6); `get_organization_context`; the fleet-run block; trigger filters from `pir_ids`, `sector`, `regions` (section 8.3) | No notion of a second organization |
+| XTM One | One profile, `organization_context_versions` (unique `version`, section 6; one row in `organization_profiles` since #5187); `get_organization`; the fleet-run block; trigger filters from `pir_ids`, `sector`, `regions` (section 8.3) | No notion of a second organization |
 | OpenCTI | `Organization` entity with `x_opencti_organization_type` (vocabulary `organization_type_ov`: `constituent`, `csirt`, `partner`, `vendor`, `other`); `Pir` (`pir_type` `THREAT_LANDSCAPE`, `THREAT_ORIGIN`, `THREAT_CUSTOM`, `pir_criteria` of weighted filter groups, `pir_filters`); the PIR form builds `targets` criteria on locations and sectors | No `customer` or `subsidiary` type; nothing links an Organization to a PIR other than criteria |
 | OpenCRQ | `organizations` are scopes (sector, country, revenue band, estate); `risk_scenarios` belong to one scope with an attack outcome and primary assets; `support_to_primary_links` and `support_to_support_links` model dependencies; supporting asset category `saas_application` (`saas_app`, `saas_tenant`) | No third-party scenario type and no supplier entity (a `vendor_dependency` reason exists only for finding dismissal) |
 
@@ -1539,7 +1211,7 @@ in an expected loss for the primary organization and proposed actions.
   tracked ones (administrators), and the per-organization profile at
   `/api/v1/organizations/{id}/context` with the same `PUT` and sources as
   section 6. `/api/v1/organization-context` stays and answers the primary.
-- `get_organization_context` gains an optional `organization` argument
+- `get_organization` gains an optional `organization` argument
   (name or id); without it, the primary, as today. A new
   `list_tracked_organizations` is not needed: the tool answers the list of
   tracked names when asked with `organization="*"`.
@@ -1572,7 +1244,7 @@ fleet-run block, the ROI report, the draft and the OpenCRQ sync).
   `XTM One - <organization> - third-party`. Its id is saved in that
   organization's profile `pir_ids`, so the section 8.3 filter works per
   organization unchanged. Reuses `manage_opencti_pir`.
-- Built (M3, `services/organization_opencti.py`): `GET
+- Built (M3, `services/organization/opencti.py`): `GET
   /api/v1/organizations/opencti-identities?search=` (exact name or alias
   first), `POST /api/v1/organizations/{id}/opencti-identity`
   (`identity_id`, or `create: true` to create it), `POST
@@ -1602,7 +1274,7 @@ fleet-run block, the ROI report, the draft and the OpenCRQ sync).
   entity ids and puts it in the run's `--- Organization context ---`
   block (section 6) next to the primary's.
 - Built (M4, `services/opencti_trigger_provisioning.py`,
-  `services/organization_events.py`): `provision.organizations` takes
+  `services/organization/events.py`): `provision.organizations` takes
   `primary` (the default, nothing changes), `tracked` or a list of
   relationships; the scope keeps the tracked organizations with monitoring
   on and an OpenCTI identity, read again at every check. One OR group:
@@ -1688,7 +1360,7 @@ that the primary does not own.
   /api/v1/organizations/{id}/run-estimate` answers the expected runs per
   month per enabled assignment whose `provision.organizations` serves the
   organization (one read-only `globalCount` per assignment over 30 days,
-  bounded by the cap). Code: `services/organization_run_cap.py`.
+  bounded by the cap). Code: `services/organization/run_cap.py`.
 
 ### 9.8 Organization page and setup
 
@@ -1717,7 +1389,7 @@ Each slice is one small PR with its acceptance in the XTM One mode lab.
 
 | Slice | Content | Acceptance in the lab |
 |---|---|---|
-| M1 | `organizations` table, migration, API, `get_organization_context(organization=)` | The existing profile reads as the primary; every reader unchanged (tests); a tracked organization saved and versioned alone |
+| M1 | `organizations` table, migration, API, `get_organization(organization=)` | The existing profile reads as the primary; every reader unchanged (tests); a tracked organization saved and versioned alone |
 | M2 | Organization page: primary plus tracked list and form | Add, edit, archive a tracked provider |
 | M3 | OpenCTI identity link and PIR per tracked organization | The PIR appears in OpenCTI with its criteria; its id in the profile |
 | M4 | `provision.organizations` in the OpenCTI provisioner, the organization resolved in the run block | A report naming the provider fires one run whose prompt names it |
@@ -2558,6 +2230,65 @@ migration. Both prefixes sit under
 with `apply_opencti_draft` when the run offers it, else say it must be
 validated in OpenCTI; discard; rebuild or leave a lost case).
 
+Cards filed before the case join (`ctem-pir-desk-case-fold`, `pir_desk_case_fold`):
+once per version at boot, every waiting `approval:draft:`, `followup:hits:` and
+`followup:` card is resolved to its CTEM case through the desk's OpenCTI
+signals naming its draft, rule or entity id (the oldest case wins, one case per
+OpenCTI id). On an open case the card names it as `ctem_case_id`, or folds
+into that case's open decision for the same person (platform cancel citing the
+case and decision). On a case closed `not_relevant` a draft card is ended by the
+platform citing the case; a hits card is a new fact, kept and noted on the case.
+On another closed case the card is kept and noted. A card with no case yet is
+left open and the version marker is not written, so the next boot folds it. No
+draft is applied and no card is answered. It runs before `ctem-case-decision-fold`.
+Scope gate (slice 3): a signal with `dedupe_key` `pir-desk:hunt:<OpenCTI id>` (source
+opencti, subject threat) that resolves to no asset is decided `case` with reason code
+`pir_desk_hunt`, P3, `reconcile.reach` "unproven", and keys on the OpenCTI id (#4953)
+without a `stix_type`; any other unresolved threat stays `to_validate`. The repair
+decides again a hunt signal parked before that rule and opens or joins its case
+(`open_parked_hunt_case`, through `open_from_signal`).
+Hits (#5178): a signal with `dedupe_key` `pir-desk:hits:<rule id>` (source opencti, subject
+the threat's OpenCTI id) keys on that id like the hunt package and joins the threat's open
+case whatever the gate resolved (`ctem_case_loop.join_threat_hits`, run by the store after the
+decision): its accounts, IPs and hosts stay the signal's evidence and its decision reads
+`joined_open_case`. Hits never open a case: with no open case of the threat the signal waits
+`to_validate` with reason code `pir_desk_hits_no_case` (`hold_unjoined_hits` keeps one that
+resolved an asset out of a new case), and joins when it is decided again with the case open.
+A discarded hits signal joins nothing. The desk counts a case under `cases_updated` only when
+the `record_ctem_signal` answer names its `case_id`.
+Cards no desk signal names (filed before the desk recorded signals, or a threat case another
+source opened; version `5074.1`): the card is resolved through the OpenCTI entities it is
+about (`resolve_by_entities`): the OpenCTI ids its payload, ask and text name, else the
+threats its draft stages (`draftWorkspaceEntities`) or its rule `indicates`, read with the
+card's person's own OpenCTI access. The oldest case keyed on one of those ids, any state, is
+its case; with none, a `pir-desk:hunt:<OpenCTI id>` signal is recorded for the first threat
+and opens the case through the gate and `open_from_signal`. A card whose draft is gone is
+recorded `unresolvable` on the card (payload `_pir_desk_case_unresolvable`, a note), left for a
+person and never retried; it does not hold the marker. A draft that stages no threat, or a rule
+that indicates none, gets its own subject case (`open_subject_case`, key
+`manual:pir-desk-<kind>/<id>`, #5122); a card an earlier pass stamped `unresolvable` for that
+reason alone (`stamped_no_threat`) is read again, gets that case and loses the stamp (#5236). An unreadable OpenCTI keeps the card `unresolved` with its reason in
+`unresolved_reasons`.
+Names and containers (version `5088.2`): the readers are tried in order (`reader_candidates`): the
+card's person, the owners of the company-managed OpenCTI integrations, then the people the open
+desk cards wait for. A reader OpenCTI refuses (`AUTH_REQUIRED`, a rejected token) is skipped for
+the next one and not asked again in the pass (`lookup_as_anyone`); a name a listener already gave
+the same OpenCTI id names the case with no read (`known_name`). Every reader refused, or none: the
+card is `unresolvable` and a fold case keeps its id title with a note (`backfill_unreadable`), so
+the pass completes and writes its marker instead of rerunning at every boot. A follow-up card's subject is read
+for its type and name (`lookup_entity`, `stixCoreObject` with `representative` and the
+`objects` of a container): a threat opens or joins its case; a Report, Grouping or Case is
+about the threats it holds (never a case keyed on a container), one holding none is
+`unresolvable`. The hunt signal carries the threat's name as `subject_label`, so its case is
+`Respond to <name>`; with no name read the id stays and the evidence says why (`label_unread`).
+A case key `<kind>:threat/<OpenCTI id>` is written
+`<kind>:threat/opencti:<id>` (`normalize_threat_keys`, and `fix_of` at write through
+`normalized_threat_key`, the bare key kept as an alias), so one threat is one case. A case lists the
+open PIR desk cards linked to it (payload `ctem_case_id`) among its pending decisions
+(`ctem_gate_order.pending_decisions`).
+Tests: `tests/test_pir_desk_case_fold_4968.py`, `tests/test_pir_desk_case_fold_5074.py`,
+`tests/test_pir_desk_case_fold_5088.py`.
+
 PIR criteria: today's PIRs carry sectors and regions; the personas use any
 other criteria type a PIR carries and never require one, so the fleet gets
 richer when the Q1 2027 PIR types ship without a code change.
@@ -2606,10 +2337,18 @@ in `ERROR` or `TIMEOUT` is also a fault to fix. The Coverage Gap Analyst
 lists it in `execution_failures` (inject, injector id or inject contract
 id, status, execution trace message), with or without expectations, so a
 recon-only simulation reports it too. **Simulation finished** raises at
-most one `needs_human` item per injector, keyed
-`openaev:detection-desk:execution-failure:` followed by the injector id
-(`EXECUTION_FAILURE_PREFIX`, deduped on the key: a recurring failure adds a
-note to the same item), owned by the orchestrator; its payload names the
+most one `needs_human` item per injector and case, keyed
+`openaev:detection-desk:execution-failure:` followed by the injector id, a
+colon and the case id, or the simulation id when the simulation validates no
+case (`EXECUTION_FAILURE_PREFIX`, deduped on the key: a failure recurring on
+the same case adds a note to the same item), owned by the orchestrator. Keyed
+by injector alone, a second case's fault on the same injector was folded into
+the first case's item as a note, with no card and no link for the second case
+(#5197): `create_work_item` now writes the payload's case into any
+execution-failure key (`scoped_key`), and a dedupe finds an item of the former
+injector-only key only when it is about the same case
+(`_same_case_legacy_fault`); `injector_of` reads both shapes, so `accept`
+records the injector in `excluded_injectors` either way; its payload names the
 simulation and, when the simulation validates a CTEM case, the case
 (`case_id`, `ctem_case_id`), so its card opens the case. **Gate answered**
 hears that prefix and records the decision; it files no re-test. Coverage
@@ -2639,6 +2378,26 @@ unanswered) gives the card back through the dependency sweep
 gate as a decision the case waits on, like a grouped one. Tests:
 `tests/test_ctem_execution_failure_link.py`.
 
+A `route` answer routes (#5447): the option keeps its card (`keeps_waiting`),
+and `answer_work_item` calls `route_on_answer`, which files the repair item
+(key `openaev:detection-desk:execution-repair:<fault id>`, owned by the
+fault's owner, payload `execution_failure_item_id`, `case_id`, `injector_id`;
+an open one is reused) and blocks the fault on it: `blocked_on` the repair,
+`blocked_reason` opening with `WAITS_REPAIR_LEAD`, the repair's title in the
+ask context and its link in the ask links, the payload naming it
+(`execution_repair_item_id`). The card shows "Still waiting for 1 other step
+to finish" with that line. When the repair ends, the dependency sweep
+(`restore_after_repair`) moves the kept answer to `routed_answer` and the card
+is back on the person's lists asking `fixed`, `accept` or `route` again. The
+case's re-run gate stays parked throughout. The repair item's brief
+(`repair_brief`) is worded from the fault's own card: its question, its
+context and the `route` option's label and effect, since the fix is not
+always the implant or the EDR integration (an inject refused for a missing
+asset group is fixed in the scenario's targeting). A fault answered `route`
+that names no repair item (answered before the routing shipped) is routed
+by the scheduler tick (`route_unrouted_answers`, before the kept-answer
+backstop of `human-gates.md`), through the same `route_on_answer`, once.
+
 The weekly report checks each open gap against its live work items (#3764):
 the Coverage Reporter holds the work-item reads only (`builtin_allowed_tools`
 `work_items: [list_work_items, get_work_item]`, `REPORTER_WORK_ITEM_READS`),
@@ -2648,7 +2407,44 @@ cancelled or done without a passing re-test (`gaps_item_not_live`) and the
 gaps with no item (`gaps_without_item`). An existing tenant receives the
 scope at the next seed sync (`seed._sync_agent_fields`).
 
-Tests: `tests/test_openaev_detection_desk_fleet.py`.
+The `open_gaps` list is held by code, not only by the prompts
+(`services/detection_desk_gap_reconcile.py`):
+
+- **Write time**: `register_value_checks` registers `check_open_gaps_write`
+  with `shared_state.register_value_check` for the desk state key (any
+  namespace). Every `set_shared_state` write of that key runs it under the
+  row lock: an entry the write adds or changes is normalised (gap key,
+  `item_id`) or the write is refused with the shape (empty entry, no valid gap
+  key `<asset>:<technique>:<root cause>` with an enumerated cause, no
+  remediation item id). Stored entries are never re-checked by a write.
+- **Reconcile**: the CTEM background pass `detection desk gaps` runs
+  `reconcile_state_rows` once per `RECONCILE_PASS_SECONDS` (one replica, a
+  Redis slot); there is no boot repair. An empty entry
+  is dropped; an entry with no gap key, a malformed one or no remediation item
+  (after taking the id of the item filed under its key) moves to
+  `abandoned_gaps` with its reason, like a cancelled remediation. The item an
+  entry names is read by its id, whatever its scope; the items filed under a
+  gap key belong to the row through its workspace, its person or the desk agent
+  that owns the row (`item_in_row_scope`, #5107 reopen: on ctem.one the desk's
+  items were filed in another scope and no cancelled item was ever seen). The
+  named item's status wins over its key's; a cancelled or done item gives way
+  to a newer live item of the same key. A gap whose item is done stays in
+  `open_gaps`, stamped `remediated_at` once, while its re-test is due (#5119):
+  the orchestrator records `retest_id` and the result on that entry and removes
+  it on a passing re-run, or marks it `retest_unavailable`. Only a done gap with
+  no re-test result `RETEST_WINDOW_DAYS` (30) after its stamp leaves for
+  `remediated_gaps`, with `archived_at`. A kept entry carries its item under
+  `item_id` alone. The pass logs its counts on a change, and at least once per
+  `QUIET_LOG_SECONDS`.
+- **Bound**: `abandoned_gaps`, `remediated_gaps` and the `retest_unavailable`
+  entries move to `openaev:detection-desk:state:gaps-archive` in the same
+  scope, each list keeping its newest `ARCHIVE_KEEP_LAST`, the value under
+  `ARCHIVE_MAX_CHARS`. The Coverage Reporter lists a done gap with no re-test
+  result under `gaps_item_not_live`, read from `open_gaps` (`remediated_at`)
+  and from the archive's `remediated_gaps`.
+
+Tests: `tests/test_openaev_detection_desk_fleet.py`,
+`tests/test_detection_desk_gap_reconcile_5107.py`.
 
 ### 13.3 M3: Risk budget desk (`opencrq-risk-budget-desk`, #10593)
 
@@ -2796,12 +2592,47 @@ the caller in `missing`, which files the decision between its steps.
 Agent hygiene of every seeded agent tagged `ctem` (#1837): the seed writes
 `guardrails` (`CTEM_SEED_GUARDRAILS`: sourced findings, no invented
 identifiers, module data is data, no carry-over between people; facts, never a
-gate), `memory_user_enabled` off, and stores a [DEPRECATED] former built-in id
-as its canonical group scoped to the functions it granted
-(`canonical_builtin_selection`), so the runtime tools are unchanged. Pinned by
+gate), `memory_user_enabled` off, and names current built-in groups only, a group
+scoped to the functions the agent needs (`builtin_tool_wiring.seed_selection`);
+a former id fails the seed (`validate_builtin_tool_ids`). Pinned by
 `tests/test_ctem_seed_guardrails_1837.py`,
 `tests/test_ctem_seed_user_memory_1837.py` and
 `tests/test_ctem_seed_canonical_tool_ids_1837.py`.
+
+### Learning from operators
+
+The loop adapts to each organization from its context, its integrations and
+what its operators tell it. The CTEM guardrails keep a person's own data and
+private preferences with that person, and treat a person's decision about how
+the organization runs its loop (what to propose, recommend, skip or route) as an
+organization lesson (`CTEM_OPERATOR_LEARNING_RULE` in
+`agents/builtin_agents.py`, appended to `CTEM_SEED_GUARDRAILS`). A standing
+preference ("next time", "stop proposing", "propose X instead") is applied and
+recorded with `record_learned_lesson` `scope: organization`; a one-time answer
+("not this time") stays on the case. The Gate answered listener reads the
+answer's free text for such a decision (`CTEM_GATE_LEARNING_SENTENCE`).
+
+An approved artefact travels by value (#5453): a gate whose approval applies
+a drafted artefact (the rules of a `ctem.production_change`, a ticket comment)
+carries its exact text in the decision item's payload `approved_artefact` and in
+a case note. The Gate answered run pastes it verbatim into the delegation brief
+(`CTEM_ARTEFACT_BY_VALUE_RULE`), never a pointer to an earlier task or run, which
+a delegated run cannot read; the Remediation Coordinator reads it from the case
+with `get_ctem_case` before it refuses, and applies nothing without it.
+
+Organization lessons land in one company-managed skill, "CTEM operator
+decisions for <organization>" (tag `ctem-operator-decisions`), bound pinned to
+every CTEM agent (a seeded CTEM built-in, or a home member of a CTEM fleet: a
+seeded one or a fork whose `forked_from` names one, read by `is_ctem_fleet`;
+never a tag or a tool group a person can set on an agent they own), so the member that ranks or words an action reads what the
+orchestrator was told. It has its own 12,000-character budget, apart from each
+agent's learned skill, where harness workarounds live. Precedence: recorded
+decisions and the organization context win over persona defaults for judgment
+choices only (the recommended scope, the measurement order of choice, the
+route); the gates, the autonomy level, the honesty rules, OpenAEV scenario
+integrity, the re-test before close and the card quality rules stay locked. A
+copied agent of a fork keeps learning: it is offered the lesson tool and gets
+its own learned skill. Pinned by `tests/test_ctem_operator_learning_5190.py`.
 
 ### 14.1 Upgrade of an instance seeded with the eight former fleets
 
@@ -2853,7 +2684,7 @@ at sign-in since #2977 (the API still answers `propose`; no screen reads it):
 an administrator opens it from the command center or the CTEM loop fleet page.
 Its six steps (organization,
 modules, ecosystem, gates, preview, enable) each save on their own through
-`PUT /api/v1/organization-context/setup-prompt/steps`.
+`PUT /api/v1/fleets/setup/ctem-loop/steps` (under `/organization-context/setup-prompt/steps` until #5187).
 
 `GET /api/v1/fleets/setup/ctem-loop` (administrators, read only) answers each
 step's state and the step to resume on (`app/services/fleet_setup_status.py`):

@@ -45,9 +45,11 @@ Either way two audiences are used depending on the API surface:
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import logging
+import random
 import re
 import time
 import zipfile
@@ -520,20 +522,67 @@ _INCIDENTS_URL = f"{_GRAPH_BASE}/security/incidents"
 _INCIDENTS_PAGE_SIZE = 50
 _INCIDENTS_MAX_COUNT = 1000
 _INCIDENTS_TIMEOUT = 60
+# A page Graph answers with a 500 is tried once more after a jittered wait
+# (#5095), this read only; a page that had $expand=alerts is then read once
+# without it at this $top.
+_INCIDENTS_RETRY_DELAY = 1.0
+# get_defender_incident lists an incident's alerts by pages of this size; a
+# closing line names the alert_offset of the next page (#5100).
+_INCIDENT_ALERTS_PAGE = 25
+_INCIDENTS_LIGHT_PAGE_SIZE = 10
 # One call stops following pages past this many seconds and answers what it
 # read with a page token, so a long export comes back in resumable chunks.
 _INCIDENTS_TIME_BUDGET = 150
 # Inside an agent loop the call's own timeout bounds the budget too (#4830):
-# this many seconds are kept for the answer, and a page that the slowest page
-# so far says cannot finish before the limit is not started.
+# a quarter of it, between these two values, is kept for the answer and a
+# to_workset ingest (#5054), and a page that the slowest page so far says
+# cannot finish before the limit is not started.
 _INCIDENTS_TIMEOUT_MARGIN = 10
+_INCIDENTS_TIMEOUT_MARGIN_MAX = 25
 # What to do after a failed page, a timeout or a 5xx alike (#4770).
 _INCIDENTS_FAILURE_HINT = (
     "Next step: do not repeat the same call; resume with the page_token above, or narrow "
     "created_after / created_before or lower count; with output='json', try output='text'."
 )
+# #5094: Graph serves /security/incidents by lastUpdateDateTime and refuses
+# $orderby, so $skip offsets can move when an incident changes between pages.
+_INCIDENTS_SKIP_ORDER_NOTE = (
+    "Read with $skip offsets: an incident updated during the read may move between pages; "
+    "incident ids are unique within one call."
+)
 # A json answer longer than this is kept as a conversation file, not inlined.
 _INCIDENTS_JSON_INLINE_CHARS = 40_000
+
+# list_defender_indicators (#5022): MDE serves the custom indicators oldest
+# first, 100 a page here; the tool follows @odata.nextLink (or $skip past a
+# full page without one) up to the requested count.
+_INDICATORS_URL = f"{_MDE_BASE}/indicators"
+_INDICATORS_PAGE_SIZE = 100
+_INDICATORS_MAX_COUNT = 1000
+
+
+def _indicators_page_url(query: dict[str, Any], offset: int) -> str:
+    """A page token for the indicators past *offset* of *query* ($skip paging)."""
+    return f"{_INDICATORS_URL}?{urlencode({**query, '$skip': offset})}"
+
+
+def _indicators_next_link(link: Any) -> str | None:
+    """An @odata.nextLink the tool follows: on the MDE indicators endpoint only, so the token never leaves it."""
+    if isinstance(link, str) and link.startswith(_INDICATORS_URL + "?"):
+        return link
+    return None
+
+
+def _format_indicator(ind: dict[str, Any]) -> str:
+    """One indicator as list_defender_indicators writes it."""
+    return (
+        f"  [{ind.get('indicatorType', '?')}] {ind.get('indicatorValue', '?')} "
+        f"→ action: {ind.get('action', '?')} "
+        f"(severity: {ind.get('severity', '?')})\n"
+        f"    id: {ind.get('id', '?')} | Title: {ind.get('title', '—')} | "
+        f"Created by: {ind.get('createdBy', '?')} | "
+        f"Expires: {_dt(ind.get('expirationTime'))}"
+    )
 
 
 def _odata_datetime(value: str) -> str | None:
@@ -596,29 +645,78 @@ def _incident_resolved_time(inc: dict[str, Any]) -> str | None:
     return max(times) if times else None
 
 
-def _incidents_budget(call_timeout: float | None) -> float | None:
-    """The seconds one list_defender_incidents call may page for, when the loop's timeout bounds it.
+def _incidents_top(query: dict[str, Any]) -> int:
+    """The page size a page token's query asked for, at most a Graph page (#5094)."""
+    try:
+        return max(1, min(int(query.get("$top", _INCIDENTS_PAGE_SIZE)), _INCIDENTS_PAGE_SIZE))
+    except (TypeError, ValueError):
+        return _INCIDENTS_PAGE_SIZE
 
-    None outside an agent loop or when the call's timeout leaves the fixed
-    budget whole: the call then pages for _INCIDENTS_TIME_BUDGET as before.
+
+def _not_expanded_line(ids: list[str]) -> str:
+    """The line saying which incidents came back without their alerts (#5095)."""
+    return (
+        f"Alerts were not expanded for {len(ids)} incident(s) read again after a server error "
+        f"(no resolution time for them): {', '.join(ids)}."
+    )
+
+
+def _is_server_error(err: str | None) -> bool:
+    """Whether a list incidents error is an HTTP 500 Graph answered (#5095)."""
+    return "server error (500)" in (err or "")
+
+
+def _incidents_resume_offset(page: list[dict[str, Any]], taken: list[dict[str, Any]], start: int | None) -> int | None:
+    """The $skip of the first row of a $skip *page* past the rows *taken* from it (#5094).
+
+    None for an opaque page (a $skiptoken link), whose position is unknown.
+    """
+    if start is None:
+        return None
+    ids = {str(i.get("id")) for i in taken}
+    last = max((n for n, row in enumerate(page) if str(row.get("id")) in ids), default=-1)
+    return start + last + 1
+
+
+def _incidents_budget(call_timeout: float | None) -> float | None:
+    """The seconds one list_defender_incidents call may page for, when the loop's timeout is known.
+
+    None outside an agent loop: the call then pages for _INCIDENTS_TIME_BUDGET
+    with no deadline, as before. With a known timeout there is always a
+    deadline, capped at _INCIDENTS_TIME_BUDGET (#5054): at the 180 s tool limit
+    the per-request caps, the retry window and the slowest-page guard apply, so
+    a cut call answers its partial read before the loop cancels it.
     """
     if call_timeout is None or call_timeout <= 0:
         return None
-    budget = max(call_timeout - _INCIDENTS_TIMEOUT_MARGIN, call_timeout / 2)
-    return budget if budget < _INCIDENTS_TIME_BUDGET else None
+    margin = min(_INCIDENTS_TIMEOUT_MARGIN_MAX, max(_INCIDENTS_TIMEOUT_MARGIN, call_timeout / 4))
+    return min(float(_INCIDENTS_TIME_BUDGET), max(call_timeout - margin, call_timeout / 2))
 
 
 async def _get_incident_page(
-    client: Any, access_token: str, url: str, params: dict[str, Any] | None, deadline: float | None = None
+    client: Any,
+    access_token: str,
+    url: str,
+    params: dict[str, Any] | None,
+    deadline: float | None = None,
+    *,
+    retry_server_error: bool = True,
 ) -> tuple[dict[str, Any], str | None]:
     """One page of /security/incidents; a read that timed out is tried once more.
 
-    With a *deadline* (time.monotonic), each request's timeout is capped to the
-    time left and no retry is made past it (#4830).
+    A 500 is tried once more too, after a jittered wait (#5095): the read is a
+    GET. With a *deadline* (time.monotonic), each request's timeout is capped to
+    the time left and no retry is made past it (#4830).
     """
     err: str | None = None
-    for _attempt in range(2):
+    for attempt in range(2):
         bound: dict[str, Any] = {}
+        if attempt and _is_server_error(err):
+            # Retry jitter for backoff; not used for secrets or security decisions.
+            wait = random.uniform(_INCIDENTS_RETRY_DELAY, 2 * _INCIDENTS_RETRY_DELAY)  # noqa: S311
+            if deadline is not None and deadline - time.monotonic() <= wait:
+                break
+            await asyncio.sleep(wait)
         if deadline is not None:
             left = deadline - time.monotonic()
             if left <= 0:
@@ -642,7 +740,7 @@ async def _get_incident_page(
         if not err and resp is not None:
             data = resp.json()
             return (data if isinstance(data, dict) else {}), None
-        if "request timed out" not in (err or ""):
+        if "request timed out" not in (err or "") and not (retry_server_error and _is_server_error(err)):
             break
     return {}, err
 
@@ -654,10 +752,170 @@ def _odata_quote(value: str) -> str:
     such as display names, UPNs, or service-source names can legitimately contain
     an apostrophe (e.g. ``O'Brien``), which would otherwise terminate the literal
     early and break the ``$filter`` (or allow filter injection). This does not
-    apply to raw caller-supplied ``odata_filter`` expressions, which are passed
-    through verbatim by design.
+    apply to raw caller-supplied ``odata_filter`` expressions, which are checked
+    by :func:`_odata_filter_error` and then passed through unchanged.
     """
     return value.replace("'", "''")
+
+
+# The $filter contract of the MDE list endpoints, per Microsoft's API reference
+# (List machines, Get all vulnerabilities, List software, List all
+# recommendations): a fixed set of filterable properties and the comparison and
+# logical operators. Defender answers any other property, or a string function
+# such as contains(), with a bare 400 ('Filter parameter is invalid') that names
+# nothing, so the raw ``odata_filter`` of these tools is checked before the call.
+_ODATA_OPERATORS = ("eq", "ne", "gt", "ge", "lt", "le", "and", "or")
+_ODATA_LITERALS = frozenset({"true", "false", "null"})
+_ODATA_UNSUPPORTED_OPERATORS = frozenset({"not", "in", "has", "add", "sub", "mul", "div", "mod"})
+
+
+class _ODataFilterSpec:
+    """What one MDE list endpoint accepts in ``$filter``, and where to go instead."""
+
+    def __init__(
+        self,
+        properties: tuple[str, ...],
+        alternative: str,
+        *,
+        functions: frozenset[str] = frozenset(),
+        lambda_properties: frozenset[str] = frozenset(),
+    ) -> None:
+        self.properties = properties
+        self.alternative = alternative
+        # Lower-cased: the MDE documentation itself writes ComputerDnsName and
+        # computerDnsName for the same property.
+        self.lowered = frozenset(p.lower() for p in properties)
+        self.functions = functions
+        self.lambda_properties = lambda_properties
+
+
+_ODATA_FILTER_SPECS: dict[str, _ODataFilterSpec] = {
+    "machines": _ODataFilterSpec(
+        (
+            "computerDnsName",
+            "id",
+            "version",
+            "deviceValue",
+            "aadDeviceId",
+            "machineTags",
+            "lastSeen",
+            "exposureLevel",
+            "onboardingStatus",
+            "lastIpAddress",
+            "healthStatus",
+            "osPlatform",
+            "riskScore",
+            "rbacGroupId",
+        ),
+        "For any other device property (osBuild, osVersion, osProcessor...) run "
+        "run_defender_hunting_query on DeviceInfo, e.g. "
+        "'DeviceInfo | summarize arg_max(Timestamp, *) by DeviceId | where OSBuild == 19045'.",
+        functions=frozenset({"startswith"}),
+        lambda_properties=frozenset({"machinetags"}),
+    ),
+    "vulnerabilities": _ODataFilterSpec(
+        ("id", "name", "description", "cvssV3", "publishedOn", "severity", "updatedOn"),
+        "For exploit flags (exploitVerified, exploitInKit, publicExploit), EPSS or exposure, "
+        "run run_defender_hunting_query on DeviceTvmSoftwareVulnerabilitiesKB (IsExploitAvailable, "
+        "CvssScore), or list without that condition: each row prints the exploit flags.",
+    ),
+    "software": _ODataFilterSpec(
+        ("id", "name", "vendor"),
+        "To match part of a name, pass name_contains (case-insensitive, applied after paging) "
+        "instead of a filter; for versions or devices run run_defender_hunting_query on "
+        "DeviceTvmSoftwareInventory.",
+    ),
+    "recommendations": _ODataFilterSpec(
+        (
+            "id",
+            "productName",
+            "vendor",
+            "recommendedVersion",
+            "recommendationCategory",
+            "subCategory",
+            "severityScore",
+            "remediationType",
+            "recommendedProgram",
+            "recommendedVendor",
+            "status",
+        ),
+        "To match words of recommendationName, pass name_contains (case-insensitive, applied "
+        "after paging) instead of a filter.",
+    ),
+}
+
+_ODATA_TOKEN = re.compile(
+    r"\s+"
+    r"|(?P<string>'(?:[^']|'')*')"
+    r"|(?P<literal>-?[0-9][0-9A-Za-z:.+\-]*)"
+    r"|(?P<name>[A-Za-z_][A-Za-z0-9_]*(?:/[A-Za-z_][A-Za-z0-9_]*)*)"
+    r"|(?P<punct>[(),:])"
+    r"|(?P<other>.)"
+)
+
+
+def _odata_filter_error(endpoint: str, expression: str) -> str | None:
+    """The refusal for a raw ``$filter`` the endpoint rejects, or None when it passes.
+
+    Checks each property name against the endpoint's filterable set and each
+    function call against the functions it supports, before any Defender call,
+    and names the rejected part, what is allowed and where to go instead.
+    """
+    spec = _ODATA_FILTER_SPECS[endpoint]
+    tokens = [(m.lastgroup, m.group()) for m in _ODATA_TOKEN.finditer(expression) if m.lastgroup]
+    rejected: list[str] = []
+    range_variables: set[str] = set()
+    for index, (kind, text) in enumerate(tokens):
+        following = tokens[index + 1][1] if index + 1 < len(tokens) else ""
+        if kind == "other":
+            rejected.append(f"unexpected character '{text}'")
+            continue
+        if kind != "name":
+            continue
+        head, _, rest = text.partition("/")
+        lowered = text.lower()
+        if lowered in _ODATA_UNSUPPORTED_OPERATORS:
+            rejected.append(f"operator '{text}' is not supported")
+            continue
+        if lowered in _ODATA_OPERATORS or lowered in _ODATA_LITERALS:
+            # Before the function branch: `and (` / `or (` open a group, not a call.
+            continue
+        if following == "(":
+            # A function call, or a lambda on a collection (machineTags/any(t: ...)).
+            if rest and head.lower() in spec.lambda_properties and rest.lower() in {"any", "all"}:
+                continue
+            if not rest and lowered in spec.functions:
+                continue
+            rejected.append(f"function '{text}()' is not supported")
+            continue
+        if following == ":" and not rest:
+            range_variables.add(lowered)
+            continue
+        if head.lower() in range_variables:
+            continue
+        if lowered not in spec.lowered:
+            rejected.append(f"property '{text}' cannot be filtered on")
+    if not rejected:
+        return None
+    functions = ", ".join(sorted(spec.functions)) or "none"
+    return (
+        f"Error: odata_filter not sent to Defender (the {endpoint} endpoint would answer "
+        f"'Filter parameter is invalid'): {'; '.join(dict.fromkeys(rejected))}. "
+        f"Filterable properties: {', '.join(spec.properties)}. "
+        f"Operators: {', '.join(_ODATA_OPERATORS)}; functions: {functions}. "
+        f"{spec.alternative}"
+    )
+
+
+# One page of the TVM endpoints' documented maximum ($top up to 10,000): a
+# name_contains match is applied to that whole page, then cut to ``count``.
+_NAME_SCAN_TOP = 10000
+
+
+def _name_matches(row: dict[str, Any], fields: tuple[str, ...], needle: str) -> bool:
+    """Case-insensitive substring match of ``needle`` on any of ``fields``."""
+    lowered = needle.lower()
+    return any(lowered in str(row.get(field) or "").lower() for field in fields)
 
 
 # ---------------------------------------------------------------------------
@@ -837,10 +1095,44 @@ def build_tools(
         slowest = 0.0
         started = time.monotonic()
         deadline = None if budget is None else started + budget
+        # Incidents a lighter page answered after a 500, without $expand=alerts (#5095).
+        not_expanded: list[str] = []
+        # A $skip page was read: Graph's order is lastUpdateDateTime, which an
+        # update between pages can move (#5094); said in the json answer.
+        skip_paged = False
         async with egress_client(timeout=_INCIDENTS_TIMEOUT) as client:
             while url:
+                room = count - len(incidents)
+                # The page's own query and start: the first page's params, or the
+                # $skip of a page token; None for an opaque $skiptoken link.
+                page_query, page_start = (params, offset) if params is not None else _incidents_query(url)
+                request_url = url
+                if params is None and page_start is not None:
+                    # Never ask for more than this call can return, nor more than
+                    # the token's own page size (#5094); the token answered keeps
+                    # the $top it carried.
+                    request_url = _incidents_page_url(
+                        {**page_query, "$top": min(room, _incidents_top(page_query))}, page_start
+                    )
+                    skip_paged = skip_paged or page_start > 0
                 page_started = time.monotonic() if deadline is not None else 0.0
-                data, err = await _get_incident_page(client, access_token, url, params, deadline)
+                data, err = await _get_incident_page(client, access_token, request_url, params, deadline)
+                lighter = False
+                if err and _is_server_error(err) and page_start is not None and page_query.get("$expand"):
+                    # The same rows once more without $expand=alerts and a smaller
+                    # $top, a lighter read Graph answers under load (#5095).
+                    light = {k: v for k, v in page_query.items() if k != "$expand"}
+                    light["$top"] = min(room, _INCIDENTS_LIGHT_PAGE_SIZE)
+                    data, light_err = await _get_incident_page(
+                        client,
+                        access_token,
+                        _incidents_page_url(light, page_start),
+                        None,
+                        deadline,
+                        retry_server_error=False,
+                    )
+                    if not light_err:
+                        err, lighter = None, True
                 if deadline is not None:
                     slowest = max(slowest, time.monotonic() - page_started)
                 if err:
@@ -854,16 +1146,36 @@ def build_tools(
                     break
                 page = [i for i in (data.get("value") or []) if isinstance(i, dict)]
                 fresh = [i for i in page if str(i.get("id")) not in seen]
-                seen.update(str(i.get("id")) for i in fresh)
+                taken = fresh[:room]
+                resume_at = _incidents_resume_offset(page, taken, page_start)
+                if len(fresh) > room and not plain and resume_at is None:
+                    # No position to resume from inside an opaque page: it is
+                    # returned whole rather than answering its own link, which
+                    # would repeat its rows (#5094).
+                    taken = fresh
+                seen.update(str(i.get("id")) for i in taken)
                 if offset is not None:
                     offset += len(page)
                 link = data.get("@odata.nextLink")
-                room = count - len(incidents)
-                incidents.extend(fresh[:room])
-                if len(fresh) > room:
+                incidents.extend(taken)
+                if lighter:
+                    not_expanded.extend(str(i.get("id")) for i in taken)
+                if len(fresh) > len(taken):
                     cut = True
+                    # Resume at the first row not returned (#5094), never at the
+                    # page just partly read, whose rows would come back twice.
+                    if not plain and resume_at is not None:
+                        next_page = _incidents_page_url(page_query, resume_at)
+                    else:
+                        next_page = None
                     break
-                if isinstance(link, str) and link:
+                if lighter and page_start is not None:
+                    # The lighter page's own link would carry its query, without
+                    # $expand=alerts: the next page asks past it with the page's
+                    # query, $expand kept, so only these rows lack their alerts.
+                    next_page = _incidents_page_url(page_query, page_start + len(page)) if page else None
+                    skip_paged = True
+                elif isinstance(link, str) and link:
                     next_page = link
                 elif fresh and not plain and offset is not None:
                     # Graph may end a page without @odata.nextLink, a short one
@@ -902,6 +1214,11 @@ def build_tools(
                 # resolvedDateTime of its alerts, for resolved incidents.
                 "resolved_date_times": resolved,
             }
+            if not_expanded:
+                # #5095: read again without $expand=alerts after a server error.
+                document["alerts_not_expanded"] = not_expanded
+            if skip_paged:
+                document["order_note"] = _INCIDENTS_SKIP_ORDER_NOTE
             if failure:
                 document.update(partial=True, error=failure, hint=_INCIDENTS_FAILURE_HINT)
             elif time_limited:
@@ -916,6 +1233,8 @@ def build_tools(
                 f"{len(incidents)} incident(s) as returned by Microsoft Graph, {kilobytes(len(body.encode()))}.",
                 kept_file_line(file_ref),
             ]
+            if not_expanded:
+                lines.append(_not_expanded_line(not_expanded))
             if failure:
                 lines.append(f"Partial result: the read stopped on an error ({failure}).")
             elif time_limited:
@@ -957,9 +1276,14 @@ def build_tools(
         return text
 
     async def get_defender_incident(
-        incident_id: str, include_alerts: bool = True
+        incident_id: str, include_alerts: bool = True, alert_offset: int = 0
     ) -> str:
-        """Get full details of a Defender XDR incident, optionally with alerts."""
+        """Get full details of a Defender XDR incident, optionally with alerts.
+
+        The alerts are listed by pages of ``_INCIDENT_ALERTS_PAGE`` from
+        ``alert_offset``; when more remain, a closing line names the offset of
+        the next page, so no alert is dropped silently (#5100).
+        """
         access_token = await _graph_token()
         if not access_token:
             return _auth_error(_GRAPH_SCOPE)
@@ -1011,8 +1335,13 @@ def build_tools(
 
             alerts = (inc.get("alerts", []) or []) if include_alerts else []
             if alerts:
-                lines.append(f"\nAlerts ({len(alerts)}):")
-                for a in alerts[:25]:
+                total = len(alerts)
+                start = min(max(alert_offset, 0), total)
+                page = alerts[start : start + _INCIDENT_ALERTS_PAGE]
+                lines.append(f"\nAlerts ({total}):")
+                if start:
+                    lines.append(f"  (from alert {start + 1})")
+                for a in page:
                     tactics = ", ".join(a.get("mitreTechniques", []) or []) or "N/A"
                     lines.append(
                         f"  {_sev(a.get('severity'))} [{a.get('severity', '?')}] "
@@ -1021,6 +1350,15 @@ def build_tools(
                         f"    Source: {a.get('serviceSource', '?')} | "
                         f"Status: {a.get('status', '?')} | Techniques: {tactics}"
                     )
+                end = start + len(page)
+                if end < total:
+                    lines.append(
+                        f"  Listed alerts {start + 1} to {end} of {total}. "
+                        f"For the rest, call get_defender_incident again with alert_offset={end}, "
+                        f"or list_defender_alerts with incident_id={inc.get('id', incident_id)}."
+                    )
+                elif not page:
+                    lines.append(f"  alert_offset={alert_offset} is past the last alert ({total}).")
             return "\n".join(lines)
 
     async def update_defender_incident(
@@ -1119,6 +1457,7 @@ def build_tools(
         severity: str = "",
         service_source: str = "",
         count: int = 25,
+        incident_id: str = "",
     ) -> str:
         """List Defender XDR alerts (alerts_v2) with optional filters."""
         access_token = await _graph_token()
@@ -1136,6 +1475,8 @@ def build_tools(
             filters.append(f"severity eq '{_odata_quote(severity)}'")
         if service_source:
             filters.append(f"serviceSource eq '{_odata_quote(service_source)}'")
+        if incident_id:
+            filters.append(f"incidentId eq '{_odata_quote(incident_id)}'")
         if filters:
             params["$filter"] = " and ".join(filters)
 
@@ -1651,8 +1992,116 @@ def build_tools(
     # 4. THREAT INDICATORS / IOCs (Defender for Endpoint)
     # ══════════════════════════════════════════════════════════════════════
 
-    async def list_defender_indicators(count: int = 50) -> str:
-        """List custom threat indicators (IOCs) in Defender for Endpoint."""
+    async def list_defender_indicators(
+        count: int = 50,
+        odata_filter: str = "",
+        orderby: str = "",
+        page_token: str = "",
+    ) -> str:
+        """List custom threat indicators (IOCs) in Defender for Endpoint, following MDE's pages up to *count* (#5022)."""
+        try:
+            count = max(1, min(int(count), _INDICATORS_MAX_COUNT))
+        except (TypeError, ValueError):
+            return "Error: count must be an integer."
+        if page_token and not page_token.startswith(_INDICATORS_URL + "?"):
+            return "Error: page_token must be the page_token value a previous list_defender_indicators call returned."
+
+        access_token = await _mde_token()
+        if not access_token:
+            return _auth_error(_MDE_SCOPE)
+
+        # The query a $skip token repeats; None for an opaque $skiptoken link.
+        query: dict[str, Any] | None
+        offset: int | None
+        params: dict[str, Any] | None
+        url = page_token
+        if page_token:
+            query = dict(parse_qsl(urlsplit(page_token).query, keep_blank_values=True))
+            try:
+                offset = None if "$skiptoken" in query else max(0, int(query.pop("$skip", "0")))
+            except ValueError:
+                offset = None
+            if offset is None:
+                query = None
+            params = None
+        else:
+            url = _INDICATORS_URL
+            query = {"$top": min(count, _INDICATORS_PAGE_SIZE)}
+            if odata_filter:
+                query["$filter"] = odata_filter
+            if orderby:
+                query["$orderby"] = orderby
+            params, offset = dict(query), 0
+
+        indicators: list[dict[str, Any]] = []
+        next_page: str | None = None
+        cut = False
+        async with egress_client(timeout=30) as client:
+            while url:
+                extra: dict[str, Any] = {"params": params} if params is not None else {}
+                resp, err = await safe_request(
+                    client,
+                    "get",
+                    url,
+                    _PROVIDER,
+                    "list indicators",
+                    headers=_headers(access_token),
+                    **extra,
+                )
+                if err or resp is None:
+                    err = err or "Error: Microsoft Defender returned no response while listing indicators."
+                    if not indicators:
+                        return err
+                    return (
+                        format_entity_list(indicators, _format_indicator, noun="indicator")
+                        + f"\nPartial result: the read stopped on an error ({err})."
+                    )
+                data = resp.json()
+                page = [i for i in (data.get("value") or []) if isinstance(i, dict)]
+                room = count - len(indicators)
+                indicators.extend(page[:room])
+                link = _indicators_next_link(data.get("@odata.nextLink"))
+                if len(page) > room:
+                    cut = True
+                    next_page = (
+                        _indicators_page_url(query, offset + room) if query is not None and offset is not None else None
+                    )
+                    break
+                if offset is not None:
+                    offset += len(page)
+                top = int((query or {}).get("$top") or _INDICATORS_PAGE_SIZE)
+                if link:
+                    next_page = link
+                elif page and len(page) >= top and query is not None and offset is not None:
+                    # A full page without a link (MDE may omit it): more may remain, ask past it with $skip;
+                    # when count is reached here the $skip token is answered so the caller resumes.
+                    next_page = _indicators_page_url(query, offset)
+                else:
+                    next_page = None
+                if len(indicators) >= count or not next_page:
+                    break
+                url, params = next_page, None
+                if not link:
+                    # The $skip URL carries the query: nothing to re-add.
+                    continue
+                # A nextLink is opaque: a later cut is resumed past it only by a larger count.
+                query, offset = None, None
+
+        text = format_entity_list(indicators, _format_indicator, noun="indicator")
+        if next_page:
+            text += (
+                f"\nMore indicators remain past count={count}: call again with page_token={next_page}"
+                f" (or a larger count, up to {_INDICATORS_MAX_COUNT})."
+            )
+        elif cut:
+            text += f"\nMore indicators remain past count={count}: call again with a larger count."
+        return text
+
+    async def get_defender_indicator(indicator_id: str) -> str:
+        """Get one custom threat indicator (IOC) of Defender for Endpoint by id (#5022)."""
+        ident = str(indicator_id or "").strip()
+        if not ident:
+            return "Error: indicator_id is required."
         access_token = await _mde_token()
         if not access_token:
             return _auth_error(_MDE_SCOPE)
@@ -1661,27 +2110,31 @@ def build_tools(
             resp, err = await safe_request(
                 client,
                 "get",
-                f"{_MDE_BASE}/indicators",
+                f"{_INDICATORS_URL}/{_url_encode(ident, safe='')}",
                 _PROVIDER,
-                "list indicators",
+                f"get indicator {ident}",
                 headers=_headers(access_token),
-                params={"$top": min(count, 100)},
+                expected_statuses={404},
             )
             if err:
+                if resp is not None and resp.status_code == 404:
+                    return f"No indicator with id {ident} in Defender for Endpoint (it was deleted, expired or never existed)."
                 return err
-            indicators = resp.json().get("value", [])
-
-            def _fmt(ind: dict) -> str:
-                return (
-                    f"  [{ind.get('indicatorType', '?')}] {ind.get('indicatorValue', '?')} "
-                    f"→ action: {ind.get('action', '?')} "
-                    f"(severity: {ind.get('severity', '?')})\n"
-                    f"    id: {ind.get('id', '?')} | Title: {ind.get('title', '—')} | "
-                    f"Created by: {ind.get('createdBy', '?')} | "
-                    f"Expires: {_dt(ind.get('expirationTime'))}"
-                )
-
-            return format_entity_list(indicators, _fmt, noun="indicator")
+            if resp is None:
+                return f"Error: Microsoft Defender returned no response for indicator {ident}."
+            ind = resp.json()
+            lines = [
+                f"Indicator {ind.get('id', ident)}: [{ind.get('indicatorType', '?')}] {ind.get('indicatorValue', '?')}",
+                f"Action: {ind.get('action', '?')} | Severity: {ind.get('severity', '?')} | "
+                f"Generate alert: {ind.get('generateAlert', '?')}",
+                f"Title: {ind.get('title', '—')}",
+                f"Created: {_dt(ind.get('creationTimeDateTimeUtc'))} by {ind.get('createdBy', '?')} | "
+                f"Expires: {_dt(ind.get('expirationTime'))}",
+                f"Last updated: {_dt(ind.get('lastUpdateTime'))}",
+            ]
+            if ind.get("description"):
+                lines.append(f"Description: {_trunc(str(ind['description']), 800)}")
+            return "\n".join(lines)
 
     async def create_defender_indicator(
         indicator_value: str,
@@ -2043,6 +2496,8 @@ def build_tools(
         odata_filter: str = "",
     ) -> str:
         """List onboarded devices (machines) in Defender for Endpoint."""
+        if odata_filter and (refusal := _odata_filter_error("machines", odata_filter)):
+            return refusal
         access_token = await _mde_token()
         if not access_token:
             return _auth_error(_MDE_SCOPE)
@@ -2677,6 +3132,8 @@ def build_tools(
         count: int = 25, odata_filter: str = ""
     ) -> str:
         """List vulnerabilities (CVEs) known across the organization (TVM)."""
+        if odata_filter and (refusal := _odata_filter_error("vulnerabilities", odata_filter)):
+            return refusal
         access_token = await _mde_token()
         if not access_token:
             return _auth_error(_MDE_SCOPE)
@@ -2705,7 +3162,12 @@ def build_tools(
                     f"CVSS {v.get('cvssV3', '?')} — {_trunc(v.get('name'), 70)}\n"
                     f"    Exposed devices: {v.get('exposedMachines', '?')} | "
                     f"Public exploit: {v.get('publicExploit', '?')} | "
-                    f"Published: {_dt(v.get('publishedOn'))}"
+                    + "".join(
+                        f"{label}: {v[key]} | "
+                        for key, label in (("exploitVerified", "Exploit verified"), ("exploitInKit", "Exploit in kit"))
+                        if v.get(key) is not None
+                    )
+                    + f"Published: {_dt(v.get('publishedOn'))}"
                 )
 
             return format_entity_list(vulns, _fmt, noun="vulnerability")
@@ -2768,13 +3230,15 @@ def build_tools(
 
             return format_entity_list(machines, _fmt, noun="affected device")
 
-    async def list_defender_software(count: int = 25, odata_filter: str = "") -> str:
+    async def list_defender_software(count: int = 25, odata_filter: str = "", name_contains: str = "") -> str:
         """List software inventory across the organization (TVM)."""
+        if odata_filter and (refusal := _odata_filter_error("software", odata_filter)):
+            return refusal
         access_token = await _mde_token()
         if not access_token:
             return _auth_error(_MDE_SCOPE)
 
-        params: dict[str, Any] = {"$top": min(count, 100)}
+        params: dict[str, Any] = {"$top": _NAME_SCAN_TOP if name_contains else min(count, 100)}
         if odata_filter:
             params["$filter"] = odata_filter
 
@@ -2791,6 +3255,9 @@ def build_tools(
             if err:
                 return err
             software = resp.json().get("value", [])
+            if name_contains:
+                software = [s for s in software if _name_matches(s, ("name", "vendor"), name_contains)]
+                software = software[: min(count, 100)]
 
             def _fmt(s: dict) -> str:
                 return (
@@ -2805,14 +3272,16 @@ def build_tools(
             return format_entity_list(software, _fmt, noun="software")
 
     async def list_defender_security_recommendations(
-        count: int = 25, odata_filter: str = ""
+        count: int = 25, odata_filter: str = "", name_contains: str = ""
     ) -> str:
         """List security recommendations from Defender Vulnerability Management."""
+        if odata_filter and (refusal := _odata_filter_error("recommendations", odata_filter)):
+            return refusal
         access_token = await _mde_token()
         if not access_token:
             return _auth_error(_MDE_SCOPE)
 
-        params: dict[str, Any] = {"$top": min(count, 100)}
+        params: dict[str, Any] = {"$top": _NAME_SCAN_TOP if name_contains else min(count, 100)}
         if odata_filter:
             params["$filter"] = odata_filter
 
@@ -2829,6 +3298,13 @@ def build_tools(
             if err:
                 return err
             recs = resp.json().get("value", [])
+            if name_contains:
+                recs = [
+                    r
+                    for r in recs
+                    if _name_matches(r, ("recommendationName", "productName", "relatedComponent"), name_contains)
+                ]
+                recs = recs[: min(count, 100)]
 
             def _fmt(r: dict) -> str:
                 return (
@@ -3163,6 +3639,7 @@ def build_tools(
     executor.register("get_defender_ti_passive_dns", get_defender_ti_passive_dns)
     executor.register("get_defender_ti_vulnerability", get_defender_ti_vulnerability)
     executor.register("list_defender_indicators", list_defender_indicators)
+    executor.register("get_defender_indicator", get_defender_indicator)
     executor.register("create_defender_indicator", create_defender_indicator)
     executor.register("delete_defender_indicator", delete_defender_indicator)
     executor.register("list_defender_detection_rules", list_defender_detection_rules)
@@ -3327,6 +3804,11 @@ def build_tools(
                 "properties": {
                     "incident_id": {"type": "string"},
                     "include_alerts": {"type": "boolean", "default": True},
+                    "alert_offset": {
+                        "type": "integer",
+                        "default": 0,
+                        "description": "First alert listed (25 per call); the answer names the next offset.",
+                    },
                 },
                 "required": ["incident_id"],
             },
@@ -3408,6 +3890,10 @@ def build_tools(
                         ),
                     },
                     "count": {"type": "integer", "default": 25},
+                    "incident_id": {
+                        "type": "string",
+                        "description": "Only the alerts of this incident.",
+                    },
                 },
                 "required": [],
             },
@@ -3628,11 +4114,39 @@ def build_tools(
         # ── 4. Threat Indicators / IOCs ───────────────────────────────────
         ToolDefinition(
             name="list_defender_indicators",
-            description="List custom threat indicators (IOCs) configured in Defender for Endpoint.",
+            description=(
+                "List custom threat indicators (IOCs) in Defender for Endpoint, following pages up to count; "
+                "MDE returns the oldest first unless orderby is set."
+            ),
             input_schema={
                 "type": "object",
-                "properties": {"count": {"type": "integer", "default": 50}},
+                "properties": {
+                    "count": {"type": "integer", "default": 50, "description": "Indicators to return, 1 to 1000"},
+                    "odata_filter": {
+                        "type": "string",
+                        "description": "OData $filter, e.g. indicatorValue eq 'example.com' or indicatorType eq 'IpAddress'",
+                    },
+                    "orderby": {
+                        "type": "string",
+                        "description": "OData $orderby, e.g. creationTimeDateTimeUtc desc for the newest first",
+                    },
+                    "page_token": {
+                        "type": "string",
+                        "description": "The page_token a previous call returned, to read on",
+                    },
+                },
                 "required": [],
+            },
+            source=src,
+            priority=1,
+        ),
+        ToolDefinition(
+            name="get_defender_indicator",
+            description="Get one custom threat indicator (IOC) of Defender for Endpoint by id: value, action, severity, expiry.",
+            input_schema={
+                "type": "object",
+                "properties": {"indicator_id": {"type": "string"}},
+                "required": ["indicator_id"],
             },
             source=src,
             priority=1,
@@ -3897,7 +4411,13 @@ def build_tools(
                     },
                     "odata_filter": {
                         "type": "string",
-                        "description": "Raw OData $filter expression (advanced)",
+                        "description": (
+                            "OData $filter on computerDnsName, id, version, deviceValue, aadDeviceId, "
+                            "machineTags, lastSeen, exposureLevel, onboardingStatus, lastIpAddress, "
+                            "healthStatus, osPlatform, riskScore, rbacGroupId; eq ne gt ge lt le and or, "
+                            "startswith(). E.g. \"riskScore eq 'High'\". Other properties (osBuild): "
+                            "run_defender_hunting_query on DeviceInfo"
+                        ),
                     },
                 },
                 "required": [],
@@ -4217,14 +4737,20 @@ def build_tools(
             name="list_defender_vulnerabilities",
             description=(
                 "List vulnerabilities (CVEs) known across the organization from "
-                "Defender Vulnerability Management. Supports a raw OData $filter "
-                "(e.g. \"cvssV3 ge 8\" or \"severity eq 'Critical'\")."
+                "Defender Vulnerability Management, with exploit flags."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
                     "count": {"type": "integer", "default": 25},
-                    "odata_filter": {"type": "string"},
+                    "odata_filter": {
+                        "type": "string",
+                        "description": (
+                            "OData $filter on id, name, description, cvssV3, publishedOn, severity, "
+                            'updatedOn; eq ne gt ge lt le and or, no functions. E.g. "cvssV3 ge 8". '
+                            "Exploit flags: run_defender_hunting_query on DeviceTvmSoftwareVulnerabilitiesKB"
+                        ),
+                    },
                 },
                 "required": [],
             },
@@ -4258,13 +4784,23 @@ def build_tools(
             description=(
                 "List software inventory across the organization with exposure "
                 "metrics (weaknesses, public exploit, active alert, installed "
-                "devices). Supports a raw OData $filter."
+                "devices)."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
                     "count": {"type": "integer", "default": 25},
-                    "odata_filter": {"type": "string"},
+                    "odata_filter": {
+                        "type": "string",
+                        "description": (
+                            "OData $filter on id, name, vendor; eq ne gt ge lt le and or, no functions. "
+                            "E.g. \"vendor eq 'microsoft'\". Partial name: name_contains"
+                        ),
+                    },
+                    "name_contains": {
+                        "type": "string",
+                        "description": "Case-insensitive part of the name or vendor, matched after paging",
+                    },
                 },
                 "required": [],
             },
@@ -4275,14 +4811,25 @@ def build_tools(
             name="list_defender_security_recommendations",
             description=(
                 "List security recommendations (improvement actions) from Defender "
-                "Vulnerability Management, ranked by severity and exposure. "
-                "Supports a raw OData $filter."
+                "Vulnerability Management, ranked by severity and exposure."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
                     "count": {"type": "integer", "default": 25},
-                    "odata_filter": {"type": "string"},
+                    "odata_filter": {
+                        "type": "string",
+                        "description": (
+                            "OData $filter on id, productName, vendor, recommendedVersion, "
+                            "recommendationCategory, subCategory, severityScore, remediationType, "
+                            "recommendedProgram, recommendedVendor, status; eq ne gt ge lt le and or, "
+                            "no functions. E.g. \"status eq 'Active'\". Words of the name: name_contains"
+                        ),
+                    },
+                    "name_contains": {
+                        "type": "string",
+                        "description": "Case-insensitive part of the recommendation or product name, matched after paging",
+                    },
                 },
                 "required": [],
             },

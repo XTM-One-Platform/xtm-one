@@ -271,7 +271,7 @@ async def test_the_risk_scenarios_are_read_once_per_session_across_chunks(
 async def test_a_hanging_opencrq_read_defers_the_rows_by_the_deadline(
     no_io: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.services import organization_context_opencrq
+    from app.services.inventory import opencrq_primary_assets as organization_context_opencrq
 
     async def _connection(*_a: Any, **_kw: Any) -> Any:
         return "http://opencrq.invalid", {}

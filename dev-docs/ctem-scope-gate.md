@@ -52,8 +52,19 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   savepoint too. A signal the live listener decides while a run is between its
   writes and its commit is taken by the next run of the same sync, which
   rechecks even when it writes nothing (`source_recheck_due` reads
-  `rows_written` of this run and of `last_result`); two runs in a row that
-  write nothing never re-gate the backlog. A run that owes the recheck and
+  `rows_written` and `added` of this run and of `last_result`): only a run whose
+  inventory gained an asset makes the recheck due, so a run that only updates
+  assets (every GitHub run moves `last_seen`) never re-decides the backlog. The
+  recheck (source and held) is the signal side of the run: it is tracked as the
+  pass `inventory_signal_recheck` (`get_ctem_pass_outcomes`) and written under
+  `signal_recheck` on the result, never as the inventory's `warning`: a recheck
+  backlog or failure never turns an inventory sync row orange. A GitHub assets
+  run records the repositories its filters leave out (`left_out_repositories`,
+  `owner/name` to `fork` or `archived`, read from `repo.fork` and `archived`);
+  the gate flags a GitHub signal of such a repository even when its delivery
+  carries no `repository_fork` flag, so it is discarded `repository_not_imported`
+  at ingestion, and the run discards the waiting ones in bulk
+  (`signal_recheck.left_out_discarded`). A run that owes the recheck and
   cannot complete it (a provider error, a failed recheck, an exception) records
   `source_recheck_pending` on its `last_result`, so the obligation survives
   until a run decides the backlog. Signals of another source are never read.
@@ -196,7 +207,7 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    external id lower-cased.
 2. **Resolution** to the organization profile: assets (`assets_exposure`,
    including the rows imported from OpenAEV and OpenCRQ, by name or external
-   id), asset groups, primary assets (by name or `opencrq_asset_id`), and the
+   id), asset groups, primary assets (by name or a source's `external_id`, #5263), and the
    tech stack for software (a product name, or the product part of a CPE),
    which adds the assets that run that product.
    **Named assets** (#2701): when the evidence's asset keys (`assets`,
@@ -272,6 +283,17 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    decision records `version_rule` (`ctem_scope_gate.VERSION_RULE`); the retry
    pass decides once more any one recorded under an older rule, so a change to
    the version check reaches the held backlog, 500 per pass, oldest first.
+   **A version proven outside the CVE closes it** (#5238): when every asset an
+   unproven reach names runs the product only at versions that compare with
+   the fix (each on its branch) or the reference's range and are all outside
+   it, every hop carries `version_not_affected` and the signal is `discarded`
+   with `version_not_affected` (`reason_params.assets`, `reconcile.
+   version_not_affected`). One asset with no version read, a version that
+   does not compare, or no fix and no range keeps `version_not_verified`.
+   The proof holds for the inventory read at decision time only, so such a
+   discard stays eligible: a re-sighting (`re_decided_on_sighting`) and the
+   parked recheck after a profile change (`recheck_parked`) decide it again,
+   and an asset now below the fix reaches the normal gate.
    **An inferred version is never proven** (#4876): a `new_vulnerability`
    signal whose evidence carries `version_basis: inferred` (or `unverified`,
    `deduced`, `assumed`), or `version_verified: false`, goes `to_validate`
@@ -574,7 +596,7 @@ Stored as `decision` on the signal (version 1), with the state:
   "outcome": "case | watchlist | to_validate | discarded",
   "state": "confirmed | watchlist | to_validate | discarded",
   "reason": "one line",
-  "reason_code": "in_scope | below_scope_threshold | criticality_unknown | no_risk_scenario | risk_scenario_unreadable | primary_asset_below_policy | internet_exposure_required | score_below_policy | accepted_risk | excluded_by_policy | subject_unresolved | contradicted_by_signals | contradicted_by_evidence | no_dependency | account_disabled | repository_not_imported",
+  "reason_code": "in_scope | below_scope_threshold | criticality_unknown | no_risk_scenario | risk_scenario_unreadable | primary_asset_below_policy | internet_exposure_required | score_below_policy | accepted_risk | excluded_by_policy | subject_unresolved | contradicted_by_signals | contradicted_by_evidence | no_dependency | account_disabled | repository_not_imported | pir_desk_hunt | pir_desk_hits_no_case",
   "reason_params": {"criticality", "threshold", "confidence", "minimum", "score", "value", "owner", "until", "kind", "count", "reason"},
   "decided_at": "ISO-8601"
 }

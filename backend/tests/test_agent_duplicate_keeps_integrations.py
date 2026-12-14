@@ -110,7 +110,7 @@ def _opencti_agent(**overrides) -> Agent:
         "hide_runs": True,
         "web_suggested_prompts": ["Build me a dashboard"],
         "tags": ["cti"],
-        "builtin_tool_ids": ["inspect_my_traces"],
+        "builtin_tool_ids": ["observability"],
         "max_iterations": 40,
         "enabled": True,
         "web_enabled": True,

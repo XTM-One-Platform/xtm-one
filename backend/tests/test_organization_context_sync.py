@@ -15,9 +15,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import organization_context as oc
-from app.services import organization_context_import as imp
-from app.services import organization_context_sync as osync
+from app.services.inventory import platform_import as imp
+from app.services.inventory import sync as osync
+from app.services.organization import profile as oc
 
 
 def test_each_location_lists_only_its_sections() -> None:
@@ -103,6 +103,29 @@ def test_an_unknown_time_zone_reads_utc():
     assert str(osync.zone("Nowhere/Land")) == "UTC"
 
 
+def test_a_one_off_sync_runs_at_save_then_has_no_next_run_and_becomes_scheduled_on_edit() -> None:
+    # #5308: an import is a sync with the schedule once: queued at save, no next run after it, editable to daily.
+    owner = uuid.uuid4()
+    sync = SimpleNamespace(direction="inbound", outbound_ids={}, excluded_external_ids=[])
+    before = datetime.now(UTC)
+    osync.define(sync, owner_id=owner, section="assets", source="defender", filters={"os": "windows"}, frequency="once")
+    assert sync.frequency == osync.ONCE and sync.next_run_at is not None and sync.next_run_at >= before
+    assert osync.next_run(sync, datetime(2026, 12, 13, 14, 0, tzinfo=UTC)) is None
+    # A one-off that ran keeps no next run; a transient failure still retries within the hour.
+    now = datetime(2026, 12, 13, 14, 0, tzinfo=UTC)
+    assert osync.schedule_after(sync, {"error": None}, prior_attempts=0, now=now) is None
+    retried = {"error": "timed out", "transient": True}
+    assert osync.schedule_after(sync, retried, prior_attempts=0, now=now) == now + osync.RETRY_DELAYS[0]
+    # The same sync edited to daily: same row, same owner, a scheduled next run.
+    osync.define(
+        sync, owner_id=owner, section="assets", source="defender", filters={"os": "linux"}, frequency="daily", hour=6
+    )
+    assert sync.frequency == "daily" and sync.owner_user_id == owner and sync.filters == {"os": "linux"}
+    assert sync.next_run_at is not None and sync.next_run_at > before
+    with pytest.raises(osync.SyncRefusedError, match="Sync all repeats"):
+        osync.validate(section="all", source="", frequency="once", hour=6, minute=0, weekday=0, timezone="UTC")
+
+
 class _Db:
     """The session a run uses: ``get`` answers the owner."""
 
@@ -169,7 +192,7 @@ async def test_a_run_saves_a_version_with_the_sync_provenance(monkeypatch, stubs
     assert (result["added"], result["version"], result["error"]) == (1, 8, None)
     basis = stubs["saved"][0]["sources"]["assets_exposure"]["basis"]
     assert basis.startswith(f"scheduled sync {sync.id} saved by admin@example.com; import of assets")
-    assert stubs["saved"][0]["source"] == "draft"
+    assert stubs["saved"][0]["source"] == "import"
     assert stubs["audit"][0]["entity_type"] == "organization_context_sync"
     assert sync.last_result["added"] == 1 and sync.last_run_at is not None
     assert stubs["locks"] == set()
@@ -207,7 +230,7 @@ async def test_a_run_that_only_drops_superseded_rows_saves_the_profile(monkeypat
     async def no_links(*_a, **_k):
         return {}
 
-    from app.services import organization_context_opencrq_links as opencrq_links
+    from app.services.inventory.connectors import opencrq_links
 
     monkeypatch.setattr(oc, "current_version", current)
     monkeypatch.setattr(imp, "_read_opencrq", read)
@@ -256,7 +279,7 @@ async def test_a_scheduled_primary_asset_run_counts_and_keeps_manual_rows(monkey
     async def links(*_a, **_k):
         return {"added": 2}
 
-    from app.services import organization_context_opencrq_links as opencrq_links
+    from app.services.inventory.connectors import opencrq_links
 
     monkeypatch.setattr(oc, "current_version", current)
     monkeypatch.setattr(imp, "_read_opencrq", read)
@@ -295,3 +318,18 @@ async def test_sync_all_runs_every_section_sync_and_sums_them(monkeypatch, stubs
     assert [s for s, _ in seen] == ["assets", "software"] and seen[0][1] == "schedule, sync all"
     assert (totals["runs"], totals["added"], totals["updated"], totals["version"]) == (2, 4, 2, 9)
     assert everything.last_result == totals
+
+
+@pytest.mark.asyncio
+async def test_sync_all_never_selects_a_once_sync() -> None:
+    # #5308 review: a Once sync (an import, or one the v5308once01 migration stamps) runs once; Sync all skips it.
+    statements: list[object] = []
+
+    class _Capture:
+        async def execute(self, statement: object) -> SimpleNamespace:
+            statements.append(statement)
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=list))
+
+    assert await osync.section_syncs(_Capture()) == []  # type: ignore[arg-type]
+    compiled = str(statements[0].compile(compile_kwargs={"literal_binds": True}))  # type: ignore[attr-defined]
+    assert "frequency != 'once'" in compiled

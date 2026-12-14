@@ -8,13 +8,14 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.organization import Organization
-from app.models.organization_context import OrganizationContextVersion
+from app.models.organization_profile import OrganizationProfileRecord
 from app.services import ctem_posture_inputs as inputs
-from app.services import organization_asset_records as records
+from app.services.inventory import asset_records as records
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -30,7 +31,15 @@ ASSET = {"name": "web-01", "category": "host", "internet_facing": "no", "source"
 
 
 async def _version(session: AsyncSession, org: uuid.UUID, version: int, **profile: Any) -> None:
-    session.add(OrganizationContextVersion(organization_id=org, version=version, profile=profile, source="form"))
+    # One profile row per organization since #5187: a later save rewrites it at the next revision.
+    row = (
+        await session.execute(select(OrganizationProfileRecord).where(OrganizationProfileRecord.organization_id == org))
+    ).scalar_one_or_none()
+    if row is None:
+        row = OrganizationProfileRecord(organization_id=org, source="form")
+        session.add(row)
+    row.revision = version
+    row.profile = profile
     await session.commit()
 
 
@@ -59,7 +68,7 @@ async def test_a_save_outside_the_inputs_keeps_the_stamp_and_an_asset_change_mov
 
 
 async def test_the_stamp_reads_only_the_capped_page_the_build_reads(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     async with _database() as sessions, sessions() as session:
         org = Organization(id=uuid.uuid4(), name="A", role="primary", relationship=None)

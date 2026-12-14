@@ -23,7 +23,7 @@ from app.services.ctem_primary_assets import (
     decision_unmatched_assets,
     decision_unmatched_assets_more,
 )
-from app.services.organization_context import AssetEntry, OrganizationProfile
+from app.services.organization.profile import AssetEntry, OrganizationProfile
 
 NOW = datetime.now(UTC)
 

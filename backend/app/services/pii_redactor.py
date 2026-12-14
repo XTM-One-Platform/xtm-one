@@ -4,7 +4,9 @@
 
 Provides regex-based detection and redaction of personally identifiable
 information (PII) and secrets from text before it is written to external
-systems (e.g. GitHub issues, Jira tickets, incident reports).
+systems. The GitHub write tools call it with the secret types only
+(``app.integrations.providers.github.write_redaction``): an IP address in a
+ticket is content, not personal data there (#5433).
 
 Supported entity types
 ----------------------

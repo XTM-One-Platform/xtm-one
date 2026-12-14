@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The remediation decision of a case (CTEM-17-UI, gate B `ctem.remediation.decision`):
+ * The remediation decision of a case (CTEM-17-UI, gate B `ctem.remediation.decision`), the Fix chosen step of
+ * the Remediation flow (#5346):
  * decided by policy, waiting for a person, or answered, read from the case's own
  * `gate` events (CTEM-34) and the figure-free option lines of its note. When it
  * waits, the open decision work item (`ctem:remediation:<case>`) is answered on
@@ -12,9 +13,7 @@
  * and no figure. Left out of the page while the case met no remediation gate
  * and wrote no option (#2786); a waiting decision always shows.
  */
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { CASE_SECTION_ICON, CaseCardTitleText } from "./case-icons";
-import { CaseDetailsDisclosure } from "./CaseDetailsDisclosure";
+import type * as React from "react";
 import { WorkItemDecisionCard } from "@/components/work-items/WorkItemDecisionCard";
 import { mayAnswerCaseGate } from "@/lib/ctem-access";
 import type { CtemCaseEvent, CtemCaseGateRecord } from "@/hooks/api/useCtemCasesApi";
@@ -43,8 +42,11 @@ export function CaseRemediationDecision({
   history,
   gates,
   personName,
+  children,
 }: {
   caseId: string;
+  /** What the Fix chosen step adds under the decision (the drafted rules, #5346). */
+  children?: React.ReactNode;
   history: readonly CtemCaseEvent[];
   /** The resolved decision records of the case (#1518); absent on an older API. */
   gates?: readonly CtemCaseGateRecord[];
@@ -65,6 +67,8 @@ export function CaseRemediationDecision({
   const options = remediationOptionLines(history).map(parseRemediationOption);
   // The option the decision chose, by the record (else the case event); a free-text answer chose none.
   const decided = record ? record.status === "answered" || record.status === "passed_automatically" : gate?.to === "answered" || gate?.to === "passed_automatically";
+  // Closed whatever the outcome (answered, passed, expired, cancelled): one line, never an option list.
+  const closed = record ? record.status !== "waiting" : !!gate && gate.to !== "waited";
   const chosenRaw = record?.option?.key ?? (decided ? gate?.evidence : null) ?? null;
   const chosenKey = chosenRaw && !freeTextAnswer(chosenRaw) ? chosenRaw : null;
   // By the option line's key, else (the markdown note writes no key, #4361) the record's label or the note's headline.
@@ -76,29 +80,18 @@ export function CaseRemediationDecision({
   // Who answered: their directory name, else "a person", never the raw id.
   const who = gate?.to === "answered" ? ((gate.reason && personName?.(gate.reason)) || t_i18n("a person")) : null;
   const why = gate ? gateReason(gate.reason, gate.to) : null;
-  if (useHideEmptySection(!record && !gate && options.length === 0)) return null;
+  if (useHideEmptySection(!record && !gate && options.length === 0 && !children)) return null;
 
+  // The Fix chosen step of the Remediation flow (#5346): no card of its own, the flow titles it.
   return (
-    <Card data-testid="ctem-case-remediation">
-      <CardHeader>
-        <CardTitle>
-          <CaseCardTitleText icon={CASE_SECTION_ICON.remediation_decision}>{t_i18n("Remediation decision")}</CaseCardTitleText>
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3 content-base">
+    <div className="flex min-w-0 flex-col gap-3" data-testid="ctem-case-remediation">
         {record ? (
           <GateDecisionRecord
             record={record}
             byLabel={gateAnswererName(record, history, personName)}
             optionLabel={chosenLabel}
             applying={applying.phase}
-            // Once decided, the options are not drawn on the card (#4805): the decision line names the chosen one,
-            // the full options stay one click away.
-            details={
-              decided && options.length > 0 ? (
-                <RemediationOptionCards options={options} chosenKey={chosenKey} chosenLabel={chosenLabel} decided />
-              ) : null
-            }
+            // Once decided, the card is one line naming the option picked: no option list, not even behind Details.
             testId="ctem-case-remediation-record"
           />
         ) : !gate ? null : (
@@ -132,7 +125,7 @@ export function CaseRemediationDecision({
         {waiting && !applying.applying && item && (
           <GateDecisionAnchor gate={REMEDIATION_GATE}>
             <WorkItemDecisionCard item={item} inCase canAnswer={mayAnswerCaseGate(item, user, Boolean(isAdmin))}
-                readOnlyNote={t_i18n("Only an administrator or a member of a group with View and decide can answer this decision.")}
+                readOnlyNote={t_i18n("Only an administrator or a member of a group whose role carries Decide on CTEM cases can answer this decision.")}
                 onAnswered={items.refetch}
                 onAnswerSent={({ label }) => recordGateAnswer(item.id, label)}
               />
@@ -148,17 +141,11 @@ export function CaseRemediationDecision({
             {t_i18n("A person decides it: the decision is in their Waiting for you list.")}
           </p>
         )}
-        {/* While a person can answer, the decision card lists the options; once decided they sit behind Details
-            (#4805): the record's, or this one on an API with no record; otherwise they read as cards. */}
-        {options.length > 0 && !decided && !(waiting && item && !applying.applying) && (
-          <RemediationOptionCards options={options} chosenKey={chosenKey} chosenLabel={chosenLabel} decided={decided} />
-        )}
-        {options.length > 0 && decided && !record && (
-          <CaseDetailsDisclosure toggleTestId="ctem-case-remediation-options-toggle" panelTestId="ctem-case-remediation-options">
-            <RemediationOptionCards options={options} chosenKey={chosenKey} chosenLabel={chosenLabel} decided />
-          </CaseDetailsDisclosure>
-        )}
-      </CardContent>
-    </Card>
+        {/* Still open and no decision card to answer it on: the options read as cards. A closed gate (answered,
+            passed, expired, cancelled) never lists them, on the card or behind Details: its line says the outcome.
+            An answered gate the loop is applying never lists them either: the record line names the choice (#5434). */}
+        {options.length > 0 && !closed && !applying.applying && !(waiting && item) && <RemediationOptionCards options={options} />}
+        {children}
+    </div>
   );
 }

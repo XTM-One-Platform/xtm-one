@@ -823,7 +823,7 @@ async def check_source_references(
 def _wired_trace_suites(graph: Any) -> list[tuple[Any, str, set[str]]]:
     """``(agent node id, agent id, trace suites)`` for every agent node a Tool
     node wires trace inspection into, read the way a run reads it."""
-    from app.services.builtin_tool_aliases import runtime_builtin_tool_ids
+    from app.services.builtin_tool_wiring import builtin_wiring_keys
     from app.services.builtin_tools.traces import TRACE_SUITE_IDS
     from app.services.flow_runner import _nodes_by_id, wired_capabilities
 
@@ -837,7 +837,7 @@ def _wired_trace_suites(graph: Any) -> list[tuple[Any, str, set[str]]]:
             continue
         tools = wired_capabilities(graph, node_id, nodes)["tools"]
         suites = set(
-            runtime_builtin_tool_ids(
+            builtin_wiring_keys(
                 [value.removeprefix("builtin:") for value in tools if value.startswith("builtin:")], None
             )
         )
@@ -865,7 +865,7 @@ async def check_trace_tool_references(
     """
     from app.api.v1.helpers import get_user_group_ids
     from app.models.agent import Agent
-    from app.services.builtin_tool_aliases import runtime_builtin_tool_ids
+    from app.services.builtin_tool_wiring import builtin_wiring_keys
     from app.services.builtin_tools.traces import may_read_agent_traces
 
     stored = {
@@ -890,7 +890,7 @@ async def check_trace_tool_references(
     for node_id, agent_id, suites in added:
         agent = agents.get(agent_id)
         if agent is None or not suites - set(
-            runtime_builtin_tool_ids(agent.builtin_tool_ids, getattr(agent, "builtin_allowed_tools", None))
+            builtin_wiring_keys(agent.builtin_tool_ids, getattr(agent, "builtin_allowed_tools", None))
         ):
             continue
         if await may_read_agent_traces(db, user, agent, group_ids):

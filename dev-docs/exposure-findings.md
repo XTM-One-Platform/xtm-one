@@ -45,12 +45,52 @@ marks a finding fixed. Only an asset a sync read covered whole has its
 no-longer-listed findings marked `fixed`. A delivery (`close_gone=False`)
 closes nothing.
 
+The state follows the source both ways: `fixed` with a `fixed_at` when a
+complete read no longer lists the finding or when the source names it
+resolved (`mark_fixed_at_source`), `open` again with `fixed_at` cleared when a
+read reports it again (the upsert writes `state` and `fixed_at` from the read).
+Nothing else writes `fixed`: there is no time-based close. Every findings
+table of the frontend draws this state through one shared column
+(`pages/xtm-one/ctem/finding-state.tsx`, "Finding state"): visible by
+default, sorted open first, exported, filtered, `fixed_at` in the chip's
+tooltip, distinct from the case state of the Case column.
+
 ## Retention
 
 `last_used_at` moves when a path routed the finding (or, from S2, a
 destination took it). The `exposure findings retention` background pass
 (hourly) deletes the findings not seen and not used for
-`EXPOSURE_FINDINGS_UNUSED_RETENTION_DAYS` (30 by default, 0 keeps them).
+`EXPOSURE_FINDINGS_UNUSED_RETENTION_DAYS` (30 by default, 0 keeps them), but
+only the ones on no inventory asset (#5204): a finding linked to an asset is
+kept whatever its age (it still moves to `fixed`), and one whose link was never
+resolved is kept until the linker has tried it.
+
+## Inventory asset link (#5204)
+
+`asset_id` is the canonical inventory asset (`organization_assets.id`) the
+finding is on, `asset_linked_at` when that link was last resolved
+(`services/exposure_finding_assets.py`). The resolution reuses the inventory
+identity index (`organization_asset_store.identifier_index`, the tiers of
+`lookup_assets`): the source reference `(provider, asset_key)` of a record
+first, else the asset key and each identity key, the first naming exactly one
+asset. It runs at record time for the assets a read wrote (in a savepoint) and
+in the hourly pass before the retention for the rest: rows never tried (the
+backfill of the rows of before #5204, a bounded batch per organization), rows
+whose asset left the inventory (unlinked, then under the 30-day rule), and
+unlinked rows tried before the inventory last changed (a re-keyed or merged
+asset). The column carries no foreign key: the canonical store is rewritten by
+delete-and-insert keeping its ids, and `ON DELETE SET NULL` would drop every
+link at each rebuild; reads join the existing assets.
+
+Reads: `GET /api/v1/organization-context/assets/{id}/findings` and
+`GET /api/v1/organization-context/asset-groups/{id}/findings` (a CTEM read
+right, XTM One mode): offset pages up to 500, `sort` (finding, kind, severity,
+state, source, first_seen, last_seen) and `order`, `state` (open, fixed), `q`,
+the `total` of the filter and `counts` by state; the group read joins
+`organization_asset_store.assets_in_groups` on the indexed link. The asset and
+asset group pages draw them, with the open cases of the asset or group from
+`GET /ctem-cases?asset=` / `?asset_group=` (`open_only`, `sort`, `order`, `q`,
+`total`).
 
 ## Read API
 
@@ -63,6 +103,86 @@ query); `PUT /intake/{integration_id}` `{"enabled": bool}` switches it. The
 filter (`FindingFilter`, `filter_clauses`) is the one the distributors'
 preview and push use.
 
+`POST /intake/{integration_id}/read-now` (administrators, #5342) starts the
+findings read of one GitHub or GitLab integration now, detached, through the
+daily read's code path (`ctem_code_findings_sync.start_read_now`, then
+`sync_provider(..., only=integration_id)`): 202 with the job, the run recorded
+on the intake row (the Sources row) as the daily read records it. One read of a
+provider runs at a time: the running lock `ctem:code-findings:running:<provider>`
+(Redis, the job as value, released at the end, expiring after 3 hours) is
+taken by the daily read and by a read-now; a read-now while it is held answers
+409 with the running job, a daily read steps aside and comes back an hour
+later. 409 also for an intake off, an integration taken off the code findings
+source (the daily read skips it too) or an integration not connected, 400 for a
+provider no findings reader reads, 404 for an unknown integration, 503 without
+Redis. The agent side is `run_ctem_findings_reader(integration_id)` of the
+signals tile (a write, administrators).
+
+## Assets from findings (#5219)
+
+A findings reader keeps what it read whatever the inventory holds: no asset
+sync is needed and none is called (`test_findings_intake_guard_5219`). After
+the read, `exposure_finding_inventory.reconcile` matches each open finding of the
+integration on the one merged inventory asset its asset key or an identity
+key names (`match_asset`, the matcher the OpenCRQ, OpenAEV and OpenCTI pushes
+also use). The integration's option, `assets_from_findings` on its
+`exposure_intake.state`, says what an unmatched finding's asset becomes:
+`match_only` (default) keeps the finding without an asset, still pushable;
+`create` writes one record per unmatched asset from the finding's identity
+keys, source `<provider>_findings`, `sync_id` `findings:<integration id>`,
+deduped by asset key, removed once no open finding of that integration sits
+on it or another source holds it. `PUT /intake/{integration_id}/assets-from-findings`
+`{"mode": "match_only" | "create"}` sets it; `GET /intake` and the Sources
+rows carry it, and the reader's `last_run` carries `matched`, `unmatched`,
+`assets_created` and `assets_removed` once the inventory step ran.
+
+The readers write the keys the asset syncs and the webhooks wrote (Defender
+`<deviceId>:<CVE>:<vendor>/<software>`, GitHub `<repository id>:<alert number>`
+and `<repository id>:code:<alert number>`, GitLab `<project id>:<vulnerability
+id>`), so the switch from an asset sync to a reader reopens and closes nothing;
+a device or project not read whole closes nothing
+(`test_findings_keys_compat_5219`). Every source of
+`ENDPOINT_SOFTWARE_FORMATS` names its findings reader, or none, in
+`test_findings_intake_guard_5219.FINDINGS_OWNER`.
+
+`GET /by-source` (every CTEM right, as the source page, XTM One mode) reads
+the findings of one signal source for the last section of its page
+(`SourceFindingsSection`): `provider`, `integration_id` (empty: every
+integration), the kind, state and severity filters, `q`, a sort key of
+`SOURCE_SORT_KEYS` (severity sorts by rank, the id last so a page is stable),
+`offset` and `limit` (at most `SOURCE_PAGE_MAX`). It answers the page and the
+total of every match; each row carries the case its signal joined
+(`cases_of_findings`: same provider, finding `external_id` = signal
+`source_external_id`, organization-scoped on both sides).
+
+### Agent reads (#5188)
+
+The `ctem` built-in group serves `list_exposure_findings` and
+`get_exposure_finding` (`builtin_tools/ctem_findings.py`): the same
+`FindingFilter` and keyset page as `GET /api/v1/exposure-findings` (source,
+integration, kind, state, severity, KEV, CVSS, EPSS, `since`, `asset` or
+`query` text; open findings by default; at most 200 rows a page) and the same
+gate, re-read at each call for the person the turn or run acts for: XTM One
+mode and an administrator. A finding of another organization is answered as
+not found. Nothing is written.
+
+The same group serves the CTEM settings reads of `builtin_tools/ctem_settings.py`
+(#5188): `get_ctem_signals_settings` (signal sources, attack surface, evidence
+health, owned domains, address ranges, intelligence policy) and
+`get_ctem_cases_settings` (prioritization policy, case attention, default owner,
+recompute, ticketing, validation groups, reachability controls, posture target,
+risk appetite, decision fallback),
+and `get_inventory_summary` (counts and syncs), with the CTEM read right. The
+writes sit on the same tiles (#5222): `update_ctem_signals_settings` (owned
+domains, address ranges, attack surface, evidence health) on signals and
+`update_ctem_cases_settings` (the prioritization policy rules, the validation
+sample) on ctem, administrators only, validated and versioned as
+`update_organization` saves; `update_organization` refuses those paths and names
+the write that owns each. A
+`get_organization` read of the former inventory or CTEM categories still
+is refused like an unknown category: no index lists them and the CTEM stage
+analysts bind the inventory tile's reads instead.
+
 ## Configuration page
 
 `/ctem/signals/configuration/<tab>` (frontend `SignalsConfiguration`), opened
@@ -73,20 +193,61 @@ trigger paths and their routing, the former `/ctem/signals/sources`, which
 redirects there with its query) and Destinations (OpenCRQ, OpenCTI, OpenAEV,
 off by default until each distributor ships).
 
+## Findings push and inventory push
+
+A module (OpenCTI, OpenCRQ, OpenAEV) has two outbound syncs, each with its
+own switch, filters and run history: the inventory push (section `assets`)
+and the findings push (section `findings`, `exposure_findings_push`). The
+Destinations cards read and write the findings sync only; the inventory sync
+never carries a finding. The findings push sends the findings its
+`finding_*` filters keep and, for each, the one asset it sits on, resolved to
+the entity the inventory push writes (the same OpenCTI System standard id,
+the same OpenCRQ `sourceAssetId`, the same OpenAEV endpoint), whichever runs
+first: no Software, no `uses`, no other asset. Withdrawing a finding never
+deletes an asset the inventory owns: OpenCTI releases a merged asset's
+System, OpenCRQ never withdraws an asset from this push.
+
+OpenCTI writes one System per merged XTM One asset: the name of its OpenCTI
+record when it has one (that System is reused, never deleted), else the
+lowest of its records' names in case-folded order; the other names are
+`x_opencti_aliases`. A System an earlier run created under a name that is
+now an alias is released, never deleted.
+
 ## OpenCRQ distributor (S2)
 
-`exposure_distribution_opencrq` rides the OpenCRQ `assets` outbound sync:
-`filters.findings` on (off by default) pushes the findings on the assets
-that run pushes, as OpenCRQ evidence (`upsertPushedEvidence`, opencrq
-evidence route), assets first, batches of 200, run as the sync's owner (its
-OpenCRQ token writes). Selection: open findings on a stable asset key with a
+`exposure_distribution_opencrq` is the OpenCRQ findings push (section
+`findings`): `filters.findings` on (off by default) pushes the findings, each
+with its asset upserted by its identity only (`sourceAssetId`, name,
+`categoryId` and `subcategoryId`, which `upsertPushedAssets` requires, and the
+identity `properties`; #5082), as OpenCRQ evidence
+(`upsertPushedEvidence`, opencrq evidence route), assets first, batches of
+200, run as the sync's owner (its OpenCRQ token writes). Selection: open findings on a stable asset key with a
 CVE, kinds `vulnerability` and `code_flaw` unless `finding_kinds` says
-otherwise (never `secret`), plus `finding_providers`, `finding_severities`,
-`finding_kev`, `finding_min_cvss`, `finding_min_epss`. A finding resolves to
+otherwise (never `secret`), plus `finding_providers` (the Sources of the
+Enable dialog, #5007; lower-case provider keys, none = every source),
+`finding_severities`,
+`finding_kev`, `finding_min_cvss`, `finding_min_epss`; a finding whose source
+leaves `finding_providers` is withdrawn at the next whole read.
+`finding_cases_only` (the gate filter, #5062, every destination, default
+off): on, only the findings whose signal (same provider, the finding's
+`external_id` = the signal's `source_external_id`) passed the scope gate and
+joined a case leave; the others are counted under the skip reason
+`not_a_case` and what the sync pushed for them is withdrawn. A finding resolves to
 the one pushed asset whose identity value equals its `asset_key` or one of
 its `identity_keys`; none or two is skipped and counted. OpenCRQ keys the
 evidence on `(source, externalId)` = (provider, XTM One finding id) and
 merges it with its own connectors' report of the same asset and CVE.
+
+Optional inputs, negotiated from the OpenCRQ procedure manifest
+(`evidence_inputs`, read once per push by `served_features`): each of
+`weakness`, `cwes`, `installedVersion`, `fixedVersion` and `fixAvailable` is
+sent only when the manifest's `upsertPushedEvidence` input names it, so an
+older OpenCRQ gets the body it takes. A named one is sent on every item, null
+or empty when unknown (OpenCRQ reads one left out as cleared). `cwes` is the
+finding's `cwes` column (`CWE-<n>`, at most 10: Snyk problems, GitHub code
+scanning rule tags, Dependabot advisory CWEs, read at each delivery or sync);
+`fixedVersion` is sent only when the stored fixed version is a version, never
+Defender's recommended-update sentence.
 
 The pushed keys live in the sync's `outbound_ids` as `ev:<source>:<id>`.
 A finding fixed, purged or out of the filters is withdrawn
@@ -112,17 +273,9 @@ with none of those keys, stays home and is counted.
 Capability first: every run reads `GET /api/settings`; without
 `platform_external_findings_ingest: true`, or on a 404 or 405 from the
 route, the plan state is "Module does not support this push yet": nothing is
-pushed, no error is counted, the AI targets still sync and the next cycle
-checks again, so the push starts by itself on an OpenAEV release that ships
-the routes. The pushed keys live in `outbound_ids` as `aevf:<source>:<id>`.
-
-Decay, never closure: XTM One never calls `.../findings/external/close`.
-Each run re-sends the findings still selected, which refreshes their last
-seen in OpenAEV (`observed_at`); a finding fixed, purged, out of the filters
-or left behind by switching `findings` off is simply no longer sent and ages
-in OpenAEV by its last seen from the last run that sent it. After a whole
-read and a clean push the `aevf:` keys kept are the findings that run sent;
-a cut read or a failed push keeps the previous keys. The plan counts `push`,
-`refresh` (pushed again) and `stale` (no longer sent); the run's
-`distribution` block counts `pushed` and `refreshed`, `withdrawn` stays 0.
-The preview answers the plan under `evidence`.
+pushed or withdrawn, no error is counted, the AI targets still sync and the
+next cycle checks again, so the push starts by itself on an OpenAEV release
+that ships the routes. The pushed keys live in `outbound_ids` as
+`aevf:<source>:<id>`; withdrawal (`.../findings/external/close`) follows the
+OpenCRQ rules: after a whole read and a clean push only, and all of them when
+`findings` is switched off. The preview answers the plan under `evidence`.

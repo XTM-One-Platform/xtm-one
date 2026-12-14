@@ -7,10 +7,10 @@ from typing import Any
 
 import pytest
 
-from app.services import organization_asset_identity as identity
-from app.services import organization_context_endpoints as endpoints
-from app.services.organization_context import AssetEntry
-from app.services.organization_context_import import SECTION_SOURCES, SOURCE_FILTERS
+from app.services.inventory import asset_identity as identity
+from app.services.inventory.connectors import endpoints
+from app.services.inventory.platform_import import SECTION_SOURCES, SOURCE_FILTERS
+from app.services.organization.profile import AssetEntry
 
 # Recorded answers, trimmed to the fields the readers ask for.
 TANIUM_NODE: dict[str, Any] = {

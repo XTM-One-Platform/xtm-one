@@ -41,39 +41,9 @@ from app.core.database import Base
 from app.core.security_options import security_option
 
 #: The ``trigger_config`` key an integration-event trigger names its event in.
-#: Every reader reads it; ``LEGACY_TRIGGER_EVENT_KEY`` is what the agent
-#: builder documented and stored earlier, and it is read only on a trigger
-#: that matches exactly by its own marker (``read_trigger_config``).
+#: The former ``event_type`` key is not read (#5257): revision
+#: ``s5257nolegacy01`` moved every stored one to ``event``.
 TRIGGER_EVENT_KEY = "event"
-LEGACY_TRIGGER_EVENT_KEY = "event_type"
-
-
-def _names_an_event(value: Any) -> bool:
-    return isinstance(value, str) and bool(value.strip())
-
-
-def normalize_trigger_event_key(trigger_type: Any, config: Any) -> Any:
-    """*config* with a legacy ``event_type`` moved to ``event`` (copy-on-write).
-
-    Only for ``integration_event`` triggers. The legacy value fills an absent
-    ``event`` (missing, ``null`` or ``""``) as it is - one that names no event
-    then matches nothing instead of reading as no selection at all - and
-    replaces an ``event`` naming none when it names one itself. A present
-    ``event`` that names nothing (``[]``, ``False``, ``0``) is never replaced
-    by a legacy value that names nothing either: that would turn a selection
-    admitting nothing into no selection. Anything else is returned unchanged.
-    """
-    if trigger_type != "integration_event" or not isinstance(config, dict):
-        return config
-    if LEGACY_TRIGGER_EVENT_KEY not in config:
-        return config
-    normalized = dict(config)
-    legacy = normalized.pop(LEGACY_TRIGGER_EVENT_KEY)
-    current = normalized.get(TRIGGER_EVENT_KEY)
-    absent = current is None or current == ""
-    if absent or (not _names_an_event(current) and _names_an_event(legacy)):
-        normalized[TRIGGER_EVENT_KEY] = legacy
-    return normalized
 
 
 #: How an integration-event or webhook trigger matches a delivery's event key.
@@ -108,17 +78,8 @@ def uses_exact_event_matching(config: Any) -> bool:
 
 
 def read_trigger_config(trigger_type: Any, config: Any) -> Any:
-    """*config* as the receivers and the poller read it.
-
-    A trigger marked exact reads a legacy ``event_type`` as its event
-    (``normalize_trigger_event_key``). Any other is read as it always was:
-    ``event`` alone, so a row the agent builder stored with ``event_type``
-    keeps running on every delivery of its provider, and stays unpolled,
-    until its own trigger is switched.
-    """
-    if not marked_exact(config):
-        return config
-    return normalize_trigger_event_key(trigger_type, config)
+    """*config* as the receivers and the poller read it: as stored."""
+    return config
 
 
 def mark_exact_event_matching(trigger_type: Any, config: Any) -> Any:
@@ -141,8 +102,11 @@ def new_trigger_config(trigger_type: Any, config: Any) -> Any:
     Only for a trigger nobody had before - the REST create, the agent builder's
     ``create_assignment``, an agent template's assignments. A copy (duplicate,
     import, catalog clone) keeps its source's config as it is, marker or not.
+    The former ``event_type`` key is refused (``ValueError``, #5257).
     """
-    return mark_exact_event_matching(trigger_type, normalize_trigger_event_key(trigger_type, config))
+    if trigger_type == "integration_event" and isinstance(config, dict) and "event_type" in config:
+        raise ValueError("trigger_config key 'event_type' is no longer accepted, use 'event'")
+    return mark_exact_event_matching(trigger_type, config)
 
 
 def _event_selection(config: Any) -> tuple[Any, ...]:
@@ -268,6 +232,11 @@ class Assignment(Base):
     # per-run ``is_company_managed`` visibility flag at run creation).
     hide_runs: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=None)
 
+    #: An assignment an operator added to a BUILT-IN agent (#5350): not a seed row,
+    #: so the seed's stale pass keeps it across boots, and the operator who may
+    #: manage the agent edits and deletes it like any assignment of their own.
+    operator_added: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+
     # Display
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -377,12 +346,6 @@ class Assignment(Base):
     #           tools even if the agent has runners).
     runner_ids: Mapped[list | None] = mapped_column(JSON, nullable=True, default=None)
 
-    # DEPRECATED — superseded by the ``read_knowledge_base_ids`` semantics
-    # below. Read has no "none" state (NULL / [] both mean "inherit all agent
-    # KBs"), so this flag can no longer be honored and is no longer consulted
-    # during execution; it is kept only so legacy rows still deserialize.
-    use_knowledge_bases: Mapped[bool] = mapped_column(Boolean, default=True)
-
     # KB IDs the assignment may READ (RAG search), as a non-destructive
     # refinement of the agent's bound knowledge bases (mirrors integration/tool
     # scoping). Read is bulletproof: it never resolves to "no search" while the
@@ -403,18 +366,6 @@ class Assignment(Base):
     #             agent could).
     write_knowledge_base_ids: Mapped[list | None] = mapped_column(
         JSON, nullable=True
-    )
-
-    # DEPRECATED — write access is now driven by the agent's per-KB
-    # ``knowledge_base_permissions`` plus the assignment's
-    # ``write_knowledge_base_ids`` refinement. These two columns are retained
-    # for backward-compatible deserialization and are backfilled into the new
-    # model by migration; they are no longer consulted at execution time.
-    write_knowledge_base_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
-    target_knowledge_base_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("knowledge_bases.id", ondelete="SET NULL"),
-        nullable=True,
     )
 
     # --- Output behavior ---
@@ -444,7 +395,7 @@ class Assignment(Base):
 
     # Organization summary in the run's system prompt (#11533): "inherit"
     # follows the agent, then the platform; "always" or "off" wins over both
-    # (``services/organization_context_injection.py``).
+    # (``services/organization/injection.py``).
     organization_context_mode: Mapped[str] = mapped_column(
         String(10), nullable=False, default="inherit", server_default="inherit"
     )
@@ -612,23 +563,13 @@ def _read_stored_trigger_config(target: Assignment) -> None:
     # What the row holds, for a save that meets the attribute expired.
     target._stored_trigger_config = deepcopy(config)
     read = read_trigger_config(target.__dict__.get("trigger_type"), config)
-    target._event_from_legacy_key = (
-        read is not config
-        and not _names_an_event(config.get(TRIGGER_EVENT_KEY))
-        and _names_an_event(read.get(TRIGGER_EVENT_KEY))
-    )
     if read is not config:
         set_committed_value(target, "trigger_config", read)
 
 
 @event.listens_for(Assignment, "load")
 def _load_trigger_config(target: Assignment, _context: Any) -> None:
-    """A row marked exact and stored with ``event_type`` loads with ``event`` set.
-
-    Committed, not dirty: loading a row never writes it back. Such a row is
-    flagged (``event_read_from_legacy_key``); a row without the marker loads
-    as it is stored (``read_trigger_config``).
-    """
+    """Records what the row holds (``read_trigger_config``); never writes it back."""
     _read_stored_trigger_config(target)
 
 
@@ -637,15 +578,6 @@ def _refresh_trigger_config(target: Assignment, _context: Any, attrs: Any) -> No
     if attrs is None or "trigger_config" in attrs or "trigger_type" in attrs:
         _read_stored_trigger_config(target)
 
-
-def event_read_from_legacy_key(assignment: Any) -> bool:
-    """Whether a loaded row selects its event only through the legacy ``event_type``.
-
-    Only a row marked exact reads that key, and such a row - written by the
-    agent builder earlier, switched since - was never polled: the poller
-    read ``event`` alone and skipped it.
-    """
-    return bool(getattr(assignment, "_event_from_legacy_key", False))
 
 
 _UNKNOWN = object()

@@ -13,6 +13,8 @@ const SRC = join(process.cwd(), "src");
 
 const FILES = [
   "pages/settings/ParametersSection.tsx",
+  // The license PEM textarea moved out of ParametersSection with the install flow (#3595).
+  "pages/settings/license-flow.tsx",
   "pages/agent-detail/config/GeneralSection.tsx",
   "pages/flow-builder/FlowNode.tsx",
   // Flow builder inspector and dialogs (first slice).

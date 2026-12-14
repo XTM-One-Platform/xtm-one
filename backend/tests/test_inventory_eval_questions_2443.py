@@ -3,7 +3,7 @@
 The questions an agent asks of an inventory of thousands of assets, on the S1
 fixture (10,000 assets, 2,000 software, 20,000 installations, an SBOM chain, a
 group, a primary asset), plus one IP-identified source record and one change.
-Before #2443 each of them was a page of ``get_organization_context(category=...)``
+Before #2443 each of them was a page of ``get_organization(category=...)``
 read in Python (or a preloaded, truncated slice of the prompt); each is now one
 call with a bounded number of SQL statements and an exact answer.
 """
@@ -17,7 +17,7 @@ import pytest
 
 from app.models.organization_asset import OrganizationAssetSource
 from app.models.organization_asset_record import OrganizationAssetChange
-from app.services import organization_inventory_query as q
+from app.services.inventory import query as q
 from tests.test_organization_inventory_query_postgres import (
     ASSETS,
     MAX_STATEMENTS,
@@ -132,7 +132,7 @@ async def test_ten_inventory_questions_are_each_one_call() -> None:
 
         # 8. Primary asset reach.
         primary = await ask("Which primary assets does the inventory support?", q.list_primary_assets(session, org))
-        assert primary["items"] == [{"primary_asset": "payments", "records": 1, "groups": 0}]
+        assert primary["items"] == [{"primary_asset": "payments", "sources": [], "records": 1, "groups": 0}]
 
         # 9. Software search with counts.
         software = await ask("Which vendor0 software do we run?", q.search_software(session, org, vendor="vendor0"))

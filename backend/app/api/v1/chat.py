@@ -1695,6 +1695,15 @@ class SendMessageRequest(BaseModel):
             raise ValueError("content is required unless decisions are supplied")
         return self
 
+    @model_validator(mode="after")
+    def _builtin_ids_are_groups(self) -> SendMessageRequest:
+        """A session's built-in selection names built-in groups only (#5257: no former id folds)."""
+        if self.builtin_tool_ids is not None:
+            from app.services.builtin_allowed_tools import validate_builtin_tool_ids
+
+            self.builtin_tool_ids = validate_builtin_tool_ids(self.builtin_tool_ids)
+        return self
+
 
 class SendMessageResponse(BaseModel):
     user_message: MessageResponse
@@ -11271,7 +11280,7 @@ async def get_file_info(
 
 
 # ---------------------------------------------------------------------------
-# Sub-agent tasks (background agent delegation) — LEGACY, kept for compat
+# Sub-agent tasks (background agent delegation)
 # ---------------------------------------------------------------------------
 
 
@@ -11281,7 +11290,6 @@ class BulkDeleteTasksRequest(BaseModel):
     task_ids: list[str] | None = None
     all_matching_filters: bool = False
     # Filters mirror the list endpoint (only used with all_matching_filters).
-    scope: str = "mine"
     vis: str | None = None
     status: str | None = None
     agent_id: str | None = None
@@ -11292,15 +11300,7 @@ class BulkDeleteTasksResponse(BaseModel):
     deleted: int
 
 
-def _gate_task_scope(scope: str, is_admin: bool) -> None:
-    """Reject ``scope='all'`` for non-admins (shared across task endpoints)."""
-    if scope == "all" and not is_admin:
-        raise HTTPException(
-            status_code=403, detail="Admin access required for scope=all"
-        )
-
-
-def _task_scope_from_vis(vis: str | None, scope: str, is_admin: bool) -> str | None:
+def _task_scope_from_vis(vis: str | None, is_admin: bool) -> str | None:
     """The task scope a ``?vis=`` segment asks for, or ``None`` for an empty segment.
 
     A background task belongs to the person who spawned it; the tasks a
@@ -11308,16 +11308,13 @@ def _task_scope_from_vis(vis: str | None, scope: str, is_admin: bool) -> str | N
     the caller's are split by the agent that delegated them: Company
     when it is company-managed, Shared otherwise, so Mine, Shared and Company
     partition All. A non-admin sees only their own tasks: their Shared and
-    Company are empty, never a 403. Without ``vis`` the [DEPRECATED]
-    ``scope`` keeps its meaning and its admin gate.
+    Company are empty, never a 403. An omitted ``vis`` is Mine.
     """
     from app.services.visibility import to_visibility
 
     segment = to_visibility(vis)
     if segment is None:
-        _gate_task_scope(scope, is_admin)
-        # The [DEPRECATED] scope only ever knew mine | all.
-        return scope if scope == "all" else "mine"
+        return "mine"
     if segment in ("shared", "company"):
         return segment if is_admin else None
     if segment == "all" and is_admin:
@@ -11368,8 +11365,7 @@ async def list_sub_agent_tasks(
     db: AsyncSession = Depends(get_db),
     agent_id: str | None = Query(None, description="Match parent OR target agent"),
     task_status: str | None = Query(None, alias="status", description=_TASK_STATUS_DESCRIPTION),
-    scope: str = Query("mine", description="[DEPRECATED] mine | all (all is admin-only); use vis"),
-    vis: str | None = Query(None, description="mine | shared | company | all (wins over scope)"),
+    vis: str | None = Query(None, description="mine (the default) | shared | company | all"),
     search: str | None = Query(None, description="Match description or agent name"),
     limit: int = Query(50, le=200),
     offset: int = Query(0, ge=0),
@@ -11393,8 +11389,8 @@ async def list_sub_agent_tasks(
 ):
     """List background sub-agent tasks (enriched with agent names + run linkage).
 
-    ``scope='all'`` lists every user's tasks (admin only); otherwise only the
-    caller's own. ``offset`` paginates the list (paired with the count
+    ``vis`` splits the tasks (``_task_scope_from_vis``): ``all`` lists every
+    user's tasks for an admin, the caller's own otherwise. ``offset`` paginates the list (paired with the count
     endpoint). Powers both the chat banner and the Background Tasks control
     screen. ``liveness`` and ``sort`` narrow to the tasks with no live
     execution and order by the execution's last progress.
@@ -11403,7 +11399,7 @@ async def list_sub_agent_tasks(
 
     is_admin = user.role == "admin"
     task_status = _checked_task_status(task_status)
-    effective = _task_scope_from_vis(vis, scope, is_admin)
+    effective = _task_scope_from_vis(vis, is_admin)
     if effective is None:
         return []
     return await list_background_tasks(
@@ -11428,8 +11424,7 @@ async def count_sub_agent_tasks(
     db: AsyncSession = Depends(get_db),
     agent_id: str | None = Query(None, description="Match parent OR target agent"),
     task_status: str | None = Query(None, alias="status", description=_TASK_STATUS_DESCRIPTION),
-    scope: str = Query("mine", description="[DEPRECATED] mine | all (all is admin-only); use vis"),
-    vis: str | None = Query(None, description="mine | shared | company | all (wins over scope)"),
+    vis: str | None = Query(None, description="mine (the default) | shared | company | all"),
     search: str | None = Query(None, description="Match description or agent name"),
     fleet: Annotated[str | None, Query(description=_TASK_FLEET_DESCRIPTION)] = None,
     liveness: Annotated[Literal["no_live_execution"] | None, Query(description=_TASK_LIVENESS_DESCRIPTION)] = None,
@@ -11443,7 +11438,7 @@ async def count_sub_agent_tasks(
 
     is_admin = user.role == "admin"
     task_status = _checked_task_status(task_status)
-    effective = _task_scope_from_vis(vis, scope, is_admin)
+    effective = _task_scope_from_vis(vis, is_admin)
     if effective is None:
         return {"count": 0}
     count = await count_background_tasks(
@@ -11465,8 +11460,7 @@ async def sub_agent_task_status_counts(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     agent_id: str | None = Query(None, description="Match parent OR target agent"),
-    scope: str = Query("mine", description="[DEPRECATED] mine | all (all is admin-only); use vis"),
-    vis: str | None = Query(None, description="mine | shared | company | all (wins over scope)"),
+    vis: str | None = Query(None, description="mine (the default) | shared | company | all"),
     search: str | None = Query(None, description="Match description or agent name"),
     fleet: Annotated[str | None, Query(description=_TASK_FLEET_DESCRIPTION)] = None,
     liveness: Annotated[Literal["no_live_execution"] | None, Query(description=_TASK_LIVENESS_DESCRIPTION)] = None,
@@ -11480,7 +11474,7 @@ async def sub_agent_task_status_counts(
     from app.services.sub_agent import background_task_status_counts
 
     is_admin = user.role == "admin"
-    effective = _task_scope_from_vis(vis, scope, is_admin)
+    effective = _task_scope_from_vis(vis, is_admin)
     if effective is None:
         return BackgroundTaskStatusCounts(counts={})
     counts = await background_task_status_counts(
@@ -11519,7 +11513,7 @@ async def sub_agent_task_segment_counts(
     fleet_id = parse_uuid(fleet, label="fleet") if fleet else None
 
     async def count(segment: Visibility) -> int:
-        effective = _task_scope_from_vis(segment, "mine", is_admin)
+        effective = _task_scope_from_vis(segment, is_admin)
         if effective is None:
             return 0
         return await count_background_tasks(
@@ -11552,9 +11546,9 @@ async def bulk_delete_sub_agent_tasks(
     from app.services.sub_agent import delete_background_tasks
 
     is_admin = user.role == "admin"
-    effective_scope: str | None = body.scope
+    effective_scope: str | None = "mine"
     if body.all_matching_filters:
-        effective_scope = _task_scope_from_vis(body.vis, body.scope, is_admin)
+        effective_scope = _task_scope_from_vis(body.vis, is_admin)
         if effective_scope is None:
             # A non-admin's Shared and Company hold no background task: nothing matches.
             return BulkDeleteTasksResponse(deleted=0)
@@ -11582,7 +11576,7 @@ async def get_sub_agent_task(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Get details of a specific sub-agent task (legacy)."""
+    """Get details of a specific sub-agent task."""
     from app.services.sub_agent import get_task_result
 
     result = await get_task_result(db, task_id, str(user.id))

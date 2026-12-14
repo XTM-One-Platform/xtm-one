@@ -442,6 +442,7 @@ defender:get_defender_exposure_score
 defender:get_defender_file_info
 defender:get_defender_file_stats
 defender:get_defender_incident
+defender:get_defender_indicator
 defender:get_defender_intel_profile
 defender:get_defender_ip_stats
 defender:get_defender_live_response_result

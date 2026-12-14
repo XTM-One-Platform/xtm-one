@@ -11,7 +11,6 @@ import type {
   CaseAttentionProfile,
   PrioritizationPolicy,
   SignalSourcesSettings,
-  TicketingSync,
   ValidationSampleGroup,
 } from "@/lib/organization-profile";
 
@@ -20,13 +19,14 @@ interface PrimaryAsset {
   business_service: string;
   owner: string;
   criticality: "low" | "medium" | "high" | "critical";
-  opencrq_asset_id: string;
   /** The assets and asset groups (by name) it runs on (#11543); absent when none is named. */
   asset_names?: string[];
   /** Where the row came from (#1134): manual, csv, api, agent:<id> or a platform. */
   source?: string;
   external_id?: string;
   sync_id?: string;
+  /** Every source the primary asset merges (#5263): one record per source, served read-only. */
+  sources?: string[];
 }
 
 interface SoftwareEntry {
@@ -60,8 +60,6 @@ export interface OrganizationProfile {
   risk_appetite: { annual_loss_threshold: number | null; approval_threshold: number | null };
   loaded_hourly_rate: number | null;
   currency: string;
-  /** The ticketing target; `sync` is how CTEM cases sync with it (#917, absent on an older profile: the defaults). */
-  ticketing: { integration: string; project: string; sync?: TicketingSync };
   /** The Exposure Posture score aimed for, 0-100 (#11547 S2e); absent or null: no target. */
   posture_target?: number | null;
   /** The CTEM prioritization rules (#11543); the Governance & Risk page reads its accepted risks. */
@@ -74,6 +72,10 @@ export interface OrganizationProfile {
   case_attention?: CaseAttentionProfile;
   /** The OpenAEV asset group of each platform's validation sample (#3023); absent or empty: the agent samples 3 assets. */
   validation_sample_groups?: ValidationSampleGroup[];
+  /** The default case owner (#4963): an account email or a platform group name, set in CTEM > Cases routing. */
+  case_default_owner?: string;
+  /** The Decision fallback of the Response tab (#5151): `user:<id>` or `group:<id>`; empty: the CTEM Operators. */
+  case_decision_fallback?: string;
   /** Parts edited elsewhere (CTEM-28, #1216), carried whole by every profile save. */
   evidence_health?: Record<string, unknown>;
   cases_recompute?: Record<string, unknown>;
@@ -84,9 +86,11 @@ export interface OrganizationProfile {
 }
 
 export interface OrganizationContextResponse {
-  version: number | null;
+  /** Rises by one on every save; sent back with a save to be refused (409) if someone saved since (#5187). */
+  revision: number | null;
   source: string | null;
-  created_at: string | null;
+  /** When the last save was written. */
+  updated_at: string | null;
   author_user_id: string | null;
   /** No asset or group row since #1752 slice 3b: they are read through `/assets` and `/asset-groups`. */
   profile: OrganizationProfile;
@@ -97,21 +101,21 @@ export interface OrganizationContextResponse {
   row_counts?: { assets_exposure?: number; asset_groups?: number } | null;
 }
 
-const KEY = ["organization-context"] as const;
+const KEY = ["organization"] as const;
 
 export function useOrganizationContext() {
   return useQuery<OrganizationContextResponse>({
     queryKey: KEY,
-    queryFn: () => api.get("/organization-context"),
+    queryFn: () => api.get("/organization"),
   });
 }
 
 /** Whether the organization profile has never been saved: the read answered
- *  and holds no version. `false` while the read is pending or failed, so no
+ *  and holds no revision. `false` while the read is pending or failed, so no
  *  "generic" notice flashes on load (#11324). */
 export function useNoOrganizationProfile(): boolean {
   const context = useOrganizationContext();
-  return context.data !== undefined && context.data.version == null;
+  return context.data !== undefined && context.data.revision == null;
 }
 
 /** One Jira create-screen custom field the CTEM case sync can set (#4899); `values` null for a free field. */
@@ -146,19 +150,20 @@ export function sameTicketingTarget(previousKey: readonly unknown[], targetKey: 
 }
 
 /**
- * The Jira fields and assignable users of the target being edited (#4899): an optional side read of the
- * CTEM case sync card, so a failure is said inline by the card, never the page's error boundary.
+ * The Jira fields and assignable users of the ticket behaviour being edited (#4899, #5258): an optional side
+ * read of the behaviour dialog, so a failure is said inline by the dialog, never the page's error boundary.
+ * POST /cases/ticket-behaviors/sync-options reads the behaviour as typed, before it is saved.
  */
 export function useTicketingSyncOptions(
   target: { integration: string; project: string; record_type: string; assignee: string },
   query: string,
   enabled: boolean,
 ) {
-  const params = new URLSearchParams({ ...target, q: query });
   const queryKey = [...KEY, "ticketing-sync-options", target.integration, target.project, target.record_type, target.assignee, query];
+  const body = { integration: target.integration, project: target.project, sync: { record_type: target.record_type, assignee: target.assignee } };
   return useQuery<TicketingSyncOptions>({
     queryKey,
-    queryFn: () => api.get(`/organization-context/ticketing/sync-options?${params.toString()}`),
+    queryFn: () => api.post(`/cases/ticket-behaviors/sync-options?${new URLSearchParams({ q: query }).toString()}`, body),
     enabled: enabled && Boolean(target.integration && target.project),
     // A new user search or a new assignee keeps the fields and users of the same target on screen until
     // it answers (review and UX r4 B1 of #4918); another target never shows the previous target's options.
@@ -174,7 +179,7 @@ export function useTicketingSyncOptions(
 export function useAttackSurfaceProviders() {
   return useQuery<{ providers: string[] }>({
     queryKey: [...KEY, "attack-surface-providers"],
-    queryFn: () => api.get("/organization-context/attack-surface/providers"),
+    queryFn: () => api.get("/signals/attack-surface/providers"),
     staleTime: 5 * 60_000,
   });
 }
@@ -192,92 +197,67 @@ export interface OrganizationContextInjection {
 export function useOrganizationContextInjection() {
   return useQuery<OrganizationContextInjection>({
     queryKey: [...KEY, "injection"],
-    queryFn: () => api.get("/organization-context/injection"),
+    queryFn: () => api.get("/organization/injection"),
   });
 }
 
 export function useSaveOrganizationContextInjection() {
   const qc = useQueryClient();
   return useMutation<OrganizationContextInjection, Error, { enabled: boolean; categories?: string[] }>({
-    mutationFn: (body) => api.put("/organization-context/injection", body),
+    mutationFn: (body) => api.put("/organization/injection", body),
     onSuccess: (saved) => qc.setQueryData([...KEY, "injection"], saved),
   });
 }
 
-/** The steps of the guided CTEM loop setup, in order (`organization_setup_prompt.STEPS`, #1087). */
+/** The steps of the guided CTEM loop setup, in order (`fleet_setup_status.STEPS`, #1087). */
 export type SetupStepKey = "organization" | "modules" | "ecosystem" | "gates" | "preview" | "enable";
 
-/**
- * The guided CTEM loop setup state (#9173 S3, versioned by #1087). Nothing
- * opens it by itself since #2977: the command center and the CTEM loop fleet
- * page open the guided setup.
- */
-export interface OrganizationSetupPrompt {
-  /** True while the current version is unanswered (kept by the API; the frontend no longer reads it). */
-  propose: boolean;
-  /** The instance's recorded answer to the current version, null while unanswered. */
-  outcome: OrganizationSetupAnswer | null;
-  answered_at: string | null;
+/** The recorded step progress of the guided CTEM loop setup (`/fleets/setup/ctem-loop/steps`, #5187). */
+export interface CtemLoopSetupSteps {
   /** The setup version this build carries (`ctem-loop-1`). */
-  version?: string;
+  version: string;
   /** Step -> `done` or `skipped`, recorded for the current version. */
-  steps?: Partial<Record<SetupStepKey, "done" | "skipped">>;
+  steps: Partial<Record<SetupStepKey, "done" | "skipped">>;
 }
 
-export type OrganizationSetupAnswer = "started" | "later" | "dismissed";
-
 /**
- * Record one step of the guided setup as done or skipped (`PUT
- * /organization-context/setup-prompt/steps`, administrators, #1087): each step
- * saves on its own, so leaving midway loses nothing. A progress record only.
+ * Record one step of the guided setup as done or skipped (`PUT /fleets/setup/ctem-loop/steps`,
+ * administrators, #1087): each step saves on its own, so leaving midway loses nothing. A progress
+ * record only.
  */
 export function useRecordSetupStep() {
   const qc = useQueryClient();
-  return useMutation<OrganizationSetupPrompt, Error, { step: SetupStepKey; state: "done" | "skipped" }>({
-    mutationFn: (body) => api.put("/organization-context/setup-prompt/steps", body),
-    onSuccess: (state) => {
-      qc.setQueryData([...KEY, "setup-prompt"], state);
-      qc.invalidateQueries({ queryKey: ["fleets", "setup", "ctem-loop"] });
+  return useMutation<CtemLoopSetupSteps, Error, { step: SetupStepKey; state: "done" | "skipped" }>({
+    mutationFn: (body) => api.put("/fleets/setup/ctem-loop/steps", body),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["fleets", "setup", "ctem-loop"] });
     },
   });
 }
 
 /**
- * Reset onboarding (`DELETE /organization-context/setup-prompt`, administrators,
- * XTM One mode): the recorded answer and step progress are forgotten, so the
- * guided setup starts again from its first step. Nothing opens by itself
- * (#2977) and nothing else is changed.
+ * Reset onboarding (`DELETE /fleets/setup/ctem-loop/steps`, administrators, XTM One mode): the
+ * step progress is forgotten, so the guided setup starts again from its first step. Nothing else
+ * is changed.
  */
-export function useResetOrganizationSetupPrompt() {
+export function useResetCtemLoopSetup() {
   const qc = useQueryClient();
-  return useMutation<OrganizationSetupPrompt, Error, void>({
-    mutationFn: () => api.delete("/organization-context/setup-prompt"),
-    onSuccess: (state) => {
-      qc.setQueryData([...KEY, "setup-prompt"], state);
-      qc.invalidateQueries({ queryKey: ["fleets", "setup", "ctem-loop"] });
+  return useMutation<CtemLoopSetupSteps, Error, void>({
+    mutationFn: () => api.delete("/fleets/setup/ctem-loop/steps"),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["fleets", "setup", "ctem-loop"] });
     },
   });
 }
 
-/** A profile proposed from what OpenCTI, OpenAEV and OpenCRQ hold: nothing is saved. */
-export interface OrganizationDraftResponse {
-  based_on_version: number | null;
-  profile: OrganizationProfile;
-  /** One entry per field the draft filled, with the platform it came from. */
-  filled: { field: string; source: string; detail: string }[];
-  /** One line per platform that could not be read, and why. */
-  unavailable: string[];
-  missing_fields: string[];
-}
-
-/** "form" for a profile typed by hand, "draft" for one started from the platforms (kept for past versions), "ai_draft" for accepted AI proposals. */
-export type ProfileSource = "form" | "draft" | "ai_draft";
+/** Who wrote a save: "form" for a profile typed by hand, "api" for a script or an agent. */
+export type ProfileSource = "form" | "api";
 
 interface SaveOrganizationContextBody {
   profile: OrganizationProfile;
   source: ProfileSource;
-  /** With "ai_draft": the accepted proposals' provenance, field -> {source, basis}, kept in the version history. */
-  sources?: Record<string, { source: string; basis: string }>;
+  /** The revision the profile was edited from: a save since answers 409, nothing saved (#5187). */
+  revision?: number | null;
 }
 
 /**
@@ -287,11 +267,11 @@ interface SaveOrganizationContextBody {
 export function useSaveOrganizationContext({ quietErrors = false }: { quietErrors?: boolean } = {}) {
   const qc = useQueryClient();
   return useMutation<OrganizationContextResponse, Error, SaveOrganizationContextBody>({
-    mutationFn: (body) => api.put("/organization-context", body),
+    mutationFn: (body) => api.put("/organization", body),
     ...(quietErrors ? { meta: { suppressGlobalErrorToast: true } } : {}),
     onSuccess: (saved) => {
       qc.setQueryData(KEY, saved);
-      // The Inventory Assets tab and the asset page read the canonical assets (useOrganizationAssetsApi):
+      // The Inventory Assets tab and the asset page read the canonical assets (useInventoryApi):
       // a saved profile adds, updates or deletes rows there, and a stale list maps row positions
       // onto the fresh profile (#1375 review).
       void qc.invalidateQueries({ queryKey: ["organization-assets"] });
@@ -302,74 +282,25 @@ export function useSaveOrganizationContext({ quietErrors = false }: { quietError
 interface PatchOrganizationContextBody {
   /** Top-level profile fields to set; every other field is kept as stored. Never the asset rows (#1738). */
   fields: Partial<Omit<OrganizationProfile, "assets_exposure" | "asset_groups">>;
-  based_on_version?: number | null;
+  /** The revision the fields were edited from: a save since answers 409, nothing saved (#5187). */
+  revision?: number | null;
 }
 
 /**
  * Save some top-level fields of the profile (#1738): a settings card sends its own fields alone,
- * so a synced asset row a sync moved since the last version never blocks the save. The card's
+ * so a synced asset row a sync moved since the last save never blocks the save. The card's
  * own error toast is the only one shown.
  */
 export function usePatchOrganizationContext() {
   const qc = useQueryClient();
   return useMutation<OrganizationContextResponse, Error, PatchOrganizationContextBody>({
-    mutationFn: (body) => api.patch("/organization-context", body),
+    mutationFn: (body) => api.patch("/organization", body),
     meta: { suppressGlobalErrorToast: true },
     onSuccess: (saved) => {
       qc.setQueryData(KEY, saved);
       // A patched software list or matching rule changes what the Inventory tabs read (#1752).
       void qc.invalidateQueries({ queryKey: ["organization-assets"] });
     },
-  });
-}
-
-/** One per-field proposal of "Draft with AI" (#9484): nothing is saved until it is accepted. */
-export interface AiDraftProposal {
-  /** A contract path, such as "software" or "risk_appetite.approval_threshold". */
-  field: string;
-  value: unknown;
-  /** "description", "document:<name>", "website:<url>", "opencti", "openaev" or "opencrq". */
-  source: string;
-  confidence: "high" | "medium" | "low";
-  basis: string;
-  /** An inferred amount: shown "Check this", never accepted in bulk. */
-  check: boolean;
-  current: unknown;
-  /** The current version already holds a value: never pre-accepted. */
-  conflict: boolean;
-}
-
-export interface AiDraftResponse {
-  based_on_version: number | null;
-  proposals: AiDraftProposal[];
-  /** Fields the profile misses that nothing given supports, named, never guessed. */
-  not_supported: string[];
-  suggested_pirs: string[];
-  unavailable: string[];
-  notes: string[];
-  usage: Record<string, number>;
-}
-
-export interface AiDraftInput {
-  description: string;
-  documents: File[];
-  website: string;
-  usePlatforms: boolean;
-}
-
-/** One metered model call on the administrator's click; 429 is the quota refusal, answered before any read. */
-export function useAiDraftOrganizationContext() {
-  return useMutation<AiDraftResponse, Error, AiDraftInput>({
-    mutationFn: ({ description, documents, website, usePlatforms }) => {
-      const form = new FormData();
-      form.append("description", description);
-      form.append("website", website);
-      form.append("use_platforms", String(usePlatforms));
-      for (const file of documents) form.append("documents", file, file.name);
-      return api.postForm("/organization-context/ai-draft", form);
-    },
-    // The dialog says every failure inline; the global toast would repeat the backend text.
-    meta: { suppressGlobalErrorToast: true },
   });
 }
 
@@ -386,7 +317,7 @@ export interface OrganizationPirsResponse {
 export function useOrganizationPirs(enabled: boolean) {
   return useQuery<OrganizationPirsResponse>({
     queryKey: [...KEY, "pirs"],
-    queryFn: () => api.get("/organization-context/pirs"),
+    queryFn: () => api.get("/organization/pirs"),
     enabled,
     staleTime: 5 * 60_000,
   });
@@ -438,7 +369,7 @@ const INTELLIGENCE_POLICY_KEY = [...KEY, "intelligence-policy"] as const;
 export function useIntelligencePolicy() {
   return useQuery<IntelligencePolicyResponse>({
     queryKey: INTELLIGENCE_POLICY_KEY,
-    queryFn: () => api.get("/organization-context/intelligence-policy?limit=200"),
+    queryFn: () => api.get("/organization/intelligence-policy?limit=200"),
     staleTime: 60_000,
   });
 }
@@ -447,7 +378,7 @@ export function useIntelligencePolicy() {
 export function usePatchIntelligencePolicyPir() {
   const qc = useQueryClient();
   return useMutation<IntelligencePolicyPir, Error, { id: string; patch: IntelligencePolicyPatch }>({
-    mutationFn: ({ id, patch }) => api.patch(`/organization-context/intelligence-policy/${id}`, patch),
+    mutationFn: ({ id, patch }) => api.patch(`/organization/intelligence-policy/${id}`, patch),
     meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: KEY });
@@ -459,57 +390,11 @@ export function usePatchIntelligencePolicyPir() {
 export function useRefreshIntelligencePolicy() {
   const qc = useQueryClient();
   return useMutation<IntelligencePolicyResponse, Error, void>({
-    mutationFn: () => api.post("/organization-context/intelligence-policy/refresh", {}),
+    mutationFn: () => api.post("/organization/intelligence-policy/refresh", {}),
     meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: KEY });
     },
-  });
-}
-
-/** One field change of a stored proposal (#9484 S-a2; CTEM-30 "propose scope"): nothing changes until an administrator accepts it. */
-export interface OrganizationContextFieldProposal {
-  /** A contract path, such as "prioritization_policy.scope_min_criticality". */
-  field: string;
-  value: unknown;
-  basis: string;
-  current: unknown;
-  conflict: boolean;
-}
-
-interface OrganizationContextProposal {
-  id: string;
-  kind: "fields" | "new_tracked";
-  proposals: OrganizationContextFieldProposal[];
-  status: "pending" | "accepted" | "rejected";
-  created_at: string;
-}
-
-/** The pending proposals, newest first (administrators, like the page that lists them). */
-export function useOrganizationContextProposals() {
-  return useQuery<OrganizationContextProposal[]>({
-    queryKey: [...KEY, "proposals"],
-    queryFn: () => api.get("/organization-context/proposals?status=pending"),
-  });
-}
-
-/** Accepts the named fields of a proposal (a new profile version) or rejects it with none. */
-export function useDecideOrganizationContextProposal() {
-  const qc = useQueryClient();
-  return useMutation<{ status: "accepted" | "rejected"; version: number | null }, Error, { id: string; accept: string[] }>({
-    mutationFn: ({ id, accept }) => api.post(`/organization-context/proposals/${encodeURIComponent(id)}/decide`, { accept }),
-    // The profile and the list both move: an accepted field is a new version.
-    onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
-    // The card says the failure inline.
-    meta: { suppressGlobalErrorToast: true },
-  });
-}
-
-export function useDraftOrganizationContext() {
-  return useMutation<OrganizationDraftResponse, Error, void>({
-    mutationFn: () => api.post("/organization-context/draft", {}),
-    // The section shows its own catalogued toast; the global one would repeat the backend text.
-    meta: { suppressGlobalErrorToast: true },
   });
 }
 
@@ -556,7 +441,7 @@ export interface ImportSourcesResponse {
 export function useOrganizationImportSources(enabled: boolean) {
   return useQuery<ImportSourcesResponse>({
     queryKey: [...KEY, "import-sources"],
-    queryFn: () => api.get("/organization-context/import/sources"),
+    queryFn: () => api.get("/inventory/import/sources"),
     enabled,
   });
 }
@@ -567,7 +452,8 @@ export interface ImportRequestBody {
   filters: Record<string, string | string[]>;
   /** The asset type of the batch, for a source without a type taxonomy (OpenCTI Systems). */
   batch_type: string;
-  based_on_version?: number | null;
+  /** The profile revision the dialog opened on: a save since answers 409 (#5187). */
+  revision?: number | null;
   /** Remove the rows this source wrote before that it no longer returns (default: kept). */
   remove_gone?: boolean;
 }
@@ -591,7 +477,7 @@ export interface ImportFilterOptionsResponse {
 export function useOrganizationImportOptions(section: ImportSectionKey | null, source: ImportSourceKey | null, enabled: boolean) {
   return useQuery<ImportFilterOptionsResponse>({
     queryKey: [...KEY, "import-options", section, source],
-    queryFn: () => api.get(`/organization-context/import/options?section=${section}&source=${source}`),
+    queryFn: () => api.get(`/inventory/import/options?section=${section}&source=${source}`),
     enabled: enabled && section !== null && source !== null,
     // An optional side read: a failure is said inline by the filters, never the page's error boundary.
     throwOnError: false,
@@ -623,7 +509,8 @@ interface ImportPlan {
 }
 
 export interface ImportPreviewResponse {
-  based_on_version: number | null;
+  /** The profile revision the import read. */
+  based_on_revision: number | null;
   plan: ImportPlan;
   applied: boolean;
   version: number | null;
@@ -633,10 +520,104 @@ export interface ImportPreviewResponse {
 export function useApplyOrganizationImport() {
   const qc = useQueryClient();
   return useMutation<ImportPreviewResponse, Error, ImportRequestBody>({
-    mutationFn: (body) => api.post("/organization-context/import/apply", body),
+    mutationFn: (body) => api.post("/inventory/import/apply", body),
     onSuccess: (result) => {
       if (result.applied) qc.invalidateQueries({ queryKey: KEY });
     },
+    meta: { suppressGlobalErrorToast: true },
+  });
+}
+
+/** What a running import read so far (#5216): its phase, the pages and rows of that phase, the rows of every phase. */
+export interface ImportJobProgress {
+  phase: string;
+  pages: number;
+  rows: number;
+  total_rows: number;
+}
+
+/** A platform import run in the background (#5216): one per section and source at a time. */
+export interface OrganizationImportJob {
+  id: string;
+  section: ImportSectionKey;
+  source: ImportSourceKey;
+  state: "queued" | "running" | "done" | "failed";
+  /** The sync this import runs (#5308): every import is the run of a sync, Once or scheduled. */
+  sync_id: string | null;
+  queued_at: string | null;
+  started_at: string | null;
+  ended_at: string | null;
+  progress: ImportJobProgress | null;
+  result: {
+    new?: number;
+    updated?: number;
+    unchanged?: number;
+    skipped?: number;
+    removed?: number;
+    read?: number;
+    applied?: boolean;
+    duration_seconds?: number;
+    warning?: string;
+  } | null;
+  /** The detail of a failed run (the platform's own words, English), shown in the tooltip only. */
+  error: string | null;
+  /** Why a failed run failed (#5221 B4), worded in each language; null unless failed. */
+  error_code?: "timeout" | "interrupted" | "unreachable" | "refused" | "unexpected" | null;
+  started_by_email: string | null;
+  /** False when a run of the same section and source was already in progress: the answer is that run. */
+  started?: boolean;
+}
+
+export const isImportJobActive = (job: Pick<OrganizationImportJob, "state">): boolean => job.state === "queued" || job.state === "running";
+
+const IMPORT_JOBS = [...KEY, "import-jobs"] as const;
+
+/** #5216: how often the jobs are read again while one runs. */
+export const IMPORT_FOLLOW_MS = 3000;
+
+/** Start the import in the background (#5216): answers at once with the job, the dialog closes. */
+export function useStartOrganizationImport() {
+  const qc = useQueryClient();
+  return useMutation<OrganizationImportJob, Error, ImportRequestBody>({
+    mutationFn: (body) => api.post("/inventory/import/jobs", body),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: IMPORT_JOBS });
+    },
+    meta: { suppressGlobalErrorToast: true },
+  });
+}
+
+/** Run the last import of a section from a platform again, with its filters and choices (#5216 Retry). */
+export function useRetryOrganizationImport() {
+  const qc = useQueryClient();
+  return useMutation<OrganizationImportJob, Error, Pick<OrganizationImportJob, "section" | "source">>({
+    mutationFn: ({ section, source }) => api.post(`/inventory/import/jobs/${section}/${source}/retry`, {}),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: IMPORT_JOBS });
+    },
+    meta: { suppressGlobalErrorToast: true },
+  });
+}
+
+/**
+ * The platform imports of the last day (#5216), read again every IMPORT_FOLLOW_MS while one runs. When a run ends,
+ * everything it may have written is read again (the profile, the inventory, the sources), so the page follows it
+ * without a reload.
+ */
+export function useOrganizationImportJobs(enabled = true) {
+  const qc = useQueryClient();
+  return useQuery<OrganizationImportJob[]>({
+    queryKey: IMPORT_JOBS,
+    queryFn: async () => {
+      const before = qc.getQueryData<OrganizationImportJob[]>(IMPORT_JOBS) ?? [];
+      const jobs = await api.get<OrganizationImportJob[]>("/inventory/import/jobs");
+      const ended = jobs.some((job) => !isImportJobActive(job) && before.some((was) => was.id === job.id && isImportJobActive(was)));
+      if (ended) void qc.invalidateQueries({ queryKey: KEY, predicate: (query) => query.queryKey[1] !== "import-jobs" });
+      return jobs;
+    },
+    enabled,
+    refetchInterval: (query) => (Array.isArray(query.state.data) && query.state.data.some(isImportJobActive) ? IMPORT_FOLLOW_MS : false),
+    throwOnError: false,
     meta: { suppressGlobalErrorToast: true },
   });
 }
@@ -651,7 +632,8 @@ export function useRefreshOpenAevAssetGroups() {
   };
 }
 
-export type SyncFrequency = "hourly" | "daily" | "weekly";
+/** #5308: "once" is an import, listed and editable to a repeating schedule like any other sync. */
+export type SyncFrequency = "once" | "hourly" | "daily" | "weekly";
 
 export type SyncDirection = "inbound" | "outbound";
 
@@ -709,7 +691,17 @@ export interface OrganizationSync {
     /** #4206: how many signals that recheck left for the next run, when they could be counted. */
     recheck_remaining?: number;
   } | null;
+  /** #5131: when the run in progress started (ISO), "" when its start is unknown, null when none runs. */
+  running_since?: string | null;
+  /** #5131: the sync waits for the scheduler (Run now, Run all syncs, or behind another writer of the assets). */
+  queued?: boolean;
 }
+
+/** #5131: a sync whose run is in progress or waits for the scheduler: its row is followed until the run ends. */
+export const isSyncBusy = (sync: Pick<OrganizationSync, "running_since" | "queued">): boolean => sync.running_since != null || Boolean(sync.queued);
+
+/** #5131: how often a list with a running or queued sync is read again. */
+export const SYNC_FOLLOW_MS = 5000;
 
 /** #2781, #4206: the last run landed with something to say (a failed post-step, signals left for the next run). */
 export const hasRunWarning = (result: OrganizationSync["last_result"] | undefined): boolean => Boolean(result?.warning || result?.recheck_truncated);
@@ -724,12 +716,17 @@ const SYNCS = [...KEY, "syncs"] as const;
 /** Where a list of syncs is shown (#1134 S2): the business profile, the inventory, or every sync (""). */
 export type OrganizationSyncScope = "profile" | "inventory" | "";
 
-/** `enabled` false for a reader: the syncs API is for administrators only (403 otherwise, UX r1 B1 on #1540). */
+/**
+ * `enabled` false where the caller may not read them (#5131: administrators, and in XTM One every person with a CTEM
+ * right, read them). While a sync runs or is queued the list is read again every SYNC_FOLLOW_MS, so its row follows the
+ * run to its end without a reload.
+ */
 export function useOrganizationSyncs(scope: OrganizationSyncScope = "", enabled = true) {
   return useQuery<OrganizationSync[]>({
     queryKey: [...SYNCS, scope],
-    queryFn: () => api.get(scope ? `/organization-context/syncs?scope=${scope}` : "/organization-context/syncs"),
+    queryFn: () => api.get(scope ? `/inventory/syncs?scope=${scope}` : "/inventory/syncs"),
     enabled,
+    refetchInterval: (query) => (Array.isArray(query.state.data) && query.state.data.some(isSyncBusy) ? SYNC_FOLLOW_MS : false),
     // The list says its own failure with a retry; it never takes the page down.
     throwOnError: false,
     meta: { suppressGlobalErrorToast: true },
@@ -740,7 +737,7 @@ export function useOrganizationSyncs(scope: OrganizationSyncScope = "", enabled 
 export function useOrganizationSyncDirections(enabled: boolean) {
   return useQuery<SyncDirectionSupport[]>({
     queryKey: [...SYNCS, "directions"],
-    queryFn: () => api.get("/organization-context/syncs/directions"),
+    queryFn: () => api.get("/inventory/syncs/directions"),
     enabled,
     staleTime: Infinity,
     throwOnError: false,
@@ -751,7 +748,7 @@ export function useOrganizationSyncDirections(enabled: boolean) {
 export function useCreateOrganizationSync() {
   const qc = useQueryClient();
   return useMutation<OrganizationSync, Error, OrganizationSyncBody>({
-    mutationFn: (body) => api.post("/organization-context/syncs", body),
+    mutationFn: (body) => api.post("/inventory/syncs", body),
     onSuccess: () => qc.invalidateQueries({ queryKey: SYNCS }),
     meta: { suppressGlobalErrorToast: true },
   });
@@ -760,7 +757,7 @@ export function useCreateOrganizationSync() {
 export function useUpdateOrganizationSync() {
   const qc = useQueryClient();
   return useMutation<OrganizationSync, Error, { id: string; body: OrganizationSyncBody }>({
-    mutationFn: ({ id, body }) => api.put(`/organization-context/syncs/${id}`, body),
+    mutationFn: ({ id, body }) => api.put(`/inventory/syncs/${id}`, body),
     onSuccess: () => qc.invalidateQueries({ queryKey: SYNCS }),
     meta: { suppressGlobalErrorToast: true },
   });
@@ -768,16 +765,16 @@ export function useUpdateOrganizationSync() {
 
 /**
  * What happens to the rows a deleted sync wrote (#1276): ``leave`` keeps them owned by the
- * source, ``release`` hands them to people (editable by hand), ``purge`` removes them.
+ * source, ``purge`` removes them. No row is handed to people any more (#5308).
  */
-export type SyncRowsMode = "leave" | "release" | "purge";
+export type SyncRowsMode = "leave" | "purge";
 
 /** Delete a sync; ``rows`` says what its rows become (the API default, ``leave``, when omitted). */
 export function useDeleteOrganizationSync() {
   const qc = useQueryClient();
   return useMutation<void, Error, string | { id: string; rows: SyncRowsMode }>({
     mutationFn: (target) =>
-      typeof target === "string" ? api.delete(`/organization-context/syncs/${target}`) : api.delete(`/organization-context/syncs/${target.id}?rows=${target.rows}`),
+      typeof target === "string" ? api.delete(`/inventory/syncs/${target}`) : api.delete(`/inventory/syncs/${target.id}?rows=${target.rows}`),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: SYNCS });
       qc.invalidateQueries({ queryKey: KEY });
@@ -786,10 +783,12 @@ export function useDeleteOrganizationSync() {
   });
 }
 
-/** One source of rows of the profile (#1276): a platform, an agent or partner, a CSV import, the API or a person. */
+/**
+ * One source of rows of the profile (#1276): the system the rows come from, by name. No kind (#5308): an import is a
+ * sync, and the rows a person entered are no source of the table (#5261).
+ */
 export interface OrganizationSource {
   key: string;
-  kind: "platform" | "agent" | "csv" | "api" | "manual";
   display_name: string;
   /** Profile field -> rows of this source. */
   rows: Record<string, number>;
@@ -802,13 +801,13 @@ export interface OrganizationSource {
 export function useOrganizationSources(scope: OrganizationSyncScope = "") {
   return useQuery<OrganizationSource[]>({
     queryKey: [...KEY, "sources", scope],
-    queryFn: () => api.get(scope ? `/organization-context/sources?scope=${scope}` : "/organization-context/sources"),
+    queryFn: () => api.get(scope ? `/inventory/sources?scope=${scope}` : "/inventory/sources"),
     throwOnError: false,
     meta: { suppressGlobalErrorToast: true },
   });
 }
 
-/** What a purge or a release would touch, per profile field, and the rows of other sources kept (#1276). */
+/** What a purge would touch, per profile field, and the rows of other sources kept (#1276). */
 export interface RowsPlan {
   source: string;
   mode: string;
@@ -820,11 +819,11 @@ export interface RowsPlan {
 }
 
 /** The dry run of the delete dialog: a sync's rows (target.sync) or a source's rows (target.source). */
-export function useOrganizationRowsPreview(target: { sync?: string; source?: string } | null, mode: "release" | "purge") {
+export function useOrganizationRowsPreview(target: { sync?: string; source?: string } | null) {
   const path = target?.sync
-    ? `/organization-context/syncs/${target.sync}/rows-preview?mode=${mode}`
+    ? `/inventory/syncs/${target.sync}/rows-preview?mode=purge`
     : target?.source
-      ? `/organization-context/sources/${encodeURIComponent(target.source)}/rows-preview?mode=${mode}`
+      ? `/inventory/sources/${encodeURIComponent(target.source)}/rows-preview?mode=purge`
       : "";
   return useQuery<RowsPlan>({
     queryKey: [...KEY, "rows-preview", path],
@@ -835,11 +834,11 @@ export function useOrganizationRowsPreview(target: { sync?: string; source?: str
   });
 }
 
-/** Purge or release every row a source without a sync wrote (an agent, a partner, a CSV import). */
+/** Purge every row a source without a sync wrote (an agent, a partner, a CSV import). */
 export function useApplyOrganizationSourceRows() {
   const qc = useQueryClient();
-  return useMutation<RowsPlan, Error, { source: string; mode: "release" | "purge" }>({
-    mutationFn: ({ source, mode }) => api.post(`/organization-context/sources/${encodeURIComponent(source)}/rows`, { mode }),
+  return useMutation<RowsPlan, Error, { source: string }>({
+    mutationFn: ({ source }) => api.post(`/inventory/sources/${encodeURIComponent(source)}/rows`, { mode: "purge" }),
     onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
     meta: { suppressGlobalErrorToast: true },
   });
@@ -862,57 +861,53 @@ export interface SyncHistoryEntry {
 export function useOrganizationSyncHistory(id: string | null) {
   return useQuery<SyncHistoryEntry[]>({
     queryKey: [...SYNCS, "history", id],
-    queryFn: () => api.get(`/organization-context/syncs/${id}/history`),
+    queryFn: () => api.get(`/inventory/syncs/${id}/history`),
     enabled: id !== null,
     throwOnError: false,
     meta: { suppressGlobalErrorToast: true },
   });
 }
 
-/** Run now: a run that changed the profile saves a version, so the profile is read again too. */
+/**
+ * Run now (#5131): the sync is queued for the scheduler, which runs it; the answer is the row, queued or running. The
+ * list then follows the row until the run ends; a run that changed the profile saves a version, read again with it.
+ */
 export function useRunOrganizationSync() {
   const qc = useQueryClient();
   return useMutation<OrganizationSync, Error, string>({
-    mutationFn: (id) => api.post(`/organization-context/syncs/${id}/run`, {}),
+    mutationFn: (id) => api.post(`/inventory/syncs/${id}/run`, {}),
     onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
     meta: { suppressGlobalErrorToast: true },
   });
 }
 
-/**
- * What Run all syncs did: the syncs that ran, those whose run was refused or failed (#1548), and those that ran with a
- * warning (`last_result.warning`, #2795, or signals a capped recheck left, #4206), counted apart from both.
- */
+/** What Run all syncs did (#5131): the syncs queued (or already running), and those whose queueing was refused. */
 export interface RunAllSyncsResult {
-  ran: number;
-  warned: number;
-  failed: number;
+  queued: number;
+  refused: number;
 }
 
 /**
- * Run all syncs (#1548): every given sync runs now, one after the other (two runs never write the profile at once),
- * through the per-sync Run now endpoint; the list is read again after each so its Last run cell follows. No "Sync all"
- * row is created.
+ * Run all syncs (#1548; #5131): every given sync is queued through the per-sync Run now endpoint; the scheduler runs
+ * them one after the other, so two runs never write the assets at once and none fails on the other. The list is read
+ * again once and follows the rows until their runs end. No "Sync all" row is created.
  */
 export function useRunOrganizationSyncs() {
   const qc = useQueryClient();
   return useMutation<RunAllSyncsResult, Error, string[]>({
     mutationFn: async (ids) => {
-      let ran = 0;
-      let warned = 0;
-      let failed = 0;
+      let queued = 0;
+      let refused = 0;
       for (const id of ids) {
         try {
-          const done: OrganizationSync = await api.post(`/organization-context/syncs/${id}/run`, {});
-          if (done?.last_result?.error) failed += 1;
-          else if (hasRunWarning(done?.last_result)) warned += 1;
-          else ran += 1;
+          await api.post(`/inventory/syncs/${id}/run`, {});
+          queued += 1;
         } catch {
-          failed += 1;
+          refused += 1;
         }
-        await qc.invalidateQueries({ queryKey: KEY });
       }
-      return { ran, warned, failed };
+      await qc.invalidateQueries({ queryKey: KEY });
+      return { queued, refused };
     },
     meta: { suppressGlobalErrorToast: true },
   });
@@ -929,7 +924,7 @@ export interface EnterpriseKnowledgeLink {
 export function useEnterpriseKnowledge(enabled: boolean) {
   return useQuery<EnterpriseKnowledgeLink[]>({
     queryKey: [...KEY, "enterprise-knowledge"],
-    queryFn: () => api.get("/organization-context/enterprise-knowledge"),
+    queryFn: () => api.get("/organization/enterprise-knowledge"),
     enabled,
   });
 }
@@ -952,58 +947,12 @@ export function useImportOrganizationAssets() {
       const form = new FormData();
       form.append("file", file, file.name);
       form.append("apply", String(apply));
-      return api.postForm("/organization-context/assets/import", form);
+      return api.postForm("/inventory/assets/import", form);
     },
     onSuccess: (result) => {
       if (result.applied) qc.invalidateQueries({ queryKey: KEY });
     },
     // The dialog says every failure inline.
     meta: { suppressGlobalErrorToast: true },
-  });
-}
-
-/** A saved version of the profile, as the history lists it (#1473, #1558). */
-export interface OrganizationContextVersionSummary {
-  version: number;
-  source: string;
-  created_at: string;
-  author_user_id: string | null;
-  missing_fields: string[];
-  /** The primary assets the version holds; absent from an older backend. */
-  primary_assets?: number;
-}
-
-/** The saved versions, newest first (administrators); read only while the restore dialog is open. */
-export function useOrganizationContextVersions(enabled: boolean) {
-  return useQuery<OrganizationContextVersionSummary[]>({
-    queryKey: [...KEY, "versions"],
-    queryFn: () => api.get("/organization-context/versions?limit=100"),
-    enabled,
-  });
-}
-
-/** One saved version whole, for the preview of what a restore brings back. */
-export function useOrganizationContextVersion(version: number | null) {
-  return useQuery<OrganizationContextResponse>({
-    queryKey: [...KEY, "versions", version],
-    queryFn: () => api.get(`/organization-context/versions/${version}`),
-    enabled: version !== null,
-  });
-}
-
-/**
- * Restores *fields* of a past version as a new version (#1473): the other fields stay as they are,
- * and a version saved since *based_on_version* answers 409, nothing written.
- */
-export function useRestoreOrganizationContextVersion() {
-  const qc = useQueryClient();
-  return useMutation<OrganizationContextResponse, Error, { version: number; fields: string[]; based_on_version: number | null }>({
-    mutationFn: ({ version, ...body }) => api.post(`/organization-context/versions/${version}/restore`, body),
-    // The dialog shows the refusal inline (a 409 offers a reload of the versions): no global toast.
-    meta: { suppressGlobalErrorToast: true },
-    onSuccess: (saved) => {
-      qc.setQueryData(KEY, saved);
-      qc.invalidateQueries({ queryKey: KEY });
-    },
   });
 }

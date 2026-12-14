@@ -40,6 +40,12 @@ from app.services.element_scope import parse_scope_enforcement
 from app.services.run_outcome import run_outcome
 
 
+def _refuse_former_event_key(trigger_type: str | None, trigger_config: dict | None) -> None:
+    """An integration-event trigger names its event under ``event``; ``event_type`` is refused (#5257)."""
+    if trigger_type == "integration_event" and isinstance(trigger_config, dict) and "event_type" in trigger_config:
+        raise ValueError("trigger_config key 'event_type' is no longer accepted, use 'event'")
+
+
 def _validate_cron_in_trigger_config(trigger_config: dict | None) -> None:
     """Validate a `cron` key in a partial trigger_config update.
 
@@ -60,33 +66,34 @@ def _validate_cron_in_trigger_config(trigger_config: dict | None) -> None:
     validate_cron_expression(trigger_config["cron"])
 
 
-def _normalize_kb_compat(req: BaseModel) -> None:
-    """Map deprecated WRITE KB inputs onto the new write refinement field.
+#: Assignment keys of the first knowledge-base model, refused since #5257 (release 1212, no
+#: legacy): ``read_knowledge_base_ids`` / ``write_knowledge_base_ids`` and the agent's per-KB
+#: ``knowledge_base_permissions`` are the only knowledge-base scope of an assignment.
+FORMER_KB_KEYS: tuple[str, ...] = (
+    "use_knowledge_bases",
+    "write_knowledge_base_enabled",
+    "target_knowledge_base_id",
+)
 
-    Mutates *req* in place. The deprecated write field is mapped only when it
-    was *explicitly* set on the request AND ``write_knowledge_base_ids`` was
-    not, so modern clients (sending the new field, or relying on its ``NULL`` =
-    inherit-all-writable default) are untouched. Without it, a legacy
-    ``write_knowledge_base_enabled = False`` with no ``write_knowledge_base_ids``
-    would leave ``NULL`` = "inherit all writable" and silently grant writes the
-    caller never intended - so write keeps a meaningful explicit "none" (``[]``).
 
-    Read is deliberately NOT normalized here: read has no "none" state - ``NULL``
-    and ``[]`` both mean "inherit all of the agent's KBs" - so the legacy
-    ``use_knowledge_bases`` flag has nothing to map onto and is simply no longer
-    consulted (an assignment with bound agent KBs always remains searchable).
-    """
-    fields_set = req.model_fields_set
-    # Write: legacy ``write_knowledge_base_enabled`` (+ optional target) with no
-    # explicit write selection -> [target] when enabled with a target, else [].
-    if (
-        "write_knowledge_base_ids" not in fields_set
-        and "write_knowledge_base_enabled" in fields_set
-    ):
-        if req.write_knowledge_base_enabled and req.target_knowledge_base_id:
-            req.write_knowledge_base_ids = [req.target_knowledge_base_id]
-        else:
-            req.write_knowledge_base_ids = []
+def former_kb_keys_error(data: object) -> str | None:
+    """The refusal of a payload naming a former knowledge-base key, or ``None``."""
+    if not isinstance(data, dict):
+        return None
+    sent = [key for key in FORMER_KB_KEYS if key in data]
+    if not sent:
+        return None
+    return (
+        f"{', '.join(sent)} {'is' if len(sent) == 1 else 'are'} no longer accepted: "
+        "use read_knowledge_base_ids and write_knowledge_base_ids"
+    )
+
+
+def _raise_on_former_kb_keys(data: Any) -> Any:
+    error = former_kb_keys_error(data)
+    if error is not None:
+        raise ValueError(error)
+    return data
 
 
 def _normalize_blank_activation_prompt(req: BaseModel) -> None:
@@ -165,15 +172,11 @@ class AssignmentResponse(BaseModel):
     # null = none. A type the agent enforces is a boundary too.
     integration_element_enforcement: list[str] | None = None
     channel_config: dict[str, dict] | None = None
-    use_knowledge_bases: bool
     read_knowledge_base_ids: list[str] | None = None
     write_knowledge_base_ids: list[str] | None = None
     # Runner refinement (native OS-control): null = inherit the agent's runner
     # selection, [] = no runners, subset = refine (same pattern as tool/KB scoping).
     runner_ids: list[str] | None = None
-    # Deprecated — superseded by the agent KB permission model + write_knowledge_base_ids.
-    write_knowledge_base_enabled: bool = False
-    target_knowledge_base_id: str | None = None
     ai_label: bool
     ai_label_prompt: str | None = None
     notify_on_complete: bool
@@ -309,6 +312,11 @@ class CreateAssignmentRequest(BaseModel):
         return self
 
     @model_validator(mode="after")
+    def _refuse_former_event_key(self) -> CreateAssignmentRequest:
+        _refuse_former_event_key(self.trigger_type, self.trigger_config)
+        return self
+
+    @model_validator(mode="after")
     def _validate_platform_event(self) -> CreateAssignmentRequest:
         # A platform_event trigger names known events.
         from app.services.platform_events import trigger_config_error
@@ -349,17 +357,11 @@ class CreateAssignmentRequest(BaseModel):
             raise ValueError(error)
         return self
 
-    @model_validator(mode="after")
-    def _normalize_deprecated_kb_fields(self) -> CreateAssignmentRequest:
-        # Map the deprecated KB fields onto the new read/write refinement fields
-        # for legacy clients that still send only the old fields. Only fires
-        # when the deprecated field was *explicitly* provided and its new
-        # counterpart was not, so modern clients keep the new NULL = inherit-all
-        # default. Without this a legacy ``write_knowledge_base_enabled=False``
-        # (with no ``write_knowledge_base_ids``) would leave NULL = "inherit all
-        # writable" and silently grant writes the caller never intended.
-        _normalize_kb_compat(self)
-        return self
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_former_kb_keys(cls, data: Any) -> Any:
+        # The first knowledge-base model's keys are refused, never mapped (#5257).
+        return _raise_on_former_kb_keys(data)
 
     @model_validator(mode="after")
     def _normalize_activation_prompt(self) -> CreateAssignmentRequest:
@@ -394,15 +396,11 @@ class CreateAssignmentRequest(BaseModel):
     # null = none. A type the agent enforces is a boundary too.
     integration_element_enforcement: list[str] | None = None
     channel_config: dict[str, dict] | None = None
-    use_knowledge_bases: bool = True
     read_knowledge_base_ids: list[str] | None = None
     write_knowledge_base_ids: list[str] | None = None
     # Runner refinement (native OS-control): null = inherit the agent's runner
     # selection, [] = no runners, subset = refine (same pattern as tool/KB scoping).
     runner_ids: list[str] | None = None
-    # Deprecated — kept for backward-compatible imports/clients.
-    write_knowledge_base_enabled: bool = False
-    target_knowledge_base_id: str | None = None
     ai_label: bool = True
     ai_label_prompt: str | None = None
     notify_on_complete: bool = False
@@ -446,6 +444,12 @@ class UpdateAssignmentRequest(BaseModel):
         # Only the types a provider enforces: a switch that does nothing is
         # refused instead of stored.
         return parse_scope_enforcement(value)
+
+    @model_validator(mode="after")
+    def _refuse_former_event_key(self) -> UpdateAssignmentRequest:
+        if self.trigger_type in (None, "integration_event"):
+            _refuse_former_event_key("integration_event", self.trigger_config)
+        return self
 
     @model_validator(mode="after")
     def _validate_cron(self) -> UpdateAssignmentRequest:
@@ -496,21 +500,11 @@ class UpdateAssignmentRequest(BaseModel):
                 raise ValueError(error)
         return self
 
-    @model_validator(mode="after")
-    def _normalize_deprecated_kb_fields(self) -> UpdateAssignmentRequest:
-        # Same backward-compat normalization as create: a partial update that
-        # touches only the deprecated KB fields is mapped onto the new
-        # refinement fields (gated on ``model_fields_set``), so legacy clients
-        # can't silently flip KB read/write via the NULL-vs-empty semantics.
-        # An explicit ``null`` on the deprecated flag is "no change" on update:
-        # mapping it would rewrite an inherit-all write scope to "none".
-        if (
-            "write_knowledge_base_enabled" in self.model_fields_set
-            and self.write_knowledge_base_enabled is None
-        ):
-            return self
-        _normalize_kb_compat(self)
-        return self
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_former_kb_keys(cls, data: Any) -> Any:
+        # The first knowledge-base model's keys are refused, never mapped (#5257).
+        return _raise_on_former_kb_keys(data)
 
     @model_validator(mode="after")
     def _normalize_activation_prompt(self) -> UpdateAssignmentRequest:
@@ -544,16 +538,12 @@ class UpdateAssignmentRequest(BaseModel):
     # null = none. A type the agent enforces is a boundary too.
     integration_element_enforcement: list[str] | None = None
     channel_config: dict[str, dict] | None = None
-    use_knowledge_bases: bool | None = None
     read_knowledge_base_ids: list[str] | None = None
     write_knowledge_base_ids: list[str] | None = None
     # Runner refinement (native OS-control): null = inherit / not-provided, [] =
     # no runners, subset = refine. "Not provided" vs explicit null is
     # distinguished via model_fields_set in the route (same as the KB fields).
     runner_ids: list[str] | None = None
-    # Deprecated — kept for backward-compatible clients.
-    write_knowledge_base_enabled: bool | None = None
-    target_knowledge_base_id: str | None = None
     ai_label: bool | None = None
     ai_label_prompt: str | None = None
     notify_on_complete: bool | None = None
@@ -969,7 +959,6 @@ class BulkDeleteRunsRequest(BaseModel):
     search: str | None = None
     notifications: bool = False
     digests: bool = False
-    ownership: str | None = None
     vis: str | None = None
     agent_id: str | None = None
     # The feed the filters were read from: "all" is an admin's entity Activity

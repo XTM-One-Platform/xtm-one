@@ -34,7 +34,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -85,24 +85,48 @@ _SHARED_READS: ContextVar[dict[tuple[Any, ...], tuple[float, Any]] | None] = Con
 #: that competed for the interpreter lock: the loop got it back once in N switches of 5 ms and stalled
 #: up to 34 s (ctem.one, 10 Dec 2026). Two keep a pass busy and hand the loop the lock in milliseconds.
 CPU_LANE_SIZE = 2
-_CPU_LANES: dict[asyncio.AbstractEventLoop, asyncio.Semaphore] = {}
+#: #5235: the bulk builds (primary-asset reacher index, held identifiers) take seconds each: they run in a
+#: lane of their own, one at a time, so they never hold a place of the gate lane the intake recordings wait on.
+BULK_LANE_SIZE = 1
+_LANE_SIZES: dict[str, int] = {"gate": CPU_LANE_SIZE, "bulk": BULK_LANE_SIZE}
+_CPU_LANES: dict[tuple[asyncio.AbstractEventLoop, str], asyncio.Semaphore] = {}
 
 
-def _cpu_lane() -> asyncio.Semaphore:
-    """#4671: the CPU lane of the running event loop (one per loop: a semaphore belongs to its loop)."""
+def _cpu_lane(name: str = "gate") -> asyncio.Semaphore:
+    """#4671: the CPU lane *name* of the running event loop (one per loop: a semaphore belongs to its loop)."""
     loop = asyncio.get_running_loop()
-    lane = _CPU_LANES.get(loop)
+    lane = _CPU_LANES.get((loop, name))
     if lane is None:
-        for gone in [held for held in _CPU_LANES if held.is_closed()]:
+        for gone in [held for held in _CPU_LANES if held[0].is_closed()]:
             del _CPU_LANES[gone]
-        lane = _CPU_LANES[loop] = asyncio.Semaphore(CPU_LANE_SIZE)
+        lane = _CPU_LANES[(loop, name)] = asyncio.Semaphore(_LANE_SIZES[name])
     return lane
 
 
-async def run_in_cpu_lane[T](work: Callable[[], T]) -> T:
-    """#4671: *work* (pure, CPU-bound) in a thread once a place of the loop's CPU lane is free."""
-    async with _cpu_lane():
-        return await asyncio.to_thread(work)
+#: #4671: the thread CPU clock, bound once: a test replacing this module's ``time`` keeps the lane timing.
+_thread_time = time.thread_time
+
+
+def _timed_cpu[T](work: Callable[[], T]) -> tuple[T, float]:
+    """#4671: *work*'s result and the CPU seconds its thread spent on it (run in the lane's thread)."""
+    started = _thread_time()
+    answer = work()
+    return answer, _thread_time() - started
+
+
+async def run_in_cpu_lane[T](work: Callable[[], T], *, lane: Literal["gate", "bulk"] = "gate") -> T:
+    """#4671: *work* (pure, CPU-bound) in a thread once a place of the loop's CPU lane is free.
+
+    The CPU seconds the thread spent go to the signal inbox pass under way, named after the work
+    (``resolve``, ``decide``): the pass log then splits the process CPU between the loop and the lane.
+    ``lane="bulk"`` (#5235) is for builds of seconds: they queue on their own lane, never on the gate one.
+    """
+    from app.services.ctem_signal_inbox import add_lane_cpu
+
+    async with _cpu_lane(lane):
+        answer, seconds = await asyncio.to_thread(_timed_cpu, work)
+    add_lane_cpu(getattr(getattr(work, "func", work), "__name__", "work"), seconds)
+    return answer
 
 
 #: #4280: set by the signal inbox drain: the record-time gate takes no OpenCTI or OpenCRQ read.
@@ -171,6 +195,7 @@ def facts_of(row: CtemSignal) -> gate.SignalFacts:
         source_external_id=row.source_external_id,
         subject_label=row.subject_label,
         evidence=dict(row.evidence or {}),
+        dedupe_key=str(getattr(row, "dedupe_key", "") or ""),
     )
 
 
@@ -266,7 +291,7 @@ async def read_scenarios(
     if user_id is None:
         return gate.ScenarioIndex(note="OpenCRQ not read: re-evaluate the signal to read its recorder's risk scenarios")
     try:
-        from app.services.organization_context_opencrq import _opencrq_connection
+        from app.services.inventory.opencrq_primary_assets import _opencrq_connection
 
         connection = await _opencrq_connection(db, str(user_id))
         if isinstance(connection, str):
@@ -347,7 +372,7 @@ async def _scenario_index(base_url: str, headers: dict[str, str]) -> gate.Scenar
 
 
 async def _profile(db: AsyncSession, organization_id: uuid.UUID) -> Any:
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     # Assets from the records (#1543), software from the Software entities (#1495).
     _row, profile = await org_context.software_profile(db, organization_id)
@@ -505,8 +530,8 @@ async def repositories_left_out(db: AsyncSession) -> tuple[str, ...]:
     repositories may be imported, so their signals resolve or wait as any other. With no enabled
     GitHub assets sync, the sync defaults hold (both left out).
     """
-    from app.models.organization_context import OrganizationContextSync
-    from app.services.organization_context_code import left_out_kinds
+    from app.models.organization_profile import OrganizationContextSync
+    from app.services.inventory.connectors.code import left_out_kinds
 
     sync = OrganizationContextSync
     filters = (
@@ -522,20 +547,141 @@ async def repositories_left_out(db: AsyncSession) -> tuple[str, ...]:
 
 async def repository_kinds_included(db: AsyncSession) -> tuple[str, ...]:
     """#4205: the repository kinds some enabled GitHub assets sync imports, of those left out by default."""
-    from app.services.organization_context_code import left_out_kinds
+    from app.services.inventory.connectors.code import left_out_kinds
 
     left_out = set(await repositories_left_out(db))
     return tuple(sorted(set(left_out_kinds({})) - left_out))
 
 
+#: #5083: the key of a GitHub assets sync's result that lists the repositories its filters leave out.
+LEFT_OUT_REPOSITORIES_KEY = "left_out_repositories"
+#: #5083: the flag each left-out repository kind sets on the facts the gate decides on.
+_KIND_FLAG: dict[str, str] = {kind: flag for flag, kind in gate.REPOSITORY_LEFT_OUT.items()}
+
+
+async def left_out_repositories(db: AsyncSession) -> dict[str, str]:
+    """#5083: the repositories (lower-cased ``owner/name`` to kind) the GitHub assets syncs never import.
+
+    Read from the last result of each enabled GitHub assets sync (the repositories its read left out:
+    ``repo.fork``, ``archived``), kept only for a kind every enabled sync leaves out
+    (:func:`repositories_left_out`). The fork-ness of a signal's repository is read from the repository
+    the sync read, never from the delivery, whose payload may not say it.
+    """
+    from app.models.organization_profile import OrganizationContextSync
+
+    kinds = set(await repositories_left_out(db))
+    if not kinds:
+        return {}
+    sync = OrganizationContextSync
+    results = (
+        await db.execute(
+            select(sync.last_result).where(sync.section == "assets", sync.source == "github", sync.enabled.is_(True))
+        )
+    ).scalars()
+    out: dict[str, str] = {}
+    for result in results:
+        names = result.get(LEFT_OUT_REPOSITORIES_KEY) if isinstance(result, dict) else None
+        if isinstance(names, dict):
+            out.update({str(k).lower(): str(v) for k, v in names.items() if str(v) in kinds})
+    return out
+
+
+def _repository_name(evidence: dict[str, Any]) -> str:
+    return str((evidence or {}).get("repository") or "").strip().strip("/").lower()
+
+
 async def _with_repository_scope(db: AsyncSession, facts: gate.SignalFacts) -> gate.SignalFacts:
-    """#4205: *facts* with the repository kinds the GitHub sync leaves out, read only for a flagged GitHub signal."""
-    if facts.source_provider != "github" or not any(
-        facts.evidence.get(flag) is True for flag in gate.REPOSITORY_LEFT_OUT
-    ):
+    """#4205: *facts* with the repository kinds the GitHub sync leaves out, read only for a flagged GitHub signal.
+
+    #5083: a GitHub signal whose delivery carries no flag is flagged from the repositories the GitHub assets
+    sync last left out (:func:`left_out_repositories`), so a fork's Dependabot alert is discarded at ingestion.
+    """
+    if facts.source_provider != "github":
         return facts
+    if not any(facts.evidence.get(flag) is True for flag in gate.REPOSITORY_LEFT_OUT):
+        name = _repository_name(facts.evidence)
+        if not name:
+            return facts
+        known = await _session_cached(db, ("github_left_out_repositories",), lambda: left_out_repositories(db))
+        kind = known.get(name)
+        if not kind or kind not in _KIND_FLAG:
+            return facts
+        facts = replace(facts, evidence={**facts.evidence, _KIND_FLAG[kind]: True})
     kinds = await _session_cached(db, ("github_left_out",), lambda: repositories_left_out(db))
     return replace(facts, repositories_left_out=tuple(kinds))
+
+
+#: #5083: waiting signals one clean-up of left-out repositories discards at most per call.
+DISCARD_LEFT_OUT_MAX = 20_000
+#: #5083: repository names per ``IN`` list of that clean-up.
+_DISCARD_NAMES_CHUNK = 500
+
+
+async def discard_left_out_repositories(
+    db: AsyncSession, *, organization_id: uuid.UUID, left_out: dict[str, str], now: datetime | None = None
+) -> int:
+    """#5083: the waiting GitHub signals of the repositories the asset sync leaves out, discarded in bulk.
+
+    A signal waiting ``to_validate`` / ``subject_unresolved`` whose repository is in *left_out* (and of a kind
+    every enabled GitHub assets sync leaves out) is discarded ``repository_not_imported`` with its kind, as
+    the gate would: it can never match an asset, so the source recheck never takes it again. Idempotent; at
+    most :data:`DISCARD_LEFT_OUT_MAX` per call. Answers how many were discarded. The caller commits.
+    """
+    kinds = set(await repositories_left_out(db))
+    wanted = {str(k).lower(): str(v) for k, v in (left_out or {}).items() if str(v) in kinds}
+    if not wanted:
+        return 0
+    at = now or datetime.now(UTC)
+    repository = func.lower(CtemSignal.evidence["repository"].as_string())
+    names = sorted(wanted)
+    discarded = 0
+    for start in range(0, len(names), _DISCARD_NAMES_CHUNK):
+        if discarded >= DISCARD_LEFT_OUT_MAX:
+            break
+        rows = list(
+            (
+                await db.execute(
+                    select(CtemSignal)
+                    .where(
+                        CtemSignal.organization_id == organization_id,
+                        CtemSignal.source_provider == "github",
+                        CtemSignal.state == "to_validate",
+                        CtemSignal.decision["reason_code"].as_string() == "subject_unresolved",
+                        repository.in_(names[start : start + _DISCARD_NAMES_CHUNK]),
+                    )
+                    .limit(DISCARD_LEFT_OUT_MAX - discarded)
+                )
+            ).scalars()
+        )
+        for row in rows:
+            kind = wanted.get(_repository_name(row.evidence or {}))
+            if not kind:
+                continue
+            row.decision = left_out_record(row, kind=kind, at=at)
+            row.state = "discarded"
+            mark_gate_attempt(row, at)
+            discarded += 1
+    return discarded
+
+
+def left_out_record(row: CtemSignal, *, kind: str, at: datetime) -> dict[str, Any]:
+    """#5083: the decision record of a signal discarded because the GitHub sync never imports its repository."""
+    previous = dict(row.decision or {})
+    return {
+        "version": gate.DECISION_VERSION,
+        "inputs": previous.get("inputs") or {},
+        "reconcile": previous.get("reconcile") or {},
+        "scope": None,
+        "policy_checks": [],
+        "severity": None,
+        "sla_hours": None,
+        "outcome": "discarded",
+        "state": "discarded",
+        "reason": f"the repository ({kind}) is left out by the GitHub asset sync, never imported",
+        "reason_code": REPOSITORY_NOT_IMPORTED_CODE,
+        "reason_params": {"reason": kind},
+        "decided_at": at.isoformat(),
+    }
 
 
 async def default_scenario_reader(db: AsyncSession) -> uuid.UUID | None:
@@ -544,7 +690,7 @@ async def default_scenario_reader(db: AsyncSession) -> uuid.UUID | None:
     The owner of the enabled OpenCRQ primary-asset sync: the administrator who
     connected OpenCRQ for the organization. ``None`` when there is none.
     """
-    from app.models.organization_context import OrganizationContextSync
+    from app.models.organization_profile import OrganizationContextSync
 
     sync = OrganizationContextSync
     owner = (
@@ -1170,7 +1316,7 @@ async def read_opencrq_scores(
     try:
         from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
         from app.services.ctem_cve_software import MAX_CVES, read_timeout
-        from app.services.organization_context_opencrq import _opencrq_connection
+        from app.services.inventory.opencrq_primary_assets import _opencrq_connection
 
         timeout = read_timeout()
         if timeout is None:
@@ -1222,6 +1368,8 @@ async def _with_remote_software(
     software (#2523), the CVEs' fixed versions when a versionless match needs them (#2829),
     then the CVEs' scores when the policy needs them (#2631)."""
     kw = {"remote": remote, "release": release, "reuse_failure": reuse_failure}
+    # #5383: the evidence hosts past the profile's capped asset list, read from the inventory records first.
+    facts = await _with_evidence_inventory(db, row, facts, profile)
     facts = await _with_cve_software(db, row, facts, profile, primary_assets, **kw)
     # #4409: a bulk prefetch stops between the steps of a row too: the local work around each bounded
     # read (the resolve, the credential lookup) carried one row seconds past the read deadline.
@@ -1234,6 +1382,115 @@ async def _with_remote_software(
     if _read_deadline_passed():
         return facts
     return await _with_cve_scores(db, row, facts, profile, **kw)
+
+
+#: #5383: the evidence host values one signal reads from the inventory records at most, and the records answered.
+EVIDENCE_INVENTORY_VALUES_MAX = 200
+EVIDENCE_INVENTORY_ROWS_MAX = 400
+
+
+async def _with_evidence_inventory(
+    db: AsyncSession, row: CtemSignal, facts: gate.SignalFacts, profile: Any
+) -> gate.SignalFacts:
+    """#5383: *facts* with the inventory records its evidence hosts name past the profile's capped asset list.
+
+    The profile holds at most ``PROFILE_ASSET_CAP`` assets; an evidence host past it was matched neither as an
+    asset nor as unmatched, so its case left out its own origin host. Read only when the list is capped, with one
+    keyed query over the hosts the profile does not hold (by name, hostname, FQDN or IP), never the whole
+    inventory. An unreadable store leaves *facts* as they are (``evidence_inventory`` ``None``: skipped).
+    """
+    if profile is None or not isinstance(facts, gate.SignalFacts) or facts.evidence_inventory is not None:
+        return facts
+    if not gate.profile_assets_capped(profile):
+        return facts
+    values = gate.evidence_hosts_past_cap(profile, facts)
+    # #5387 review: the MACs and external references (#3509) no profile asset carries are read too.
+    macs, refs = gate.evidence_identities_past_cap(profile, facts)
+    if not values and not macs and not refs:
+        return replace(facts, evidence_inventory=())
+    # A value past this bound reads as unmatched here; _drop_inventory_held then takes off what the inventory holds.
+    values = values[:EVIDENCE_INVENTORY_VALUES_MAX]
+    macs = macs[:EVIDENCE_INVENTORY_VALUES_MAX]
+    refs = refs[:EVIDENCE_INVENTORY_VALUES_MAX]
+    org = row.organization_id
+    key = (
+        "evidence-inventory",
+        org,
+        tuple(sorted(gate.stable_key(v) for v in values)),
+        tuple(sorted(macs)),
+        tuple(sorted(gate.stable_key(v) for v in refs)),
+    )
+    try:
+        found = await _session_cached(
+            db, key, lambda: _evidence_inventory_rows(db, org, values, macs=macs, references=refs)
+        )
+    except Exception:
+        logger.warning("CTEM gate: evidence hosts of %s not read from the inventory", row.id, exc_info=True)
+        return facts
+    return replace(facts, evidence_inventory=tuple(found))
+
+
+async def _evidence_inventory_rows(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    values: list[str],
+    *,
+    macs: list[str] | tuple[str, ...] = (),
+    references: list[str] | tuple[str, ...] = (),
+) -> list[Any]:
+    """#5383: the asset records *values* name (name key, or a hostname, FQDN or IP identifier), as profile rows.
+
+    #5387 review: also the records *macs* (normalised, a ``mac`` identifier) or *references* (the record's
+    external id) identify, the identity evidence the gate matches in-profile (#3509).
+    """
+    from sqlalchemy import or_, tuple_
+
+    from app.models.organization_asset_record import OrganizationAssetIdentifier, OrganizationAssetRecord
+    from app.services.inventory.asset_identity import normalize_identifier
+    from app.services.inventory.asset_records import record_row
+    from app.services.organization.profile import AssetEntry
+
+    names = list(dict.fromkeys(k for k in (" ".join(str(v).split()).casefold()[:200] for v in values) if k))
+    pairs = list(
+        dict.fromkeys(
+            (kind, key)
+            for v in values
+            for kind in ("hostname", "fqdn", "ip")
+            if (key := normalize_identifier(kind, gate.stable_key(v) or v))
+        )
+    )
+    pairs += [("mac", m) for m in dict.fromkeys(macs) if m and ("mac", m) not in pairs]
+    external_ids = list(dict.fromkeys(v for r in references for v in (str(r).strip(), gate.stable_key(r)) if v))
+    record = OrganizationAssetRecord
+    ident = OrganizationAssetIdentifier
+    named: list[Any] = [record.name_key.in_(names)] if names else []
+    if pairs:
+        held = select(ident.record_id).where(
+            ident.organization_id == organization_id, tuple_(ident.kind, ident.value).in_(pairs)
+        )
+        named.append(record.id.in_(held))
+    if external_ids:
+        named.append(record.external_id.in_(external_ids))
+    if not named:
+        return []
+    async with db.begin_nested():
+        rows = list(
+            (
+                await db.execute(
+                    select(record)
+                    .where(record.organization_id == organization_id, or_(*named))
+                    .order_by(record.name_key, record.id)
+                    .limit(EVIDENCE_INVENTORY_ROWS_MAX)
+                )
+            ).scalars()
+        )
+    out: list[Any] = []
+    for found in rows:
+        try:
+            out.append(AssetEntry.model_validate({k: v for k, v in record_row(found).items() if k != "software"}))
+        except ValueError:
+            continue  # a record a newer release wrote with a field this one does not know
+    return out
 
 
 def _read_deadline_passed() -> bool:
@@ -1598,6 +1855,21 @@ def dismissed(row: CtemSignal) -> bool:
     return row.state == "discarded" and (row.decision or {}).get("reason_code") == DISMISSED_CODE
 
 
+def version_not_affected(row: CtemSignal) -> bool:
+    """A signal the gate closed ``version_not_affected`` (#5238): kept eligible for a re-decision.
+
+    The proof holds only for the inventory read at decision time: an asset that later reports a
+    version below the fix, or a new asset running the product, must reach the gate again, so a
+    re-sighting and :func:`recheck_parked` decide it again like a parked signal.
+    """
+    return row.state == "discarded" and (row.decision or {}).get("reason_code") == gate.VERSION_NOT_AFFECTED_CODE
+
+
+def re_decided_on_sighting(row: CtemSignal) -> bool:
+    """Whether a new sighting of *row* decides it again (#1505, #2581, #5238)."""
+    return row.state in RE_DECIDED_ON_SIGHTING or version_not_affected(row)
+
+
 async def evaluate(
     db: AsyncSession,
     row: CtemSignal,
@@ -1690,6 +1962,12 @@ async def evaluate(
 
         if await ctem_case_loop.join_held_signal(db, row, events=events, now=at) is not None:
             return None
+    # #5178: PIR desk hits on a threat join its open case even when no asset resolved (accounts, IPs).
+    if row.state in ("to_validate", "watchlist"):
+        from app.services import ctem_case_loop
+
+        if await ctem_case_loop.join_threat_hits(db, row, events=events, now=at) is not None:
+            return None
     after = signals.verdict_of(row.state)
     if events is not None and before is not None and after is not None and after != before:
         events.add(
@@ -1707,7 +1985,7 @@ async def _drop_inventory_held(db: AsyncSession, organization_id: uuid.UUID, rec
     merged source record. A value is "not in inventory" only when that inventory answers nothing for it
     (an address another record holds included, shared or not). An unreadable inventory leaves the list.
     """
-    from app.services import organization_asset_store as store
+    from app.services.inventory import asset_store as store
 
     reconcile = record.get("reconcile")
     if not isinstance(reconcile, dict):
@@ -1749,7 +2027,8 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
     # in any state the gate moves, except a signal a person dismissed.
     gate_changed = bool(getattr(row, "gate_fields_changed", False))
     gate_changed = gate_changed and row.state in GATED_STATES and not dismissed(row)
-    if not created and row.state not in RE_DECIDED_ON_SIGHTING and not gate_changed:
+    # #5238: a ``version_not_affected`` discard too: the asset may now report a version below the fix.
+    if not created and not re_decided_on_sighting(row) and not gate_changed:
         return pending  # any other re-sighting raises nothing (#1409)
 
     def recorded(verdict: str | None) -> None:
@@ -2150,12 +2429,14 @@ async def recheck_parked(
     seen_within_days: int = 0,
     deadline: float | None = None,
 ) -> dict[str, int]:
-    """#1505: the unmatched signals decided before the organization's newest profile version, decided again.
+    """#1505: the unmatched signals decided before the organization's last profile save, decided again.
 
     A change to assets, groups, primary assets, owned domains, software or
-    shipped products writes a new profile version; every ``to_validate``
+    shipped products saves the profile (``updated_at``); every ``to_validate``
     signal last decided before it is decided again, *batch* per call, oldest
-    first. Each is read with its recorder's OpenCRQ read. A signal the gate
+    first. #5238: so is every ``discarded`` ``version_not_affected`` signal, whose
+    proof holds only for the inventory read when it was decided. Each is read with
+    its recorder's OpenCRQ read. A signal the gate
     confirms waits for the case sweep, which groups it by case key, so a
     profile change never opens one case per host here. The caller commits.
 
@@ -2163,19 +2444,29 @@ async def recheck_parked(
     days; 0, the default every production caller passes since #4282, takes every parked
     signal whatever its age, so a CVE parked for months is placed once its product is added.
     """
-    from app.models.organization_context import OrganizationContextVersion
+    from sqlalchemy import and_, or_
+
+    from app.models.organization_profile import OrganizationProfileRecord
 
     at = now or datetime.now(UTC)
-    rules = [CtemSignal.state == "to_validate"]
+    rules = [
+        or_(
+            CtemSignal.state == "to_validate",
+            and_(
+                CtemSignal.state == "discarded",
+                CtemSignal.decision["reason_code"].as_string() == gate.VERSION_NOT_AFFECTED_CODE,
+            ),
+        )
+    ]
     if seen_within_days > 0:
         rules.append(CtemSignal.last_seen_at >= at - timedelta(days=seen_within_days))
 
     latest = (
         select(
-            OrganizationContextVersion.organization_id,
-            func.max(OrganizationContextVersion.created_at).label("changed_at"),
+            OrganizationProfileRecord.organization_id,
+            func.max(OrganizationProfileRecord.updated_at).label("changed_at"),
         )
-        .group_by(OrganizationContextVersion.organization_id)
+        .group_by(OrganizationProfileRecord.organization_id)
         .subquery()
     )
     rows = list(
@@ -3006,20 +3297,34 @@ async def add_to_inventory(
 ) -> dict[str, Any]:
     """#1505: declare the subjects of the unmatched *rows* in the profile, then decide *rows* again.
 
-    One new profile version holds every addition (``source`` ``ctem-signal`` on
-    each row); the gate then runs on *rows* with it. A signal the gate confirms
+    One new profile version holds the assets and domains (``source`` ``ctem-signal`` on
+    each row); a software is a hand-typed Software entity (#5261: the Software store
+    is the one store of the software, the profile never holds it). The gate then runs
+    on *rows* with them. A signal the gate confirms
     opens its case at the next sweep, grouped by case key, never one per row
     here. ``ValueError`` when the profile would not validate (a list full).
     The caller commits.
     """
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
-    current = await org_context.current_version(db, organization_id)
-    profile = org_context.parse_profile(current.profile if current else {})
+    # The asset lists from the records (#1543): the stored profile JSON no longer holds them (#5251 S4a),
+    # and a save based on an empty list would read every record as removed.
+    _current, profile = await org_context.software_profile(db, organization_id)
     added = inventory_additions(profile, rows)
     version: int | None = None
-    if any(added.values()):
+    if added["products"]:
+        from app.services.inventory import software_store
+
+        held = await software_store.software_keys(db, organization_id)
+        for name in added["products"]:
+            vendor, product = software_store.raw_key("", name)[:2]
+            if (vendor, product) not in held:
+                await software_store.create_software(db, organization_id, vendor="", product=name)
+    if added["assets"] or added["domains"]:
         data = profile.model_dump(mode="json")
+        # The store's software (model_copy, never validated) may pass the typed list's 500 cap, and the
+        # profile never saves it (``ENTRY_FIELDS``): left out, so the re-parse checks only what is saved.
+        data["software"] = []
         data["assets_exposure"] = list(data.get("assets_exposure") or []) + [
             {
                 "name": name,
@@ -3028,15 +3333,12 @@ async def add_to_inventory(
             }
             for name in added["assets"]
         ]
-        data["software"] = list(data.get("software") or []) + [
-            {"product": name, "source": INVENTORY_SOURCE} for name in added["products"]
-        ]
         data["owned_domains"] = list(data.get("owned_domains") or []) + added["domains"]
         updated = org_context.parse_profile(data)
         basis = f"added from the CTEM Signals page by {actor}"[:500]
         touched = [
             f
-            for f, key in (("assets_exposure", "assets"), ("software", "products"), ("owned_domains", "domains"))
+            for f, key in (("assets_exposure", "assets"), ("owned_domains", "domains"))
             if added[key]
         ]
         saved = await org_context.save_version(

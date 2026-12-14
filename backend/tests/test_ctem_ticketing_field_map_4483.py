@@ -17,7 +17,8 @@ from pydantic import ValidationError
 
 from app.models.ctem_case import CtemCase
 from app.services import ctem_ticketing as tk
-from app.services.organization_context import OrganizationProfile, TicketingSync, TicketingTarget
+from app.services.ctem_ticket_behaviors import TicketBehaviorFields
+from app.services.organization.profile import TicketingSync
 
 NOW = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
 SEVERITY = "customfield_10049"
@@ -137,7 +138,7 @@ async def test_an_update_carries_the_severity_field_never_the_assignee():
 @pytest.mark.asyncio
 async def test_no_field_map_and_no_assignee_send_what_they_sent_before():
     adapter, calls = _jira()
-    await adapter.create(tk.draft_of(_case(), TicketingSync()))
+    await adapter.create(tk.draft_of(_case(), TicketingSync(), now=NOW))
     sent = _bodies(calls, "post")[0]
     assert set(sent) == {"project", "summary", "issuetype", "description", "labels", "priority", "duedate"}
 
@@ -179,10 +180,8 @@ async def test_a_refusal_of_a_field_the_sync_did_not_map_still_fails_the_create(
     assert raised.value.fields == ("summary",)
 
 
-def _profile(**sync: Any) -> OrganizationProfile:
-    return OrganizationProfile(
-        ticketing=TicketingTarget(integration=str(uuid.uuid4()), project="ITS", sync=TicketingSync(**sync))
-    )
+def _profile(**sync: Any) -> TicketBehaviorFields:
+    return TicketBehaviorFields(integration=str(uuid.uuid4()), project="ITS", sync=TicketingSync(**sync))
 
 
 class _IntegrationSession:
@@ -191,7 +190,7 @@ class _IntegrationSession:
 
 
 def _serve(monkeypatch: pytest.MonkeyPatch, adapter: tk.JiraAdapter) -> None:
-    async def _adapter_for(db, profile):
+    async def _adapter_for(db, *, target=None, repository=""):
         return adapter
 
     monkeypatch.setattr(tk, "adapter_for", _adapter_for)
@@ -202,7 +201,7 @@ async def test_settings_save_refuses_a_value_the_field_does_not_offer(monkeypatc
     adapter, _calls = _jira()
     _serve(monkeypatch, adapter)
     problem = await tk.target_problem(_IntegrationSession(), _profile(field_map={SEVERITY: {"P1": "Critical"}}))
-    assert problem and problem["field"] == f"ticketing.sync.field_map.{SEVERITY}.P1"
+    assert problem and problem["field"] == f"sync.field_map.{SEVERITY}.P1"
     assert problem["code"] == "unsupported_field_value"
     assert "0 - Urgent impact, 1 - Major impact" in problem["message"]
     assert await tk.target_problem(_IntegrationSession(), _profile(field_map=FIELD_MAP, assignee=ACCOUNT)) is None
@@ -222,7 +221,7 @@ async def test_settings_save_refuses_an_assignee_the_project_cannot_assign(monke
     adapter, _calls = _jira(assignable=False)
     _serve(monkeypatch, adapter)
     problem = await tk.target_problem(_IntegrationSession(), _profile(assignee=ACCOUNT))
-    assert problem and problem["field"] == "ticketing.sync.assignee" and problem["code"] == "unassignable_assignee"
+    assert problem and problem["field"] == "sync.assignee" and problem["code"] == "unassignable_assignee"
 
 
 @pytest.mark.asyncio

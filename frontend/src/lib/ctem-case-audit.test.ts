@@ -95,11 +95,24 @@ describe("auditChange (UX round 2 on #1520, B1)", () => {
   const words: ChangeWords = {
     word: (_kind, value) => states[value] ?? null,
     person: (id) => people[id] ?? "a person",
+    team: (id) => (id === "g-1" ? "CTEM Operators" : "a team"),
     date: (iso) => iso.slice(0, 10),
   };
 
   it("says the owner by name, never the user id", () => {
     expect(auditChange({ kind: "owner", from: "u-1", to: "u-2" }, words)).toEqual({ from: "Alice Martin", to: "Bob Stone" });
+  });
+
+  it("says a team owner by the team's name, never 'a person' (#5271)", () => {
+    expect(auditChange({ kind: "owner", from: "u-1", to: "group:g-1" }, words)).toEqual({ from: "Alice Martin", to: "CTEM Operators" });
+    expect(auditChange({ kind: "owner", from: "group:g-9", to: "u-2" }, words)).toEqual({ from: "a team", to: "Bob Stone" });
+  });
+
+  it("draws no row for an owner event that changed nothing", () => {
+    const at = "2026-12-13T01:20:00Z";
+    const same = { kind: "owner", from: "u-1", to: "u-1", at, actor: "system" } as unknown as Parameters<typeof auditRows>[0][number];
+    const moved = { kind: "owner", from: "u-1", to: "group:g-1", at, actor: "system" } as unknown as Parameters<typeof auditRows>[0][number];
+    expect(auditRows([same, moved], undefined).map((r) => (r.kind === "event" ? r.event.to : null))).toEqual(["group:g-1"]);
   });
 
   it("says the due date as a date, never the raw timestamp", () => {

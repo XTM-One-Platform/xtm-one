@@ -643,11 +643,11 @@ _BLOCKED_WHY_SCHEMA: dict[str, dict] = {
         "type": "object",
         "description": (
             "{question, context, options:[{key,label,effect,keeps_waiting?,confirm?,needs_text?}], "
-            "recommendation: option key, deadline, "
+            "recommendation: option key (none if attestation), deadline, "
             "links:[{label,url}]}. needs_human: all but deadline, links; 2+ options. "
             f"Max chars, cut past: question {MAX_QUESTION_CHARS}, context {MAX_CONTEXT_CHARS}, "
             f"label {MAX_LABEL_CHARS}, effect {MAX_EFFECT_CHARS}. "
-            "Plain words, no timestamp, id, key or 'card sent'. "
+            "Plain words, no timestamp, id or key. "
             "Good: 'Post Legal's comment?'. Bad: 'CARD SENT 11:43Z'"
         ),
     },
@@ -2572,7 +2572,6 @@ def build_work_item_tools(
                         ),
                     },
                 },
-                "required": [],
             },
             source="builtin:coordination",
         ),
@@ -2694,7 +2693,6 @@ def build_work_item_tools(
                     "open_only": {"type": "boolean", "description": "Unfinished roots only (default true)"},
                     "scope": SCOPE_SCHEMA,
                 },
-                "required": [],
             },
             source="builtin:coordination",
         ),

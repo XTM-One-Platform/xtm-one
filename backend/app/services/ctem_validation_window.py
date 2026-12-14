@@ -45,6 +45,8 @@ END_MARGIN = timedelta(minutes=30)
 WINDOW_TTL_SECONDS = 7 * 24 * 3600
 #: Most assets a window names (the event stays small).
 MAX_ASSETS = 50
+#: Most injects a window records as run (#5432; the event stays small).
+MAX_INJECTS = 200
 #: Off in the unit suite (tests/conftest.py), whose OpenAEV fakes record every request; the tests of
 #: this module turn it back on.
 ACTIVE = True
@@ -91,6 +93,41 @@ def target_ids(sample: list[str], injects: list[dict[str, Any]]) -> list[str]:
             continue
         ids += _ref_ids(row.get("inject_assets"))
     return list(dict.fromkeys(ids))[:MAX_ASSETS]
+
+
+async def ran_injects(read: Read, simulation_id: str) -> list[dict[str, Any]] | None:
+    """The enabled injects of the simulation with their ATT&CK ids (#5432); ``None`` when not read.
+
+    Read from the simulation, which holds its own copy of the injects as launched: a sample that
+    disabled injects for the launch and re-enabled them after is recorded as it ran, never as the
+    scenario stands now. A contract given by id is read once per contract.
+    """
+    from app.integrations.providers.openaev._common import inject_technique_ids
+
+    body = await read(f"/api/exercises/{simulation_id}/injects")
+    listed = body.get("content") if isinstance(body, Mapping) else body
+    if not isinstance(listed, list):
+        return None
+    contracts: dict[str, Any] = {}
+    out: list[dict[str, Any]] = []
+    for row in _rows(body):
+        if not row.get("inject_id") or row.get("inject_enabled") is False:
+            continue
+        raw = row.get("inject_injector_contract")
+        contract = None
+        if isinstance(raw, str) and raw and not inject_technique_ids(row):
+            if raw not in contracts:
+                contracts[raw] = await read(f"/api/injector_contracts/{raw}")
+            contract = contracts[raw]
+        techniques = [t.upper() for t in inject_technique_ids(row, contract)]
+        out.append({"id": str(row["inject_id"]), "techniques": list(dict.fromkeys(techniques))})
+    return out[:MAX_INJECTS]
+
+
+def _inline_techniques(row: Mapping[str, Any]) -> list[str]:
+    from app.integrations.providers.openaev._common import inject_technique_ids
+
+    return inject_technique_ids(dict(row))
 
 
 def asset_fact(asset_id: str, body: Any) -> dict[str, Any]:
@@ -201,6 +238,7 @@ async def write_history(
         actor = str((window.get("launched_by") or {}).get("agent_id") or SYSTEM_ACTOR)[:64]
         evidence = json.dumps(
             {k: window.get(k) for k in ("simulation_id", "scenario_id", "assets", "started_at", "planned_end")}
+            | {k: window[k] for k in ("injects", "techniques", "plan_techniques") if k in window}
         )
         for case in cases:
             db.add(
@@ -246,6 +284,11 @@ async def declare(
         started = now or datetime.now(UTC)
         injects = _rows(await read(f"/api/scenarios/{launched_scenario_id}/injects"))
         assets = [asset_fact(a, await read(f"/api/endpoints/{a}")) for a in target_ids(sample_asset_ids, injects)]
+        try:
+            ran = await ran_injects(read, simulation_id)
+        except Exception:
+            logger.warning("Injects run by simulation %s not read", simulation_id, exc_info=True)
+            ran = None
         window: dict[str, Any] = {
             "simulation_id": simulation_id,
             "scenario_id": scenario_id,
@@ -257,6 +300,13 @@ async def declare(
             "planned_end": planned_end(started, injects).isoformat(),
             "launched_by": _launched_by(),
         }
+        if ran is not None:
+            # #5432: what this launch runs, so a validation of it counts the techniques played, never
+            # the scenario's playability.
+            window["injects"] = ran
+            window["techniques"] = sorted({t for inject in ran for t in inject["techniques"]})
+            # The scenario's own techniques as its injects carry them (the plan), enabled or not.
+            window["plan_techniques"] = sorted({t.upper() for row in injects for t in _inline_techniques(row)})
         await _keep_window(window)
         resources = list(dict.fromkeys(r for r in (scenario_id, launched_scenario_id, simulation_id) if r))
         try:

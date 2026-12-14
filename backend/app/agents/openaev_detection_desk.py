@@ -52,10 +52,22 @@ from typing import Any
 
 from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
 from app.agents.gate_answered import gate_answered_assignment
+from app.agents.retest_end_of_run import (
+    RETEST_END_OF_RUN_RULE,
+    RETEST_RETIRED_INJECT_RULE,
+    SIMULATION_FINISHED_RETEST_SETTLE_RULE,
+)
+from app.services.builtin_tool_wiring import seed_selection, sub_suite_functions
+from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
 
 ORCHESTRATOR = "openaev-detection-desk-orchestrator"
 GAP_ANALYST = "openaev-coverage-gap-analyst"
 COVERAGE_REPORTER = "openaev-coverage-reporter"
+#: The loop's KQL-capable converter, reached from the desk (#5180).
+RULE_CONVERTER = "opencti-detection-rule-converter"
+#: The member that deploys a drafted rule through the EDR / XDR or SIEM it holds, under the gate
+#: ctem.production_change (#5180): a gap with no case is deployed in the platform, never ticketed.
+RULE_DEPLOYER = "ctem-remediation-coordinator"
 FLEET_SLUG = "openaev-detection-desk"
 FLEET_NAME = "Detection validation desk"
 
@@ -94,7 +106,8 @@ RETEST_UNAVAILABLE = "retest_unavailable"
 #: The one shape and write rule of the open gaps list (#4897): every prompt that writes it says so.
 OPEN_GAPS_RULE = (
     f"The {OPEN_GAPS} list of shared state {STATE_KEY} holds one entry per gap: each entry carries key, the "
-    f"gap key ({GAP_KEY_SHAPE}; a configuration gap: its configuration item key), item_id (its remediation "
+    f"gap key ({GAP_KEY_SHAPE}; a gap proposed on a CTEM case: the decision_key record_ctem_case_detection_gap "
+    "answered, the case id before the asset; a configuration gap: its configuration item key), item_id (its remediation "
     "item), root_cause and, once due, retest_id; never another shape. Write it with set_shared_state "
     f'append_json {{"{OPEN_GAPS}": [...]}} and unique_by_json {{"{OPEN_GAPS}": "key"}}, change one entry with '
     f'update_json matched on its key, remove one with remove_json {{"{OPEN_GAPS}": [{{"key": ...}}]}}; never '
@@ -115,7 +128,13 @@ RECONCILE_STEP = (
     "(dedupe_by key, the gap key in its payload as gap_keys); when no such scenario can be built, mark the "
     f"entry {RETEST_UNAVAILABLE} with the reason (update_json on its key), never leave it silently open. An "
     "entry with no key is rewritten under its gap key (the asset, technique and root cause it names, or the "
-    "key of the remediation item it names), and a second entry of the same gap is removed."
+    "key of the remediation item it names), and a second entry of the same gap is removed. The platform "
+    "also reconciles the list every 10 minutes and refuses an entry with no gap key or no item_id (#5107): "
+    f"{ABANDONED_GAPS} and the {RETEST_UNAVAILABLE} entries move to shared state "
+    f"{STATE_KEY}:gaps-archive, read them there. A gap whose remediation item is done stays in "
+    f"{OPEN_GAPS}, stamped remediated_at, while its re-test is due: its retest_id and result are recorded on "
+    "that entry, and a passing re-run removes it; only a done gap with no re-test result after 30 days "
+    "moves to remediated_gaps in the archive (#5119)."
 )
 #: What every item of the desk carries in its payload, so a CTEM case delete cancels it (#2389).
 CASE_LINK_RULE = (
@@ -133,6 +152,8 @@ SHARED_AGENTS: tuple[str, ...] = (
     "remediation-splunk-rule-generator",
     "remediation-crowdstrike-rule-generator",
     "aev-detection-rules-generator",
+    RULE_CONVERTER,
+    RULE_DEPLOYER,
 )
 
 #: The verdicts of one expectation, from the strongest control to none.
@@ -143,12 +164,15 @@ CASE_TOOLS: tuple[str, ...] = ("get_ctem_case", "record_ctem_case_detection_gap"
 #: ``no_platform``: no security platform of the type the expectation is scoped to
 #: is registered, so the control cannot be measured here (#2378): a configuration
 #: gap of the tenant, grouped per platform type, never a per-host remediation.
+#: ``no_response``: the detection fired, only the prevention or response action is
+#: missing (#5025), never filed as ``no_rule``.
 ROOT_CAUSES: tuple[str, ...] = (
     "none",
     "no_rule",
     "no_log",
     "broken_collector",
     "matching_defect",
+    "no_response",
     "no_platform",
     "unknown",
 )
@@ -161,8 +185,11 @@ NOT_EXECUTED_STATUSES: tuple[str, ...] = ("AGENT_INACTIVE", "TIMEOUT", "ERROR", 
 #: The inject statuses of an execution that failed (#3987): out of the coverage like every
 #: not executed pair, and also a fault someone must fix, so each one reaches an owner.
 EXECUTION_FAILURE_STATUSES: tuple[str, ...] = ("ERROR", "TIMEOUT")
-#: Work-item key prefix of the one execution-failure item per injector (#3987), followed by the
-#: injector id: a failure that recurs in a later simulation adds to the same item.
+#: Work-item key prefix of the one execution-failure item per injector and case (#3987, #5197),
+#: followed by the injector id, a colon and the case id (the simulation id when the simulation
+#: validates no case): a failure that recurs on the same case adds to the same item, a fault of the
+#: same injector on another case is its own item with its own card and case link. Items filed before
+#: #5197 carry the injector id alone; ``injector_of`` reads both shapes.
 EXECUTION_FAILURE_PREFIX = "openaev:detection-desk:execution-failure:"
 #: The option keys of an execution-failure card (#4334): the platform releases the CTEM re-run gate
 #: parked behind the item on either (``services/ctem_execution_failure_link.py``); accept narrows it.
@@ -172,6 +199,27 @@ EXECUTION_FAILURE_ACCEPT = "accept"
 #: card keeps waiting (``keeps_waiting``), the re-run gate parked, until the answer is fixed. It is the
 #: recommendation at filing: the fault was just seen, so it is never fixed yet.
 EXECUTION_FAILURE_ROUTE = "route"
+#: The option of a caseless gap card whose rule a member can deploy (#5180): the deploy is the gate.
+GAP_DEPLOY = "deploy"
+#: A no_rule gap with no CTEM case (#5180, 12 Dec 2026): when a member holds the EDR / XDR or SIEM of
+#: the rule's platform, the rule is deployed alert-only under ctem.production_change and re-tested in
+#: the platform; no ticket. Only a gap no member can deploy keeps the card a person answers.
+CASELESS_DEPLOY_RULE = (
+    "A no_rule gap with no case whose drafted rule a member of the fleet can deploy (the Fleet sources "
+    "block names a member holding an EDR / XDR or SIEM of the rule's platform) is deployed in the platform, "
+    f"never ticketed: delegate the deploy to the {RULE_DEPLOYER}, which deploys it alert-only (a detection, "
+    "never prevention or blocking), reads it back and returns the rule ids the integration gave and the "
+    "rollback (what to delete, by id). The deploy is the gate ctem.production_change; whether it waits "
+    "follows the fleet's autonomy level and pins. When it waits, the gap item is that decision: needs_human "
+    f"with an ask card whose options are {GAP_DEPLOY} (the rule is deployed alert-only, then re-tested), "
+    f"accept_unmet and declined, recommending {GAP_DEPLOY}. When it does not wait, deploy now. The gap "
+    "item carries the drafted rule's exact text in its payload as approved_artefact, and the deploy brief "
+    "carries that text verbatim, never a pointer to the task or run that drafted it (#5453). Once "
+    "deployed, note the rule ids and the rollback on the gap item and create its re-test item keyed "
+    f"{RETEST_PREFIX} followed by the same ids, owned by you, with rule_ids and rollback in its payload. A "
+    "deploy that returns no rule id (a read-only binding, no deploy tool) is said on the item, which keeps "
+    "the card a person answers."
+)
 
 _TARGETS = ["xtm_one", "dev"]
 
@@ -385,12 +433,16 @@ _DELEGATES = (
     "openaev-scenario-creator",
     "openaev-scenario-publisher",
     "openaev-payload-creator",
+    # Deploys a caseless gap's rule alert-only under ctem.production_change (#5180).
+    RULE_DEPLOYER,
 )
 _CONSULTS = (
     "remediation-rule-type-detector",
     "remediation-splunk-rule-generator",
     "remediation-crowdstrike-rule-generator",
     "aev-detection-rules-generator",
+    # KQL for Microsoft Defender and Sentinel, Elastic and the other converted languages (#5180).
+    RULE_CONVERTER,
 )
 
 DETECTION_DESK_AGENTS: list[dict[str, Any]] = [
@@ -412,9 +464,12 @@ DETECTION_DESK_AGENTS: list[dict[str, Any]] = [
         "temperature": 0.2,
         "tags": ["builtin", "openaev", "detection", "fleet", "detection-desk"],
         "platform_targets": _TARGETS,
-        "builtin_tool_ids": ["work_items", "shared_state", "generate_file", "ctem"],
         # The case subset (#2393): read the case, propose the desk's gaps on it; nothing else of ctem.
-        "builtin_allowed_tools": {"ctem": list(CASE_TOOLS)},
+        # The inventory reads the persona cites (list_primary_assets, search_software), no write (#5222).
+        **seed_selection(
+            sub_suites=("work_items", "shared_state", "generate_file"),
+            allowed={"ctem": list(CASE_TOOLS), "inventory": list(INVENTORY_QUERY_TOOLS)},
+        ),
         "integration_template_bindings": ["openaev"],
         "handover_agent_slugs": [*_DELEGATES, *_CONSULTS],
         "handover_type_slugs": {**{s: "delegate" for s in _DELEGATES}, **{s: "consult" for s in _CONSULTS}},
@@ -451,8 +506,10 @@ DETECTION_DESK_AGENTS: list[dict[str, Any]] = [
         # shared_state: the open gaps it reports are read from openaev:detection-desk:state (#1631).
         # work_items, read only (#3764): each open gap is checked against its live remediation and
         # re-test items; the reporter never creates, updates, claims or completes one.
-        "builtin_tool_ids": ["work_items", "shared_state", "generate_file"],
-        "builtin_allowed_tools": {"work_items": list(REPORTER_WORK_ITEM_READS)},
+        **seed_selection(
+            sub_suites=("generate_file",),
+            allowed={"coordination": [*REPORTER_WORK_ITEM_READS, *sub_suite_functions("shared_state")]},
+        ),
         "integration_template_bindings": ["openaev"],
     },
 ]
@@ -500,7 +557,8 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "with no case: propose it the same way first (it answers accepted_residual or No case), then "
             f"on No case raise one remediation work item per gap, keyed {GAP_KEY_SHAPE} (create_work_item "
             "dedupe true, dedupe_by key; a deduplicated answer gets a note naming this simulation, the "
-            "inject and the evidence, never a second item), owned by you, needs_human with an ask card: a "
+            "inject and the evidence, never a second item), owned by you. "
+            f"{CASELESS_DEPLOY_RULE} Any other such gap is needs_human with an ask card: a "
             "person makes the fix, except a no_platform gap. A "
             "no_platform gap is a configuration gap, never a per-host remediation: group them into at "
             "most one configuration item per expected platform type, keyed "
@@ -508,12 +566,16 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "simulation adds to it), owned by you, needs_human with an ask card (register a security "
             "platform of that type, or accept that the control is not measured). When the "
             f"simulation is itself a re-test (a {RETEST_PREFIX} item names it), close each gap it "
-            f"proves closed (remove_json on its key from {OPEN_GAPS}). Every gap this simulation leaves open "
+            f"proves closed (remove_json on its key from {OPEN_GAPS}). "
+            + SIMULATION_FINISHED_RETEST_SETTLE_RULE
+            + " Every gap this simulation leaves open "
             f"is recorded in {OPEN_GAPS}: {OPEN_GAPS_RULE} An inject whose execution failed is a fault to "
             "fix, never a gap and never a coverage figure: for the injects the analyst lists in execution_failures (status ERROR or "
             "TIMEOUT), even when the simulation measured no expectation, raise at most one work item per "
-            f"injector, keyed {EXECUTION_FAILURE_PREFIX} followed by the injector id (create_work_item "
-            "dedupe true, dedupe_by key), owned by you, needs_human with an ask card whose options are "
+            f"injector and case, keyed {EXECUTION_FAILURE_PREFIX} followed by the injector id, a colon and "
+            "the CTEM case id the simulation validates (the simulation id when it validates no case) "
+            "(create_work_item dedupe true, dedupe_by key), owned by you, needs_human with an ask card "
+            "whose options are "
             f"{EXECUTION_FAILURE_ROUTE} (keeps_waiting true: the repair goes to the owner of the implant "
             "or EDR integration; this card stays open and the case's re-run stays parked until the answer "
             f"is {EXECUTION_FAILURE_FIXED}), {EXECUTION_FAILURE_FIXED} (answer only once the repair is "
@@ -523,8 +585,11 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "status and the execution trace message. The fault was just seen, so it is not repaired: "
             f"recommend {EXECUTION_FAILURE_ROUTE}, never {EXECUTION_FAILURE_FIXED} (the platform rewrites "
             f"a {EXECUTION_FAILURE_FIXED} recommendation at filing). "
-            "A failure already filed (the answer says deduplicated) gets a note naming this simulation, "
-            "the inject, its status and its trace, never a second item. When the simulation validates a "
+            "A failure already filed on the same case (the answer says deduplicated) gets a note naming "
+            "this simulation, the inject, its status and its trace, never a second item. A fault of the "
+            "same injector on another case is never a note on the first case's item: it is its own item "
+            "under its own key, with its own card and its own case link, so each case's re-run waits on "
+            "its own answer. When the simulation validates a "
             "CTEM case, the item's payload also names it as case_id, so its card opens the case, and "
             "the platform links it to the case: the create answer's execution_failure_link says which "
             "link was made. When a re-run gate of the case waits, the gate waits on this item and the "
@@ -584,8 +649,12 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "or equivalent scenario of the same technique and asset under the same approval key shape, or, "
             f"when none can be built, mark the gap's entry {RETEST_UNAVAILABLE} with the reason: never leave it "
             f"silently open. Record the re-test on the gap's entry of {OPEN_GAPS} (retest_id; update_json on its "
-            f"key). {OPEN_GAPS_RULE} The gap closes only when the re-run result shows the control. Answer with "
-            "the run JSON."
+            f"key). {OPEN_GAPS_RULE} The gap closes only when the re-run result shows the control. "
+            + RETEST_RETIRED_INJECT_RULE
+            + " The launch approval card states it for every inject it names: replaced on the day and "
+            "the successor proposed instead, or the recorded reason a step is disabled. "
+            + RETEST_END_OF_RUN_RULE
+            + " Answer with the run JSON."
         ),
     },
     gate_answered_assignment(
@@ -602,10 +671,17 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "its results come back through Simulation finished, which closes or keeps open each gap it covers. "
             "Declined: record the decline on every re-test it lists. "
             f"A remediation ({REMEDIATION_PREFIX}) answered: when its payload names a ctem_case_id, record "
-            "the answer on the case with record_ctem_case_detection_gap (action answer). Answered done: "
+            "the answer on the case with record_ctem_case_detection_gap (action answer). Answered accept_unmet: "
+            "also record action accept with the case id, the asset, the technique, the gap's missing controls, "
+            "by the person and evidence their words; it files no re-test. Answered done: "
             "create the re-test work item keyed "
             f"{RETEST_PREFIX} followed by the same ids, owned by you (none when one is already open), "
             "with the payload links of the remediation item. "
+            f"Answered {GAP_DEPLOY} (a gap with no case, #5180): delegate the deploy to the {RULE_DEPLOYER} "
+            "(alert-only, read back), note the rule ids and the rollback on the item and create the re-test "
+            f"item keyed {RETEST_PREFIX} followed by the same ids with rule_ids and rollback in its payload; a "
+            "deploy that returns no rule id is noted on the item and the decision is filed again as the card "
+            "a person answers (done, accept_unmet, declined). "
             f"A configuration item ({CONFIGURATION_PREFIX}) answered: record the decision in {STATE_KEY}; "
             "it files no re-test, the next simulation measures the control once the platform is registered. "
             f"An execution failure ({EXECUTION_FAILURE_PREFIX}) answered: record the decision in {STATE_KEY}; "
@@ -647,5 +723,13 @@ DETECTION_DESK_FLEET: dict[str, Any] = {
             "collaboration_instruction": "CrowdStrike rule for a gap",
         },
         {"agent": "aev-detection-rules-generator", "collaboration_instruction": "Sigma rules for a gap"},
+        {
+            "agent": RULE_CONVERTER,
+            "collaboration_instruction": "KQL (Defender, Sentinel) or Elastic rule for a gap",
+        },
+        {
+            "agent": RULE_DEPLOYER,
+            "collaboration_instruction": "Deploys a caseless gap's rule alert-only, with its rollback",
+        },
     ],
 }

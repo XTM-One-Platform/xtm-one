@@ -13,8 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import organization_context as oc
-from app.services import organization_context_import as imp
+from app.services.inventory import platform_import as imp
+from app.services.organization import profile as oc
 
 
 def _profile(**kwargs) -> oc.OrganizationProfile:
@@ -341,7 +341,7 @@ def test_a_row_of_the_superseded_supporting_asset_layer_is_removed_and_a_typed_r
     profile = oc.OrganizationProfile(
         primary_assets=[
             oc.PrimaryAsset(name="Mail server", source="opencrq", external_id="s1"),
-            oc.PrimaryAsset(name="Mail", source="manual", opencrq_asset_id="s1"),
+            oc.PrimaryAsset(name="Mail", source="manual"),
         ]
     )
     rows = [imp.opencrq_primary_asset({"id": "p1", "name": "Messaging", "availability": "high"})]
@@ -426,13 +426,15 @@ def test_the_same_import_twice_is_unchanged_the_second_time():
 def test_primary_assets_merge_keeps_links_and_typed_rows() -> None:
     profile = _profile(
         primary_assets=[
-            oc.PrimaryAsset(name="Billing", criticality="high", opencrq_asset_id="1", asset_names=["db-01"]),
+            oc.PrimaryAsset(
+                name="Billing", criticality="high", source="opencrq", external_id="1", asset_names=["db-01"]
+            ),
             oc.PrimaryAsset(name="SCADA", criticality="critical"),
         ]
     )
     rows = [
-        oc.PrimaryAsset(name="Billing", criticality="critical", opencrq_asset_id="1"),
-        oc.PrimaryAsset(name="scada", criticality="critical", opencrq_asset_id="2"),
+        oc.PrimaryAsset(name="Billing", criticality="critical", source="opencrq", external_id="1"),
+        oc.PrimaryAsset(name="scada", criticality="critical", source="opencrq", external_id="2"),
     ]
     plan = imp.plan_import(profile, "primary_assets", "opencrq", imp.ReadResult(rows=rows, total=2))
     assert (plan.updated, plan.skipped) == (["Billing"], ["scada"])
@@ -449,20 +451,31 @@ def test_pirs_merge_adds_and_names():
     assert plan.profile.pir_names == {"p1": "Ransomware", "p2": "Espionage"}
 
 
-def test_software_merge_never_duplicates_a_product():
-    profile = _profile(software=[oc.SoftwareEntry(product="Splunk")])
+def test_software_import_plans_software_entities_never_a_profile_row() -> None:
+    org = uuid.uuid4()
     rows = [
         oc.SoftwareEntry(product="splunk", source="openaev", external_id="splunk"),
         oc.SoftwareEntry(product="CrowdStrike", source="openaev", external_id="crowdstrike"),
+        oc.SoftwareEntry(product="crowdstrike", source="openaev", external_id="crowdstrike-2"),
     ]
-    plan = imp.plan_import(profile, "software", "openaev", imp.ReadResult(rows=rows, total=2))
-    # The typed "Splunk" is a person's row: the import never takes it over (#1134).
-    assert (plan.new, plan.skipped) == (["CrowdStrike"], ["splunk"])
-    assert plan.profile is not None
-    assert [(t.product, t.source) for t in plan.profile.software] == [
-        ("Splunk", "manual"),
-        ("CrowdStrike", "openaev"),
-    ]
+    plan = imp.plan_software_import(
+        "openaev", imp.ReadResult(rows=rows, total=3), existing={("splunk inc", "splunk")}, organization_id=org
+    )
+    # #5261: the held "Splunk" (any vendor, the row has none) is never taken over; a product is declared once.
+    assert (plan.new, plan.unchanged) == (["CrowdStrike"], ["splunk", "crowdstrike"])
+    assert plan.writes == [{"vendor": "", "product": "CrowdStrike", "cpe": "", "version": ""}]
+    assert plan.on_records and plan.organization_id == org and plan.profile is None
+    assert "software" not in imp.SOURCED_FIELDS
+
+
+def test_software_import_of_a_failed_read_writes_nothing() -> None:
+    plan = imp.plan_software_import(
+        "openaev",
+        imp.ReadResult(rows=[oc.SoftwareEntry(product="Splunk")], error="boom"),
+        existing=set(),
+        organization_id=uuid.uuid4(),
+    )
+    assert (plan.writes, plan.new, plan.error) == ([], [], "boom")
 
 
 def test_provenance_names_the_source_and_filters():
@@ -485,6 +498,42 @@ async def test_options_of_a_source_that_fails_name_the_reason(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_primary_asset_options_list_the_opencrq_push_targets(monkeypatch):
+    """#5263: a primary-asset sync with OpenCRQ lists the organizations and business value categories of the
+    tenant, so the outbound push picks where its rows are filed instead of typing an id."""
+    from app.integrations.providers.opencrq import _common
+    from app.services.inventory import opencrq_primary_assets as ocrq
+
+    async def connection(*_a, **_k):
+        return "https://crq", {}
+
+    answers = {
+        "tenants.getTenants": [{"id": "t-1", "name": "Main"}],
+        "organizations.getOrganizations": [{"id": "o-1", "name": "Holding"}, {"id": "o-2", "name": "Retail"}],
+        "businessValueCategories.getBusinessValueCategories": None,
+    }
+    seen: list[tuple[str, str]] = []
+
+    async def trpc(_base, _headers, procedure, _action, **kwargs):
+        seen.append((procedure, str(kwargs.get("tenant_id") or "")))
+        if answers[procedure] is None:
+            return None, "Error: down"
+        return answers[procedure], None
+
+    monkeypatch.setattr(ocrq, "_opencrq_connection", connection)
+    monkeypatch.setattr(_common, "_trpc", trpc)
+    found = await imp.filter_options(None, user_id=uuid.uuid4(), section="primary_assets", source="opencrq")
+    assert [o["value"] for o in found.options["organization_id"]] == ["o-1", "o-2"]
+    assert found.unavailable["business_value_category_id"] == "unreadable"
+    assert ("organizations.getOrganizations", "t-1") in seen
+    # An Assets sync from OpenCRQ never reads the push targets.
+    seen.clear()
+    assets = await imp.filter_options(None, user_id=uuid.uuid4(), section="assets", source="opencrq")
+    assert "organization_id" not in assets.options
+    assert [p for p, _ in seen] == ["tenants.getTenants"]
+
+
+@pytest.mark.asyncio
 async def test_a_source_that_cannot_feed_the_section_is_refused_without_io():
     read = await imp.read_source(None, user_id=uuid.uuid4(), section="pirs", source="openaev", filters={})
     # #1774: the refusal names what the source feeds instead.
@@ -503,7 +552,7 @@ async def test_an_unreadable_platform_is_reported_never_raised(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_preview_counts_what_the_source_answered(monkeypatch):
-    from app.services import organization_context as org_context
+    from app.services.organization import profile as org_context
 
     async def current(_db):
         return SimpleNamespace(profile={}, version=3)

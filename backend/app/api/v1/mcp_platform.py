@@ -71,7 +71,6 @@ from app.api.v1.mcp_transport import (
     ServerIdentity,
     add_unsupported_method_routes,
     dispatch_all,
-    initialize_result,
     read_messages,
     require_valid_origin,
     respond,
@@ -314,6 +313,7 @@ OPENCRQ_MCP_TOOLS: frozenset[str] = frozenset(
         "update_opencrq_supporting_asset",
         "delete_opencrq_supporting_assets",
         "reset_opencrq_supporting_asset_to_connectors",
+        "dedupe_opencrq_supporting_assets",
         "list_opencrq_asset_dependencies",
         "list_opencrq_dependency_rules",
         "preview_opencrq_dependency_rule",
@@ -519,20 +519,10 @@ async def _platform_mcp_enabled(db: AsyncSession) -> bool:
 async def _get_active_registration(
     db: AsyncSession, provider: str
 ) -> PlatformRegistration | None:
-    """Return the active registration for *provider* (with linked integration).
-
-    ``platform_identifier`` also accepts the legacy identifier a platform
-    registered under before its product was renamed — ``openbas`` for
-    OpenAEV, ``opengrc`` for OpenCRQ.
-    """
-    identifiers = [provider]
-    if provider == "openaev":
-        identifiers.append("openbas")
-    if provider == "opencrq":
-        identifiers.append("opengrc")
+    """Return the active registration for *provider* (with linked integration)."""
     result = await db.execute(
         select(PlatformRegistration).where(
-            PlatformRegistration.platform_identifier.in_(identifiers),
+            PlatformRegistration.platform_identifier == provider,
             PlatformRegistration.status == "active",
             PlatformRegistration.integration_id.isnot(None),
         )
@@ -613,14 +603,6 @@ async def _track_platform_tool_call(registration: PlatformRegistration) -> None:
 # ── MCP method handlers ──────────────────────────────────────────────────────
 
 
-def _handle_initialize(
-    req_id: int | str | None, provider: str, params: dict | None = None
-) -> dict[str, Any]:
-    """Handle MCP initialize – identifies the server as the platform bridge."""
-    identity = _identity(provider)
-    return initialize_result(req_id, params, name=identity.name, description=identity.description)
-
-
 def _identity(provider: str) -> ServerIdentity:
     """A platform server's identity: the platform, reached through the brand."""
     display = PLATFORM_MCP_PROVIDERS.get(provider, provider)
@@ -692,12 +674,6 @@ async def _dispatch_platform_mcp(
 ) -> dict[str, Any] | None:
     """Route a platform MCP JSON-RPC request to the appropriate handler."""
     method = body.method
-
-    if method == "initialize":
-        return _handle_initialize(body.id, provider, body.params)
-
-    if method == "ping":
-        return _jsonrpc_response(body.id, {})
 
     if method in ("tools/list", "tools/call"):
         definitions, executor = await _build_platform_tools(

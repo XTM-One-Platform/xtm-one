@@ -18,9 +18,9 @@ from typing import Any
 import pytest
 from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 
-from app.services import organization_context as oc
-from app.services import organization_context_injection as inj
-from app.services.organization_context_proposals import _contract_paths
+from app.services.organization import injection as inj
+from app.services.organization import profile as oc
+from app.services.organization.profile_changes import _contract_paths
 
 _SEED = Path(__file__).resolve().parents[1] / "app" / "agents" / "seed_data"
 _SCHEMA = json.loads((_SEED / "agent_output_schema" / "ctem-risk-quantifier.json").read_text(encoding="utf-8"))
@@ -90,8 +90,8 @@ def test_a_bad_rate_is_refused(bad: dict[str, Any]) -> None:
 
 def test_the_rates_are_not_a_contract_field_and_an_empty_list_dumps_as_before() -> None:
     assert "fx_rates" not in dict(oc.CONTRACT_FIELDS)
-    assert "fx_rates" not in oc.legacy_dump(oc.parse_profile({"currency": "EUR"}))
-    assert oc.legacy_dump(oc.parse_profile({"currency": "EUR", "fx_rates": [_RATE]}))["fx_rates"][0]["rate"] == 0.9
+    assert "fx_rates" not in oc.agent_dump(oc.parse_profile({"currency": "EUR"}))
+    assert oc.agent_dump(oc.parse_profile({"currency": "EUR", "fx_rates": [_RATE]}))["fx_rates"][0]["rate"] == 0.9
 
 
 def test_an_agent_may_set_the_rates_on_the_primary_profile() -> None:
@@ -113,7 +113,7 @@ def test_the_always_on_block_carries_the_rate_only_when_one_is_set() -> None:
 
 
 def test_the_rates_are_not_a_category_of_the_index() -> None:
-    from app.services import organization_context_categories as cats
+    from app.services.organization import categories as cats
 
     assert "fx_rates" not in cats.CATEGORY_NAMES
 

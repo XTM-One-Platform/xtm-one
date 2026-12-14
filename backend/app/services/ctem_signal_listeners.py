@@ -657,6 +657,47 @@ def _found_nothing(bodies: list[dict[str, Any]]) -> bool:
     return bool(numbers) and len(numbers) == len(counts) and not any(numbers)
 
 
+#: #5284: the Aikido issue types whose finding is a rule in a file (``rule`` and ``affected_file:start_line``).
+_AIKIDO_RULE_TYPES = frozenset(
+    {"sast", "iac", "leaked_secret", "mobile", "scm_security", "ai_pentest", "agentic_review"}
+)
+#: #5284: where an Aikido issue sits beyond its code repository (an image, a machine, a cloud, a domain).
+_AIKIDO_PLACE_KEYS = ("container_repo_name", "virtual_machine_name", "cloud_name", "domain_name", "domain")
+
+
+def aikido_issue_label(bodies: list[dict[str, Any]], issue_type: str = "") -> str:
+    """#5284: what one Aikido issue is, in the words of its export and webhook fields (pure); ``""`` when none.
+
+    A dependency issue: its CVE, package and installed version; a SAST, IaC or leaked-secret issue: its rule and
+    ``file:line`` (never the secret); a container, machine, cloud or domain issue: its package or rule on that
+    place. Aikido's issue type ends the label in parentheses; the numeric issue id is never part of it
+    (apidocs.aikido.dev ``GET /issues/export``: ``rule``, ``cve_id``, ``affected_package``, ``installed_version``,
+    ``affected_file``, ``start_line``, ``container_repo_name``, ``virtual_machine_name``, ``cloud_name``,
+    ``domain_name``, ``license_type``, ``type``).
+    """
+
+    def first(*keys: str) -> str:
+        return next((_text(b.get(k)) for b in bodies for k in keys if _text(b.get(k))), "")
+
+    kind = (issue_type or first("type")).lower()
+    rule = first("rule")
+    cve = first("cve_id").upper()
+    package = " ".join(p for p in (first("affected_package"), first("installed_version")) if p)
+    file = first("affected_file")
+    line = next((b.get("start_line") for b in bodies if isinstance(b.get("start_line"), int)), None)
+    where = f"{file}:{line}" if file and line and not isinstance(line, bool) else file
+    place = first(*_AIKIDO_PLACE_KEYS)
+    if kind in _AIKIDO_RULE_TYPES:
+        what = rule or package or cve
+        label = f"{what} in {where}" if what and where else what or where
+    else:
+        what = " ".join(p for p in (cve, package) if p) or rule or first("license_type")
+        label = f"{what} in {place}" if what and place else what or where or place
+    if not label:
+        return ""
+    return f"{label} ({kind.replace('_', ' ')})" if kind else label
+
+
 def _aikido_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | None:
     bodies = _aikido_bodies(payload)
     issue_type = next((_text(b.get("type")).lower() for b in bodies if _text(b.get("type"))), "")
@@ -690,10 +731,12 @@ def _aikido_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] 
     if scan:
         # A gate or a scan is about its repository or image, not one issue: one signal per scan.
         ref = next((_text(b.get(k)) for b in bodies for k in _AIKIDO_ASSET_KEYS if _text(b.get(k))), ref)
+    # #5284: an issue reads as what it is (rule, CVE, package, file), never its id or its repository alone.
+    label = ref if scan else aikido_issue_label(bodies, issue_type) or ref
     return {
         "external_id": external_id or None,
         "ref": ref or f"aikido issue {external_id}",
-        "label": ref or None,
+        "label": label or None,
         "evidence": evidence,
     }
 
@@ -898,6 +941,44 @@ def asset_evidence(meta: Mapping[str, Any]) -> dict[str, list[str]]:
     return out
 
 
+#: #5318: the evidence flag saying whether a degraded scenario's injects were read for their targets.
+SCENARIO_TARGETS_READ = "scenario_targets_read"
+#: #5318: the most target keys one scenario signal carries per evidence key.
+SCENARIO_TARGET_KEYS_KEPT = 50
+
+
+def scenario_target_evidence(meta: Mapping[str, Any]) -> dict[str, Any]:
+    """#5318: the scope gate's keys of the assets and asset groups a degraded scenario targets (pure).
+
+    Each targeted asset read (``scenario_target_assets``) gives its keys as :func:`asset_evidence`
+    does; the OpenAEV asset and asset group ids are ``external_references`` (the id an OpenAEV
+    asset sync stores as the row's external id), the group names ``assets``. The IPs are never
+    carried. ``scenario_targets_read`` is kept when the receiver tried the read.
+    """
+    out: dict[str, list[str]] = {}
+
+    def add(key: str, values: list[str]) -> None:
+        merged = list(dict.fromkeys([*out.get(key, []), *(v for v in values if v)]))
+        if merged:
+            out[key] = merged[:SCENARIO_TARGET_KEYS_KEPT]
+
+    targets = meta.get("scenario_target_assets")
+    for facts in targets if isinstance(targets, list) else []:
+        if isinstance(facts, Mapping):
+            for key, values in asset_evidence(facts).items():
+                add(key, values)
+    for name in ("scenario_target_asset_ids", "scenario_target_group_ids"):
+        ids = meta.get(name)
+        add("external_references", [_text(v)[:300] for v in ids] if isinstance(ids, list) else [])
+    names = meta.get("scenario_target_group_names")
+    add("assets", [_text(v)[:300] for v in names] if isinstance(names, list) else [])
+    result: dict[str, Any] = dict(out)
+    read = meta.get(SCENARIO_TARGETS_READ)
+    if isinstance(read, bool):
+        result[SCENARIO_TARGETS_READ] = read
+    return result
+
+
 #: #4307: the OpenAEV categories that are never attack-surface drift when created: code-platform
 #: objects, identities, SaaS tenants, AI targets, security platforms, container workloads, phones.
 ASSET_NOT_SURFACE: frozenset[str] = frozenset(
@@ -1068,7 +1149,14 @@ def _openaev_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
         if _text(meta.get("finding_name")):
             evidence["finding_name"] = _text(meta.get("finding_name"))[:300]
         evidence.update(finding_evidence(meta))
+        # #5242: the finding's own id keys its exposure finding row: the subject below is its asset, and two
+        # ports of one host would otherwise fold into one row keyed on the host.
+        evidence["source_finding_id"] = external_id[:280]
         ref = finding_subject(evidence, meta.get("finding_asset_names")) or ref
+    if kind == "scenario" and not assertion:
+        # #5318: a mitigation regression is about the assets the scenario's injects target, written by
+        # ctem_openaev_events.stamp_scenario_targets; the dedupe key stays the scenario id.
+        evidence.update(scenario_target_evidence(meta))
     if kind == "asset":
         # #3509: the asset's name, hostname, MACs and external reference, so the scope gate matches
         # the inventory row another source holds for the same machine; the dedupe key stays the id.
@@ -1218,7 +1306,7 @@ def _dependabot_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, A
     resolves the signal to the repository asset. The package, the vulnerable range and the
     first patched version come from the alert; nothing is written back to GitHub.
     """
-    from app.services.organization_context_code import GITHUB_HOST, repository_key
+    from app.services.inventory.connectors.code import GITHUB_HOST, repository_key
 
     alert, repository = _dependabot_parts(payload)
     external_id = dependabot_alert_id(payload)
@@ -1252,6 +1340,11 @@ def _dependabot_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, A
     fixed = _text(patched.get("identifier"))[:100]
     if fixed:
         evidence["fixed_version"] = fixed
+    # #5230: the advisory's CWEs ([{cwe_id, name}]), kept on the finding and pushed where a destination takes them.
+    from app.services.exposure_findings import cwe_ids
+
+    if cwes := list(cwe_ids(advisory.get("cwes"))):
+        evidence["cwes"] = cwes
     repo_id = repository.get("id")
     assets = [full_name]
     if repo_id not in (None, ""):
@@ -1304,7 +1397,7 @@ def _repository_advisory_signal(payload: Mapping[str, Any]) -> dict[str, Any] | 
     (full name, id, identity key) as for a Dependabot alert. Only an advisory in state
     ``published`` counts: a private report or a draft records nothing.
     """
-    from app.services.organization_context_code import GITHUB_HOST, repository_key
+    from app.services.inventory.connectors.code import GITHUB_HOST, repository_key
 
     advisory, repository = _dict(payload.get("repository_advisory")), _dict(payload.get("repository"))
     if _text(advisory.get("state")).lower() != "published":
@@ -1354,7 +1447,7 @@ def scanning_alert_id(payload: Mapping[str, Any]) -> str:
 
 
 def _repository_assets(repository: Mapping[str, Any]) -> list[str]:
-    from app.services.organization_context_code import GITHUB_HOST, repository_key
+    from app.services.inventory.connectors.code import GITHUB_HOST, repository_key
 
     full_name, repo_id = _text(repository.get("full_name")), repository.get("id")
     assets = [full_name]
@@ -1425,6 +1518,11 @@ def _code_scanning_signal(payload: Mapping[str, Any]) -> dict[str, Any] | None:
         "alert_url": _text(alert.get("html_url")),
     }
     evidence.update({k: v for k, v in facts.items() if v})
+    # #5230: the rule's CWE tags (``external/cwe/cwe-089``).
+    from app.services.exposure_findings import cwe_ids
+
+    if cwes := list(cwe_ids(rule.get("tags"))):
+        evidence["cwes"] = cwes
     evidence["assets"] = _repository_assets(repository)
     evidence.update(repository_scope(repository))
     ref = facts["rule_id"] or full_name or f"code scanning alert {external_id}"
@@ -1531,6 +1629,9 @@ def _wiz_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | N
         label = f"{_text(body.get('name')) or 'Secret'} on {ref}" if ref else None
     else:
         rule = next((r for r in (body.get("rule"), body.get("sourceRule")) if isinstance(r, dict)), {})
+        # #5228: the rule (control) the issue violates keys its exposure finding, the resource stays its asset.
+        if _text(rule.get("id")):
+            evidence["rule_id"] = _text(rule.get("id"))[:200]
         title = _text(body.get("title") or body.get("name") or rule.get("name"))
         ref = resource_name or _text(resource.get("id"))
         label = f"{title} on {ref}" if title and ref else (title or None)
@@ -1707,7 +1808,7 @@ async def note_event(
     from app.core.database import async_session
     from app.services import ctem_signals
     from app.services.ctem_loop_stream import publish_signal_update
-    from app.services.organizations import get_primary
+    from app.services.organizations import primary_for_signal
 
     open_session = session_factory or async_session
     from app.services.ctem_signal_sources import (
@@ -1733,13 +1834,15 @@ async def note_event(
 
     try:
         async with open_session() as db:
-            primary = await get_primary(db)
+            # #5043: created when missing, the organization context is optional; a failure is logged.
+            primary = await primary_for_signal(db, f"a {provider} {event_key} delivery")
             if primary is None:
                 return False
             from app.services.exposure_findings import intake_enabled
 
             # #4642: an integration whose intake is off keeps nothing: no finding, no signal.
             if not await intake_enabled(db, integration_id):
+                logger.info("CTEM %s %s delivery not kept: the integration's intake is off", provider, event_key)
                 return False
             lap = record_step("session and organization", lap)
             if routed and (cached is None or cached[0] != primary.id):
@@ -1824,8 +1927,8 @@ async def _pir_floor(db: Any, organization_id: Any, pirs: object, *, kind: str =
     is kept for the weekly sweep and starts no run. A profile that cannot be
     read holds the policy defaults.
     """
-    from app.services import organization_context as org_context
     from app.services.ctem_trigger_rules import pir_floor_met, threshold_for
+    from app.services.organization import profile as org_context
 
     if not pirs:
         return False
@@ -1865,13 +1968,13 @@ async def note_tracked_organizations(
     from app.core.database import async_session
     from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
     from app.services.ctem_loop_stream import publish_signal_update
-    from app.services.organizations import get_organization, get_primary
+    from app.services.organizations import get_organization, primary_for_signal
 
     recorded = 0
     internal_id = opencti_internal_id(data)
     try:
         async with (session_factory or async_session)() as db:
-            primary = await get_primary(db)
+            primary = await primary_for_signal(db, "an OpenCTI tracked-organization delivery")
             if primary is None:
                 return 0
             from app.services.ctem_signal_sources import excluded_sources, is_excluded
@@ -2036,11 +2139,11 @@ async def _contradict_at_source(provider: str, external_id: str, reason: str, fa
     """Record a ``source_contradiction`` on the cases of *external_id*'s signals; never raises (#4207)."""
     from app.core.database import async_session
     from app.services import ctem_case_loop
-    from app.services.organizations import get_primary
+    from app.services.organizations import primary_for_signal
 
     try:
         async with async_session() as db:
-            primary = await get_primary(db)
+            primary = await primary_for_signal(db, f"a {provider} source contradiction")
             if primary is None:
                 return 0
             written = await ctem_case_loop.record_source_contradiction(
@@ -2066,11 +2169,11 @@ async def _reopen_at_source(
         return 0
     from app.core.database import async_session
     from app.services import ctem_case_loop
-    from app.services.organizations import get_primary
+    from app.services.organizations import primary_for_signal
 
     try:
         async with (session_factory or async_session)() as db:
-            primary = await get_primary(db)
+            primary = await primary_for_signal(db, f"a {provider} reopening at source")
             if primary is None:
                 return 0
             pending = ctem_case_loop.PendingEvents()
@@ -2100,11 +2203,11 @@ async def _close_at_source(provider: str, external_id: str, *, note: str | None 
         return 0
     from app.core.database import async_session
     from app.services import ctem_case_loop
-    from app.services.organizations import get_primary
+    from app.services.organizations import primary_for_signal
 
     try:
         async with async_session() as db:
-            primary = await get_primary(db)
+            primary = await primary_for_signal(db, f"a {provider} closing at source")
             if primary is None:
                 return 0
             pending = ctem_case_loop.PendingEvents()
@@ -2116,6 +2219,10 @@ async def _close_at_source(provider: str, external_id: str, *, note: str | None 
                 events=pending,
                 note=note,
             )
+            # #5229: the exposure finding the source closed is fixed too, so a destination withdraws it.
+            from app.services.exposure_findings import mark_fixed_at_source
+
+            await mark_fixed_at_source(db, organization_id=primary.id, provider=provider, external_ids=[external_id])
             await db.commit()
             await ctem_case_loop.publish_pending(pending)
             return closed

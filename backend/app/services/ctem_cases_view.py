@@ -480,7 +480,7 @@ def _pivot_id(signal: Any, evidence: dict[str, Any]) -> str | None:
     if provider == "opencti":
         # A composite dedupe key (path 11: <OpenCTI id>:<organization id>) pivots to the OpenCTI id alone.
         return module_entity_id(provider, external_id, evidence)
-    if provider in ("openaev", "openbas") and evidence.get("source_issue"):
+    if provider == "openaev" and evidence.get("source_issue"):
         return external_id
     return None
 
@@ -1168,6 +1168,22 @@ def _cvss_origin(issue: rules.SourceIssue) -> dict[str, str]:
     }
 
 
+def _epss_origin(issue: rules.SourceIssue) -> dict[str, str]:
+    """#5323: the source of an issue row's EPSS (opencti, advisory, opencrq), only when it knows one and has a score."""
+    return {"epss_source": issue.epss_source} if issue.epss is not None and issue.epss_source else {}
+
+
+def _closed_case_member(out: dict[str, Any], state: str | None) -> dict[str, Any]:
+    """A member of a closed case reads ``open: false`` (#5169), its source's word kept as ``open_at_source``.
+
+    The head counts such a member under ``open_at_source_count`` and never as open (#2675); the member row
+    says the same, so ``open`` is never true beside ``open_issue_count: 0``.
+    """
+    if state not in CLOSED_STATES or "open" not in out:
+        return out
+    return {**out, "open": False, "open_at_source": bool(out["open"])}
+
+
 def _visible_issue(
     row: CtemCaseIssue, issue: rules.SourceIssue | None, signal: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -1197,6 +1213,7 @@ def _visible_issue(
                         "cvss": issue.cvss,
                         **_cvss_origin(issue),
                         "epss": issue.epss,
+                        **_epss_origin(issue),
                     }
                 )
         return out
@@ -1210,6 +1227,7 @@ def _visible_issue(
         "cvss": issue.cvss,
         **_cvss_origin(issue),
         "epss": issue.epss,
+        **_epss_origin(issue),
         "kev": issue.kev,
         "assets": list(issue.assets),
         # #4295: the other names of each inventory asset, folded to its one row.
@@ -1417,7 +1435,7 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "state": case.state,
         "state_since": case.state_since.isoformat() if case.state_since else None,
         "owner_user_id": str(case.owner_user_id) if case.owner_user_id else None,
-        # The platform group owning the case as a team (#2577); the person owner is its lead.
+        # The platform group owning the case as a team (#2577); ``owner_user_id`` is then None (#5271).
         "owner_group_id": str(gid) if (gid := getattr(case, "owner_group_id", None)) else None,
         "due_at": case.due_at.isoformat() if case.due_at else None,
         "accepted_reason": case.accepted_reason,
@@ -1455,6 +1473,8 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "max_cvss_version": agg["max_cvss_version"] if agg["max_cvss"] is not None else None,
         "max_cvss_source": agg["max_cvss_source"] if agg["max_cvss"] is not None else None,
         "max_epss": agg["max_epss"],
+        # #5323: where max_epss was read (opencti, advisory, opencrq), null with it.
+        "max_epss_source": agg["max_epss_source"] if agg["max_epss"] is not None else None,
         # #4362: the highest advisory severity of the members (low ... critical), shown when no CVSS is
         # known, and whether every member is a development dependency; null with restricted details.
         "max_severity": None if without_details else agg["max_severity"],
@@ -1481,7 +1501,8 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         # The OpenCRQ expected loss of a priced post-quantum case (#3879): orders the list.
         "risk_expected_loss": case.risk_expected_loss if view.opencrq else None,
         "risk_currency": case.risk_currency if view.opencrq else None,
-        "tickets": list(case.tickets or []),
+        # #5415: a ticket the scheduled pass has not pulled for several cadences reads out of date, never in sync.
+        "tickets": _tickets_as_read(case),
         "validations": list(case.validations or []),
         "validation_plan": bool(case.validation_plan),
         "resolution_kind": case.resolution_kind,
@@ -1489,6 +1510,13 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "version_unverified": unverified is not None,
         "version_unverified_reason": unverified,
     }
+
+
+def _tickets_as_read(case: CtemCase) -> list[Any]:
+    """#5415: the case's tickets, a managed one not pulled for several cadences marked out of date."""
+    from app.services.ctem_ticketing import with_staleness
+
+    return with_staleness(case)
 
 
 #: The running-versions record of a case (``ctem_case_version_history.KIND``, #1694).
@@ -1541,6 +1569,15 @@ def _event(row: CtemCaseEvent, view: ViewerView) -> dict[str, Any]:
     }
 
 
+def _clean_read(read: dict[str, Any] | None) -> dict[str, Any] | None:
+    """An agent read as the header draws it (#5284): what and agent with no id or internal step."""
+    if read is None:
+        return None
+    from app.services.ctem_case_header_text import clean_header_text, header_text
+
+    return {**read, "what": header_text(read.get("what")), "agent": clean_header_text(read.get("agent")) or None}
+
+
 def case_position(
     events: Iterable[Any], view: ViewerView, owner: object = None, *, state: str | None = None
 ) -> dict[str, Any]:
@@ -1569,7 +1606,7 @@ def case_position(
     del view  # the position of a case is the same for every viewer who sees the case
     rows = [row for row in events if row.kind != VERSIONS_KIND]
     position = audit.position(rows, owner)
-    position["evidence_read"] = agent_evidence_wait(rows)
+    position["evidence_read"] = _clean_read(agent_evidence_wait(rows))
     if state in CLOSED_STATES:
         position["waiting_on"] = None
         position["evidence_read"] = None
@@ -1656,6 +1693,97 @@ def detection_gaps_of(events: list[CtemCaseEvent]) -> list[dict[str, Any]]:
             "answer": None,
         }
     return list(gaps.values())
+
+
+#: The file extension of a drafted rule's language (#5194): the case page opens each rule as a chat
+#: artifact by this name, so the panel highlights it as the chat does. Unknown languages are text.
+_RULE_EXTENSIONS: dict[str, str] = {
+    "sigma": "sigma",
+    "kql": "kql",
+    "kusto": "kql",
+    "spl": "spl",
+    "splunk": "spl",
+    "yara": "yar",
+    "suricata": "rules",
+    "snort": "rules",
+    "eql": "eql",
+}
+
+
+def open_detection_gap_count(gaps: list[dict[str, Any]]) -> int:
+    """The detection gaps of the case with no answer yet (#5284): techniques a simulated attack ran undetected.
+
+    The case header says it as a why-now reason ("N attack techniques not detected"). Pure.
+    """
+    return sum(1 for gap in gaps if not gap.get("answer"))
+
+
+#: A top-level ``title:`` / ``level:`` line of a rule's text (Sigma YAML), quotes stripped (#5363).
+_RULE_TITLE = re.compile(r"^title:[ \t]*(.+?)[ \t]*$", re.MULTILINE)
+_RULE_LEVEL = re.compile(r"^level:[ \t]*['\"]?(critical|high|medium|low)['\"]?[ \t]*$", re.MULTILINE | re.IGNORECASE)
+
+
+def rule_title_of(text: str) -> str | None:
+    """What a drafted rule detects, its own ``title:`` (#5363); ``None`` when its text names none. Pure."""
+    found = _RULE_TITLE.search(text or "")
+    title = found.group(1).strip().strip("'\"").strip() if found else ""
+    return title[:120] or None
+
+
+def rule_level_of(text: str) -> str | None:
+    """The severity a drafted rule declares (a Sigma ``level:``, critical to low), else ``None``. Pure."""
+    found = _RULE_LEVEL.search(text or "")
+    return found.group(1).lower() if found else None
+
+
+def detection_rules_of(gaps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The detection rules the detection desk drafted on the case, one per gap that carries one (#5194).
+
+    Each names the rule by what it detects (#5363: ``filename`` is the rule's own title then its
+    technique in brackets, "Ransomware encryption burst (T1486).sigma", the bare technique only when
+    the rule has no title; unique on the case), with its ``title`` and declared ``level``, language,
+    text, gap key and root cause, when it was proposed and the answer's outcome (``None`` while open).
+    Read from :func:`detection_gaps_of`, so a reader sees exactly the rules the case read gives them,
+    with no chat round trip. Pure.
+    """
+    rules: list[dict[str, Any]] = []
+    taken: set[str] = set()
+    for gap in gaps:
+        text = gap.get("rule_draft")
+        if not text:
+            continue
+        language = str(gap.get("rule_language") or "").strip().lower()
+        extension = _RULE_EXTENSIONS.get(language, "txt")
+        technique = normalised_technique(gap.get("technique")) or "rule"
+        title = rule_title_of(text)
+        if title:
+            # A file name a reader understands: no path separator, the technique kept in brackets.
+            readable = re.sub(r"[\\/:*?\"<>|\s]+", " ", title).strip(" .") or "rule"
+            stem = f"{readable} ({technique})" if technique != "rule" else readable
+        else:
+            stem = re.sub(r"[^A-Za-z0-9.-]+", "-", technique).strip("-") or "rule"
+        name = f"{stem}.{extension}"
+        n = 2
+        while name in taken:
+            name = f"{stem} {n}.{extension}" if title else f"{stem}-{n}.{extension}"
+            n += 1
+        taken.add(name)
+        answer = gap.get("answer") or {}
+        rules.append(
+            {
+                "key": gap.get("key"),
+                "filename": name,
+                "title": title,
+                "level": rule_level_of(text),
+                "language": language or None,
+                "text": text,
+                "technique": gap.get("technique"),
+                "root_cause": gap.get("root_cause"),
+                "proposed_at": gap.get("proposed_at"),
+                "outcome": answer.get("outcome"),
+            }
+        )
+    return rules
 
 
 #: A control a person accepted as unmet on one asset for one technique (#4384): a residual risk
@@ -1758,10 +1886,13 @@ def treatment_plan_for(events: list[CtemCaseEvent], view: ViewerView) -> dict[st
 def risk_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     """The case's expected loss as risk quantification read it (#3068), from its ``risk`` events.
 
-    ``before`` is the first figure recorded before any treatment (the oldest ``priced`` or ``planned``
-    record), ``planned`` the newest plan's simulated after, ``after`` the newest re-priced figure once
-    the re-test passed; ``avoided`` is ``before - after`` when both are known in one currency. A
-    record in another currency than the first is left out, never added across currencies.
+    The header figures belong to ONE scenario, the newest record's (#5436): ``before`` is the first
+    figure recorded on it before any treatment (its oldest ``priced`` or ``planned`` record),
+    ``planned`` its newest plan's simulated after, ``after`` its newest re-priced figure once the
+    re-test passed; ``avoided`` is ``before - after`` when both are known, never across scenarios.
+    A case re-priced on another scenario names the earlier ones in ``superseded_scenarios``; their
+    records stay in ``history``. A record in another currency than the first is left out, never
+    added across currencies.
     """
     rows = sorted(
         (e for e in events if e.kind == "risk" and e.at is not None and e.evidence),
@@ -1779,29 +1910,116 @@ def risk_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
         return None
     currency = records[0].get("currency")
     same = [r for r in records if r.get("currency") == currency]
-    before = next((r["expected_loss_before"] for r in same if r.get("expected_loss_before") is not None), None)
+    newest = same[-1]
+    scenario_id = newest.get("scenario_id")
+    current = [r for r in same if r.get("scenario_id") == scenario_id]
+    superseded: dict[Any, str] = {}
+    for r in same:
+        if r.get("scenario_id") != scenario_id:
+            superseded[r.get("scenario_id")] = r["at"]
+    before = next((r["expected_loss_before"] for r in current if r.get("expected_loss_before") is not None), None)
     planned = next(
-        (r for r in reversed(same) if r.get("stage") == "planned" and r.get("expected_loss_after") is not None),
+        (r for r in reversed(current) if r.get("stage") == "planned" and r.get("expected_loss_after") is not None),
         None,
     )
     repriced = next(
-        (r for r in reversed(same) if r.get("stage") == "repriced" and r.get("expected_loss_after") is not None),
+        (r for r in reversed(current) if r.get("stage") == "repriced" and r.get("expected_loss_after") is not None),
         None,
     )
     after = repriced["expected_loss_after"] if repriced else None
-    newest = same[-1]
     return {
         "currency": currency,
-        "scenario_id": newest.get("scenario_id"),
-        "scenario_url": next((r["scenario_url"] for r in reversed(same) if r.get("scenario_url")), None),
-        "plan_id": next((r["plan_id"] for r in reversed(same) if r.get("plan_id")), None),
+        "scenario_id": scenario_id,
+        "scenario_url": next((r["scenario_url"] for r in reversed(current) if r.get("scenario_url")), None),
+        "plan_id": next((r["plan_id"] for r in reversed(current) if r.get("plan_id")), None),
         "expected_loss_before": before,
         "expected_loss_planned": planned["expected_loss_after"] if planned else None,
         "expected_loss_after": after,
         "loss_avoided": before - after if before is not None and after is not None else None,
         "repriced_at": repriced["at"] if repriced else None,
+        "superseded_scenarios": [{"scenario_id": sid, "at": at} for sid, at in superseded.items()],
         "history": same,
     }
+
+
+def scoping_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
+    """What the case header shows of scoping (#5128): ``{verdict, score, bar, at, relevance}`` or ``None``.
+
+    The verdict from the newest ``Verdict scoping:`` note; the score and bar from the ``relevance``
+    event written with it, at the same instant (#5329): the analyst's structured figures, never the
+    note's wording. A verdict with no relevance record serves no figure. ``relevance`` is what the
+    relevance panel shows of that record (#5355, ``ctem_case_loop.relevance_explained``): the factors,
+    the qualifying rule, the decisive factor and the scorer; ``None`` without a record, its
+    ``factors`` ``None`` on a record written before they were. A read path: nothing is written.
+    """
+    from app.services import ctem_case_loop as loop
+
+    notes = [row for row in events if row.kind == "note" and row.at is not None and loop.scoping_verdict(row.reason)]
+    newest = max(notes, key=lambda row: _aware(row.at), default=None)
+    if newest is None:
+        return None
+    at = _aware(newest.at)
+    records = [row for row in events if row.kind == loop.RELEVANCE_KIND and row.at is not None and _aware(row.at) == at]
+    relevance = loop.relevance_of(records[-1].evidence) if records else None
+    headline = loop.scoping_headline(newest.reason, relevance)
+    if not headline:
+        return None
+    return {**headline, "at": at.isoformat(), "relevance": loop.relevance_explained(relevance)}
+
+
+def pir_quality(pir: Any) -> dict[str, Any]:
+    """The decisive PIR as the relevance panel names it (#5355): its name and the policy fields left empty.
+
+    ``missing`` lists ``question``, ``owner`` and ``review_cadence`` when the organization left them
+    empty: an input-quality flag the panel shows, never a change to the PIR. Pure.
+    """
+    missing = [name for name in ("question", "owner", "review_cadence") if not str(getattr(pir, name, "") or "").strip()]
+    return {"id": str(getattr(pir, "pir_id", "") or ""), "name": str(getattr(pir, "name", "") or ""), "missing": missing}
+
+
+async def with_scoping_pir(db: Any, body: dict[str, Any]) -> None:
+    """Name the decisive PIR of a case read's relevance and flag its empty policy fields (#5355).
+
+    Reads the stored PIR the relevance record names (``pir_id``) and writes ``pir_quality`` of it on
+    ``body.scoping.relevance.pir``; nothing when the record names no PIR or the PIR is not stored.
+    A read path: nothing is written to the database.
+    """
+    scoping = body.get("scoping")
+    relevance = scoping.get("relevance") if isinstance(scoping, dict) else None
+    pir_id = relevance.get("pir_id") if isinstance(relevance, dict) else None
+    if not pir_id:
+        return
+    from sqlalchemy import select
+
+    from app.models.organization_pir import OrganizationPir
+
+    row = (await db.execute(select(OrganizationPir).where(OrganizationPir.pir_id == pir_id).limit(1))).scalars().first()
+    if row is not None:
+        relevance["pir"] = pir_quality(row)
+
+
+def exposure_read_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
+    """What the agent read for the newest exposure verdict (#5355): ``{recorded, sources, unreadable, at}``.
+
+    The ``exposure_read`` event written with the newest ``Verdict scoping:`` note, at the same
+    instant. A verdict with no such record (a case scoped before #5355) serves ``recorded`` false and
+    empty lists: the panel says the sources were not recorded, never reads them from the note.
+    ``None`` before any scoping verdict. A read path: nothing is written.
+    """
+    from app.services import ctem_case_loop as loop
+
+    notes = [row for row in events if row.kind == "note" and row.at is not None and loop.scoping_verdict(row.reason)]
+    newest = max(notes, key=lambda row: _aware(row.at), default=None)
+    if newest is None:
+        return None
+    at = _aware(newest.at)
+    records = [
+        row for row in events if row.kind == loop.EXPOSURE_READ_KIND and row.at is not None and _aware(row.at) == at
+    ]
+    record = loop.exposure_read_of(records[-1].evidence) if records else None
+    if record is None:
+        return {"recorded": False, "sources": [], "unreadable": [], "at": at.isoformat()}
+    return {"recorded": True, **record, "at": at.isoformat()}
 
 
 def _data_context_for(events: Any) -> dict[str, Any] | None:
@@ -1827,9 +2045,12 @@ def threat_package_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     newest = max(packages, key=lambda row: row.at) if packages else None
     if newest is None or not newest.to_value:
         return None
+    from app.services.ctem_case_header_text import clean_header_text
+
     return {
         "grouping_id": newest.to_value,
-        "name": newest.reason,
+        # The threat by its name (#5284): never "CTEM threat package - ... (case <id>)".
+        "name": clean_header_text(newest.reason) or None,
         "url": newest.evidence,
         "coverage_id": newest.from_value,
         "at": newest.at.isoformat() if newest.at else None,
@@ -2032,7 +2253,10 @@ def hydrate(
     visible = [r for r in sorted(rows, key=lambda r: _rank(r, view)) if view.sees(_member_id(r))]
     restricted = len(rows) - len(visible)
     issues = [
-        _visible_issue(r, view.issues.get(_member_id(r)), view.signal_details.get(_member_id(r))) for r in visible
+        _closed_case_member(
+            _visible_issue(r, view.issues.get(_member_id(r)), view.signal_details.get(_member_id(r))), case.state
+        )
+        for r in visible
     ] + [{"restricted": True} for _ in range(restricted)]
     from app.services import ctem_case_assets as case_assets
     from app.services import ctem_case_owner
@@ -2062,6 +2286,10 @@ def hydrate(
         # The data behind the case's asset groups and the owner's confirmation (#3879).
         "data_context": _data_context_for(events),
         "threat_package": threat_package_for(events, view, sla_due_at=case.sla_due_at),
+        # The header's scoping verdict and relevance, read from the newest scoping note (#5128).
+        "scoping": scoping_of(events),
+        # What the agent read for that verdict, the Exposure tile's panel (#5355).
+        "exposure_read": exposure_read_of(events),
         "scenario": case_scenario.scenario_for(events, view, case.validations),
     }
 
@@ -2161,6 +2389,9 @@ def list_for_viewer(
     limit: int = 50,
     offset: int = 0,
     owner_group_ids: Iterable[str] = (),
+    asset_names: Iterable[str] | None = None,
+    open_only: bool = False,
+    owner_group_id: str | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """One page of the cases this viewer sees and their counts by state.
 
@@ -2173,11 +2404,18 @@ def list_for_viewer(
     trigger paths, ``none`` the cases with no visible signal (#2556); like *state*,
     it narrows the page, not the counts by state. *owner_user_id* also keeps the
     cases a team owns when *owner_group_ids* (that person's groups) holds the team (#2577).
+    *owner_group_id* keeps the cases that team owns (#5271).
     A demo case (#3475) is on the page when the caller listed it, never in the counts.
+    *asset_names* (#5204) keeps the cases one of whose visible issues names one of those assets: the cases of
+    an asset group, each case once, the counts included. *open_only* keeps every case not resolved; like
+    *state* it narrows the page, not the counts.
     """
     teams = {str(g) for g in owner_group_ids}
     if asset and asset.strip():
         cases = [(c, members) for c, members in cases if names_asset(members, view, asset)]
+    if asset_names is not None:
+        wanted = {" ".join(str(n).split()).casefold() for n in asset_names if str(n).strip()}
+        cases = [(c, members) for c, members in cases if names_any_asset(members, view, wanted)]
     if primary_asset and primary_asset.strip():
         cases = [(c, members) for c, members in cases if reaches_primary_asset(members, view, primary_asset)]
     rows = [s for s in (summary(c, members, view) for c, members in cases) if s is not None]
@@ -2189,8 +2427,13 @@ def list_for_viewer(
         counts[row["state"]] = counts.get(row["state"], 0) + 1
     if state:
         rows = [r for r in rows if r["state"] == state]
+    if open_only:
+        # The asset page's "Open cases" set: every case not resolved (a mitigated or accepted one stays watched).
+        rows = [r for r in rows if r["state"] != "resolved"]
     if owner_user_id:
         rows = [r for r in rows if r["owner_user_id"] == owner_user_id or r.get("owner_group_id") in teams]
+    if owner_group_id:
+        rows = [r for r in rows if r.get("owner_group_id") == owner_group_id]
     if priority:
         rows = [r for r in rows if r["priority"] == priority]
     if signal_type:
@@ -2270,6 +2513,17 @@ def names_asset(rows: list[CtemCaseIssue], view: ViewerView, asset: str) -> bool
     for row in visible_members(rows, view):
         issue = view.issues.get(_member_id(row))
         if issue is not None and any(" ".join(a.split()).casefold() == wanted for a in issue.assets):
+            return True
+    return False
+
+
+def names_any_asset(rows: list[CtemCaseIssue], view: ViewerView, wanted: set[str]) -> bool:
+    """Whether an issue of the case this viewer sees names one of *wanted* (folded names, #5204)."""
+    if not wanted:
+        return False
+    for row in visible_members(rows, view):
+        issue = view.issues.get(_member_id(row))
+        if issue is not None and any(" ".join(a.split()).casefold() in wanted for a in issue.assets):
             return True
     return False
 

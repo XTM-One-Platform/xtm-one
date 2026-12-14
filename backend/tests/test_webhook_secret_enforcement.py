@@ -183,6 +183,7 @@ def assignments_client(monkeypatch):
         id=uuid.uuid4(),
         user_id=fake_user.id,
         is_company_managed=False,
+        is_builtin=False,
         name="Agent",
     )
 
@@ -507,12 +508,14 @@ def test_empty_canonical_header_does_not_shadow_the_alias(monkeypatch):
     webhooks._verify_assignment_webhook_secret(b"{}", request, "s3cr3t")
 
 
-def test_opencti_token_header_still_accepted_for_compat(monkeypatch):
-    """The original spelling keeps working — existing senders must not break."""
+def test_the_former_opencti_token_header_is_refused(monkeypatch):
+    """No legacy: ``X-OpenCTI-Token`` is not read, the delivery is unsigned."""
     monkeypatch.setattr(webhooks.settings, "webhook_require_secret", False)
-    webhooks._verify_assignment_webhook_secret(
-        b"{}", _make_request({"X-OpenCTI-Token": "s3cr3t"}), "s3cr3t"
-    )
+    with pytest.raises(HTTPException) as ei:
+        webhooks._verify_assignment_webhook_secret(
+            b"{}", _make_request({"X-OpenCTI-Token": "s3cr3t"}), "s3cr3t"
+        )
+    assert ei.value.status_code == 401
 
 
 def test_bearer_authorization_accepts_the_raw_secret(monkeypatch):
@@ -622,7 +625,6 @@ def test_static_token_does_not_bypass_a_missing_secret(monkeypatch):
     [
         ("X-Webhook-Token", "caf\xe9"),
         ("X-Webhook-Secret", "caf\xe9"),
-        ("X-OpenCTI-Token", "caf\xe9"),
         ("Authorization", "Bearer caf\xe9"),
         ("X-Signature", "caf\xe9"),
     ],
@@ -892,7 +894,7 @@ def test_every_static_token_header_is_scrubbed_from_stored_payloads():
     """
     for header in (
         *webhooks._STATIC_TOKEN_HEADERS,
-        webhooks._OPENCTI_HEADER,
+        "X-OpenCTI-Token",  # not read any more, still scrubbed
         webhooks._OPENAEV_HEADER,
         webhooks.WIZ_TOKEN_HEADER,
     ):
@@ -1157,7 +1159,7 @@ async def test_builder_update_assignment_ensures_secret_on_trigger_edit(
     db = _BuilderSeqDb([])
     _builder_env(db, _make_viewer(user_id=caller_id))
 
-    async def _load_writable(_db, _uid, _assignment_uuid, *, action="modify", written=frozenset()):
+    async def _load_writable(_db, _uid, _assignment_uuid, *, action="modify", written=frozenset(), trigger_config=None):
         return assignment, agent, None
 
     monkeypatch.setattr(
@@ -1189,7 +1191,7 @@ async def test_builder_update_without_trigger_edit_never_flips_legacy(
     db = _BuilderSeqDb([])
     _builder_env(db, _make_viewer(user_id=caller_id))
 
-    async def _load_writable(_db, _uid, _assignment_uuid, *, action="modify", written=frozenset()):
+    async def _load_writable(_db, _uid, _assignment_uuid, *, action="modify", written=frozenset(), trigger_config=None):
         return assignment, agent, None
 
     monkeypatch.setattr(

@@ -29,7 +29,7 @@ from app.services import ctem_case_loop as case_loop
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import ctem_ticketing as tk
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_ctem_ticketing import FakeAdapter
 
@@ -96,20 +96,25 @@ async def _mobilized_case(session, *, severity: str = "P1", primary: bool = True
 
 
 def _declare(monkeypatch, organization_id: uuid.UUID, adapter: FakeAdapter) -> None:
-    """The organization context declares a ticketing target answered by *adapter*."""
-    row = type(
-        "V",
-        (),
-        {"organization_id": organization_id, "profile": {"ticketing": {"integration": "jira-int", "project": "ITS"}}},
-    )()
+    """The organization's Default ticket behaviour (#5258) is answered by *adapter*."""
+    from app.services import ctem_ticket_behaviors as tb
+
+    row = type("V", (), {"organization_id": organization_id})()
+    default = tb.Behavior(
+        id=tb.DEFAULT_ID, row_id=None, name=tb.DEFAULT_NAME, is_default=True, integration="jira-int", project="ITS"
+    )
 
     async def _current(db, organization_id=None):
         return row
 
-    async def _adapter(db, profile):
+    async def _load(db, org_id):
+        return tb.TicketBehaviors(default_behavior=default if org_id == organization_id else None)
+
+    async def _adapter(db, *, target=None, repository=""):
         return adapter
 
     monkeypatch.setattr(oc, "current_version", _current)
+    monkeypatch.setattr(tb, "load", _load)
     monkeypatch.setattr(tk, "adapter_for", _adapter)
 
 

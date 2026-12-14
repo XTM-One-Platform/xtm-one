@@ -5,7 +5,8 @@ import { EmailSignatureCard } from "./EmailSignatureCard";
 import { ToolsCard } from "./ToolsCard";
 import { EventTriggersCard } from "./EventTriggersCard";
 import { WebhooksCard } from "./WebhooksCard";
-import { webhooksCardShowsBlock } from "./webhooks-card-blocks";
+import { webhooksCardBlocks, webhooksCardShowsBlock } from "./webhooks-card-blocks";
+import { MANAGED_WEBHOOKS_KEY } from "./extra-config-value";
 import { WhatsAppPairingCard } from "./WhatsAppPairingCard";
 import { isWhatsAppGateway } from "./whatsapp-gateway";
 import { A2ACredentialCard, A2AExposedCard, A2AInboundReachabilityCard, A2AToolsCard, A2AUsageCard } from "./A2AProtocolCards";
@@ -52,7 +53,12 @@ export function ConfigTab({ integration, catalogEntry, canManage, isRegistration
   // is how a partner without discovery gets its list maintained.
   // An OpenAPI integration's client certificate has its own card in the API
   // Spec tab.
+  // The GitHub webhooks the platform created: the Webhooks card lists them
+  // for a manager of a connected integration, so the Configuration card only
+  // lists them where that card does not (UX round 1 B1 on #5214).
+  const webhookManagerListsHooks = webhooksCardBlocks(integration, catalogEntry, canManage).webhookManager;
   const hiddenExtraKeys = [
+    ...(webhookManagerListsHooks ? [MANAGED_WEBHOOKS_KEY] : []),
     ...(credentialCardOwnsClientId ? ["client_id"] : []),
     ...(a2aDirection === "outbound" ? ["card_urls", "card_url"] : []),
     ...(catalogEntry?.spec_import ? ["client_certificate"] : []),

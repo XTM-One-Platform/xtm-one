@@ -170,6 +170,7 @@ async def test_no_batch_is_claimed_without_time_to_record_one_delivery(monkeypat
         "retried": 0,
         "dead_lettered": 0,
         "coalesced": 0,
+        "absorbed": 0,
         "deferred": 0,
     }
     assert table.attempts == dict.fromkeys(range(3), 0)

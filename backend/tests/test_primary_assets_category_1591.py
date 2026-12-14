@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
-from app.services import organization_context_categories as cats
+from app.services.organization import categories as cats
 
 _VERSIONS = Path(__file__).resolve().parents[1] / "alembic" / "versions"
 

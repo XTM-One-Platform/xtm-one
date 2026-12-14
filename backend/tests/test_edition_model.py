@@ -369,6 +369,8 @@ def _xtm_info(validated: bool, **quotas) -> SimpleNamespace:
         license_by_configuration=False,
         license_customer="Test Customer" if validated else "invalid",
         license_type="standard" if validated else "trial",
+        license_start_date=now - timedelta(days=165),
+        license_global=True,
         license_expiration_date=now + timedelta(days=200),
         license_expired=False,
         license_expiration_prevention=False,
@@ -452,6 +454,21 @@ async def test_config_with_an_xtm_license(monkeypatch):
     assert (cfg.agentic_quotas.daily, cfg.agentic_quotas.monthly, cfg.agentic_quotas.yearly) == (500, 5000, 50000)
     assert cfg.xtm_license is not None and cfg.xtm_license.valid
     assert cfg.features.all_integrations and cfg.features.all_templates and cfg.features.ai_adoption
+
+
+@pytest.mark.asyncio
+async def test_config_serves_the_license_start_and_scope(monkeypatch):
+    """The Filigran Experience card shows when the license starts and whether it
+    covers every instance: both ride on ``xtm_license``, ISO 8601 for the date."""
+    cfg = await _config(monkeypatch, validated=True, has_ee=False)
+    assert cfg.xtm_license is not None
+    assert cfg.xtm_license.start is not None
+    assert datetime.fromisoformat(cfg.xtm_license.start) < datetime.fromisoformat(cfg.xtm_license.expiration)
+    assert cfg.xtm_license.license_global is True
+
+    without = await _config(monkeypatch, validated=False, has_ee=True)
+    assert without.xtm_license is not None
+    assert (without.xtm_license.start, without.xtm_license.license_global) == (None, False)
 
 
 @pytest.mark.asyncio

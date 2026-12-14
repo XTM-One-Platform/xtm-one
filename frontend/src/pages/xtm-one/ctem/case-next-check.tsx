@@ -12,6 +12,7 @@ import { CTEM_OPEN_CASE_STATES, type CtemCaseSummary } from "@/hooks/api/useCtem
 import { useFormatter } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { TruncatedText } from "@/components/ui/truncated-text";
+import { headerFullText, headerText } from "./case-header-text";
 
 type Translate = (id: string, values?: Record<string, string | number>) => string;
 type NextCheck = NonNullable<CtemCaseSummary["next_check"]>;
@@ -23,9 +24,16 @@ export function caseNextCheck(c: Pick<CtemCaseSummary, "state" | "next_check">):
   return c.next_check && c.next_check.due_at && OPEN_STATES.has(c.state) ? c.next_check : null;
 }
 
-/** "Next check {date}: {action}", or "Next check {date}" when the reminder names no step. */
-function caseNextCheckSentence(check: NextCheck, date: string, t_i18n: Translate): string {
-  return check.action ? t_i18n("Next check {date}: {action}", { date, action: check.action }) : t_i18n("Next check {date}", { date });
+/**
+ * "Next check {date}: {action}", or "Next check {date}" when the reminder names no step or an internal
+ * one. The step goes through the header guard (#5284): no id, no loop step, a long host list cut;
+ * `whole` keeps every host, for the tooltip of the cut line (UX r1 B1 on #5289).
+ */
+export function caseNextCheckSentence(check: NextCheck, date: string, t_i18n: Translate, whole = false): string {
+  const action = whole
+    ? headerFullText(check.action)
+    : headerText(check.action, (count) => t_i18n("and {count, plural, one {# more} other {# more}}", { count }));
+  return action ? t_i18n("Next check {date}: {action}", { date, action }) : t_i18n("Next check {date}", { date });
 }
 
 const DATE_TIME = { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" } as const;
@@ -40,7 +48,9 @@ export function CaseNextCheckLine({ c, className }: { c: Pick<CtemCaseSummary, "
   const { t_i18n, intl } = useFormatter();
   const check = caseNextCheck(c);
   if (!check) return null;
-  const sentence = caseNextCheckSentence(check, intl.formatDate(check.due_at, DATE_TIME), t_i18n);
+  const date = intl.formatDate(check.due_at, DATE_TIME);
+  const sentence = caseNextCheckSentence(check, date, t_i18n);
+  const full = caseNextCheckSentence(check, date, t_i18n, true);
   return (
     <span
       className={cn(
@@ -52,7 +62,7 @@ export function CaseNextCheckLine({ c, className }: { c: Pick<CtemCaseSummary, "
       data-after-sla={check.after_sla ? "true" : "false"}
     >
       <Icon name="clock" size={16} className="shrink-0" aria-hidden />
-      <TruncatedText text={sentence} />
+      <TruncatedText text={sentence} full={full} />
       {check.after_sla && (
         <span className="shrink-0 whitespace-nowrap" data-testid="ctem-case-next-check-after-sla">
           {t_i18n("after SLA (next check marker)")}
@@ -72,7 +82,7 @@ export function CaseNextCheckCell({ c }: { c: Pick<CtemCaseSummary, "state" | "n
   const { t_i18n, intl } = useFormatter();
   const check = caseNextCheck(c);
   if (!check) return null;
-  const sentence = caseNextCheckSentence(check, intl.formatDate(check.due_at, DATE_TIME), t_i18n);
+  const sentence = caseNextCheckSentence(check, intl.formatDate(check.due_at, DATE_TIME), t_i18n, true);
   const tip = check.after_sla ? `${sentence} ${t_i18n("(after the SLA due date)")}` : sentence;
   return (
     <span

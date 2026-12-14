@@ -15,7 +15,7 @@ import httpx
 import pytest
 
 from app.integrations.providers.opencti._common import _client
-from app.services import organization_context_import as imp
+from app.services.inventory import platform_import as imp
 
 BASE = "https://opencti.example"
 HEADERS = {"Authorization": "Bearer x"}

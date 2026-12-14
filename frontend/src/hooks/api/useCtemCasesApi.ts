@@ -11,7 +11,7 @@ import { api, notFoundIsOrdinary } from "@/lib/api";
 import { REFETCH_INTERVAL_SLOW, type CtemStageKey } from "@/lib/constants";
 import { isNetworkError, retryQuery } from "@/lib/query-outage-policy";
 import { saveBlobAs } from "@/lib/utils";
-import type { AssetCrypto } from "./useOrganizationAssetsApi";
+import type { AssetCrypto } from "./useInventoryApi";
 
 /**
  * The statuses of a case in lifecycle order (backend models/ctem_case.CASE_STATES, #1503): the
@@ -84,6 +84,8 @@ export interface CtemCaseSummary {
   state: CtemCaseState;
   state_since: string | null;
   owner_user_id: string | null;
+  /** The platform group owning the case as a team (#2577, by hand since #5246); `owner_user_id` is then null (#5271: one owner). */
+  owner_group_id?: string | null;
   due_at: string | null;
   accepted_reason: string | null;
   accepted_until: string | null;
@@ -333,6 +335,9 @@ export interface CtemCaseEvent {
   autonomy?: string;
   actor_type?: "person" | "agent" | "system";
   actor_name?: string | null;
+  /** #5355: an owner event's previous and new owner by name (a person or a team); absent on an older API. */
+  from_name?: string | null;
+  to_name?: string | null;
   headline?: string | null;
   refs?: { kind: "task" | "run" | "item"; id: string; full: boolean }[];
   /** A waiting gate: its later answer, null while it still waits. */
@@ -459,7 +464,7 @@ interface CtemDataContextNotMapped {
   labels: string[];
 }
 
-/** The newest suggestion recorded on the case (`ctem_data_context_loop.suggest`). */
+/** The newest suggestion recorded on the case (`ctem_data_context_loop.suggest`, read by the case sweep, #5473). */
 export interface CtemDataContextSuggestion {
   provider: string;
   groups: Record<string, CtemDataContextGroupSuggestion>;
@@ -492,11 +497,6 @@ export interface CtemCaseDataContext {
   confirmation: CtemDataContextConfirmation | null;
 }
 
-/** The answer of `POST /ctem-cases/{id}/data-context/suggest`. */
-export type CtemDataContextSuggestResult =
-  | ({ status: "suggested" | "nothing_mapped" } & CtemDataContextSuggestion)
-  | { status: "no_provider" | "not_applicable" | "error"; reason?: string };
-
 /**
  * The threat package the review step drafted for a case (CTEM-16-UI, #1115):
  * the OpenCTI Grouping and the security coverage requested on it. `restricted`
@@ -520,6 +520,10 @@ export interface CtemCaseScenario {
   techniques_total?: number | null;
   techniques_playable?: number | null;
   techniques_missing?: number | null;
+  /** #5355: each kind of untested technique apart; `techniques_missing` sums them. */
+  techniques_no_payload?: number | null;
+  techniques_disabled?: number | null;
+  techniques_incompatible?: number | null;
   playable?: boolean | null;
   playable_tests?: string | null;
   at?: string | null;
@@ -667,8 +671,102 @@ export interface CtemCaseAffectedAssets {
   not_affected_count?: number;
 }
 
+/** One factor the Threat Relevance Analyst scored (#5355): its fixed weight and a one-line reason. */
+export interface CtemRelevanceFactor {
+  name: "sector" | "region" | "software" | "primary_assets" | "pir" | "activity";
+  score: number;
+  weight: number;
+  applicable: boolean;
+  reason: string;
+}
+
+/** The rule that qualified a threat (#5355): score at the bar, PIR at the PIR bar, or exploited with exposure proven. */
+export type CtemRelevanceRule = "score_bar" | "pir_bar" | "exploited_exposed";
+
+/**
+ * What the relevance panel shows (#5355, backend ctem_case_loop.relevance_explained): the structured
+ * record written with the scoping verdict, never a note's words. `factors` null on a record written
+ * before they were.
+ */
+export interface CtemCaseRelevance {
+  relevant: boolean | null;
+  pir_score: number | null;
+  pir_bar: number | null;
+  rule: CtemRelevanceRule | null;
+  /** False when the platform derived the rule from the figures. */
+  rule_recorded: boolean;
+  factors: CtemRelevanceFactor[] | null;
+  /** The weighted sum of the applicable factors, one decimal. */
+  weighted_sum: number | null;
+  rounding: "half_up" | null;
+  /** Whether the recorded score is the weighted sum rounded. */
+  sum_matches: boolean;
+  decisive: CtemRelevanceFactor["name"] | null;
+  scorer: { agent_id: string | null; agent_name: string | null; run_id: string | null; at: string | null } | null;
+  pir_id: string | null;
+  /** The decisive PIR named, with the policy fields the organization left empty. */
+  pir: { id: string; name: string; missing: Array<"question" | "owner" | "review_cadence"> } | null;
+  /** CVEs a source linked to the threat by a name match alone, with the link's confidence. */
+  name_match_cves: Array<{ cve: string; confidence: number }>;
+}
+
+/** The scoping verdict the case header shows (#5128): read from the newest `Verdict scoping:` note, its figures from the relevance record (#5329). */
+interface CtemCaseScoping {
+  verdict: "proven affected" | "proven not affected" | "unproven";
+  /** The relevance score and bar the note states, null when it states none. */
+  score: number | null;
+  bar: number | null;
+  at: string;
+  /** Absent on an API older than #5355; null without a relevance record. */
+  relevance?: CtemCaseRelevance | null;
+}
+
+/** One source the agent read for its exposure verdict (#5355), as it wrote it. */
+interface CtemCaseExposureSource {
+  name: string;
+  /** When it was read (ISO-8601), null when not stated. */
+  read_at: string | null;
+  /** The period read ("30 days"), null when not stated. */
+  window: string | null;
+  result: string;
+}
+
+/**
+ * What the agent read for the newest exposure verdict (#5355, `exposure_read_of` in
+ * backend/app/services/ctem_cases_view.py): `recorded` false for a verdict written without it.
+ */
+export interface CtemCaseExposureRead {
+  recorded: boolean;
+  sources: CtemCaseExposureSource[];
+  unreadable: { name: string; reason: string }[];
+  at: string;
+}
+
+/** A detection rule the detection desk drafted on a case (backend ctem_cases_view.detection_rules_of, #5194). */
+export interface CtemCaseDetectionRule {
+  /** The detection gap it was drafted for. */
+  key: string | null;
+  /** What the rule detects, its title and technique, unique on the case: the artifact's name. */
+  filename: string;
+  /** The rule's own title (a Sigma `title:`), null when its text names none (#5363). */
+  title?: string | null;
+  /** The severity the rule declares (a Sigma `level:`), null when none. */
+  level?: string | null;
+  language: string | null;
+  text: string;
+  technique: string | null;
+  root_cause: string | null;
+  proposed_at: string | null;
+  /** The answer's outcome, null while the gap is open. */
+  outcome: string | null;
+}
+
 export interface CtemCaseDetail extends CtemCaseSummary {
   keys: string[];
+  /** #5151: the case owner cannot decide; its decision cards go down the fallback chain. Absent on an older API. */
+  owner_cannot_decide?: boolean;
+  /** #5151: an administrator set the case owner; the routing keeps it. Absent on an older API. */
+  owner_pinned?: boolean;
   /** The hosts its visible signals' evidence named that the inventory lacks, never in asset_count (#2890). */
   assets_not_in_inventory?: string[];
   /** How many more such hosts were counted past the server's caps, never listed (#2890). */
@@ -678,12 +776,20 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   /** The phases of the audit trail in CTEM order (#1490); absent on an API older than #1494. */
   phases?: CtemCasePhase[];
   current_phase?: string | null;
+  /** #5355: the agents that wrote to the case, most active first (the ones the viewer may see); absent on an older API. */
+  workers?: CtemCaseWorker[];
+  /** #5355: the one line of why of the owner (routing version, fallback, who set it); absent on an older API. */
+  owner_route?: CtemCaseOwnerRoute | null;
   /** Absent on an API older than #936. */
   exploitation?: CtemCaseExploitation[];
   /** Null before triage read it; absent on an API older than #1289. */
   attack_path?: CtemCaseAttackPath | null;
   /** Null when no plan is attached; absent on an API older than #1068. */
   treatment_plan?: CtemCaseTreatmentPlan | null;
+  /** The detection rules drafted on the case's detection gaps (#5194); absent on an older API. */
+  detection_rules?: CtemCaseDetectionRule[];
+  /** #5284: the detection gaps with no answer yet (techniques a simulated attack ran undetected); absent on an older API. */
+  detection_gaps_open?: number;
   /** Null while nothing is priced; absent on an API older than #3068. */
   risk?: CtemCaseRisk | null;
   /** Post-quantum cases only: null before any suggestion; absent on an API older than #3879. */
@@ -694,6 +800,10 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   threat_package?: CtemCaseThreatPackage | null;
   /** Null when no scenario is recorded; absent on an API older than #2468. */
   scenario?: CtemCaseScenario | null;
+  /** Null before scoping wrote a verdict; absent on an older API. */
+  scoping?: CtemCaseScoping | null;
+  /** What was read for that verdict (#5355): null before scoping wrote a verdict. */
+  exposure_read?: CtemCaseExposureRead | null;
   ticketing?: CtemTicketingTarget;
   /** Upgrade cases only: null when no asset runs the product; absent on an API older than #1252. */
   running_versions?: CtemCaseRunningVersions | null;
@@ -712,8 +822,21 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   owner_basis?: CtemCaseOwnerBasis | null;
   /** The other asset group owners who contribute (#2560); `group` is absent on an API older than #2571. */
   owner_contributors?: CtemCaseOwnerContributor[];
-  /** The platform group owning the case as a team (#2577), the owner being its lead; null when a person owns it. */
-  owner_group_id?: string | null;
+}
+
+/** An agent that wrote to a case (#5355), with how many events it wrote and when last. */
+interface CtemCaseWorker {
+  agent_id: string;
+  name: string;
+  events: number;
+  last_at: string | null;
+}
+
+/** How a case's owner was set (#5355): the routing version, whether it fell back, or the person who set it. */
+export interface CtemCaseOwnerRoute {
+  version: number | null;
+  fallback: boolean | null;
+  set_by: string | null;
 }
 
 /** The platform group owning a case as a team (#2577), carried on the routing basis. */
@@ -722,18 +845,25 @@ export interface CtemCaseOwnerTeam {
   name: string;
 }
 
-/** How a case's owner was found (backend ctem_case_owner.owner_details, #2571). */
+/**
+ * How a case's owner was found (backend ctem_case_owner.owner_details, #2571). `asset`: the owner
+ * set on the assets themselves (#5148); `primary_asset` is only read from cases routed before #5148.
+ */
 export type CtemCaseOwnerBasis =
   | { kind: "asset_group"; name: string; assets: number; affected: number | null; team?: CtemCaseOwnerTeam }
+  | { kind: "asset"; assets: number; affected: number | null; team?: CtemCaseOwnerTeam }
   | { kind: "primary_asset"; name: string; team?: CtemCaseOwnerTeam }
   | { kind: "default" }
   | { kind: "decider"; source: "decide_group" | "administrator"; candidates: number }
   | { kind: "kept" }
-  | { kind: "person" };
+  | { kind: "person"; team?: CtemCaseOwnerTeam }
+  /** #5355: a person gave the case to a team. */
+  | { kind: "team"; team_id: string | null };
 
-/** Another asset group owner of a case (#2560). */
+/** Another asset group owner of a case (#2560): a person (`user_id`) or a team (`group_id`, #5271). */
 export interface CtemCaseOwnerContributor {
-  user_id: string;
+  user_id?: string | null;
+  group_id?: string | null;
   group?: string | null;
 }
 
@@ -833,11 +963,15 @@ export interface CtemCaseList {
   freshness?: CtemCasesFreshness;
   /** The English label of each trigger path, in the trigger model's order (#2556): translated by its key. */
   signal_types?: Record<string, string>;
+  /** The teams the caller manages or belongs to (#5271): a case one of them owns is "Mine". */
+  my_team_ids?: string[];
 }
 
 export interface CtemCaseUpdate {
   state?: CtemCaseState;
   owner_user_id?: string;
+  /** A team (#5246): the case goes to that platform group alone, no person owner kept (#5271). */
+  owner_group_id?: string;
   clear_owner?: boolean;
   due_at?: string;
   reason?: string;
@@ -961,16 +1095,55 @@ export function useCtemCases(options?: {
   });
 }
 
-/** The cases on one asset (an issue the caller sees names it): the Inventory asset page (#1178). */
-export function useCtemCasesForAsset(asset: string | undefined) {
-  const name = asset?.trim() ?? "";
-  return useQuery<CtemCaseList>({
-    queryKey: ["ctem-cases", "asset", name],
-    queryFn: () => readAllCtemCases(`asset=${encodeURIComponent(name)}`),
-    enabled: name !== "",
+/** The open cases of one asset (by name) or of one asset group (by id), as the server pages and sorts them (#5204). */
+export interface CtemCasesScope {
+  asset?: string;
+  assetGroup?: string;
+}
+
+/** A page of a server-paged case table: the API's `total` counts the whole filtered read (#5204). */
+export type CtemCasePage = CtemCaseList & { total?: number };
+
+/** The search, sort and order of a server-paged case table. */
+export interface CtemCasesTableQuery {
+  q?: string;
+  sort?: string;
+  order?: "asc" | "desc";
+}
+
+function scopedCasesQuery(scope: CtemCasesScope, page: CtemCasesTableQuery): string {
+  const params = new URLSearchParams({ open_only: "true" });
+  if (scope.asset?.trim()) params.set("asset", scope.asset.trim());
+  if (scope.assetGroup) params.set("asset_group", scope.assetGroup);
+  if (page.q?.trim()) params.set("q", page.q.trim());
+  if (page.sort) {
+    params.set("sort", page.sort);
+    params.set("order", page.order ?? "asc");
+  }
+  return params.toString();
+}
+
+const scopeReady = (scope: CtemCasesScope) => Boolean(scope.asset?.trim() || scope.assetGroup);
+
+/**
+ * One page of the open cases on one asset (an issue the caller sees names it, #1178) or on any asset of an asset
+ * group, each case once (#5204): paged and sorted on the server, `total` the whole filtered set.
+ */
+export function useCtemCasesForAsset(scope: CtemCasesScope, page: CtemCasesTableQuery & { offset: number; limit: number }) {
+  const query = scopedCasesQuery(scope, page);
+  return useQuery<CtemCasePage>({
+    queryKey: ["ctem-cases", "scoped", query, page.offset, page.limit],
+    queryFn: () => api.get(`/ctem-cases?limit=${page.limit}&offset=${page.offset}&${query}`),
+    enabled: scopeReady(scope),
+    placeholderData: keepPreviousData,
     retry: ctemCasesRetry,
     throwOnError: false,
   });
+}
+
+/** Every open case of the scope, in the table's sort, read page by page: the CSV export (#5204). */
+export async function readEveryScopedCase(scope: CtemCasesScope, page: CtemCasesTableQuery): Promise<CtemCaseSummary[]> {
+  return (await readAllCtemCases(scopedCasesQuery(scope, page))).cases;
 }
 
 /** The cases one of whose issues reaches a primary asset: the primary asset page (#1980 S2). */
@@ -1254,21 +1427,6 @@ export function useUpdateCtemCase(id: string) {
   });
 }
 
-/**
- * Read the data-security platforms the caller sees and record the suggestion per asset group (#3879).
- * Read-only on the platform; nothing reaches OpenCRQ. The card draws every outcome inline.
- */
-export function useSuggestCtemCaseDataContext(id: string) {
-  const qc = useQueryClient();
-  return useMutation<CtemDataContextSuggestResult, Error, void>({
-    mutationFn: () => api.post(`/ctem-cases/${id}/data-context/suggest`, {}),
-    meta: { suppressGlobalErrorToast: true },
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["ctem-cases", "case", id] });
-    },
-  });
-}
-
 /** The owner confirms the data context: only then is it written to the case's OpenCRQ scenario (#3879). */
 export function useConfirmCtemCaseDataContext(id: string) {
   const qc = useQueryClient();
@@ -1288,6 +1446,22 @@ export function useRelinkCtemCaseTicket(id: string) {
   return useMutation<CtemCaseDetail, Error, { key?: string }>({
     mutationFn: (body) => api.post(`/ctem-cases/${id}/ticket/relink`, body),
     // The notice draws the refusal as the key field's error: no second, global toast (UX round 2 on #3180, B1).
+    meta: { suppressGlobalErrorToast: true },
+    onSuccess: (data) => {
+      qc.setQueryData(["ctem-cases", "case", id], data);
+      void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });
+    },
+  });
+}
+
+/**
+ * A person opens the case's ticket from the case page (#5149): at any open stage, no Mobilize decision, the
+ * Community Edition path. 422 `{code, message}` (`not_connected`, `not_opened`) when nothing was opened.
+ */
+export function useOpenCtemCaseTicket(id: string) {
+  const qc = useQueryClient();
+  return useMutation<CtemCaseDetail, Error, void>({
+    mutationFn: () => api.post(`/ctem-cases/${id}/ticket/open`, {}),
     meta: { suppressGlobalErrorToast: true },
     onSuccess: (data) => {
       qc.setQueryData(["ctem-cases", "case", id], data);
@@ -1418,6 +1592,29 @@ export function useCtemCaseOpening() {
     retry: ctemCasesRetry,
     // While cases open from the waiting signals the count falls: read it again every few seconds.
     refetchInterval: (query) => (query.state.data?.on && query.state.data.waiting > 0 ? 3000 : REFETCH_INTERVAL_SLOW),
+  });
+}
+
+/** The routing steps of a case owner (#4963), in order, then a person's choice and the rest. */
+export const CTEM_CASE_ROUTING_BASES = ["asset_group", "primary_asset", "default", "decider", "person", "other"] as const;
+export type CtemCaseRoutingBasis = (typeof CTEM_CASE_ROUTING_BASES)[number];
+
+/** How open cases get their owner (#4963): the default owner setting, its seed, the decide groups, the counts. */
+export interface CtemCaseRouting {
+  default_owner: string;
+  seed: string;
+  decide_groups: string[];
+  open: number;
+  counts: Record<CtemCaseRoutingBasis, number>;
+}
+
+/** GET /ctem-cases/routing, administrators only (#4963). */
+export function useCtemCaseRouting(enabled = true) {
+  return useQuery<CtemCaseRouting>({
+    queryKey: ["ctem-cases", "routing"],
+    queryFn: () => api.get("/ctem-cases/routing"),
+    retry: ctemCasesRetry,
+    enabled,
   });
 }
 

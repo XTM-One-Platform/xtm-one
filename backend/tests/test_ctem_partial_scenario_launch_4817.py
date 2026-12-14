@@ -127,7 +127,8 @@ def test_completion_ran_with_emulable_techniques_left_is_not_offered_again() -> 
     assert _recommended(out)["label"].startswith("Play the 16 playable techniques")
 
 
-def test_agent_completion_option_is_dropped_once_a_completion_ran() -> None:
+def test_agent_completion_option_is_kept_once_a_completion_ran() -> None:
+    # #5322: the agent has the liberty to complete again; only the stock completion is never re-added.
     found = _found({"techniques_total": 18, "techniques_playable": 16, "completion_ran": True})
     ask = {
         **_LAUNCH_ASK,
@@ -137,14 +138,17 @@ def test_agent_completion_option_is_dropped_once_a_completion_ran() -> None:
         ],
     }
     out = scenario_mod.complete_ask(ask, found, None, "APT-X")
-    assert "Complete the scenario first" not in _labels(out)
+    assert "Complete the scenario first" in _labels(out)
+    assert "Complete the scenario, then validate" not in _labels(out)
 
 
-def test_zero_of_18_is_the_not_playable_card_without_a_launch() -> None:
+def test_zero_of_18_is_the_not_playable_card_with_the_agent_launches_kept() -> None:
+    # #5322: validation is advice: the agent's launches stay, the completion is recommended first.
     found = _found({"techniques_total": 18, "techniques_playable": 0})
     out = scenario_mod.complete_ask(_LAUNCH_ASK, found, None, "APT-X")
     assert out["question"] == scenario_mod.NOT_PLAYABLE_QUESTION
-    assert not any(scenario_mod.option_intent(o) == "launch" for o in out["options"])
+    assert "Launch on the target groups" in _labels(out) and "Launch on the Windows sample" in _labels(out)
+    assert _recommended(out)["label"] == "Complete the scenario, then validate"
     assert str(out["context"]).startswith(scenario_mod.NOT_PLAYABLE_LEAD)
 
 
@@ -199,7 +203,9 @@ def test_partial_validation_names_the_untested_techniques_and_is_never_full() ->
     assert partial is not None
     assert partial["ids"] == ["T1003", "T1021.001"]
     assert partial["conclusive"] is False
-    assert "10 of 18 techniques played" in partial["note"] and "T1003" in partial["note"]
+    # #5432: no launch recorded, so the played set is unknown, never the scenario's playability.
+    assert "played set unknown" in partial["note"] and "10 of 18 techniques" in partial["note"]
+    assert "T1003" in partial["note"]
 
 
 def test_partial_validation_of_incompatible_only_keeps_the_result_and_names_them() -> None:

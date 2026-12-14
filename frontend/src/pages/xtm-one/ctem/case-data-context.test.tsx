@@ -1,14 +1,14 @@
 // The data context of a post-quantum case (#3879): suggested per asset group from
-// data-security labels with its evidence, confirmed by the owner before anything
-// reaches OpenCRQ; data stores that map to no asset are listed; nothing on other
-// cases; every refusal drawn inline.
+// the data-security sources with its evidence (read by the case sweep, #5473),
+// confirmed by the owner before anything reaches OpenCRQ; data stores that map
+// to no asset are listed; no section when there is nothing to read or decide.
 
 import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithProviders } from "@/testing/providers";
 import { api } from "@/lib/api";
 import type { CtemCaseDataContext } from "@/hooks/api/useCtemCasesApi";
-import { CaseDataContext, confirmRefusal, confirmedGroups, parseYears } from "./CaseDataContext";
+import { CaseDataContext, confirmRefusal, confirmedGroups, hasDataContextToShow, parseYears } from "./CaseDataContext";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
@@ -97,12 +97,30 @@ describe("CaseDataContext", () => {
     expect((screen.getByTestId("ctem-case-data-context-confirm") as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("says inline that no data-security platform is connected", async () => {
-    post.mockResolvedValue({ status: "no_provider", reason: "none" });
-    renderWithProviders(<CaseDataContext caseId="c1" remediationKind="migrate_cryptography" dataContext={null} />);
-    fireEvent.click(screen.getByTestId("ctem-case-data-context-suggest"));
-    expect(await screen.findByTestId("ctem-case-data-context-no_provider")).toBeInTheDocument();
-    expect(post).toHaveBeenCalledWith("/ctem-cases/c1/data-context/suggest", {});
+  it("draws no section and no read button before any read or when nothing mapped", () => {
+    const nothing: CtemCaseDataContext = { suggestion: { provider: "purview", groups: {}, not_mapped: [] }, confirmation: null };
+    for (const dataContext of [null, { suggestion: null, confirmation: null }, nothing]) {
+      renderWithProviders(<CaseDataContext caseId="c1" remediationKind="migrate_cryptography" dataContext={dataContext} />);
+      expect(screen.queryByTestId("ctem-case-data-context")).toBeNull();
+      cleanup();
+    }
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("explains the cause and the fix when only data stores not mapped are found", () => {
+    const onlyNotMapped: CtemCaseDataContext = { suggestion: { provider: "purview", groups: {}, not_mapped: [{ store: "orphan-bucket", labels: [] }] }, confirmation: null };
+    renderWithProviders(<CaseDataContext caseId="c1" remediationKind="migrate_cryptography" dataContext={onlyNotMapped} />);
+    expect(screen.getByTestId("ctem-case-data-context-not-mapped-help").textContent).toContain("asset inventory");
+    expect(screen.getByTestId("ctem-case-data-context-not-mapped").textContent).toContain("orphan-bucket");
+    cleanup();
+    renderWithProviders(<CaseDataContext caseId="c1" remediationKind="migrate_cryptography" dataContext={CONTEXT} />);
+    expect(screen.queryByTestId("ctem-case-data-context-not-mapped-help")).toBeNull();
+  });
+
+  it("has no manual read on the page: the platform reads the sources itself", () => {
+    renderWithProviders(<CaseDataContext caseId="c1" remediationKind="migrate_cryptography" dataContext={CONTEXT} />);
+    expect(screen.queryByTestId("ctem-case-data-context-suggest")).toBeNull();
+    expect(screen.getByTestId("ctem-case-data-context").textContent).not.toMatch(/label/i);
   });
 
   it("words a refused confirmation by its status, never the backend's note", () => {
@@ -121,6 +139,24 @@ describe("CaseDataContext", () => {
       />,
     );
     expect(screen.getByTestId("ctem-case-data-context-confirmed").textContent).toContain("10 years");
+  });
+});
+
+describe("hasDataContextToShow", () => {
+  const empty = { provider: "purview", groups: {}, not_mapped: [] };
+  it("shows a suggestion with a group, stores not mapped, or a confirmation", () => {
+    expect(hasDataContextToShow("migrate_cryptography", CONTEXT)).toBe(true);
+    expect(hasDataContextToShow("migrate_cryptography", { suggestion: { ...empty, not_mapped: [{ store: "s", labels: [] }] }, confirmation: null })).toBe(true);
+    expect(
+      hasDataContextToShow("migrate_cryptography", { suggestion: empty, confirmation: { scenario_id: "s", groups: [], inputs: { sensitivity_lifetime_years: 1, decryption_horizon_years: 1 } } }),
+    ).toBe(true);
+  });
+
+  it("hides no read, nothing mapped and every other kind of case", () => {
+    expect(hasDataContextToShow("migrate_cryptography", null)).toBe(false);
+    expect(hasDataContextToShow("migrate_cryptography", { suggestion: null, confirmation: null })).toBe(false);
+    expect(hasDataContextToShow("migrate_cryptography", { suggestion: empty, confirmation: null })).toBe(false);
+    expect(hasDataContextToShow("upgrade", CONTEXT)).toBe(false);
   });
 });
 

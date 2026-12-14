@@ -37,7 +37,6 @@ vi.mock("@/hooks/useBuiltinTools", () => ({
     offered: () => [],
     describe: (id: string) => ({ id, label: id, description: "", icon: () => null, known: true, agentOnly: false }),
     carries: (ids: readonly string[] | null | undefined, id: string) => (ids ?? []).includes(id),
-    canonicalIds: (ids: readonly string[] | null | undefined) => [...(ids ?? [])],
     isLoading: !state.registry.isReady && !state.registry.isError,
     isError: state.registry.isError,
     isReady: state.registry.isReady,

@@ -9,11 +9,11 @@ from typing import Any
 import httpx
 import pytest
 
-from app.services import organization_context_import as imp
-from app.services import organization_context_kubernetes as k8s
-from app.services.organization_asset_identity import BUILTIN_SOURCE_CLASSES
-from app.services.organization_context import AssetEntry
-from app.services.organization_context_sources import DISPLAY_NAMES
+from app.services.inventory import platform_import as imp
+from app.services.inventory.asset_identity import BUILTIN_SOURCE_CLASSES
+from app.services.inventory.connectors import kubernetes as k8s
+from app.services.inventory.sources import DISPLAY_NAMES
+from app.services.organization.profile import AssetEntry
 
 HOST = "k8s.example.com"
 TOKEN = f"https://{HOST}:6443||||sa-token"
@@ -138,7 +138,7 @@ def test_split_image() -> None:
 
 
 def test_cloud_resource_id_matches_the_azure_and_gcp_row_keys() -> None:
-    from app.services.organization_asset_identity import normalize_identifier
+    from app.services.inventory.asset_identity import normalize_identifier
 
     # The Azure source keys a VM by its ARM id (Resource Graph ``id``), the GCP source by its
     # Cloud Asset ``name``: the node's providerID must normalise to the same identifier.

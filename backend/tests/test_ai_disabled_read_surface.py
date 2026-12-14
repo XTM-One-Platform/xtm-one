@@ -445,9 +445,18 @@ _EXEMPT_PLATFORM_ADMINISTRATION = {
     "save_organization_context",
     # The field-scoped save of that profile (#1738): the same hand save, its fields alone.
     "patch_organization_context",
-    # Restoring fields of a past version of that profile (#1473): the same hand
-    # save, with the same checks; stored data reaching no model.
-    "restore_organization_context_version",
+    # The signals, exposure policy and cases settings on their own paths (#5251): the same hand save
+    # of stored settings, one domain at a time; no model involved, editable with AI off.
+    "save_signals_settings",
+    "save_exposure_policy_settings",
+    "save_cases_settings",
+    # The ticket behaviours of the cases (#5258): an administrator adding, saving or deleting one
+    # team's stored ticket target and sync fields, and reading the Jira fields and users its dialog
+    # offers; stored configuration and a ticketing read, no model involved, editable with AI off.
+    "create_ticket_behavior",
+    "update_ticket_behavior",
+    "delete_ticket_behavior",
+    "ticket_behavior_sync_options",
     # Settings > Organization (#11533): the platform default of the organization
     # summary cascade; a stored switch reaching no model, editable with AI off.
     "save_organization_context_injection",
@@ -457,12 +466,12 @@ _EXEMPT_PLATFORM_ADMINISTRATION = {
     # Assets and exposure from a CSV (#11543): an administrator previewing or
     # saving stored asset rows of that profile; no model involved.
     "import_organization_assets",
-    # The draft of that profile from OpenCTI, OpenAEV and OpenCRQ (#8987): the
-    # platforms' data mapped to fields, no model involved, nothing saved.
-    "draft_organization_context",
     # The import of one profile section from one platform (#11780): the platform's
     # rows mapped to fields and saved, no preview step (#3923); no model involved.
     "apply_organization_import",
+    # The same import started in the background (#5216): the job runs the same read and save, no model involved.
+    "start_organization_import",
+    "retry_organization_import",
     # The scheduled syncs of that import (#11913): an administrator saving,
     # changing, deleting or running a stored schedule; no model involved.
     "create_organization_sync",
@@ -504,22 +513,19 @@ _EXEMPT_PLATFORM_ADMINISTRATION = {
     "delete_asset_group",
     "set_primary_asset_asset_links",
     "restore_asset_changes",
-    # A change proposed from chat for that profile (#9484 S-a2): an
-    # administrator accepting or rejecting a stored proposal. Accepted fields are
-    # saved as the next version, accepted organizations created with monitoring
-    # off; no model involved, so it stays decidable with AI off.
-    "decide_organization_context_proposal",
-    # The first-login organization setup proposal (#9173, S3): an administrator
-    # answering it once (set up now, later, dismiss). A stored flag reaching no
-    # model; with AI off the profile form it opens stays editable.
-    "answer_setup_prompt",
-    # The guided setup's step progress (#1087, CTEM-33): a done or skipped mark per
-    # step, stored on the settings row; it reaches no model and enables nothing (the
+    # The owner of an asset or an asset group, a user or a group (#5150), and
+    # the same write addressed by the inventory's asset id (#5152).
+    "set_asset_owner",
+    "set_canonical_asset_owner",
+    # The suggested owners table's bulk action (#5393): one owner set on, or a dismiss or
+    # restore of, several suggestions at once; stored rows an administrator writes, no model.
+    "unresolved_asset_owners_bulk",
+    # The guided CTEM loop setup's step progress (#1087, CTEM-33; under /fleets since #5187): a done or
+    # skipped mark per step, stored on the settings row; it reaches no model and enables nothing (the
     # fleet enable step goes through enable_fleet_automations, which is gated).
-    "record_setup_step",
-    # Settings > Platform "Reset onboarding": an administrator clearing that stored
-    # answer and progress so the setup is proposed again; it reaches no model.
-    "reset_setup_prompt",
+    "record_ctem_loop_setup_step",
+    # Settings > Platform "Reset onboarding": an administrator clearing that stored progress; no model.
+    "reset_ctem_loop_setup",
     # Settings > Organization, tracked organizations (#9157): an administrator
     # adding, editing, archiving an organization or saving its profile. Stored
     # company data reaching no model; monitoring stays off.
@@ -958,6 +964,11 @@ _EXEMPT_READ_IN_POST = {
     # assets the given identifiers name - no model, nothing written. A POST
     # only because up to 200 identifiers do not fit a query string.
     "lookup_canonical_assets",
+    # The effective owners of up to 500 assets of the inventory page (#5150):
+    # a read, the ids do not fit a query string.
+    "effective_asset_owners",
+    # The owners set on up to 500 asset groups of the list page (#5310): a read.
+    "asset_group_owners",
     # The secret picker's check of one vault reference: it reads the
     # secret on the server and answers whether it can be read, nothing written.
     "check_reference",
@@ -1192,6 +1203,12 @@ _EXEMPT_OWN_DATA_HOUSEKEEPING = {
     # sharing it. Same ownership boundary as the deletes — your data stays
     # yours, the platform's AI content freezes.
     "update_conversation",
+    # A person's own edit of a chat artifact saved as its next version
+    # (#5194): a file write by the file's or conversation's owner, no model call.
+    "save_artifact_revision",
+    # Who may open a chat artifact (#5194, slice 8): a grant write by the
+    # conversation's owner or an admin, as a deck's or a video's, no model call.
+    "update_artifact_sharing",
     # The embedded chat's rename / file of its own conversation: a thin
     # delegate of `update_conversation`, owner-only, no model call.
     "update_platform_chat_session",

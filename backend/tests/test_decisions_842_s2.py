@@ -148,7 +148,7 @@ def test_every_bell_kind_route_matches_a_frontend_route():
     source = Path(feed.__file__).read_text(encoding="utf-8")
     assert "/operations/executions/{" not in source and "/tasks/work-items/{" not in source
     assert "/flows/library/{" not in source
-    waiting = {"hitl", "flow_hitl", "work_item_waiting", "run_action_request"}
+    waiting = {"decision", "run_action_request"}
     assert waiting <= set(NOTIFICATION_KINDS)
     for route in (links.run_link(RID), links.work_item_link(RID), links.flow_run_link(RID, RID)):
         assert _resolves(route, patterns), route

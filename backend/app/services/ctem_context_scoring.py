@@ -5,7 +5,7 @@
 The quantitative score of a stage (``ctem_scoring.score_stage``) reads the
 connected modules' metrics alone. The qualitative score says how far that
 score holds for THIS organization, from the organization context saved in
-Settings (``services/organization_context.py``, the only source of company
+Settings (``services/organization/profile.py``, the only source of company
 context). Pure: no I/O, so the endpoint applies it to a cached payload too.
 
 Formula (documented in the PR and pinned by ``tests/test_ctem_context_scoring.py``):
@@ -42,7 +42,7 @@ STAGE_CONTEXT_FIELDS: dict[str, tuple[str, ...]] = {
     "discovery": ("pir_ids", "sector", "regions"),
     "prioritization": ("software", "primary_assets", "pir_ids"),
     "validation": ("primary_assets", "software"),
-    "remediation": ("primary_assets", "risk_appetite.approval_threshold", "ticketing"),
+    "remediation": ("primary_assets", "risk_appetite.approval_threshold"),
 }
 
 #: Every field a stage reads, in contract order, for the "partial" notice.

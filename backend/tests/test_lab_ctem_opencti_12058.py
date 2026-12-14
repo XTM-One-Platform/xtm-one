@@ -126,8 +126,8 @@ def test_the_seed_writes_through_opencti_then_checks_the_live_funnel():
 def test_the_seed_runs_after_the_registration_and_saves_the_stack():
     seed = _lab_source("seed_entities")
     assert seed.index("seed_live_opencti(token, base)") < seed.index("seed_ctem_opencti(token, base)")
-    assert seed.index("seed_org_ai_draft_stub(token, base)") < seed.index("seed_ctem_opencti(token, base)")
-    assert "lab_switch('LAB_CTEM_OPENCTI', LAB_CTEM_OPENCTI_STATES)" in _lab_source("seed_org_ai_draft_stub")
+    assert seed.index("seed_org_profile(token, base)") < seed.index("seed_ctem_opencti(token, base)")
+    assert "lab_switch('LAB_CTEM_OPENCTI', LAB_CTEM_OPENCTI_STATES)" in _lab_source("seed_org_profile")
     assert "'LAB_CTEM_OPENCTI'" in _lab_source("seeds_ctem_large_facts")
 
 

@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { screen, within } from "@testing-library/react";
 
 import { renderWithProviders } from "@/testing/providers";
-import type { AssetCrypto } from "@/hooks/api/useOrganizationAssetsApi";
+import type { AssetCrypto } from "@/hooks/api/useInventoryApi";
 import { AssetCryptoSection } from "./AssetCryptoSection";
 import { componentName } from "./asset-crypto";
 

@@ -10,10 +10,10 @@ from typing import Any
 
 import pytest
 
-from app.services import organization_asset_identity as ident
-from app.services import organization_context_import as imp
-from app.services import organization_context_opencrq_assets as crq
-from app.services.organization_context import AssetEntry
+from app.services.inventory import asset_identity as ident
+from app.services.inventory import platform_import as imp
+from app.services.inventory.connectors import opencrq_assets as crq
+from app.services.organization.profile import AssetEntry
 
 DATA = Path(__file__).parent / "data" / "opencrq"
 

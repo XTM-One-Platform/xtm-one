@@ -55,7 +55,6 @@ from app.api.v1.binding_access import (
 )
 from app.api.v1.helpers import (
     ENTITY_LIST_SCOPE_DESCRIPTION,
-    LIST_OWNERSHIP_SEGMENTS,
     EntityListScope,
     assert_writable_agent,
     assert_writable_assignment,
@@ -81,7 +80,6 @@ from app.api.v1.helpers import (
     run_answerable_filter,
     run_transcript_readable,
     run_visible_filter,
-    validate_run_ownership,
     webhook_secret_visible,
     without_hidden_parent,
 )
@@ -155,7 +153,7 @@ from app.services.audit import log_audit
 from app.services.capabilities import require_capability
 from app.services.chat_approval_resume import record_approval_decision, record_refused_decision
 from app.services.element_scope import normalize_scope_enforcement
-from app.services.organization_context_categories import checked_for_api as _checked_org_categories
+from app.services.organization.categories import checked_for_api as _checked_org_categories
 from app.services.visibility import SegmentCounts, Visibility, segment_counts
 from app.services.wait_settings import checked_wait_policy_override
 
@@ -353,21 +351,16 @@ def _filtered_runs_query(
     matches the run-detail / descendants / respond / dismiss / followup
     endpoints, which would otherwise 404 on a run that the list had surfaced.
 
-    The ``ownership`` filter splits that visible set by the *run owner*:
+    The ``ownership`` filter (the internal value ``resolve_list_ownership``
+    maps a ``?vis=`` segment to) splits that visible set by the *run owner*:
     ``"mine"`` = runs whose ``user_id`` is me (including company-managed runs I
-    own or triggered), ``"shared"``/``"company_managed"`` = company-managed runs
-    owned by someone else (or anonymous), and the default (``"all"``) = the union
-    of both. The ``?vis=`` segments (``resolve_list_ownership``) arrive as
-    ``"company"`` (the same set as ``"shared"``: company-managed, not mine) and
-    ``"shared_only"`` (shared with me, not company-managed): empty for
-    assignment runs, whose visible set is own + company-managed only. The
-    buckets are a disjoint partition so an agent owner sees their own
-    company-managed agent's runs under "My Runs" (and the dashboard Live
-    Activity), while other users still find them only under "Shared"/"All".
-
-    An unknown ``ownership`` is a 422 (``validate_run_ownership``): it used to
-    fall through every branch and drop the filter, which for the bulk delete
-    widened a "delete all matching" to every visible matching run.
+    own or triggered), ``"company"`` = company-managed runs owned by someone
+    else (or anonymous), ``"shared_only"`` (shared with me, not
+    company-managed) is empty for assignment runs, whose visible set is own +
+    company-managed only, and ``None`` = the union. The buckets are a disjoint
+    partition so an agent owner sees their own company-managed agent's runs
+    under "Mine" (and the dashboard Live Activity), while other users find
+    them under "Company"/"All". Any other value is a programming error.
 
     ``scope="all"`` (``EntityListScope``) lifts the ``"all"`` bucket to every
     run for an admin: the Activity tab of an agent or an assignment, whose runs
@@ -384,8 +377,8 @@ def _filtered_runs_query(
     (#9310, ``dev-docs/roi-outcomes.md`` section 4), on top of the rest: it
     only narrows the ``fleet`` population, never selects another one.
     """
-    if ownership not in LIST_OWNERSHIP_SEGMENTS:
-        ownership = validate_run_ownership(ownership)
+    if ownership not in (None, "mine", "shared_only", "company"):
+        raise ValueError(f"Unknown ownership filter `{ownership}`")
     query = (
         select(AssignmentRun)
         .join(Agent, AssignmentRun.agent_id == Agent.id, isouter=True)
@@ -409,8 +402,8 @@ def _filtered_runs_query(
         # a group-shared agent stays private to its owner (see above), so no
         # assignment run is ever in it.
         query = query.where(false())
-    elif ownership in ("shared", "company_managed", "company"):
-        # "shared"/"company_managed" = company-managed runs NOT attributed to me
+    elif ownership == "company":
+        # "company" = company-managed runs NOT attributed to me
         # (owned/triggered by someone else, or anonymous). My own company-managed
         # runs live under "mine". A NULL ``user_id`` (anonymous-triggered) counts
         # as "not mine". Group-shared agent runs are deliberately excluded — they
@@ -698,7 +691,16 @@ async def create_assignment(
     # company-managed agents require admin, group-shared agents require
     # ``config`` permission. Without this check the API silently bypassed
     # what the UI enforced.
-    assert_writable_agent(agent, user, user_group_ids, action="add an assignment to")
+    # A built-in agent takes the operator's own assignments (#5350, slice 3): marked
+    # ``operator_added`` below, kept by the seed, never under a seeded name.
+    from app.services.builtin_overrides import operator_assignment_name_error
+
+    assert_writable_agent(
+        agent, user, user_group_ids, action="add an assignment to", allow_builtin=bool(agent.is_builtin)
+    )
+    operator_added = bool(agent.is_builtin)
+    if operator_added and (name_err := operator_assignment_name_error(agent, body.name)):
+        raise HTTPException(status_code=409, detail=name_err)
     await assert_tool_source_additions_allowed(
         db,
         user=user,
@@ -795,6 +797,7 @@ async def create_assignment(
         # company-managed); visibility is driven by ``is_company_managed``.
         user_id=agent.user_id,
         is_company_managed=agent.is_company_managed,
+        operator_added=operator_added,
         run_as_user_id=run_as_user_id,
         # Persist the per-user fan-out + run-visibility flags on create too, so the
         # create and update APIs stay consistent (these were previously only
@@ -824,7 +827,6 @@ async def create_assignment(
             body.integration_element_enforcement, body.integration_element_bindings
         ),
         channel_config=body.channel_config,
-        use_knowledge_bases=body.use_knowledge_bases,
         # Empty read selection is normalized to NULL (= inherit all agent KBs);
         # there is no "read nothing" state.
         read_knowledge_base_ids=body.read_knowledge_base_ids or None,
@@ -832,12 +834,6 @@ async def create_assignment(
         # Runner refinement keeps the None-vs-[] distinction: None = inherit the
         # agent's runners, [] = explicitly none, subset = refine.
         runner_ids=body.runner_ids,
-        write_knowledge_base_enabled=body.write_knowledge_base_enabled,
-        target_knowledge_base_id=(
-            uuid.UUID(body.target_knowledge_base_id)
-            if body.target_knowledge_base_id
-            else None
-        ),
         ai_label=body.ai_label,
         ai_label_prompt=body.ai_label_prompt,
         notify_on_complete=body.notify_on_complete,
@@ -886,13 +882,13 @@ async def create_assignment(
     db.add(assignment)
     # Smart default: a work_item-trigger assignment is its agent's inbox
     # worker, which almost always needs to manage its queue (close / claim /
-    # list / create). Auto-enable the ``work_items`` built-in tool on the agent
+    # list / create). Auto-enable the ``coordination`` built-in group on the agent
     # so it can actually close items, etc. Added once here (not forced on every
     # save), so it can be unchecked later if the agent only relays.
     if body.trigger_type == "work_item":
         _bt_ids = list(agent.builtin_tool_ids or [])
-        if "work_items" not in _bt_ids:
-            agent.builtin_tool_ids = [*_bt_ids, "work_items"]
+        if "coordination" not in _bt_ids:
+            agent.builtin_tool_ids = [*_bt_ids, "coordination"]
     await db.flush()
     await log_audit(
         db,
@@ -1027,7 +1023,6 @@ async def list_all_runs(
     search: str | None = None,
     notifications: bool = False,
     digests: bool = False,
-    ownership: str | None = None,
     vis: str | None = None,
     agent_id: str | None = None,
     agent_ids: list[str] | None = Query(None, description=_AGENT_IDS_DESCRIPTION),
@@ -1054,11 +1049,7 @@ async def list_all_runs(
       - digests: if true, return only digest-worthy runs (completed with a
         summary on a assignment that has show_in_digest enabled)
       - vis: mine | shared | company | all, the list pages' segment
-        (``resolve_list_ownership``); wins over ``ownership``
-      - ownership: [DEPRECATED] "mine" for runs attributed to me (own +
-        company-managed runs I own or triggered), "shared"/"company_managed"
-        for company-managed runs owned by others, omit (or "all") for both
-        (own + all company-managed); any other value is a 422
+        (``resolve_list_ownership``); omitted is all, any other value a 422
       - agent_id: filter by a specific agent ID
       - agent_ids: only the runs of these agents (an entity's Activity tab);
         present but empty matches nothing
@@ -1074,7 +1065,7 @@ async def list_all_runs(
     """
     # Before the A2A scope lookup, which can reach the database: a bad filter
     # is the caller's error, answered the same way on every variant.
-    ownership = resolve_list_ownership(vis, ownership)
+    ownership = resolve_list_ownership(vis)
     run_agent_ids = parse_run_agent_ids(agent_ids)
     a2a_client_ids, a2a_provider = await _a2a_scope_for(db, user, a2a_integration_id)
     if await _hides_parent_filter(db, parent_run_id, user):
@@ -1220,7 +1211,6 @@ async def count_runs(
     search: str | None = None,
     notifications: bool = False,
     digests: bool = False,
-    ownership: str | None = None,
     vis: str | None = None,
     agent_id: str | None = None,
     agent_ids: list[str] | None = Query(None, description=_AGENT_IDS_DESCRIPTION),
@@ -1241,7 +1231,7 @@ async def count_runs(
     """
     # Before the A2A scope lookup, which can reach the database: a bad filter
     # is the caller's error, answered the same way on every variant.
-    ownership = resolve_list_ownership(vis, ownership)
+    ownership = resolve_list_ownership(vis)
     run_agent_ids = parse_run_agent_ids(agent_ids)
     a2a_client_ids, a2a_provider = await _a2a_scope_for(db, user, a2a_integration_id)
     if await _hides_parent_filter(db, parent_run_id, user):
@@ -1302,7 +1292,7 @@ async def run_segment_counts(
             search=search,
             notifications=notifications,
             digests=digests,
-            ownership=resolve_list_ownership(segment, None),
+            ownership=resolve_list_ownership(segment),
             agent_id=agent_id,
             agent_ids=run_agent_ids,
             assignment_id=assignment_id,
@@ -1321,7 +1311,6 @@ async def run_segment_counts(
 @router.get("/runs/status-counts", response_model=RunStatusCountsResponse)
 async def run_status_counts(
     search: str | None = None,
-    ownership: str | None = None,
     vis: str | None = None,
     agent_id: str | None = None,
     agent_ids: list[str] | None = Query(None, description=_AGENT_IDS_DESCRIPTION),
@@ -1341,7 +1330,7 @@ async def run_status_counts(
     A status with no run is absent. Declared before ``GET /runs/{run_id}`` so the
     literal wins the match.
     """
-    ownership = resolve_list_ownership(vis, ownership)
+    ownership = resolve_list_ownership(vis)
     run_agent_ids = parse_run_agent_ids(agent_ids)
     a2a_client_ids, a2a_provider = await _a2a_scope_for(db, user, a2a_integration_id)
     if await _hides_parent_filter(db, parent_run_id, user):
@@ -2036,7 +2025,7 @@ async def bulk_delete_runs(
             search=body.search,
             notifications=body.notifications,
             digests=body.digests,
-            ownership=resolve_list_ownership(body.vis, body.ownership),
+            ownership=resolve_list_ownership(body.vis),
             agent_id=body.agent_id,
             parent_run_id=None,
             scope=body.scope,
@@ -2454,7 +2443,7 @@ async def _locked_run(db, run_id: uuid.UUID):
         await db.execute(
             select(AssignmentRun)
             .where(AssignmentRun.id == run_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             # Or the identity map returns the copy loaded before the lock,
             # which a body naming the same run twice hits on its second pass.
             .execution_options(populate_existing=True)
@@ -3123,7 +3112,7 @@ async def answer_paused_run(
     result = await db.execute(
         select(AssignmentRun)
         .where(AssignmentRun.id == run_id)
-        .with_for_update()
+        .with_for_update(key_share=True)
     )
     run = result.scalar_one_or_none()
     if not run:
@@ -3276,7 +3265,7 @@ async def dismiss_run(
     result = await db.execute(
         select(AssignmentRun)
         .where(AssignmentRun.id == parse_path_id(run_id, not_found_detail="Run not found"))
-        .with_for_update()
+        .with_for_update(key_share=True)
     )
     run = result.scalar_one_or_none()
     if not run:
@@ -4056,6 +4045,84 @@ async def get_assignment(
     )
 
 
+@router.get("/{assignment_id}/override")
+async def get_assignment_override(
+    assignment_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """The operator overrides of a seeded built-in assignment (#5350).
+
+    Per overridable field: the seeded value, the override when one is set, and the
+    effective value the runs use. ``overridable`` false on any other assignment.
+    """
+    from app.services.builtin_overrides import is_seeded_assignment, load_override, override_view
+
+    user_group_ids = [] if user.is_admin else await get_user_group_ids(db, user.id)
+    assignment = await get_user_assignment(db, user.id, assignment_id, user_group_ids, is_admin=user.is_admin)
+    agent_row = (await db.execute(select(Agent).where(Agent.id == assignment.agent_id))).scalar_one_or_none()
+    if agent_row is None or not is_seeded_assignment(agent_row, assignment):
+        return {"overridable": False, "fields": {}}
+    row = await load_override(db, str(agent_row.slug), assignment.name)
+    return {
+        "overridable": True,
+        "fields": override_view(agent_row, assignment, dict(row.overrides or {}) if row else {}),
+        "updated_at": row.updated_at.isoformat() if row else None,
+    }
+
+
+@router.delete("/{assignment_id}/override/{field}")
+async def reset_assignment_override(
+    assignment_id: str,
+    field: str,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+) -> dict[str, Any]:
+    """Reset one override of a seeded built-in assignment to its seeded value (#5350); ``*`` resets all."""
+    from app.services.builtin_overrides import (
+        OVERRIDE_NAMES,
+        OverrideError,
+        is_seeded_assignment,
+        load_override,
+        override_view,
+        write_override,
+    )
+
+    user_group_ids = await get_user_group_ids(db, user.id)
+    assignment = await get_user_assignment(db, user.id, assignment_id, user_group_ids, is_admin=user.is_admin)
+    agent_row = (await db.execute(select(Agent).where(Agent.id == assignment.agent_id))).scalar_one_or_none()
+    if agent_row is None or not is_seeded_assignment(agent_row, assignment):
+        raise HTTPException(status_code=404, detail="This assignment has no built-in override.")
+    assert_writable_assignment(assignment, agent_row, user, user_group_ids, action="edit", allow_builtin=True)
+    fields = sorted(OVERRIDE_NAMES) if field == "*" else [field]
+    try:
+        stored = await write_override(
+            db, agent=agent_row, assignment=assignment, values={}, reset=fields, user_id=user.id
+        )
+    except OverrideError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    await log_audit(
+        db,
+        user=user,
+        action="override_reset",
+        entity_type="assignment",
+        entity_id=assignment.id,
+        entity_name=assignment.name,
+        summary=f"Reset built-in assignment '{assignment.name}' to its seeded value: {', '.join(fields)}",
+        details={"agent_slug": agent_row.slug, "reset": fields, "stored": stored},
+        request=request,
+    )
+    await db.commit()
+    row = await load_override(db, str(agent_row.slug), assignment.name)
+    return {
+        "overridable": True,
+        "fields": override_view(agent_row, assignment, dict(row.overrides or {}) if row else {}),
+        "updated_at": row.updated_at.isoformat() if row else None,
+    }
+
+
 def _builtin_allowed_or_422(value):
     """``builtin_allowed_tools`` normalised, or a 422 naming the valid functions."""
     from app.services.builtin_allowed_tools import (
@@ -4078,6 +4145,32 @@ async def _gate_fleet_or_422(db: AsyncSession, check: object) -> None:
         raise HTTPException(status_code=422, detail=refusal)
 
 
+async def _builtin_override_values(
+    agent_row: Agent, assignment: Assignment, body: UpdateAssignmentRequest
+) -> dict[str, Any]:
+    """The operator overrides an update of a seeded built-in assignment writes (#5350), canonical.
+
+    Empty for any other assignment. A refused value is a 422 before any write.
+    """
+    from app.services.builtin_overrides import (
+        ASSIGNMENT_OVERRIDE_FIELDS,
+        OverrideError,
+        is_seeded_assignment,
+        normalize_overrides,
+        override_only_trigger_change,
+    )
+
+    if not is_seeded_assignment(agent_row, assignment):
+        return {}
+    raw = {f: getattr(body, f) for f in ASSIGNMENT_OVERRIDE_FIELDS if f in body.model_fields_set}
+    if "trigger_config" in body.model_fields_set and body.trigger_config is not None:
+        raw.update(override_only_trigger_change(assignment.trigger_config, body.trigger_config) or {})
+    try:
+        return normalize_overrides(raw, trigger_type=assignment.trigger_type)
+    except OverrideError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 #: Fields ``update_assignment`` copies verbatim when the body sets them.
 _UPDATE_LOOP_FIELDS: tuple[str, ...] = (
     "name",
@@ -4094,14 +4187,12 @@ _UPDATE_LOOP_FIELDS: tuple[str, ...] = (
     "builtin_allowed_tools",
     "integration_element_bindings",
     "integration_element_enforcement",
-    "use_knowledge_bases",
     "read_knowledge_base_ids",
     "write_knowledge_base_ids",
     # Runner refinement: None (inherit) / [] (none) / subset all pass through
     # via setattr — no []→None normalization (unlike read KBs), because []
     # means "no runners" here.
     "runner_ids",
-    "write_knowledge_base_enabled",
     "ai_label",
     "ai_label_prompt",
     "notify_on_complete",
@@ -4168,8 +4259,27 @@ async def update_assignment(
         user,
         user_group_ids,
         action="edit",
-        allow_builtin=builtin_assignment_write_allowed(agent_row, assignment, body.model_fields_set),
+        allow_builtin=builtin_assignment_write_allowed(
+            agent_row, assignment, body.model_fields_set, trigger_config=body.trigger_config
+        ),
     )
+    if agent_row.is_builtin and "name" in body.model_fields_set and body.name != assignment.name:
+        # An operator's assignment never takes a seeded name (#5350): the seed would adopt it.
+        from app.services.builtin_overrides import operator_assignment_name_error
+
+        if name_err := operator_assignment_name_error(agent_row, body.name):
+            raise HTTPException(status_code=409, detail=name_err)
+    # A seeded assignment of a built-in agent keeps the operator's execution
+    # settings apart from its seeded row, so a boot never reverts them (#5350).
+    override_values = await _builtin_override_values(agent_row, assignment, body)
+    if (
+        override_values
+        and "trigger_config" in body.model_fields_set
+        and isinstance(body.trigger_config, dict)
+        and isinstance(assignment.trigger_config, dict)
+    ):
+        # The seeded trigger is kept whole: only the override keys sent change.
+        body.trigger_config = {**assignment.trigger_config, **body.trigger_config}
     if "tool_sources" in body.model_fields_set:
         await assert_tool_source_additions_allowed(
             db,
@@ -4352,8 +4462,8 @@ async def update_assignment(
     # so a deliberate uncheck sticks.
     if _trigger_type_edited and assignment.trigger_type == "work_item":
         _bt_ids = list(agent_row.builtin_tool_ids or [])
-        if "work_items" not in _bt_ids:
-            agent_row.builtin_tool_ids = [*_bt_ids, "work_items"]
+        if "coordination" not in _bt_ids:
+            agent_row.builtin_tool_ids = [*_bt_ids, "coordination"]
 
     # channel_config accepts null as meaningful (null = inherit from agent)
     if "channel_config" in body.model_fields_set:
@@ -4398,14 +4508,6 @@ async def update_assignment(
                     assignment.integration_bindings or agent_row.integration_bindings
                 ),
             )
-
-    # Handle target_knowledge_base_id separately (UUID conversion + allow clearing)
-    if "target_knowledge_base_id" in body.model_fields_set:
-        assignment.target_knowledge_base_id = (
-            uuid.UUID(body.target_knowledge_base_id)
-            if body.target_knowledge_base_id
-            else None
-        )
 
     # Normalize an empty read selection to NULL — read has no "none" state, an
     # empty list always means "inherit all agent KBs". This keeps the column
@@ -4473,6 +4575,24 @@ async def update_assignment(
             db, assignment=assignment, user=user, request=request
         )
 
+    if override_values:
+        from app.services.builtin_overrides import write_override
+
+        stored_override = await write_override(
+            db, agent=agent_row, assignment=assignment, values=override_values, user_id=user.id
+        )
+        await log_audit(
+            db,
+            user=user,
+            action="override",
+            entity_type="assignment",
+            entity_id=assignment.id,
+            entity_name=assignment.name,
+            summary=f"Overrode built-in assignment '{assignment.name}': {', '.join(sorted(override_values))}",
+            details={"agent_slug": agent_row.slug, "set": override_values, "stored": stored_override},
+            request=request,
+        )
+
     await db.flush()
     await db.refresh(assignment)
     await log_audit(
@@ -4525,8 +4645,16 @@ async def delete_assignment(
     if not agent_row_del:
         raise HTTPException(status_code=404, detail="Parent agent not found")
     # Consolidated gate (built-in + company-managed admin + group permission).
+    # An operator's own assignment on a built-in agent is theirs to delete (#5350).
+    from app.services.builtin_overrides import is_operator_assignment
+
     assert_writable_assignment(
-        assignment, agent_row_del, user, user_group_ids, action="delete"
+        assignment,
+        agent_row_del,
+        user,
+        user_group_ids,
+        action="delete",
+        allow_builtin=is_operator_assignment(agent_row_del, assignment),
     )
     await log_audit(
         db,
@@ -4869,14 +4997,9 @@ def _to_response(
         integration_element_bindings=w.integration_element_bindings,
         integration_element_enforcement=w.integration_element_enforcement,
         channel_config=w.channel_config,
-        use_knowledge_bases=w.use_knowledge_bases,
         read_knowledge_base_ids=w.read_knowledge_base_ids,
         write_knowledge_base_ids=w.write_knowledge_base_ids,
         runner_ids=w.runner_ids,
-        write_knowledge_base_enabled=w.write_knowledge_base_enabled,
-        target_knowledge_base_id=(
-            str(w.target_knowledge_base_id) if w.target_knowledge_base_id else None
-        ),
         ai_label=w.ai_label,
         ai_label_prompt=w.ai_label_prompt,
         notify_on_complete=w.notify_on_complete,

@@ -22,6 +22,7 @@ import logging
 import time
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any
 
 from prometheus_client import Gauge
@@ -66,6 +67,16 @@ FRESH_SHARE = 0.25
 #: deletes), so an OpenAEV result never waits behind 300k OpenCTI creates; a share it leaves unused goes back
 #: to the backlog.
 OTHER_SHARE = 0.2
+#: #5235: the retry lane. Up to RETRY_SHARE of each batch (at least one row) goes to the oldest deliveries that
+#: already spent an attempt. The backlog reads the fewest attempts first (#4152), so on ctem.one a retried
+#: delivery waited behind every fresh 0-attempt row of a steady backlog, for days; the lane takes it oldest
+#: first while a slow delivery still never heads a whole batch.
+RETRY_SHARE = 0.1
+#: #5235: a delivery whose recording raised or timed out is held out of every claim for this long (its
+#: ``claimed_until`` set ahead by ``_retry``), so the retry lane never takes it again in the next batch of the
+#: same pass: a transient failure (a DB connect timeout) does not burn its attempts within seconds, and a slow
+#: delivery costs its 5 s at most once per backoff, not once per batch.
+RETRY_BACKOFF_SECONDS = 60.0
 #: #4280: the per-delivery recording time the claim is sized with until one is measured (seconds).
 INITIAL_RECORD_SECONDS = 0.1
 #: #4280: the running mean of the recording time, measured by the drain (exponential, weight of a new value).
@@ -89,7 +100,15 @@ def drain_workers() -> int:
 
 
 def _counts() -> dict[str, int]:
-    return {"recorded": 0, "recorded_noop": 0, "retried": 0, "dead_lettered": 0, "coalesced": 0, "deferred": 0}
+    return {
+        "recorded": 0,
+        "recorded_noop": 0,
+        "retried": 0,
+        "dead_lettered": 0,
+        "coalesced": 0,
+        "absorbed": 0,
+        "deferred": 0,
+    }
 
 
 def settles_as_noop(provider: str, event_key: str, payload: Any, integration_id: str | None, *, verified: bool) -> bool:
@@ -210,6 +229,10 @@ async def record(
         await ctem_openaev_events.stamp_reachability_assertion(
             event_key, payload, integration_id=str(integration_id), verified=verified
         )
+        # #5318: a degraded scenario's inject targets, so its regression resolves on them.
+        await ctem_openaev_events.stamp_scenario_targets(
+            event_key, payload, integration_id=str(integration_id), verified=verified
+        )
         # #3208: a finding's host, IP and assets, so the scope gate resolves it on them.
         await ctem_openaev_events.stamp_finding_facts(
             event_key, payload, integration_id=str(integration_id), verified=verified
@@ -265,7 +288,7 @@ def tracked_named(source_state: Any, payload: Mapping[str, Any]) -> list[str]:
     Read from the organizations the source's path 11 trigger resolved at provisioning
     (internal and standard ids, ``opencti_trigger_provisioning._organization_scope``).
     """
-    from app.services.organization_events import named_organizations
+    from app.services.organization.events import named_organizations
 
     paths = source_state.get("paths") if isinstance(source_state, dict) else None
     sub = paths.get(_THIRD_PARTY_PATH) if isinstance(paths, dict) else None
@@ -471,6 +494,45 @@ def add_record_seconds(steps: Mapping[str, float]) -> None:
         phases[key] = phases.get(key, 0.0) + max(0.0, float(seconds))
 
 
+#: #4671: the prefix of the CPU seconds a pass spent in the threads of the CPU lane, per work (:func:`add_lane_cpu`).
+LANE_CPU_PREFIX = "lane cpu."
+
+
+def add_lane_cpu(work: str, seconds: float) -> None:
+    """#4671: add the CPU seconds a CPU-lane thread spent on *work* to the pass under way; no-op outside one.
+
+    The record steps are wall time summed over the workers: on a worker whose CPU is saturated every
+    step inflates with whatever else runs (``gate resolve`` did not move on ctem.one after #5003 while
+    the process spent 13 to 14.5 s of CPU a 16 s pass). The CPU a thread itself spent is exact.
+    """
+    phases = _PASS_PHASES.get()
+    if phases is None:
+        return
+    key = LANE_CPU_PREFIX + work
+    phases[key] = phases.get(key, 0.0) + max(0.0, float(seconds))
+
+
+def cpu_split(cpu: float, loop_cpu: float, phases: Mapping[str, float]) -> str:
+    """#4671: who spent the process CPU of a pass: the event loop thread, each work of the CPU lane, the rest. Pure.
+
+    ``other`` is what neither the loop thread nor a lane thread spent: other threads (``to_thread`` work
+    outside the lane, the drivers' threads) and the web or scheduler tasks of the same process.
+    """
+    lane = sorted(
+        (
+            (name[len(LANE_CPU_PREFIX) :], seconds)
+            for name, seconds in phases.items()
+            if name.startswith(LANE_CPU_PREFIX)
+        ),
+        key=lambda work: -work[1],
+    )
+    other = max(0.0, cpu - loop_cpu - sum(seconds for _, seconds in lane))
+    parts = [f"loop {loop_cpu:.1f}s"]
+    parts += [f"lane {name} {seconds:.1f}s" for name, seconds in lane]
+    parts.append(f"other {other:.1f}s")
+    return ", ".join(parts)
+
+
 def phase_line(
     phases: Mapping[str, float],
     counts: Mapping[str, int],
@@ -478,13 +540,15 @@ def phase_line(
     workers: int,
     wall: float,
     cpu: float | None = None,
+    loop_cpu: float | None = None,
 ) -> str:
     """#4671: one pass's phases as the log reads them: seconds summed over its workers, and per recording.
 
     What a pass spends where, so the recordings a pass settles are read against what it spent on
     claiming, folding, recording and deleting (the per-delivery cost of #4671 item 4). The steps
     of the record phase (:func:`record_step`) follow, largest first, and *cpu*, the process CPU
-    seconds the pass spanned: near *wall*, the worker's CPU, not a wait, bounds the drain. Pure.
+    seconds the pass spanned: near *wall*, the worker's CPU, not a wait, bounds the drain. With
+    *loop_cpu*, the CPU seconds of the event loop thread, that CPU is split (:func:`cpu_split`). Pure.
     """
     parts = ", ".join(f"{name} {phases.get(name, 0.0):.2f}s" for name in PASS_PHASES)
     recorded = int(counts.get("recorded", 0) or 0) + int(counts.get("retried", 0) or 0)
@@ -502,6 +566,8 @@ def phase_line(
         line += "; record steps: " + ", ".join(f"{name} {seconds:.2f}s" for name, seconds in steps)
     if cpu is not None:
         line += f"; process CPU {cpu:.1f}s"
+        if loop_cpu is not None:
+            line += f" ({cpu_split(cpu, loop_cpu, phases)})"
     return line
 
 
@@ -569,6 +635,9 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
         batch, folded = fold_signals(batch)
         batch, same_object = coalesce(batch)
         folded.extend(same_object)
+        # #4671: and the backlog's waiting deliveries of the batch's signals, absorbed into this batch's one.
+        batch, absorbed = await absorb_waiting(batch)
+        counts["absorbed"] = absorbed
         # #4280: and across the backlog: a row whose object has a later update waiting is folded into it.
         superseded = await _superseded(batch)
         # #4888: a signal's row whose signal has a later delivery waiting gives it its versions and is folded.
@@ -599,7 +668,14 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
                 await _give_back(list(unsettled))
                 unsettled.clear()
                 break
-            if await _record_row(row, counts):
+            try:
+                recorded = await _record_row(row, counts)
+            except Exception:
+                # #5235: a write that failed around one row (a DB connect timeout on its retry) fails that row
+                # only: it keeps its attempts and gets its lease back with the rest, the batch goes on.
+                logger.warning("CTEM signal inbox: delivery %s not settled, left for its lease", row[0], exc_info=True)
+                continue
+            if recorded:
                 settled.append(row[0])
             unsettled.remove(row[0])
         lap = _lap(phases, "record", lap)
@@ -610,9 +686,91 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
         if settled or unsettled:
             await asyncio.shield(_settle_cut_batch(list(settled), list(unsettled)))
         raise
-    await _delete_many(settled)
+    try:
+        await _delete_many(settled)
+        # #5235: the rows whose settling failed (left in ``unsettled`` by the loop) get their lease back.
+        if unsettled:
+            await _give_back(list(unsettled))
+    except Exception:
+        # #5235: never fails the drain's worker group; a recorded row left behind records again past its lease.
+        logger.warning("CTEM signal inbox: batch of %d rows not settled", len(settled), exc_info=True)
     _lap(phases, "settle", lap)
     return counts
+
+
+#: #4671: waiting deliveries one batch absorbs into its software signals at most (:func:`absorb_waiting`):
+#: one NVD import delivers one ``has`` link per affected version (9,833 for one Chrome CVE on ctem.one,
+#: 11 Dec 2026), so the backlog holds thousands of deliveries of a few signals; a recording costs about
+#: 1.2 s of a CPU-bound worker, an absorbed delivery a read of its payload.
+ABSORB_ROWS_MAX = 2000
+
+
+async def absorb_waiting(
+    batch: list[tuple[Any, ...]], *, now: datetime | None = None
+) -> tuple[list[tuple[Any, ...]], int]:
+    """#4671: the waiting deliveries of the batch's software signals folded into the batch's row of each signal.
+
+    One read on ``ix_ctem_signal_inbox_object_key`` takes up to :data:`ABSORB_ROWS_MAX` live waiting
+    rows keyed on a signal the batch records (:func:`signal_key`), ``SKIP LOCKED``; in the same
+    transaction the batch's row of each signal is written with their versions (:func:`with_folded`)
+    and they are deleted. So nothing is lost: the versions travel in a stored payload a retry reads
+    again, and the signal records once a batch for thousands of deliveries instead of once each. A
+    row of another drain's batch or under a live lease is left alone. Answers the batch with the
+    payloads written and the count absorbed. Never raises: a failed read or write absorbs nothing.
+    """
+    keyed: dict[str, int] = {}
+    for index, row in enumerate(batch):
+        key = signal_key(row[1], str(row[2]), row[3], row[4])
+        if key is not None:
+            keyed[key] = index
+    if not keyed:
+        return batch, 0
+    from app.core.database import async_session
+    from app.models.ctem_signal_inbox import CtemSignalInbox as Row
+    from app.services.ctem_scope_gate_store import run_in_cpu_lane
+
+    at = now or datetime.now(UTC)
+    own = [row[0] for row in batch]
+    out = list(batch)
+    try:
+        async with async_session() as db:
+            waiting = (
+                await db.execute(
+                    select(Row.id, Row.provider, Row.integration_id, Row.event_key, Row.payload, Row.object_key)
+                    .where(
+                        Row.object_key.in_(list(keyed)),
+                        Row.dead_lettered_at.is_(None),
+                        or_(Row.claimed_until.is_(None), Row.claimed_until < at),
+                        Row.id.not_in(own),
+                    )
+                    .order_by(Row.created_at)
+                    .limit(ABSORB_ROWS_MAX)
+                    .with_for_update(of=Row, skip_locked=True)
+                )
+            ).all()
+            if not waiting:
+                return batch, 0
+            groups: dict[int, list[tuple[Any, ...]]] = {}
+            for found in waiting:
+                into = keyed.get(found.object_key or "")
+                if into is not None:
+                    groups.setdefault(into, []).append(
+                        (found.id, found.provider, str(found.integration_id), found.event_key, found.payload)
+                    )
+            absorbed: list[Any] = []
+            for into, rows in groups.items():
+                mine = out[into]
+                merged = await run_in_cpu_lane(partial(with_folded, mine[4], rows))
+                await db.execute(update(Row).where(Row.id == mine[0]).values(payload=merged))
+                out[into] = (*mine[:4], merged, *mine[5:])
+                absorbed.extend(row[0] for row in rows)
+            if absorbed:
+                await db.execute(delete(Row).where(Row.id.in_(absorbed)))
+            await db.commit()
+    except Exception:
+        logger.warning("CTEM signal inbox: waiting deliveries of the batch's signals not absorbed", exc_info=True)
+        return batch, 0
+    return out, len(absorbed)
 
 
 async def _settle_cut_batch(settled: list[Any], unsettled: list[Any]) -> None:
@@ -726,9 +884,11 @@ async def claim(db: Any, limit: int, *, now: datetime | None = None) -> list[Any
     deliveries accepted in the last :data:`FRESH_WINDOW_SECONDS`, newest first, up to
     :data:`FRESH_SHARE` of *limit* (at least one); the other-kinds lane (#4973) the oldest deliveries
     that are not OpenCTI creates, up to :data:`OTHER_SHARE` of *limit* (at least one), on the partial
-    index ``ix_ctem_signal_inbox_claim_other``; the backlog fills the rest by the fewest attempts,
-    then the oldest, so a lane's unused share is never lost. Every read is ``FOR UPDATE SKIP LOCKED``;
-    the lease is written in the same transaction, the caller commits. ``attempts`` is never moved here.
+    index ``ix_ctem_signal_inbox_claim_other``; the retry lane (#5235) the oldest deliveries that already
+    spent an attempt, up to :data:`RETRY_SHARE` of *limit* (at least one); the backlog fills the rest by
+    the fewest attempts, then the oldest, so a lane's unused share is never lost. Every read is
+    ``FOR UPDATE SKIP LOCKED``; the lease is written in the same transaction, the caller commits.
+    ``attempts`` is never moved here.
     """
     from sqlalchemy import text
 
@@ -761,6 +921,19 @@ async def claim(db: Any, limit: int, *, now: datetime | None = None) -> list[Any
             .where(*live, text(OTHER_KINDS_WHERE))
             .order_by(Row.attempts, Row.created_at)
             .limit(min(limit - len(rows), max(1, int(limit * OTHER_SHARE))))
+            .with_for_update(skip_locked=True)
+        )
+        if taken:
+            statement = statement.where(Row.id.not_in(taken))
+        rows.extend(row for row in (await db.execute(statement)).scalars().all() if row.id not in taken)
+    if len(rows) < limit:
+        # #5235: the retry lane, oldest first: a retried delivery is never starved behind the 0-attempt backlog.
+        taken = [row.id for row in rows]
+        statement = (
+            select(Row)
+            .where(*live, Row.attempts > 0)
+            .order_by(Row.created_at)
+            .limit(min(limit - len(rows), max(1, int(limit * RETRY_SHARE))))
             .with_for_update(skip_locked=True)
         )
         if taken:
@@ -877,15 +1050,23 @@ async def drain_within(
     phases = _phases()
     token = _PASS_PHASES.set(phases)
     try:
-        return await _drain_pass(limit, stop, started, totals, phases, time.process_time())
+        return await _drain_pass(limit, stop, started, totals, phases, (time.process_time(), time.thread_time()))
     finally:
         _PASS_PHASES.reset(token)
 
 
 async def _drain_pass(
-    limit: int, stop: float, started: float, totals: dict[str, int], phases: dict[str, float], cpu_started: float
+    limit: int,
+    stop: float,
+    started: float,
+    totals: dict[str, int],
+    phases: dict[str, float],
+    cpu_started: tuple[float, float],
 ) -> dict[str, int]:
-    """The body of :func:`drain_within`, its phases bound to the context."""
+    """The body of :func:`drain_within`, its phases bound to the context.
+
+    *cpu_started*: the process CPU and the CPU of this (the event loop's) thread when the pass began.
+    """
     from app.services.ctem_scope_gate_store import local_record_time_gate, shared_reads
 
     # #4152: each delivery records in its own session, so the scope gate rebuilt the organization's
@@ -915,7 +1096,8 @@ async def _drain_pass(
                 totals,
                 workers=workers,
                 wall=time.monotonic() - started,
-                cpu=time.process_time() - cpu_started,
+                cpu=time.process_time() - cpu_started[0],
+                loop_cpu=time.thread_time() - cpu_started[1],
             ),
         )
     return totals
@@ -924,10 +1106,18 @@ async def _drain_pass(
 async def _drain_worker(limit: int, stop: float, totals: dict[str, int]) -> None:
     """One drain worker: batch after batch until the inbox is empty, only retries are left or *stop* passed."""
     while True:
-        counts = await drain(limit, deadline=stop)
+        try:
+            counts = await drain(limit, deadline=stop)
+        except Exception:
+            # #5235: one DB connect timeout (the claim's session) ends this worker alone, never the pass's
+            # TaskGroup: the other workers go on, the rows of a failed claim keep their lease and attempts.
+            logger.warning("CTEM signal inbox: drain worker stopped on an error", exc_info=True)
+            return
         for key, value in counts.items():
             totals[key] = totals.get(key, 0) + value
-        handled = sum(counts.get(key, 0) for key in ("recorded", "recorded_noop", "dead_lettered", "coalesced"))
+        handled = sum(
+            counts.get(key, 0) for key in ("recorded", "recorded_noop", "dead_lettered", "coalesced", "absorbed")
+        )
         # Empty, or only retries left (a batch that recorded nothing): wait for the next pass.
         if handled == 0 or counts.get("deferred") or time.monotonic() >= stop:
             return
@@ -1219,7 +1409,8 @@ async def _give_back(row_ids: list[Any]) -> None:
 
 
 async def _retry(row_id: Any, error: str) -> None:
-    """#4280: a recording that raised or timed out: one attempt spent, the lease released, the error kept."""
+    """#4280: a recording that raised or timed out: one attempt spent, the error kept; #5235: the row is
+    held out of the claim for :data:`RETRY_BACKOFF_SECONDS` (``claimed_until`` ahead), never claimable at once."""
     from app.core.database import async_session
     from app.models.ctem_signal_inbox import CtemSignalInbox
 
@@ -1229,7 +1420,7 @@ async def _retry(row_id: Any, error: str) -> None:
             .where(CtemSignalInbox.id == row_id)
             .values(
                 attempts=CtemSignalInbox.attempts + 1,
-                claimed_until=None,
+                claimed_until=datetime.now(UTC) + timedelta(seconds=RETRY_BACKOFF_SECONDS),
                 last_error=(error or "")[:LAST_ERROR_MAX] or None,
             )
         )

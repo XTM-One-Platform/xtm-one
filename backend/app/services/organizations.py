@@ -4,7 +4,7 @@
 
 Design: ``dev-docs/ctem-fleets.md`` section 9.2. The primary organization
 holds the full profile contract of section 6
-(``services/organization_context.OrganizationProfile``); a tracked
+(``services/organization/profile.OrganizationProfile``); a tracked
 organization (a provider, a customer, a partner, a subsidiary) holds a
 smaller one, :class:`TrackedOrganizationProfile`: its sector, its regions,
 the services it supplies to or consumes from the primary, and the internal
@@ -19,20 +19,27 @@ this module provisions or meters anything.
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization import ORGANIZATION_CRITICALITIES, ORGANIZATION_RELATIONSHIPS, Organization
-from app.models.organization_context import OrganizationContextVersion
-from app.services import organization_context as org_context
+from app.models.organization_profile import OrganizationProfileRecord
+from app.services.organization import profile as org_context
 
-#: The argument of ``get_organization_context`` that lists the tracked organizations.
+#: The argument of ``get_organization`` that lists the tracked organizations.
 EVERY_ORGANIZATION = "*"
+
+#: The name the primary organization is created with when nothing names it yet (#5043): an
+#: administrator renames it in Settings; the organization context stays optional.
+DEFAULT_PRIMARY_NAME = "My organization"
+
+logger = logging.getLogger(__name__)
 
 _Strict = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -45,7 +52,14 @@ class TrackedService(BaseModel):
     direction: Literal["supplies", "consumes"] = "supplies"
     #: Names of the primary's primary assets this service supports.
     primary_assets: list[str] = Field(default_factory=list, max_length=50)
-    opencrq_asset_id: str = Field(default="", max_length=100)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _saved_opencrq_id(cls, data: Any) -> Any:
+        """A service saved before #5263 named an OpenCRQ asset no reader used: the key is dropped."""
+        if isinstance(data, dict) and "opencrq_asset_id" in data:
+            data = {k: v for k, v in data.items() if k != "opencrq_asset_id"}
+        return data
 
 
 class TrackedOrganizationProfile(BaseModel):
@@ -114,12 +128,89 @@ async def get_primary(db: AsyncSession) -> Organization | None:
 
 
 async def ensure_primary(db: AsyncSession, *, name: str = "") -> Organization:
-    """The primary organization, created on first use (a fresh install has none)."""
+    """The primary organization, created on first use (a fresh install has none).
+
+    Idempotent across replicas (#5043): the insert runs in a savepoint and a concurrent
+    creator's row (the partial unique index ``uq_organizations_one_primary``) is read back.
+    """
+    from sqlalchemy.exc import IntegrityError
+
     primary = await get_primary(db)
     if primary is not None:
         return primary
-    primary = Organization(name=(name or "").strip()[:200] or "Primary", role="primary", criticality="critical")
-    db.add(primary)
+    created = Organization(
+        name=(name or "").strip()[:200] or DEFAULT_PRIMARY_NAME, role="primary", criticality="critical"
+    )
+    try:
+        async with db.begin_nested():
+            db.add(created)
+            await db.flush()
+    except IntegrityError:
+        primary = await get_primary(db)
+        if primary is None:
+            raise
+        return primary
+    # #5258: the Default ticket behaviour is seeded with the organization, empty (no ticket until set).
+    from app.services.ctem_ticket_behaviors import ensure_default
+
+    async with db.begin_nested():
+        await ensure_default(db, created.id)
+    return created
+
+
+async def primary_for_signal(db: AsyncSession, source: str) -> Organization | None:
+    """The primary organization a signal, finding or case write belongs to, created when missing (#5043).
+
+    The organization context is optional (#5020), so a platform nobody configured still
+    records what its integrations deliver. ``None`` only when the row can neither be read
+    nor created; the caller's *source* and the reason are logged as a warning, never dropped
+    silently.
+    """
+    try:
+        primary = await get_primary(db)
+        if primary is not None:
+            return primary
+        primary = await ensure_primary(db)
+        logger.info("Primary organization created on the first write of %s (#5043)", source)
+        return primary
+    except Exception as exc:
+        from app.core.utils import format_exception_message
+
+        logger.warning(
+            "No primary organization for %s: %s; the delivery is not recorded", source, format_exception_message(exc)
+        )
+        return None
+
+
+async def provision_primary_at_startup() -> None:
+    """Create the primary organization at startup when none exists (#5043); never raises."""
+    from app.core.database import async_session
+
+    try:
+        async with async_session() as db:
+            if await get_primary(db) is not None:
+                return
+            primary = await ensure_primary(db)
+            await db.commit()
+            logger.info("Primary organization %r created at startup (#5043)", primary.name)
+    except Exception as exc:
+        from app.core.utils import format_exception_message
+
+        logger.warning(
+            "Primary organization not provisioned at startup: %s; the first signal creates it",
+            format_exception_message(exc),
+        )
+
+
+async def rename_primary(db: AsyncSession, name: str) -> Organization:
+    """Rename the primary organization (created when missing); ``ValueError`` on an empty name."""
+    cleaned = (name or "").strip()
+    if not cleaned:
+        raise ValueError("name: the organization name cannot be empty")
+    if len(cleaned) > 200:
+        raise ValueError("name: at most 200 characters")
+    primary = await ensure_primary(db, name=cleaned)
+    primary.name = cleaned
     await db.flush()
     return primary
 
@@ -198,7 +289,7 @@ def archive(organization: Organization) -> None:
 
 
 def render_tracked_list(organizations: list[Organization]) -> str:
-    """What ``get_organization_context(organization="*")`` answers."""
+    """What ``get_organization(organization="*")`` answers."""
     tracked = [o for o in organizations if o.role == "tracked"]
     if not tracked:
         return "No tracked organization. The primary organization is read without the organization argument."
@@ -210,7 +301,7 @@ def render_tracked_list(organizations: list[Organization]) -> str:
     return "\n".join(lines)
 
 
-def render_tracked_for_agent(organization: Organization, row: OrganizationContextVersion | None) -> str:
+def render_tracked_for_agent(organization: Organization, row: OrganizationProfileRecord | None) -> str:
     """A tracked organization's profile as an agent reads it: filled fields quarantined, missing ones named."""
     from app.services.content_safety import wrap_untrusted
 
@@ -231,7 +322,7 @@ def render_tracked_for_agent(organization: Organization, row: OrganizationContex
     return "\n".join(
         [
             header,
-            f"Profile version {row.version} (saved {row.created_at:%Y-%m-%d %H:%M} UTC, source {row.source}). "
+            f"Profile saved {row.updated_at:%Y-%m-%d %H:%M} UTC (source {row.source}). "
             "Fields not filled: "
             + (", ".join(labels[p] for p in missing) if missing else "none")
             + ". The loss of any exposure is the primary organization's: read its profile too.",

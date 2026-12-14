@@ -326,7 +326,7 @@ async def test_the_pass_takes_no_slot_while_the_source_is_off(monkeypatch: pytes
 
 @pytest.mark.parametrize("field", ["included", "excluded"])
 def test_the_securityscorecard_source_can_be_switched_on_and_off_on_its_path(field: str) -> None:
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     on = oc.parse_profile({"signal_sources": {field: {"third_party_event": ["securityscorecard:sync"]}}})
     assert getattr(on.signal_sources, field) == {"third_party_event": ["securityscorecard:sync"]}

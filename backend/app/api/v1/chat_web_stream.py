@@ -37,7 +37,7 @@ from collections.abc import AsyncIterator
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -164,6 +164,15 @@ class WebChatSendRequest(BaseModel):
     # the stream closes at the turn's end, so a script reading to the end of
     # the stream never waits on one.
     supports_reply_suggestions: bool = False
+
+    @model_validator(mode="after")
+    def _builtin_ids_are_groups(self) -> WebChatSendRequest:
+        """A session's built-in selection names built-in groups only (#5257: no former id folds)."""
+        if self.builtin_tool_ids is not None:
+            from app.services.builtin_allowed_tools import validate_builtin_tool_ids
+
+            self.builtin_tool_ids = validate_builtin_tool_ids(self.builtin_tool_ids)
+        return self
 
     def frame(self) -> dict:
         return self.model_dump(exclude_none=True, exclude={"conversation_id"})
@@ -678,14 +687,11 @@ STUDIO_PICKER_FUNCTION: dict[str, str] = {"fleet": "update_fleet"}
 def _carries_job(
     tool_ids: list[str] | None, allowed: dict[str, list[str] | None] | None, job: tuple[str, str | None]
 ) -> bool:
-    """Whether a selection carries *job*: its suite, a former id folded in, and the function its allow list keeps."""
-    from app.services.builtin_tool_aliases import canonical_builtin_selection
-
+    """Whether a selection carries *job*: its suite, and the function its allow list keeps."""
     suite, fn = job
-    ids, allowed_map = canonical_builtin_selection(tool_ids, allowed)
-    if suite not in ids:
+    if suite not in (tool_ids or []):
         return False
-    kept = (allowed_map or {}).get(suite)
+    kept = (allowed or {}).get(suite)
     return fn is None or kept is None or fn in kept
 
 

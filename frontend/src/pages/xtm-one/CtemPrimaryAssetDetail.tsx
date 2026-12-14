@@ -15,7 +15,7 @@ import { EntityPageHeader } from "@/components/ui/entity-page-header";
 import { NotFoundState } from "@/components/ui/not-found-state";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { type CtemCaseSummary, useCtemCasesForPrimaryAsset } from "@/hooks/api/useCtemCasesApi";
-import { usePrimaryAsset, type PrimaryAssetSupporter } from "@/hooks/api/useOrganizationAssetsApi";
+import { usePrimaryAsset, type PrimaryAssetSupporter } from "@/hooks/api/useInventoryApi";
 import { useFormatter } from "@/i18n";
 import { readTableState } from "@/lib/data-table-state";
 import { CRITICALITY_LABELS } from "@/lib/organization-profile";

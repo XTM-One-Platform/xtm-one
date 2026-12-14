@@ -298,11 +298,7 @@ class TestCatalogEntry:
         support ticket. Pinned against ``_OPS_BY_METHOD`` rather than a
         hand-copied list so adding an operation to the surface fails this
         test until the catalog documents it."""
-        from app.a2a.protocol import (
-            _OPS_BY_METHOD,
-            _PUSH_OPS_BY_METHOD,
-            PROTOCOL_VERSION_0_3,
-        )
+        from app.a2a.protocol import _OPS_BY_METHOD, _PUSH_OPS_BY_METHOD
         from app.api.v1.integration_catalog import PROVIDER_CATALOG
 
         listed = {
@@ -311,17 +307,9 @@ class TestCatalogEntry:
                 "available_tools"
             ]
         }
-        # Named by their v0.3 spelling; every served operation appears once.
-        # BOTH vocabularies: the push-notification operations are served on
-        # the same endpoint and are as invokable as a submission.
-        served_v03 = {
-            method
-            for method, (_op, version) in (
-                _OPS_BY_METHOD | _PUSH_OPS_BY_METHOD
-            ).items()
-            if version == PROTOCOL_VERSION_0_3
-        }
-        assert listed == served_v03
+        # Named by their v1.0 method, the only vocabulary served (#5257);
+        # the push-notification operations are served on the same endpoint.
+        assert listed == set(_OPS_BY_METHOD | _PUSH_OPS_BY_METHOD)
         assert {op for _m, (op, _v) in _OPS_BY_METHOD.items()} == {
             "send",
             "get",
@@ -340,39 +328,25 @@ class TestCatalogEntry:
             ]
         }
         assert by_name == {
-            "message/send": "write",
-            "tasks/get": "read",
-            "tasks/cancel": "write",
+            "SendMessage": "write",
+            "GetTask": "read",
+            "CancelTask": "write",
             # Registering or dropping a callback changes what this surface
             # will do unprompted; reading one changes nothing.
-            "tasks/pushNotificationConfig/set": "write",
-            "tasks/pushNotificationConfig/get": "read",
-            "tasks/pushNotificationConfig/list": "read",
-            "tasks/pushNotificationConfig/delete": "write",
+            "CreateTaskPushNotificationConfig": "write",
+            "GetTaskPushNotificationConfig": "read",
+            "ListTaskPushNotificationConfigs": "read",
+            "DeleteTaskPushNotificationConfig": "write",
         }
 
-    def test_every_listed_operation_names_its_v1_alias(self):
-        """Both vocabularies are served and the method name decides the
-        response dialect, so the v1.0 alias must be discoverable from the
-        same row rather than only from the spec."""
-        from app.a2a.protocol import (
-            _OPS_BY_METHOD,
-            _PUSH_OPS_BY_METHOD,
-            PROTOCOL_VERSION_1_0,
-        )
+    def test_no_listed_operation_is_a_v03_method(self):
+        """#5257: the v0.3 vocabulary is refused, so the catalog lists none."""
         from app.api.v1.integration_catalog import PROVIDER_CATALOG
 
-        every = _OPS_BY_METHOD | _PUSH_OPS_BY_METHOD
-        v1_by_op = {
-            op: method
-            for method, (op, version) in every.items()
-            if version == PROTOCOL_VERSION_1_0
-        }
         for tool in PROVIDER_CATALOG[providers.ENTRA_A2A_PROVIDER][
             "available_tools"
         ]:
-            op = every[tool["name"]][0]
-            assert v1_by_op[op] in tool["description"]
+            assert "/" not in tool["name"]
 
 
 class TestLoadEntraPins:
@@ -568,11 +542,13 @@ class TestAuthenticateEntra:
 
         monkeypatch.setattr(federation, "verify_entra_token", _ok)
         client_id, reason, _provider = await a2a_server._authenticate_entra(
-            _DB([_bindings(integration), integration, _Client(exposure.id)]),
+            _DB([_bindings(integration), integration]),
             exposure,
             _token(),
         )
-        assert client_id == "a2a-abc"
+        assert client_id == providers.partner_client_id(
+            integration.id, providers.ENTRA_A2A_PROVIDER
+        )
         assert reason == ""
 
     async def test_second_bound_partner_can_verify(self, monkeypatch):
@@ -643,12 +619,12 @@ class TestAuthenticateEntra:
 
         assert seen[0] != seen[1]
 
-    async def test_a_lone_partner_still_inherits_the_legacy_identity(
+    async def test_a_lone_partner_never_borrows_an_exposure_registration(
         self, monkeypatch
     ):
-        """The continuity the legacy branch exists for is unaffected: with ONE
-        config bound the borrowing cannot be ambiguous, so a Foundry partner
-        already in flight keeps its task scope across the upgrade."""
+        """#5257, no legacy: even with ONE config bound, the per-exposure
+        registration of the old toggle is never borrowed and not even read;
+        the identity is the integration's derived id."""
         from app.api.v1 import a2a_server
 
         only = _Integration()
@@ -658,53 +634,17 @@ class TestAuthenticateEntra:
             return {"azp": str(CALLER)}
 
         monkeypatch.setattr(federation, "verify_entra_token", _ok)
+        db = _DB([_bindings(only), only, _Client(exposure.id)])
         client_id, reason, provider = await a2a_server._authenticate_entra(
-            _DB([_bindings(only), only, _Client(exposure.id)]),
+            db,
             exposure,
             _token(),
         )
         assert reason == ""
-        assert client_id == "a2a-abc"
-        assert provider == providers.ENTRA_A2A_PROVIDER
-
-    async def test_a_legacy_registration_still_reports_the_entra_form(
-        self, monkeypatch
-    ):
-        """The bug a user hit: a Foundry integration listing OAuth activity.
-
-        On an exposure minted by the old explicit toggle, a federated caller
-        deliberately reuses that exposure's OAuth-SHAPED registration id — one
-        partner, one rate budget, one task scope, however they authenticate. So
-        the id cannot be read back as "which partner is this": a genuine
-        Foundry submission is indistinguishable from an OAuth one by shape, and
-        every surface that displays origin reported it as the wrong partner.
-
-        The credential form is known only here, at the moment it verifies, and
-        is returned alongside the id precisely so it can be stamped on the run
-        rather than re-derived later. This asserts the two DISAGREE and that
-        each says its own thing."""
-        from app.a2a import providers
-        from app.api.v1 import a2a_server
-
-        integration = _Integration()
-        exposure = _Exposure()
-
-        async def _ok(*_a, **_k):
-            return {"azp": str(CALLER)}
-
-        monkeypatch.setattr(federation, "verify_entra_token", _ok)
-        client_id, reason, provider = await a2a_server._authenticate_entra(
-            _DB([_bindings(integration), integration, _Client(exposure.id)]),
-            exposure,
-            _token(),
+        assert client_id == providers.partner_client_id(
+            only.id, providers.ENTRA_A2A_PROVIDER
         )
-
-        assert reason == ""
-        # The id is the legacy OAuth-shaped one — that is the budget it shares,
-        # and nothing about its shape says a federated caller presented it.
-        assert client_id == "a2a-abc"
-        assert providers.partner_integration_id(client_id) is None
-        # …and the credential form is Entra, which is what the run records.
+        assert client_id != "a2a-abc"
         assert provider == providers.ENTRA_A2A_PROVIDER
 
     async def test_verified_caller_identity_comes_from_the_integration(
@@ -733,26 +673,6 @@ class TestAuthenticateEntra:
             integration.id, providers.ENTRA_A2A_PROVIDER
         )
         assert reason == ""
-
-    async def test_a_legacy_registration_still_wins(self, monkeypatch):
-        """An exposure minted by the old explicit toggle keeps its
-        registration id, so a partner already in flight does not lose sight
-        of its own tasks when this change lands."""
-        from app.api.v1 import a2a_server
-
-        integration = _Integration()
-        exposure = _Exposure()
-
-        async def _ok(*_a, **_k):
-            return {"azp": str(CALLER)}
-
-        monkeypatch.setattr(federation, "verify_entra_token", _ok)
-        client_id, _, _provider = await a2a_server._authenticate_entra(
-            _DB([_bindings(integration), integration, _Client(exposure.id)]),
-            exposure,
-            _token(),
-        )
-        assert client_id == "a2a-abc"
 
     async def test_two_partners_on_one_agent_stay_separated(self, monkeypatch):
         """Distinct integrations must resolve to distinct identities, or two
@@ -812,10 +732,12 @@ class TestAuthenticateEntra:
         monkeypatch.setattr(federation, "verify_entra_token", _ok)
         client_id, _, _provider = await a2a_server._authenticate(
             _Request(_token()),
-            _DB([_bindings(integration), integration, _Client(exposure.id)]),
+            _DB([_bindings(integration), integration]),
             exposure,
         )
-        assert client_id == "a2a-abc"
+        assert client_id == providers.partner_client_id(
+            integration.id, providers.ENTRA_A2A_PROVIDER
+        )
 
     async def test_platform_key_still_short_circuits_before_entra(self, monkeypatch):
         from app.api.v1 import a2a_server
@@ -840,10 +762,9 @@ class TestExposureStatusProjection:
     async def test_status_reads_back_the_oauth_identifiers_never_the_secret(
         self, monkeypatch
     ):
-        """A status read carries the re-displayable identifiers a LEGACY
-        per-exposure credential has — client id, token URL — and never a
-        secret: there is no field for one, because nothing on this read-only
-        router can mint one. Federation state is deliberately absent too: its
+        """A status read carries the token URL and no credential: no client
+        id (the per-exposure credential is gone, #5257) and never a secret,
+        because nothing on this read-only router can mint one. Federation state is deliberately absent too: its
         single home is the agent's integration bindings, and a mirror here
         would be a second copy to drift."""
         from app.api.v1 import a2a_admin
@@ -856,8 +777,8 @@ class TestExposureStatusProjection:
             card_token="tok-abc",
             run_as_user_id=uuid.uuid4(),
         )
-        status = await a2a_admin._status_of(None, _DB(["a2a-abc"]), exposure)
-        assert status.client_id == "a2a-abc"
+        status = await a2a_admin._status_of(None, _DB([]), exposure)
+        assert not hasattr(status, "client_id")
         assert status.token_url == "https://xtm.example/mcp/oauth/token"
         assert status.card_url.endswith(
             "/a2a/tok-abc/.well-known/agent-card.json"
@@ -892,10 +813,9 @@ class TestExposureStatusProjection:
             knowledge_base_ids=[],
             integration_bindings={},
         )
-        for version in ("1.0", "0.3"):
-            card = build_agent_card(agent, exposure, base_url=origin, version=version, app_version="1")
-            flows = card["securitySchemes"]["oauth2ClientCredentials"]["flows"]
-            assert status.token_url == flows["clientCredentials"]["tokenUrl"]
+        card = build_agent_card(agent, exposure, base_url=origin, version="1.0", app_version="1")
+        flows = card["securitySchemes"]["oauth2ClientCredentials"]["flows"]
+        assert status.token_url == flows["clientCredentials"]["tokenUrl"]
         assert status.token_url == f"{origin}/mcp/oauth/token"
 
 

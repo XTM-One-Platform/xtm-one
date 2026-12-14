@@ -156,5 +156,5 @@ def test_the_join_targets_a_waiting_batch_run_of_the_same_assignment_under_a_row
     assert "AssignmentRun.assignment_id == assignment.id" in source
     assert '(QUEUED_RUN_STATUS, "delayed")' in source
     assert "event_batching.WINDOW_CONTEXT" in source
-    assert "with_for_update()" in source
+    assert "with_for_update(key_share=True)" in source
     assert "still_open(" in source

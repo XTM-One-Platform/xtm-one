@@ -510,10 +510,6 @@ class Settings(BaseSettings):
     log_level: str = ""  # "debug" | "info" | "warning" | "error" | "critical" — empty = auto (debug→DEBUG, else INFO)
     log_format: str = ""  # "json" | "console" — empty = auto (json in prod, console when debug)
     secret_key: str = ""
-    # Former SECRET_KEY values, comma-separated, still accepted when a decision
-    # answer link (``/decide/<token>``, #842) signed before a key rotation is
-    # opened; new links are always signed with SECRET_KEY. Empty: none.
-    decision_link_previous_secrets: str = ""
 
     # --- Vault references ---
     # How long a secret read from a vault (``vault://<provider>/<path>#<key>``)
@@ -2741,7 +2737,9 @@ class Settings(BaseSettings):
     ctem_signal_watchlist_retention_days: int = 90
     #   - #4642: an exposure finding (``exposure_findings``) no CTEM path and no
     #     distribution destination used, not seen for this many days, is deleted.
-    #     0 keeps them.
+    #     #5204: only a finding linked to no inventory asset; a finding on an
+    #     asset stays (it still moves to fixed) and comes under this rule again
+    #     once its asset leaves the inventory. 0 keeps them.
     exposure_findings_unused_retention_days: int = 30
     #   - The same for an unmatched (``to_validate``) signal; within the window it
     #     is also the bound of the profile-change re-decision (``recheck_parked``),
@@ -2755,6 +2753,13 @@ class Settings(BaseSettings):
     #     undated one is stored not conclusive. Active reads are not bounded.
     #     0 makes every passive exposure read not conclusive.
     ctem_passive_exposure_max_age_days: int = 7
+
+    # --- CTEM coverage watchdog (#4964, services/ctem_coverage_watchdog.py) ---
+    #   - A case whose security coverage was requested this many minutes ago with
+    #     no OpenAEV scenario recorded gets one case note and one blind-spot
+    #     finding. 0 turns the watchdog off; the validation card of such a case
+    #     never offers a launch whatever this value.
+    ctem_coverage_scenario_watchdog_minutes: int = 30
 
     # --- CTEM TLS version floor (#4790, services/ctem_surface_crypto.py) ---
     #   - The lowest protocol version the policy accepts (TLS 1.2, TLS 1.3). A
@@ -2821,10 +2826,6 @@ class Settings(BaseSettings):
     #     never, or the seed admin account) is named in a warning at the write
     #     and in the fleet health finding decision_recipient_inactive (#2390).
     work_item_recipient_inactive_days: int = 7
-    #   - A decision gate nobody opened for this many hours reminds its
-    #     recipient once (the administrators only when nobody can answer it,
-    #     one summary per tick) and raises work_item.needs_human_unseen.
-    work_item_decision_unseen_hours: int = 24
     #   - Comma-separated targets a TEST work item (correlation key starting
     #     with ``retest:`` or ``test:``, title starting with ``Notify retest``)
     #     may notify: an address (``payload.notify.user``), a Teams chat
@@ -3031,8 +3032,8 @@ class Settings(BaseSettings):
     # drops LinkedIn notifications when no client secret is configured. It also makes
     # POST /api/channels/teams/graph-notifications (the Teams bot's private and shared
     # channels) act only on a notification that proves the subscription recorded for
-    # its channel, and the maintenance pass replace the subscriptions created with the
-    # derivable clientState or whose clientState can no longer be decrypted.
+    # its channel, and the maintenance pass replace the subscriptions that record no
+    # clientState or whose clientState can no longer be decrypted.
     integration_notifications_require_verification: bool = False
 
     # --- XTM One Runners (native, pull-based OS-control daemons) ---
@@ -3182,11 +3183,7 @@ class Settings(BaseSettings):
     #                opensandbox Python SDK. Requires OPENSANDBOX_DOMAIN,
     #                OPENSANDBOX_PROTOCOL, and OPENSANDBOX_API_KEY to be set.
     #                The container image is controlled by OPENSANDBOX_IMAGES.
-    # Backward compatibility: the legacy CUSTOM_TOOL_DOCKER=true env var is
-    # honoured as "docker" only when this setting is not provided at all; an
-    # explicitly configured value — including an explicit "auto" — always
-    # wins. A deprecation warning is logged once per process (see
-    # services/custom_tool_executor.py).
+    # The former CUSTOM_TOOL_DOCKER env var is not read (#5257).
     custom_tool_sandbox: str = "auto"
 
     # --- Custom tool subprocess hardening: Node.js permission model ---

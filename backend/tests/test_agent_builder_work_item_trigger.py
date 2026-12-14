@@ -102,7 +102,7 @@ class _CreateSession:
 def _create_executor(monkeypatch, added: list, agent: SimpleNamespace):
     monkeypatch.setattr(database, "async_session", lambda: _CreateSession(added))
 
-    async def _gate(_db, _uid, _agent_uuid, *, action="modify", assignment_write=False):
+    async def _gate(_db, _uid, _agent_uuid, *, action="modify", assignment_write=False, allow_builtin=False):
         return agent, None
 
     monkeypatch.setattr(builtin_tools_module, "_load_writable_agent_for_builder", _gate)
@@ -116,7 +116,8 @@ async def test_create_assignment_makes_a_work_item_inbox(monkeypatch):
         name="Desk",
         user_id=uuid.uuid4(),
         is_company_managed=False,
-        builtin_tool_ids=["shared_state"],
+        is_builtin=False,
+        builtin_tool_ids=["web"],
     )
     added: list = []
     executor = _create_executor(monkeypatch, added, agent)
@@ -140,11 +141,13 @@ async def test_create_assignment_makes_a_work_item_inbox(monkeypatch):
     assert row.trigger_config == {"correlation_prefix": "dev:"}
     assert "Trigger: work_item" in result.content
     # The inbox can manage its queue, like a REST create.
-    assert agent.builtin_tool_ids == ["shared_state", "work_items"]
+    assert agent.builtin_tool_ids == ["web", "coordination"]
 
 
 async def test_create_assignment_refuses_a_bad_work_item_option(monkeypatch):
-    agent = SimpleNamespace(id=uuid.uuid4(), name="Desk", user_id=uuid.uuid4(), is_company_managed=False)
+    agent = SimpleNamespace(
+        id=uuid.uuid4(), name="Desk", user_id=uuid.uuid4(), is_company_managed=False, is_builtin=False
+    )
     added: list = []
     executor = _create_executor(monkeypatch, added, agent)
 
@@ -167,7 +170,9 @@ async def test_create_assignment_refuses_a_bad_work_item_option(monkeypatch):
 
 
 async def test_create_assignment_still_refuses_an_unknown_trigger(monkeypatch):
-    agent = SimpleNamespace(id=uuid.uuid4(), name="Desk", user_id=uuid.uuid4(), is_company_managed=False)
+    agent = SimpleNamespace(
+        id=uuid.uuid4(), name="Desk", user_id=uuid.uuid4(), is_company_managed=False, is_builtin=False
+    )
     added: list = []
     executor = _create_executor(monkeypatch, added, agent)
 
@@ -240,7 +245,7 @@ async def test_update_assignment_switches_a_schedule_to_the_work_item_trigger(mo
     assert "trigger_type" in result.content and "trigger_config" in result.content
     assert assignment.trigger_type == "work_item"
     assert assignment.trigger_config == {}
-    assert agent.builtin_tool_ids == ["work_items"]
+    assert agent.builtin_tool_ids == ["coordination"]
     assert sum(s.commits for s in sessions) == 1
 
 

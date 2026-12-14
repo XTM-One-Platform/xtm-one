@@ -341,6 +341,16 @@ def fix_of(signal: CtemSignal) -> CaseFix:
             title=_TITLES.get(kind, "Remediate {subject}").format(subject=subject)[:COLUMN_MAX],
             aliases=tuple(dict.fromkeys(k for k in former if k != threat)),
         )
+    canonical_threat = normalized_threat_key(key) if signal.subject_kind == "threat" else key
+    if canonical_threat != key:
+        # #5088: a threat subject that is an OpenCTI id, from any source, keys on threat/opencti:<id>, the
+        # key the OpenCTI writers use; a case opened on the bare key before is still joined.
+        return CaseFix(
+            key=_bounded_key(canonical_threat),
+            kind=kind,
+            title=_TITLES.get(kind, "Remediate {subject}").format(subject=subject)[:COLUMN_MAX],
+            aliases=(key,),
+        )
     if kind == "manual" and signal.subject_kind == "vulnerability":
         exposure = _manual_exposure_key(signal)
         if exposure:
@@ -353,13 +363,23 @@ def fix_of(signal: CtemSignal) -> CaseFix:
                 ),
                 evidence,
             )
-    cve = signal_cve(signal) if kind == "patch" and signal.subject_kind == "vulnerability" else ""
+    cve = ""
+    if kind == "patch" and signal.subject_kind == "vulnerability":
+        cve = signal_cve(signal)
+    elif kind == "patch" and signal.subject_kind == "asset" and not finding:
+        # #5409: a device exposed to exactly one CVE joins that CVE's patch case, the device a member of it;
+        # a device signal naming several CVEs keeps its own case (each CVE needs its own decision).
+        named = signal_cves(signal)
+        cve = named[0] if len(named) == 1 else ""
     if cve:
         # #2558: one CVE is one patch case, whether its subject is the CVE id, its STIX id or a name.
         canonical = _bounded_key(f"patch:vulnerability/{cve.lower()}")
-        aliases = (key,) if key != canonical else ()
-        # A subject that is only a STIX id is titled on the CVE; any other keeps its own words.
-        shown = subject if subject and not subject.startswith("vulnerability--") else cve
+        # #5409: a device signal never joins through its former per-device key: that case may hold other
+        # CVEs (each needs its own decision). The CVE case opens and the sweep folds a single-CVE per-device case.
+        aliases = (key,) if key != canonical and signal.subject_kind == "vulnerability" else ()
+        # A subject that is only a STIX id, or a device, is titled on the CVE; any other keeps its own words.
+        named_subject = signal.subject_kind == "vulnerability" and not subject.startswith("vulnerability--")
+        shown = subject if subject and named_subject else cve
         return _with_product_fixes(
             CaseFix(key=canonical, kind=kind, title=f"Patch {shown}"[:COLUMN_MAX], aliases=aliases), evidence
         )
@@ -372,6 +392,19 @@ def fix_of(signal: CtemSignal) -> CaseFix:
         return CaseFix(key=key, kind=kind, title=decay.format(asset=asset)[:COLUMN_MAX])
     title = _TITLES.get(kind, "Remediate {subject}").format(subject=subject)[:COLUMN_MAX]
     return CaseFix(key=key, kind=kind, title=title)
+
+
+#: #5088: a bare threat key on an OpenCTI id (``<kind>:threat/<id>``), never written since: the fold rewrites it.
+BARE_OPENCTI_THREAT_KEY = re.compile(
+    r"^(?P<kind>[a-z_]+):threat/(?P<id>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
+)
+
+
+def normalized_threat_key(key: object) -> str:
+    """*key* with a bare ``<kind>:threat/<OpenCTI id>`` written ``<kind>:threat/opencti:<id>`` (pure, #5088)."""
+    text_ = str(key or "")
+    match = BARE_OPENCTI_THREAT_KEY.match(text_.strip().lower())
+    return f"{match['kind']}:threat/opencti:{match['id']}" if match else text_
 
 
 #: #4953: the OpenCTI types of a threat object (the relevant_threat listener's types), keyed on their internal id.
@@ -392,7 +425,19 @@ def opencti_threat_key(signal: Any, kind: str) -> str:
     evidence = getattr(signal, "evidence", None)
     stix_type = str(evidence.get("stix_type") or "").lower() if isinstance(evidence, dict) else ""
     internal = str(getattr(signal, "source_external_id", "") or "").strip()
-    if stix_type not in OPENCTI_THREAT_TYPES or not internal:
+    from app.services.ctem_scope_gate import PIR_DESK_HUNT_PREFIX, pir_desk_hits, pir_desk_hunt
+
+    dedupe = str(getattr(signal, "dedupe_key", "") or "").strip()
+    provider, subject_kind = getattr(signal, "source_provider", ""), getattr(signal, "subject_kind", None)
+    hunt = pir_desk_hunt(provider, subject_kind, dedupe)
+    if hunt and not internal:
+        # #4968: a PIR desk hunt signal names its threat's OpenCTI id in its dedupe key and subject.
+        internal = dedupe[len(PIR_DESK_HUNT_PREFIX) :].strip()
+    hits = pir_desk_hits(provider, subject_kind, dedupe)
+    if hits and not internal:
+        # #5178: a hits signal's dedupe key names the rule; its subject is the threat's OpenCTI id.
+        internal = str(getattr(signal, "subject_ref", "") or "").strip()
+    if (stix_type not in OPENCTI_THREAT_TYPES and not hunt and not hits) or not internal:
         return ""
     return _bounded_key(f"{kind}:threat/opencti:{internal.lower()}")
 
@@ -503,6 +548,27 @@ def signal_cve(signal: Any) -> str:
         if found:
             return found.group(0).upper()
     return ""
+
+
+#: The evidence keys a signal names its CVEs under (#5409).
+_CVE_KEYS: tuple[str, ...] = ("cve", "cve_id", "cves")
+
+
+def signal_cves(signal: Any) -> list[str]:
+    """Every distinct CVE id a signal names, upper case, in order (#5409, pure).
+
+    Read from the evidence's ``cve``, ``cve_id`` and ``cves`` (a string or a list each), then the
+    subject reference and label.
+    """
+    evidence = getattr(signal, "evidence", None)
+    evidence = evidence if isinstance(evidence, dict) else {}
+    values: list[object] = []
+    for name in _CVE_KEYS:
+        raw = evidence.get(name)
+        values.extend(raw if isinstance(raw, list) else [raw])
+    values += [getattr(signal, "subject_ref", None), getattr(signal, "subject_label", None)]
+    found = [m.group(0).upper() for v in values if isinstance(v, str) for m in _CVE_ID.finditer(v)]
+    return list(dict.fromkeys(found))
 
 
 def _fold(value: object) -> str:
@@ -1038,23 +1104,33 @@ def queue_owner_changed(
     owner_kind: str,
     at: datetime,
     owner_fleet: str | None = None,
+    from_team: str | None = None,
+    to_team: str | None = None,
 ) -> bool:
     """Queue ``ctem_case.owner_changed`` for *case* (#4053); whether queued.
 
-    Nothing when *events* is None or the owner is written unchanged. The id is one per case,
-    kind, change and time, so a replayed publish of the same write is one delivery.
+    Nothing when *events* is None or the owner and its team are written unchanged. The id is one
+    per case, kind, change and time, so a replayed publish of the same write is one delivery.
     *owner_fleet* stamps the new owning fleet of a fleet switch (a person change is stamped
-    with the case's current fleet at publish, ``ctem_case_routing.stamp_owners``).
+    with the case's current fleet at publish, ``ctem_case_routing.stamp_owners``). A person change
+    carries ``from_team`` / ``to_team`` (#5246): the platform group owning the case before and after;
+    a team owner has no person (#5271), so ``from_owner`` / ``to_owner`` are then ``None``.
     """
-    if events is None or (from_owner or None) == (to_owner or None):
+    same_team = (from_team or None) == (to_team or None)
+    if events is None or ((from_owner or None) == (to_owner or None) and same_team):
         return False
     data = case_data(case)
     data["from_owner"] = from_owner or None
     data["to_owner"] = to_owner or None
     data["owner_kind"] = owner_kind
+    if owner_kind == OWNER_KIND_PERSON:
+        data["from_team"] = from_team or None
+        data["to_team"] = to_team or None
     if owner_fleet:
         data["owner_fleet"] = owner_fleet
     marker = f"{owner_kind}\n{from_owner or ''}\n{to_owner or ''}\n{at.isoformat()}"
+    if not same_team:
+        marker += f"\n{from_team or ''}\n{to_team or ''}"
     events.add(CASE_OWNER_CHANGED, data, _event_id(CASE_OWNER_CHANGED, case, marker))
     return True
 
@@ -1289,6 +1365,9 @@ async def open_from_signal(
     case = await _open_case_for_key(db, signal.organization_id, vertical, fix.key, fix.aliases)
     if case is None and fix.family:
         case = await _open_case_for_family(db, signal.organization_id, vertical, fix, now=now, events=events)
+    if case is None and hold_unjoined_hits(signal):
+        # #5178: PIR desk hits join their threat's open case; they never open one of their own.
+        return None
     if case is None and fix.kind == "manual":
         # #2700: an exposure an open patch or upgrade case already holds joins that case, its key added there.
         case = await _exposure_case(db, signal, vertical)
@@ -1335,9 +1414,9 @@ async def open_from_signal(
         from app.services import ctem_case_owner
 
         route = await ctem_case_owner.route_for_signal(db, signal, case)
-        if route.owner is not None:
+        if not route.empty:
+            # One owner (#5271): a person, or a platform group owning the case as a team (#2577), never both.
             case.owner_user_id = route.owner
-            # A platform group owning the asset group owns the case as a team (#2577).
             case.owner_group_id = route.team_id
             db.add(ctem_case_owner.owner_event(case.id, route, now=now, actor=rules.SYSTEM_ACTOR))
     else:
@@ -1370,6 +1449,8 @@ async def open_from_signal(
                     case.fixed_version = None
                 case.product_label = products_label(merged, case.product_label)
     _link(db, signal, case, vertical=vertical, events=events, now=now, created=created)
+    if not created:
+        await flag_decisions_on_join(db, signal, case, now=now)
     if not created and fix.key.startswith(FIRST_MEASUREMENT_PREFIX):
         # #3202: the roll-up title counts the assets the joining signal adds.
         await retitle_first_measurement(db, case)
@@ -1438,7 +1519,9 @@ async def join_case(
 
     if not await case_opening.is_on(db, case.vertical):
         return False
-    _link(db, signal, case, vertical=case.vertical, events=events, now=now or datetime.now(UTC), created=False)
+    at = now or datetime.now(UTC)
+    _link(db, signal, case, vertical=case.vertical, events=events, now=at, created=False)
+    await flag_decisions_on_join(db, signal, case, now=at)
     return True
 
 
@@ -1516,8 +1599,103 @@ async def join_held_signal(
         "reason_code": JOINED_OPEN_CASE_CODE,
         "reason_params": {"case_key": held_key[:COLUMN_MAX], "held_on": held},
     }
-    _link(db, signal, case, vertical=vertical, events=events, now=now or datetime.now(UTC), created=False)
+    at = now or datetime.now(UTC)
+    _link(db, signal, case, vertical=vertical, events=events, now=at, created=False)
+    await flag_decisions_on_join(db, signal, case, now=at)
     return case
+
+
+async def join_threat_hits(
+    db: AsyncSession,
+    signal: CtemSignal,
+    *,
+    vertical: str = "cyber",
+    events: PendingEvents | None = None,
+    now: datetime | None = None,
+) -> CtemCase | None:
+    """Join PIR desk hits on a threat to that threat's open case, asset match or not (#5178).
+
+    A ``pir-desk:hits:`` signal (``ctem_scope_gate.pir_desk_hits``) is evidence of the hunt on its
+    threat: the accounts, IPs and hosts it names stay in its evidence and the signal joins the open
+    case keyed on the threat's OpenCTI id (#4953), whatever the gate resolved. ``None`` when the
+    signal is not such hits, is already in a case, was discarded (contradicted, excluded, disabled
+    account), no open case holds its threat, or case opening is paused (#1951): hits alone never
+    open a case. The caller commits.
+    """
+    from app.services.ctem_scope_gate import pir_desk_hits
+
+    if not pir_desk_hits(
+        getattr(signal, "source_provider", ""), getattr(signal, "subject_kind", None), getattr(signal, "dedupe_key", "")
+    ):
+        return None
+    decision = signal.decision if isinstance(signal.decision, dict) else {}
+    if getattr(signal, "case_id", None) is not None or decision.get("outcome") == "discarded":
+        return None
+    from app.services import ctem_case_opening as case_opening
+
+    if not await case_opening.is_on(db, vertical):
+        return None
+    fix = fix_of(signal)
+    if not fix.key.startswith(f"{fix.kind}:threat/opencti:"):
+        return None
+    await hold_key_lock(db, signal.organization_id, vertical, fix.key)
+    case = await _open_case_for_key(db, signal.organization_id, vertical, fix.key, fix.aliases)
+    if case is None:
+        return None
+    held_key = fix.key if fix.key in (case.keys or []) else (case.keys or [fix.key])[0]
+    signal.decision = {
+        **decision,
+        "outcome": "case",
+        "state": "confirmed",
+        "reason": f"joined open case {held_key}: PIR desk hits join their threat's case, asset match not required"[
+            :COLUMN_MAX
+        ],
+        "reason_code": JOINED_OPEN_CASE_CODE,
+        "reason_params": {"case_key": held_key[:COLUMN_MAX], "held_on": str(decision.get("reason_code") or "")},
+    }
+    at = now or datetime.now(UTC)
+    _link(db, signal, case, vertical=vertical, events=events, now=at, created=False)
+    await flag_decisions_on_join(db, signal, case, now=at)
+    return case
+
+
+def hold_unjoined_hits(signal: CtemSignal) -> bool:
+    """Keep PIR desk hits no open case of their threat holds out of a new case (#5178); whether it held them.
+
+    Hits whose evidence resolved an asset are decided ``case`` by the gate; with no open case of
+    their threat they would open one of their own. Hits alone never open a case: the signal waits
+    ``to_validate`` with ``pir_desk_hits_no_case`` and joins once the threat's case is open.
+    """
+    from app.services.ctem_scope_gate import PIR_DESK_HITS_NO_CASE_CODE, pir_desk_hits
+
+    if not pir_desk_hits(
+        getattr(signal, "source_provider", ""), getattr(signal, "subject_kind", None), getattr(signal, "dedupe_key", "")
+    ):
+        return False
+    decision = signal.decision if isinstance(signal.decision, dict) else {}
+    signal.state = "to_validate"
+    signal.decision = {
+        **decision,
+        "outcome": "to_validate",
+        "state": "to_validate",
+        "reason": "PIR desk hits on this threat: no open case of the threat to join; hits alone open no case",
+        "reason_code": PIR_DESK_HITS_NO_CASE_CODE,
+        "reason_params": {},
+    }
+    return True
+
+
+async def flag_decisions_on_join(db: AsyncSession, signal: CtemSignal, case: CtemCase, *, now: datetime) -> list[Any]:
+    """Flag the open decisions of *case* a joining *signal* outdates (#5169); the flagged items.
+
+    A signal joining a case that waits on a person changes the facts its open
+    ``ctem:`` decisions were asked on: each gets a stamped note naming the signal
+    and ``stale_evidence`` in its payload, as a retarget flags them (#3484), so
+    the case page shows it and a close answered on it is not applied.
+    """
+    from app.services.ctem_decision_retarget import flag_on_join
+
+    return await flag_on_join(db, case, signal_id=str(signal.id), now=now)
 
 
 def _link(
@@ -1839,6 +2017,71 @@ def running_version_rows(raw: Any) -> list[dict[str, str]]:
     return rows[:MAX_VALIDATION_RUNNING_VERSIONS]
 
 
+#: The longest note a validation entry keeps (#5154): the caller's verdict first, generated parts after it.
+VALIDATION_NOTE_MAX = 500
+#: The untested ids a validation entry keeps in its own fields (#5154), each at most 40 characters.
+VALIDATION_UNTESTED_MAX = 100
+
+
+def cut_whole(text: str, limit: int) -> str:
+    """*text* within *limit* characters, cut at a whitespace and never inside a token (pure, #5154)."""
+    text = (text or "").strip()
+    if len(text) <= limit:
+        return text
+    head = text[: limit + 1]
+    space = max(head.rfind(" "), head.rfind("\n"))
+    cut = head[:space] if space > 0 else text[:limit]
+    return cut.rstrip(" ,;:-\n")
+
+
+def _part_within(prefix: str, ids: list[str], budget: int) -> str:
+    """``prefix: ids`` within *budget*, the ids that fit then "and N more"; empty when nothing fits (pure, #5154)."""
+    if not ids:
+        return prefix if len(prefix) <= budget else ""
+    for shown in range(len(ids), -1, -1):
+        more = len(ids) - shown
+        listed = ", ".join(ids[:shown])
+        tail = f" and {more} more" if more and shown else (f" {more} techniques" if more else "")
+        text = f"{prefix}: {listed}{tail}" if shown else f"{prefix}:{tail}"
+        if len(text) <= budget:
+            return text
+    return ""
+
+
+def compose_validation_note(
+    caller: str | None, generated: list[tuple[str, list[str]]], limit: int = VALIDATION_NOTE_MAX
+) -> dict[str, Any]:
+    """The note a validation entry stores: the caller's text whole and first, generated parts after (pure, #5154).
+
+    *generated* holds ``(prefix, ids)`` parts in priority order; each becomes one ``- `` bullet after the
+    caller's text, its ids shortened to those that fit plus "and N more", a part that cannot fit at all
+    left out (the entry keeps the ids in their own fields). Only a caller text longer than *limit* is cut,
+    at a whitespace: ``{note, truncated, kept, total}`` says so, so the tool answer can report it.
+    """
+    own = (caller or "").strip()
+    kept = cut_whole(own, limit)
+    lines = [kept] if kept else []
+    for prefix, ids in generated:
+        used = len("\n".join(lines))
+        budget = limit - used - (len("\n- ") if lines else len("- "))
+        if budget <= 0:
+            break
+        part = _part_within(prefix, ids, budget - 1)
+        if part:
+            lines.append(f"- {part}.")
+    return {"note": "\n".join(lines), "truncated": len(kept) < len(own), "kept": len(kept), "total": len(own)}
+
+
+def _untested_ids(ids: list[Any] | None) -> list[str]:
+    """The untested ids kept on a validation entry (#5154): stripped, deduplicated, bounded (pure)."""
+    seen: list[str] = []
+    for raw in ids or []:
+        value = str(raw).strip()[:40]
+        if value and value not in seen:
+            seen.append(value)
+    return seen[:VALIDATION_UNTESTED_MAX]
+
+
 async def record_validation(
     db: AsyncSession,
     case: CtemCase,
@@ -1860,6 +2103,9 @@ async def record_validation(
     observed_at: datetime | str | None = None,
     weakness: bool | None = None,
     control: dict[str, Any] | None = None,
+    not_tested: list[Any] | None = None,
+    partial_scenario: dict[str, Any] | None = None,
+    protocol_mismatch: str | None = None,
     actor: str = rules.SYSTEM_ACTOR,
     actor_kind: str = "system",
     events: PendingEvents | None = None,
@@ -1921,7 +2167,11 @@ async def record_validation(
     else as validation, recorded and never resolving. ``scope`` (#3023): where it ran,
     ``case_assets``, ``default``, ``sample`` or ``custom``, with ``asset_count`` and
     ``scope_label`` (the group or sample named), kept on the entry so the case reads
-    "Validated on 1 asset (sample: Windows sample)". The caller commits.
+    "Validated on 1 asset (sample: Windows sample)". ``not_tested`` and ``partial_scenario`` (#5154):
+    the requested ids with no template and the scenario's played part (``played``, ``total``, its
+    untested ids and summary) and ``protocol_mismatch`` (#4623, the reason a check proves nothing about
+    the exposed port), kept in their own fields so the note keeps the caller's verdict whole;
+    the note is cut at ``VALIDATION_NOTE_MAX`` at a whitespace, never inside a token. The caller commits.
     """
     if result not in VALIDATION_RESULTS:
         raise rules.CaseRuleError(f"unknown validation result {result!r}")
@@ -1936,8 +2186,20 @@ async def record_validation(
         "result": result,
         "at": at,
         "mitigation_only": bool(mitigation_only),
-        "note": (note or "").strip()[:500] or None,
+        "note": cut_whole(note or "", VALIDATION_NOTE_MAX) or None,
     }
+    if (protocol_mismatch or "").strip():
+        entry["protocol_mismatch"] = cut_whole(protocol_mismatch or "", VALIDATION_NOTE_MAX)
+    untested_ids = _untested_ids(not_tested)
+    if untested_ids:
+        entry["not_tested"] = untested_ids
+    if isinstance(partial_scenario, dict):
+        entry["partial_scenario"] = {
+            "played": partial_scenario.get("played"),
+            "total": partial_scenario.get("total"),
+            "not_tested": _untested_ids(partial_scenario.get("not_tested")),
+            "summary": cut_whole(str(partial_scenario.get("summary") or ""), VALIDATION_NOTE_MAX) or None,
+        }
     versions = running_version_rows(running_versions)
     if versions:
         entry["running_versions"] = versions
@@ -2901,6 +3163,7 @@ def record_applied_change(
     *,
     actor: str = rules.SYSTEM_ACTOR,
     now: datetime | None = None,
+    gated: bool = False,
 ) -> CtemCase:
     """Write a change applied through a bound integration under ``ctem.production_change`` (#2061).
 
@@ -2912,7 +3175,8 @@ def record_applied_change(
     outputs as ``proposed_change``, never written here. One ``applied_change`` event:
     ``from`` the integration, ``to`` the kind, ``reason`` what was pushed,
     ``evidence`` ``{ids, rollback}`` as JSON. The rollback is required: a change
-    nobody can revert is refused. An open case moves to ``remediating``. The
+    nobody can revert is refused. An open case moves to ``remediating``, unless it
+    waits on an open gate (*gated*, #5115: the event is written, the case stays). The
     gate itself is written by :func:`record_gate`. The caller commits.
     """
     import json
@@ -2948,7 +3212,7 @@ def record_applied_change(
             evidence=json.dumps({"ids": ids, "rollback": rollback}),
         )
     )
-    moved = case_status.after_applied_change(case, at, actor=actor, evidence=f"{kind} via {integration}")
+    moved = case_status.after_applied_change(case, at, actor=actor, evidence=f"{kind} via {integration}", gated=gated)
     if moved is not None:
         db.add(moved)
     return case
@@ -2966,6 +3230,7 @@ def record_treatment_plan(
     *,
     actor: str = rules.SYSTEM_ACTOR,
     now: datetime | None = None,
+    gated: bool = False,
 ) -> CtemCase:
     """Attach the OpenCRQ treatment plan a remediation decision created to the case (CTEM-18-UI, #1068).
 
@@ -2975,7 +3240,7 @@ def record_treatment_plan(
     ``evidence`` the url; the view serves the name and the url only to a viewer
     who reads OpenCRQ. *previous* is the plan already attached (the newest
     event): the same plan again writes nothing. A new plan moves an open case to
-    ``remediating`` (#1503). The caller commits.
+    ``remediating`` (#1503), unless it waits on an open gate (*gated*, #5115). The caller commits.
     """
     if not isinstance(plan, dict):
         raise rules.CaseRuleError("treatment_plan must be an object with id, name and url")
@@ -3008,7 +3273,9 @@ def record_treatment_plan(
             evidence=url or None,
         )
     )
-    moved = case_status.after_remediation_plan(case, now or datetime.now(UTC), actor=actor, evidence=url or plan_id)
+    moved = case_status.after_remediation_plan(
+        case, now or datetime.now(UTC), actor=actor, evidence=url or plan_id, gated=gated
+    )
     if moved is not None:
         db.add(moved)
     return case
@@ -3772,6 +4039,325 @@ def apply_scoping_verdict(case: CtemCase, verdict: str | None) -> bool:
     return changed
 
 
+#: The analyst's relevance figures of a scoping verdict (#5329): one ``relevance`` event written in the
+#: same write as its ``Verdict scoping:`` note, at the same instant, ``evidence`` the record as JSON.
+RELEVANCE_KIND = "relevance"
+#: The figures a relevance record holds: the relevance score and bar, and the PIR score and bar when
+#: the analyst read a PIR. Never parsed from the note: the analyst's finalize output is the source.
+_RELEVANCE_FIGURES: tuple[str, ...] = ("score", "bar", "pir_score", "pir_bar")
+
+
+def _figure(value: Any, name: str) -> int | float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 100:
+        raise rules.CaseRuleError(f"relevance.{name} must be a number from 0 to 100")
+    return int(value) if float(value).is_integer() else float(value)
+
+
+#: The rules that make a threat relevant (#5355): its score reaches the bar, a PIR scores it at or
+#: above the PIR bar, or it is exploited in the wild with our exposure proven (the floor of #3948).
+RELEVANCE_RULES: tuple[str, ...] = ("score_bar", "pir_bar", "exploited_exposed")
+#: The longest one-line reason a recorded factor keeps (#5355): the panel shows one line per factor.
+_FACTOR_REASON_MAX = 300
+_SCORER_FIELDS: tuple[str, ...] = ("agent_id", "agent_name", "run_id")
+#: A whole CVE id (#5355), apart from the case-insensitive search ``_CVE_ID`` of #2558.
+_CVE_ID_WHOLE = re.compile(r"^CVE-\d{4}-\d{4,}$")
+
+
+def _factors(value: Any) -> list[dict[str, Any]]:
+    """The analyst's factors of a relevance record (#5355), checked against the fixed set and weights.
+
+    One entry per factor of ``CTEM_RELEVANCE_WEIGHTS``, named once, ``score`` an integer from 0 to
+    100, ``applicable`` a boolean (true when left out), ``reason`` one line. The ``weight`` is the
+    platform's own: a weight given that is not the fixed one is refused, never stored.
+    """
+    from app.agents.builtin_agents import CTEM_RELEVANCE_WEIGHTS
+
+    if not isinstance(value, list) or not value:
+        raise rules.CaseRuleError("relevance.factors must be a list of the scored factors")
+    factors: list[dict[str, Any]] = []
+    for factor in value:
+        if not isinstance(factor, dict):
+            raise rules.CaseRuleError("relevance.factors entries must be objects with name, score and reason")
+        name = factor.get("name")
+        if name not in CTEM_RELEVANCE_WEIGHTS or any(f["name"] == name for f in factors):
+            raise rules.CaseRuleError(
+                f"relevance.factors names each of {', '.join(CTEM_RELEVANCE_WEIGHTS)} at most once"
+            )
+        score = factor.get("score")
+        if isinstance(score, bool) or not isinstance(score, int) or not 0 <= score <= 100:
+            raise rules.CaseRuleError(f"relevance.factors {name} score must be an integer from 0 to 100")
+        weight = CTEM_RELEVANCE_WEIGHTS[name]
+        given = factor.get("weight")
+        if given is not None and given != weight:
+            raise rules.CaseRuleError(f"relevance.factors {name} weight is {weight}, the fixed weight")
+        applicable = factor.get("applicable", True)
+        if not isinstance(applicable, bool):
+            raise rules.CaseRuleError(f"relevance.factors {name} applicable must be true or false")
+        reason = factor.get("reason")
+        if reason is not None and not isinstance(reason, str):
+            raise rules.CaseRuleError(f"relevance.factors {name} reason must be one line of text")
+        line = " ".join((reason or "").split())[:_FACTOR_REASON_MAX]
+        factors.append({"name": name, "score": score, "weight": weight, "applicable": applicable, "reason": line})
+    return factors
+
+
+def _scorer(value: Any) -> dict[str, Any]:
+    """Who scored the threat (#5355): the analyst agent, its run and when, each a short string."""
+    if not isinstance(value, dict):
+        raise rules.CaseRuleError("relevance.scorer must be an object with agent_id, agent_name, run_id and at")
+    scorer: dict[str, Any] = {}
+    for name in _SCORER_FIELDS:
+        field = value.get(name)
+        if field is not None and (not isinstance(field, str) or len(field) > 200):
+            raise rules.CaseRuleError(f"relevance.scorer.{name} must be a string")
+        scorer[name] = (field.strip() or None) if isinstance(field, str) else None
+    at = value.get("at")
+    if at is not None:
+        try:
+            at = rules.as_utc(datetime.fromisoformat(str(at))).astimezone(UTC).isoformat()
+        except (TypeError, ValueError) as exc:
+            raise rules.CaseRuleError("relevance.scorer.at must be an ISO-8601 time") from exc
+    scorer["at"] = at
+    if scorer["agent_id"] is None and scorer["agent_name"] is None:
+        raise rules.CaseRuleError("relevance.scorer names the agent that scored the threat")
+    return scorer
+
+
+def _name_match_cves(value: Any) -> list[dict[str, Any]]:
+    """The CVEs a source linked to the threat by a name match alone (#5355), with the link's confidence."""
+    if not isinstance(value, list):
+        raise rules.CaseRuleError("relevance.name_match_cves must be a list of {cve, confidence}")
+    links: list[dict[str, Any]] = []
+    for link in value:
+        cve = link.get("cve") if isinstance(link, dict) else None
+        if not isinstance(cve, str) or not _CVE_ID_WHOLE.match(cve.strip().upper()):
+            raise rules.CaseRuleError("relevance.name_match_cves entries name a CVE id")
+        confidence = link.get("confidence")
+        if isinstance(confidence, bool) or not isinstance(confidence, int) or not 0 <= confidence <= 100:
+            raise rules.CaseRuleError(f"relevance.name_match_cves {cve} confidence must be an integer from 0 to 100")
+        links.append({"cve": cve.strip().upper(), "confidence": confidence})
+    return links
+
+
+def _rule(value: Any, record: dict[str, Any]) -> str:
+    """The rule that qualified the threat (#5355), checked against the recorded figures."""
+    if value not in RELEVANCE_RULES:
+        raise rules.CaseRuleError(f"relevance.rule must be one of {', '.join(RELEVANCE_RULES)}")
+    if value == "score_bar" and record["score"] < record["bar"]:
+        raise rules.CaseRuleError("relevance.rule score_bar needs the score at or above the bar")
+    if value == "pir_bar" and (
+        record["pir_score"] is None or record["pir_bar"] is None or record["pir_score"] < record["pir_bar"]
+    ):
+        raise rules.CaseRuleError("relevance.rule pir_bar needs pir_score at or above pir_bar")
+    return str(value)
+
+
+def relevance_record(relevance: Any) -> dict[str, Any]:
+    """The relevance record a scoping verdict stores (#5329, #5355), checked.
+
+    ``{score, bar, relevant, pir_score, pir_bar}`` always, and when the analyst's answer carries them
+    (#5355): ``factors`` (``[{name, score, weight, applicable, reason}]``, the fixed set and weights),
+    ``rule`` (``score_bar``, ``pir_bar`` or ``exploited_exposed``, consistent with the figures),
+    ``scorer`` (``{agent_id, agent_name, run_id, at}``, the analyst run that scored it), ``pir_id``
+    (the decisive PIR) and ``name_match_cves`` (``[{cve, confidence}]``, the CVEs a source linked to
+    the threat by a name match alone). *relevance* is the Threat Relevance Analyst's answer for the
+    case's threat, after its finalize step (``ctem_relevance_score``): ``score`` and ``bar``
+    required, ``relevant`` a boolean when given, the PIR figures when the analyst read a PIR.
+    Raises :class:`ctem_cases.CaseRuleError`.
+    """
+    if not isinstance(relevance, dict):
+        raise rules.CaseRuleError("relevance must be an object with score and bar")
+    record: dict[str, Any] = {name: _figure(relevance.get(name), name) for name in _RELEVANCE_FIGURES}
+    if record["score"] is None or record["bar"] is None:
+        raise rules.CaseRuleError("relevance needs score and bar, as the Threat Relevance Analyst returned them")
+    relevant = relevance.get("relevant")
+    if relevant is not None and not isinstance(relevant, bool):
+        raise rules.CaseRuleError("relevance.relevant must be true or false")
+    record["relevant"] = relevant
+    if relevance.get("factors") is not None:
+        record["factors"] = _factors(relevance["factors"])
+    if relevance.get("rule") is not None:
+        record["rule"] = _rule(relevance["rule"], record)
+    if relevance.get("scorer") is not None:
+        record["scorer"] = _scorer(relevance["scorer"])
+    pir_id = relevance.get("pir_id")
+    if pir_id is not None:
+        if not isinstance(pir_id, str) or not pir_id.strip() or len(pir_id) > 100:
+            raise rules.CaseRuleError("relevance.pir_id must be the OpenCTI id of the PIR read")
+        record["pir_id"] = pir_id.strip()
+    if relevance.get("name_match_cves") is not None:
+        record["name_match_cves"] = _name_match_cves(relevance["name_match_cves"])
+    return record
+
+
+def relevance_explained(record: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What the relevance panel shows of a stored record (#5355), ``None`` without a record.
+
+    The recorded figures and fields as stored, plus what the platform derives from them: the
+    ``rule`` the figures satisfy when none was recorded (score at the bar first, then the PIR), the
+    exact ``weighted_sum`` of the factors (one decimal; over the fixed weights of the applicable
+    factors, a factor of the set left out scoring 0, as ``ctem_relevance_score`` sums them), its
+    ``rounding`` (``half_up``) and whether the recorded score is that sum rounded (``sum_matches``),
+    and the ``decisive`` factor: ``pir`` under the PIR rule, else the applicable factor that adds the
+    most to the sum. A record without factors serves them ``None``: the panel says they were not
+    recorded. Pure.
+    """
+    from app.agents.builtin_agents import CTEM_RELEVANCE_WEIGHTS
+
+    if not record:
+        return None
+    score, bar = record.get("score"), record.get("bar")
+    pir_score, pir_bar = record.get("pir_score"), record.get("pir_bar")
+    rule = record.get("rule")
+    if rule not in RELEVANCE_RULES:
+        rule = None
+        if isinstance(score, (int, float)) and isinstance(bar, (int, float)) and score >= bar:
+            rule = "score_bar"
+        elif isinstance(pir_score, (int, float)) and isinstance(pir_bar, (int, float)) and pir_score >= pir_bar:
+            rule = "pir_bar"
+    raw = record.get("factors")
+    factors = [f for f in raw if isinstance(f, dict)] if isinstance(raw, list) and raw else None
+    weighted_sum: float | None = None
+    rounded: int | None = None
+    decisive: str | None = None
+    if factors:
+        applicable = [f for f in factors if f.get("applicable", True)]
+        left_out = {f.get("name") for f in factors if not f.get("applicable", True)}
+        total = sum(weight for name, weight in CTEM_RELEVANCE_WEIGHTS.items() if name not in left_out)
+        weighted = sum(int(f["score"]) * int(f["weight"]) for f in applicable)
+        if total > 0:
+            weighted_sum = round(weighted / total, 1)
+            # Half up in integers, exactly as ctem_relevance_score rounds it.
+            rounded = (2 * weighted + total) // (2 * total)
+        if rule == "pir_bar" and any(f.get("name") == "pir" for f in factors):
+            decisive = "pir"
+        elif applicable:
+            decisive = max(applicable, key=lambda f: int(f["score"]) * int(f["weight"]))["name"]
+    matches = rounded is not None and score is not None and rounded == score
+    return {
+        "relevant": record.get("relevant"),
+        "pir_score": pir_score,
+        "pir_bar": pir_bar,
+        "rule": rule,
+        "rule_recorded": record.get("rule") in RELEVANCE_RULES,
+        "factors": factors,
+        "weighted_sum": weighted_sum,
+        "rounding": "half_up" if weighted_sum is not None else None,
+        "sum_matches": matches,
+        "decisive": decisive,
+        "scorer": record.get("scorer") if isinstance(record.get("scorer"), dict) else None,
+        "pir_id": record.get("pir_id"),
+        "pir": None,
+        "name_match_cves": record.get("name_match_cves") or [],
+    }
+
+
+def relevance_of(evidence: str | None) -> dict[str, Any] | None:
+    """The stored relevance record of a ``relevance`` event (#5329), ``None`` when unreadable."""
+    try:
+        record = json.loads(evidence or "")
+    except (TypeError, ValueError):
+        return None
+    return record if isinstance(record, dict) else None
+
+
+#: What the agent read to state its exposure verdict (#5355): one ``exposure_read`` event written in the
+#: same write as its ``Verdict scoping:`` note, at the same instant, ``evidence`` the record as JSON.
+EXPOSURE_READ_KIND = "exposure_read"
+#: The most sources, or unreadable sources, one record keeps; the longest text of one of its fields.
+EXPOSURE_READ_MAX_ITEMS = 20
+EXPOSURE_READ_TEXT_MAX = 200
+
+
+def _read_text(item: dict[str, Any], name: str, where: str, *, required: bool) -> str | None:
+    value = item.get(name)
+    if value is None or (isinstance(value, str) and not value.strip()):
+        if required:
+            raise rules.CaseRuleError(f"exposure_read.{where}.{name} is required")
+        return None
+    if not isinstance(value, str):
+        raise rules.CaseRuleError(f"exposure_read.{where}.{name} must be a text")
+    text = " ".join(value.split())
+    if len(text) > EXPOSURE_READ_TEXT_MAX:
+        raise rules.CaseRuleError(f"exposure_read.{where}.{name}: at most {EXPOSURE_READ_TEXT_MAX} characters")
+    return text
+
+
+def _read_items(value: Any, where: str, fields: tuple[tuple[str, bool], ...]) -> list[dict[str, Any]]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise rules.CaseRuleError(f"exposure_read.{where} must be a list")
+    if len(value) > EXPOSURE_READ_MAX_ITEMS:
+        raise rules.CaseRuleError(f"exposure_read.{where}: at most {EXPOSURE_READ_MAX_ITEMS} entries")
+    items: list[dict[str, Any]] = []
+    for item in value:
+        if not isinstance(item, dict):
+            raise rules.CaseRuleError(f"exposure_read.{where} entries must be objects")
+        items.append({name: _read_text(item, name, where, required=required) for name, required in fields})
+    return items
+
+
+def exposure_read_record(exposure_read: Any) -> dict[str, Any]:
+    """The exposure read a scoping verdict stores (#5355), checked: ``{sources, unreadable}``.
+
+    ``sources`` the sources the agent read, each ``{name, read_at, window, result}`` (``name`` and
+    ``result`` required; ``read_at`` an ISO-8601 time; ``window`` the period read, e.g. "30 days");
+    ``unreadable`` the sources it could not read, each ``{name, reason}``. At least one entry.
+    Raises :class:`ctem_cases.CaseRuleError`.
+    """
+    if not isinstance(exposure_read, dict):
+        raise rules.CaseRuleError("exposure_read must be an object with sources and/or unreadable")
+    sources = _read_items(
+        exposure_read.get("sources"),
+        "sources",
+        (("name", True), ("read_at", False), ("window", False), ("result", True)),
+    )
+    for source in sources:
+        if source["read_at"] is not None:
+            try:
+                datetime.fromisoformat(source["read_at"].replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise rules.CaseRuleError("exposure_read.sources.read_at must be an ISO-8601 time") from exc
+    unreadable = _read_items(exposure_read.get("unreadable"), "unreadable", (("name", True), ("reason", True)))
+    if not sources and not unreadable:
+        raise rules.CaseRuleError("exposure_read needs at least one source read or one source not readable")
+    return {"sources": sources, "unreadable": unreadable}
+
+
+def exposure_read_of(evidence: str | None) -> dict[str, Any] | None:
+    """The stored record of an ``exposure_read`` event (#5355), ``None`` when unreadable."""
+    try:
+        record = json.loads(evidence or "")
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    sources = record.get("sources") if isinstance(record.get("sources"), list) else []
+    unreadable = record.get("unreadable") if isinstance(record.get("unreadable"), list) else []
+    return {
+        "sources": [s for s in sources if isinstance(s, dict)],
+        "unreadable": [u for u in unreadable if isinstance(u, dict)],
+    }
+
+
+def scoping_headline(note: str | None, relevance: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """What the case header needs of a scoping verdict (#5128, #5329), else None.
+
+    ``{verdict, score, bar}``: the verdict the ``Verdict scoping:`` note states, and the relevance
+    score and bar of the structured *relevance* record written with it (``None`` without one). The
+    figures are never read from the note's wording: free text named the PIR score first, or said
+    "scores 44 against a bar of 50", and the header showed a wrong or empty figure (#5329).
+    """
+    verdict = scoping_verdict(note)
+    if verdict is None:
+        return None
+    record = relevance or {}
+    return {"verdict": verdict, "score": record.get("score"), "bar": record.get("bar")}
+
+
 #: The case events that change its facts (#4312): a validation result, a new signal or member, a
 #: member reopened, a fix target moved. A person's cancel or answer of a decision holds until one of
 #: them, or a reopen.
@@ -3886,6 +4472,7 @@ async def sweep(
         "repaired": 0,
         "evidence_waits": 0,
         "deadline_risks": 0,
+        "data_context_read": 0,
         "demo_cards_expired": 0,
     }
     postgres = _is_postgres(db)
@@ -3994,6 +4581,12 @@ async def sweep(
         # #4385: a demo copy's gate card left unanswered past its lifetime is cancelled with a note on the copy.
         counts["demo_cards_expired"] = await expire_demo_cards(db, now=now)
 
+    async def _data_context() -> None:
+        # #5473: the open cryptography migration cases read their data context from the owner's sources.
+        counts["data_context_read"] = await _sweep_data_context(
+            db, vertical=vertical, now=now, deadline=step_deadline[0]
+        )
+
     async def _deadline_risks() -> None:
         # #3975: an open post-quantum readiness case covering a requirement at risk or overdue raises a decision.
         counts["deadline_risks"] = await _sweep_deadline_risks(db, events=events, now=now)
@@ -4012,6 +4605,7 @@ async def sweep(
         "announce": _announce,
         "evidence waits": _evidence_waits,
         "stall": _stall,
+        "data context": _data_context,
         "deadline risks": _deadline_risks,
     }
     if deadline is None:
@@ -4061,6 +4655,7 @@ SWEEP_STEPS = (
     "announce",
     "evidence waits",
     "stall",
+    "data context",
     "deadline risks",
 )
 #: #4084: the time a step forced past the sweep's deadline (``min_steps``) may still spend, for the steps
@@ -4148,6 +4743,20 @@ async def _clear_sweep_step(vertical: str = "cyber") -> None:
         await client.delete(SWEEP_STEP_KEY.format(vertical=vertical))
     except Exception:
         logger.debug("CTEM sweep cursor not cleared: Redis unavailable", exc_info=True)
+
+
+async def _sweep_data_context(db: AsyncSession, *, vertical: str, now: datetime, deadline: float | None) -> int:
+    """The data context pass (#5473) in a savepoint: a failure is logged, the rest of the sweep stands."""
+    from app.services import ctem_data_context_loop as data_loop
+
+    try:
+        if _is_postgres(db):
+            async with db.begin_nested():
+                return await data_loop.sweep(db, vertical=vertical, now=now, deadline=deadline)
+        return await data_loop.sweep(db, vertical=vertical, now=now, deadline=deadline)
+    except Exception:
+        logger.exception("CTEM sweep: the data context pass failed, it runs again at the next tick")
+        return 0
 
 
 async def _sweep_deadline_risks(db: AsyncSession, *, events: PendingEvents | None, now: datetime) -> int:
@@ -4695,9 +5304,12 @@ async def merge_open_duplicates(
     (:func:`hold_key_lock`): ``ctem_cases_store.merge_cases`` moves the keys, members,
     history and signals to the survivor, which keeps its state, owner and SLA, and
     records a system ``merge`` event. The caller commits.
-    """
-    from app.services import ctem_cases_store as store
 
+    #5409: then an open per-device patch case (``patch:asset/...`` keys only) whose signals name exactly
+    one CVE is folded into the open patch case of that CVE (or, with none, the per-device cases of one
+    CVE into the oldest, re-keyed on the CVE); the most urgent severity and the earliest SLA are kept,
+    and the tickets follow ``merge_cases``, so one CVE holds one ticket.
+    """
     now = now or datetime.now(UTC)
     rows = list(
         (
@@ -4715,36 +5327,147 @@ async def merge_open_duplicates(
         by_org.setdefault(case.organization_id, []).append(case)
     merged = 0
     for organization_id, cases in by_org.items():
+        gone: set[uuid.UUID] = set()
         for group in duplicate_groups(cases):
             if _past_deadline(deadline):
                 # #4094: the groups left wait for the next sweep.
                 return merged
             survivor, others = group[0], group[1:]
-            try:
-                async with db.begin_nested():
-                    for key in sorted({canonical_key(k) for c in group for k in c.keys or []}):
-                        await hold_key_lock(db, organization_id, vertical, key)
-                    await store.merge_cases(
-                        db,
-                        organization_id=organization_id,
-                        vertical=vertical,
-                        target_id=survivor.id,
-                        source_ids=[c.id for c in others],
-                        actor=rules.SYSTEM_ACTOR,
-                        reason=DUPLICATE_MERGE_REASON,
-                        now=now,
-                    )
-            except Exception:
-                logger.warning(
-                    "CTEM duplicate cases of %s not merged; the next sweep retries", survivor.id, exc_info=True
-                )
+            if not await _fold_cases(db, organization_id, vertical, survivor, others, DUPLICATE_MERGE_REASON, now):
                 continue
+            gone.update(c.id for c in others)
             merged += len(others)
             logger.info("CTEM case %s took %s duplicate open case(s) of its fix", survivor.id, len(others))
             if events is not None:
                 events.verticals.add(vertical)
                 events.frame(survivor, "merge", now)
+        # #5409: an open per-device patch case whose only CVE has an open patch case is folded into it.
+        left = [c for c in cases if c.id not in gone]
+        device_cves = await _device_patch_case_cves(db, [c for c in left if is_device_patch_case(c)])
+        for survivor, others, cve in device_patch_folds(left, device_cves):
+            if _past_deadline(deadline):
+                return merged
+            joined = [survivor, *others]
+            rekey = is_device_patch_case(survivor)
+            severities = [c.severity for c in joined if c.severity in _SEVERITY_RANK]
+            slas = [due for c in joined if (due := rules.as_utc(c.sla_due_at)) is not None]
+            if not await _fold_cases(db, organization_id, vertical, survivor, others, DEVICE_MERGE_REASON, now):
+                continue
+            # As for any join: the most urgent severity and the earliest SLA win.
+            if severities:
+                survivor.severity = min(severities, key=severity_rank)
+            if slas:
+                survivor.sla_due_at = min(slas)
+            if rekey:
+                # No open case of the CVE: the oldest per-device case becomes it, its device keys kept as aliases.
+                key = _bounded_key(f"patch:vulnerability/{cve.lower()}")
+                survivor.keys = [key, *(k for k in survivor.keys or [] if k != key)]
+                survivor.title = f"Patch {cve}"[:COLUMN_MAX]
+            merged += len(others)
+            logger.info("CTEM case %s took %s per-device patch case(s) of its CVE", survivor.id, len(others))
+            if events is not None:
+                events.verticals.add(vertical)
+                events.frame(survivor, "merge", now)
     return merged
+
+
+#: Why the sweep folded a per-device patch case into the patch case of its CVE (#5409).
+DEVICE_MERGE_REASON = "per-device patch case of the same CVE (#5409)"
+
+
+async def _fold_cases(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    vertical: str,
+    survivor: CtemCase,
+    others: list[CtemCase],
+    reason: str,
+    now: datetime,
+) -> bool:
+    """Merge *others* into *survivor* under every key's lock, in a savepoint; False when it failed (logged)."""
+    from app.services import ctem_cases_store as store
+
+    try:
+        async with db.begin_nested():
+            for key in sorted({canonical_key(k) for c in [survivor, *others] for k in c.keys or []}):
+                await hold_key_lock(db, organization_id, vertical, key)
+            await store.merge_cases(
+                db,
+                organization_id=organization_id,
+                vertical=vertical,
+                target_id=survivor.id,
+                source_ids=[c.id for c in others],
+                actor=rules.SYSTEM_ACTOR,
+                reason=reason,
+                now=now,
+            )
+    except Exception:
+        logger.warning("CTEM duplicate cases of %s not merged; the next sweep retries", survivor.id, exc_info=True)
+        return False
+    return True
+
+
+def is_device_patch_case(case: Any) -> bool:
+    """Whether *case* is a patch case keyed on a device alone (``patch:asset/...`` keys only, #5409, pure)."""
+    keys = list(case.keys or [])
+    return getattr(case, "remediation_kind", None) == "patch" and bool(keys) and all(
+        k.startswith("patch:asset/") for k in keys
+    )
+
+
+async def _device_patch_case_cves(db: AsyncSession, cases: list[CtemCase]) -> dict[uuid.UUID, list[str]]:
+    """``{case id: [CVE, ...]}``: the distinct CVEs the signals of each per-device patch case name (#5409)."""
+    if not cases:
+        return {}
+    from types import SimpleNamespace
+
+    rows = (
+        await db.execute(
+            select(CtemSignal.case_id, CtemSignal.evidence, CtemSignal.subject_ref, CtemSignal.subject_label).where(
+                CtemSignal.case_id.in_([c.id for c in cases])
+            )
+        )
+    ).all()
+    found: dict[uuid.UUID, list[str]] = {}
+    for case_id, evidence, ref, label in rows:
+        named = signal_cves(SimpleNamespace(evidence=evidence, subject_ref=ref, subject_label=label))
+        found[case_id] = list(dict.fromkeys([*found.get(case_id, []), *named]))
+    return found
+
+
+def device_patch_folds(cases: list[Any], device_cves: dict[Any, list[str]]) -> list[tuple[Any, list[Any], str]]:
+    """``(survivor, [per-device patch cases], CVE)`` the sweep folds (#5409, pure).
+
+    A per-device patch case (:func:`is_device_patch_case`) whose signals name exactly one CVE (the case
+    row records none: the CVE is read from its signals) joins the open patch case keyed on that CVE (the
+    oldest when several hold it). With no such case, two or more per-device cases of one CVE fold into
+    the oldest of them, which the caller re-keys on the CVE. One naming two CVEs or none stays as it is.
+    """
+
+    def age(case: Any) -> tuple[datetime, str]:
+        created = rules.as_utc(getattr(case, "created_at", None)) or datetime.max.replace(tzinfo=UTC)
+        return created, str(case.id)
+
+    by_cve: dict[str, Any] = {}
+    for case in sorted(cases, key=age):
+        for key in case.keys or []:
+            canonical = canonical_key(key)
+            if canonical.startswith("patch:vulnerability/cve-"):
+                by_cve.setdefault(canonical, case)
+    groups: dict[str, list[Any]] = {}
+    for case in sorted(cases, key=age):
+        named = device_cves.get(case.id) or []
+        if not is_device_patch_case(case) or len(named) != 1:
+            continue
+        groups.setdefault(named[0], []).append(case)
+    folds: list[tuple[Any, list[Any], str]] = []
+    for cve, devices in groups.items():
+        target = by_cve.get(f"patch:vulnerability/{cve.lower()}")
+        if target is not None:
+            folds.append((target, devices, cve))
+        elif len(devices) > 1:
+            folds.append((devices[0], devices[1:], cve))
+    return folds
 
 
 async def announce_unannounced(db: AsyncSession, *, events: PendingEvents | None, now: datetime | None = None) -> int:

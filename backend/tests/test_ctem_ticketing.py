@@ -16,10 +16,32 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
+from app.services import ctem_ticket_behaviors as tb
 from app.services import ctem_ticketing as tk
-from app.services.organization_context import TicketingSync, TicketingTarget
+from app.services.ctem_ticket_behaviors import TicketBehaviorFields
+from app.services.organization.profile import TicketingSync
 
 NOW = datetime(2026, 11, 21, 16, 0, tzinfo=UTC)
+
+#: The Default behaviour each organization of a test reads (#5258), set by :func:`_row`.
+_DEFAULTS: dict[uuid.UUID, tb.Behavior] = {}
+
+
+def _row(org: uuid.UUID, default: dict[str, str]) -> object:
+    """The organization version of *org*, whose Default behaviour carries *default* (integration, project)."""
+    _DEFAULTS[org] = tb.Behavior(id=tb.DEFAULT_ID, row_id=uuid.uuid4(), name=tb.DEFAULT_NAME, is_default=True, **default)
+    return type("V", (), {"organization_id": org})()
+
+
+@pytest.fixture(autouse=True)
+def _behaviors(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Behaviours are read from :data:`_DEFAULTS`, never from a database."""
+
+    async def _load(db: object, organization_id: object) -> tb.TicketBehaviors:
+        return tb.TicketBehaviors(default_behavior=_DEFAULTS.get(organization_id))  # type: ignore[arg-type]
+
+    monkeypatch.setattr(tb, "load", _load)
+    _DEFAULTS.clear()
 
 
 class FakeSession:
@@ -121,7 +143,7 @@ async def test_one_ticket_per_case_whatever_the_replays():
 
 def test_draft_maps_title_priority_due_date_labels_and_link():
     case = _case(severity="P2")
-    draft = tk.draft_of(case, TicketingSync(labels=["security"]), base_url="https://xtm.example/")
+    draft = tk.draft_of(case, TicketingSync(labels=["security"]), base_url="https://xtm.example/", now=NOW)
     assert draft.title.startswith("[P2] ")
     assert draft.priority == "High"
     assert draft.due_date == (NOW + timedelta(hours=24)).date().isoformat()
@@ -214,17 +236,13 @@ class _IntegrationSession:
         return type("Integration", (), {"provider": self.provider})()
 
 
-def _profile(record_type: str):
-    from app.services.organization_context import OrganizationProfile
-
-    return OrganizationProfile(
-        ticketing=TicketingTarget(integration=str(uuid.uuid4()), sync=TicketingSync(record_type=record_type))
-    )
+def _profile(record_type: str) -> TicketBehaviorFields:
+    return TicketBehaviorFields(integration=str(uuid.uuid4()), sync=TicketingSync(record_type=record_type))
 
 
 async def test_settings_save_refuses_an_unknown_servicenow_table_only():
     problem = await tk.target_problem(_IntegrationSession("servicenow"), _profile("sn_vul_vulnerable_item"))
-    assert problem and problem["field"] == "ticketing.sync.record_type" and "record_type" in problem["message"]
+    assert problem and problem["field"] == "sync.record_type" and "record_type" in problem["message"]
     assert await tk.target_problem(_IntegrationSession("servicenow"), _profile("change_request")) is None
     assert await tk.target_problem(_IntegrationSession("servicenow"), _profile("")) is None
     assert await tk.target_problem(_IntegrationSession("jira"), _profile("Bug")) is None
@@ -347,13 +365,9 @@ async def test_a_failed_jira_create_records_the_field_fix_code():
     assert case.tickets[-1]["sync"]["fix_code"] == "fix_ticketing_field"
 
 
-def _jira_profile(priority_map: dict[str, str]):
-    from app.services.organization_context import OrganizationProfile
-
-    return OrganizationProfile(
-        ticketing=TicketingTarget(
-            integration=str(uuid.uuid4()), project="ITS", sync=TicketingSync(priority_map=priority_map)
-        )
+def _jira_profile(priority_map: dict[str, str]) -> TicketBehaviorFields:
+    return TicketBehaviorFields(
+        integration=str(uuid.uuid4()), project="ITS", sync=TicketingSync(priority_map=priority_map)
     )
 
 
@@ -361,13 +375,13 @@ def _jira_profile(priority_map: dict[str, str]):
 async def test_settings_save_refuses_a_jira_priority_the_project_does_not_offer(monkeypatch):
     adapter, _calls = _jira()
 
-    async def _adapter_for(db, profile):
+    async def _adapter_for(db, *, target, repository=""):
         return adapter
 
     monkeypatch.setattr(tk, "adapter_for", _adapter_for)
     problem = await tk.target_problem(_IntegrationSession("jira"), _jira_profile({"P1": "Highest"}))
-    assert problem and problem["field"] == "ticketing.sync.priority_map.P1"
-    assert problem["message"].startswith("ticketing.sync.priority_map.P1:")
+    assert problem and problem["field"] == "sync.priority_map.P1"
+    assert problem["message"].startswith("sync.priority_map.P1:")
     assert "Blocker, High, Medium, Low" in problem["message"]
     assert await tk.target_problem(_IntegrationSession("jira"), _jira_profile({"P1": "Blocker"})) is None
     assert await tk.target_problem(_IntegrationSession("jira"), _jira_profile({})) is None
@@ -377,19 +391,18 @@ async def test_settings_save_refuses_a_jira_priority_the_project_does_not_offer(
 async def test_settings_save_goes_on_when_the_jira_scheme_cannot_be_read(monkeypatch):
     adapter, _calls = _jira(None)
 
-    async def _adapter_for(db, profile):
+    async def _adapter_for(db, *, target, repository=""):
         return adapter
 
     monkeypatch.setattr(tk, "adapter_for", _adapter_for)
     assert await tk.target_problem(_IntegrationSession("jira"), _jira_profile({"P1": "Highest"})) is None
 
 
-def test_create_rule_follows_the_settings():
-    assert tk.should_create(_case(severity="P1"), SYNC)
-    assert tk.should_create(_case(severity="P2"), SYNC)
-    assert not tk.should_create(_case(severity="P3"), SYNC)
-    assert not tk.should_create(_case(severity="P2"), TicketingSync(create_on="mobilize_p1"))
-    assert not tk.should_create(_case(severity="P1"), TicketingSync(create_on="manual"))
+def test_no_create_rule_is_left_in_the_settings() -> None:
+    """#5149: the "Ticket for a case" setting is gone; a profile saved with it still reads."""
+    assert not hasattr(tk, "should_create") and not hasattr(tk, "creation_refusal")
+    assert "create_on" not in TicketingSync.model_fields
+    assert TicketingSync.model_validate({"create_on": "manual", "labels": ["a"]}).labels == ["a"]
 
 
 @pytest.mark.asyncio
@@ -501,18 +514,18 @@ def test_the_retry_back_off_doubles_and_is_capped_2888():
 @pytest.mark.asyncio
 async def test_the_scheduled_pass_retries_a_failed_creation_to_exactly_one_ticket_2888(monkeypatch):
     from app.services import ctem_case_loop as case_loop
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     org = uuid.uuid4()
     decided = _case(organization_id=org, severity="P1")
     undecided = _case(organization_id=org, severity="P1")
     adapter = _RefusingAdapter()
-    row = type("V", (), {"organization_id": org, "profile": {"ticketing": {"integration": "i", "project": "ITS"}}})()
+    row = _row(org, {"integration": "i", "project": "ITS"})
 
     async def _current(db, organization_id=None):
         return row
 
-    async def _adapter(db, profile):
+    async def _adapter(db, *, target=None, repository=""):
         return adapter
 
     monkeypatch.setattr(oc, "current_version", _current)
@@ -553,8 +566,8 @@ async def test_a_case_that_left_the_open_states_stops_the_retry_2888():
 
 @pytest.mark.asyncio
 async def test_no_ticketing_declared_is_a_reason_not_an_error():
-    profile = type("P", (), {"ticketing": TicketingTarget()})()
-    assert await tk.adapter_for(FakeSession(), profile) == tk.NOT_CONNECTED
+    assert await tk.adapter_for(FakeSession(), target=TicketBehaviorFields()) == tk.NOT_CONNECTED
+    assert await tk.adapter_for(FakeSession(), target=None) == tk.NOT_CONNECTED
 
 
 class _SyncSession(FakeSession):
@@ -574,19 +587,19 @@ class _SyncSession(FakeSession):
 @pytest.mark.asyncio
 async def test_scheduled_pass_never_creates_then_pulls_pushes_and_raises_the_retest_once(monkeypatch):
     from app.services import ctem_case_loop as case_loop
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     org = uuid.uuid4()
     mobilized = _case(organization_id=org, severity="P1")
     waiting = _case(organization_id=org, severity="P1", state="new")
     low = _case(organization_id=org, severity="P3")
     adapter = FakeAdapter()
-    row = type("V", (), {"organization_id": org, "profile": {"ticketing": {"integration": "i", "project": "ITS"}}})()
+    row = _row(org, {"integration": "i", "project": "ITS"})
 
     async def _current(db, organization_id=None):
         return row
 
-    async def _adapter(db, profile):
+    async def _adapter(db, *, target=None, repository=""):
         return adapter
 
     monkeypatch.setattr(oc, "current_version", _current)
@@ -597,7 +610,7 @@ async def test_scheduled_pass_never_creates_then_pulls_pushes_and_raises_the_ret
     counts = await tk.sync_cases(db, events=events, now=NOW)
     assert counts["created"] == 0 and adapter.created == 0
     assert (await tk.sync_case(db, mobilized, adapter, SYNC, integration="i", now=NOW)).notes == [
-        "the settings ask a ticket once the case passes Mobilize"
+        "no ticket yet: propose one through the Mobilize gate, or a person opens it from the case"
     ]
     created = await tk.sync_case(db, mobilized, adapter, SYNC, integration="i", create=True, now=NOW)
     assert created.action == "created" and adapter.created == 1
@@ -633,39 +646,30 @@ class _CountSession(FakeSession):
 
 
 @pytest.mark.asyncio
-async def test_manual_create_on_refuses_an_agent_create_and_a_person_still_creates():
-    """#2901: create_on manual binds an agent's create=true; a person's create opens the ticket."""
-    manual = TicketingSync(create_on="manual")
-    case = _case(severity="P1")
+@pytest.mark.parametrize("state", ["new", "analyzing", "waiting_decision", "remediating", "validating"])
+async def test_an_agent_proposes_a_ticket_at_any_open_stage_and_any_severity(state: str) -> None:
+    """#5149: the agent's create (the Mobilize gate) opens the ticket at any open stage, P3 included; once."""
+    case = _case(severity="P3", state=state)
     adapter = FakeAdapter()
-    refused = await tk.sync_case(FakeSession(), case, adapter, manual, integration="i", create=True, now=NOW)
-    assert adapter.created == 0 and case.tickets == [] and not refused.created
-    assert refused.refused["code"] == tk.REFUSED_MANUAL and "kept for a person" in refused.refused["reason"]
-    assert refused.notes == [refused.refused["reason"]] and not refused.error
-    done = await tk.sync_case(
-        FakeSession(), case, adapter, manual, integration="i", create=True, by_person=True, now=NOW
-    )
+    session: Any = FakeSession()
+    fake: Any = adapter
+    done = await tk.sync_case(session, case, fake, SYNC, integration="i", create=True, now=NOW)
     assert done.action == "created" and adapter.created == 1 and not done.refused
     # Idempotence unchanged: a replayed create finds the same ticket.
-    again = await tk.sync_case(
-        FakeSession(), case, adapter, manual, integration="i", create=True, by_person=True, now=NOW
-    )
+    again = await tk.sync_case(session, case, fake, SYNC, integration="i", create=True, now=NOW)
     assert adapter.created == 1 and again.action != "created"
 
 
 @pytest.mark.asyncio
-async def test_a_severity_the_rule_does_not_cover_is_refused_to_an_agent():
-    """#2901: mobilize_p1 and a P2 case: the agent's create opens nothing."""
+async def test_no_ticket_opens_by_itself_without_a_create() -> None:
+    """#5149: no auto-open: a sync without create on an open P1 case opens nothing and says how to get one."""
     adapter = FakeAdapter()
-    case = _case(severity="P2")
-    outcome = await tk.sync_case(
-        FakeSession(), case, adapter, TicketingSync(create_on="mobilize_p1"), integration="i", create=True, now=NOW
-    )
-    assert adapter.created == 0 and outcome.refused["code"] == tk.REFUSED_SEVERITY
-    covered = await tk.sync_case(
-        FakeSession(), _case(severity="P2"), adapter, SYNC, integration="i", create=True, now=NOW
-    )
-    assert covered.action == "created" and adapter.created == 1
+    case = _case(severity="P1", state="remediating")
+    session: Any = FakeSession()
+    fake: Any = adapter
+    outcome = await tk.sync_case(session, case, fake, SYNC, integration="i", now=NOW)
+    assert adapter.created == 0 and not outcome.created
+    assert any("Mobilize gate" in n for n in outcome.notes)
 
 
 @pytest.mark.asyncio
@@ -707,30 +711,38 @@ def test_a_done_ticket_waiting_for_its_retest_is_not_reopened():
 
 @pytest.mark.asyncio
 async def test_scheduled_pass_with_no_ticketing_does_nothing(monkeypatch):
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     async def _none(db, organization_id=None):
         return None
 
     monkeypatch.setattr(oc, "current_version", _none)
     counts = await tk.sync_cases(_SyncSession([_case()]), now=NOW)
-    assert counts == {"created": 0, "pulled": 0, "pushed": 0, "retest": 0, "errors": 0, "not_connected": 1}
+    assert counts == {
+        "created": 0,
+        "pulled": 0,
+        "pushed": 0,
+        "retest": 0,
+        "errors": 0,
+        "deferred": 0,
+        "not_connected": 1,
+    }
 
 
 @pytest.mark.asyncio
 async def test_the_mobilization_tool_path_opens_one_ticket_on_create_and_needs_ticketing(monkeypatch):
     """#917 slice 4: sync_one is the only way the Mobilization role touches a ticket."""
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     org = uuid.uuid4()
     case = _case(organization_id=org, severity="P3", state="new")
     adapter = FakeAdapter()
-    row = type("V", (), {"organization_id": org, "profile": {"ticketing": {"integration": "i", "project": "ITS"}}})()
+    row = _row(org, {"integration": "i", "project": "ITS"})
 
     async def _current(db, organization_id=None):
         return row
 
-    async def _adapter(db, profile):
+    async def _adapter(db, *, target=None, repository=""):
         return adapter
 
     monkeypatch.setattr(oc, "current_version", _current)
@@ -738,11 +750,8 @@ async def test_the_mobilization_tool_path_opens_one_ticket_on_create_and_needs_t
     # Without create, a P3 case not yet mobilized gets no ticket.
     answer = await tk.sync_one(FakeSession(), case, now=NOW)
     assert answer["connected"] and answer["ticket"] is None and adapter.created == 0
-    # An agent's create on a P3 case the default rule does not cover is kept for a person (#2901).
+    # #5149: an agent's create on a P3 case at its first stage opens it once, a retry finds it again.
     answer = await tk.sync_one(FakeSession(), case, create=True, now=NOW)
-    assert answer["refused"]["code"] == tk.REFUSED_SEVERITY and answer["ticket"] is None and adapter.created == 0
-    # A person's Mobilize decision: create opens it once, a retry finds it again.
-    answer = await tk.sync_one(FakeSession(), case, create=True, by_person=True, now=NOW)
     assert answer["action"] == "created" and answer["ticket"]["key"] == "ITS-1" and "refused" not in answer
     again = await tk.sync_one(FakeSession(), case, create=True, now=NOW)
     assert again["action"] == "pulled" and adapter.created == 1
@@ -753,7 +762,7 @@ async def test_the_mobilization_tool_path_opens_one_ticket_on_create_and_needs_t
 
 @pytest.mark.asyncio
 async def test_the_mobilization_tool_path_without_ticketing_is_a_reason(monkeypatch):
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     async def _none(db, organization_id=None):
         return None
@@ -761,6 +770,11 @@ async def test_the_mobilization_tool_path_without_ticketing_is_a_reason(monkeypa
     monkeypatch.setattr(oc, "current_version", _none)
     answer = await tk.sync_one(FakeSession(), _case(), create=True, now=NOW)
     assert answer == {"connected": False, "reason": tk.NOT_CONNECTED, "settings": tk.SETTINGS_PATH}
+
+
+def test_the_settings_link_opens_the_ticket_behaviour_card_on_the_response_tab() -> None:
+    # #5224: the Ticket behaviour card moved to the Response tab with #5151; the Risk tab has no such card.
+    assert tk.SETTINGS_PATH == "/ctem/cases/configuration/response?card=ticketing_targets"
 
 
 def test_the_ticket_creation_is_never_paused_by_the_mobilize_gate() -> None:
@@ -776,16 +790,14 @@ def test_the_ticket_creation_is_never_paused_by_the_mobilize_gate() -> None:
 @pytest.mark.asyncio
 async def test_a_jira_status_event_moves_its_case_at_once_and_asks_the_retest_once(monkeypatch):
     from app.services import ctem_case_loop as case_loop
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     org = uuid.uuid4()
     case = _case(organization_id=org)
     other = _case(organization_id=org)
     adapter = FakeAdapter()
     await tk.ensure_ticket(FakeSession(), case, adapter, SYNC, integration="jira-1", now=NOW)
-    row = type(
-        "V", (), {"organization_id": org, "profile": {"ticketing": {"integration": "jira-1", "project": "ITS"}}}
-    )()
+    row = _row(org, {"integration": "jira-1", "project": "ITS"})
 
     async def _current(db, organization_id=None):
         return row
@@ -818,11 +830,11 @@ async def test_a_jira_status_event_moves_its_case_at_once_and_asks_the_retest_on
 
 @pytest.mark.asyncio
 async def test_the_case_screens_read_whether_ticketing_is_declared(monkeypatch: pytest.MonkeyPatch) -> None:
-    """CTEM-19-UI (#1032): the profile alone answers, no credential and no remote call."""
-    from app.services import organization_context as oc
+    """CTEM-19-UI (#1032, #5258): the behaviours alone answer, no credential and no remote call."""
+    from app.services.organization import profile as oc
 
-    profile: dict[str, Any] = {"ticketing": {"integration": "", "project": ""}}
-    row = type("V", (), {"organization_id": uuid.uuid4(), "profile": profile})()
+    org = uuid.uuid4()
+    row = _row(org, {"integration": "", "project": ""})
     db = cast(AsyncSession, FakeSession())
 
     async def _current(db: object, organization_id: object = None) -> object:
@@ -839,20 +851,18 @@ async def test_the_case_screens_read_whether_ticketing_is_declared(monkeypatch: 
     }
     monkeypatch.setattr(oc, "current_version", _current)
     assert (await tk.ticketing_target(db))["connected"] is False
-    profile["ticketing"] = {"integration": "jira-1", "project": "ITS"}
+    _row(org, {"integration": "jira-1", "project": "ITS"})
     assert await tk.ticketing_target(db) == {"connected": True, "settings": tk.SETTINGS_PATH}
 
 
 @pytest.mark.asyncio
 async def test_an_event_from_another_integration_or_an_unknown_key_moves_nothing(monkeypatch):
-    from app.services import organization_context as oc
+    from app.services.organization import profile as oc
 
     org = uuid.uuid4()
     case = _case(organization_id=org)
     await tk.ensure_ticket(FakeSession(), case, FakeAdapter(), SYNC, integration="jira-1", now=NOW)
-    row = type(
-        "V", (), {"organization_id": org, "profile": {"ticketing": {"integration": "jira-1", "project": "ITS"}}}
-    )()
+    row = _row(org, {"integration": "jira-1", "project": "ITS"})
 
     async def _current(db, organization_id=None):
         return row
@@ -887,11 +897,15 @@ def test_retest_event_is_declared_platform_wide():
 
 
 def test_sync_settings_default_and_parse_from_a_saved_profile():
-    target = TicketingTarget.model_validate({"integration": "abc", "project": "ITS"})
-    assert target.sync.create_on == "mobilize_p1_p2"
+    target = TicketBehaviorFields.model_validate({"integration": "abc", "project": "ITS"})
     assert target.sync.done_starts_retest is True
+    # #5149: a saved create_on (any value) is dropped on read, never refused.
+    saved = TicketBehaviorFields.model_validate(
+        {"integration": "abc", "project": "ITS", "sync": {"create_on": "always"}}
+    )
+    assert saved.sync == target.sync
     with pytest.raises(ValueError):
-        TicketingTarget.model_validate({"integration": "abc", "project": "ITS", "sync": {"create_on": "always"}})
+        TicketBehaviorFields.model_validate({"integration": "abc", "project": "ITS", "sync": {"on_reopen": "always"}})
 
 
 def test_every_fix_has_a_stable_code_the_ui_words() -> None:
@@ -1014,9 +1028,7 @@ async def test_the_jira_target_check_reads_the_project_and_the_create_permission
 
 
 async def test_the_save_refuses_a_missing_jira_project_and_keeps_a_valid_one(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services.organization_context import OrganizationProfile
-
-    profile = OrganizationProfile(ticketing=TicketingTarget(integration=str(uuid.uuid4()), project="NOPE"))
+    profile = TicketBehaviorFields(integration=str(uuid.uuid4()), project="NOPE")
 
     async def judged(ok: bool | None, fix_code: str = ""):
         async def check(db, prof):
@@ -1027,8 +1039,8 @@ async def test_the_save_refuses_a_missing_jira_project_and_keeps_a_valid_one(mon
 
     problem = await judged(False, "fix_ticketing_project")
     # The 422 detail names the field and the fix code the form draws on it (UX B1), never only English.
-    assert problem and problem["field"] == "ticketing.project" and problem["code"] == "fix_ticketing_project"
-    assert problem["project"] == "NOPE" and problem["message"].startswith("ticketing.project:")
+    assert problem and problem["field"] == "project" and problem["code"] == "fix_ticketing_project"
+    assert problem["project"] == "NOPE" and problem["message"].startswith("project:")
     denied = await judged(False, "grant_jira_create_permission")
     assert denied and denied["code"] == "grant_jira_create_permission"
     assert await judged(True) is None
@@ -1052,3 +1064,320 @@ async def test_the_servicenow_target_check_reads_the_assignment_group(monkeypatc
     rows.append({"sys_id": "abc"})
     assert (await adapter.check_target()).ok is True
     assert (await tk.ServiceNowAdapter("https://sn.example", {}, "incident").check_target()).ok is True
+
+
+# #4904: the ticketing eligibility policy, enforced before an agent's create opens a ticket.
+
+
+def _patch_case() -> CtemCase:
+    return _case(remediation_kind="patch", title="Patch CVE-2026-1 on Google Chrome", product_label="Google Chrome")
+
+
+def _members(*rows: tuple[str, str]) -> dict[str, Any]:
+    """A patch case's asset answer: one member per (name, asset id), none read on the fix."""
+    assets = [{"name": n, "asset_id": a, "status": "below_fixed", "affected": True} for n, a in rows]
+    return {"assets": assets, "asset_count": len(assets), "version_source": "none"}
+
+
+def _policy_world(
+    monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any], facts: dict[str, dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Fakes the case's own members and the inventory facts; answers the asset answers read, in order."""
+    from app.services import ctem_case_versions as versions
+
+    pages: list[dict[str, Any]] = []
+
+    async def members(_db: Any, _case: Any) -> list[dict[str, Any]]:
+        return [{"assets": [r["name"]], "open": True} for r in answer["assets"]]
+
+    async def page(_db: Any, _case: Any, _issues: Any) -> dict[str, Any]:
+        copy = {**answer, "assets": [dict(r) for r in answer["assets"]]}
+        pages.append(copy)
+        return copy
+
+    async def read_facts(_db: Any, _org: Any, ids: Any) -> dict[str, dict[str, Any]]:
+        return {i: facts[i] for i in ids if i in facts}
+
+    monkeypatch.setattr(versions, "signal_member_issues", members)
+    monkeypatch.setattr(versions, "assets_for_case", page)
+    monkeypatch.setattr(versions, "eligibility_facts", read_facts)
+    return pages
+
+
+def _seen(days: int) -> dict[str, Any]:
+    return {"last_seen": NOW - timedelta(days=days), "owner_enabled": None, "managed": None}
+
+
+FOUR = _members(("PC-1", "a1"), ("PC-2", "a2"), ("PC-3", "a3"), ("PC-4", "a4"))
+
+
+@pytest.mark.asyncio
+async def test_policy_stale_members_are_left_off_the_ticket_and_stay_members(monkeypatch: pytest.MonkeyPatch):
+    facts = {"a1": _seen(1), "a2": _seen(2), "a3": _seen(15), "a4": _seen(15)}
+    pages = _policy_world(monkeypatch, FOUR, facts)
+    adapter, case = FakeAdapter(), _patch_case()
+    sync = TicketingSync(max_asset_age_days=7)
+    outcome = await tk.sync_case(FakeSession(), case, adapter, sync, integration="i", create=True, now=NOW)
+    assert outcome.action == "created" and adapter.created == 1
+    assert "Affected assets: PC-1, PC-2" in outcome.description
+    assert "PC-3" not in outcome.description and "PC-4" not in outcome.description
+    # The case's asset answer keeps the four members, two set apart stale.
+    last = pages[-1]
+    assert len(last["assets"]) == 4 and last["policy_apart_count"] == 2
+    assert {r["name"]: r.get("policy_apart") for r in last["assets"]} == {
+        "PC-1": None,
+        "PC-2": None,
+        "PC-3": "stale",
+        "PC-4": "stale",
+    }
+
+
+@pytest.mark.asyncio
+async def test_policy_disabled_owner_is_set_apart_and_an_unreadable_owner_keeps_the_member(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    facts = {
+        "a1": {"last_seen": NOW, "owner_enabled": False, "managed": None},
+        "a2": {"last_seen": NOW, "owner_enabled": None, "managed": None},
+        "a3": {"last_seen": NOW, "owner_enabled": True, "managed": None},
+    }
+    _policy_world(monkeypatch, FOUR, facts)
+    adapter = FakeAdapter()
+    sync = TicketingSync(require_enabled_owner=True)
+    outcome = await tk.sync_case(FakeSession(), _patch_case(), adapter, sync, integration="i", create=True, now=NOW)
+    assert outcome.action == "created"
+    assert "Affected assets: PC-2, PC-3, PC-4" in outcome.description
+
+
+def test_policy_reason_reads_each_rule_and_keeps_what_is_not_known():
+    from app.services import ctem_case_versions as versions
+
+    every = TicketingSync(max_asset_age_days=7, require_enabled_owner=True, require_managed=True)
+    assert versions.policy_reason(_seen(8), every, NOW) == versions.POLICY_STALE
+    assert versions.policy_reason(_seen(6), every, NOW) is None
+    assert versions.policy_reason({"managed": False}, every, NOW) == versions.POLICY_UNMANAGED
+    assert versions.policy_reason({"owner_enabled": False}, every, NOW) == versions.POLICY_OWNER_DISABLED
+    assert versions.policy_reason({}, every, NOW) is None
+    assert versions.policy_reason(None, every, NOW) is None
+    assert versions.policy_reason({"managed": False, "owner_enabled": False}, SYNC, NOW) is None
+    assert not versions.policy_active(SYNC) and versions.policy_active(every)
+    assert versions.managed_of({"ownership": {"value": "personal"}}) is False
+    assert versions.managed_of({"managed": {"value": True}}) is True
+    assert versions.managed_of({}) is None
+
+
+@pytest.mark.asyncio
+async def test_policy_no_eligible_asset_refuses_an_agent_create_with_no_adapter_call(monkeypatch: pytest.MonkeyPatch):
+    _policy_world(monkeypatch, FOUR, {a: _seen(30) for a in ("a1", "a2", "a3", "a4")})
+    db, adapter, case = FakeSession(), FakeAdapter(), _patch_case()
+    sync = TicketingSync(max_asset_age_days=7)
+    outcome = await tk.sync_case(db, case, adapter, sync, integration="i", create=True, now=NOW)
+    assert outcome.refused["code"] == tk.REFUSED_POLICY_NO_ASSET and "4 stale" in outcome.refused["reason"]
+    assert adapter.created == 0 and not outcome.created and case.tickets == []
+    assert not [e for e in db.added if getattr(e, "kind", None) == "ticket"]
+
+
+@pytest.mark.asyncio
+async def test_policy_refuses_an_agent_recreate_and_keeps_the_ticket(monkeypatch: pytest.MonkeyPatch):
+    _policy_world(monkeypatch, FOUR, {a: _seen(30) for a in ("a1", "a2", "a3", "a4")})
+    adapter, case = FakeAdapter(), _patch_case()
+    first = await tk.sync_case(FakeSession(), case, adapter, SYNC, integration="i", create=True, now=NOW)
+    assert first.action == "created" and adapter.created == 1
+    again = await tk.relink_ticket(
+        FakeSession(), case, adapter, TicketingSync(max_asset_age_days=7), integration="i", now=NOW
+    )
+    assert again.refused["code"] == tk.REFUSED_POLICY_NO_ASSET and adapter.created == 1
+    assert tk.managed_ticket(case)["key"] == "ITS-1"
+
+
+@pytest.mark.asyncio
+async def test_a_person_create_over_the_policy_opens_the_ticket_with_a_case_note(monkeypatch: pytest.MonkeyPatch):
+    _policy_world(monkeypatch, FOUR, {a: _seen(30) for a in ("a1", "a2", "a3", "a4")})
+    db, adapter = FakeSession(), FakeAdapter()
+    sync = TicketingSync(max_asset_age_days=7)
+    outcome = await tk.sync_case(
+        db, _patch_case(), adapter, sync, integration="i", create=True, by_person=True, now=NOW
+    )
+    assert outcome.action == "created" and adapter.created == 1
+    notes = [e for e in db.added if getattr(e, "reason", None) == tk.POLICY_OVERRIDE_REASON]
+    assert len(notes) == 1 and tk.REFUSED_POLICY_NO_ASSET in notes[0].to_value
+
+
+@pytest.mark.asyncio
+async def test_policy_no_steps_refuses_an_agent_create_without_steps():
+    adapter, case = FakeAdapter(), _case()
+    sync = TicketingSync(require_steps=True)
+    outcome = await tk.sync_case(FakeSession(), case, adapter, sync, integration="i", create=True, now=NOW)
+    assert outcome.refused["code"] == tk.REFUSED_POLICY_NO_STEPS and adapter.created == 0
+    blank = await tk.sync_case(FakeSession(), case, adapter, sync, integration="i", create=True, steps=["  "], now=NOW)
+    assert blank.refused["code"] == tk.REFUSED_POLICY_NO_STEPS and adapter.created == 0
+    done = await tk.sync_case(
+        FakeSession(), case, adapter, sync, integration="i", create=True, steps=["Update Chrome"], now=NOW
+    )
+    assert done.action == "created" and adapter.created == 1
+
+
+class _CommitSession(_SyncSession):
+    """Answers the cases by id order from a cursor (#5415) and records what each commit kept."""
+
+    def __init__(self, cases: list[CtemCase]) -> None:
+        super().__init__(sorted(cases, key=lambda c: c.id))
+        self.commits: list[dict[uuid.UUID, str | None]] = []
+        self.statements: list[Any] = []
+
+    async def execute(self, statement):
+        self.statements.append(statement)
+        params = statement.compile().params
+        bound = next((v for k, v in params.items() if k.startswith("id_")), None)
+        text = str(statement)
+        if bound is None:
+            chosen = list(self.cases)
+        elif "ctem_cases.id >" in text:
+            chosen = [c for c in self.cases if c.id > bound]
+        else:
+            chosen = [c for c in self.cases if c.id <= bound]
+        return type("R", (), {"scalars": lambda self: type("S", (), {"all": lambda s: list(chosen)})()})()
+
+    async def commit(self) -> None:
+        self.commits.append({c.id: (tk.managed_ticket(c) or {}).get("status") for c in self.cases})
+
+
+def _ticketed(org: uuid.UUID, key: str) -> CtemCase:
+    return _case(
+        organization_id=org,
+        tickets=[
+            {
+                "integration": "i",
+                "key": key,
+                "status": "open",
+                "at": NOW.isoformat(),
+                "sync": {"state": "in_sync", "since": NOW.isoformat(), "provider": "jira", "correlation": key},
+            }
+        ],
+    )
+
+
+def _cursor_world(monkeypatch: pytest.MonkeyPatch, org: uuid.UUID, adapter: FakeAdapter) -> dict[str, Any]:
+    from app.services.organization import profile as oc
+
+    row = _row(org, {"integration": "i", "project": "ITS"})
+    store: dict[str, Any] = {"cursor": None}
+
+    async def _current(db, organization_id=None):
+        return row
+
+    async def _adapter(db, *, target=None, repository=""):
+        return adapter
+
+    async def _read():
+        return store["cursor"]
+
+    async def _write(case_id):
+        store["cursor"] = case_id
+
+    monkeypatch.setattr(oc, "current_version", _current)
+    monkeypatch.setattr(tk, "adapter_for", _adapter)
+    monkeypatch.setattr(tk, "read_sync_cursor", _read)
+    monkeypatch.setattr(tk, "write_sync_cursor", _write)
+    return store
+
+
+@pytest.mark.asyncio
+async def test_a_pass_cut_at_its_deadline_keeps_the_pulls_already_committed(monkeypatch: pytest.MonkeyPatch):
+    """#5415: each case commits as it is synced; the pass stops before its deadline and counts the rest deferred."""
+    org = uuid.uuid4()
+    adapter = FakeAdapter()
+    cases = [_ticketed(org, f"ITS-{n}") for n in range(1, 5)]
+    for case in cases:
+        key = case.tickets[0]["key"]
+        adapter.tickets[key] = tk.RemoteTicket(key=key, url="u", status="in_progress", external_status="Doing")
+    _cursor_world(monkeypatch, org, adapter)
+    db = _CommitSession(cases)
+    clock = iter([0.0, 0.0, 10.0, 10.0, 10.0])
+    monkeypatch.setattr(tk, "_monotonic", lambda: next(clock))
+
+    counts = await tk.sync_cases(db, now=NOW + timedelta(minutes=5), deadline=5.0, commit_each=True)
+
+    assert counts["pulled"] == 2 and counts["deferred"] == 2
+    assert len(db.commits) == 2
+    first, second = db.cases[0].id, db.cases[1].id
+    # The pulls of the two processed cases are in the committed state; the rest was never touched.
+    assert db.commits[-1][first] == "in_progress" and db.commits[-1][second] == "in_progress"
+    assert all(tk.managed_ticket(c)["status"] == "open" for c in db.cases[2:])
+
+
+@pytest.mark.asyncio
+async def test_the_next_pass_resumes_after_the_last_case_committed(monkeypatch: pytest.MonkeyPatch):
+    """#5415: no starvation: a pass cut after two cases leaves the cursor there, the next starts at the third."""
+    org = uuid.uuid4()
+    adapter = FakeAdapter()
+    cases = [_ticketed(org, f"ITS-{n}") for n in range(1, 5)]
+    for case in cases:
+        key = case.tickets[0]["key"]
+        adapter.tickets[key] = tk.RemoteTicket(key=key, url="u", status="done", external_status="Done")
+    store = _cursor_world(monkeypatch, org, adapter)
+    db = _CommitSession(cases)
+    ordered = [c.id for c in db.cases]
+    clock = iter([0.0, 0.0, 10.0])
+    monkeypatch.setattr(tk, "_monotonic", lambda: next(clock, 0.0))
+
+    await tk.sync_cases(db, now=NOW, deadline=5.0, commit_each=True)
+    assert store["cursor"] == ordered[1]
+
+    monkeypatch.setattr(tk, "_monotonic", lambda: 0.0)
+    pulled: list[str] = []
+    read = adapter.read_status
+
+    async def _tracking(key: str):
+        pulled.append(key)
+        return await read(key)
+
+    monkeypatch.setattr(adapter, "read_status", _tracking)
+    await tk.sync_cases(db, now=NOW, deadline=5.0, commit_each=True)
+    keys = {c.id: c.tickets[0]["key"] for c in db.cases}
+    # The third and fourth cases first, then the walk wraps to the first two.
+    assert pulled[:2] == [keys[ordered[2]], keys[ordered[3]]]
+    assert store["cursor"] == ordered[1]
+
+
+@pytest.mark.asyncio
+async def test_without_commit_each_the_caller_commits_and_no_cursor_is_read(monkeypatch: pytest.MonkeyPatch):
+    """The Mobilization tool and the tests keep the contract: the caller commits, the walk starts at the first case."""
+    org = uuid.uuid4()
+    adapter = FakeAdapter()
+    case = _ticketed(org, "ITS-1")
+    adapter.tickets["ITS-1"] = tk.RemoteTicket(key="ITS-1", url="u", status="open", external_status="To Do")
+    store = _cursor_world(monkeypatch, org, adapter)
+    store["cursor"] = uuid.UUID(int=2**128 - 1)
+    db = _CommitSession([case])
+    counts = await tk.sync_cases(db, now=NOW)
+    assert counts["pulled"] == 1 and db.commits == []
+
+
+def test_a_ticket_not_pulled_for_several_cadences_reads_out_of_date():
+    """#5415: an open case never says in sync on a status the pass has not read for three cadences."""
+    case = _ticketed(uuid.uuid4(), "ITS-1")
+    fresh = tk.with_staleness(case, now=NOW + tk.stale_after() - timedelta(seconds=1))
+    assert fresh[0]["sync"]["state"] == "in_sync" and "stale" not in fresh[0]["sync"]
+    stale = tk.with_staleness(case, now=NOW + tk.stale_after() + timedelta(seconds=1))
+    assert stale[0]["sync"]["state"] == "out_of_date" and stale[0]["sync"]["stale"] is True
+    assert stale[0]["sync"]["since"] == NOW.isoformat()
+    # The stored record is never changed by the read.
+    assert case.tickets[0]["sync"]["state"] == "in_sync"
+    case.state = "resolved"
+    assert tk.with_staleness(case, now=NOW + timedelta(days=3))[0]["sync"]["state"] == "in_sync"
+
+
+@pytest.mark.asyncio
+async def test_policy_unset_reads_no_eligibility_fact(monkeypatch: pytest.MonkeyPatch):
+    from app.services import ctem_case_versions as versions
+
+    _policy_world(monkeypatch, FOUR, {})
+
+    async def never(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("no policy: the inventory facts are never read")
+
+    monkeypatch.setattr(versions, "eligibility_facts", never)
+    adapter = FakeAdapter()
+    outcome = await tk.sync_case(FakeSession(), _patch_case(), adapter, SYNC, integration="i", create=True, now=NOW)
+    assert outcome.action == "created" and "Affected assets: PC-1, PC-2, PC-3, PC-4" in outcome.description

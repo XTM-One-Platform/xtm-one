@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from app.models.ctem_signal_route import ALL_INTEGRATIONS, CtemSignalRoute
 from app.services import ctem_signal_routes as routes_mod
 from app.services import ctem_signal_sources as sources
-from app.services import organization_context as oc
+from app.services.organization import profile as oc
 
 _A = "11111111-1111-4111-8111-111111111111"
 _B = "22222222-2222-4222-8222-222222222222"

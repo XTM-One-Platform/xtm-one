@@ -58,10 +58,16 @@ def test_a_checker_on_another_checkers_assignment_is_not_exempt() -> None:
     assert mab.is_module_checker_run(_agent(health_role="opencti_checker"), _assignment(name=other)) is False
 
 
-def test_the_s14_role_and_assignment_name_stay_exempt_until_the_seed_renames_them() -> None:
-    """Section 13.1: the row keeps ``module_analyst`` until the next boot rewrites it."""
+def test_the_former_s14_assignment_name_is_no_longer_exempt() -> None:
+    """#5257: ``n5257legacy01`` rewrites the stored S14 name, so the former name reads nothing."""
     s14 = _assignment(name="Platform Health module investigation")
-    assert mab.is_module_checker_run(_agent(health_role="module_analyst"), s14) is True
+    assert mab.is_module_checker_run(_agent(health_role="module_analyst"), s14) is False
+
+
+def test_the_s14_role_on_the_opencti_checks_assignment_stays_exempt() -> None:
+    """Section 13.1: ``module_analyst`` reads as the OpenCTI checker on its current seeded name."""
+    current = _assignment(name=ASSIGNMENT_BY_KEY["opencti_checks"].name)
+    assert mab.is_module_checker_run(_agent(health_role="module_analyst"), current) is True
 
 
 @pytest.mark.parametrize(

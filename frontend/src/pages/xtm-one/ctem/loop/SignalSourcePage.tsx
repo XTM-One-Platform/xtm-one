@@ -10,21 +10,26 @@
  * - Connection: its integration (opened in Integrations), the run-as user of each source XTM One provisions on it
  *   (`PlatformSourceEnableDialog`), and for a custom webhook its setup, secret rotation, test delivery and mapping
  *   (`WebhookSourceDialog`);
- * - Activity: its findings of the last 30 days, its last finding, and its signals.
+ * - Activity: its findings of the last 30 days, its last finding, and its signals;
+ * - Findings reader (#5219): for a source with a findings reader of its own, its last run and the "Assets from
+ *   findings" option (match only, or create the asset in the inventory);
+ * - Findings: every finding it produced, paged on the server (`SourceFindingsSection`, #5213).
  * Pause keeps its routes; Remove takes them with it, the confirmation naming the paths it feeds.
  */
 import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Checkbox, Icon, type IconName } from "@filigran/design-system";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CompactFigure } from "@/components/ui/compact-figure";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { EntityPageHeader, EntityPageHeaderSkeleton } from "@/components/ui/entity-page-header";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ProviderLogo } from "@/components/ui/provider-logo";
+import { SegmentedFilter } from "@/components/ui/segmented-filter";
+import { SettingsField } from "@/components/ui/settings-form";
 import { useToast } from "@/components/ui/toast";
 import { ToneBadge, type HotTone } from "@/components/ui/tone-badge";
 import { TruncatedText } from "@/components/ui/truncated-text";
@@ -38,16 +43,20 @@ import {
   useCtemSourceCatalog,
   useCtemWebhookSources,
   useDestinationModules,
+  useSetAssetsFromFindings,
+  type AssetsFromFindings,
   type CtemAddedSource,
   type CtemPlatformSource,
   type CtemSignalPath,
 } from "@/hooks/api/useCtemSignalsApi";
-import { useAuth } from "@/hooks/useAuth";
+import { useCtemRights } from "@/hooks/useCtemRights";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
+import { cn } from "@/lib/utils";
+import { FACT_TILE_CLASS } from "../fact-tile";
 import { PlatformSourceEnableDialog, RunAsName } from "./PlatformSourceControls";
 import { PATH_ICON } from "./signal-sources";
-import { configurationHref, DESTINATION_MODULES, DESTINATION_STATE_LABEL, signalPathHref } from "./signals-configuration";
+import { configurationHref, DESTINATION_MODULES, DESTINATION_STATE_LABEL, DESTINATION_STATE_TONE, signalPathHref } from "./signals-configuration";
 import { signalsHref } from "./signals-route";
 import {
   ADDED_SOURCE_STATE_LABEL,
@@ -66,6 +75,7 @@ import {
   sourcesOfPath,
 } from "./signals-sources-model";
 import { WebhookSourceDialog } from "./WebhookSourceDialog";
+import { SourceFindingsSection } from "./SourceFindingsSection";
 
 /** The tone of the source's state chip, as the path page draws its status: never green unless it reads signals. */
 const SOURCE_STATE_TONE: Record<AddedSourceState, HotTone> = {
@@ -156,6 +166,132 @@ function AddPathsDialog({
   );
 }
 
+/** The options of "Assets from findings" (#5219) and what each one does. @i18n-keys */
+const ASSETS_FROM_FINDINGS_LABEL = { match_only: "Match only", create: "Create in inventory" } as const satisfies Record<AssetsFromFindings, string>;
+const ASSETS_FROM_FINDINGS_HELP = {
+  match_only: "A finding on no inventory asset is kept and pushed, without an asset.",
+  create: "A finding on no inventory asset creates its asset from the finding's identity, owned by this source. The asset leaves once no open finding of this source sits on it.",
+} as const satisfies Record<AssetsFromFindings, string>;
+
+/**
+ * The findings reader of a source (#5219): it reads the source's findings on its own schedule, whatever inventory
+ * sync is configured, then reconciles them in the inventory. Its last run (read, kept, skipped, then matched, on no
+ * asset, assets created and removed, or its error) and the source's "Assets from findings" option.
+ */
+function FindingsReaderCard({ source, canConfigure }: { source: CtemAddedSource; canConfigure: boolean }) {
+  const { t_i18n } = useFormatter();
+  const { toast } = useToast();
+  const setMode = useSetAssetsFromFindings();
+  const mode: AssetsFromFindings = source.assets_from_findings === "create" ? "create" : "match_only";
+  const run = source.last_run ?? null;
+  const reconciled = run && run.matched !== undefined;
+  const change = (next: AssetsFromFindings) => {
+    if (next === mode || !source.integration_id) return;
+    setMode.mutate(
+      { integrationId: source.integration_id, mode: next },
+      {
+        onSuccess: () => toast({ title: t_i18n("Option saved"), description: t_i18n("Applied at its next read."), variant: "success" }),
+        onError: (err) => toast({ title: t_i18n("The option was not changed"), description: err.message, variant: "error" }),
+      },
+    );
+  };
+  return (
+    <Card data-testid="ctem-signal-source-reader">
+      <CardHeader>
+        <CardTitle>{t_i18n("Findings reader")}</CardTitle>
+        <p className="content-compact text-default-secondary">
+          {t_i18n("Its findings are read on their own schedule, whatever inventory sync is configured.")}
+        </p>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {run ? (
+          <>
+            <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" data-testid="ctem-signal-source-reader-run">
+              <Fact label={t_i18n("Last read")}>
+                <DateTimeCell value={run.finished_at} />
+              </Fact>
+              <Fact label={t_i18n("Findings read")} testId="ctem-signal-source-reader-read">
+                <ExactCount value={run.read} />
+              </Fact>
+              <Fact label={t_i18n("Findings kept")}>
+                <ExactCount value={run.written} />
+              </Fact>
+              <Fact label={t_i18n("Findings skipped")}>
+                <ExactCount value={run.skipped} />
+              </Fact>
+              {reconciled && (
+                <>
+                  <Fact label={t_i18n("Matched on an asset")} testId="ctem-signal-source-reader-matched">
+                    <ExactCount value={run.matched ?? 0} />
+                  </Fact>
+                  <Fact label={t_i18n("On no asset")} testId="ctem-signal-source-reader-unmatched">
+                    <ExactCount value={run.unmatched ?? 0} />
+                  </Fact>
+                  <Fact label={t_i18n("Assets created")} testId="ctem-signal-source-reader-created">
+                    <ExactCount value={run.assets_created ?? 0} />
+                  </Fact>
+                  <Fact label={t_i18n("Assets removed")}>
+                    <ExactCount value={run.assets_removed ?? 0} />
+                  </Fact>
+                </>
+              )}
+            </dl>
+            {run.error && (
+              <p className="flex min-w-0 items-start gap-1.5 content-compact text-feedback-error-primary" data-testid="ctem-signal-source-reader-error">
+                <Icon name="circle-alert" size={16} className="mt-0.5 shrink-0" aria-hidden />
+                <span className="min-w-0 break-words">{t_i18n("Last read failed: {error}", { error: run.error })}</span>
+              </p>
+            )}
+          </>
+        ) : (
+          <p className="content-compact text-default-secondary" data-testid="ctem-signal-source-reader-never">
+            {t_i18n("No reader ran on this source yet.")}
+          </p>
+        )}
+        <SettingsField
+          id="ctem-signal-source-assets-from-findings"
+          label={t_i18n("Assets from findings")}
+          helper={t_i18n(ASSETS_FROM_FINDINGS_HELP[mode])}
+          info={t_i18n(
+            "What this source's findings reader does with a finding that sits on no inventory asset. Match only (the default) keeps the finding, still pushed, with no asset. Create in inventory creates the asset from the finding's identity, owned by this source, and removes it once no open finding of this source sits on it. A change applies at the source's next read.",
+          )}
+        >
+          {canConfigure ? (
+            <SegmentedFilter
+              options={(Object.keys(ASSETS_FROM_FINDINGS_LABEL) as AssetsFromFindings[]).map((key) => ({
+                key,
+                label: t_i18n(ASSETS_FROM_FINDINGS_LABEL[key]),
+                tip: t_i18n(ASSETS_FROM_FINDINGS_HELP[key]),
+                disabled: setMode.isPending,
+              }))}
+              value={mode}
+              onChange={change}
+              selection="radio"
+              size="md"
+              ariaLabel={t_i18n("Assets from findings")}
+              testId="ctem-signal-source-assets-from-findings"
+            />
+          ) : (
+            <p className="content-base" data-testid="ctem-signal-source-assets-from-findings" data-mode={mode}>
+              {t_i18n(ASSETS_FROM_FINDINGS_LABEL[mode])}
+            </p>
+          )}
+        </SettingsField>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** A count drawn compact ("128K"), its exact value on hover (UX r1 B1 on #5220, design standards s.5). */
+function ExactCount({ value }: { value: number }) {
+  const { count, exactCount } = useNumberFormat();
+  return (
+    <CompactFigure className="tabular-nums" exact={exactCount(value)}>
+      {count(value)}
+    </CompactFigure>
+  );
+}
+
 /** One label and its value of the Overview and Activity cards. */
 function Fact({ label, children, testId }: { label: string; children: ReactNode; testId?: string }) {
   return (
@@ -170,20 +306,21 @@ export default function SignalSourcePage() {
   const { t_i18n } = useFormatter();
   const navigate = useNavigate();
   const { toast } = useToast();
-  const { isAdmin } = useAuth();
-  const { count } = useNumberFormat();
+  // Every CTEM right reads the source (#5130); only an administrator pauses, removes, routes or configures it.
+  const { configure: isAdmin } = useCtemRights();
   const { sourceKey: rawKey = "" } = useParams();
   const key = decodeURIComponent(rawKey);
   const ref = sourceRefOfKey(key);
   // The one source, read by its key (B4 of UX round 1 on #4760): never looked up in a first page of sources.
-  const { data: added, isLoading } = useCtemAddedSources({ providers: [ref.provider], integrationId: ref.integration_id, offset: 0, limit: 1 }, isAdmin && !!ref.provider);
+  const { data: added, isLoading } = useCtemAddedSources({ providers: [ref.provider], integrationId: ref.integration_id, offset: 0, limit: 1 }, !!ref.provider);
   const source = (added?.sources ?? []).find((s) => addedSourceKey(s) === key) ?? null;
-  const destinations = useDestinationModules(isAdmin);
-  const destinationLabel = (module: string): string => {
+  const destinations = useDestinationModules();
+  // The state chip of each destination, coloured (#5284): On green, Off grey; Purged reads grey, nothing read is no chip.
+  const destinationState = (module: string): { label: string; tone: HotTone } | null => {
     const view = destinations.data?.modules.find((d) => d.module === module);
-    if (!view) return "-";
-    if (view.state === "on" && view.destination?.purged_providers.includes(ref.provider.toLowerCase())) return t_i18n("Purged");
-    return t_i18n(DESTINATION_STATE_LABEL[view.state]);
+    if (!view) return null;
+    if (view.state === "on" && view.destination?.purged_providers.includes(ref.provider.toLowerCase())) return { label: t_i18n("Purged"), tone: "neutral" };
+    return { label: t_i18n(DESTINATION_STATE_LABEL[view.state]), tone: DESTINATION_STATE_TONE[view.state] };
   };
   // The sources sharing its paths, for a Remove that rewrites an all-integrations route (read only when one is asked).
   const { data: pathPeers } = useCtemAddedSources({ providers: [ref.provider], offset: 0, limit: 200 }, isAdmin && !!source && source.paths.length > 0);
@@ -193,9 +330,9 @@ export default function SignalSourcePage() {
   const pathById = new Map(paths.map((p) => [p.id, p]));
   const { data: routeData } = useCtemSignalRoutes(isAdmin);
   const routes = routeData?.routes ?? [];
-  const { data: platform } = useCtemPlatformSources(isAdmin);
+  const { data: platform } = useCtemPlatformSources();
   const lines = (platform?.sources ?? []).filter((s) => s.provider === ref.provider && s.integration_id === ref.integration_id);
-  const { data: hooks } = useCtemWebhookSources(isAdmin && ref.provider === "webhook");
+  const { data: hooks } = useCtemWebhookSources(ref.provider === "webhook");
   const hook = ref.provider === "webhook" ? (hooks?.sources ?? []).find((w) => w.id === ref.integration_id) ?? null : null;
   const changeRoutes = useChangeCtemRoutes();
   const changeSources = useChangeCtemSources();
@@ -204,14 +341,6 @@ export default function SignalSourcePage() {
   const [hookOpen, setHookOpen] = useState(false);
   const [enabling, setEnabling] = useState<CtemPlatformSource | null>(null);
 
-  if (!isAdmin) {
-    return (
-      <div className="space-y-4" data-testid="ctem-signal-source-page">
-        <EntityPageHeader backTo={configurationHref("sources")} backLabel="Back to Sources" title={t_i18n("Signal source")} />
-        <p className="content-base text-default-secondary">{t_i18n("Only an administrator sees and changes the signal sources.")}</p>
-      </div>
-    );
-  }
   if (isLoading) {
     return (
       <div className="space-y-4" data-testid="ctem-signal-source-page">
@@ -303,7 +432,7 @@ export default function SignalSourcePage() {
       firstSort: "desc",
       sortValue: (p) => p.count_30d ?? 0,
       csv: (p) => p.count_30d ?? 0,
-      cell: (p) => <span className="whitespace-nowrap tabular-nums">{count(p.count_30d ?? 0)}</span>,
+      cell: (p) => <ExactCount value={p.count_30d ?? 0} />,
     },
     {
       // The path page's word for this source on that path (B1 of UX round 2 on #4760): Not used here when the path
@@ -374,14 +503,16 @@ export default function SignalSourcePage() {
           </ToneBadge>
         }
         actions={
-          <>
-            <Button variant="secondary" onClick={() => setPaused(!source.paused)} disabled={changeSources.isPending} data-testid="ctem-signal-source-pause">
-              {source.paused ? t_i18n("Resume") : t_i18n("Pause")}
-            </Button>
-            <Button variant="secondary" onClick={() => void removeSource()} disabled={changeSources.isPending} data-testid="ctem-signal-source-remove">
-              {t_i18n("Remove")}
-            </Button>
-          </>
+          isAdmin ? (
+            <>
+              <Button variant="secondary" onClick={() => setPaused(!source.paused)} disabled={changeSources.isPending} data-testid="ctem-signal-source-pause">
+                {source.paused ? t_i18n("Resume") : t_i18n("Pause")}
+              </Button>
+              <Button variant="secondary" onClick={() => void removeSource()} disabled={changeSources.isPending} data-testid="ctem-signal-source-remove">
+                {t_i18n("Remove")}
+              </Button>
+            </>
+          ) : undefined
         }
       />
       <>
@@ -413,10 +544,12 @@ export default function SignalSourcePage() {
           <Card data-testid="ctem-signal-source-routing">
             <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0">
               <CardTitle>{t_i18n("Trigger paths it feeds")}</CardTitle>
-              <Button onClick={() => setAddingPaths(true)} data-testid="ctem-signal-source-add-paths">
-                <Icon name="plus" size={16} aria-hidden />
-                {t_i18n("Add paths")}
-              </Button>
+              {isAdmin && (
+                <Button onClick={() => setAddingPaths(true)} data-testid="ctem-signal-source-add-paths">
+                  <Icon name="plus" size={16} aria-hidden />
+                  {t_i18n("Add paths")}
+                </Button>
+              )}
             </CardHeader>
             <CardContent className="@container">
               <DataTable
@@ -428,19 +561,23 @@ export default function SignalSourcePage() {
                 searchFields={(p) => [t_i18n(p.label), p.id]}
                 noFilters="At most the 12 trigger paths, read whole: a search is enough"
                 onRowClick={(p) => navigate(signalPathHref(p.id))}
-                rowActions={(p) => (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void removeFromPath(p.id);
-                    }}
-                    data-testid="ctem-signal-source-path-remove"
-                  >
-                    {t_i18n("Remove")}
-                  </Button>
-                )}
+                rowActions={
+                  isAdmin
+                    ? (p) => (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void removeFromPath(p.id);
+                          }}
+                          data-testid="ctem-signal-source-path-remove"
+                        >
+                          {t_i18n("Remove")}
+                        </Button>
+                      )
+                    : undefined
+                }
                 emptyLabel={t_i18n("This source feeds no trigger path: its findings reach no case. Add a path to route them.")}
                 rowTestId="ctem-signal-source-path"
               />
@@ -453,10 +590,18 @@ export default function SignalSourcePage() {
             </CardHeader>
             <CardContent className="flex flex-wrap gap-2 content-base">
               {DESTINATION_MODULES.map((m) => (
-                <span key={m} className="flex items-center gap-2 rounded-md border border-elevation-subtle px-3 py-1.5" data-testid="ctem-signal-source-destination" data-module={m}>
+                // The DS tile radius (`rounded-sm`, #5284), never a pill.
+                <span key={m} className={cn("flex items-center gap-2 px-3 py-1.5", FACT_TILE_CLASS)} data-testid="ctem-signal-source-destination" data-module={m}>
                   <ProviderLogo provider={m} className="size-4 shrink-0" decorative />
                   {providerDisplayName(m)}
-                  <Badge variant="outline" data-testid="ctem-signal-source-destination-state">{destinationLabel(m)}</Badge>
+                  {(() => {
+                    const state = destinationState(m);
+                    return state ? (
+                      <ToneBadge tone={state.tone} data-testid="ctem-signal-source-destination-state">
+                        {state.label}
+                      </ToneBadge>
+                    ) : null;
+                  })()}
                 </span>
               ))}
             </CardContent>
@@ -466,17 +611,17 @@ export default function SignalSourcePage() {
             <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0">
               <CardTitle>{t_i18n("Connection")}</CardTitle>
               <span className="flex flex-wrap gap-2">
-                {source.integration_id && source.provider !== "webhook" && (
+                {isAdmin && source.integration_id && source.provider !== "webhook" && (
                   <Button variant="secondary" onClick={() => navigate(`/integrations/${encodeURIComponent(source.integration_id)}`)} data-testid="ctem-signal-source-integration">
                     {t_i18n("Open the integration")}
                   </Button>
                 )}
-                {!source.integration_id && (
+                {isAdmin && !source.integration_id && (
                   <Button variant="secondary" onClick={() => navigate(`/integrations/new?provider=${encodeURIComponent(source.provider)}`)} data-testid="ctem-signal-source-connect">
                     {t_i18n("Connect")}
                   </Button>
                 )}
-                {hook && (
+                {isAdmin && hook && (
                   <Button variant="secondary" onClick={() => setHookOpen(true)} data-testid="ctem-signal-source-webhook">
                     {t_i18n("Webhook setup, secret and test")}
                   </Button>
@@ -506,20 +651,24 @@ export default function SignalSourcePage() {
                   storageKey="ctem-signal-source-lines"
                   searchFields={(l) => [t_i18n(PLATFORM_KIND_LABEL[l.kind]), l.integration_name]}
                   noFilters="At most two provisioned sources on one integration: a search is enough"
-                  onRowClick={(l) => setEnabling(l)}
-                  rowActions={(l) => (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setEnabling(l);
-                      }}
-                      data-testid="ctem-signal-source-run-as"
-                    >
-                      {t_i18n("Run as")}
-                    </Button>
-                  )}
+                  onRowClick={isAdmin ? (l) => setEnabling(l) : undefined}
+                  rowActions={
+                    isAdmin
+                      ? (l) => (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEnabling(l);
+                            }}
+                            data-testid="ctem-signal-source-run-as"
+                          >
+                            {t_i18n("Run as")}
+                          </Button>
+                        )
+                      : undefined
+                  }
                   emptyLabel={t_i18n("XTM One provisions nothing on this integration.")}
                   rowTestId="ctem-signal-source-line"
                 />
@@ -545,7 +694,7 @@ export default function SignalSourcePage() {
             <CardContent>
               <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Fact label={t_i18n("Findings (30 days)")} testId="ctem-signal-source-findings">
-                  <span className="tabular-nums">{count(source.findings_30d ?? 0)}</span>
+                  <ExactCount value={source.findings_30d ?? 0} />
                 </Fact>
                 <Fact label={t_i18n("Last finding")}>
                   <DateTimeCell value={source.last_seen_at ?? null} />
@@ -554,13 +703,19 @@ export default function SignalSourcePage() {
             </CardContent>
           </Card>
 
-          <AddPathsDialog source={source} paths={paths} open={addingPaths} onOpenChange={setAddingPaths} />
-          {hook && <WebhookSourceDialog open={hookOpen} pathId={hook.trigger_path} pathLabel={t_i18n(pathById.get(hook.trigger_path)?.label ?? hook.trigger_path)} source={hook} onClose={() => setHookOpen(false)} />}
-          <PlatformSourceEnableDialog
-            source={enabling}
-            label={enabling ? `${providerDisplayName(enabling.provider)} ${t_i18n(PLATFORM_KIND_LABEL[enabling.kind])}` : ""}
-            onClose={() => setEnabling(null)}
-          />
+          {source.findings_reader && source.integration_id && <FindingsReaderCard source={source} canConfigure={isAdmin} />}
+
+          <SourceFindingsSection provider={source.provider} integrationId={source.integration_id} pathLabel={(id) => t_i18n(pathById.get(id)?.label ?? id)} />
+
+          {isAdmin && <AddPathsDialog source={source} paths={paths} open={addingPaths} onOpenChange={setAddingPaths} />}
+          {isAdmin && hook && <WebhookSourceDialog open={hookOpen} pathId={hook.trigger_path} pathLabel={t_i18n(pathById.get(hook.trigger_path)?.label ?? hook.trigger_path)} source={hook} onClose={() => setHookOpen(false)} />}
+          {isAdmin && (
+            <PlatformSourceEnableDialog
+              source={enabling}
+              label={enabling ? `${providerDisplayName(enabling.provider)} ${t_i18n(PLATFORM_KIND_LABEL[enabling.kind])}` : ""}
+              onClose={() => setEnabling(null)}
+            />
+          )}
       </>
     </div>
   );

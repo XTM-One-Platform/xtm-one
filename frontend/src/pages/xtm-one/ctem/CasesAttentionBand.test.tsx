@@ -10,6 +10,8 @@ import { DEFAULT_CASE_ATTENTION_WEIGHTS, type CaseAttentionWeights } from "./cas
 
 const auth = vi.hoisted(() => ({ isAdmin: false }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => auth }));
+// A CTEM decide member: the band's next action is drawn (#5130 hides it for a viewer, CaseAttentionNow.test.tsx).
+vi.mock("@/hooks/useCtemRights", () => ({ useCtemRights: () => ({ decide: true, configure: false }) }));
 vi.mock("@/hooks/api/useOrganizationContextApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useOrganizationContextApi")>()),
   useOrganizationContext: () => ({ data: undefined }),

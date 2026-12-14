@@ -19,7 +19,7 @@
  * Calls to action are DS buttons; no inline link in the secondary colour.
  */
 import { useLayoutEffect, useRef, useState, type ComponentProps } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link as RouterLink, useNavigate } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { AiDisabledTip } from "@/components/ui/ai-disabled";
 import { Badge } from "@/components/ui/badge";
@@ -40,6 +40,7 @@ import { useFormatter } from "@/i18n";
 import type { CtemCaseRun, CtemCaseState } from "@/hooks/api/useCtemCasesApi";
 import { timelineOutcome, type TimelineOutcome } from "@/lib/ctem-fleet-timeline";
 import { workItemPath } from "@/lib/task-routes";
+import { formatListSlots } from "@/lib/format-list";
 import { cn } from "@/lib/utils";
 import { GATE_LABEL } from "./case-gates";
 import { focusGateDecision, gateDecisionDirection, useGateAnswerState, useGateDecisionItem } from "./CaseGateDecision";
@@ -55,6 +56,15 @@ interface CaseWorkCardProps {
   loopFleetId: string | null;
   /** Start the case by hand; absent when the case is not waiting to start. */
   onStart?: () => void;
+  /** #5355: the agents that wrote to the case, most active first, as the case read serves them. */
+  writers?: readonly CaseWriter[];
+}
+
+/** An agent that wrote to the case (#5355): its name and how many events it wrote. */
+interface CaseWriter {
+  agent_id: string;
+  name: string;
+  events: number;
 }
 
 function workerLabel(a: Pick<CaseAutomation, "agentName" | "fleetName">, unknownAgent: string): string {
@@ -62,11 +72,41 @@ function workerLabel(a: Pick<CaseAutomation, "agentName" | "fleetName">, unknown
   return a.fleetName ? `${agent} (${a.fleetName})` : agent;
 }
 
-export function CaseWorkCard({ work, wait = NO_WAIT, loopFleetId, onStart }: CaseWorkCardProps) {
+export function CaseWorkCard({ work, wait = NO_WAIT, loopFleetId, onStart, writers = [] }: CaseWorkCardProps) {
   if (work.kind === "unknown") return null;
   if (work.kind === "none") return <NothingWorksCase loopFleetId={loopFleetId} onStart={onStart} />;
   if (work.kind === "off") return <AutomationsOff automations={work.automations} loopFleetId={loopFleetId} onStart={onStart} />;
-  return <WorkedBy work={work} wait={wait} />;
+  return <WorkedBy work={work} wait={wait} writers={writers} />;
+}
+
+/** The agents that wrote to the case, most active first, each a link to its page with its event count (#5355). */
+function CaseWriters({ writers }: { writers: readonly CaseWriter[] }) {
+  const { t_i18n, locale } = useFormatter();
+  if (writers.length === 0) return null;
+  // The locale joins the writers ("a, b, and c", "a et b", "a、b"): no separator string here (UX round 1 B1).
+  const slots = formatListSlots(
+    writers.map((w) => w.name),
+    locale,
+  );
+  return (
+    <span className="flex flex-wrap items-center gap-x-2 gap-y-1 content-compact text-default-secondary" data-testid="ctem-case-work-writers">
+      <span>{t_i18n("Wrote to this case, most active first:")}</span>
+      <span>
+        {slots.map((slot, i) => {
+          if (slot.kind === "separator") return <span key={`sep-${i}`}>{slot.text}</span>;
+          const w = writers[slot.index];
+          return (
+            <span key={w.agent_id} className="inline-flex items-center gap-1">
+              <RouterLink to={`/agents/${w.agent_id}`} className="font-medium text-accent hover:underline" data-testid="ctem-case-work-writer">
+                {w.name}
+              </RouterLink>
+              {t_i18n("{count, plural, one {(# event)} other {(# events)}}", { count: w.events })}
+            </span>
+          );
+        })}
+      </span>
+    </span>
+  );
 }
 
 const NO_WAIT: CaseLoopWait = { kind: "unknown" };
@@ -416,10 +456,6 @@ function LoopState({ wait, last, unknownAgent }: { wait: CaseLoopWait; last: Cte
               </Badge>
             )}
           </span>
-          <Button variant="outline" size="sm" className="gap-1.5" onClick={() => navigate(`/operations/executions/${last.id}`)}>
-            <Icon name="external-link" size={16} />
-            {t_i18n("Open the run")}
-          </Button>
         </LoopRow>
       )}
     </div>
@@ -427,9 +463,16 @@ function LoopState({ wait, last, unknownAgent }: { wait: CaseLoopWait; last: Cte
 }
 
 /** A run works the case, failed on it, or the loop owns it between runs: what it did and what it waits on. */
-function WorkedBy({ work, wait }: { work: Extract<CaseWork, { kind: "running" | "failed" | "on" }>; wait: CaseLoopWait }) {
+function WorkedBy({
+  work,
+  wait,
+  writers,
+}: {
+  work: Extract<CaseWork, { kind: "running" | "failed" | "on" }>;
+  wait: CaseLoopWait;
+  writers: readonly CaseWriter[];
+}) {
   const { t_i18n, intl } = useFormatter();
-  const navigate = useNavigate();
   const unknownAgent = t_i18n("An agent you cannot see");
   const run = work.kind === "on" ? null : work.run;
   const runAutomation = run ? work.automations.find((a) => a.agentId === run.agent_id) : undefined;
@@ -442,7 +485,7 @@ function WorkedBy({ work, wait }: { work: Extract<CaseWork, { kind: "running" | 
   const queued = run && (run.status === "pending" || run.status === "queued");
   const state =
     work.kind === "failed"
-      ? t_i18n("The last run failed: open it to read why.")
+      ? t_i18n("The last run failed.")
       : work.kind === "running"
         ? queued
           ? t_i18n("Queued since {since}", { since: intl.formatDate(run!.created_at, { dateStyle: "medium", timeStyle: "short" }) })
@@ -485,14 +528,9 @@ function WorkedBy({ work, wait }: { work: Extract<CaseWork, { kind: "running" | 
                   {catchUpAsked ? `${catchUpHint} ${catchUpAsked}.` : catchUpHint}
                 </span>
               )}
+              <CaseWriters writers={writers} />
             </span>
           </span>
-          {run && (
-            <Button variant="outline" size="sm" className="gap-1.5" onClick={() => navigate(`/operations/executions/${run.id}`)}>
-              <Icon name="external-link" size={16} />
-              {t_i18n("Open the run")}
-            </Button>
-          )}
         </div>
         {work.kind === "on" && (wait.kind === "gate" || work.last) && <LoopState wait={wait} last={work.last} unknownAgent={unknownAgent} />}
       </CardContent>

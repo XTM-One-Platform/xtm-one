@@ -89,8 +89,23 @@ logger = logging.getLogger(__name__)
 
 #: Built-in tools a newly created agent gets when it does not ask for a
 #: specific set. Single source of truth for ``create_agent`` and every import
-#: path, so an imported agent never silently lacks ``inspect_my_traces``.
-DEFAULT_BUILTIN_TOOL_IDS: tuple[str, ...] = ("inspect_my_traces",)
+#: path, so an imported agent never silently lacks its own traces
+#: (``inspect_my_traces``, in group ``observability``; reading another agent's
+#: traces stays a permission inside ``inspect_agent_traces``).
+DEFAULT_BUILTIN_TOOL_IDS: tuple[str, ...] = ("observability",)
+
+
+def default_builtin_selection() -> dict[str, Any]:
+    """The default built-in selection: ``observability`` scoped to the agent's own traces.
+
+    The former ``inspect_my_traces`` default granted that sub-suite alone; the
+    group id unscoped would also grant ``inspect_agent_traces`` (#5257). The
+    scope is a list the platform wrote (``implicit_builtin_scope``).
+    """
+    from app.services.builtin_tool_wiring import seed_selection
+
+    return seed_selection(sub_suites=("inspect_my_traces",))
+
 
 #: Native bundle versions this pipeline can read.
 SUPPORTED_BUNDLE_VERSIONS = (1, 2, 3)
@@ -131,6 +146,8 @@ def _require_importable(bundle: dict[str, Any]) -> dict[str, Any]:
             status_code=400, detail="Agent name is required in the export bundle"
         )
     _refuse_unwritable_text(bundle, agent_data)
+    # Refused before anything is written: an unknown built-in id (#5257).
+    _resolve_builtin_tool_ids(agent_data)
     return agent_data
 
 
@@ -207,7 +224,10 @@ _UNCHECKED_TEXT_COLUMNS: dict[Any, dict[str, str]] = {
             "The investigation designation is set on the server, never imported.",
         ),
     },
-    AgentSkill: {"source_ref": "Not imported."},
+    AgentSkill: {
+        "source_ref": "Not imported.",
+        "customer_notes": "The organization notes of a built-in skill on this instance (#5350), never imported.",
+    },
     Assignment: {
         "prompt": "A Text column the assignment loop's entry reader type-checks.",
         "paused_reason": "Written by the server.",
@@ -231,6 +251,7 @@ def _refuse_unwritable_text(bundle: dict[str, Any], agent_data: dict[str, Any]) 
     from app.core.utils import text_column_error
 
     _refuse_lone_surrogates_in_assignments(bundle.get("assignments"))
+    _refuse_former_kb_keys_in_assignments(bundle.get("assignments"))
     _refuse_over_long_assignment_text(bundle.get("assignments"))
 
     for section, label, model, keys in _BUNDLE_TEXT_FIELDS:
@@ -520,8 +541,28 @@ def _resolve_builtin_tool_ids(agent_data: dict[str, Any]) -> list[str]:
     """
     declared = agent_data.get("builtin_tool_ids")
     if isinstance(declared, list):
-        return [str(item) for item in declared]
+        # An id that is no built-in group (a former id included) is refused
+        # with the valid ones, as the agents API does (#5257): nothing folds it.
+        from app.services.builtin_allowed_tools import BuiltinToolIdsError, validate_builtin_tool_ids
+
+        try:
+            return validate_builtin_tool_ids(declared)
+        except BuiltinToolIdsError as exc:
+            raise HTTPException(status_code=422, detail=f"Imported agent: {exc}") from exc
     return list(DEFAULT_BUILTIN_TOOL_IDS)
+
+
+def _default_builtin_scope(agent_data: dict[str, Any]) -> dict[str, Any]:
+    """The default's allow list and implicit mark, for a bundle that states no built-in tools."""
+    if isinstance(agent_data.get("builtin_tool_ids"), list):
+        return {}
+    from app.services.builtin_allowed_tools import with_implicit_scope
+
+    selection = default_builtin_selection()
+    return {
+        "builtin_allowed_tools": selection["builtin_allowed_tools"],
+        "config": with_implicit_scope(agent_data.get("config"), add=selection["implicit_builtin_scope"]),
+    }
 
 
 async def _seed_initial_versions(
@@ -560,6 +601,21 @@ def _refuse_lone_surrogates_in_assignments(entries: object) -> None:
             if isinstance(name, str) and name.strip() and find_lone_surrogate(name) is None
             else f"#{position}"
         )
+        raise HTTPException(status_code=422, detail=f"Imported assignment {label}: {error}")
+
+
+def _refuse_former_kb_keys_in_assignments(entries: object) -> None:
+    """Refuse an assignment entry naming a former knowledge-base key (#5257, no legacy)."""
+    from app.api.v1.schemas.assignment import former_kb_keys_error
+
+    if not isinstance(entries, list):
+        return
+    for position, entry in enumerate(entries, start=1):
+        error = former_kb_keys_error(entry)
+        if error is None:
+            continue
+        name = entry.get("name") if isinstance(entry, dict) else None
+        label = f"'{name}'" if isinstance(name, str) and name.strip() else f"#{position}"
         raise HTTPException(status_code=422, detail=f"Imported assignment {label}: {error}")
 
 
@@ -936,6 +992,7 @@ async def create_agent_from_bundle(
                 agent_data.get("budget_config"), user=user
             ),
             builtin_tool_ids=_resolve_builtin_tool_ids(agent_data),
+            **_default_builtin_scope(agent_data),
             # A per-integration tool scope names an integration of the source
             # install: folded into its provider's list, read per integration
             # once the new owner binds theirs (never silently widened).
@@ -1107,7 +1164,6 @@ async def create_agent_from_bundle(
             delay=wf_data.get("delay"),
             tool_sources=wf_tool_sources,
             integration_bindings=wf_integration_bindings,
-            use_knowledge_bases=wf_data.get("use_knowledge_bases", True),
             ai_label=wf_data.get("ai_label", True),
             ai_label_prompt=wf_data.get("ai_label_prompt"),
             notify_on_complete=wf_data.get("notify_on_complete", False),

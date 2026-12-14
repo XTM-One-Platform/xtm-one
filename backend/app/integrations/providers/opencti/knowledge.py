@@ -95,7 +95,7 @@ from .collected_writes import (
     pattern_digest,
     text_field,
 )
-from .draft_scope import not_found_message
+from .draft_scope import draft_writes, not_found_message
 from .markings import (
     CITING_RELATIONSHIPS,
     ORDERED_MARKING_TYPES,
@@ -494,6 +494,99 @@ def _container_page_summary(
     return f'\n(Showing {shown} of {total} objects{scope}. Next page: call again with after="{next_cursor}"{larger}.)'
 
 
+#: The views of ``get_opencti_container_full`` in a draft (#5111).
+_CONTAINER_VIEWS = ("draft", "live", "both")
+
+#: Asked on each container member while the run works in a draft: OpenCTI's
+#: per-object draft state (``create``, ``update``, ``update_linked``, ``delete``).
+_DRAFT_VERSION_SELECTION = (
+    "... on StixCoreObject { draftVersion { draft_operation } } "
+    "... on StixCoreRelationship { draftVersion { draft_operation } } "
+)
+
+#: The member ids of a container, for the ``both`` comparison.
+_CONTAINER_MEMBER_IDS_QUERY = (
+    "query ContainerMemberIds($id: String!, $first: Int, $after: ID, $types: [String]) { "
+    "stixDomainObject(id: $id) { ... on Container { "
+    "objects(first: $first, after: $after, types: $types) { edges { node { "
+    "... on BasicObject { id } ... on BasicRelationship { id } } } "
+    "pageInfo { hasNextPage } } } } }"
+)
+
+
+def _with_draft_version(query: str) -> str:
+    """*query* with the draft state asked on every container member node."""
+    anchor = "... on BasicRelationship { id entity_type } "
+    return query.replace(anchor, anchor + _DRAFT_VERSION_SELECTION)
+
+
+#: The ``draft_operation`` of a live member the draft's container no longer holds.
+_REMOVED_FROM_CONTAINER = "removed_from_container"
+
+
+def _mark_draft_member(node: dict[str, Any], live_ids: set[str]) -> None:
+    """Set ``draft_operation`` (``live`` when absent) and ``membership`` on a draft-read member.
+
+    A member the draft deletes is ``draft-removed``; otherwise it is ``live``
+    when the live container holds it (*live_ids*), else ``draft-added``.
+    """
+    operation = (node.pop("draftVersion", None) or {}).get("draft_operation") or "live"
+    node["draft_operation"] = operation
+    if operation == "delete":
+        node["membership"] = "draft-removed"
+    else:
+        node["membership"] = "live" if node.get("id") in live_ids else "draft-added"
+
+
+def _draft_member_marker(node: dict[str, Any]) -> str:
+    """The marker a member's text line carries in a draft read."""
+    operation = node.get("draft_operation")
+    shown = {"live", "create", "delete", _REMOVED_FROM_CONTAINER, None}
+    return f" [{node['membership']}" + ("" if operation in shown else f", draft_operation {operation}") + "]"
+
+
+async def _container_member_nodes(
+    client: Any,
+    base_url: str,
+    headers: Any,
+    query: str,
+    container_id: str,
+    type_filter: list[str] | None,
+    *,
+    live: bool,
+) -> tuple[list[dict[str, Any]], bool, str | None]:
+    """The first ``_CONTAINER_PAGE_MAX`` member nodes of a container, live or in the run's draft.
+
+    The flag is true when the container holds more members than that window.
+    """
+    data, err = await _graphql(
+        client,
+        base_url,
+        headers,
+        query,
+        {"id": container_id, "first": _CONTAINER_PAGE_MAX, "after": None, "types": type_filter},
+        live=live,
+    )
+    if err:
+        return [], False, err
+    objects = (data.get("stixDomainObject") or {}).get("objects") or {}
+    if not isinstance(objects, dict):
+        return [], False, None
+    edges = objects.get("edges", [])
+    more = bool((objects.get("pageInfo") or {}).get("hasNextPage"))
+    return [e["node"] for e in edges if e.get("node")], more, None
+
+
+def _membership_window_note() -> str:
+    """The line a marked read carries when a side holds more members than the compared window."""
+    return (
+        f"Note: membership markers compare the first {_CONTAINER_PAGE_MAX} members of the live "
+        "container and of the draft; this container holds more, so a marker outside that "
+        "window may be wrong (a live member marked draft-added, or a member the draft still "
+        "holds marked draft-removed)."
+    )
+
+
 def _container_full_description(file_download_offered: bool) -> str:
     """The ``get_opencti_container_full`` description for a surface."""
     files = (
@@ -510,7 +603,8 @@ def _container_full_description(file_download_offered: bool) -> str:
         "Entities (ID, type, representative name, description) and "
         "Relationships (ID, relationship type, description, start and stop "
         "time, from/to with ID, type and name). Use this to understand the full context of "
-        "a report, case, or grouping."
+        "a report, case, or grouping. In a draft the read is the draft's view, each member "
+        "marked live, draft-added or draft-removed; view=live reads the live container."
     )
 
 
@@ -1575,6 +1669,9 @@ def register_knowledge(
     # Drafts this build created (create_opencti_draft, the autonomous gate):
     # the only ones delete_opencti_draft may remove with the setting off.
     _created_drafts: set[str] = set()
+    # Names of the drafts this build created or selected, so the draft gate
+    # can name the draft a staged write sits in (#5450).
+    _draft_names: dict[str, str] = {}
     # A fleet gate deciding the draft validation (#2089) keeps the draft gate
     # with Live writes on: what that gate reviews must sit in a draft until
     # it is answered, never in the live graph.
@@ -3235,7 +3332,9 @@ def register_knowledge(
                     return hint
         if err:
             return err
-        return f"Entity {entity_id} deleted."
+        # In a draft the delete is only staged (#5450).
+        verb = "staged for deletion" if headers.get("opencti-draft-id") else "deleted"
+        return f"Entity {entity_id} {verb}."
 
     async def _not_core_object_hint(client: Any, object_id: str) -> str | None:
         """The tool to use when *object_id* is a label, which
@@ -3484,7 +3583,8 @@ def register_knowledge(
             )
         if err:
             return err
-        return f"Relationship {relationship_id} deleted."
+        verb = "staged for deletion" if headers.get("opencti-draft-id") else "deleted"
+        return f"Relationship {relationship_id} {verb}."
 
     # ── 14. Add label to an entity or relationship ───────────────────
 
@@ -3804,8 +3904,15 @@ def register_knowledge(
         after: str | None = None,
         types: list[str] | None = None,
         compact: bool = False,
+        view: str | None = None,
     ) -> str | ToolResult:
         """Fetch a container and resolve all entities and relationships.
+
+        In a draft (#5111) the read is the draft's view and each member is
+        marked ``live``, ``draft-added`` or ``draft-removed`` from its
+        ``draftVersion``; ``view="live"`` reads the live container for this
+        call only (the run's draft unchanged) and ``view="both"`` compares the
+        two, listing the members the draft removes too.
 
         The objects come by page of at most ``_CONTAINER_PAGE_MAX``: ``after``
         (the cursor a previous page named) reads the next one, ``types``
@@ -3942,19 +4049,53 @@ def register_knowledge(
         )
         first = min(max(limit, 1), _CONTAINER_PAGE_MAX)
         type_filter = [t for t in (types or []) if t] or None
+        run_draft = headers.get(_DRAFT_HEADER) or ""
+        view = (view or "").strip().lower() or ("draft" if run_draft else "live")
+        if view not in _CONTAINER_VIEWS:
+            return f'Unknown view "{view}": use one of {", ".join(_CONTAINER_VIEWS)}.'
+        # Without a draft the three views are the live graph: the read is unchanged.
+        marked = bool(run_draft) and view != "live"
+        live_ids: set[str] = set()
+        removed: list[dict[str, Any]] = []
+        membership_bounded = False
         async with _client(headers, timeout=60) as client:
             data, err = await _graphql(
                 client,
                 base_url,
                 headers,
-                query,
+                _with_draft_version(query) if marked else query,
                 {
                     "id": container_id,
                     "first": first,
                     "after": after or None,
                     "types": type_filter,
                 },
+                live=bool(run_draft) and view == "live",
             )
+            if not err and marked:
+                # A live member copied into the draft carries a draft operation too
+                # (update_linked): membership is read against the live container,
+                # over the first _CONTAINER_PAGE_MAX members of each side.
+                live_nodes, live_more, err = await _container_member_nodes(
+                    client,
+                    base_url,
+                    headers,
+                    query if view == "both" else _CONTAINER_MEMBER_IDS_QUERY,
+                    container_id,
+                    type_filter,
+                    live=True,
+                )
+                draft_nodes: list[dict[str, Any]] = []
+                draft_more = False
+                if not err and view == "both":
+                    draft_nodes, draft_more, err = await _container_member_nodes(
+                        client, base_url, headers, _CONTAINER_MEMBER_IDS_QUERY, container_id, type_filter, live=False
+                    )
+                live_ids = {str(n["id"]) for n in live_nodes if n.get("id")}
+                draft_ids = {str(n["id"]) for n in draft_nodes if n.get("id")}
+                membership_bounded = live_more or draft_more
+                # The members the draft removes are listed with the first page only.
+                removed = [] if after or view != "both" else [n for n in live_nodes if n.get("id") not in draft_ids]
         if err:
             return err
         sdo = data.get("stixDomainObject")
@@ -4046,6 +4187,14 @@ def register_knowledge(
         total = page_info.get("globalCount", len(edges))
         nodes = [e["node"] for e in edges if e.get("node")]
         next_cursor = page_info.get("endCursor") if page_info.get("hasNextPage") else None
+        if marked:
+            for n in nodes:
+                _mark_draft_member(n, live_ids)
+            shown_ids = {n.get("id") for n in nodes}
+            for n in removed:
+                if n.get("id") not in shown_ids:
+                    n["draft_operation"], n["membership"] = _REMOVED_FROM_CONTAINER, "draft-removed"
+                    nodes.append(n)
 
         # Separate entities from relationships
         ent_list: list[dict] = []
@@ -4076,6 +4225,8 @@ def register_knowledge(
                 or ent.get("id", "?")
             )
             line = f"  [{et}] {en} (ID: {ent.get('id', 'N/A')})"
+            if marked:
+                line += _draft_member_marker(ent)
             ed = (
                 ent.get("description")
                 or ent.get("x_opencti_description")
@@ -4100,6 +4251,8 @@ def register_knowledge(
             line = (
                 f"  [{rel.get('relationship_type', '?')}] (ID: {rel.get('id', 'N/A')})"
             )
+            if marked:
+                line += _draft_member_marker(rel)
             line += f"\n    From: [{fr.get('entity_type', '?')}] {fn} (ID: {fr.get('id', 'N/A')})"
             line += f"\n    To: [{to.get('entity_type', '?')}] {tn} (ID: {to.get('id', 'N/A')})"
             if rel.get("start_time"):
@@ -4116,6 +4269,9 @@ def register_knowledge(
             lines.append(line)
 
         # ── Summary ──
+        if membership_bounded:
+            lines.append("")
+            lines.append(_membership_window_note())
         lines.append(
             _container_page_summary(
                 shown=len(nodes),
@@ -4138,6 +4294,8 @@ def register_knowledge(
             "entities": ent_list,
             "relationships": rel_list,
         }
+        if marked:
+            structured["membership_exact"] = not membership_bounded
         return ToolResult(tool_call_id="", content="\n".join(lines), structured=structured)
 
     # ── 19. Create STIX indicator ────────────────────────────────────
@@ -6930,6 +7088,7 @@ def register_knowledge(
 
             headers["opencti-draft-id"] = draft_id
             draft_name = draft_data.get("name", "Untitled Draft")
+            _draft_names[draft_id] = draft_name
             draft_url = f"{base_url}/dashboard/data/import/draft/{draft_id}"
             return (
                 f"✅ Draft activated: [{draft_name}]({draft_url}) (id: `{draft_id}`)"
@@ -6963,6 +7122,7 @@ def register_knowledge(
 
         headers["opencti-draft-id"] = draft_id
         _created_drafts.add(draft_id)
+        _draft_names[draft_id] = draft_name
         draft_url = f"{base_url}/dashboard/data/import/draft/{draft_id}"
         return (
             f"✅ Draft created: [{draft_name}]({draft_url}) (id: `{draft_id}`)"
@@ -7544,6 +7704,20 @@ def register_knowledge(
     # (validated, deleted, locked), and without the gate the next
     # mutation would then write straight to the live graph.
 
+    def _staged_line(draft: str, *, auto_created: bool, error: bool) -> str:
+        """The line the draft gate adds to a gated write's result (#5450): the
+        write sits in a draft, not in the live graph, and which draft it is."""
+        name = _draft_names.get(draft)
+        where = f'OpenCTI draft {draft} ("{name}")' if name else f"OpenCTI draft {draft}"
+        if auto_created:
+            where += ", auto-created for this run"
+        if error:
+            return (
+                f"This call ran in {where}: the change may still be staged there, "
+                "not applied to the live graph. Review the draft before retrying."
+            )
+        return f"Staged in {where}, not applied to the live graph: apply or review the draft to make it effective."
+
     if not _skip_gate:
         _original_handlers: dict[str, Any] = {
             tn: executor._handlers.get(tn)
@@ -7557,6 +7731,7 @@ def register_knowledge(
             async def _draft_gate_wrapper(
                 _tn: str = _captured_name, **kwargs: Any
             ) -> str:
+                auto_created = False
                 # No draft active yet for this turn.
                 if not headers.get("opencti-draft-id"):
                     lost = getattr(headers, "lost_draft", None)
@@ -7582,6 +7757,7 @@ def register_knowledge(
                     if not headers.get("opencti-draft-id"):
                         # Draft creation failed — surface the error verbatim.
                         return created
+                    auto_created = True
                     logger.info(
                         "OpenCTI autonomous run: auto-created draft for "
                         "gated mutation %s",
@@ -7593,6 +7769,7 @@ def register_knowledge(
                     original = _original_handlers.get(_tn)
                     if original is None:
                         return _DRAFT_REQUIRED_MSG
+                    writes_before = draft_writes(headers)
                     result = await original(**kwargs)
                     if headers.get("opencti-draft-id") != active_draft:
                         # ``_graphql`` already dropped the rejected draft (its
@@ -7618,6 +7795,17 @@ def register_knowledge(
                             "Call `create_opencti_draft` to create a new draft, "
                             "then retry this action."
                         )
+                    if isinstance(result, str) and draft_writes(headers) > writes_before:
+                        # Say where the write landed, success or error (#5450):
+                        # a bare "deleted" reads as applied to the live graph.
+                        # A call that sent no mutation (a lookup error, a
+                        # refusal before any write) staged nothing: no line.
+                        line = _staged_line(
+                            active_draft,
+                            auto_created=auto_created,
+                            error=is_error_shaped_result(result),
+                        )
+                        return f"{result.rstrip()}\n\n{line}"
                     return result
                 return _DRAFT_REQUIRED_MSG
 
@@ -8659,6 +8847,11 @@ def register_knowledge(
                         "type": "boolean",
                         "description": "Leave out object descriptions (type, name, ID only).",
                         "default": False,
+                    },
+                    "view": {
+                        "type": "string",
+                        "enum": list(_CONTAINER_VIEWS),
+                        "description": "In a draft: draft (default), live (this call only), or both to compare.",
                     },
                 },
                 "required": ["container_id"],

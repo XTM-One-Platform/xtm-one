@@ -86,6 +86,14 @@ async def provision_builtin_content(
         if seeded_asgmts:
             logger.info("Provisioned %d pre-packaged assignment(s)", seeded_asgmts)
 
+    # The operator's overrides of built-in assignments (#5350), laid back over the
+    # rows the seed just rewrote, so they survive every boot and product update.
+    if seed_mode in ("xtm_one", "dev"):
+        from app.services.builtin_overrides import reapply_builtin_assignment_overrides
+
+        async with async_session() as db:
+            await reapply_builtin_assignment_overrides(db)
+
     # Seed pre-packaged skills (XTM One only)
     async with async_session() as db:
         seeded_skills = await seed_builtin_skills(
@@ -106,13 +114,20 @@ async def provision_builtin_content(
                 logger.info("Provisioned %d Platform Health fleet agent(s)", seeded_fleet)
 
     # The built-in roles (#4093): Administrator and Default (the platform
-    # default, every capability), every content mode.
+    # default: every general capability and both CTEM views, #5243), every content mode.
     from app.services.capabilities import seed_builtin_roles
 
     async with async_session() as db:
         seeded_roles = await seed_builtin_roles(db)
         if seeded_roles:
             logger.info("Provisioned %d built-in role(s)", seeded_roles)
+
+    # The "All users" group (#5243): the Default role, every account; every content mode.
+    from app.services.ctem_groups import seed_default_group
+
+    async with async_session() as db:
+        if await seed_default_group(db):
+            logger.info("Provisioned the All users group")
 
     # The CTEM access groups (#2441): "CTEM Viewers" (every account) and an
     # empty "CTEM Operators"; xtm_one and dev only.

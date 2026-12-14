@@ -17,8 +17,8 @@
  */
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { landOnCard } from "@/lib/land-on-card";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { Building2, Coins, Link2, Lock, MessageSquare, Package, Pencil, Plus, RefreshCw, Server, Shield, Sparkles } from "lucide-react";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Building2, Coins, Package, Pencil, Plus, Server, Shield } from "lucide-react";
 import { TagInput } from "@/components/ui/tag-input";
 
 import { Badge } from "@/components/ui/badge";
@@ -44,17 +44,11 @@ import {
 } from "@/components/ui/settings-form";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { ISO_3166_NUMERIC } from "@/components/presentation/blocks/chart-map-countries";
-import { useIntegrationElements, useIntegrations } from "@/hooks/api/useIntegrationApi";
 import { useToast } from "@/components/ui/toast";
-import { AgenticGateDialogControlled } from "@/components/ui/license-gate-dialog";
-import { useAgenticAIEnabled, useIsXtmOne } from "@/hooks/usePlatformConfig";
-import { useAiActionDisabled } from "@/hooks/useAiDisabled";
-import { OrganizationAiDraftDialog } from "./OrganizationAiDraftDialog";
-import { OrganizationAssetsImportDialog } from "./OrganizationAssetsImportDialog";
+import { useIsXtmOne } from "@/hooks/usePlatformConfig";
+import { InventoryAssetsImportDialog } from "./InventoryAssetsImportDialog";
 import { OrganizationIntelligencePolicyCard } from "./OrganizationIntelligencePolicyCard";
 import { EXPOSURE_SECTIONS, type ExposureCard, type ExposureIssue, OrganizationExposureCards, exposureIssueFromRefusal, exposureIssues } from "./OrganizationExposureCards";
-import { type TicketingRefusal, type TicketingSyncRefusal, ticketingRefusalOf, ticketingRefusalText, ticketingSyncRefusalOf } from "./organization-ticketing-refusal";
-import { primeOrganizationOnboarding } from "@/lib/organization-onboarding";
 import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { exactCount, formatCount } from "@/lib/number-format";
@@ -65,7 +59,7 @@ import {
   usePatchOrganizationContext,
   useSaveOrganizationContext,
 } from "@/hooks/api/useOrganizationContextApi";
-import { primaryAssetLinkKey, useAssetGroups, useCanonicalAssets, usePrimaryAssetLinkCounts } from "@/hooks/api/useOrganizationAssetsApi";
+import { primaryAssetLinkKey, useAssetGroups, useCanonicalAssets, usePrimaryAssetLinkCounts } from "@/hooks/api/useInventoryApi";
 import { primaryAssetPath } from "@/pages/xtm-one/ctem/inventory";
 import { useTriggerTabIndex } from "@/components/ui/row-target-context";
 import { useFormatter } from "@/i18n";
@@ -77,27 +71,21 @@ import {
   FIELD_LABELS,
   IMPORT_SOURCE_NAMES,
   IMPORT_SOURCE_PROVIDER,
-  PLATFORM_NAMES,
   type ProfileForm,
   SIZE_BANDS,
-  TICKETING_PROJECT_ELEMENT,
   formatAmount,
-  isSupportedRecordType,
   fromForm,
   toForm,
 } from "@/lib/organization-profile";
-import { OrganizationTicketingSync } from "./OrganizationTicketingSync";
 import { type BulkField, type ListEditColumn, ListSaveBar, OrganizationListEditor } from "./OrganizationListEditor";
 import { OrganizationListPasteDialog } from "./OrganizationListPasteDialog";
 import { addRow, addRows, attentionCount, changeCounts, committedValues, type EditRow, fieldSuggestions, isRepository, LIST_ISSUES, LIST_RULES, rowIssues, startRows } from "@/lib/organization-list-edit";
 import type { PasteSpec } from "@/lib/organization-list-paste";
 import { TrackedOrganizations } from "./TrackedOrganizations";
-import { useSyncedRemoval } from "./OrganizationSyncedRemoval";
+import { useSyncedRemoval } from "./InventorySyncedRemoval";
 import { ProviderLogo } from "@/components/ui/provider-logo";
-import { columnEditable, LOCAL_FIELDS, SOURCE_KIND_LABELS, sourceKind, sourcePlatform, type Provenance } from "@/lib/organization-provenance";
+import { columnEditable, LOCAL_FIELDS, rowSources, SOURCE_KIND_LABELS, sourceKind, sourcePlatform, type Provenance } from "@/lib/organization-provenance";
 import { OrganizationContextInjectionCard } from "./OrganizationContextInjectionCard";
-import { OrganizationPrimaryAssetsRestoreDialog } from "./OrganizationPrimaryAssetsRestoreDialog";
-import { OrganizationProposalsCard } from "./OrganizationProposalsCard";
 import { OrganizationEvidenceHealthCard } from "./OrganizationEvidenceHealthCard";
 import { OrganizationOutsideLensCard } from "./OrganizationOutsideLensCard";
 import { OrganizationFxRatesCard } from "./OrganizationFxRatesCard";
@@ -109,8 +97,13 @@ import {
   SETTINGS_PROFILE_TABS,
   type ProfileCard,
   type ProfileTab,
-  changedTabs,
-  isInventoryTab,
+  FORM_PROFILE_TABS,
+  CASES_RESPONSE_PATH,
+  CASES_RISK_PATH,
+  formPageOfField,
+  PROFILE_FORM_PAGES,
+  type ProfileFormPage,
+  RESPONSE_TAB_CARDS,
   profileFieldHref,
   parseProfileCard,
   profileTabOfPath,
@@ -119,7 +112,6 @@ import {
   tabsOfFields,
 } from "@/lib/organization-profile-tabs";
 import { Icon } from "@filigran/design-system";
-import { DetailTabs } from "@/components/ui/detail-tabs";
 
 const NO_SIZE = "none";
 const NO_VALUE = "none";
@@ -157,14 +149,14 @@ const MISSING_TARGET: Record<string, string> = {
  * The fixed columns of the primary assets table, read and edit (UX r2 B1 and B2 on #1174). Below a
  * 72rem card (1080) Assets and Source step aside, so Business service and Owner keep about 150 px
  * each, their headers whole and their inputs usable on a synced row. Business service and Owner
- * share what is left; OpenCRQ holds its header and the sort mark.
+ * share what is left. Source holds 144 px so a hand row's "Introducido a mano" (es, 108 px) reads whole (#5263).
  */
-export const PRIMARY_ASSET_WIDTHS = { select: 32, name: 240, criticality: 120, assets: 200, opencrq: 112, source: 112, actions: 96 } as const;
+export const PRIMARY_ASSET_WIDTHS = { select: 32, name: 240, criticality: 120, assets: 200, source: 144, actions: 96 } as const;
 /** The card width below which Assets and Source of the primary assets table go to the Columns pill. */
 const PRIMARY_ASSET_STEP_ASIDE = "6xl" as const;
+/** The Linked assets filter of the primary assets table (#5263): whether a primary asset runs on any asset. @i18n-keys */
+const LINKED_ASSETS_LABELS = { yes: "Runs on linked assets", no: "No linked asset" } as const;
 
-/** The values of the primary assets' OpenCRQ filter. @i18n-keys */
-const OPENCRQ_LINK_LABELS = { linked: "Linked to OpenCRQ", not_linked: "Not linked to OpenCRQ" } as const;
 /**
  * An amount field: the room for its unit goes on the inner input element (the
  * library's className lands on the wrapper), so the field keeps the column
@@ -181,6 +173,11 @@ export type OrganizationEmbed = {
   cards: readonly ProfileCard[];
   /** A reader's view (#1511): the cards at rest, no Edit (the outside lens and evidence health cards gate theirs too). */
   readOnly?: boolean;
+  /**
+   * The profile header (version line, Draft and Edit for an administrator) above the cards: the Risk and response tab of
+   * CTEM > Cases > Configuration (#5131), whose cards the whole profile form edits.
+   */
+  header?: boolean;
 };
 
 /**
@@ -197,10 +194,14 @@ function RowAwareTipTrigger({ className, role, ariaLabel, children }: { classNam
 }
 
 export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {}) {
-  const { t_i18n, locale, intl } = useFormatter();
+  const { t_i18n, locale } = useFormatter();
   // The whole page, or only the cards an embedding page names.
   const full = !embed;
+  // The page header: the whole page, or an embedding page that edits with the profile form (#5131).
+  const withHeader = full || embed?.header === true;
   const show = (card: ProfileCard) => !embed || embed.cards.includes(card);
+  // The page of the form this mount draws (#5151): the Response tab mounts the ticketing card, the Risk tab the risk appetite.
+  const responsePage = embed?.cards.some((card) => (RESPONSE_TAB_CARDS as readonly ProfileCard[]).includes(card)) === true;
   // On CTEM > Inventory the card edits the hand-declared software only, while the Software list also counts the
   // software of the assets: its empty text says so instead of claiming nothing is matched (UX round 1 on #1254, B4).
   const techEmptyLabel = embed
@@ -214,8 +215,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   const reader = embed?.readOnly === true;
   const synced = useSyncedRemoval(!reader);
   const { data, isLoading } = useOrganizationContext();
-  // In the reader's locale, as every date next to a DataTable (data-table-locale-dates gate).
-  const savedAt = data?.created_at ? intl.formatDate(new Date(data.created_at), { dateStyle: "medium", timeStyle: "short" }) : "";
   // Every refusal of the form's Save is said by the page (inline on its field or its own toast): no global toast (#2887 UX A1).
   const save = useSaveOrganizationContext({ quietErrors: true });
   // #1752: a card saves its own fields alone (PATCH); the asset rows never travel with them.
@@ -228,17 +227,11 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   // Primary assets are an Inventory source (#1754): their sources are configured and run in CTEM > Inventory > Sources
   // like every other source, nothing is pre-provisioned and the card names none of them (Sam, 24 Nov 2026, #1883).
   const [form, setForm] = useState<ProfileForm | null>(null);
-  // "Restore from a past version" on the primary-asset card (#1558).
-  const [restoreOpen, setRestoreOpen] = useState(false);
   // The amount field the last Save refused: marked aria-invalid (the Input adapter draws the error border) until edited.
   const [invalidField, setInvalidField] = useState<AmountField | null>(null);
   // The exposure rows are checked live once a Save was refused for them (UX B3), and the API's refusal is drawn on its row.
   const [checkExposure, setCheckExposure] = useState(false);
   const [refusedIssue, setRefusedIssue] = useState<ExposureIssue | null>(null);
-  // The ticketing project the API refused (#2887 UX B1): drawn on the field in the reader's words until edited.
-  const [ticketingRefusal, setTicketingRefusal] = useState<TicketingRefusal | null>(null);
-  // The Jira field map or assignee the API refused (#4899): drawn on that control until edited.
-  const [ticketingSyncRefusal, setTicketingSyncRefusal] = useState<TicketingSyncRefusal | null>(null);
   // A score typed out of range blocks Save until fixed (UX B4).
   const [scoreInvalid, setScoreInvalid] = useState(false);
   // The element a missing-field chip asked for, focused once the form has rendered it enabled.
@@ -248,10 +241,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   const [focusAfter, setFocusAfter] = useState<{ targets: (() => HTMLElement | null | undefined)[] } | null>(null);
   // The list cards folded away in read mode (#12256 slice 2): a long page reads as its headers and counts.
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
-  // The first-login setup (#9173, S3): "Set up now" lands here with ?setup=1; the form opens with the Draft menu.
+  // "Set up organization context" lands here with ?setup=1: the form opens on the first field not filled.
   const [searchParams, setSearchParams] = useSearchParams();
   const setupRequested = searchParams.get("setup") === "1";
-  const [setupGuide, setSetupGuide] = useState(false);
   // The active tab is a segment of the path (#12329, path routes #10203): a link opens it, Back
   // returns to the previous one; the query (?setup=1) is kept.
   const location = useLocation();
@@ -336,30 +328,12 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   const countryName = (code: string) => regionNames?.of(code) ?? code;
   // The OpenCTI PIR names, saved with pir_ids on a whole-form Save so the profile names them when OpenCTI cannot (#9615).
   const pirs = useOrganizationPirs(!reader);
-  const { data: integrations = [] } = useIntegrations();
-  const ticketingIntegrations = integrations.filter((integration) => integration.provider in TICKETING_PROJECT_ELEMENT);
-  const ticketingIntegration = ticketingIntegrations.find(
-    (integration) => integration.id === current?.ticketing.integration || integration.provider === current?.ticketing.integration,
-  );
-  const projectElement = ticketingIntegration ? TICKETING_PROJECT_ELEMENT[ticketingIntegration.provider] : "";
-  // Read in view mode too (#9615): a saved project is shown by its name, not its id.
-  const projects = useIntegrationElements(ticketingIntegration && (editing || current?.ticketing.project) ? ticketingIntegration.id : "", projectElement);
-  const projectOptions = projects.data?.elements ?? [];
   const currencyOptions = useMemo(
     () => (current?.currency && !(CURRENCIES as readonly string[]).includes(current.currency) ? [current.currency, ...CURRENCIES] : [...CURRENCIES]),
     [current?.currency],
   );
   const currencySuffix = current?.currency || t_i18n("currency");
   const dirty = editing && JSON.stringify(withLists(form)) !== JSON.stringify(saved);
-  // The open form as a profile, for "With AI" from the form: its proposals are reviewed against what is typed.
-  const formProfile = useMemo(() => {
-    if (!form) return null;
-    const parsed = fromForm(withLists(form));
-    return "invalid" in parsed ? null : (parsed.profile as OrganizationProfile);
-    // withLists reads listEdits, the one other input.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form, listEdits]);
-
   useEffect(() => {
     if (!focusTarget) return undefined;
     const element = document.getElementById(focusTarget);
@@ -455,7 +429,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     // The asset and group rows are written through their own row APIs on CTEM > Inventory (#1752 slice 3b): never here.
     if (field === "assets_exposure" || field === "asset_groups") return;
     // Every card patches its field alone; the PIRs are the Intelligence policy's own rows (#2435).
-    patch.mutate({ fields: { [field]: parsed.profile[field] }, based_on_version: data.version ?? null }, options);
+    patch.mutate({ fields: { [field]: parsed.profile[field] }, revision: data.revision ?? null }, options);
   };
   // One list card in edit (#12256): the other cards stay as they read; the form is not opened.
   const startListEdit = (key: ListKey) => {
@@ -474,7 +448,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     const parsed = fromForm({ ...toForm(data.profile), [key]: committedValues(listEdits[key]!.rows as EditRow<unknown>[]) });
     if ("invalid" in parsed) return;
     const kept = committedValues(listEdits[key]!.rows as EditRow<Provenance>[]);
-    patch.mutate({ fields: { [key]: parsed.profile[key] }, based_on_version: data.version ?? null }, {
+    patch.mutate({ fields: { [key]: parsed.profile[key] }, revision: data.revision ?? null }, {
       onSuccess: () => {
         // The synced rows removed with "Exclude from this sync" go on their sync's exclusions (#1134).
         synced.commit(kept);
@@ -503,12 +477,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     setListEdits({});
     setExposureEdit(null);
     setInvalidField(null);
-    setTicketingRefusal(null);
-    setTicketingSyncRefusal(null);
     setCheckExposure(false);
     setRefusedIssue(null);
     setScoreInvalid(false);
-    setSetupGuide(false);
   };
   // Leaving the page with an unsaved edit asks first (#12329); a tab switch never loses it.
   const leaveGuard = editing || LIST_KEYS.some((key) => listEdits[key] !== undefined) || exposureEdit !== null;
@@ -522,7 +493,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   // The form opens on the first Settings tab with a field not filled (#1975).
   useEffect(() => {
     if (!setupRequested || !data) return;
-    setSetupGuide(true);
     setForm((prev) => prev ?? toForm(data.profile));
     const firstMissing = xtmOne ? tabsOfFields(data.missing_fields ?? []).find((key) => settingsTabs.includes(key)) : undefined;
     if (!embed && firstMissing && firstMissing !== tab) {
@@ -594,23 +564,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     if (!editing) startEdit();
     setFocusTarget(`${fieldId}-${MISSING_TARGET[path] ?? path}`);
   };
-  // "Draft" (#1991): one dialog, the platforms always and the AI when a model is available, never at page load.
-  const agenticEnabled = useAgenticAIEnabled();
-  const aiActionDisabled = useAiActionDisabled();
-  const aiAvailable = agenticEnabled && !aiActionDisabled;
-  const [aiDraftOpen, setAiDraftOpen] = useState(false);
-  const [aiGateOpen, setAiGateOpen] = useState(false);
   const [assetsImportOpen, setAssetsImportOpen] = useState(false);
-  // The chat onboarding (#11224): a new chat with the default assistant interviews for the fields left.
-  const startOnboarding = () => {
-    if (!aiAvailable) {
-      setAiGateOpen(true);
-      return;
-    }
-    primeOrganizationOnboarding(t_i18n);
-    navigate("/chat");
-  };
-  const connectedPlatforms = [...new Set(integrations.map((integration) => integration.provider).filter((provider) => provider in PLATFORM_NAMES))];
 
   const submit = () => {
     if (!form) return;
@@ -626,17 +580,8 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       return;
     }
     setInvalidField(null);
-    setTicketingRefusal(null);
-    setTicketingSyncRefusal(null);
     if (scoreInvalid) return;
     if (refuseBadRepositories()) return;
-    // A ServiceNow table the CTEM case sync cannot write to is shown inline on the Record type
-    // field (#923 UX round 3 B1): nothing is sent, the field is focused, never a toast.
-    if (form.ticketing.sync && !isSupportedRecordType(ticketingIntegration?.provider ?? "", form.ticketing.sync.record_type)) {
-      goToTab(tabOfField("ticketing"));
-      setFocusTarget(`${fieldId}-ticketing-sync-record-type`);
-      return;
-    }
     // The exposure rows the API would refuse are marked on their row, nothing is sent (UX B3).
     if (exposureIssues(form).length > 0) {
       setCheckExposure(true);
@@ -650,25 +595,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       },
       onError: (err) => {
         // A refusal naming an exposure row or field is drawn on it, in the catalog's words; any other stays a toast.
-        const ticketing = ticketingRefusalOf(err);
-        if (ticketing) {
-          setTicketingRefusal(ticketing);
-          goToTab(tabOfField("ticketing"));
-          setFocusTarget(`${fieldId}-ticketing-project`);
-          return;
-        }
-        const syncRefusal = ticketingSyncRefusalOf(err);
-        if (syncRefusal) {
-          setTicketingSyncRefusal(syncRefusal);
-          goToTab(tabOfField("ticketing"));
-          const prefix = `${fieldId}-ticketing-sync`;
-          setFocusTarget(
-            syncRefusal.setting === "assignee"
-              ? `${prefix}-assignee`
-              : `${prefix}-field-${syncRefusal.fieldId}${syncRefusal.severity ? `-${syncRefusal.severity}` : ""}`,
-          );
-          return;
-        }
         const issue = exposureIssueFromRefusal(form, err.message);
         if (issue) {
           setRefusedIssue(issue);
@@ -846,7 +772,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     tip: (value: Provenance) => synced.lockTip(value),
     column: (value: Provenance, column: string) => !columnEditable(value.source, column, LOCAL_FIELDS[key]),
   });
-  // Read mode lays the columns out fixed (names 240, enums 120, OpenCRQ 96, the rest share what
+  // Read mode lays the columns out fixed (names 240, enums 120, the rest share what
   // is left) so a long name is cut with its tooltip inside the card, never scrolled (UX r2 B2 on #10804).
   const readWidth = (px: number) => px;
   const tableLayout = "fixed";
@@ -861,13 +787,31 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   });
   type PrimaryAssetRow = { index: number; value: ProfileForm["primary_assets"][number] };
   type TechRow = { index: number; value: ProfileForm["software"][number] };
+  /** The label of one source key, as the Source column of Assets names it (a platform's name, else the hand kind). */
+  const sourceKeyLabel = (source: string) => sourceLabel({ source });
+  /** Every source of a merged primary asset (#5263), like the Sources column of Assets: each logo, the names joined. */
+  const primaryAssetSourcesCell = (value: Provenance) => {
+    const sources = rowSources(value);
+    return (
+      <span className="flex min-w-0 items-center gap-1.5">
+        {sources.map((source) => {
+          const platform = sourcePlatform(source);
+          return platform ? <ProviderLogo key={source} provider={IMPORT_SOURCE_PROVIDER[platform] ?? platform} decorative className="h-4 w-4 shrink-0" /> : null;
+        })}
+        <TruncatedText text={sources.map(sourceKeyLabel).join(", ")} />
+      </span>
+    );
+  };
+  /** Whether a primary asset runs on at least one asset: a stored link or a typed name (the Linked assets filter). */
+  const primaryAssetLinked = (pa: { name: string; asset_names?: string[] }) =>
+    (linkCounts.data?.items?.[primaryAssetLinkKey(pa.name)]?.total ?? 0) > 0 || (pa.asset_names ?? []).length > 0;
+  // Every cell reads as text: a click anywhere on the row opens the primary asset, as on Assets (Sam, 13 Dec 2026).
   const primaryAssetColumns: DataTableColumn<PrimaryAssetRow>[] = [
     {
       key: "name",
       header: "Primary asset",
       width: readWidth(PRIMARY_ASSET_WIDTHS.name),
       cell: ({ value }) => readCell(value.name),
-      interactive: true,
       sortValue: sortable<PrimaryAssetRow>(({ value }) => value.name.toLowerCase()),
       firstSort: "asc",
       csv: ({ value }) => value.name,
@@ -877,7 +821,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       header: "Business service",
       hideable: true,
       cell: ({ value }) => readCell(value.business_service),
-      interactive: true,
       sortValue: sortable<PrimaryAssetRow>(({ value }) => value.business_service.toLowerCase()),
       firstSort: "asc",
       csv: ({ value }) => value.business_service,
@@ -887,7 +830,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       header: "Owner",
       hideable: true,
       cell: ({ value }) => readCell(value.owner),
-      interactive: true,
       sortValue: sortable<PrimaryAssetRow>(({ value }) => value.owner.toLowerCase()),
       firstSort: "asc",
       csv: ({ value }) => value.owner,
@@ -899,7 +841,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       headerClassName: "w-44",
       width: readWidth(PRIMARY_ASSET_WIDTHS.criticality),
       cell: ({ value }) => readCell(value.criticality ? optionLabel(CRITICALITY_LABELS, value.criticality) : ""),
-      interactive: true,
       sortValue: sortable<PrimaryAssetRow>(({ value }) => Object.keys(CRITICALITY_LABELS).indexOf(value.criticality)),
       firstSort: "desc",
       csv: ({ value }) => value.criticality,
@@ -912,36 +853,30 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       // Steps aside at 1080 so Business service reads whole (UX r2 B2 on #1174); the Columns pill brings it back.
       hideBelow: PRIMARY_ASSET_STEP_ASIDE,
       cell: ({ value }) => primaryAssetLinksCell(value),
-      interactive: true,
       // An export keeps exact data: the stored link count as a number, else the typed names.
       csv: ({ value }) => String(primaryAssetLinkTotal(value) ?? (value.asset_names ?? []).join("; ")),
     },
+    // OpenCRQ is one source among others (#5263): the Source column names every source of the row, as on Assets.
     {
-      key: "opencrq",
-      header: "OpenCRQ",
+      key: "source",
+      header: "Source",
       hideable: true,
-      // 112 px: the header and its sort mark read whole (96 cut it, UX r2 B2 on #1174).
-      headerClassName: "w-28",
-      width: readWidth(PRIMARY_ASSET_WIDTHS.opencrq),
-      cell: ({ value }) =>
-        value.opencrq_asset_id ? (
-          <Tip content={t_i18n("Linked to OpenCRQ")}>
-            <RowAwareTipTrigger role="img" ariaLabel={t_i18n("Linked to OpenCRQ")} className={`inline-flex ${TIP_WRAP_FOCUS_RING}`}>
-              <Link2 className="h-4 w-4 text-feedback-success-primary" />
-            </RowAwareTipTrigger>
-          </Tip>
-        ) : null,
-      interactive: true,
-      sortValue: sortable<PrimaryAssetRow>(({ value }) => !!value.opencrq_asset_id),
-      csv: ({ value }) => value.opencrq_asset_id,
+      hideBelow: PRIMARY_ASSET_STEP_ASIDE,
+      width: SOURCE_WIDTH,
+      cell: ({ value }) => primaryAssetSourcesCell(value),
+      sortValue: ({ value }) => rowSources(value).map(sourceKeyLabel).join(", ").toLowerCase(),
+      firstSort: "asc",
+      csv: ({ value }) => rowSources(value).join(" "),
     },
-    sourceColumn<PrimaryAssetRow>(),
   ];
   const primaryAssetFilters: DataTableFilter<PrimaryAssetRow>[] = [
     // Ordinal scale: low to critical, never alphabetical (#12289).
     optionFilter<PrimaryAssetRow>("criticality", "Criticality", CRITICALITY_LABELS, ({ value }) => value.criticality, true),
-    optionFilter<PrimaryAssetRow>("opencrq", "OpenCRQ", OPENCRQ_LINK_LABELS, ({ value }) => (value.opencrq_asset_id ? "linked" : "not_linked")),
-    sourceFilter<PrimaryAssetRow>(),
+    // A merged row counts under each of its sources (#5263); the panel counts each value.
+    { key: "source", label: "Source", values: ({ value }) => rowSources(value).map(sourceKeyLabel) },
+    { key: "business_service", label: "Business service", values: ({ value }) => [value.business_service.trim() || t_i18n("Not set")] },
+    { key: "owner", label: "Owner", values: ({ value }) => [value.owner.trim() || t_i18n("Not set")] },
+    optionFilter<PrimaryAssetRow>("linked_assets", "Linked assets", LINKED_ASSETS_LABELS, ({ value }) => (primaryAssetLinked(value) ? "yes" : "no")),
   ];
   const techColumns: DataTableColumn<TechRow>[] = [
     {
@@ -1121,9 +1056,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       fieldLabels: { name: "Primary asset", business_service: "Business service", owner: "Owner", criticality: "Criticality" },
       spec: {
         fields: ["name", "business_service", "owner", "criticality"],
-        empty: { name: "", business_service: "", owner: "", criticality: "high", opencrq_asset_id: "" },
+        empty: { name: "", business_service: "", owner: "", criticality: "high" },
         name: "name",
-        headers: { name: header("Primary asset"), business_service: header("Business service"), owner: header("Owner"), criticality: header("Criticality"), opencrq_asset_id: header("OpenCRQ") },
+        headers: { name: header("Primary asset"), business_service: header("Business service"), owner: header("Owner"), criticality: header("Criticality") },
         choices: { criticality: choiceWords(CRITICALITY_LABELS) },
         identity: LIST_RULES.primary_assets.identity,
       } as PasteSpec<PrimaryAsset>,
@@ -1326,7 +1261,8 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
 
   // The fields not filled that Settings still draws (#1690): the Business, Technology and Exposure fields are
   // reported on CTEM > Inventory, and Copilot mode reports none (Sam: "we don't care").
-  const missing = xtmOne ? (data?.missing_fields ?? []).filter((path) => { const owner = tabOfField(path); return owner !== null && !isInventoryTab(owner); }) : [];
+  // The profile form's two tabs (#5131): Organization on Settings, Risk and response on CTEM > Cases > Configuration.
+  const missing = xtmOne ? (data?.missing_fields ?? []).filter((path) => { const owner = tabOfField(path); return owner !== null && (FORM_PROFILE_TABS as readonly ProfileTab[]).includes(owner); }) : [];
   /** The exposure cards a tab draws (#12329): the exposure tab three, the knowledge tab one. */
   const exposureCards = (cards: readonly (typeof EXPOSURE_SECTIONS)[number][]) =>
     current && (
@@ -1374,9 +1310,14 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     );
   /** The fields not filled in a tab, at the top of its panel: each opens the form on it. */
   const missingIn = (key: ProfileTab) => {
-    // An embedding page shows the cards alone: the missing fields open the whole form, on Settings.
-    if (embed) return null;
-    const paths = missing.filter((path) => tabOfField(path) === key);
+    // An embedding page shows the cards alone: the missing fields open the whole form, on Settings. The Risk and response
+    // tab of CTEM > Cases > Configuration edits with the profile form (#5131): its missing fields are its own.
+    if (embed && !embed.header) return null;
+    // A reader follows the profile, never fills it (UX r1 B3 on #5142): no "+ field" button that opens the form.
+    if (reader) return null;
+    // The risk panel draws the Risk or the Response tab: each lists only the fields of its own cards (UX r1 B1 on #5195).
+    const target = key === "risk" ? page : key;
+    const paths = missing.filter((path) => formPageOfField(path) === target);
     if (paths.length === 0) return null;
     return (
       <div data-testid="settings.organization.missing" className="space-y-2 rounded-sm border border-elevation-subtle p-3 content-base">
@@ -1393,46 +1334,29 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     );
   };
 
-  // Completeness and unsaved edits per tab, on the tab bar (UX r1 B1 on #1984, the #12329 contract): the missing
-  // count of each tab, and which tab holds the fields an open edit changed.
-  const unsavedTabs = new Set<ProfileTab>();
-  if (editing && form && saved) changedTabs(saved, withLists(form)).forEach((key) => unsavedTabs.add(key));
-  const missingOf = (key: ProfileTab) => missing.filter((path) => tabOfField(path) === key).length;
-  const tabTrailing = (key: ProfileTab) => {
-    const count = editing ? 0 : missingOf(key);
-    const unsaved = editing && unsavedTabs.has(key);
-    if (!count && !unsaved) return undefined;
-    return (
-      <>
-        {count > 0 && (
-          <Badge
-            variant="warning"
-            className="ml-1.5"
-            data-testid={`settings.organization.tab-${key}-missing`}
-          >
-            <span aria-hidden>{count}</span>
-            <span className="sr-only">{t_i18n("{count, plural, one {# field not filled} other {# fields not filled}}", { count })}</span>
-          </Badge>
-        )}
-        {unsaved && (
-          <span
-            className="ml-1.5 inline-flex items-center gap-1 content-compact text-default-secondary"
-            data-testid={`settings.organization.tab-${key}-unsaved`}
-          >
-            <Pencil className="h-3 w-3" aria-hidden /> {t_i18n("Unsaved")}
-          </span>
-        )}
-      </>
-    );
-  };
-  // The overview row counts the active tab and names the other tab's count, never one total on both tabs.
-  const missingHere = missingOf(tab);
-  const missingElsewhere = settingsTabs.filter((key) => key !== tab && missingOf(key) > 0);
+  // The missing count of each page of the form (#12329, #5151): the overview row of the page.
+  // The page this mount draws: the form's risk tab is the Risk or the Response tab of CTEM > Cases > Configuration.
+  const page: ProfileFormPage = tab === "risk" ? (responsePage ? "response" : "risk") : "organization";
+  const missingOf = (key: ProfileFormPage) => missing.filter((path) => formPageOfField(path) === key).length;
+  // The overview row counts the active page and names the other pages' counts, never one total on every page.
+  const missingHere = missingOf(page);
+  // The other pages of the profile form, on CTEM > Cases > Configuration since #5131 and #5151, keep their count in the row.
+  const formPages: readonly ProfileFormPage[] = xtmOne ? PROFILE_FORM_PAGES : ["organization"];
+  const missingElsewhere = formPages.filter((key) => key !== page && missingOf(key) > 0);
+  // Each page holds one part of the form since #5131 (UX r1 B2 on #5142): the others are named by where they live, as links.
+  const casesPlace = (to: string, tabLabel: string) => ({ to, label: [t_i18n("Cases"), t_i18n("Configuration"), tabLabel].join(" > ") });
+  const placeOf = (key: ProfileFormPage) =>
+    key === "risk"
+      ? casesPlace(CASES_RISK_PATH, t_i18n(PROFILE_TAB_LABELS.risk))
+      : key === "response"
+        ? casesPlace(CASES_RESPONSE_PATH, t_i18n("Response"))
+        : { to: profileTabPath(key), label: [t_i18n("Settings"), t_i18n("Organization"), t_i18n("Profile")].join(" > ") };
+
 
   return (
     <div data-testid="settings.organization" className="space-y-4">
       {/* A short header (#12329): the title with its explanation in a bubble, the version line, Draft and Edit. */}
-      {full && (
+      {withHeader && (
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 max-w-3xl space-y-1">
           <h3 className="flex items-center gap-2 title-xs">
@@ -1443,7 +1367,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
                 <div className="max-w-xs space-y-1 content-compact">
                   <p>
                     {t_i18n(
-                      "What every agent and fleet reads before it ranks, scopes or estimates: your sector, regions, primary assets, software, intelligence requirements, risk appetite and costs. Agents cite the fields they used and name the ones not filled, never guess them. Each save is a new version.",
+                      "What every agent and fleet reads before it ranks, scopes or estimates: your sector, regions, primary assets, software, intelligence requirements, risk appetite and costs. Agents cite the fields they used and name the ones not filled, never guess them. Each save is recorded in the audit log.",
                     )}
                   </p>
                   <p data-testid="settings.organization.shared">{t_i18n("Shared context: the whole profile is visible to every user and every agent of this XTM One platform.")}</p>
@@ -1451,89 +1375,49 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
               }
             />
           </h3>
-          {data?.version != null && data.created_at && (
-            <p className="content-compact text-default-secondary">
-              {/* The source the API returns for the saved version: a draft of the platforms or the form; another keeps the plain line. */}
-              {data.source === "draft"
-                ? t_i18n("Version {version}, saved {date} from a draft of the platforms", { version: data.version, date: savedAt })
-                : data.source === "form"
-                  ? t_i18n("Version {version}, saved {date} from the form", { version: data.version, date: savedAt })
-                  : t_i18n("Version {version}, saved {date}", { version: data.version, date: savedAt })}
-            </p>
-          )}
         </div>
-        {(!editing || setupGuide) && (
+        {/* A reader follows the profile, never edits it (#5131): no Edit rendered. Edit is the one action (#5187). */}
+        {!reader && !editing && (
           <div className="flex shrink-0 items-center gap-2">
-            {/* One "Draft" button (#1991): the platforms and the AI in one pass, one review, nothing saved before Save. */}
-            {/* A card in edit keeps the page's Edit, Draft and jumps disabled: each opens the whole form
+            {/* A card in edit keeps the page's Edit and jumps disabled: each opens the whole form
                 and would drop the card's rows without a word (UX r1 B1 on #12261). */}
             <Tip content={cardOpen ? t_i18n("Save or cancel the edit first.") : ""} wrap="auto">
-              <Button
-                variant="secondary"
-                className="gap-1.5"
-                onClick={() => setAiDraftOpen(true)}
-                disabled={isLoading || !data || cardOpen !== null}
-                data-testid="settings.organization.draft-open"
-              >
-                <Sparkles className="h-3.5 w-3.5" /> {t_i18n("Draft")}
+              <Button className="gap-1.5" onClick={startEdit} disabled={isLoading || !data || cardOpen !== null} data-testid="settings.organization.edit">
+                <Pencil className="h-3.5 w-3.5" /> {t_i18n("Edit")}
               </Button>
             </Tip>
-            {!editing && (
-              <Tip content={cardOpen ? t_i18n("Save or cancel the edit first.") : ""} wrap="auto">
-                <Button className="gap-1.5" onClick={startEdit} disabled={isLoading || !data || cardOpen !== null} data-testid="settings.organization.edit">
-                  <Pencil className="h-3.5 w-3.5" /> {t_i18n("Edit")}
-                </Button>
-              </Tip>
-            )}
           </div>
         )}
       </div>
       )}
 
-      {/* The two tabs of the profile (#1975, Sam 24 Nov 2026): who you are and what agents read, then how CTEM
-          decides and acts. Path routes (#10203), the tablist of the rest of Settings; Copilot mode has one tab, no bar. */}
-      {full && settingsTabs.length > 1 && (
-        <DetailTabs
-          tabs={settingsTabs.map((key) => ({
-            key,
-            label: PROFILE_TAB_LABELS[key],
-            to: profileTabPath(key),
-            trailing: tabTrailing(key),
-            testId: `settings.organization.tab-${key}`,
-          }))}
-          active={tab}
-          ariaLabel={t_i18n("Organization profile tabs")}
-          testId="settings.organization.tabs"
-        />
-      )}
-
-      {setupGuide && editing && (
-        <p data-testid="settings.organization.setup-guide" className="rounded-sm border border-elevation-subtle p-3 content-base">
-          {t_i18n("Draft reads your platforms and documents and proposes values to review. Nothing is saved until you click Save.")}
-        </p>
-      )}
+      {/* One tab left on Settings (#5131, Sam 12 Dec 2026): Risk and response moved to CTEM > Cases > Configuration,
+          so the profile draws no tab bar. */}
 
       {/* One compact row instead of the four figure cards (#12329): the completeness is per tab on the tab
-          bar, the fields not filled sit at the top of their tab, and onboarding stays one click away. */}
-      {full && missing.length > 0 && !editing && (
+          bar, and the fields not filled sit at the top of their tab. The chat onboarding was removed with #5187. */}
+      {/* A reader gets no fields-not-filled row (UX r1 B3 on #5142): it starts filling the profile. */}
+      {withHeader && !reader && missing.length > 0 && !editing && (
         <div data-testid="settings.organization.overview" className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-elevation-subtle px-3 py-2 content-base">
           <p>
             {missingHere > 0
-              ? t_i18n("{count, plural, one {# field not filled on this tab, reported by every agent that needs it.} other {# fields not filled on this tab, reported by every agent that needs them.}}", {
+              ? t_i18n("{count, plural, one {# field not filled on this page, reported by every agent that needs it.} other {# fields not filled on this page, reported by every agent that needs them.}}", {
                   count: missingHere,
                 })
-              : t_i18n("Every field of this tab is filled.")}
-            {missingElsewhere.map((key) => (
-              <span key={key} data-testid={`settings.organization.overview-${key}`}>
-                {" "}
-                {t_i18n("{count, plural, one {# more on {tab}.} other {# more on {tab}.}}", { count: missingOf(key), tab: t_i18n(PROFILE_TAB_LABELS[key]) })}
-              </span>
-            ))}
+              : t_i18n("Every field of this page is filled.")}
+            {missingElsewhere.map((key, index) => {
+              const place = placeOf(key);
+              // Two other pages are two links: a separator between them, never two sentences run together (#5151).
+              return (
+                <span key={key}>
+                  {index > 0 ? <span aria-hidden className="text-default-secondary"> · </span> : " "}
+                  <Link to={place.to} className="text-accent underline-offset-2 hover:underline" data-testid={`settings.organization.overview-${key}`}>
+                    {t_i18n("{count, plural, one {# more on {place}} other {# more on {place}}}", { count: missingOf(key), place: place.label })}
+                  </Link>
+                </span>
+              );
+            })}
           </p>
-          <Button data-testid="settings.organization.continue-onboarding" variant="secondary" className="gap-1.5" onClick={startOnboarding}>
-            {aiAvailable ? <MessageSquare className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
-            {t_i18n("Continue onboarding in chat")}
-          </Button>
         </div>
       )}
 
@@ -1630,6 +1514,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
           {tab === "risk" && xtmOne && (
           <div role="tabpanel" aria-label={t_i18n(PROFILE_TAB_LABELS.risk)} className="space-y-4" data-testid="settings.organization.panel-risk">
           {missingIn("risk")}
+          {/* CTEM > Cases > Configuration splits this group in two tabs (#5151): Risk draws the risk appetite and the
+              reference rates, Response the ticket behaviour and the case owner card (its own page mounts it). */}
+          {show("risk_appetite") && (
           <SettingsCard
             id={`${fieldId}-risk_appetite`}
             className={SECTION_BAR_ANCHOR_CLASS}
@@ -1637,7 +1524,12 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
             tabIndex={-1}
             icon={Coins}
             title={t_i18n("Risk appetite and costs")}
-            description={t_i18n("Pick the currency first: every amount below is in it. The risk quantifier compares scenarios with the thresholds; the ROI figures use the hourly rate.")}
+            description={
+              // A reader has no Edit: the card states the fact, never an instruction to set a field (UX r2 B1 on #5142).
+              reader
+                ? t_i18n("Every amount below is in this currency. The risk quantifier compares scenarios with the thresholds; the ROI figures use the hourly rate.")
+                : t_i18n("Pick the currency first: every amount below is in it. The risk quantifier compares scenarios with the thresholds; the ROI figures use the hourly rate.")
+            }
           >
             {!editing ? (
               <SettingsReadGrid data-testid="settings.organization.risk">
@@ -1666,117 +1558,11 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
             </SettingsFieldGrid>
             )}
           </SettingsCard>
+          )}
 
-          {/* One section for the ticketing system and how CTEM cases sync with it (#1889, #917): the PIR list
-              moved to the Prioritization policy of CTEM > Inventory. Part of the profile form, read by the next sync. */}
-          <SettingsCard
-            id={`${fieldId}-ticketing`}
-            className={SECTION_BAR_ANCHOR_CLASS}
-            data-anchor="card"
-            tabIndex={-1}
-            icon={RefreshCw}
-            title={t_i18n("CTEM case sync")}
-            description={
-              current.ticketing.integration
-                ? t_i18n("How CTEM cases open, update and close their tickets. A change applies to the next sync.")
-                : t_i18n("No ticketing connected: cases stay in XTM One. Set the ticketing integration and project to sync them.")
-            }
-            data-testid="settings.organization.ticketing-sync-group"
-          >
-            <div className="space-y-4">
-            {!editing ? (
-              <SettingsReadGrid data-testid="settings.organization.ticketing">
-                <SettingsReadField
-                  label={t_i18n("Ticketing integration")}
-                  info={help("ticketing_integration").info}
-                  value={current.ticketing.integration ? (ticketingIntegration?.name ?? current.ticketing.integration) : ""}
-                />
-                <SettingsReadField
-                  label={t_i18n("Ticketing project")}
-                  info={help("ticketing_project").info}
-                  value={current.ticketing.project ? (projectOptions.find((p) => p.id === current.ticketing.project)?.name ?? current.ticketing.project) : ""}
-                />
-              </SettingsReadGrid>
-            ) : (
-            <SettingsFieldGrid>
-              <SettingsField id={`${fieldId}-ticketing-integration`} label={t_i18n("Ticketing integration")} {...help("ticketing_integration")}>
-                <SearchableSelect
-                  id={`${fieldId}-ticketing-integration`}
-                  aria-labelledby={settingsFieldLabelId(`${fieldId}-ticketing-integration`)}
-                  aria-describedby={settingsFieldHintId(`${fieldId}-ticketing-integration`)}
-                  searchable="auto"
-                  pinned={[{ value: NO_VALUE, label: t_i18n("Not set") }]}
-                  options={[
-                    // A value saved as typed text ("jira") stays shown until another is picked.
-                    ...(current.ticketing.integration && !ticketingIntegrations.some((i) => i.id === current.ticketing.integration)
-                      ? [{ value: current.ticketing.integration, label: ticketingIntegration?.name ?? current.ticketing.integration }]
-                      : []),
-                    ...ticketingIntegrations.map((integration) => ({ value: integration.id, label: integration.name })),
-                  ]}
-                  value={current.ticketing.integration || NO_VALUE}
-                  onValueChange={(value) => {
-                    setTicketingRefusal(null);
-                    update({ ticketing: { integration: value === NO_VALUE ? "" : value, project: "" } });
-                  }}
-                />
-              </SettingsField>
-              <SettingsField
-                id={`${fieldId}-ticketing-project`}
-                label={t_i18n("Ticketing project")}
-                {...help("ticketing_project")}
-                error={ticketingRefusal ? ticketingRefusalText(ticketingRefusal, t_i18n) : undefined}
-              >
-                {projectOptions.length > 0 ? (
-                  <SearchableSelect
-                    id={`${fieldId}-ticketing-project`}
-                    aria-labelledby={settingsFieldLabelId(`${fieldId}-ticketing-project`)}
-                    aria-describedby={settingsFieldHintId(`${fieldId}-ticketing-project`)}
-                    searchable="auto"
-                    pinned={[{ value: NO_VALUE, label: t_i18n("Not set") }]}
-                    options={[
-                      ...(current.ticketing.project && !projectOptions.some((p) => p.id === current.ticketing.project)
-                        ? [{ value: current.ticketing.project, label: current.ticketing.project }]
-                        : []),
-                      ...projectOptions.map((project) => ({ value: project.id, label: project.name })),
-                    ]}
-                    aria-invalid={ticketingRefusal ? true : undefined}
-                    value={current.ticketing.project || NO_VALUE}
-                    onValueChange={(value) => {
-                      setTicketingRefusal(null);
-                      update({ ticketing: { ...current.ticketing, project: value === NO_VALUE ? "" : value } });
-                    }}
-                  />
-                ) : (
-                  <Input
-                    id={`${fieldId}-ticketing-project`}
-                    aria-labelledby={settingsFieldLabelId(`${fieldId}-ticketing-project`)}
-                    aria-describedby={settingsFieldHintId(`${fieldId}-ticketing-project`)}
-                    placeholder="SEC"
-                    aria-invalid={ticketingRefusal ? true : undefined}
-                    value={current.ticketing.project}
-                    onChange={(e) => {
-                      setTicketingRefusal(null);
-                      update({ ticketing: { ...current.ticketing, project: e.target.value } });
-                    }}
-                  />
-                )}
-              </SettingsField>
-            </SettingsFieldGrid>
-            )}
-              <OrganizationTicketingSync
-                idPrefix={`${fieldId}-ticketing-sync`}
-                sync={current.ticketing.sync}
-                provider={ticketingIntegration?.provider ?? ""}
-                editing={editing}
-                onChange={(sync) => update({ ticketing: { ...current.ticketing, sync } })}
-                target={{ integration: current.ticketing.integration, project: current.ticketing.project }}
-                syncRefusal={ticketingSyncRefusal}
-                onSyncRefusalClear={() => setTicketingSyncRefusal(null)}
-              />
-            </div>
-          </SettingsCard>
+          {/* The ticket behaviours (#5258) are no profile field: CTEM > Cases > Configuration > Response, one per team. */}
           {/* The reference rates (#1773): their own card, saved through PATCH alone. The PIR details open from each PIR of the Prioritization policy card (#1974). */}
-          {!editing && <OrganizationFxRatesCard id={`${fieldId}-fx_rates`} />}
+          {!editing && show("risk_appetite") && <OrganizationFxRatesCard id={`${fieldId}-fx_rates`} />}
           </div>
           )}
 
@@ -1796,28 +1582,13 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
             action={
               <>
                 {attention("primary_assets")}
-                {!reader && !listOpen("primary_assets") && (
-                  // An icon button: a third labelled action wraps the card title at 1080 (UX round 1 B1, #1567).
-                  <Tip content={editing || cardOpen ? t_i18n("Save or cancel the edit first.") : t_i18n("Restore from a past version")} wrap="auto">
-                    <Button
-                      variant="secondary"
-                      size="icon"
-                      aria-label={t_i18n("Restore from a past version")}
-                      data-testid="settings.organization.primary-assets-restore"
-                      disabled={editing || cardOpen !== null}
-                      onClick={() => setRestoreOpen(true)}
-                    >
-                      <Icon name="rotate-ccw" size={16} aria-hidden />
-                    </Button>
-                  </Tip>
-                )}
                 {listEditAction("primary_assets")}
                 {pasteAction("primary_assets")}
                 {listOpen("primary_assets") && (
                   <Button
                     variant="secondary"
                     className="gap-1.5"
-                    onClick={() => addListRow("primary_assets", { name: "", business_service: "", owner: "", criticality: "high", opencrq_asset_id: "" })}
+                    onClick={() => addListRow("primary_assets", { name: "", business_service: "", owner: "", criticality: "high" })}
                   >
                     <Plus className="h-3.5 w-3.5" /> {t_i18n("Add a primary asset")}
                   </Button>
@@ -1854,7 +1625,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
                   rowTestId="settings.organization.primary-asset-row"
                 />
               ))}
-            <OrganizationPrimaryAssetsRestoreDialog open={restoreOpen} onOpenChange={setRestoreOpen} currentVersion={data?.version ?? null} />
           </SettingsCard>
 
           {/* What the organization ships (#1432), apart from the software inventory it runs: CTEM resolves a vulnerability on one to its repositories. */}
@@ -1982,8 +1752,6 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
           {tab === "exposure" && (
           <div role="tabpanel" aria-label={t_i18n(PROFILE_TAB_LABELS.exposure)} className="space-y-4" data-testid="settings.organization.panel-exposure">
             {missingIn("exposure")}
-            {/* The field changes proposed outside the form, the loop trace's scope proposal first among them (CTEM-30). */}
-            {full && <OrganizationProposalsCard />}
             {/* The asset and group tables are CTEM > Inventory's, on the row APIs (#1752 slice 3b). */}
             {exposureCards((["prioritization_policy"] as const).filter(show))}
             {/* The OpenCTI PIRs, each with its own minimum score and signals switch (#2435). */}
@@ -2004,35 +1772,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
         </div>
       )}
 
-      {data && aiDraftOpen && (
-        <OrganizationAiDraftDialog
-          open={aiDraftOpen}
-          onOpenChange={setAiDraftOpen}
-          profile={formProfile ?? data.profile}
-          platforms={connectedPlatforms}
-          aiAvailable={aiAvailable}
-          // From the open form (the setup path): "Apply accepted (n)" fills the form, its own Save writes it.
-          onApply={
-            editing
-              ? (merged) => {
-                  // The form opens on the first tab with proposals; each tab the draft changed is marked (#12329).
-                  const next = toForm(merged);
-                  const before = form ? withLists(form) : next;
-                  const drafted = PROFILE_TABS.filter((key) => changedTabs(before, next).has(key));
-                  setListEdits({});
-                  setForm(next);
-                  goToTab(drafted[0] ?? null);
-                }
-              : undefined
-          }
-          // Saved from read mode: the default assistant takes over for the fields left (#11224).
-          onSaved={editing ? undefined : startOnboarding}
-        />
-      )}
-      {assetsImportOpen && <OrganizationAssetsImportDialog open={assetsImportOpen} onOpenChange={setAssetsImportOpen} />}
+      {assetsImportOpen && <InventoryAssetsImportDialog open={assetsImportOpen} onOpenChange={setAssetsImportOpen} />}
       {pasteFor && listOpen(pasteFor) && pasteDialog(pasteFor)}
       {synced.element}
-      <AgenticGateDialogControlled open={aiGateOpen} onOpenChange={setAiGateOpen} feature={t_i18n("Continue onboarding in chat")} />
     </div>
   );
 }

@@ -15,12 +15,18 @@ The answer bookkeeping now does both, in the transaction that closes the item:
 - :func:`apply_answer` writes the ``answered`` gate event when the newest event of
   that gate is an unpaired ``waited`` (``ctem_case_loop.record_gate``), so
   ``waiting_on`` stops naming it;
-- an answer that starts work (any option but a decline, a close or a park, see
-  :func:`starts_work`) moves a case in ``waiting_decision`` to the gate's next
+- an answer that starts work (any option but a decline, a close, a park or an
+  accept, see :func:`starts_work`) moves a case in ``waiting_decision`` to the gate's next
   status (``GATE_NEXT``, ``validating`` for ``ctem.validation.non_readonly``) or
   ``analyzing``, unless another decision or an evidence request of the case is
-  still open. An answer that starts nothing (decline, close, free text) moves
-  nothing: the run decides, as #1675 wants.
+  still open. An answer that starts nothing (decline, close, accept, free text)
+  moves nothing: the run decides, as #1675 wants. Accepting the risk is a
+  person's state change with a reason and a review date (#5170): an accept answer
+  never moves the case to the gate's next status (``remediating`` for
+  ``ctem.remediation.decision``). On the dedicated ``ctem.accept_risk`` gate every
+  option but a decline, a park or a close is the accept, given by a person on any
+  channel (#5445); a gate whose next step is none (``GATE_NEXT`` ``None``) never
+  moves the case by code.
 
 :func:`repair` pairs the historical ``waited`` events whose decision was answered
 before this fix; :func:`run_upgrade_repair` runs it once per
@@ -40,20 +46,24 @@ gate reads as an ended wait with no answer: no person, no option, no latency.
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from collections.abc import Iterable
-from datetime import UTC, datetime
-from typing import Any
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
 
+if TYPE_CHECKING:
+    from app.services.ctem_case_loop import PendingEvents
+
 logger = logging.getLogger(__name__)
 
 #: The repair the boot pass last ran; a new rule bumps it so the next boot runs again.
-UPGRADE_REPAIR_VERSION = "4879"
+UPGRADE_REPAIR_VERSION = "5445"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:gate-answer-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-gate-answer-repair"
@@ -66,6 +76,27 @@ _VALIDATION_GATE = "ctem.validation.non_readonly"
 _STARTS_NOTHING: frozenset[str] = frozenset(
     {"decline", "do_not_run", "reject", "park", "later", "not_now", "no", "keep_waiting", "wait", "cancel"}
 )
+#: Option keys that accept the risk (#5170): a person's state change, never the work a gate starts.
+_ACCEPTS_RISK: frozenset[str] = frozenset({"accept_risk", "accept", "accept_the_risk", "accepted_risk"})
+#: The head of a key or label that accepts the risk, separators read as spaces (#5170).
+_ACCEPT_HEADS: tuple[str, ...] = ("accept the risk", "accept risk")
+_SEPARATORS = re.compile(r"[\s_-]+")
+#: The head of a key or label that refuses on the accept gate (#5445): "do not accept", "no", "not now".
+_REFUSAL_HEADS: tuple[str, ...] = ("do not ", "dont ", "don t ", "no ", "not ", "keep ", "decline", "reject")
+#: The gate whose accept answer records the acceptance itself, from the card's reason and review date (#5174).
+REMEDIATION_GATE = "ctem.remediation.decision"
+#: The dedicated accept gate (#5298): its accept answer records the acceptance the option carries.
+ACCEPT_RISK_GATE = "ctem.accept_risk"
+#: The gates whose accept answer on the card is the person's acceptance of the risk (#5174, #5298).
+ACCEPT_GATES: frozenset[str] = frozenset({REMEDIATION_GATE, ACCEPT_RISK_GATE})
+#: A review horizon an accept option names in its key, label or effect: ``accept_90d``, "in 90 days" (#5298).
+_REVIEW_DAYS = re.compile(r"\b(\d{1,3})\s*d(?:ays?)?\b")
+#: The refusals of an accept answer missing what the case page's Accept risk dialog asks (#5174).
+ACCEPT_NEEDS_REASON = "accepting the risk needs a reason"
+ACCEPT_NEEDS_DATE = "accepting the risk needs a review date (the day the case returns to New)"
+ACCEPT_NEEDS_PERSON = "only a person accepts risk"
+#: The result of a remediation decision answered with an accepted risk (#5174): the case is closed by the answer.
+ACCEPTED_RESULT = "Answered: risk accepted on CTEM case {case_id} until {until} by {who}: {reason}"
 #: The decision statuses that end a gate's wait.
 _ANSWERED = "answered"
 #: The outcome of a gate wait that ended without an answer (#4777): its decision was withdrawn or the case closed.
@@ -89,11 +120,47 @@ def gate_key(correlation_key: object) -> tuple[str, str] | None:
     return (_VALIDATION_GATE if gate == _LAUNCH_GATE else gate), case_id
 
 
-def starts_work(option: object) -> bool:
+def accepts_risk(option: object, label: object = None) -> bool:
+    """Whether an answer with *option* (its key, or its *label*) accepts the risk (#5170). Pure."""
+    for value in (option, label):
+        text = _SEPARATORS.sub(" ", str(value or "").strip().casefold()).strip()
+        if not text:
+            continue
+        if text.replace(" ", "_") in _ACCEPTS_RISK or text.startswith(_ACCEPT_HEADS):
+            return True
+    return False
+
+
+def accepts_on_gate(gate: str, option: object, label: object = None) -> bool:
+    """Whether an answer with *option* (its key, or its *label*) on *gate* accepts the risk (#5445). Pure.
+
+    The dedicated :data:`ACCEPT_RISK_GATE` exists only to accept: every option there but a decline,
+    a park, a later, a refusal or a close is the accept (``set_now``, "Set it now"). On any other
+    gate the option must say it (:func:`accepts_risk`). A free-text answer (no option) accepts nothing.
+    """
+    if gate != ACCEPT_RISK_GATE:
+        return accepts_risk(option, label)
+    from app.services import ctem_cases as rules
+    from app.services.ctem_decision_groups import DECLINE_KEYS
+
+    key = str(option or "").strip().casefold()
+    if not key or key in _STARTS_NOTHING or key in {k.casefold() for k in DECLINE_KEYS}:
+        return False
+    if rules.closes_case(key) or rules.closes_on_word(key):
+        return False
+    for value in (key, label):
+        text = _SEPARATORS.sub(" ", str(value or "").strip().casefold()).strip() + " "
+        if text.strip() in _STARTS_NOTHING or text.startswith(_REFUSAL_HEADS):
+            return False
+    return True
+
+
+def starts_work(option: object, label: object = None) -> bool:
     """Whether an answer with *option* starts the gate's next step. Pure.
 
-    A free-text answer (no option), a decline, a park or the close option starts
-    nothing: the "Gate answered" run reads it and decides (#1675).
+    A free-text answer (no option), a decline, a park, the close option or an
+    accept (its key, or its *label* when given: "Accept the risk: ...", #5170)
+    starts nothing: the "Gate answered" run reads it and decides (#1675).
     """
     from app.services import ctem_cases as rules
     from app.services.ctem_decision_groups import DECLINE_KEYS
@@ -102,6 +169,8 @@ def starts_work(option: object) -> bool:
     if not key:
         return False
     if key in _STARTS_NOTHING or key in {k.casefold() for k in DECLINE_KEYS}:
+        return False
+    if accepts_risk(key, label):
         return False
     return not rules.closes_case(key)
 
@@ -219,6 +288,109 @@ async def pair_withdrawn(db: AsyncSession, item: Any, *, now: datetime | None = 
     return True
 
 
+def _person_id(by: object) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(by))
+    except (ValueError, TypeError):
+        return None
+
+
+def option_acceptance(
+    gate: str, option: dict[str, Any], *, text: str | None, accepted_until: datetime | None, now: datetime
+) -> tuple[str | None, datetime | None]:
+    """The reason and review date of a card's accept answer on *gate* (#5298). Pure.
+
+    The remediation card asks both in its panel (#5174): what the person sent is kept as is.
+    The dedicated :data:`ACCEPT_RISK_GATE` card shows the options alone, so what the person
+    did not type is what the option carries: the reason is the typed *text*, else the option's
+    effect, else its label; the review date is the date sent, else the end of the UTC day N days
+    ahead, N read from the option (``accept_90d``, "in 90 days"), else the acceptance horizon.
+    """
+    from app.services import ctem_cases as rules
+
+    words = " ".join((text or "").split())
+    if gate != ACCEPT_RISK_GATE:
+        return words or None, accepted_until
+    reason = words or " ".join(str(option.get("effect") or option.get("label") or "").split()) or None
+    if accepted_until is None:
+        named = (_SEPARATORS.sub(" ", str(option.get(f) or "")).casefold() for f in ("key", "label", "effect"))
+        found = next((m for v in named if (m := _REVIEW_DAYS.search(v))), None)
+        days = int(found.group(1)) if found else rules.DEFAULT_MAX_ACCEPTANCE.days
+        day = (_utc(now) + timedelta(days=days)).date()
+        accepted_until = datetime(day.year, day.month, day.day, 23, 59, 59, tzinfo=UTC)
+    return reason, accepted_until
+
+
+def check_acceptance(*, by: object, reason: str | None, accepted_until: datetime | None) -> str:
+    """The reason of an accept answer given on the card, or :class:`CaseRuleError` (#5174). Pure.
+
+    The card's accept option asks what the case page's Accept risk dialog asks: a reason
+    and a review date, and only a person (*by* a user id) accepts. The horizon and the
+    future date are checked by ``ctem_cases.check_transition`` on the move itself.
+    """
+    from app.services import ctem_cases as rules
+
+    words = " ".join((reason or "").split())
+    if _person_id(by) is None:
+        raise rules.CaseRuleError(ACCEPT_NEEDS_PERSON)
+    if not words:
+        raise rules.CaseRuleError(ACCEPT_NEEDS_REASON)
+    if accepted_until is None:
+        raise rules.CaseRuleError(ACCEPT_NEEDS_DATE)
+    return words[:2000]
+
+
+async def _accept_risk(
+    db: AsyncSession,
+    case: Any,
+    item: Any,
+    *,
+    by: str,
+    reason: str,
+    accepted_until: datetime,
+    now: datetime,
+    events: PendingEvents | None = None,
+) -> None:
+    """Move *case* to ``accepted_risk`` as the person who answered *item* (#5174); *item* ends done.
+
+    *item* is ``None`` when the boot repair applies an accept answered before #5445: the case
+    moves, the decision item is left as it is.
+
+    The same write as the case page's Accept risk: ``ctem_cases_store.update_case`` as a
+    person, the case's owner kept (the answering person when it has none), the reason and
+    the review date stored, one state event on the history, the case's other work cancelled
+    by the close. Raises :class:`CaseRuleError` when the rules refuse it (a date past the
+    horizon or not in the future); the caller then writes nothing. The case events the write
+    queues (an owner set, the side findings' outcomes) go on *events*, which the caller publishes
+    after its commit, as the case PATCH route does.
+    """
+    from app.services.ctem_cases_store import update_case
+
+    person = _person_id(by)
+    await update_case(
+        db,
+        case,
+        actor=str(person),
+        actor_kind="user",
+        state="accepted_risk",
+        # The case's owner kept (a team or a person, #5271); the answering person when it has none.
+        owner_user_id=None if (case.owner_user_id or case.owner_group_id) else person,
+        reason=reason,
+        accepted_until=accepted_until,
+        now=now,
+        events=events,
+    )
+    if item is None:
+        return
+    # The answer is the decision: the item ends done, never cancelled with the case's other work.
+    item.status = "done"
+    item.completed_at = now
+    item.needs_human = None
+    item.result = ACCEPTED_RESULT.format(
+        case_id=case.id, until=f"{accepted_until:%Y-%m-%d}", who=person, reason=reason[:300]
+    )
+
+
 async def apply_answer(
     db: AsyncSession,
     item: Any,
@@ -226,13 +398,25 @@ async def apply_answer(
     option: str | None,
     by: str | None,
     now: datetime | None = None,
+    label: str | None = None,
+    reason: str | None = None,
+    accepted_until: datetime | None = None,
+    from_card: bool = False,
+    pending: PendingEvents | None = None,
 ) -> bool:
     """Write what an answer to *item* means on its case; ``True`` when anything was written.
 
     *item* is the gate decision being answered (its ``correlation_key`` names the
-    gate and the case); *option* the option key chosen, *by* who answered (a user
-    id when known). The caller commits; nothing is published here (the item's own
-    transition carries the answer to the "Gate answered" run).
+    gate and the case); *option* the option key chosen, *label* its label as the
+    card showed it, *by* who answered (a user id when known). An accept answer
+    (:func:`accepts_on_gate`) pairs the wait and moves nothing (#5170), except a person's
+    accept of an :data:`ACCEPT_GATES` decision (*from_card*: the web card, #5174, #5298, or, on
+    :data:`ACCEPT_RISK_GATE`, any channel that records the answer as that person, #5445): with
+    *reason* and *accepted_until* the case moves to ``accepted_risk`` and *item* ends
+    done; without them :class:`CaseRuleError` is raised and the caller writes nothing.
+    The caller commits; nothing is published here (the item's own
+    transition carries the answer to the "Gate answered" run). The case events an accept
+    queues go on *pending*; the caller publishes them after its commit (``publish_pending``).
     """
     from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
     from app.services import ctem_case_loop as case_loop
@@ -248,6 +432,9 @@ async def apply_answer(
         case_id = uuid.UUID(case_ref)
     except (ValueError, TypeError):
         return False
+    accepting = from_card and gate in ACCEPT_GATES and accepts_on_gate(gate, option, label)
+    # Refused before anything is read or written: the answer and the case stay as they are (#5174).
+    acceptance = check_acceptance(by=by, reason=reason, accepted_until=accepted_until) if accepting else ""
     case = (await db.execute(select(CtemCase).where(CtemCase.id == case_id).with_for_update())).scalar_one_or_none()
     if case is None or case.state not in OPEN_STATES or getattr(case, "demo", False):
         return False
@@ -280,7 +467,12 @@ async def apply_answer(
             wrote = True
         except rules.CaseRuleError:
             logger.warning("CTEM gate answer: gate %s of case %s not recorded", gate, case.id)
-    if case.state != "waiting_decision" or not starts_work(option):
+    if accepting and accepted_until is not None:
+        await _accept_risk(
+            db, case, item, by=str(by), reason=acceptance, accepted_until=accepted_until, now=now, events=pending
+        )
+        return True
+    if case.state != "waiting_decision" or not starts_work(option, label):
         return wrote
     own_key = getattr(item, "correlation_key", None)
     others = {k for k in await open_gate_item_keys(db, str(case.id)) if k != own_key}
@@ -289,6 +481,9 @@ async def apply_answer(
         return wrote
     ordered = sorted(events, key=lambda e: _utc(getattr(e, "at", None)))
     if open_evidence_requests(ordered):
+        return wrote
+    if gate in case_status.GATE_NEXT and case_status.GATE_NEXT[gate] is None:
+        # A gate whose next step is none starts no work (#5445): the wait is paired, the run decides.
         return wrote
     target = case_status.GATE_NEXT.get(gate) or "analyzing"
     moved = case_status.move(
@@ -320,6 +515,9 @@ async def repair(db: AsyncSession, *, now: datetime | None = None) -> dict[str, 
     one ``cancelled``, gets the :data:`WITHDRAWN` end :func:`pair_withdrawn` writes
     today (evidence :data:`DECISION_WITHDRAWN`), at the cancel: a decision cancelled
     before #4777 shipped no longer leaves ``waiting_on`` naming it.
+    On an open case (#5445), a :data:`ACCEPT_RISK_GATE` answered by a person with an accept option
+    (:func:`accepts_on_gate`) and no close after it is applied as that person: the case moves to
+    ``accepted_risk`` (:func:`_apply_missed_accept`), as the answer does today.
     The caller commits. Idempotent.
     """
     from app.models.ctem_case import CLOSED_STATES, CtemCase, CtemCaseEvent
@@ -330,6 +528,7 @@ async def repair(db: AsyncSession, *, now: datetime | None = None) -> dict[str, 
     closed_paired = 0
     relabelled = 0
     withdrawn = 0
+    accepted = 0
     cases_seen = 0
     case_ids = [
         row
@@ -379,12 +578,15 @@ async def repair(db: AsyncSession, *, now: datetime | None = None) -> dict[str, 
                 elif await _end_withdrawn(db, case, waited, now=now):
                     # #4879: a decision cancelled before #4777 shipped left its wait open on an open case.
                     withdrawn += 1
+            if not closed and await _apply_missed_accept(db, case, events, now=now):
+                accepted += 1
     return {
         "cases_read": cases_seen,
         "waits_paired": paired,
         "closed_waits_paired": closed_paired,
         "closing_answers_relabelled": relabelled,
         "withdrawn_waits_ended": withdrawn,
+        "missed_accepts_applied": accepted,
     }
 
 
@@ -443,6 +645,76 @@ async def _pair_with_answer(db: AsyncSession, case: Any, waited: Any, *, now: da
             now=answered_at,
         )
     except rules.CaseRuleError:
+        return False
+    return True
+
+
+async def _apply_missed_accept(db: AsyncSession, case: Any, gate_events: list[Any], *, now: datetime) -> bool:
+    """#5445: accept the risk a person's answer on :data:`ACCEPT_RISK_GATE` asked for; ``True`` when written.
+
+    Only on an open case whose newest ``answered`` event of that gate names a person (a user id) and
+    an accept option (:func:`accepts_on_gate`), not given by a component on the person's behalf (the
+    stored answer's ``actor``, a delegated agent), with no move to a closed status since. The reason and
+    the review date are what the answer gives today (:func:`option_acceptance`: the typed text, else
+    the option's label; the days the option names, else the horizon), counted from the answer, else
+    from *now* when that date has passed. Refused by the case rules: nothing written.
+    """
+    from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCaseEvent
+    from app.models.work_item import WorkItem
+    from app.services import ctem_cases as rules
+    from app.services.ctem_gate_order import waited_item_keys
+
+    if case.state not in OPEN_STATES:
+        return False
+    answers = [
+        e
+        for e in gate_events
+        if getattr(e, "from_value", None) == ACCEPT_RISK_GATE and getattr(e, "to_value", None) == _ANSWERED
+    ]
+    if not answers:
+        return False
+    newest = max(answers, key=lambda e: _utc(getattr(e, "at", None)))
+    person = _person_id(getattr(newest, "reason", None))
+    option = str(getattr(newest, "evidence", None) or "")
+    if person is None or not accepts_on_gate(ACCEPT_RISK_GATE, option):
+        return False
+    answered_at = _utc(newest.at)
+    states = (
+        (await db.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "state")))
+        .scalars()
+        .all()
+    )
+    if any(
+        getattr(s, "to_value", None) in CLOSED_STATES and _utc(getattr(s, "at", None)) >= answered_at for s in states
+    ):
+        return False
+    given: dict[str, Any] = {}
+    keys = waited_item_keys(ACCEPT_RISK_GATE, str(case.id))
+    if keys:
+        payloads = (
+            (await db.execute(select(WorkItem.payload).where(WorkItem.correlation_key.in_(keys)))).scalars().all()
+        )
+        for payload in payloads:
+            said = (payload or {}).get("answer") or {}
+            if str(said.get("option") or "") == option and str(said.get("answered_at") or "") >= str(
+                given.get("answered_at") or ""
+            ):
+                given = said
+    if given.get("actor"):
+        # Answered by a component on the person's behalf (a delegated agent): never an acceptance.
+        return False
+    chosen = {"key": option, "label": given.get("label")}
+    text = str(given.get("text") or "") or None
+    reason, until = option_acceptance(ACCEPT_RISK_GATE, chosen, text=text, accepted_until=None, now=answered_at)
+    if until is None or until <= now:
+        reason, until = option_acceptance(ACCEPT_RISK_GATE, chosen, text=text, accepted_until=None, now=now)
+    if until is None:
+        return False
+    words = " ".join((reason or "").split()) or f"accepted at the {ACCEPT_RISK_GATE} gate ({option})"
+    try:
+        await _accept_risk(db, case, None, by=str(person), reason=words[:2000], accepted_until=until, now=now)
+    except rules.CaseRuleError as exc:
+        logger.warning("CTEM #5445 repair: accept of case %s not applied (%s)", case.id, exc)
         return False
     return True
 
@@ -529,9 +801,15 @@ async def run_upgrade_repair() -> dict[str, int]:
 
 
 __all__ = [
+    "ACCEPT_GATES",
+    "ACCEPT_RISK_GATE",
+    "REMEDIATION_GATE",
     "UPGRADE_REPAIR_VERSION",
+    "accepts_on_gate",
     "apply_answer",
+    "check_acceptance",
     "gate_key",
+    "option_acceptance",
     "pair_withdrawn",
     "repair",
     "run_upgrade_repair",

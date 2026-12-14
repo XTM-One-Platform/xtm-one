@@ -20,8 +20,8 @@ from pydantic import ValidationError
 
 from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
-from app.services import organization_context as oc
 from app.services.builtin_tools.ctem_cases import _validation_scope
+from app.services.organization import profile as oc
 
 
 def test_no_sample_group_is_the_default() -> None:
@@ -62,11 +62,11 @@ def test_the_setting_is_never_in_the_always_on_block() -> None:
     profile = oc.parse_profile(
         {"name": "Acme", "validation_sample_groups": [{"platform": "Windows", "asset_group_id": "g"}]}
     )
-    assert "validation_sample_groups" not in oc.legacy_dump(profile)
+    assert "validation_sample_groups" not in oc.agent_dump(profile)
 
 
 def test_the_index_names_the_sample_groups_only_once_set() -> None:
-    from app.services import organization_context_categories as cats
+    from app.services.organization import categories as cats
 
     category = cats.get("validation_sample_groups")
     assert category is not None
@@ -78,21 +78,22 @@ def test_a_profile_filling_every_category_keeps_its_not_filled_line(monkeypatch:
     from datetime import UTC, datetime
 
     from app.core.config import settings
-    from app.services import organization_context_categories as cats
-    from app.services import organization_context_injection as inj
+    from app.services.organization import categories as cats
+    from app.services.organization import injection as inj
 
     monkeypatch.setattr(settings, "platform_mode", "xtm_one")
     monkeypatch.setattr(inj, "category_counts", lambda *_a, **_k: dict.fromkeys(cats.CATEGORY_NAMES, 1))
     row = SimpleNamespace(
         organization_id=None,
-        version=1,
-        created_at=datetime(2026, 11, 29, tzinfo=UTC),
+        revision=1,
+        updated_at=datetime(2026, 11, 29, tzinfo=UTC),
         source="form",
         profile={"name": "Acme"},
     )
     text = inj.render_summary(row)
     assert len(text) <= inj.SUMMARY_MAX_CHARS and not text.endswith("...")
-    assert "- validation_sample_groups (validation sample groups): 1 row" in text
+    # #5331: the inventory categories are read with their domain tools, never listed in the index.
+    assert "- validation_sample_groups (" not in text
     assert "- tracked_organizations (tracked organizations): 1 row" in text
     assert "Not filled: " in text and "Never guess a missing field." in text
 

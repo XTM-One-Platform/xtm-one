@@ -223,7 +223,8 @@ WHY_FIELDS_MESSAGE = (
 
 ASK_REQUIRED_MESSAGE = (
     "needs_human needs an ask card, written in the same call: ask {question, context (2 to 4 lines), "
-    "options: [{key, label, effect?}] (at least 2), recommendation: the key of one option}; the person "
+    "options: [{key, label, effect?}] (at least 2), recommendation: the key of one option}, or for a fact "
+    'only the person knows ("Did you send it?") kind: "attestation" and no recommendation; the person '
     "decides from it and the answer reopens the item"
 )
 
@@ -691,7 +692,12 @@ def has_why(
 
 
 def ask_is_complete(ask: object) -> bool:
-    """Whether *ask* is a decision card a person can answer: a question, options, a recommendation. Pure."""
+    """Whether *ask* is a decision card a person can answer: a question, options, a recommendation. Pure.
+
+    An attestation (``decision_ask.is_attestation``: a fact only the person knows) recommends none (#5396).
+    """
+    from app.services.decision_ask import is_attestation
+
     if not isinstance(ask, dict):
         return False
     options = ask.get("options")
@@ -699,7 +705,7 @@ def ask_is_complete(ask: object) -> bool:
         bool(str(ask.get("question") or "").strip())
         and isinstance(options, list)
         and len(options) >= MIN_ASK_OPTIONS
-        and bool(str(ask.get("recommendation") or "").strip())
+        and (bool(str(ask.get("recommendation") or "").strip()) or is_attestation(ask))
     )
 
 

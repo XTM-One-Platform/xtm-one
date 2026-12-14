@@ -164,7 +164,7 @@ def _populated_agent_and_rows():
         integration_allowed_tools={"github": ["get_issue"]},
         integration_element_bindings={"github": {"repository": ["org/repo"]}},
         tool_deny_list=["github:delete_repo"],
-        builtin_tool_ids=["web_fetch"],
+        builtin_tool_ids=["web"],
         runner_ids=[_uid()],
         runner_labels=["lab"],
         handover_types={peer: "consult"},
@@ -225,7 +225,6 @@ def _populated_agent_and_rows():
         prompt="Triage it.",
         delay="10m",
         tool_sources=[str(server.id), _uid()],
-        use_knowledge_bases=True,
         ai_label=True,
         ai_label_prompt="Label it.",
         notify_on_complete=True,
@@ -245,7 +244,6 @@ def _populated_agent_and_rows():
         enabled=True,
         read_knowledge_base_ids=[str(kb.id)],
         write_knowledge_base_ids=[str(kb.id)],
-        write_knowledge_base_enabled=True,
         runner_ids=[_uid()],
     )
     rows = {

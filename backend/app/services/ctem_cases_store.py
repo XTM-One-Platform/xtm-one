@@ -18,6 +18,7 @@ confirmed closed, so a narrower view never closes or shrinks a case.
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
@@ -647,11 +648,15 @@ async def update_case(
     resolution_kind: str | None = None,
     owner_user_id: uuid.UUID | None = None,
     clear_owner: bool = False,
+    team: Any = None,
+    set_team: bool = False,
     due_at: datetime | None = None,
     reason: str | None = None,
     evidence: str | None = None,
     accepted_until: datetime | None = None,
     note: str | None = None,
+    relevance: dict[str, Any] | None = None,
+    exposure_read: dict[str, Any] | None = None,
     now: datetime | None = None,
     events: PendingEvents | None = None,
 ) -> CtemCase:
@@ -662,6 +667,18 @@ async def update_case(
     written unchanged queues nothing. A move from a closed state back into an open one queues
     ``ctem_case.reopened`` the same way (#4231), one event per reopen.
 
+    One owner (#5271): *set_team* with *team* (a ``ctem_case_owner.Team``) gives the case to that team
+    alone (no person); *owner_user_id* gives it to that person alone (the team is cleared); *clear_owner*
+    clears both. Any other change keeps the owner as it is.
+
+    *relevance* (#5329) is the analyst's relevance record of the scoping verdict *note* states: one
+    ``relevance`` event at the note's instant, which the case header reads instead of the note's words.
+    It is refused without a ``Verdict scoping:`` note.
+
+    *exposure_read* (#5355) is what the agent read to state that verdict: the sources read and those
+    not readable, one ``exposure_read`` event at the note's instant, which the Exposure panel of the
+    case header reads. It is refused without a ``Verdict scoping:`` note too.
+
     The caller has checked that the actor sees the case and, for a new owner,
     that the owner sees it too (``ctem_cases_view.owner_sees``). Raises
     :class:`ctem_cases.CaseRuleError` when the state rules refuse it; nothing
@@ -670,12 +687,39 @@ async def update_case(
     now = now or datetime.now(UTC)
     due_at = rules.as_utc(due_at)
     accepted_until = rules.as_utc(accepted_until)
-    new_owner = None if clear_owner else (owner_user_id or case.owner_user_id)
+    relevance_evidence: str | None = None
+    if relevance is not None:
+        from app.services import ctem_case_loop as scoping
+
+        if scoping.scoping_verdict(note) is None:
+            raise rules.CaseRuleError(
+                "relevance goes with the note that states the scoping verdict (Verdict scoping: ...)"
+            )
+        relevance_evidence = json.dumps(scoping.relevance_record(relevance), sort_keys=True)
+    exposure_evidence: str | None = None
+    if exposure_read is not None:
+        from app.services import ctem_case_loop as scoping
+
+        if scoping.scoping_verdict(note) is None:
+            raise rules.CaseRuleError(
+                "exposure_read goes with the note that states the scoping verdict (Verdict scoping: ...)"
+            )
+        exposure_evidence = json.dumps(scoping.exposure_read_record(exposure_read), sort_keys=True)
+    previous_team = getattr(case, "owner_group_id", None)
+    if clear_owner:
+        new_owner, new_team = None, None
+    elif set_team and team is not None:
+        new_owner, new_team = None, team.id
+    elif owner_user_id is not None:
+        new_owner, new_team = owner_user_id, None
+    else:
+        new_owner, new_team = case.owner_user_id, previous_team
+    owned = new_owner if new_owner is not None else new_team
     dismissal: CtemCaseEvent | None = None
     if resolution_kind is not None and state is None:
         raise rules.CaseRuleError("resolution_kind goes with a state change")
     if state is None:
-        rules.check_owner(case.state, new_owner)
+        rules.check_owner(case.state, owned)
     else:
         answered = False
         if resolution_kind == rules.DISMISSED and actor_kind != "user":
@@ -696,7 +740,7 @@ async def update_case(
             current=case.state,
             target=state,
             actor_kind=actor_kind,
-            owner_user_id=new_owner,
+            owner_user_id=owned,
             reason=reason,
             evidence=evidence,
             accepted_until=accepted_until,
@@ -708,21 +752,44 @@ async def update_case(
             dismissal_answered=dismissal is not None,
             trigger_path=trigger_path,
         )
+        if case.state in OPEN_STATES and state in CLOSED_STATES:
+            from app.services import ctem_case_side_findings as side
+
+            # #4994: the side findings of the case become signals before any close; one that cannot
+            # be recorded holds the close, with the reason.
+            outcomes: list[Any] = []
+            failed = await side.record_pending_before_close(db, case, actor=actor, now=now, pending=outcomes)
+            if failed:
+                raise rules.CaseRuleError(side.held_close_message(failed))
+            side.merge_pending(events, outcomes)
     previous_owner = case.owner_user_id
-    if new_owner != case.owner_user_id:
-        db.add(
-            _event(
-                case.id,
-                actor,
-                "owner",
-                from_value=str(case.owner_user_id) if case.owner_user_id else None,
-                to_value=str(new_owner) if new_owner else None,
-                at=now,
+    from app.services.ctem_case_owner import owner_value
+
+    owner_from = owner_value(case.owner_user_id, previous_team)
+    owner_to = owner_value(new_owner, new_team)
+    if new_owner != case.owner_user_id or new_team != previous_team:
+        # #5363: an owner event is written only when the owner it names changes (a person kept under the same
+        # team is no change a reader sees: never a "Samuel Hassine -> Samuel Hassine" row).
+        if owner_from != owner_to:
+            db.add(
+                _event(
+                    case.id,
+                    actor,
+                    "owner",
+                    # A person is their id, a team ``group:<id>`` (#5271).
+                    from_value=owner_from,
+                    to_value=owner_to,
+                    at=now,
+                )
             )
-        )
         case.owner_user_id = new_owner
-        # A person given or cleared by hand owns the case alone: the routed team no longer does (#2577).
-        case.owner_group_id = None
+        case.owner_group_id = new_team
+        # #5151: the pending decision cards follow the new owner (damped), else its fallback chain.
+        from app.services import ctem_decision_routing as decision_routing
+
+        # No flush here: the routing savepoint (begin_nested) flushes the new owner first, and a
+        # failure there is logged, never raised, so the owner change cannot fail on routing.
+        await decision_routing.move_pending_cards(db, case, now=now)
     if due_at is not None and due_at != case.due_at:
         db.add(
             _event(
@@ -744,6 +811,13 @@ async def update_case(
             text_ = readable_note(text_, now=now) or text_
         db.add(_event(case.id, actor, "note", reason=text_, at=now))
         from app.services import ctem_case_loop as loop
+
+        if relevance_evidence is not None:
+            # The figures the header shows (#5329), at the note's instant, never parsed from its words.
+            db.add(_event(case.id, actor, loop.RELEVANCE_KIND, evidence=relevance_evidence, at=now))
+        if exposure_evidence is not None:
+            # What the agent read for its exposure verdict (#5355), at the note's instant.
+            db.add(_event(case.id, actor, loop.EXPOSURE_READ_KIND, evidence=exposure_evidence, at=now))
 
         # The SLA follows the newest scoping verdict (#4312): unproven keeps it indicative.
         loop.apply_scoping_verdict(case, loop.scoping_verdict(note))
@@ -797,7 +871,7 @@ async def update_case(
             # is raised after the caller's commit, its id stamped with this reopen, so the owner's
             # "Case opened or reopened" automation runs the case again and files fresh gates.
             _state_event(case, events, now)
-    if new_owner != previous_owner:
+    if new_owner != previous_owner or new_team != previous_team:
         from app.services import ctem_case_loop as loop
 
         # Queued last, so the payload carries the state this same write set (Start: remediating).
@@ -808,6 +882,8 @@ async def update_case(
             to_owner=str(new_owner) if new_owner else None,
             owner_kind=loop.OWNER_KIND_PERSON,
             at=now,
+            from_team=str(previous_team) if previous_team else None,
+            to_team=str(new_team) if new_team else None,
         )
     return case
 
@@ -1212,6 +1288,10 @@ async def merge_cases(
     if unknown:
         raise rules.CaseRuleError(f"not a case of this organization: {', '.join(unknown[:5])}")
     target = cases[target_id]
+    from app.services import ctem_case_owner
+
+    # #5460: the survivor's own owner event, read before the merged cases' events join its history.
+    kept_owner = await ctem_case_owner.newest_owner_event(db, target_id)
     members = await _members(db, [target_id, *wanted])
     held = {f"{r.source}:{r.external_id}" for r in members[target_id]}
     keys = list(target.keys or [])
@@ -1279,6 +1359,12 @@ async def merge_cases(
     target.keys = keys
     target.pinned_issues = pinned
     target.tickets = tickets[-20:]
+    await db.flush()
+    # #5460: the moved owner events keep their time, so the newest one may be a merged case's: the survivor
+    # re-states its own basis (recomputed over the union when the routing gave the owner), owner unchanged.
+    restated = await ctem_case_owner.merged_owner_event(db, target, kept_owner, now=now)
+    if restated is not None:
+        db.add(restated)
     return target
 
 
@@ -1571,7 +1657,7 @@ async def case_ids_with_prefix(
     (``organization_asset_store.id_prefix``); anything else matches nothing.
     Two answers mean the prefix is ambiguous.
     """
-    from app.services.organization_asset_store import id_prefix
+    from app.services.inventory.asset_store import id_prefix
 
     text = id_prefix(prefix)
     if text is None:
@@ -1695,7 +1781,7 @@ async def merged_with_prefix(
     db: AsyncSession, prefix: str, *, organization_id: uuid.UUID, limit: int = 2
 ) -> list[MergedCase]:
     """The merged-away cases whose id starts with *prefix* (#2289), one per merged id, at most *limit*."""
-    from app.services.organization_asset_store import id_prefix
+    from app.services.inventory.asset_store import id_prefix
 
     text = id_prefix(prefix)
     if text is None:

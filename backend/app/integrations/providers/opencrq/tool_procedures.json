@@ -58,6 +58,10 @@
     "tenants.getTenants",
     "treatmentPlans.createTreatmentPlan"
   ],
+  "dedupe_opencrq_supporting_assets": [
+    "supportingAssets.dedupeAssets",
+    "tenants.getTenants"
+  ],
   "delete_opencrq_asset_dependencies": [
     "assetDependencies.deleteSupportToPrimaryLinks",
     "assetDependencies.deleteSupportToSupportLinks",

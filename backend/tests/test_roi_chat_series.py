@@ -261,10 +261,10 @@ def test_a_line_never_goes_below_zero():
 
 
 def test_the_suite_carries_the_chat_tools_in_the_alias():
-    from app.services.builtin_tool_aliases import alias_scoped_functions
+    from app.services.builtin_tool_wiring import sub_suite_functions
 
     assert {"get_roi_chat_series", "adjust_roi_chat_line"} <= set(roi_tools.ROI_FUNCTIONS)
-    assert tuple(alias_scoped_functions("roi")) == roi_tools.ROI_FUNCTIONS
+    assert tuple(sub_suite_functions("roi")) == roi_tools.ROI_FUNCTIONS
     defs, _ = roi_tools.build_roi_tools(str(uuid.uuid4()))
     by_name = {d.name: d for d in defs}
     assert by_name["adjust_roi_chat_line"].input_schema["required"] == ["record_id"]

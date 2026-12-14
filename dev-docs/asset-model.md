@@ -7,7 +7,7 @@ Status: reference, #11781 (14 Nov 2026). Read from the live code of each product
 | OpenAEV (the reference) | `openaev-model/.../database/model/Asset.java`, `AssetCategory.java`, `AssetSubCategory.java`, `AssetCriticality.java`, `AssetGroup.java`, `Endpoint.java`; migration `V5_31__Add_asset_categorization` (#6452) |
 | OpenCRQ | `module/src/modules/supporting-assets/schema.ts` (`supporting_assets`, `supporting_asset_sources`, endpoint facts) and `constants.ts` |
 | OpenCTI | `opencti-graphql/src/modules/attributes/stixDomainObject-registrationAttributes.ts` (`System`, an Identity) |
-| XTM One | `backend/app/services/organization_context.py` (`AssetEntry`, `AssetGroupEntry`, `AiSystem`) |
+| XTM One | `backend/app/services/organization/profile.py` (`AssetEntry`, `AssetGroupEntry`, `AiSystem`) |
 
 XTM One keeps its organization profile in OpenAEV's vocabulary, lower-cased as OpenCRQ already stores it, so an
 asset moves between the three without a lookup table beyond the case.
@@ -44,7 +44,7 @@ OpenAEV that refuses or drops it is answered as such, never as applied), and `ge
 criticality, internet-facing, URL, external reference), so a write can be read back.
 OpenCTI to XTM One: a `System` is `generic_asset` until a person classifies it.
 
-`ASSET_TAXONOMY` in `organization_context.py` is the one copy in XTM One; the backend validates every row against it.
+`ASSET_TAXONOMY` in `services/organization/profile.py` is the one copy in XTM One; the backend validates every row against it.
 
 ## 2. Exposure
 
@@ -134,6 +134,35 @@ to one tenant member (email, then display name, exact and case-insensitive) and 
 replaced, and the text is kept in `linked_person`. The create and update tools say which of `resolved`, `unresolved`,
 `ambiguous` or `kept_manual` OpenCRQ applied.
 
+**Owner references (#5150, epic #5147).** In XTM One an owner is a user or a group of the platform, never text:
+`organization_asset_owners` holds one row per owned asset (by its `canonical_key`) or asset group (by its id), with
+`owner_user_id` or `owner_group_id` (a group is a team). The effective owner of an asset
+(`services/inventory/asset_owners.effective_owners`) is the owner set on the asset, else the owner of its smallest
+owned asset group (fewest assets, then the name; the owners of its other groups are contributors), else the instance
+default case owner, else none. Primary assets never give an owner. The `owner` an endpoint manager or an EDR reports
+(Intune's primary user, the account Defender saw) is the device user, never an owner. A source only suggests an owner
+(`suggest_owner`): applied when its text is an active user's email or a platform group's name, else kept as an
+unresolved text for an administrator to map, and never over an owner a person set. Migration `o5150assetown01`
+converts the text owners of before as suggestions (unmatched ones listed as unresolved); the text columns stay until
+the readers move to the references.
+
+Reading and setting it: `POST /organization-context/assets/owners/effective` `{asset_ids}` (at most 500, any
+inventory reader) answers each asset's effective owner with its origin (`asset`, `asset_group` with `via_group`,
+`default`) and its contributors, each named (a person's full name and email, a team's name and member count);
+`GET /organization-context/asset-groups/{id}/owner` answers the owner set on a group, and
+`POST /organization-context/asset-groups/owners` `{group_ids}` (at most 500, any inventory reader) the owner set on
+each group of a list page (`null` when none), which the Asset groups list shows, exports, sorts and searches (#5310):
+the owner text a source synced on a group is a suggestion only, never shown as its owner. An administrator sets or clears
+one with `PUT /organization-context/assets/{id}/owner` (the asset by its id) or
+`PUT /organization-context/owners/{asset|asset_group}/{key}`, body `{user_id}` or `{group_id}` (empty clears). CTEM >
+Inventory shows the effective owner and its origin in the Owner column and on the asset and asset group pages for
+every reader; the administrator's Change opens a picker of teams then people, never free text. An owner set on the
+asset also answers `fallback`, what the asset resolves to once it is removed (the inherited group owner, else the
+default): the picker names that choice ("Use the inherited owner"), "No owner" only when nothing remains.
+`GET /organization-context/assets/owners/unresolved` (administrators) lists the suggested texts no account or team
+matched, each with the asset or group it names (`subject_id`, `subject_name`); the inventory sources page lists them
+with a Set owner picker per row. The device user a source reports stays its own field (Device user) on the asset page.
+
 ## 5. Groups
 
 | OpenAEV | OpenCRQ | OpenCTI | XTM One |
@@ -195,7 +224,7 @@ identified like any asset; the profile has no AI list, no field, category, impor
 - **Sync with OpenAEV**: the assets import reads `/api/ai_targets/search` beside the endpoints; the outbound
   assets sync creates and updates XTM One-owned AI target assets through `/api/ai_targets`, deletes only what it
   created, and never writes a row an OpenAEV inbound sync owns.
-- **Agents** read them with `get_organization_context(category="assets_exposure", query="category:ai_target")`;
+- **Agents** read them with `search_assets(category=["ai_target"])`;
   the fleet prerequisite is `profile:ai_targets`.
 - **CTEM > Inventory**: no AI tab; the Assets tab filtered on category `ai_target`.
 
@@ -207,7 +236,7 @@ OpenAEV taxonomy: `x_opencti_system_category` (vocabulary `system_category_ov`),
 `x_opencti_internet_facing` (yes, no, unknown), `x_opencti_environment`, `x_opencti_owner` and
 `x_opencti_platform`. It still has no group, no network or cloud facts and no endpoint facts.
 
-The import of Settings > Organization (`backend/app/services/organization_context_import.py`,
+The import of Settings > Organization (`backend/app/services/inventory/platform_import.py`,
 `opencti_system`) maps a System as follows:
 
 | Profile field | OpenCTI attribute | Fallback |
@@ -229,9 +258,22 @@ Re-import is keyed on source and `external_id`: a row this source wrote is updat
 (`manual`, `csv`, `api`) is never overwritten, and a row this source wrote that the read no longer returns
 is reported as gone, kept unless the administrator removes it. A truncated or failed read removes nothing.
 
+### The import runs in the background
+
+The import dialog starts a job (`POST /organization-context/import/jobs`,
+`backend/app/services/inventory/import_jobs.py`) and closes at once. The job holds one Redis record per
+section and source (a second start answers the running one), runs `apply_import` (the save
+`POST /import/apply` still runs inline for short reads) on the worker, or in the web process when it holds the
+background work, under a hard timeout of 30 minutes, and writes its progress (`import_progress`: the phase,
+pages and rows a reader ticks) every few seconds. `GET /organization-context/import/jobs` lists the jobs of the
+last day; Sources and syncs draws each one on its source row (running with its progress, done with its
+counts, failed with its reason and Retry). A job whose run lock lapsed (a worker that died) reads as failed.
+The person who started it gets a bell notification at the end. The Microsoft pager ends a read whose next
+page link repeats a page already read, instead of reading it forever.
+
 ### Outbound to OpenCRQ (#4230)
 
-An outbound `assets` sync to `opencrq` (`backend/app/services/organization_context_opencrq_outbound.py`)
+An outbound `assets` sync to `opencrq` (`backend/app/services/inventory/outbound_opencrq.py`)
 pushes one OpenCRQ supporting asset per merged XTM One asset, keyed in `outbound_ids` on the XTM One asset id
 (a rename updates the same OpenCRQ asset). Mapping: name, category / subcategory (the taxonomy is OpenCRQ's),
 criticality and exposure (`unknown` never sent), owner, URL, tags, group, and `properties` with every identity key
@@ -239,15 +281,26 @@ the merged records hold (hostname, FQDN, cloud resource id, directory device id,
 endpoint URL). A merged asset whose only source is `opencrq` (the inbound side, #4193) is never pushed back.
 
 Deduplication: the write goes through `supportingAssets.upsertPushedAssets` (OpenCRQ #669), which resolves each
-asset with OpenCRQ's identity matcher and answers the canonical id; a run on an OpenCRQ that does not serve it (or
-its withdrawal `supportingAssets.withdrawPushedAssets`) is refused and writes nothing, never falling back to
-`createSupportingAsset`. Before any create the planner also links a new asset to an existing OpenCRQ asset when a
-strong identity key (hostname / FQDN, cloud resource id, device id, hardware UUID, normalised URL) names exactly
-one of them; a name alone never links. An asset leaving XTM One or the filters withdraws XTM One's observation only.
+asset with OpenCRQ's identity matcher and answers the canonical id. Each pushed asset names in `sameAs` the connector
+records behind it (`source`, `external_id` of every non-OpenCRQ record): XTM One reads the same OpenAEV assets OpenCRQ's
+connector reads, so OpenCRQ joins the asset holding that record before any matcher tier (OpenCRQ #767). A run on an
+OpenCRQ that does not serve the push taking `sameAs` (or its withdrawal `supportingAssets.withdrawPushedAssets`) is
+refused and writes nothing, never falling back to `createSupportingAsset`. Before any create the planner also links a
+new asset to the OpenCRQ asset holding one of its connector records, else to the one a strong identity key (hostname
+/ FQDN, cloud resource id, device id, hardware UUID, normalised URL) names exactly; a name alone never links. An asset leaving XTM One or the filters withdraws XTM One's observation only.
+
+Merged ids (OpenCRQ #769): OpenCRQ's dedupe folds a copy into its survivor and moves XTM One's observation with it.
+Before it plans, a run reads `supportingAssets.resolvePushedAssets` (when served) for every stored id, in batches whose
+encoded GET query stays under `RESOLVE_QUERY_BUDGET` characters (#5223: 200 ids in one query overran the ingress request
+line, HTTP 414), and re-points one
+OpenCRQ merged away to the asset now holding the observation (`repointed` in the plan); a stored id OpenCRQ no longer
+holds with no redirect is dropped (`missing_targets`) and the asset is matched again (`linked` or `create`), never
+updated on the id gone. `run_organization_sync` with `preview` and `page` 1 and on names every row of each plan list,
+500 a page, with `next_page`; without `page` it samples 20.
 
 ### Outbound to OpenCTI (#1982 S3)
 
-An outbound `assets` sync to `opencti` (`backend/app/services/organization_context_opencti_outbound.py`)
+An outbound `assets` sync to `opencti` (`backend/app/services/inventory/outbound_opencti.py`)
 writes the STIX model OpenCTI's own rule `vulnerability_software_to_system` reads, so a vulnerability OpenCTI
 knows on a software reaches the systems that run it:
 
@@ -278,6 +331,18 @@ OpenCTI's extension `opencti_operation: delete`, sent after the upserts. `outbou
 internal id an earlier run stored is replaced by its object's `standard_id` at the next read. An OpenCTI without
 the connector API answers "not supported".
 
+**Bundles (#5270).** A bundle holds at most 300 objects and 512 KB, and is self-contained: a relationship or a
+Note travels with the System, Vulnerability, Software and author it points at, copied into each bundle that needs
+them (an upsert on the standard id, never a duplicate). Measured on 1,000 Systems with 19 CVEs each (19,000
+findings, about 580 bytes each): 72 bundles of at most 160 KB instead of 5 of 2.8 MB. A `stixBundlePush` gets a
+120 s timeout (reads keep 30 s) and is sent once more after 5 s on a timeout or a 5xx. A bundle that still fails
+never stops the others: the keys of the objects it alone carried go back to their value before the run, so the
+next run plans them again, and the destination counts the findings of the failed bundles as rejected, the others
+as pushed. The destination's last run carries `error_kind` (`timeout`, `overload`, `auth`, `connection`,
+`other`), `bundles_total`, `bundles_failed`, `bundle_errors` (`{bundle, error, at}`, the first 20) and `volume`
+(objects, bytes, findings by source and by kind); only `auth` and `connection` point at the integration's Base URL
+and token.
+
 **Findings (#4648).** With the sync filter `push_findings: true` the same run sends the open
 vulnerability findings (`exposure_findings`, kind `vulnerability`, a CVE key) of the Systems it pushes: a
 Vulnerability (standard id from the CVE name) and a `has` from the System, both with `created_by_ref` the
@@ -289,7 +354,7 @@ delete operation; the Vulnerability is shared and never deleted; a deleted Syste
 
 ## 9. One thing across sources (#1178)
 
-`backend/app/services/organization_asset_identity.py` is the pure rule (no I/O, no model call) that turns the
+`backend/app/services/inventory/asset_identity.py` is the pure rule (no I/O, no model call) that turns the
 records several sources hold on one thing into one canonical thing; the store of the next slices persists it.
 
 - Identity: strong keys in a configurable order (`DEFAULT_KEY_ORDER`: serial, cloud resource id, repository,
@@ -374,7 +439,7 @@ Read API (any signed-in user, primary organization, every list paginated, `limit
 - `GET /api/v1/organization-context/assets/{id}?software_offset=&software_limit=&software_q=`: one asset, each field with the
   source that set it and every source's value, the merge explanation, its records and a page of its software;
   `software_q` (#4040) keeps the software whose vendor, product, version or purl holds it (case-insensitive) and
-  `software.total` counts the matches. Each record carries `url` (#4299, `services/organization_asset_links.py`): its
+  `software.total` counts the matches. Each record carries `url` (#4299, `services/inventory/asset_links.py`): its
   page in the product it came from, the URL the source sent (`fields.url`, a repository's web URL) first, else the
   product's route from the module's registered `platform_url` (OpenCTI `/dashboard/id/{id}`, OpenAEV
   `/admin/assets/{id}`, OpenCRQ `/{tenantId}/assets/{id}` #4659) or the portal device page (Intune admin center,
@@ -436,7 +501,7 @@ Read API (any signed-in user, primary organization, every list paginated, `limit
 `organization_asset_records` (one row per record per source, unique `(organization, source, external_id)`),
 `organization_asset_identifiers`, `organization_asset_groups`, `organization_asset_group_members`,
 `organization_primary_asset_assets` and `organization_asset_changes` (migration `r1543assetrecords01`) hold
-the assets and groups; `services/organization_asset_records.py` is their only writer. A write re-matches the
+the assets and groups; `services/inventory/asset_records.py` is their only writer. A write re-matches the
 identity cluster of the rows it touches (`identity_closure`, `refresh_clusters`), never the whole store, and
 appends one row per changed record to the change log. `save_version` turns an old client's `assets_exposure`
 and `asset_groups` into row writes (`apply_profile_lists`). Row API, administrators, audited
@@ -466,6 +531,17 @@ and `asset_groups` into row writes (`apply_profile_lists`). Row API, administrat
   records is a member of one of the groups (a value that is not an id keeps none); `GET .../assets/facets`
   answers `group` as `{value: id, label: name, count}`; `GET .../assets/{id}` lists the asset's `groups`. The
   group page `/ctem/inventory/asset-groups/:id` reads its members through that filter, paged on the server.
+- Filter panels (#5261): `GET /api/v1/organization-context/software/facets` answers `type`, `origin`, `source` and
+  `cpe_state` as `{value, count}` lists, each count applying the search `q` and every other facet picked
+  (OR within a facet, AND across), the filters `GET .../software` takes (`source` repeatable since #5261).
+  `GET /api/v1/organization-context/asset-groups/facets` answers `source` (empty reads `manual`), `environment`,
+  and `internet_facing` (none stored reads `unknown`) the same way, and `GET .../asset-groups` takes them as
+  filters. No `owner` facet: the Owner column shows the owner set on the group (#5310), never the synced
+  `fields.owner` text. The Software and Asset groups tabs draw these facets in the Assets tab's left panel, the top filter
+  dropdowns gone. A software import (OpenAEV security platforms) creates declared Software (`origin` `manual`,
+  `sources` `[openaev]`), never a profile row. `POST .../software` (Add a software, administrators) takes an optional
+  `version`, stored as a version of the new software; the same vendor and product twice answers 409, and the form
+  opens the software already held.
 - `PUT /api/v1/organization-context/primary-assets/{name}/links` `{names}`: the records and groups a primary asset
   covers; 404 for an unknown primary asset, 422 naming what matches nothing.
 - `GET /api/v1/organization-context/primary-assets/link-counts`: per primary asset key, the stored links counted
@@ -483,26 +559,32 @@ and `asset_groups` into row writes (`apply_profile_lists`). Row API, administrat
   The page `/ctem/inventory/primary-assets/:name` reads it, opened from a row of the Business tab's primary assets
   table, from an asset page's "Primary assets it supports" and from a case's "Primary assets reached"; its open cases
   come from `GET /ctem-cases?primary_asset=<name>` (the cases one of whose visible issues reaches it).
-- The profile API never writes a row once the records are imported (#1752): `PUT /api/v1/organization-context`
+- The profile API never writes a row once the records are imported (#1752): `PUT /api/v1/organization`
   and `POST .../versions/{v}/restore` ignore `assets_exposure`, `asset_groups` and `ai_systems` (the stored
-  version's lists are kept, so `save_version` applies no row write and the synced-row lock never judges a
-  profile save), and name what they ignored in `ignored_row_fields`; a restore naming only row fields is a 422
+  lists are kept, so `save_version` applies no row write and the synced-row lock never judges a
+  profile save); a restore naming only row fields is a 422
   (the rows keep their own history, restored from `/changes/restore`). Links of primary assets and asset groups
   are judged against the records. `GET`, `PATCH`, `PUT` and the restore answer profile fields only, never the
-  `assets_exposure` or `asset_groups` list: `row_counts` (`{assets_exposure, asset_groups}`) names how many
-  there are, and a `PUT` that leaves a row list out keeps the stored one (before the import too). The payload
+  `assets_exposure` or `asset_groups` list nor their count (#5251 S4a: `row_counts` and `ignored_row_fields`
+  are gone; the counts are the Inventory API's), and a `PUT` that leaves a row list out keeps the stored one
+  (before the import too). Once the records are imported, the stored profile JSON holds no copy of the two
+  lists (#5251 S4a: `save_version` leaves them out, migration `s5251domset01` strips them, and the records'
+  catch-up never applies a stored profile that lacks them). The primary assets, the typed software rows and
+  the shipped products are stored in `inventory_entries` (#5251 S4b, `services/inventory/entries.py`: one
+  row per entry, in list order); the profile JSON holds none of them, the profile readers get them laid over
+  it and a save writes back only the lists that changed. The payload
   size does not grow with the inventory. Ignore, not 422: an older client or agent keeps saving its profile
   fields during a rollout. A sync holding the organization's row lock never blocks or refuses a profile save
   (`test_organization_context_save_during_sync_postgres.py`).
 - `GET /api/v1/organization-context/changes?entity_id=&since=&before_id=&limit=`: the change log, newest first;
   `POST /api/v1/organization-context/changes/restore` `{change_ids}`: a delete comes back, an update gets its
   `before` fields, a create goes.
-- `PATCH /api/v1/organization-context` `{fields, based_on_version}` (administrators, #1738): the next profile
-  version with those top-level fields set, every other field as stored; 422 for `assets_exposure`,
-  `asset_groups` or an unknown field, 409 on a stale base. The settings cards that edit non-row fields (owned
-  domains, address ranges, outside lens) use it, so no asset row travels with them. `PUT` and the version
-  restore judge the synced-row lock (#1367) against the profile `GET` answered (rows from the records), never
-  the stored version JSON: a sync that moved `last_seen` since no longer refuses a save that did not touch it.
+- `PATCH /api/v1/organization-context` `{fields, revision}` (administrators, #1738; `revision` since #5187): the
+  profile with those top-level fields set, every other field as stored, saved in place at the next revision; 422
+  for `assets_exposure`, `asset_groups` or an unknown field, 409 on a stale revision. The settings cards that edit
+  non-row fields (owned domains, address ranges, outside lens) use it, so no asset row travels with them. `PUT`
+  judges the synced-row lock (#1367) against the profile `GET` answered (rows from the records), never the stored
+  profile JSON: a sync that moved `last_seen` since no longer refuses a save that did not touch it.
 
 Group memberships kept in sync (#1556): a group source answers each group's members (OpenAEV: static and
 dynamic, a dynamic group stored as its resolved members), and `organization_asset_records.sync_group_members`
@@ -525,7 +607,7 @@ categories not used, one hand-set category per device being coarser than the gro
 hardware CIs a `cmdb_rel_ci` names as their children). A group whose member list failed or passed 20,000 is
 answered without members and keeps the stored ones.
 
-The agent row tools write the records too: `upsert_organization_rows` and `remove_organization_rows` on
+The agent row tools write the records too: `upsert_inventory_rows` and `remove_inventory_rows` on
 `assets` or `asset_groups` plan against the records the call addresses (`organization_context_rows.
 plan_record_upsert` / `plan_record_remove`, keyed on `(source, external_id)`, a field the source does not send
 kept from the record) and write through `organization_asset_records.write_rows` / `remove_rows` with origin
@@ -553,8 +635,8 @@ override, kept across syncs; then a CPE a source reported; else `unresolved`). T
 (`derive_tech_stack`, `tech_stack_inventory`, `GET /organization-context/inventory/tech-stack`) is retired:
 the Software tab and `GET /organization-context/software` replace it, and `GET /assets/by-software` lists the
 assets running a product.
-- `get_organization_context(category="software")` answers the organization's Software entities (synced and
-  hand-typed, with versions, CPE and asset count) once the store holds one, and the profile rows before.
+- `search_software` answers the organization's Software entities (synced and hand-typed, with
+  versions, CPE and asset count); `get_organization` refuses the former `software` category.
   The name `tech_stack` is retired with no alias (Sam, 24 Nov 2026): the category, the rows section, the
   import and sync section and the outbound pairing are all `software`. `s1495swprofile01` turned each profile
   tech stack row into a hand-typed Software (a hand CPE kept as the override) and renamed stored category
@@ -562,10 +644,10 @@ assets running a product.
   `s1495swfield01` renamed the profile field itself to `software`; `s1495products01` renames the product list
   each asset and asset group carries (`assets_exposure[].products`, `asset_groups[].products`, the inventory
   store's `fields.products`, the CSV column `products`) and the scope gate's `reconcile.products`.
-- `upsert_organization_rows(section="software")` writes Software entities, not profile rows:
+- `upsert_inventory_rows(section="software")` writes Software entities, not profile rows:
   a row whose vendor and product a software already carries is reported `unchanged` and never overwritten;
   a new one becomes a hand-typed Software (`create_software`, its typed version stored as a version). Rows are
-  never removed by source (`remove_organization_rows` refuses the section). Before the organization has a
+  never removed by source (`remove_inventory_rows` refuses the section). Before the organization has a
   profile (no asset store yet), the rows land in the profile as before.
 
 ### 9.4 SBOM import
@@ -676,7 +758,7 @@ Writes (administrators, audited `entity_type organization_context`, `entity_name
   version again changes nothing. A synced software is attached by its sources only (422).
 - `DELETE /api/v1/organization-context/software/{id}/installations/{asset_id}?version=`: remove the hand
   attachment (every version when `version` is empty); 404 when the asset holds none.
-- Agents: `upsert_organization_rows` section `software` with rows carrying `asset_id` (and `vendor`, `product`,
+- Agents: `upsert_inventory_rows` section `software` with rows carrying `asset_id` (and `vendor`, `product`,
   `version`, or `detach: true`) attach or detach the software by hand on that asset, typing it by hand when
   no software has that vendor and product (`attach_software_by_name`); preview with `apply` false, one audit
   entry and one rebuild per call, the same 422 for a synced software. Rows with and without `asset_id` go in
@@ -727,7 +809,19 @@ repository): an inventory asset, never a primary asset.
   `external_id` = the supporting asset id) merges with the OpenAEV, Intune, Defender or GitHub record of the same
   thing, and `DEFAULT_PRECEDENCE` ranks OpenCRQ first for criticality: `unknown` never wins. The primary-asset
   section is unchanged; `superseded` still applies to it only.
-- Outbound: XTM One no longer pushes primary assets to OpenCRQ supporting assets; OpenCRQ is the source.
+- Multi-source entity (#5263): a primary asset is an inventory entity (`inventory_primary_assets`, one per name
+  within an organization, its `sources`) with one record per source (`inventory_primary_asset_records`: `source`,
+  `external_id`, `sync_id`, `fields`), read and written through `services/inventory/primary_asset_store.py`.
+  A typed row and an OpenCRQ row of the same name are one primary asset with two sources; `opencrq_asset_id`
+  is gone (migration `p5263pasrc01` turns a row that named its OpenCRQ asset only by it into a record of source
+  `opencrq`). Inventory > Business shows a Source column like Assets and filters on Source, Criticality,
+  Business service, Owner and Linked assets; `list_primary_assets` answers each primary asset's `sources`.
+- Outbound (#5263): OpenCRQ is a bidirectional primary-asset source. An outbound `primary_assets` sync pushes
+  the primary assets XTM One holds as OpenCRQ PRIMARY assets (`outbound.plan_outbound`, `createPrimaryAsset`,
+  `updatePrimaryAsset`, `deletePrimaryAssets`), filters Name contains, Tenant, OpenCRQ organization and Business
+  value category; it updates or deletes only the rows it created (`outbound_ids`), never an OpenCRQ-owned row,
+  and the inbound read skips them (`pushed_primary_asset_ids`: no echo loop). Nothing is pushed to OpenCRQ
+  supporting assets.
 - Links (`organization_context_opencrq_links`): the OpenCRQ primary-asset sync, option `link_supporting_assets`
   in its filters (on unless `"false"`), imports the OpenCRQ `support_to_primary` links onto
   `organization_primary_asset_links`: `source` (`manual`, `opencrq`, `rule`), `external_id` (the OpenCRQ link id),
@@ -761,9 +855,17 @@ repository): an inventory asset, never a primary asset.
   it had imported stayed, as an administrator's delete in its default `leave` mode keeps them. Manual rows and
   manual links still win over every run.
   Rows a deleted sync left (`leave`, the migration above included) keep their platform source and are listed in
-  Sources and syncs as that platform with no sync (#1940): its schedule cell reads "Rows from an earlier sync,
-  none scheduled" and its menu offers "Set up a sync" (the import preselected on that platform and the section the
-  rows feed; the new sync takes the rows back, since `plan_rows` and the import count an unstamped row of the same
-  source as the sync's) and "Remove or hand over the rows" (`POST /organization-context/sources/{source}/rows`).
-  The table offers that purge or release for every source but rows entered by hand; `plan_rows` refusing the
-  hand source stays the one authority.
+  Sources and syncs as that platform with no sync (#1940). #5308 (one sync model): sources carry no kind
+  (`kind_of`, `KINDS`, `SourceSummary.kind` and the release mode `RELEASED_SOURCE` are gone); such a line, like the
+  rows an agent writes, has one Delete that purges (`POST /organization-context/sources/{source}/rows`,
+  `{"mode": "purge"}`); a new sync of the same source and section takes the rows back, since `plan_rows` and the
+  import count an unstamped row of the same source as the sync's. `plan_rows` refusing the hand source stays the
+  one authority.
+- One sync model (#5308): the schedule `frequency` takes `once` (migration `v5308once01`): a Once sync is queued at
+  save, runs once and stays listed with no next run; editing it to hourly, daily or weekly keeps the sync, its owner
+  and its rows. `POST /organization-context/import/jobs` saves (or reuses, on section, source, filters and batch
+  type) a Once sync and runs it, the job carrying its `sync_id`, so every imported row is stamped; there is no
+  import apart from a sync and no `keep_in_sync`. The import dialog posts once, then PUTs a repeating schedule on
+  that same sync. `v5308once01` stamps the integration rows older builds imported with no sync: one Once sync per
+  (section, source) owned by the last importer, else the first active administrator. Rows already released to
+  `manual` cannot be told from typed rows and stay as they are. `DELETE /syncs/{id}?rows=` takes `leave` or `purge`.

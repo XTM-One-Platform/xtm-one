@@ -1,8 +1,10 @@
-// Every decision inside its phase (#2798, Sam 28 Nov 2026): the scoping gate and
-// the evidence requests in Scoping, the end-of-loop closes in "Re-test and
-// closure", no standalone "Waits for a decision" block; each section left out
-// while it holds nothing (#2786).
+// The Decisions card of the case page (#2798, #5128): the scoping gate, the
+// evidence requests and the end-of-loop closes in one card, no Scoping card (Sam,
+// 12 Dec 2026: the case notes stay the log, the header says the why); the card is
+// left out while it holds nothing (#2786).
 
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -26,7 +28,7 @@ vi.mock("@/components/work-items/WorkItemDecisionCard", () => ({
   WorkItemDecisionCard: ({ item }: { item: { id: string } }) => <div data-testid="unified-decision-card" data-item={item.id} />,
 }));
 
-const { CaseClosure, CaseScoping, evidenceRequests } = await import("./CasePhaseSections");
+const { CaseDecisions, evidenceRequests, isCaseDecision } = await import("./CasePhaseSections");
 const { isClosureDecision, isScopingDecision } = await import("./CaseWaitingGates");
 
 function rec(over: Partial<CtemCaseGateRecord>): CtemCaseGateRecord {
@@ -65,15 +67,15 @@ beforeEach(() => {
   state.byId = {};
 });
 
-describe("Which section owns a decision (#2798)", () => {
-  it("puts the scoping gate and evidence decisions in Scoping, the end-of-loop closes in closure", () => {
+describe("Which decisions the Decisions card owns (#2798, #5128)", () => {
+  it("takes the scoping gate, the evidence decisions and the end-of-loop closes, never another section's gate", () => {
     expect(isScopingDecision(rec({}))).toBe(true);
     expect(isScopingDecision(rec({ key: "ctem:evidence", phase: null }))).toBe(true);
     expect(isClosureDecision(rec({ key: "ctem.close_without_retest", phase: "validation" }))).toBe(true);
-    expect(isClosureDecision(rec({ key: "ctem.accept_risk", phase: "remediation" }))).toBe(true);
-    // A gate another section answers belongs to neither.
-    expect(isScopingDecision(rec({ key: "ctem.analyst_review" }))).toBe(false);
-    expect(isClosureDecision(rec({ key: "ctem.mobilize", phase: "remediation" }))).toBe(false);
+    expect(isCaseDecision(rec({}))).toBe(true);
+    expect(isCaseDecision(rec({ key: "ctem.accept_risk", phase: "remediation" }))).toBe(true);
+    expect(isCaseDecision(rec({ key: "ctem.analyst_review" }))).toBe(false);
+    expect(isCaseDecision(rec({ key: "ctem.mobilize", phase: "remediation" }))).toBe(false);
   });
 });
 
@@ -108,24 +110,35 @@ describe("evidenceRequests (#2798)", () => {
   });
 });
 
-describe("Scoping section (#2798)", () => {
-  it("answers the waiting scoping gate in place, with no standalone card", () => {
+describe("Decisions card (#2798, #5128)", () => {
+  it("answers the waiting scoping gate in place", () => {
     state.byId["wi-scope"] = OPEN("wi-scope");
     renderWithProviders(
       <MemoryRouter>
-        <CaseScoping state="waiting_decision" gates={[rec({})]} history={[]} />
+        <CaseDecisions state="waiting_decision" gates={[rec({})]} history={[]} />
       </MemoryRouter>,
     );
-    const section = screen.getByTestId("ctem-case-scoping");
-    expect(section).toHaveTextContent("Scoping");
-    expect(within(section).getByTestId("ctem-case-waiting-gate")).toHaveTextContent("Close at scoping as not relevant");
-    expect(within(section).getByTestId("unified-decision-card").getAttribute("data-item")).toBe("wi-scope");
+    const card = screen.getByTestId("ctem-case-decisions");
+    expect(card).toHaveTextContent("Decisions");
+    expect(within(card).getByTestId("ctem-case-waiting-gate")).toHaveTextContent("Close at scoping as not relevant");
+    expect(within(card).getByTestId("unified-decision-card").getAttribute("data-item")).toBe("wi-scope");
+  });
+
+  it("answers a waiting close without re-test in the same card", () => {
+    state.byId["wi-close"] = OPEN("wi-close");
+    const gates = [rec({ key: "ctem.close_without_retest", phase: "validation", work_item_id: "wi-close" })];
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseDecisions state="waiting_decision" gates={gates} history={[]} />
+      </MemoryRouter>,
+    );
+    expect(within(screen.getByTestId("ctem-case-decisions")).getByTestId("unified-decision-card").getAttribute("data-item")).toBe("wi-close");
   });
 
   it("lists the evidence requests with their assets", () => {
     renderWithProviders(
       <MemoryRouter>
-        <CaseScoping state="analyzing" gates={[]} history={[ev({})]} />
+        <CaseDecisions state="analyzing" gates={[]} history={[ev({})]} />
       </MemoryRouter>,
     );
     const row = screen.getByTestId("ctem-case-evidence-request");
@@ -135,72 +148,61 @@ describe("Scoping section (#2798)", () => {
     expect(row).toHaveTextContent("On 39 Linux servers");
   });
 
-  it("shows the decided scoping close as a record", () => {
-    renderWithProviders(
-      <MemoryRouter>
-        <CaseScoping state="resolved" gates={[rec({ status: "passed_automatically", passed_at: "2026-11-28T07:00:00Z", work_item_id: null })]} history={[]} />
-      </MemoryRouter>,
-    );
-    expect(screen.getByTestId("ctem-case-scoping-record")).toBeInTheDocument();
-    expect(screen.queryByTestId("ctem-case-waiting-gate")).toBeNull();
-  });
-
-  it("is left out while it holds nothing", () => {
-    const { container } = renderWithProviders(
-      <MemoryRouter>
-        <CaseScoping state="analyzing" gates={[rec({ key: "ctem.close_without_retest", phase: "validation" })]} history={[]} />
-      </MemoryRouter>,
-    );
-    expect(container.querySelector("[data-testid='ctem-case-scoping']")).toBeNull();
-  });
-});
-
-describe("Re-test and closure section (#2798)", () => {
-  it("answers a waiting close without re-test in place, never in Scoping", () => {
-    state.byId["wi-close"] = OPEN("wi-close");
-    const gates = [rec({ key: "ctem.close_without_retest", phase: "validation", work_item_id: "wi-close" })];
-    renderWithProviders(
-      <MemoryRouter>
-        <CaseScoping state="waiting_decision" gates={gates} history={[]} />
-        <CaseClosure state="waiting_decision" gates={gates} history={[]} />
-      </MemoryRouter>,
-    );
-    expect(screen.queryByTestId("ctem-case-scoping")).toBeNull();
-    const section = screen.getByTestId("ctem-case-closure");
-    expect(section).toHaveTextContent("Re-test and closure");
-    expect(within(section).getByTestId("unified-decision-card").getAttribute("data-item")).toBe("wi-close");
-  });
-
-  it("titles a decided closure gate by its short name, as Mobilization does (UX round 1 on #4838, B1)", () => {
+  it("shows the decided scoping close and the decided closes as records, by their short names", () => {
     const gates = [
+      rec({ status: "passed_automatically", passed_at: "2026-11-28T06:30:00Z", work_item_id: null }),
       rec({ key: "ctem.accept_risk", phase: "remediation", status: "passed_automatically", passed_at: "2026-11-28T07:00:00Z", work_item_id: null }),
       rec({ key: "ctem.close_without_retest", phase: "validation", status: "passed_automatically", passed_at: "2026-11-28T07:05:00Z", work_item_id: null }),
     ];
     renderWithProviders(
       <MemoryRouter>
-        <CaseClosure state="resolved" gates={gates} history={[]} />
+        <CaseDecisions state="resolved" gates={gates} history={[]} />
       </MemoryRouter>,
     );
-    const lines = screen.getAllByTestId("ctem-case-closure-record-line").map((line) => line.textContent ?? "");
+    expect(screen.getAllByTestId("ctem-case-decision-record")).toHaveLength(3);
+    expect(screen.queryByTestId("ctem-case-waiting-gate")).toBeNull();
+    const lines = screen.getAllByTestId("ctem-case-decision-record-line").map((line) => line.textContent ?? "");
     expect(lines.some((line) => line.startsWith("Accept risk"))).toBe(true);
     expect(lines.some((line) => line.startsWith("Close without re-test"))).toBe(true);
     expect(screen.queryByText("Accept a residual risk beyond the policy cap")).toBeNull();
   });
 
-  it("has every new word in the four catalogs", () => {
+  it("is left out while it holds nothing, never an empty card", () => {
+    const { container } = renderWithProviders(
+      <MemoryRouter>
+        <CaseDecisions state="analyzing" gates={[rec({ key: "ctem.analyst_review" })]} history={[]} />
+      </MemoryRouter>,
+    );
+    expect(container.querySelector("[data-testid='ctem-case-decisions']")).toBeNull();
+  });
+});
+
+describe("No Scoping card and no run link in the CTEM pages (#5128)", () => {
+  const dir = join(process.cwd(), "src/pages/xtm-one");
+  const sources = [
+    ...readdirSync(join(dir, "ctem")).map((name) => join(dir, "ctem", name)),
+    join(dir, "CtemCaseDetail.tsx"),
+  ].filter((path) => /\.tsx?$/.test(path) && !/\.test\.tsx?$/.test(path));
+
+  it("draws no Scoping section testid on any case", () => {
+    expect(sources.filter((path) => readFileSync(path, "utf8").includes('"ctem-case-scoping'))).toEqual([]);
+  });
+
+  it("draws no 'Open the run' anywhere", () => {
+    expect(sources.filter((path) => readFileSync(path, "utf8").includes('"Open the run"'))).toEqual([]);
+  });
+
+  it("has every word of the card in the four catalogs", () => {
     const keys = [
+      "Decisions",
       "Accept risk",
       "Close without re-test",
       "Close at scoping as not relevant",
-      "When it runs alone, a case proven not relevant at scoping closes without a person.",
-      "Asked for evidence",
       "Evidence requested",
       "Evidence received",
       "Evidence request closed",
       "Evidence requests",
       "On {assets}",
-      "Re-test and closure",
-      "Scoping",
     ];
     for (const catalog of [en, fr, es, ja] as Record<string, string>[])
       for (const key of keys) expect(catalog[key], `${key} is in every catalog`).toBeTruthy();

@@ -45,7 +45,8 @@ from __future__ import annotations
 
 import difflib
 import logging
-from typing import Any
+from collections.abc import Callable
+from typing import Any, cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -76,31 +77,64 @@ def _definition_names(definitions: list) -> set[str]:
     return names
 
 
+#: The opt-in keyword a builder may take; its tools are part of the catalog.
+LIVE_WRITES_OPT_IN = "live_writes"
+
+
+def provider_catalog_definitions(provider: str) -> list[tuple[Any, str | None]] | None:
+    """The tool definitions of *provider*'s catalog, each with the opt-in that offers it.
+
+    The default build (dummy credential) comes first, then the definitions only
+    the ``live_writes`` build adds, tagged ``"live_writes"``; a builder with a
+    fixed signature takes no opt-in keyword and gives its default build alone.
+    ``None`` when there is no builder or a build fails. ``GET
+    /integrations/{id}/tools`` and :func:`provider_tool_names` both read this,
+    so the scoping UI lists exactly what a scope may name.
+    """
+    from app.api.v1.integration_catalog import build_dummy_token
+    from app.services.integration_tools import PROVIDER_TOOLS
+    from app.tools.base import CallableToolExecutor
+
+    builder = cast("Callable[..., Any] | None", PROVIDER_TOOLS.get(provider))
+    if builder is None:
+        return None
+    try:
+        defaults = list(builder(build_dummy_token(provider), CallableToolExecutor(), refresh_fn=lambda: None) or [])
+    except Exception:
+        logger.debug("Could not read the %s tool catalog", provider, exc_info=True)
+        return None
+    catalog: list[tuple[Any, str | None]] = [(definition, None) for definition in defaults]
+    try:
+        opt_in = builder(
+            build_dummy_token(provider),
+            CallableToolExecutor(),
+            refresh_fn=lambda: None,
+            **{LIVE_WRITES_OPT_IN: True},
+        )
+    except TypeError:
+        # A builder with a fixed signature takes no opt-in keyword.
+        return catalog
+    except Exception:
+        logger.debug("Could not read the %s opt-in tool catalog", provider, exc_info=True)
+        return None
+    known = {getattr(definition, "name", None) for definition in defaults}
+    for definition in opt_in or []:
+        name = getattr(definition, "name", None)
+        if name not in known:
+            known.add(name)
+            catalog.append((definition, LIVE_WRITES_OPT_IN))
+    return catalog
+
+
 def provider_tool_names(provider: str) -> frozenset[str] | None:
     """The tool names *provider* can expose, or ``None`` when they cannot be read."""
     cached = _CATALOG_CACHE.get(provider)
     if cached is not None:
         return cached
-    from app.api.v1.integration_catalog import build_dummy_token
-    from app.services.integration_tools import PROVIDER_TOOLS
-    from app.tools.base import CallableToolExecutor
-
-    builder = PROVIDER_TOOLS.get(provider)
-    if builder is None:
+    catalog = provider_catalog_definitions(provider)
+    if catalog is None:
         return None
-    names: set[str] = set()
-    for opt_in in (True, False):
-        kwargs: dict[str, Any] = {"refresh_fn": lambda: None}
-        if opt_in:
-            kwargs["live_writes"] = True
-        try:
-            names |= _definition_names(builder(build_dummy_token(provider), CallableToolExecutor(), **kwargs))
-        except TypeError:
-            # A builder with a fixed signature takes no opt-in keyword.
-            continue
-        except Exception:
-            logger.debug("Could not read the %s tool catalog", provider, exc_info=True)
-            return None
+    names = _definition_names([definition for definition, _ in catalog])
     if not names:
         return None
     resolved = frozenset(names)

@@ -11,8 +11,8 @@ from typing import Any
 
 import pytest
 
-from app.services import organization_context as oc
-from app.services import organization_context_rows as rows
+from app.services.inventory import rows
+from app.services.organization import profile as oc
 
 #: Two Intune managed devices as Graph answers them (trimmed), plus detected apps.
 _DEVICES = [

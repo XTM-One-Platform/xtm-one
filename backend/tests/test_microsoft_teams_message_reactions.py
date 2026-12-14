@@ -80,13 +80,11 @@ async def test_a_thread_reply_reaction_goes_through_its_root(monkeypatch, tool, 
 @pytest.mark.parametrize(
     ("reaction", "sent_as"),
     [
-        ("like", "\U0001f44d"),
-        (" Heart ", "\u2764\ufe0f"),
         ("\U0001f44d\U0001f3fd", "\U0001f44d\U0001f3fd"),  # a skin tone is kept, so unset removes what set added
         ("\U0001f468\u200d\U0001f4bb", "\U0001f468\u200d\U0001f4bb"),  # a ZWJ sequence
         ("\U0001f1eb\U0001f1f7", "\U0001f1eb\U0001f1f7"),  # a flag: two regional indicators
     ],
-    ids=["legacy-name", "legacy-name-case", "skin-tone", "zwj", "flag"],
+    ids=["skin-tone", "zwj", "flag"],
 )
 async def test_a_reaction_is_sent_to_graph_as_unicode(monkeypatch, reaction, sent_as):
     sent = _graph(monkeypatch)
@@ -95,6 +93,17 @@ async def test_a_reaction_is_sent_to_graph_as_unicode(monkeypatch, reaction, sen
 
     assert sent == [("post", f"{MESSAGE.rsplit('/', 1)[0]}/1/unsetReaction", {"reactionType": sent_as})]
     assert result.content == f"Reaction {sent_as} removed from channel message 1."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reaction", ["like", " Heart ", "laugh", "surprised", "sad", "angry"])
+async def test_a_former_teams_reaction_name_is_refused(monkeypatch: pytest.MonkeyPatch, reaction: str) -> None:
+    sent = _graph(monkeypatch)
+
+    result = await _call(TOOLS[0], team_id=TEAM, channel_id=CHANNEL, message_id="1", reaction=reaction)
+
+    assert sent == []
+    assert "needs one emoji" in result.content
 
 
 @pytest.mark.asyncio

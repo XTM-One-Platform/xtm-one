@@ -478,8 +478,8 @@ class Agent(Base):
     )
 
     # Built-in tool group ids enabled for this agent: the groups of
-    # ``BUILTIN_TOOL_GROUPS`` (``services/builtin_tool_groups.py``); a
-    # [DEPRECATED] former id (``BUILTIN_GROUP_ALIASES``) is stored as its group.
+    # ``BUILTIN_TOOL_GROUPS`` (``services/builtin_tool_groups.py``), nothing
+    # else (#5257: every write path refuses another id).
     # Empty list (default) = no built-in tools.
     builtin_tool_ids: Mapped[list | None] = mapped_column(
         JSON, nullable=True, default=list
@@ -712,7 +712,7 @@ class Agent(Base):
     # Organization summary in the system prompt (#11533): "inherit" follows
     # the platform setting, "always" or "off" overrides it; an assignment's
     # own explicit mode wins over this one
-    # (``services/organization_context_injection.py``).
+    # (``services/organization/injection.py``).
     organization_context_mode: Mapped[str] = mapped_column(
         String(10), nullable=False, default="inherit", server_default="inherit"
     )

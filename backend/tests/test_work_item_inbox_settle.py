@@ -61,6 +61,10 @@ class _EngineSession:
     async def commit(self):
         return None
 
+    async def get(self, _model, _ident, *_args, **_kwargs):
+        # The acting user the company context tools read (#5222): a non-administrator.
+        return None
+
     async def rollback(self):
         return None
 

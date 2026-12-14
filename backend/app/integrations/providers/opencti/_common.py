@@ -34,10 +34,12 @@ from app.integrations.http import (
     bearer_seconds_remaining,
     clip_text,
     ensure_fresh_token,
+    mints_platform_jwt,
     safe_request,
 )
 from app.integrations.providers.opencti.cvss import opencti_cvss_lines
 from app.integrations.providers.opencti.draft_scope import REVOKED_DRAFT_ATTR as _REVOKED_DRAFT_ATTR
+from app.integrations.providers.opencti.draft_scope import count_draft_write
 
 logger = logging.getLogger(__name__)
 
@@ -1293,7 +1295,9 @@ def _context_failure_message(
         kind=kind,
         auth_failure=_is_request_auth_failure(errors, status, draft_id),
         identity_refused=identity_refused and _is_request_auth_failure(errors, status, draft_id),
-        managed=getattr(headers, "refresh_fn", None) is not None and bearer_seconds_remaining(headers) is not None,
+        # A platform JWT re-minter on the headers says it alone (#5072); otherwise a re-minter and a JWT bearer.
+        managed=mints_platform_jwt(headers)
+        or (getattr(headers, "refresh_fn", None) is not None and bearer_seconds_remaining(headers) is not None),
     )
     if draft_id and _is_object_outside_draft(errors):
         message += OBJECT_OUTSIDE_DRAFT_HINT.format(draft_id=draft_id)
@@ -1409,6 +1413,9 @@ async def _graphql(
     draft_id = None if live else headers.get(_DRAFT_HEADER)
     if not configuration and (refusal := _revoked_draft_refusal(headers, draft_id, query)):
         return {}, refusal
+    if draft_id and _MUTATION_RE.match(query):
+        # Staged in a draft, whatever OpenCTI answers: the draft gate names it (#5450).
+        count_draft_write(headers)
     body: dict[str, Any] = {"query": query}
     if variables:
         body["variables"] = variables

@@ -350,6 +350,145 @@ async def test_route_never_releases_the_gate_and_fixed_still_does() -> None:
     assert await link.release_on_answer(db, failure, option="fixed", now=NOW) == 1
 
 
+# #5447: route answered on the card was a dead end: off every list, no repair, the re-run parked for good.
+class _RouteDb(_Db):
+    """A _Db that records the rows the code adds and answers flush."""
+
+    def add(self, row: Any) -> None:
+        self.rows.append(row)
+
+    async def flush(self) -> None:
+        return None
+
+
+def _routable(**fields: Any) -> SimpleNamespace:
+    base: dict[str, Any] = {
+        "title": "Fault",
+        "user_id": uuid.uuid4(),
+        "is_company_managed": False,
+        "workspace_id": None,
+        "owner_agent_id": uuid.uuid4(),
+        "priority": "medium",
+        "payload": {"case_id": CASE, "answer": {"option": "route"}},
+        "created_at": NOW,
+    }
+    return _row(f"{openaev_detection_desk.EXECUTION_FAILURE_PREFIX}{INJECTOR}:{CASE}", **{**base, **fields})
+
+
+async def test_route_files_a_repair_item_and_the_card_waits_on_it() -> None:
+    failure = _routable()
+    gate = _parked_gate([str(failure.id)])
+    db = _RouteDb([failure, gate])
+    repair = await link.route_on_answer(db, failure, option="route", now=NOW)
+    assert repair is not None and repair in db.rows
+    assert repair.correlation_key == link.repair_key(failure.id)
+    assert repair.owner_agent_id == failure.owner_agent_id and repair.status == "open"
+    assert repair.payload[link.REPAIR_OF_KEY] == str(failure.id) and repair.payload["case_id"] == CASE
+    assert failure.blocked_on == [str(repair.id)] and link.is_waiting_repair(failure.blocked_reason)
+    assert failure.payload[link.REPAIR_ITEM_KEY] == str(repair.id)
+    assert failure.needs_human is True and failure.payload["answer"] == {"option": "route"}
+    assert str(repair.id) in failure.ask["context"]
+    assert failure.ask["links"][0]["url"].endswith(f"/tasks/work-items/{repair.id}")
+    # The re-run stays parked until fixed or accept.
+    assert link.is_parked(gate.blocked_reason)
+
+
+async def test_route_again_reuses_the_open_repair_and_other_answers_file_nothing() -> None:
+    failure = _routable()
+    db = _RouteDb([failure])
+    first = await link.route_on_answer(db, failure, option="route", now=NOW)
+    second = await link.route_on_answer(db, failure, option="route", now=NOW)
+    assert first is second and len(db.rows) == 2
+    other = _routable()
+    assert await link.route_on_answer(_RouteDb([other]), other, option="fixed", now=NOW) is None
+    gate = _parked_gate([])
+    assert await link.route_on_answer(_RouteDb([gate]), gate, option="route", now=NOW) is None
+
+
+async def test_the_card_comes_back_asking_when_the_repair_ends() -> None:
+    failure = _routable()
+    db = _RouteDb([failure])
+    await link.route_on_answer(db, failure, option="route", now=NOW)
+    assert await link.restore_after_repair(db, failure.id, note="repair done", now=NOW) is True
+    assert failure.blocked_on is None and failure.blocked_reason is None and failure.needs_human is True
+    assert "answer" not in failure.payload and failure.payload[link.ROUTED_ANSWER_KEY] == {"option": "route"}
+    assert "repair this fault waited on ended" in failure.ask["context"]
+    # Not waiting on a repair: nothing to restore.
+    assert await link.restore_after_repair(db, failure.id, note="x", now=NOW) is False
+
+
+# #5474: the repair brief comes from the card, and faults answered route before the routing get routed.
+def test_the_repair_brief_is_worded_from_the_card_not_an_implant_sentence() -> None:
+    failure = _routable(
+        ask={
+            "question": "Two Nuclei checks were refused: route, fix or accept?",
+            "context": "The inject was refused: missing asset_groups; target the asset or give an asset group.",
+            "options": [
+                {"key": "fixed", "label": "Fixed"},
+                {
+                    "key": "route",
+                    "label": "Route to the scenario owner",
+                    "effect": "The scenario owner fixes the targeting",
+                },
+            ],
+            "recommendation": "route",
+        }
+    )
+    brief = link.repair_brief(failure)
+    assert "implant payload or EDR" not in brief
+    assert "missing asset_groups" in brief and "Route to the scenario owner" in brief
+    assert "scenario owner fixes the targeting" in brief and str(failure.id) in brief
+
+
+async def test_the_repair_item_carries_the_card_brief() -> None:
+    failure = _routable()
+    failure.ask = {**failure.ask, "context": "Refused: missing asset_groups"}
+    repair = await link.route_on_answer(_RouteDb([failure]), failure, option="route", now=NOW)  # type: ignore[arg-type]
+    assert "Refused: missing asset_groups" in repair.description
+    assert "implant payload or EDR" not in repair.description
+
+
+def test_routed_without_repair_picks_only_unrouted_route_answers() -> None:
+    assert link.routed_without_repair(_routable()) is True
+    assert (
+        link.routed_without_repair(_routable(payload={"answer": {"option": "route"}, link.REPAIR_ITEM_KEY: "x"}))
+        is False
+    )
+    assert link.routed_without_repair(_routable(payload={"answer": {"option": "fixed"}})) is False
+    assert link.routed_without_repair(_routable(payload={})) is False
+    assert link.routed_without_repair(_routable(status="done")) is False
+    assert link.routed_without_repair(_parked_gate([])) is False
+
+
+async def test_the_sweep_routes_a_fault_answered_before_the_routing_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    failure = _routable()
+    done = _routable(status="done")
+    db = _RouteDb([failure, done])
+    commits: list[int] = []
+
+    async def commit() -> None:
+        commits.append(1)
+
+    db.commit = commit  # type: ignore[attr-defined]
+
+    class _Session:
+        async def __aenter__(self) -> _RouteDb:
+            return db
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+    import app.core.database as database
+
+    monkeypatch.setattr(database, "async_session", _Session)
+    assert await link.route_unrouted_answers(now=NOW) == 1
+    assert link.is_waiting_repair(failure.blocked_reason) and failure.payload[link.REPAIR_ITEM_KEY]
+    assert commits == [1]
+    # Routed once: the next tick leaves it alone.
+    assert await link.route_unrouted_answers(now=NOW) == 0
+    assert sum(1 for r in db.rows if r.correlation_key == link.repair_key(failure.id)) == 1
+
+
 def test_the_desk_prompt_recommends_routing_never_fixed() -> None:
     finished = next(a for a in openaev_detection_desk.DETECTION_DESK_ASSIGNMENTS if a["name"] == "Simulation finished")[
         "prompt"
@@ -357,3 +496,132 @@ def test_the_desk_prompt_recommends_routing_never_fixed() -> None:
     assert openaev_detection_desk.EXECUTION_FAILURE_ROUTE in finished and "keeps_waiting true" in finished
     assert "recommend route, never fixed" in finished
     assert "stay unmeasured" in finished
+
+
+# #5197: two simulations, two cases, one injector. Keyed by injector alone, the second case's fault
+# was deduplicated into the first case's item as a note: no card, no link for the second case.
+CASE_B = "7a1e2b3c-4d5e-4f60-8a9b-0c1d2e3f4a5b"
+
+
+_PREFIX = openaev_detection_desk.EXECUTION_FAILURE_PREFIX
+
+
+def _scoped(case: str) -> str:
+    return f"{_PREFIX}{INJECTOR}:{case}"
+
+
+class _CaseDb(_Db):
+    """Answers a gate select with the gate of the case the query names alone (two cases in one session)."""
+
+    async def execute(self, query: Any) -> _Result:
+        found = await super().execute(query)
+        text = str(query.compile(compile_kwargs={"literal_binds": True}))
+        if "LIKE" in text.upper():
+            return found
+        # A select of one case's gate names its key exactly.
+        return _Result([r for r in found.all() if f"'{r.correlation_key}'" in text])
+
+
+@pytest.mark.parametrize(
+    ("key", "payload", "expected"),
+    [
+        (_FAULT_KEY, {"case_id": CASE}, _scoped(CASE)),
+        (_FAULT_KEY, {"ctem_case_id": CASE_B}, _scoped(CASE_B)),
+        (_scoped(CASE), {"case_id": CASE_B}, _scoped(CASE_B)),
+        (_scoped(CASE), {"case_id": CASE}, _scoped(CASE)),
+        (f"{_FAULT_KEY}:sim-1", {"simulation_id": "sim-1"}, f"{_FAULT_KEY}:sim-1"),
+        (_FAULT_KEY, {}, _FAULT_KEY),
+        ("ctem:validation:" + CASE, {"case_id": CASE_B}, "ctem:validation:" + CASE),
+        (None, {"case_id": CASE}, None),
+    ],
+    ids=["legacy-case", "legacy-ctem-case", "other-case", "same-case", "simulation", "no-case", "gate", "none"],
+)
+def test_a_fault_key_is_scoped_to_the_case_its_payload_names(key: Any, payload: dict[str, Any], expected: Any) -> None:
+    assert link.scoped_key(key, payload) == expected
+
+
+def test_the_injector_is_read_from_both_key_shapes() -> None:
+    assert link.injector_of(_FAULT_KEY) == INJECTOR
+    assert link.injector_of(_scoped(CASE)) == INJECTOR
+    assert link.injector_of(f"{_FAULT_KEY}:sim-1") == INJECTOR
+    assert link.injector_of(_PREFIX) is None
+    assert link.injector_of("ctem:validation:" + CASE) is None
+    assert link.legacy_key(_scoped(CASE)) == _FAULT_KEY and link.legacy_key(_FAULT_KEY) is None
+
+
+def test_a_legacy_fault_takes_a_recurrence_of_its_own_case_only() -> None:
+    legacy_payload = {"case_id": CASE}
+    assert link.same_case(_scoped(CASE), {"case_id": CASE}, _FAULT_KEY, legacy_payload)
+    assert not link.same_case(_scoped(CASE_B), {"case_id": CASE_B}, _FAULT_KEY, legacy_payload)
+    assert not link.same_case(f"{_FAULT_KEY}:sim-2", {"simulation_id": "sim-2"}, _FAULT_KEY, legacy_payload)
+
+
+@pytest.mark.parametrize("shape", ["scoped", "legacy"])
+async def test_accept_records_the_injector_in_both_key_shapes(shape: str) -> None:
+    key = _scoped(CASE) if shape == "scoped" else _FAULT_KEY
+    failure = _row(key, payload={"case_id": CASE})
+    gate = _parked_gate([str(failure.id)])
+    db: Any = _Db([failure, gate])
+    assert await link.release_on_answer(db, failure, option="accept", now=NOW) == 1
+    assert gate.payload[link.EXCLUDED_INJECTORS_KEY] == [INJECTOR]
+
+
+async def test_two_cases_one_injector_file_two_linked_items_released_apart() -> None:
+    gate_a = _row(f"{link.VALIDATION_GATE_PREFIX}{CASE}")
+    gate_b = _row(f"{link.VALIDATION_GATE_PREFIX}{CASE_B}")
+    rows: list[Any] = [gate_a, gate_b]
+    db: Any = _CaseDb(rows)
+    filed = []
+    for case in (CASE, CASE_B):
+        key = _scoped(case)
+        assert link.scoped_key(_FAULT_KEY, {"case_id": case}) == key
+        item_id = uuid.uuid4()
+        linked = await link.link_at_create(
+            db, correlation_key=key, payload={"case_id": case}, new_item_id=item_id, now=NOW
+        )
+        assert linked is not None and linked.report is not None and linked.report["case_id"] == case
+        fault = _row(key, id=item_id, payload=linked.payload)
+        rows.append(fault)
+        filed.append(fault)
+    first, second = filed
+    # Two items under two keys, each with its own card and its own case's gate.
+    assert first.correlation_key != second.correlation_key
+    assert first.payload[link.GATE_ID_KEY] == str(gate_a.id)
+    assert second.payload[link.GATE_ID_KEY] == str(gate_b.id)
+    assert gate_a.blocked_on == [str(first.id)] and gate_b.blocked_on == [str(second.id)]
+    assert _cards(rows) == [first.correlation_key, second.correlation_key]
+    assert await link.open_failure_ids(db, CASE) == [str(first.id)]
+    assert await link.open_failure_ids(db, CASE_B) == [str(second.id)]
+    # fixed on the first case's fault gives back that case's gate alone.
+    assert await link.release_on_answer(db, first, option="fixed", now=NOW) == 1
+    assert gate_a.needs_human is True and gate_b.needs_human is None and gate_b.blocked_on == [str(second.id)]
+
+
+async def test_each_case_lists_its_own_fault_among_its_pending_decisions(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import ctem_gate_order as order
+    from app.services import work_item as work_item_service
+
+    async def _list(**kwargs: Any) -> list[dict[str, Any]]:
+        if kwargs.get("correlation_key_prefix") != openaev_detection_desk.EXECUTION_FAILURE_PREFIX:
+            return []
+        return [
+            {"id": "a", "correlation_key": _scoped(CASE), "needs_human": True, "payload": {"case_id": CASE}},
+            {"id": "b", "correlation_key": _scoped(CASE_B), "needs_human": True, "payload": {"case_id": CASE_B}},
+        ]
+
+    monkeypatch.setattr(work_item_service, "list_work_items", _list)
+    assert [p["work_item_id"] for p in await order.pending_decisions(CASE, user_id="u1")] == ["a"]
+    assert [p["work_item_id"] for p in await order.pending_decisions(CASE_B, user_id="u1")] == ["b"]
+
+
+def test_the_desk_files_one_fault_per_injector_and_case() -> None:
+    finished = next(a for a in openaev_detection_desk.DETECTION_DESK_ASSIGNMENTS if a["name"] == "Simulation finished")[
+        "prompt"
+    ]
+    assert "at most one work item per injector and case" in finished
+    assert "same injector on another case is never a note on the first case's item" in finished
+    from pathlib import Path
+
+    personas = Path(openaev_detection_desk.__file__).parent / "seed_data" / "agent_persona"
+    persona = (personas / "openaev-detection-desk-orchestrator.md").read_text(encoding="utf-8")
+    assert "per injector and case" in persona and "files its own item" in persona

@@ -1,6 +1,7 @@
 // Settings > Platform and the XTM Hub registration card (#3596): the card stays
 // here in XTM One mode, whatever the Filigran Experience flag says; the flag
-// only adds a second place for it, on that page.
+// only adds a second place for it, on that page. The Enterprise License card
+// stays here too, flag on or off, in both modes (#3595).
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
@@ -83,6 +84,24 @@ describe("Settings > Platform, the XTM Hub registration card", () => {
       const { unmount } = await renderSection();
       expect(screen.queryByTestId("xtm-hub-registration-card")).not.toBeInTheDocument();
       unmount();
+    }
+  });
+
+  it("keeps the Enterprise License card, with the copy of the mode, the flag on or off (#3595)", async () => {
+    for (const xtmOne of [true, false]) {
+      for (const flag of [false, true]) {
+        state.xtmOne = xtmOne;
+        state.flag = flag;
+        const { unmount } = await renderSection();
+        expect(screen.getByText("Enterprise License")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Install License" })).toBeInTheDocument();
+        if (xtmOne) {
+          expect(screen.getByText("Community Edition: AI is not activated on this deployment.")).toBeInTheDocument();
+        } else {
+          expect(screen.getByText("No license detected. Install a Filigran license to use this platform.")).toBeInTheDocument();
+        }
+        unmount();
+      }
     }
   });
 });

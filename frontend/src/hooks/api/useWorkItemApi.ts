@@ -226,7 +226,7 @@ export type AnsweredWorkItem = WorkItem & { answer_warning?: "no_enabled_consume
  */
 export function useAnswerWorkItem() {
   const qc = useQueryClient();
-  return useMutation<AnsweredWorkItem, Error, { id: string; option?: string; text?: string }>({
+  return useMutation<AnsweredWorkItem, Error, { id: string; option?: string; text?: string; accepted_until?: string }>({
     mutationFn: ({ id, ...body }) => api.post(`/work-items/${id}/answer`, body),
     meta: { suppressGlobalErrorToast: true },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["work-items"] }),

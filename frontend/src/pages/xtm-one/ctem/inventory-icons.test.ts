@@ -2,7 +2,7 @@
 
 /** The marks of CTEM > Inventory (#1367, point 8): every category has a glyph, OS families map to vendor marks. */
 import { describe, expect, it } from "vitest";
-import type { AssetSourceRecord } from "@/hooks/api/useOrganizationAssetsApi";
+import type { AssetSourceRecord } from "@/hooks/api/useInventoryApi";
 import { RUNNER_PLATFORM_CONFIG } from "@/lib/constants";
 import { fieldText, identifierValues } from "./AssetOverview";
 import { CATEGORY_ICONS, SUBCATEGORY_ICONS, categoryIcon, osLogo } from "./inventory-icons";

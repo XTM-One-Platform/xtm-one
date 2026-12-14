@@ -74,11 +74,21 @@ def _matrix_rows() -> list[tuple[str, str]]:
 def test_every_documented_operation_reaches_a_tool() -> None:
     routes = covered_routes()
     rows = _matrix_rows()
-    assert len(rows) >= 152
+    assert len(rows) >= 148
     missing = [row for row in rows if row not in routes]
     assert missing == []
     # and the table holds nothing the matrix does not document
     assert set(routes) - set(rows) == set()
+
+
+def test_deprecated_assistants_and_templates_routes_are_not_reached() -> None:
+    import app.integrations.providers.wordsmith as wordsmith
+    from app.integrations.providers.wordsmith import operations
+
+    routes = covered_routes()
+    assert not any(path.startswith(("/assistants", "/templates")) for _method, path in routes)
+    assert not hasattr(operations, "LEGACY_ALIASES")
+    assert "LEGACY_ALIASES" not in wordsmith.__all__
 
 
 def test_operation_names_unique_per_tool_and_tools_unique() -> None:

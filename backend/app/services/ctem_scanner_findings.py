@@ -27,6 +27,7 @@ the signal sources dialog: an administrator who takes it off path 1 stops it.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import re
 import uuid
@@ -94,6 +95,11 @@ class ScannerRead:
     error: str = ""
     #: The cryptographic components the same read states (#3976): certificate, TLS and SSH plugin outputs.
     crypto: list[Any] = field(default_factory=list)
+    #: #5219: findings already in the shape of the provider's own :class:`FindingSpec` (Defender), recorded
+    #: with the spec :func:`spec_of` names instead of :attr:`findings`, so their keys stay the ones recorded before.
+    records: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    #: #5219: the rows the source answered (export rows, findings), said on the source's last run.
+    rows: int = 0
 
 
 def versions_from_output(output: str) -> tuple[str, str]:
@@ -975,7 +981,165 @@ async def read_sentinelone(token: str, *, client: Any = None) -> ScannerRead:
             await http.__aexit__(None, None, None)
 
 
+# ── Microsoft Defender XDR reader (#5219) ───────────────────────────────
+
+#: Machines asked for identity at most: a device of the export past it is kept with the export's own name.
+DEFENDER_MACHINES = 100_000
+#: #5380: the distinct CVEs of one Defender read scored with CISA KEV and FIRST EPSS, and the CVEs per EPSS call.
+MAX_SCORED_CVES = 5_000
+EPSS_BATCH = 100
+
+
+async def _json(http: Any, url: str) -> Any:
+    """The JSON body of a GET on *url*, ``None`` on any failure (#5380; never raises).
+
+    Redirects followed and the platform User-Agent sent per request, as the Vulnerability Intelligence
+    reader asks the same feeds, so a CDN redirect or a default-UA refusal never leaves the scores unknown.
+    """
+    from app.integrations.http import PLATFORM_USER_AGENT
+
+    try:
+        resp = await http.get(
+            url,
+            headers={"Accept": "application/json", "User-Agent": PLATFORM_USER_AGENT},
+            follow_redirects=True,
+        )
+        return resp.json() if getattr(resp, "status_code", 0) == 200 else None
+    except Exception as exc:  # a score source that fails leaves the scores unknown, never the read
+        logger.info("CVE score read failed: %s", type(exc).__name__)
+        return None
+
+
+async def kev_and_epss(http: Any, cves: Sequence[str]) -> tuple[frozenset[str] | None, dict[str, float]]:
+    """#5380: the CVEs in CISA KEV (``None``: catalog unread) and the FIRST EPSS of *cves* (never raises).
+
+    The sources the Vulnerability Intelligence integration reads, so a Defender finding carries the KEV and EPSS
+    a GitHub advisory carries; a source that does not answer leaves its scores unknown.
+    """
+    from urllib.parse import quote
+
+    from app.integrations.providers.vuln_intel import EPSS_BASE, KEV_FEED_URL
+
+    asked = list(dict.fromkeys(c for c in cves if _CVE.match(c)))[:MAX_SCORED_CVES]
+    if not asked:
+        return None, {}
+    feed = await _json(http, KEV_FEED_URL)
+    listed = (feed or {}).get("vulnerabilities") if isinstance(feed, dict) else None
+    kev = (
+        frozenset(str((e or {}).get("cveID") or "").upper() for e in listed if isinstance(e, dict))
+        if isinstance(listed, list)
+        else None
+    )
+    epss: dict[str, float] = {}
+    for start in range(0, len(asked), EPSS_BATCH):
+        body = await _json(http, f"{EPSS_BASE}?cve={quote(','.join(asked[start : start + EPSS_BATCH]))}")
+        if not isinstance(body, dict):
+            break  # EPSS unreachable: the rest is not asked
+        for row in body.get("data") or []:
+            row = row if isinstance(row, dict) else {}
+            try:
+                score = float(str(row.get("epss")))
+            except ValueError:
+                continue
+            if 0 <= score <= 1:
+                epss[str(row.get("cve") or "").upper()] = score
+    return kev, epss
+
+
+def with_cve_scores(
+    records: dict[str, list[dict[str, Any]]], kev: frozenset[str] | None, epss: Mapping[str, float]
+) -> None:
+    """#5380: each Defender record gets ``kev`` (when the catalog was read) and ``epss`` (when scored), in place."""
+    for items in records.values():
+        for record in items:
+            cve = str(record.get("cve_id") or "").upper()
+            if kev is not None:
+                record["kev"] = cve in kev
+            if cve in epss:
+                record["epss"] = epss[cve]
+
+
+#: #5403: what a streamed read calls after each page (the rows read so far), set by the sync that runs it.
+_ON_PAGE: contextvars.ContextVar[Callable[[int], Awaitable[None]] | None] = contextvars.ContextVar(
+    "ctem_scanner_on_page", default=None
+)
+
+
+async def _page_read(rows: int) -> None:
+    """#5403: the sync's page hook (its run lease renewed), when one is set; a failing hook never cuts the read."""
+    hook = _ON_PAGE.get()
+    if hook is None:
+        return
+    try:
+        await hook(rows)
+    except Exception:
+        logger.debug("CTEM scanner page hook failed", exc_info=True)
+
+
+async def read_defender(token: str, *, client: Any = None) -> ScannerRead:
+    """The Defender Vulnerability Management export of every device, with no asset sync (#5219); never raises.
+
+    *token* is a Defender for Endpoint bearer (:func:`organization_context_microsoft.mde_token`). The
+    ``/machines`` list gives each device its identity keys (Entra device id, hostname, FQDN); every device of
+    the export is kept, whether an inventory imported it or not, under the keys the Defender asset sync wrote
+    (``<deviceId>:<CVE>:<vendor>/<software>``), so nothing reopens or closes on the switch. A failed or cut
+    export records and closes nothing.
+    """
+    from app.core.egress import egress_client
+    from app.services.inventory.connectors import microsoft as mde
+
+    result = ScannerRead()
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    own = client is None
+    http = client or egress_client(timeout=120)
+    try:
+        if own:
+            http = await http.__aenter__()
+        machines, _cut, err = await mde._paged(
+            http, f"{mde.MDE_BASE}/machines", headers, mde.DEFENDER, DEFENDER_MACHINES
+        )
+        if err:
+            result.error = err
+            return result
+        rows = [mde.defender_machine_row(m) for m in machines]
+        identity = {r["external_id"]: r for r in rows if r["external_id"]}
+        del machines, rows
+        # #5403: the export streamed page by page, each page mapped to findings then dropped: the read holds one
+        # raw page and the findings, never the whole raw export beside them (OOM-killed on a 2 GiB worker).
+        found: dict[str, dict[str, dict[str, Any]]] = {machine: {} for machine in identity}
+        read_rows = 0
+        try:
+            async for page in mde.each_page(http, mde.VULNERABILITIES_URL, headers, mde.DEFENDER):
+                read_rows += len(page)
+                if read_rows > mde.MAX_VULNERABILITY_ROWS:
+                    result.error = f"{mde.DEFENDER}: vulnerability export cut at {mde.MAX_VULNERABILITY_ROWS} rows"
+                    return result
+                mde.add_defender_vulnerabilities(found, page, identity, keep_unlisted=True)
+                del page
+                await _page_read(read_rows)
+        except mde.PageError as cut:
+            result.error = str(cut)
+            return result
+        result.rows = read_rows
+        result.records = {machine: list(items.values()) for machine, items in found.items()}
+        del found
+        # #5380: Defender's export gives a CVSS score but no KEV nor EPSS: read once per pass for its CVEs.
+        # #5403: the distinct CVE ids only, never a list of every finding's.
+        cves = sorted({str(r.get("cve_id") or "") for items in result.records.values() for r in items})
+        with_cve_scores(result.records, *await kev_and_epss(http, cves))
+        return result
+    except Exception as exc:  # reported, never guessed
+        logger.warning("Defender vulnerability read failed: %s", type(exc).__name__)
+        result.error = f"{mde.DEFENDER}: {type(exc).__name__}"
+        return result
+    finally:
+        if own:
+            await http.__aexit__(None, None, None)
+
+
 Reader = Callable[[str], Awaitable[ScannerRead]]
+#: The exchange of a stored credential for the bearer a reader reads with: ``(bearer, reason)``.
+TokenExchange = Callable[[str, str], Awaitable[tuple[str | None, str]]]
 
 #: The scanner and EDR readers by provider key, every one on the same finding model.
 READERS: dict[str, Reader] = {
@@ -984,13 +1148,36 @@ READERS: dict[str, Reader] = {
     "rapid7": read_rapid7,
     "crowdstrike": read_crowdstrike,
     "sentinelone": read_sentinelone,
+    "defender": read_defender,
 }
+
+
+def _mde_token(token: str, integration_id: str) -> Awaitable[tuple[str | None, str]]:
+    from app.services.inventory.connectors.microsoft import mde_token
+
+    return mde_token(token, integration_id)
+
+
+#: #5219: the providers whose stored credential is exchanged before the read (Defender: delegated or app).
+TOKEN_EXCHANGES: dict[str, TokenExchange] = {"defender": _mde_token}
+
+
+def spec_of(provider: str) -> FindingSpec:
+    """The finding spec a provider's read is recorded with: Defender keeps its own (#3927), else the scanner one."""
+    from app.services.ctem_code_findings import DEFENDER_TVM
+
+    return DEFENDER_TVM if provider == "defender" else scanner_spec(provider)
 
 
 # ── the schedule ────────────────────────────────────────────────────────
 
 CADENCE_HOURS = 24
 BACKOFF_SECONDS = 3600
+#: #5314: the slot a run holds while it runs (the read, then each routed batch renews it); only a run that ends
+#: keeps it for the cadence (or the backoff), so a worker killed mid-run frees it and the read runs again.
+RUN_LEASE_SECONDS = 2 * 3600
+#: #5314: findings routed per committed batch: memory bounded by the batch, not by the read (~158,000 Defender rows).
+ROUTE_BATCH = 1000
 _SLOT_KEY = "ctem:scanner-sync:{provider}"
 _RUNNING: set[asyncio.Task[Any]] = set()
 
@@ -1016,20 +1203,32 @@ async def _keep_slot(provider: str, seconds: int) -> None:
 
 
 async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.UUID) -> dict[str, int]:
-    """Read every connected integration of *provider* and record its findings; the counts. Commits."""
+    """Read every connected integration of *provider* and record its findings; the counts. Commits.
+
+    #5219: each integration's run (started, rows read, written, skipped, error) is kept on its intake row, so
+    the Sources row says what the reader did, never "on, 0, no error" when nothing ran.
+    """
+    from datetime import UTC, datetime
+
     from app.models.integration import Integration
-    from app.services import ctem_code_findings, exposure_findings
+    from app.services import ctem_code_findings, exposure_finding_inventory, exposure_findings
     from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
     from app.services.integration_tools import _get_token
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
     crypto: list[Any] = []
+    # #5219 S4: each integration's "Assets from findings" option (match only unless set to create).
+    options = await exposure_finding_inventory.modes(db)
     reader = READERS[provider]
+    exchange = TOKEN_EXCHANGES.get(provider)
+    spec = spec_of(provider)
     connected = await platform_connected_ids(db, (provider,))
     # #2736: an integration taken off ``<provider>:sync`` in the drawer is never exported nor recorded.
     taken_off = await excluded_integrations(db, organization_id)
     # #4642: an integration whose intake is off is never read and keeps nothing.
     intake = await exposure_findings.intake_states(db)
+    # #5382: the last run of each integration, read before this pass overwrites it: a cut read is continued.
+    previous = await exposure_findings.last_runs(db)
     for integration_id in sorted(connected.get(provider) or set()):
         if integration_excluded(taken_off, provider, SOURCE_KIND, "", integration_id):
             continue
@@ -1038,24 +1237,117 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
         integration = await db.get(Integration, uuid.UUID(integration_id))
         if integration is None:
             continue
+        started = datetime.now(UTC).isoformat()
         owner = str(integration.user_id) if integration.user_id else None
         token = await _get_token(db, integration_id, provider, user_id=owner, integ=integration)
-        if not token:
+        bearer, reason = (str(token).strip(), "") if token else (None, "no credential stored")
+        if bearer and exchange is not None:
+            bearer, reason = await exchange(bearer, integration_id)
+        if not bearer:
             counts["failed"] += 1
+            await exposure_findings.record_run(
+                db, integration_id, provider, exposure_findings.run_status(started, error=reason or "no token")
+            )
             continue
-        read = await reader(str(token).strip())
+        # #5403: a long read renews the run lease page by page, so a read that outlives it is never run twice.
+        hook = _ON_PAGE.set(lambda _rows: _keep_slot(provider, RUN_LEASE_SECONDS))
+        try:
+            read = await reader(bearer)
+        finally:
+            _ON_PAGE.reset(hook)
         if read.error:
             logger.info("CTEM %s scanner sync unread on %s: %s", provider, integration_id, read.error)
             counts["failed"] += 1
+            await exposure_findings.record_run(
+                db, integration_id, provider, exposure_findings.run_status(started, error=read.error)
+            )
             continue
-        findings = {asset: [f.as_record() for f in items] for asset, items in read.findings.items()}
-        done = await ctem_code_findings.record_findings(
-            db, findings, organization_id=organization_id, spec=scanner_spec(provider), integration_id=integration_id
+        findings = read.records or {asset: [f.as_record() for f in items] for asset, items in read.findings.items()}
+        found = sum(len(items) for items in findings.values())
+        resume = exposure_findings.resume_point(previous.get(str(integration_id).lower()))
+        resume_from = resume.isoformat() if resume is not None else ""
+        progress = {"routed": 0}
+        # #5314: the run is on the Sources row before the routing, then after each batch; a worker killed
+        # mid-routing leaves it running, and the row shows "reader interrupted" once it stops moving.
+        await exposure_findings.record_run(
+            db,
+            integration_id,
+            provider,
+            exposure_findings.run_status(
+                started, read=read.rows or found, written=0, running=True, routed=0, resume_from=resume_from
+            ),
         )
-        await db.commit()
+
+        async def _batch(
+            routed: int,
+            _iid: str = integration_id,
+            _started: str = started,
+            _found: int = found,
+            _rows: int = read.rows,
+            _resume: str = resume_from,
+            _progress: dict[str, int] = progress,
+        ) -> None:
+            _progress["routed"] = routed
+            await _keep_slot(provider, RUN_LEASE_SECONDS)
+            await exposure_findings.record_run(
+                db,
+                _iid,
+                provider,
+                exposure_findings.run_status(
+                    _started, read=_rows or _found, running=True, routed=routed, resume_from=_resume
+                ),
+            )
+
+        done = await ctem_code_findings.record_findings(
+            db,
+            findings,
+            organization_id=organization_id,
+            spec=spec,
+            integration_id=integration_id,
+            # #5136, #5219: the layer is kept once read, committed apart from the routing; its counts are the run's.
+            layer_committed=True,
+            # #5314: routed and committed by batches; the gone findings close only once all were routed.
+            batch_size=ROUTE_BATCH,
+            on_batch=_batch,
+            # #5382: a read cut mid-routing is continued: the findings it routed are not routed again.
+            resume_after=resume,
+            # #5403: written to the layer and routed chunk by chunk, each chunk's findings released once routed.
+            consume=True,
+        )
+        del findings
+        if done.get("error"):
+            # #5314: the batches committed are kept; the batch cut by the error is routed again after the backoff.
+            await db.rollback()
+            counts["failed"] += 1
+        else:
+            await db.commit()
         counts["recorded"] += done["recorded"]
         counts["closed"] += done["closed"]
         crypto.extend(read.crypto or [])
+        # #5219 S4: the findings kept, then matched on the inventory (and assets created per the option).
+        reconciled = await exposure_finding_inventory.reconcile(
+            db,
+            organization_id,
+            provider,
+            integration_id,
+            mode=options.get(str(integration_id).lower(), exposure_finding_inventory.MATCH_ONLY),
+        )
+        await exposure_findings.record_run(
+            db,
+            integration_id,
+            provider,
+            exposure_findings.run_status(
+                started,
+                read=read.rows or found,
+                written=int(done.get("layer_written", found)),
+                skipped=int(done.get("layer_skipped", 0)),
+                error=str(done.get("error") or done.get("layer_error") or reconciled.error),
+                reconciled=reconciled.as_run(),
+                # #5382: a run that ends on an error keeps what its batches routed, and is continued from its start.
+                routed=done.get("routed", progress["routed"] if done.get("error") else None),
+                resume_from=_continued_from(bool(done.get("error")), resume_from, started, progress["routed"]),
+            ),
+        )
     # One store per pass, every integration's components together: with every integration read the
     # source's refs no longer reported (or on an integration taken off) are cleared; with one unread,
     # the refs it carried are kept and only the refs read are replaced. A provider whose cryptography
@@ -1065,6 +1357,17 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
     if provider not in CRYPTO_READERS:
         await _store_crypto(db, provider, organization_id, crypto, complete=counts["failed"] == 0)
     return counts
+
+
+def _continued_from(failed: bool, resume_from: str, started: str, routed: int) -> str:
+    """#5382: the start the next read continues from, kept on a run that failed after it routed something (pure).
+
+    A completed run continues nothing. A failed run keeps the start of the read it was continuing, else its own
+    start once a batch was committed; a run that failed before any batch is read and routed whole again.
+    """
+    if not failed:
+        return ""
+    return resume_from or (started if routed else "")
 
 
 async def _store_crypto(
@@ -1114,8 +1417,8 @@ async def _run(provider: str) -> None:
             if primary is None:
                 return
             counts = await sync_provider(db, provider, primary.id)
-        if counts["failed"]:
-            await _keep_slot(provider, BACKOFF_SECONDS)
+        # #5314: the slot was a lease while the run ran; only a run that ended keeps it for the cadence.
+        await _keep_slot(provider, BACKOFF_SECONDS if counts["failed"] else CADENCE_HOURS * 3600)
         logger.info("CTEM %s scanner sync: %s", provider, counts)
     except Exception:
         await _keep_slot(provider, BACKOFF_SECONDS)
@@ -1138,7 +1441,8 @@ async def scheduled_pass(_deadline: float = 0.0) -> list[str]:
             # #4642: demand-driven: a source off path 1 is still read when a destination asks for it.
             if not source_in_demand(f"{provider}:{SOURCE_KIND}", routed=False):
                 continue
-        if not await _take_slot(provider, CADENCE_HOURS * 3600):
+        # #5314: a lease, not the 24 h slot: a run killed before it ends frees it and the provider is read again.
+        if not await _take_slot(provider, RUN_LEASE_SECONDS):
             continue
         task = asyncio.create_task(_run(provider), name=f"ctem-scanner-sync:{provider}")
         _RUNNING.add(task)

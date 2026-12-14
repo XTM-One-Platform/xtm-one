@@ -192,7 +192,7 @@ def test_waiting_items_come_first_then_the_newest_once_each():
     merged = merge_items(
         [
             item("old", "run", "2026-10-01T00:00:00+00:00"),
-            item("hitl", "hitl", "2026-09-01T00:00:00+00:00"),
+            item("hitl", "decision", "2026-09-01T00:00:00+00:00"),
             item("new", "reminder", "2026-10-02T00:00:00+00:00"),
             item("new", "reminder", "2026-10-02T00:00:00+00:00"),
         ]
@@ -326,7 +326,7 @@ def test_the_vapid_token_names_the_push_service_and_expires(monkeypatch):
 
 def test_a_payload_is_bounded_and_minimal_mode_says_nothing():
     item = NotificationItem(
-        id="i", kind="hitl", created_at="", route="/runs/1", title="T" * 200, summary="S" * 1000, run_id="1"
+        id="i", kind="decision", source="run", created_at="", route="/runs/1", title="T" * 200, summary="S" * 1000, run_id="1"
     )
     full = push_payload(item, minimal=False, actions=[{"action": "approve", "title": "Approve", "token": "x" * 40}])
     assert (len(full["title"]), len(full["body"]), full["url"], full["urgent"]) == (80, 240, "/runs/1", True)
@@ -361,7 +361,7 @@ def test_a_phone_gets_only_what_it_wants():
     now = datetime(2026, 10, 20, 12, tzinfo=UTC)
     phone = SimpleNamespace(push_enabled=True, muted_kinds=["reminder"], quiet_hours=None)
     assert (device_wants(phone, "run", now), device_wants(phone, "reminder", now)) == (True, False)
-    assert device_wants(SimpleNamespace(push_enabled=False, muted_kinds=[], quiet_hours=None), "hitl", now) is False
+    assert device_wants(SimpleNamespace(push_enabled=False, muted_kinds=[], quiet_hours=None), "decision", now) is False
 
 
 # ── Sending ──────────────────────────────────────────────────────────────────

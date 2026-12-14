@@ -309,8 +309,9 @@ test.describe.serial('A2A in the UI: inbound versus outbound', () => {
 
   test('the direction picker states the consequence of each direction, and only A2A gets one', async ({ one }) => {
     const page = one.page;
-    await page.goto('/integrations/new');
-    await new IntegrationPage(page).selectProvider('OAuth A2A');
+    const integrationPage = new IntegrationPage(page);
+    await integrationPage.gotoCatalog();
+    await integrationPage.selectProvider('OAuth A2A');
 
     await expect(page.getByText('Direction', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: /Inbound: a partner tasks our agents/ })).toBeVisible();
@@ -330,16 +331,17 @@ test.describe.serial('A2A in the UI: inbound versus outbound', () => {
     // `a2a_directions` is the only marker: a provider without it renders no
     // block at all. This is the half a regression that leaked the field onto
     // every catalog entry would break.
-    await page.goto('/integrations/new');
-    await new IntegrationPage(page).selectProvider(ordinaryInbound.name);
+    await integrationPage.gotoCatalog();
+    await integrationPage.selectProvider(ordinaryInbound.name);
     await expect(page.getByText('Direction', { exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /tasks our agents|task a partner/ })).toHaveCount(0);
   });
 
   test('the form opens on inbound, which asks for nothing at all', async ({ one }) => {
     const page = one.page;
-    await page.goto('/integrations/new');
-    await new IntegrationPage(page).selectProvider('OAuth A2A');
+    const integrationPage = new IntegrationPage(page);
+    await integrationPage.gotoCatalog();
+    await integrationPage.selectProvider('OAuth A2A');
 
     // Seeded from a2a_directions[0], so the form opens on the inbound shape
     // rather than on an empty state the operator has to resolve.
@@ -363,8 +365,9 @@ test.describe.serial('A2A in the UI: inbound versus outbound', () => {
 
   test('choosing outbound replaces the empty form with the partner\'s four fields', async ({ one }) => {
     const page = one.page;
-    await page.goto('/integrations/new');
-    await new IntegrationPage(page).selectProvider('OAuth A2A');
+    const integrationPage = new IntegrationPage(page);
+    await integrationPage.gotoCatalog();
+    await integrationPage.selectProvider('OAuth A2A');
     await page.getByRole('button', { name: /Outbound: our agents task a partner/ }).click();
 
     // The field's name is read off the catalog DESCRIPTION (its explanation
@@ -396,8 +399,9 @@ test.describe.serial('A2A in the UI: inbound versus outbound', () => {
 
   test('the Setup Guide switches procedure with the direction, under one title', async ({ one }) => {
     const page = one.page;
-    await page.goto('/integrations/new');
-    await new IntegrationPage(page).selectProvider('OAuth A2A');
+    const integrationPage = new IntegrationPage(page);
+    await integrationPage.gotoCatalog();
+    await integrationPage.selectProvider('OAuth A2A');
 
     await page.getByRole('button', { name: 'Setup guide' }).click();
     const guide = page.getByRole('dialog');
@@ -521,15 +525,16 @@ test.describe.serial('A2A in the UI: inbound versus outbound', () => {
     await expect(inbound.getByText('7 endpoints')).toBeVisible();
     await expect(inbound.getByText('Method', { exact: true })).toBeVisible();
     for (const method of [
-      'message/send',
-      'tasks/get',
-      'tasks/cancel',
-      'tasks/pushNotificationConfig/set',
-      'tasks/pushNotificationConfig/get',
-      'tasks/pushNotificationConfig/list',
-      'tasks/pushNotificationConfig/delete',
+      'SendMessage',
+      'GetTask',
+      'CancelTask',
+      'CreateTaskPushNotificationConfig',
+      'GetTaskPushNotificationConfig',
+      'ListTaskPushNotificationConfigs',
+      'DeleteTaskPushNotificationConfig',
     ]) {
-      await expect(inbound.locator('code', { hasText: method })).toHaveCount(1);
+      // Exact text: `GetTask` is a substring of `GetTaskPushNotificationConfig`.
+      await expect(inbound.locator('code').getByText(method, { exact: true })).toHaveCount(1);
     }
     await expect(
       inbound.getByText(

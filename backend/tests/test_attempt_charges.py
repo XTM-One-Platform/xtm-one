@@ -987,7 +987,7 @@ def test_the_record_read_never_flushes_the_attempts_own_copy():
     """Flushing first would write the attempt's in-memory context over what
     another attempt committed meanwhile."""
     src = inspect.getsource(attempt_charges._locked_trigger_context)
-    assert ".with_for_update()" in src
+    assert ".with_for_update(key_share=True)" in src
     assert ".execution_options(autoflush=False)" in src
 
 
@@ -1127,6 +1127,10 @@ class _EngineRowSession(_RowSession):
         if self._queue:
             return _EngineResult(scalar=self._queue.pop(0))
         return _EngineResult(rows=[(uuid.UUID(INTEGRATION_ID), "Filigran Copilot - Prod")])
+
+    async def get(self, _model, _ident, *_args, **_kwargs):
+        # The acting user the company context tools read (#5222): a non-administrator.
+        return None
 
     async def rollback(self):
         return None

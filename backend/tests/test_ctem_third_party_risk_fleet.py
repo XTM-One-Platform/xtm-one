@@ -32,7 +32,7 @@ def test_the_persona_never_contacts_a_third_party_and_keeps_actions_behind_appro
     assert "Never contact a third party automatically" in persona
     assert "needs_human" in persona
     assert f5.APPROVAL_PREFIX in persona
-    assert "get_organization_context" in persona
+    assert "get_organization" in persona
     # D3 = A: the loss stays the primary's, read through a supporting asset.
     assert "supporting asset" in persona
     assert "never create an OpenCRQ scope for a third party" in persona
@@ -40,7 +40,8 @@ def test_the_persona_never_contacts_a_third_party_and_keeps_actions_behind_appro
 
 def test_the_orchestrator_has_no_tool_that_writes_to_a_third_party():
     agent = _agents()[f5.ORCHESTRATOR]
-    assert agent["builtin_tool_ids"] == ["work_items", "shared_state"]
+    # The three CTEM tiles every CTEM fleet member holds (#5222): platform data, never a third party's.
+    assert agent["builtin_tool_ids"] == ["coordination", "signals", "inventory", "ctem"]
     assert set(agent["handover_type_slugs"].values()) == {"delegate"}
     assert set(agent["handover_agent_slugs"]) == set(f5.SHARED_AGENTS)
 

@@ -404,6 +404,8 @@ def test_aggregates_count_distinct_assets_and_primary_assets():
         "max_cvss_version": None,
         "max_cvss_source": None,
         "max_epss": 0.9,
+        # #5323: a member built without a source names none.
+        "max_epss_source": None,
         # #4362: no advisory severity on an OpenCTI member, no development dependency.
         "max_severity": None,
         "development_only": False,

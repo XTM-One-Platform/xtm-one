@@ -5,9 +5,15 @@
 A validation simulation of a CTEM case whose injects end ``ERROR`` or
 ``TIMEOUT`` reached two fleets at once: the CTEM loop filed its re-run gate
 ``ctem:validation:<case id>`` and the Detection validation desk filed
-``openaev:detection-desk:execution-failure:<injector id>`` (fix the injector or
-accept the failure). Two cards for one fault, unlinked, and a re-run approved
-before the fix times out again.
+``openaev:detection-desk:execution-failure:<injector id>:<case id>`` (fix the
+injector or accept the failure). Two cards for one fault, unlinked, and a re-run
+approved before the fix times out again.
+
+The desk's item is keyed by injector AND case (#5197): keyed by injector alone, a
+second case's fault on the same injector was deduplicated into the first case's
+item as a note, so the second case had no card and no link. :func:`scoped_key`
+writes the case into a key filed in the former shape, and a dedupe that finds an
+item of the former shape takes it only when it is about the same case.
 
 The platform links them where the items are written, whichever comes first:
 
@@ -44,10 +50,11 @@ import logging
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import cast, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.openaev_detection_desk import (
@@ -56,6 +63,8 @@ from app.agents.openaev_detection_desk import (
     EXECUTION_FAILURE_PREFIX,
     EXECUTION_FAILURE_ROUTE,
 )
+from app.core.config import settings
+from app.core.json_sql import when_json_parseable
 from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
 
 logger = logging.getLogger(__name__)
@@ -74,7 +83,18 @@ EXCLUDED_INJECTORS_KEY = "excluded_injectors"
 NEXT_VALIDATION_KEY = "ctem_next_validation_waits"
 #: The answers to an execution fault that release the re-run gate.
 RELEASING_ANSWERS: tuple[str, ...] = (EXECUTION_FAILURE_FIXED, EXECUTION_FAILURE_ACCEPT)
+#: The correlation key prefix of the repair item a ``route`` answer files (#5447), followed by the fault id.
+REPAIR_KEY_PREFIX = "openaev:detection-desk:execution-repair:"
+#: The payload key of a fault naming its repair item, and of the repair naming its fault.
+REPAIR_ITEM_KEY = "execution_repair_item_id"
+REPAIR_OF_KEY = "execution_failure_item_id"
+#: Where a fault keeps the ``route`` answer once its repair ended and the card asks again.
+ROUTED_ANSWER_KEY = "routed_answer"
+#: The blocked reason of a fault card waiting on its repair item (read by the dependency sweep).
+WAITS_REPAIR_LEAD = "Waits for the repair "
 _CONTEXT_CHARS = 800
+_MAX_LINKS = 6
+_REPAIR_BRIEF_CHARS = 4000
 
 
 @dataclass(frozen=True)
@@ -108,18 +128,63 @@ def gate_case(correlation_key: object) -> str | None:
     return _uuid_text(key[len(VALIDATION_GATE_PREFIX) :]) if key.startswith(VALIDATION_GATE_PREFIX) else None
 
 
-def failure_case(correlation_key: object, payload: object) -> str | None:
-    """The case an execution-failure item is about (``case_id``, else ``ctem_case_id``), else ``None``. Pure."""
-    if not str(correlation_key or "").startswith(EXECUTION_FAILURE_PREFIX) or not isinstance(payload, Mapping):
+def _key_parts(correlation_key: object) -> tuple[str, str] | None:
+    """(injector id, scope) of an execution-failure key, the scope empty in the former shape, else ``None``."""
+    key = str(correlation_key or "").strip()
+    if not key.startswith(EXECUTION_FAILURE_PREFIX):
+        return None
+    injector, _, scope = key[len(EXECUTION_FAILURE_PREFIX) :].partition(":")
+    return (injector.strip(), scope.strip()) if injector.strip() else None
+
+
+def _payload_case(payload: object) -> str | None:
+    if not isinstance(payload, Mapping):
         return None
     return _uuid_text(payload.get("case_id")) or _uuid_text(payload.get("ctem_case_id"))
 
 
+def failure_case(correlation_key: object, payload: object) -> str | None:
+    """The case an execution-failure item is about (``case_id``, else ``ctem_case_id``), else ``None``. Pure.
+
+    Read from the payload alone: the scope of the key is the simulation id when the
+    simulation validates no case (#5197), never a case.
+    """
+    return _payload_case(payload) if _key_parts(correlation_key) is not None else None
+
+
 def injector_of(correlation_key: object) -> str | None:
-    """The injector id of an execution-failure key, else ``None``. Pure."""
-    key = str(correlation_key or "").strip()
-    rest = key[len(EXECUTION_FAILURE_PREFIX) :].strip() if key.startswith(EXECUTION_FAILURE_PREFIX) else ""
-    return rest or None
+    """The injector id of an execution-failure key, in both shapes (#5197), else ``None``. Pure."""
+    parts = _key_parts(correlation_key)
+    return parts[0] if parts else None
+
+
+def scoped_key(correlation_key: str | None, payload: object) -> str | None:
+    """*correlation_key* scoped to the case its payload names, for an execution-failure key. Pure.
+
+    An execution-failure key whose payload names a case is written
+    ``<prefix><injector>:<case>`` (#5197), whatever scope it was filed with (none,
+    the former shape, or another case): a fault of the same injector on another
+    case is never deduplicated into this case's item. A payload with no case keeps
+    the key as filed (the simulation id scopes it). Any other key is returned as given.
+    """
+    parts = _key_parts(correlation_key)
+    case_id = _payload_case(payload) if parts else None
+    return f"{EXECUTION_FAILURE_PREFIX}{parts[0]}:{case_id}" if parts and case_id else correlation_key
+
+
+def legacy_key(correlation_key: object) -> str | None:
+    """The former injector-only key of a scoped execution-failure key, else ``None``. Pure."""
+    parts = _key_parts(correlation_key)
+    return f"{EXECUTION_FAILURE_PREFIX}{parts[0]}" if parts and parts[1] else None
+
+
+def same_case(correlation_key: object, payload: object, existing_key: object, existing_payload: object) -> bool:
+    """Whether an open item of the former shape is about the case a new filing names (#5197). Pure.
+
+    Both name the same case, or neither names one: a fault of another case, or of a
+    simulation that validates no case, is never folded into a case's item.
+    """
+    return failure_case(existing_key, existing_payload) == failure_case(correlation_key, payload)
 
 
 def is_parked(blocked_reason: object) -> bool:
@@ -359,6 +424,225 @@ async def release_on_answer(db: AsyncSession, failure: Any, *, option: object, n
     return released
 
 
+def repair_key(failure_id: object) -> str:
+    """The correlation key of the repair item a ``route`` answer files for fault *failure_id* (#5447). Pure."""
+    return f"{REPAIR_KEY_PREFIX}{failure_id}"
+
+
+def is_waiting_repair(blocked_reason: object) -> bool:
+    """Whether a blocked reason is the one of a fault card waiting on its repair item (#5447). Pure."""
+    return isinstance(blocked_reason, str) and blocked_reason.startswith(WAITS_REPAIR_LEAD)
+
+
+def _repair_line(repair: Any) -> str:
+    return (
+        f"{WAITS_REPAIR_LEAD}{repair.id} ({repair.title}): this card comes back when it ends, "
+        f"to answer {EXECUTION_FAILURE_FIXED} or {EXECUTION_FAILURE_ACCEPT}."
+    )
+
+
+def _repair_link(repair_id: object) -> dict[str, str]:
+    base = str(settings.frontend_url or "").rstrip("/")
+    return {"label": "Repair work item", "url": f"{base}/tasks/work-items/{repair_id}"}
+
+
+def _with_link(ask: object, link: dict[str, str]) -> object:
+    if not isinstance(ask, Mapping):
+        return ask
+    links = [x for x in ask.get("links") or [] if isinstance(x, Mapping) and x.get("url") != link["url"]]
+    return {**ask, "links": [link, *links][:_MAX_LINKS]}
+
+
+async def _open_repair(db: AsyncSession, failure: Any) -> Any:
+    repair_id = (failure.payload or {}).get(REPAIR_ITEM_KEY)
+    if not repair_id:
+        return None
+    try:
+        repair = await db.get(WorkItem, uuid.UUID(str(repair_id)))
+    except (TypeError, ValueError):
+        return None
+    return repair if repair is not None and repair.status in WORK_ITEM_OPEN_STATUSES else None
+
+
+def _route_option(ask: object) -> Mapping[str, Any] | None:
+    if not isinstance(ask, Mapping):
+        return None
+    for option in ask.get("options") or []:
+        if isinstance(option, Mapping) and str(option.get("key") or "").casefold() == EXECUTION_FAILURE_ROUTE:
+            return option
+    return None
+
+
+def repair_brief(failure: Any) -> str:
+    """What the repair item asks, worded from the fault's own card (#5474). Pure.
+
+    The fault's fix is not always the implant or the EDR integration (an inject
+    refused for a missing asset group is fixed in the scenario's targeting): the
+    brief repeats the card's question, its context and the ``route`` option's
+    label and effect, never a fixed sentence.
+    """
+    ask = failure.ask if isinstance(failure.ask, Mapping) else {}
+    option = _route_option(ask) or {}
+    parts = [
+        f"The execution fault {failure.id} ({failure.title}) was answered {EXECUTION_FAILURE_ROUTE}.",
+    ]
+    question = str(ask.get("question") or "").strip()
+    if question:
+        parts.append(f"The card asked: {question}")
+    context = str(ask.get("context") or "").strip()
+    if context:
+        parts.append(f"Its context: {context}")
+    chosen = "; ".join(
+        s for s in (str(option.get("label") or "").strip(), str(option.get("effect") or "").strip()) if s
+    )
+    if chosen:
+        parts.append(f"The answer chosen: {chosen}")
+    parts.append(
+        "Repair what the fault names with its owner, then complete this item. The fault's card comes back "
+        f"when this item ends, to answer {EXECUTION_FAILURE_FIXED} or {EXECUTION_FAILURE_ACCEPT}; "
+        "the case's re-run waits until then."
+    )
+    return "\n\n".join(parts)
+
+
+async def route_on_answer(db: AsyncSession, failure: Any, *, option: object, now: datetime) -> Any:
+    """A fault answered ``route`` files its repair item and waits on it (#5447); the repair item, else ``None``.
+
+    The repair item is owned by the fault's owner, linked to the fault and its
+    case; the fault keeps its card and its kept answer (off the person's lists)
+    and is blocked on the repair: when the repair ends the dependency sweep
+    gives the card back (:func:`restore_after_repair`). A repair still open is
+    reused. The case's re-run gate stays parked. Any other item or answer
+    changes nothing. The caller commits.
+    """
+    if str(option or "").strip().casefold() != EXECUTION_FAILURE_ROUTE:
+        return None
+    if not str(failure.correlation_key or "").startswith(EXECUTION_FAILURE_PREFIX):
+        return None
+    repair = await _open_repair(db, failure)
+    if repair is None:
+        injector = injector_of(failure.correlation_key) or "the injector"
+        case_id = failure_case(failure.correlation_key, failure.payload)
+        about = f" on CTEM case {case_id}" if case_id else ""
+        repair = WorkItem(
+            id=uuid.uuid4(),
+            user_id=failure.user_id,
+            is_company_managed=bool(failure.is_company_managed),
+            workspace_id=failure.workspace_id,
+            owner_agent_id=failure.owner_agent_id,
+            created_by_agent_id=failure.owner_agent_id,
+            title=f"Repair the execution of {injector}{about}"[:500],
+            description=(
+                f"{repair_brief(failure)}"
+                f"\n\nThe fault, as filed:\n{str(failure.description or '')[-_REPAIR_BRIEF_CHARS:]}"
+            ),
+            payload={
+                REPAIR_OF_KEY: str(failure.id),
+                **({"case_id": case_id} if case_id else {}),
+                **({"injector_id": injector} if injector_of(failure.correlation_key) else {}),
+            },
+            status="open",
+            priority=failure.priority or "medium",
+            correlation_key=repair_key(failure.id),
+            source="agent",
+            last_activity_at=now,
+        )
+        db.add(repair)
+        await db.flush()
+    line = _repair_line(repair)
+    failure.payload = {**(failure.payload or {}), REPAIR_ITEM_KEY: str(repair.id)}
+    failure.status = "blocked"
+    failure.blocked_on = _merged(failure.blocked_on, [str(repair.id)])
+    failure.blocked_reason = line
+    failure.ask = _with_link(_with_context_line(failure.ask, line), _repair_link(repair.id))
+    failure.last_activity_at = now
+    _prepend(failure, f"Routed: repair item {repair.id} filed; {line}")
+    return repair
+
+
+def routed_without_repair(item: Any) -> bool:
+    """Whether an open fault holds a ``route`` answer and names no repair item (#5474). Pure.
+
+    A fault answered ``route`` before :func:`route_on_answer` existed kept its
+    answer with nothing routed; the tick sweep routes it.
+    """
+    if not str(getattr(item, "correlation_key", None) or "").startswith(EXECUTION_FAILURE_PREFIX):
+        return False
+    if getattr(item, "status", None) not in WORK_ITEM_OPEN_STATUSES:
+        return False
+    payload = item.payload if isinstance(item.payload, Mapping) else {}
+    answer = payload.get("answer")
+    if not isinstance(answer, Mapping) or str(answer.get("option") or "").casefold() != EXECUTION_FAILURE_ROUTE:
+        return False
+    return not payload.get(REPAIR_ITEM_KEY)
+
+
+async def route_unrouted_answers(*, now: datetime | None = None, limit: int = 50) -> int:
+    """The tick sweep: route every fault answered ``route`` that has no repair item (#5474); how many.
+
+    The faults answered before the routing shipped are routed as an answer
+    given now would be (:func:`route_on_answer`); a fault routed once names its
+    repair and is never routed again here. Run by the scheduler tick before the
+    kept-answer backstop. A system write.
+    """
+    from app.core.database import async_session
+
+    now = now or datetime.now(UTC)
+    routed = 0
+    async with async_session() as db:
+        option = cast(WorkItem.payload, JSONB)["answer"]["option"].astext
+        rows = (
+            (
+                await db.execute(
+                    select(WorkItem)
+                    .where(
+                        WorkItem.correlation_key.startswith(EXECUTION_FAILURE_PREFIX, autoescape=True),
+                        WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
+                        when_json_parseable(WorkItem.payload, option == EXECUTION_FAILURE_ROUTE),
+                    )
+                    .order_by(WorkItem.created_at.asc())
+                    .limit(max(int(limit), 1))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for item in rows:
+            if not routed_without_repair(item):
+                continue
+            if await route_on_answer(db, item, option=EXECUTION_FAILURE_ROUTE, now=now) is not None:
+                routed += 1
+        await db.commit()
+    return routed
+
+
+async def restore_after_repair(db: AsyncSession, item_id: uuid.UUID, *, note: str, now: datetime) -> bool:
+    """The dependency sweep: a fault whose repair item ended gets its card back on the person's list (#5447).
+
+    The kept ``route`` answer is set aside (``routed_answer``), so the card asks
+    again for ``fixed`` or ``accept``; whether it did. The caller commits.
+    """
+    failure: Any = await db.get(WorkItem, item_id)
+    if failure is None or failure.status != "blocked" or not is_waiting_repair(failure.blocked_reason):
+        return False
+    payload = dict(failure.payload or {})
+    answer = payload.pop("answer", None)
+    if answer is not None:
+        payload[ROUTED_ANSWER_KEY] = answer
+    failure.payload = payload
+    failure.blocked_on = None
+    failure.blocked_reason = None
+    failure.needs_human = True
+    line = (
+        f"The repair this fault waited on ended ({note}): answer {EXECUTION_FAILURE_FIXED} if the injector "
+        f"runs again, {EXECUTION_FAILURE_ACCEPT} to re-run without it, or {EXECUTION_FAILURE_ROUTE} again."
+    )
+    failure.ask = _with_context_line(failure.ask, line)
+    failure.last_activity_at = now
+    _prepend(failure, line)
+    return True
+
+
 async def restore_parked(db: AsyncSession, item_id: uuid.UUID, *, note: str, now: datetime) -> bool:
     """The dependency sweep's backstop: a parked gate whose faults all ended gets its card back; whether it did.
 
@@ -378,17 +662,30 @@ __all__ = [
     "NEXT_VALIDATION_KEY",
     "PARKED_REASON_LEAD",
     "RELEASING_ANSWERS",
+    "REPAIR_ITEM_KEY",
+    "REPAIR_KEY_PREFIX",
     "VALIDATION_GATE_PREFIX",
+    "WAITS_REPAIR_LEAD",
     "CreateLink",
     "failure_case",
     "gate_case",
     "injector_of",
     "is_parked",
+    "is_waiting_repair",
+    "legacy_key",
     "link_at_create",
     "next_validation_note",
     "open_failure_ids",
     "parked_reason",
     "recommendation_at_create",
     "release_on_answer",
+    "repair_brief",
+    "repair_key",
+    "restore_after_repair",
     "restore_parked",
+    "route_on_answer",
+    "route_unrouted_answers",
+    "routed_without_repair",
+    "same_case",
+    "scoped_key",
 ]

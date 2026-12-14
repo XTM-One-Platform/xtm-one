@@ -24,9 +24,9 @@ class OAuthClient(Base):
     Two provenances share this table:
 
     - **MCP clients**, self-registered via ``POST /mcp/oauth/register``
-      (RFC 7591), with ``a2a_exposure_id`` NULL.
-    - **A2A partner credentials**, minted when an agent is exposed and
-      revoked with it, bound to exactly one exposure.
+      (RFC 7591), with ``a2a_integration_id`` NULL.
+    - **A2A partner credentials**, minted for an ``oauth_a2a`` integration
+      and deleted with it (the per-exposure credential is gone, #5257).
     """
 
     __tablename__ = "mcp_oauth_clients"
@@ -54,21 +54,6 @@ class OAuthClient(Base):
         String(50), nullable=False, default="none"
     )
     scope: Mapped[str | None] = mapped_column(String(500), nullable=True)
-
-    # Set only for A2A partner credentials, which are minted when an agent is
-    # exposed and revoked with it. Nullable is load-bearing: every
-    # pre-existing MCP client self-registered through RFC 7591 DCR and has no
-    # exposure, so a NOT NULL column here would break them all.
-    #
-    # Superseded by ``a2a_integration_id`` for credentials minted since the
-    # partner relationship moved onto an integration; retained because rows
-    # created by the old per-exposure flow are still valid credentials.
-    a2a_exposure_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("a2a_exposures.id", ondelete="CASCADE"),
-        nullable=True,
-        index=True,
-    )
 
     # An ``oauth_a2a`` integration's credential: one registration per PARTNER
     # rather than per agent, valid on every agent that binds it. That is the

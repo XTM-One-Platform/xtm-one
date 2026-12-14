@@ -90,6 +90,9 @@ PLATFORM_INTERNAL = {
     "services/notify.py": "notifications through the platform's channel bots",
     "services/nova_rule_sync.py": "Nova rules from their public repository",
     "services/orchestration_adapters/autonomous.py": "registered OpenAEV platforms (run callbacks)",
+    "services/pir_desk_case_fold.py": (
+        "registered OpenCTI, reached at its registered API URL with the card person's access (#5074)"
+    ),
     "services/relay_transport.py": "the relay diagnostic client, routed by its own transport",
     "services/sandbox_workspace/kube.py": (
         "the Kubernetes API server of the platform's own cluster (agentic labs); a relay would see its service-account token"

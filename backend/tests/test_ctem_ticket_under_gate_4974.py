@@ -147,7 +147,7 @@ async def test_a_linked_reopen_under_an_open_gate_records_the_new_ticket_and_the
 ) -> None:
     """``on_reopen: linked`` opens a new ticket for a failed re-test; under the open gate the case stays put."""
     from app.services import ctem_ticketing as tk
-    from app.services.organization_context import TicketingSync
+    from app.services.organization.profile import TicketingSync
     from tests.test_ctem_ticketing import NOW, SYNC, FakeAdapter, FakeSession
     from tests.test_ctem_ticketing import _case as _ticketing_case
 

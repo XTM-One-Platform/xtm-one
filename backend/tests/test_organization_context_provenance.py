@@ -1,8 +1,8 @@
 """One provenance shape on every list section of the organization profile (#1134).
 
 Primary assets, software and AI systems carry ``source`` / ``external_id`` /
-``sync_id`` like the assets; the ids saved before #1134 (``opencrq_asset_id``,
-``openaev_asset_id``) read as a platform row; every section merges on
+``sync_id`` like the assets; the ids of versions saved before #1134 read as a
+platform row and are never served (#5263); every section merges on
 ``source`` + ``external_id``, removes what the source no longer returns when
 asked, and honours the sync's exclusion list.
 """
@@ -13,9 +13,9 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
-from app.services import organization_context as oc
-from app.services import organization_context_import as imp
-from app.services import organization_context_sync as osync
+from app.services.inventory import platform_import as imp
+from app.services.inventory import sync as osync
+from app.services.organization import profile as oc
 
 
 def _pa_row(asset_id: str, name: str, level: str = "high") -> oc.PrimaryAsset:
@@ -33,13 +33,14 @@ def _result(plan: imp.ImportPlan) -> oc.OrganizationProfile:
 def test_a_primary_asset_saved_with_its_opencrq_id_reads_as_an_opencrq_row() -> None:
     profile = oc.parse_profile({"primary_assets": [{"name": "Payments", "opencrq_asset_id": "a-1"}]})
     pa_row = profile.primary_assets[0]
-    assert (pa_row.source, pa_row.external_id, pa_row.opencrq_asset_id) == ("opencrq", "a-1", "a-1")
+    assert (pa_row.source, pa_row.external_id) == ("opencrq", "a-1")
+    assert "opencrq_asset_id" not in pa_row.model_dump()
 
 
 def test_a_typed_row_stays_manual_and_its_provenance_stays_out_of_the_legacy_dump() -> None:
     profile = oc.parse_profile({"primary_assets": [{"name": "Payments"}], "software": [{"product": "Splunk"}]})
     assert (profile.primary_assets[0].source, profile.software[0].source) == ("manual", "manual")
-    dumped = oc.legacy_dump(profile)
+    dumped = oc.agent_dump(profile)
     assert "source" not in dumped["primary_assets"][0] and "sync_id" not in dumped["software"][0]
 
 
