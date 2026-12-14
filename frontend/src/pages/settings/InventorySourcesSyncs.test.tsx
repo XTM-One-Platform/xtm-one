@@ -7,7 +7,7 @@ import { MemoryRouter } from "react-router-dom";
 import { api } from "@/lib/api";
 import { renderWithProviders } from "@/testing/providers";
 import type { OrganizationImportJob, OrganizationSource, OrganizationSync } from "@/hooks/api/useOrganizationContextApi";
-import { InventorySourcesSyncs, type SyncPreset } from "./InventorySourcesSyncs";
+import { InventorySourcesSyncs } from "./InventorySourcesSyncs";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
@@ -45,7 +45,6 @@ const sync = (patch: Partial<OrganizationSync> = {}): OrganizationSync => ({
 
 const source = (patch: Partial<OrganizationSource> = {}): OrganizationSource => ({
   key: "opencti",
-  kind: "platform",
   display_name: "OpenCTI",
   rows: { assets_exposure: 1186 },
   total: 1186,
@@ -61,7 +60,7 @@ function serve(syncs: OrganizationSync[], sources: OrganizationSource[], jobs: O
     if (path.startsWith("/inventory/import/jobs")) return jobs;
     if (path.startsWith("/inventory/syncs/directions")) return [];
     if (path.includes("/history")) return [{ at: "2026-11-14T05:00:00Z", action: "run", by: null, summary: "", trigger: "schedule", added: 3, updated: 1, removed: 0, version: 9, error: null }];
-    if (path.includes("rows-preview")) return path.includes("mode=release") ? { ...plan, mode: "release" } : plan;
+    if (path.includes("rows-preview")) return plan;
     if (path.startsWith("/inventory/syncs")) return syncs;
     if (path.startsWith("/inventory/sources")) return sources;
     if (path.startsWith("/auth/me")) return { email: "admin@example.com" };
@@ -69,10 +68,10 @@ function serve(syncs: OrganizationSync[], sources: OrganizationSource[], jobs: O
   });
 }
 
-function render(scope: "" | "profile" | "inventory" = "", onSetUpSync?: (preset: SyncPreset) => void) {
+function render(scope: "" | "profile" | "inventory" = "") {
   renderWithProviders(
     <MemoryRouter>
-      <InventorySourcesSyncs scope={scope} onAddSource={() => {}} onSetUpSync={onSetUpSync} />
+      <InventorySourcesSyncs scope={scope} onAddSource={() => {}} />
     </MemoryRouter>,
   );
 }
@@ -92,7 +91,7 @@ const importJob = (patch: Partial<OrganizationImportJob> = {}): OrganizationImpo
   section: "assets",
   source: "defender",
   state: "running",
-  keep_in_sync: false,
+  sync_id: null,
   queued_at: new Date().toISOString(),
   started_at: new Date().toISOString(),
   ended_at: null,
@@ -156,20 +155,22 @@ describe("InventorySourcesSyncs (#1276)", () => {
     expect(get).toHaveBeenCalledWith("/inventory/sources?scope=inventory");
   });
 
-  it("lists one row per sync and per source with no sync, kinds in words, never a raw slug, Typed or a hand row", async () => {
+  it("lists one row per sync and per source with no sync, no Kind (#5308), never a raw slug, Typed or a hand row", async () => {
     serve(
       [sync()],
       [
         source(),
-        source({ key: "ciso-office", kind: "agent", display_name: "ciso-office", rows: { primary_assets: 4 }, total: 4, written_by_agent: "CISO Office", sync_ids: [] }),
+        source({ key: "ciso-office", display_name: "ciso-office", rows: { primary_assets: 4 }, total: 4, written_by_agent: "CISO Office", sync_ids: [] }),
       ],
     );
     render();
     const all = await rows();
     expect(all).toHaveLength(2);
     const text = all.map((row) => row.textContent ?? "").join(" | ");
-    expect(text).toContain("Platform sync");
-    expect(text).toContain("Agent or partner");
+    expect(text).not.toContain("Platform sync");
+    expect(text).not.toContain("Agent or partner");
+    expect(screen.queryByRole("columnheader", { name: /Kind/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Kind/ })).toBeNull();
     expect(text).toContain("Written by agent CISO Office");
     // The rows a person entered are no source (#5261): no row, no count.
     expect(text).not.toContain("Entered by hand");
@@ -209,7 +210,7 @@ describe("InventorySourcesSyncs (#1276)", () => {
   it("purges the rows of an agent source with no sync", async () => {
     serve(
       [],
-      [source({ key: "ciso-office", kind: "agent", display_name: "ciso-office", rows: { primary_assets: 4 }, total: 4, written_by_agent: "CISO Office", sync_ids: [] })],
+      [source({ key: "ciso-office", display_name: "ciso-office", rows: { primary_assets: 4 }, total: 4, written_by_agent: "CISO Office", sync_ids: [] })],
     );
     post.mockResolvedValue({ ...plan, source: "ciso-office", count: 4 });
     render();
@@ -217,53 +218,53 @@ describe("InventorySourcesSyncs (#1276)", () => {
     const agent = all.find((row) => row.textContent?.includes("CISO Office"));
     if (!agent) throw new Error("agent row missing");
     fireEvent.pointerDown(within(agent).getByRole("button", { name: "Actions on CISO Office" }), { button: 0, ctrlKey: false });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove or hand over the rows" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete CISO Office" }));
     const dialog = await screen.findByTestId("organization-sources.delete");
-    fireEvent.click(within(dialog).getByRole("radio", { name: /Purge the rows it wrote/ }));
+    // #5308: no hand-over, no radio: a source with no sync is deleted with its rows.
+    expect(within(dialog).queryByRole("radio")).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: /^Purge/ }));
     await waitFor(() => expect(post).toHaveBeenCalledWith("/inventory/sources/ciso-office/rows", { mode: "purge" }));
   });
 
   it.each([
-    ["opencrq", "OpenCRQ", { primary_assets: 9 }, "primary_assets"],
-    ["opencti", "OpenCTI", { assets_exposure: 12 }, "assets"],
-    ["openaev", "OpenAEV", { software: 4 }, "software"],
-  ] as const)("gives a %s source whose rows outlived their sync a menu: set up a sync, purge or hand over (#1940)", async (key, name, counts, section) => {
+    ["opencrq", "OpenCRQ", { primary_assets: 9 }],
+    ["opencti", "OpenCTI", { assets_exposure: 12 }],
+    ["openaev", "OpenAEV", { software: 4 }],
+  ] as const)("gives a %s source whose rows outlived their sync one Delete that purges, no hand-over, no Set up a sync (#5308)", async (key, name, counts) => {
     const total = Object.values(counts).reduce((a, b) => a + b, 0);
     serve([], [source({ key, display_name: name, rows: counts, total, sync_ids: [] })]);
     post.mockResolvedValue({ ...plan, source: key, count: total });
-    const onSetUpSync = vi.fn();
-    render("inventory", onSetUpSync);
+    render("inventory");
     const [row] = await rows();
     expect(row.textContent).toContain("Rows from an earlier sync, none scheduled");
     fireEvent.pointerDown(within(row).getByRole("button", { name: `Actions on ${name}` }), { button: 0, ctrlKey: false });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Set up a sync" }));
-    expect(onSetUpSync).toHaveBeenCalledWith({ section, source: key });
-    fireEvent.pointerDown(within(row).getByRole("button", { name: `Actions on ${name}` }), { button: 0, ctrlKey: false });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove or hand over the rows" }));
+    expect(await screen.findByRole("menuitem", { name: `Delete ${name}` })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Set up a sync" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: /hand over/ })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: `Delete ${name}` }));
     const dialog = await screen.findByTestId("organization-sources.delete");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Make the rows editable" }));
-    await waitFor(() => expect(post).toHaveBeenCalledWith(`/inventory/sources/${key}/rows`, { mode: "release" }));
+    expect(within(dialog).queryByText("Keep the rows, editable by hand")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Purge/ }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith(`/inventory/sources/${key}/rows`, { mode: "purge" }));
   });
 
   it("offers no action on a connected platform with no row and no sync (#1940)", async () => {
     serve([], [source({ key: "opencrq", display_name: "OpenCRQ", rows: {}, total: 0, sync_ids: [] })]);
-    render("inventory", vi.fn());
+    render("inventory");
     const [row] = await rows();
     expect(row.textContent).toContain("No sync scheduled");
     expect(within(row).queryByRole("button", { name: /Actions on/ })).toBeNull();
   });
 
   it("purges the rows of an API source with no sync (#1940: every source but hand rows)", async () => {
-    serve([], [source({ key: "api", kind: "api", display_name: "api", rows: { assets_exposure: 2 }, total: 2, sync_ids: [] })]);
+    serve([], [source({ key: "api", display_name: "api", rows: { assets_exposure: 2 }, total: 2, sync_ids: [] })]);
     post.mockResolvedValue({ ...plan, source: "api", count: 2 });
     render();
     const [row] = await rows();
     fireEvent.pointerDown(within(row).getByRole("button", { name: /Actions on/ }), { button: 0, ctrlKey: false });
     expect(screen.queryByRole("menuitem", { name: "Set up a sync" })).toBeNull();
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove or hand over the rows" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Delete/ }));
     const dialog = await screen.findByTestId("organization-sources.delete");
-    fireEvent.click(within(dialog).getByRole("radio", { name: /Purge the rows it wrote/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: /^Purge/ }));
     await waitFor(() => expect(post).toHaveBeenCalledWith("/inventory/sources/api/rows", { mode: "purge" }));
   });
@@ -368,8 +369,8 @@ describe("InventorySourcesSyncs (#1276)", () => {
       [sync({ id: "s-1", source: "openaev" }), sync({ id: "s-2", source: "openaev", section: "software" })],
       [
         source({ key: "openaev", display_name: "OpenAEV", sync_ids: ["s-1", "s-2"] }),
-        source({ key: "csv", kind: "csv", display_name: "csv", rows: { assets_exposure: 3 }, total: 3, sync_ids: [] }),
-        source({ key: "api", kind: "api", display_name: "api", rows: { assets_exposure: 2 }, total: 2, sync_ids: [] }),
+        source({ key: "csv", display_name: "csv", rows: { assets_exposure: 3 }, total: 3, sync_ids: [] }),
+        source({ key: "api", display_name: "api", rows: { assets_exposure: 2 }, total: 2, sync_ids: [] }),
       ],
     );
     render();
@@ -386,7 +387,7 @@ describe("InventorySourcesSyncs (#1276)", () => {
       [sync({ id: "s-1", source: "openaev", section: "software" })],
       [
         source({ key: "openaev", display_name: "OpenAEV", rows: { software: 4 }, total: 4, sync_ids: ["s-1"] }),
-        source({ key: "csv", kind: "csv", display_name: "csv", rows: { assets_exposure: 12 }, total: 12, sync_ids: [] }),
+        source({ key: "csv", display_name: "csv", rows: { assets_exposure: 12 }, total: 12, sync_ids: [] }),
       ],
     );
     render("inventory");
@@ -476,8 +477,8 @@ describe("InventorySourcesSyncs (#1276)", () => {
     serve(
       [],
       [
-        source({ key: "intune", kind: "agent", display_name: "Microsoft Intune", rows: { assets_exposure: 12 }, total: 12, written_by_agent: "CISO Office", sync_ids: [] }),
-        source({ key: "ciso-notes", kind: "agent", display_name: "ciso-notes", rows: { primary_assets: 1 }, total: 1, written_by_agent: "CISO Office", sync_ids: [] }),
+        source({ key: "intune", display_name: "Microsoft Intune", rows: { assets_exposure: 12 }, total: 12, written_by_agent: "CISO Office", sync_ids: [] }),
+        source({ key: "ciso-notes", display_name: "ciso-notes", rows: { primary_assets: 1 }, total: 1, written_by_agent: "CISO Office", sync_ids: [] }),
       ],
     );
     render();
