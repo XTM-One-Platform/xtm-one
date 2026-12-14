@@ -24887,5 +24887,16 @@
   "{count, plural, one {One of this agent's handovers is inactive for its runs: the profile they run as cannot access its target.} other {# of this agent's handovers are inactive for its runs: the profile they run as cannot access their targets.}}": "{count, plural, one {One of this agent's handovers is inactive for its runs: the profile they run as cannot access its target.} other {# of this agent's handovers are inactive for its runs: the profile they run as cannot access their targets.}}",
   "{count, plural, one {One of this agent's handovers is inactive for this flow's scheduled and event runs: {profile}, the flow owner they run as, cannot access its target.} other {# of this agent's handovers are inactive for this flow's scheduled and event runs: {profile}, the flow owner they run as, cannot access their targets.}}": "{count, plural, one {One of this agent's handovers is inactive for this flow's scheduled and event runs: {profile}, the flow owner they run as, cannot access its target.} other {# of this agent's handovers are inactive for this flow's scheduled and event runs: {profile}, the flow owner they run as, cannot access their targets.}}",
   "A run started by hand acts as whoever starts it.": "A run started by hand acts as whoever starts it.",
-  "Remove the handover to {target}": "Remove the handover to {target}"
+  "Remove the handover to {target}": "Remove the handover to {target}",
+  "Open findings XTM One read for this destination with its filters on the last run. The read stopped at its limit, so there are at least this many.": "Open findings XTM One read for this destination with its filters on the last run. The read stopped at its limit, so there are at least this many.",
+  "Open findings XTM One holds that match the filters of this destination on the last run, before the rules of {module}. Not a count of what {module} holds.": "Open findings XTM One holds that match the filters of this destination on the last run, before the rules of {module}. Not a count of what {module} holds.",
+  "Findings in scope on the last run that were not sent to {module}, by reason in the bar below.": "Findings in scope on the last run that were not sent to {module}, by reason in the bar below.",
+  "Findings sent to OpenCRQ on the last run: every finding in scope that was not skipped is sent again at each run.": "Findings sent to OpenCRQ on the last run: every finding in scope that was not skipped is sent again at each run.",
+  "Findings sent to OpenCTI on the last run: only those OpenCTI does not hold yet.": "Findings sent to OpenCTI on the last run: only those OpenCTI does not hold yet.",
+  "Findings sent to OpenAEV on the last run, without those it refused.": "Findings sent to OpenAEV on the last run, without those it refused.",
+  "Findings sent to {module} on the last run.": "Findings sent to {module} on the last run.",
+  "Findings sent on the last run that {module} refused or did not record.": "Findings sent on the last run that {module} refused or did not record.",
+  "Findings removed from {module} on the last run: fixed, gone, outside the filters or purged. A partial read withdraws nothing.": "Findings removed from {module} on the last run: fixed, gone, outside the filters or purged. A partial read withdraws nothing.",
+  "The bars show the last runs, this one included.": "The bars show the last runs, this one included.",
+  "{info} {bars}": "{info} {bars}"
 }

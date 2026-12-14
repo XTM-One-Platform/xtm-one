@@ -24887,5 +24887,16 @@
   "{count, plural, one {One of this agent's handovers is inactive for its runs: the profile they run as cannot access its target.} other {# of this agent's handovers are inactive for its runs: the profile they run as cannot access their targets.}}": "{count, plural, other {このエージェントのハンドオーバー #件は実行時に無効です: 実行に使われるプロファイルが対象にアクセスできません。}}",
   "{count, plural, one {One of this agent's handovers is inactive for this flow's scheduled and event runs: {profile}, the flow owner they run as, cannot access its target.} other {# of this agent's handovers are inactive for this flow's scheduled and event runs: {profile}, the flow owner they run as, cannot access their targets.}}": "{count, plural, other {このフローの予定実行とイベント実行では、このエージェントのハンドオーバー #件が無効です: 実行に使われるフロー所有者 {profile} が対象にアクセスできません。}}",
   "A run started by hand acts as whoever starts it.": "手動で開始した実行は、開始した人として実行されます。",
-  "Remove the handover to {target}": "{target} へのハンドオーバーを削除"
+  "Remove the handover to {target}": "{target} へのハンドオーバーを削除",
+  "Open findings XTM One read for this destination with its filters on the last run. The read stopped at its limit, so there are at least this many.": "前回の実行で、XTM One がこの宛先のフィルターで読み取ったオープンな検出事項です。読み取りが上限で止まったため、実際は少なくともこの件数があります。",
+  "Open findings XTM One holds that match the filters of this destination on the last run, before the rules of {module}. Not a count of what {module} holds.": "前回の実行で、この宛先のフィルターに一致した XTM One のオープンな検出事項です({module} のルール適用前)。{module} が保持している件数ではありません。",
+  "Findings in scope on the last run that were not sent to {module}, by reason in the bar below.": "前回の実行で対象範囲にあったものの、{module} に送信されなかった検出事項です。理由は下のバーに表示されます。",
+  "Findings sent to OpenCRQ on the last run: every finding in scope that was not skipped is sent again at each run.": "前回の実行で OpenCRQ に送信された検出事項です。対象範囲のうちスキップされなかった検出事項は、実行のたびにすべて再送信されます。",
+  "Findings sent to OpenCTI on the last run: only those OpenCTI does not hold yet.": "前回の実行で OpenCTI に送信された検出事項です。OpenCTI にまだないものだけが送信されます。",
+  "Findings sent to OpenAEV on the last run, without those it refused.": "前回の実行で OpenAEV に送信された検出事項です(拒否されたものを除く)。",
+  "Findings sent to {module} on the last run.": "前回の実行で {module} に送信された検出事項です。",
+  "Findings sent on the last run that {module} refused or did not record.": "前回の実行で送信したもののうち、{module} が拒否した、または記録しなかった検出事項です。",
+  "Findings removed from {module} on the last run: fixed, gone, outside the filters or purged. A partial read withdraws nothing.": "前回の実行で {module} から取り下げた検出事項です(修正済み、消失、フィルター外、またはパージ)。部分的な読み取りでは何も取り下げません。",
+  "The bars show the last runs, this one included.": "バーは今回を含む直近の実行を示します。",
+  "{info} {bars}": "{info}{bars}"
 }

@@ -49,7 +49,7 @@ import { useFormatter } from "@/i18n";
 import { formatList } from "@/lib/format-list";
 import { formatTimeAgoLine } from "@/lib/relative-time";
 import { PurgeSourceDialog, RunErrorDialog, SkippedBar, StatTile, failedRunLabel, series } from "./DestinationCardParts";
-import { FINDING_SCOPES, SCOPE_LABEL, findingScope, moduleName, zeroText, type FindingScope } from "./destination-labels";
+import { FINDING_SCOPES, SCOPE_LABEL, findingScope, moduleName, pushedInfo, zeroText, type FindingScope } from "./destination-labels";
 import { DESTINATION_MODULES, DESTINATION_PURPOSE, DESTINATION_STATE_LABEL, type DestinationModule } from "./signals-configuration";
 import { providerDisplayName } from "./signals-sources-model";
 
@@ -541,18 +541,47 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
           <>
             {/* UX r1 B6 on #5279: one row of five from a 24rem card; the page grid keeps every card that wide. */}
             <div className="grid grid-cols-3 gap-2 @sm:grid-cols-5" data-testid="ctem-destination-counts">
-              <StatTile label={t_i18n("Findings in scope")} value={typeof run.in_scope === "number" ? run.in_scope : null} testId="ctem-destination-in-scope" />
-              <StatTile label={t_i18n("Findings pushed")} value={run.pushed} history={series(history, "pushed")} testId="ctem-destination-pushed" />
+              {/* Sam, 14 Dec 2026: each tile says what it counts and on which run; In scope is XTM One's side, never the module's. */}
+              <StatTile
+                label={t_i18n("Findings in scope")}
+                value={typeof run.in_scope === "number" ? run.in_scope : null}
+                info={
+                  run.partial
+                    ? t_i18n("Open findings XTM One read for this destination with its filters on the last run. The read stopped at its limit, so there are at least this many.")
+                    : t_i18n("Open findings XTM One holds that match the filters of this destination on the last run, before the rules of {module}. Not a count of what {module} holds.", { module: name })
+                }
+                testId="ctem-destination-in-scope"
+              />
+              <StatTile
+                label={t_i18n("Findings pushed")}
+                value={run.pushed}
+                info={t_i18n(pushedInfo(module), { module: name })}
+                history={series(history, "pushed")}
+                testId="ctem-destination-pushed"
+              />
               <StatTile
                 label={t_i18n("Findings rejected")}
                 value={run.rejected}
+                info={t_i18n("Findings sent on the last run that {module} refused or did not record.", { module: name })}
                 tone={run.rejected > 0 ? "error" : "neutral"}
                 history={series(history, "rejected")}
                 barTone="var(--color-feedback-error-primary)"
                 testId="ctem-destination-rejected"
               />
-              <StatTile label={t_i18n("Skipped findings")} value={skippedTotal} testId="ctem-destination-skipped-total" />
-              <StatTile label={t_i18n("Findings withdrawn")} value={run.withdrawn} history={series(history, "withdrawn")} barTone="var(--color-feedback-neutral-primary)" testId="ctem-destination-withdrawn" />
+              <StatTile
+                label={t_i18n("Skipped findings")}
+                value={skippedTotal}
+                info={t_i18n("Findings in scope on the last run that were not sent to {module}, by reason in the bar below.", { module: name })}
+                testId="ctem-destination-skipped-total"
+              />
+              <StatTile
+                label={t_i18n("Findings withdrawn")}
+                value={run.withdrawn}
+                info={t_i18n("Findings removed from {module} on the last run: fixed, gone, outside the filters or purged. A partial read withdraws nothing.", { module: name })}
+                history={series(history, "withdrawn")}
+                barTone="var(--color-feedback-neutral-primary)"
+                testId="ctem-destination-withdrawn"
+              />
             </div>
             <SkippedBar skipped={skipped} />
             {!run.error && run.pushed === 0 && typeof run.matched === "number" && (
