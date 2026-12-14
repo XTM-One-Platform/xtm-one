@@ -1,7 +1,10 @@
 name: Security mirror sync
 
-# Keeps the private security mirror XTM-One-Platform/xtm-one-security an exact
-# copy of the public main: every push to main or release tag pushes both there.
+# Keeps the upstream branch of the private security mirror
+# XTM-One-Platform/xtm-one-security an exact copy of the public main: every push
+# to main or release tag pushes both there. The mirror's default branch, main,
+# holds its private workflows only, so the enterprise rulesets, which target the
+# default branch, leave upstream to this push.
 # The push is fast-forward only, so a rejected push flags an anomaly in the
 # mirror (it is never forced); the schedule picks up whatever a push missed.
 #
@@ -49,10 +52,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Push main and the tags (fast-forward only)
+      - name: Push main to upstream and the tags (fast-forward only)
         env:
           TOKEN: ${{ steps.app.outputs.token }}
         run: |
           url="https://x-access-token:${TOKEN}@github.com/XTM-One-Platform/xtm-one-security.git"
-          git push "$url" origin/main:refs/heads/main
+          git push "$url" origin/main:refs/heads/upstream
           git push "$url" --tags

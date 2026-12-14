@@ -1,10 +1,11 @@
 """Workflows started by a push or a schedule do not run in the private mirror.
 
 ``security-mirror-sync.yml`` pushes every commit of ``main`` and every release
-tag to the private mirror ``XTM-One-Platform/xtm-one-security``. A push made
-with an App token starts the mirror's workflows, so every job that can start on
-its own (no ``needs``, or a status function such as ``always()`` that runs it
-after a skipped job) carries a guard on the repository. The usual guard still
+tag to the ``upstream`` branch of the private mirror
+``XTM-One-Platform/xtm-one-security``. A push made with an App token starts the
+mirror's workflows, so every job that can start on its own (no ``needs``, or a
+status function such as ``always()`` that runs it after a skipped job) carries a
+guard on the repository. The usual guard still
 lets a pull request or a manual run use the mirror's CI; the strict one, for the
 workflows that deploy, publish or write outside the repository, never does.
 """
@@ -157,7 +158,7 @@ def test_the_mirror_sync_workflow() -> None:
     assert job.get("environment") == "security-mirror-sync"
     script = "\n".join(str(step.get("run", "")) for step in job["steps"])
     assert f"github.com/{MIRROR}.git" in script
-    assert "origin/main:refs/heads/main" in script and "--tags" in script
+    assert "origin/main:refs/heads/upstream" in script and "--tags" in script
     assert not re.search(r"--force|\s-f\b|\s\+\S", script), "the mirror is updated by fast-forward only"
     for step in job["steps"]:
         uses = str(step.get("uses", ""))
