@@ -5878,7 +5878,8 @@ async def _answerer_is_admin(db: Any, uid: uuid.UUID) -> bool:
 def accepts_risk_option(correlation_key: object, option: dict[str, Any]) -> bool:
     """Whether *option* accepts the risk of a CTEM accept decision keyed *correlation_key* (#5174, #5298). Pure.
 
-    The remediation decision and the dedicated ``ctem.accept_risk`` gate (``ctem_gate_answer.ACCEPT_GATES``).
+    The remediation decision and the dedicated ``ctem.accept_risk`` gate (``ctem_gate_answer.ACCEPT_GATES``);
+    on the dedicated gate every option but a decline, a park or a close is the accept (#5445).
     """
     from app.services import ctem_gate_answer
 
@@ -5886,8 +5887,33 @@ def accepts_risk_option(correlation_key: object, option: dict[str, Any]) -> bool
     return (
         found is not None
         and found[0] in ctem_gate_answer.ACCEPT_GATES
-        and ctem_gate_answer.accepts_risk(option.get("key"), option.get("label"))
+        and ctem_gate_answer.accepts_on_gate(found[0], option.get("key"), option.get("label"))
     )
+
+
+def answered_as_person(uid: object, acting_as: str | None) -> bool:
+    """Whether an answer is the person's own: a user id and no component on their behalf (#5445). Pure.
+
+    A delegated agent answers with the user id of the person it acts for and *acting_as* set
+    (``decision_router.answer_decision``, surface ``delegate``): that answer is not the person's and
+    never records a CTEM acceptance (``ctem_gate_answer.ACCEPT_NEEDS_PERSON``).
+    """
+    return uid is not None and not (acting_as or "").strip()
+
+
+def accepts_as_person(correlation_key: object, *, from_card: bool, by_person: bool) -> bool:
+    """Whether an answer may record a CTEM acceptance given by *by_person* (#5174, #5445). Pure.
+
+    The remediation decision accepts only on its web card, which asks the reason and the review
+    date; the dedicated ``ctem.accept_risk`` gate accepts on every channel that records the answer
+    as the person (inbox, chat card, decision link, ``record_decision_answer``), never as an agent.
+    """
+    from app.services import ctem_gate_answer
+
+    if from_card:
+        return True
+    found = ctem_gate_answer.gate_key(correlation_key)
+    return by_person and found is not None and found[0] == ctem_gate_answer.ACCEPT_RISK_GATE
 
 
 async def answer_work_item(
@@ -5932,7 +5958,8 @@ async def answer_work_item(
     the review date, and moves the case to ``accepted_risk`` (#5174,
     ``ctem_gate_answer.apply_answer``); either missing refuses the answer, nothing written. On the
     dedicated ``ctem.accept_risk`` gate what the person did not send is what the option carries
-    (``ctem_gate_answer.option_acceptance``, #5298): its effect or label, the days it names.
+    (``ctem_gate_answer.option_acceptance``, #5298): its effect or label, the days it names; there
+    any option but a decline, a park or a close accepts, given by a person on any channel (#5445).
 
     Raises :class:`WorkItemNotWaitingError` when the item does not wait for
     a person (not ``needs_human``, or finished) and ``ValueError`` for an
@@ -5987,7 +6014,13 @@ async def answer_work_item(
                 # The option's answer is the typed value (#4794): never recorded without it.
                 raise ValueError(NEEDS_TEXT_MESSAGE)
             key, label = chosen["key"], chosen.get("label") or chosen["key"]
-        accepting = from_card and chosen is not None and accepts_risk_option(item.correlation_key, chosen)
+        accepting = (
+            chosen is not None
+            and accepts_as_person(
+                item.correlation_key, from_card=from_card, by_person=answered_as_person(uid, acting_as)
+            )
+            and accepts_risk_option(item.correlation_key, chosen)
+        )
         accept_reason: str | None = None
         if accepting and chosen is not None:
             from app.services.ctem_gate_answer import check_acceptance, gate_key, option_acceptance
