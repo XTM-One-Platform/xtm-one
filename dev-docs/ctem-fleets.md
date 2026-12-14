@@ -2398,6 +2398,28 @@ that names no repair item (answered before the routing shipped) is routed
 by the scheduler tick (`route_unrouted_answers`, before the kept-answer
 backstop of `human-gates.md`), through the same `route_on_answer`, once.
 
+Who acts on the repair item (#5486): a person, never an agent inbox (no
+work-item trigger of the desk takes the `execution-repair:` prefix, so a
+repair filed open was `not_picked_up` for good). The repair is filed
+`blocked` with `needs_human` and the fault card's recipients
+(`waits_for_user_id`, `waits_for_group_ids`, `user_id`), its `blocked_reason`
+opening with `REPAIR_WAITS_LEAD`, and an attestation ask (`repair_ask`, no
+recommendation): `repaired` or `cannot_repair` (confirmed), with the fault's
+question and the chosen `route` option in its context and the fault in its
+links. A `work_item.needs_human` event is raised after the commit
+(`publish_waiting`), so the recipients get the card within the tick.
+`answer_work_item` hands the answer to `end_repair_on_answer`: `repaired`
+ends the repair done, `cannot_repair` cancelled, and the fault card is given
+back at once (`restore_after_repair`) asking `fixed`, `accept` or `route`;
+after `cannot_repair` it recommends `accept`. The re-run gate stays parked
+until the fault is answered `fixed` or `accept`. Repair items filed before
+the fix (open, no `needs_human`) are carried over by the scheduler tick
+(`give_repairs_an_audience`, after `route_unrouted_answers`): one whose fault
+still waits gets the audience and the card, one whose fault ended is
+cancelled; a repair already waiting for a person is never touched. A `route`
+answered again on a fault whose open repair predates the fix carries it the
+same way.
+
 The weekly report checks each open gap against its live work items (#3764):
 the Coverage Reporter holds the work-item reads only (`builtin_allowed_tools`
 `work_items: [list_work_items, get_work_item]`, `REPORTER_WORK_ITEM_READS`),
