@@ -15283,8 +15283,6 @@
   "Fields not filled, reported by every agent that needs them:": "Fields not filled, reported by every agent that needs them:",
   "Internal": "Internal",
   "Link {name} to its OpenCRQ asset": "Link {name} to its OpenCRQ asset",
-  "Linked to OpenCRQ": "Linked to OpenCRQ",
-  "Not linked to OpenCRQ": "Not linked to OpenCRQ",
   "Loaded hourly rate": "Loaded hourly rate",
   "Model API": "Model API",
   "No AI system yet: the AI security fleet has nothing to test.": "No AI system yet: the AI security fleet has nothing to test.",
@@ -24836,5 +24834,16 @@
   "Shown in the Software tab and on the assets that run it. Left empty, the vendor and the product name it.": "Shown in the Software tab and on the assets that run it. Left empty, the vendor and the product name it.",
   "What kind of software this is, for example Library.": "What kind of software this is, for example Library.",
   "CTEM agents read the type to match vulnerabilities to the right kind of software, and to tell a library from a host's operating system. Left as Application, the software is matched as an application.": "CTEM agents read the type to match vulnerabilities to the right kind of software, and to tell a library from a host's operating system. Left as Application, the software is matched as an application.",
-  "CTEM agents match vulnerabilities on the version. Left empty, no version is matched: every known vulnerability of the product may apply.": "CTEM agents match vulnerabilities on the version. Left empty, no version is matched: every known vulnerability of the product may apply."
+  "CTEM agents match vulnerabilities on the version. Left empty, no version is matched: every known vulnerability of the product may apply.": "CTEM agents match vulnerabilities on the version. Left empty, no version is matched: every known vulnerability of the product may apply.",
+  "OpenCRQ organization": "OpenCRQ organization",
+  "Business value category": "Business value category",
+  "The tenant's only one": "The tenant's only one",
+  "Empty: the tenant's only organization.": "Empty: the tenant's only organization.",
+  "Empty: the tenant's only category.": "Empty: the tenant's only category.",
+  "The OpenCRQ tenant the primary assets are written to, when you have several.": "The OpenCRQ tenant the primary assets are written to, when you have several.",
+  "The OpenCRQ organization a primary asset created by this sync belongs to. Required when the tenant holds several.": "The OpenCRQ organization a primary asset created by this sync belongs to. Required when the tenant holds several.",
+  "The OpenCRQ business value category a primary asset created by this sync gets. Required when the tenant holds several.": "The OpenCRQ business value category a primary asset created by this sync gets. Required when the tenant holds several.",
+  "Linked assets": "Linked assets",
+  "Runs on linked assets": "Runs on linked assets",
+  "No linked asset": "No linked asset"
 }
