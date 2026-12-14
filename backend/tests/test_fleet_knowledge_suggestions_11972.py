@@ -32,6 +32,7 @@ def _agent(name: str) -> SimpleNamespace:
         id=uuid.uuid4(),
         name=name,
         handover_agent_ids=[],
+        deprecated_handover_agent_ids=None,
         handover_types={},
         disable_chat=True,
         knowledge_base_ids=[],

@@ -316,6 +316,9 @@ def test_every_skipped_copy_field_is_identity_ownership_or_activation():
         # notes and the seed's bookkeeping; a copy is never seeded.
         "customer_notes",
         "customer_fields",
+        # Which handovers no longer reach their peer: platform-managed state,
+        # recomputed for the copy's own owner.
+        "deprecated_handover_agent_ids",
     }
     assert set(AGENT_COPY_SKIP_FIELDS) == allowed, (
         "The copy skip list changed. A field only belongs here if it is an "
