@@ -20122,6 +20122,7 @@
   "Done asks for the re-test": "完了で再テストを依頼",
   "Case reopened": "ケースの再オープン",
   "Due date from the SLA": "SLA から期限を設定",
+  "Lead after a breached SLA": "SLA 超過後の猶予",
   "The Jira issue type or the ServiceNow table. Empty: {value}.": "Jira の課題タイプまたは ServiceNow のテーブル。空欄: {value}。",
   "The ServiceNow table each ticket is created in. Empty: {value}.": "各チケットを作成する ServiceNow テーブル。空の場合: {value}。",
   "Priority for {severity} cases": "{severity} ケースの優先度",
@@ -24847,5 +24848,8 @@
   "Set by your organization": "組織で設定",
   "{min} to {max} at a time": "一度に {min}～{max} 件",
   "In seconds, {min} to {max}; 0 = no limit": "秒単位、{min}～{max}。0 = 制限なし",
-  "{min} to {max}, empty = inherited": "{min}～{max}、空欄 = 継承"
+  "{min} to {max}, empty = inherited": "{min}～{max}、空欄 = 継承",
+  "In business days after the ticket is opened, when the case's SLA is already past.": "ケースの SLA がすでに過ぎている場合の、チケット作成からの営業日数。",
+  "On, {count, plural, one {# business day} other {# business days}} after a breached SLA": "オン、SLA 超過時は {count, plural, other {# 営業日}}後",
+  "The due date of a ticket opened once its case's SLA is already past, in business days after the ticket is opened. Example: 2 gives a ticket opened on a Thursday a due date on the next Monday, and its description keeps the original SLA date marked breached. Used by the CTEM case sync on create; an update never moves the due date. 0: due the day it is opened.": "ケースの SLA がすでに過ぎた後に作成されたチケットの期限 (チケット作成からの営業日数)。例: 2 の場合、木曜日に作成されたチケットの期限は翌週の月曜日になり、説明には元の SLA 日付が超過として残ります。CTEM ケース同期が作成時に使用します。更新で期限が動くことはありません。0: 作成した日が期限。"
 }
