@@ -156,10 +156,10 @@ def test_a_refusal_from_the_service_ends_as_a_sentence_before_nothing_was_saved(
 
 
 def test_the_alias_registry_grants_exactly_the_suite():
-    from app.services.builtin_tool_aliases import alias_group, alias_scoped_functions
+    from app.services.builtin_tool_wiring import sub_suite_functions, sub_suite_group
 
-    assert alias_group("roi") == "platform"
-    assert tuple(alias_scoped_functions("roi")) == roi_tools.ROI_FUNCTIONS
+    assert sub_suite_group("roi") == "platform"
+    assert tuple(sub_suite_functions("roi")) == roi_tools.ROI_FUNCTIONS
 
 
 def test_the_catalog_lists_the_roi_functions_in_the_platform_group():

@@ -188,7 +188,9 @@ from app.services.builtin_tool_groups import schema_chars
 #: CTEM orchestrator rewrites the header texts of existing cases, total 512,860 on 13 Dec 2026).
 #: Raised to 513_600 for ``manage_ctem_ticket_behaviors`` (#5258: one ticket behaviour per team, the
 #: ``ticketing`` cases field retired; total 513,535 on 13 Dec 2026 with #5284).
-TOTAL_SCHEMA_CHARS_CEILING = 513_600
+#: Raised to 514_000 for ``find_ctem_case_owner`` and ``owner_group_id`` on the case updates (#5399: an
+#: agent gives a CTEM case to a team, a non-admin operator included; total 513,975 on 14 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 514_000
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity

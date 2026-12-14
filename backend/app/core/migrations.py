@@ -1060,11 +1060,27 @@ _RETRYABLE_DDL_SQLSTATES = frozenset({"55P03", "57014", "40P01"})
 # silently skip on the next boot and the sweeper would seq-scan
 # forever with no surfaced error.  We must explicitly drop the invalid
 # row before re-creating.
+#
+# The probe answers ``indisvalid`` itself: ``True`` (present and valid,
+# the boot issues no DDL and takes no lock on the table), ``False``
+# (invalid leftover, dropped then rebuilt) or no row (missing, built).
+# ``CREATE INDEX IF NOT EXISTS`` takes its SHARE lock on the table BEFORE
+# it checks the index exists, so issuing it on every boot queued behind
+# the previous pods' open writes while holding the migration lock.
 _KB_DOCUMENT_STATUS_UPDATED_AT_INDEX_INVALID_CHECK_SQL = (
-    "SELECT 1 FROM pg_index i "
+    "SELECT i.indisvalid FROM pg_index i "
     "JOIN pg_class c ON c.oid = i.indexrelid "
-    "WHERE c.relname = :index_name AND NOT i.indisvalid"
+    "JOIN pg_namespace n ON n.oid = c.relnamespace "
+    "WHERE c.relname = :index_name "
+    "AND n.nspname = ANY(current_schemas(false))"
 )
+
+# Session-level on the AUTOCOMMIT index connection, set only when a drop
+# or a build is needed and reset after: a blocked DDL gives up its slot
+# at the head of the lock queue (55P03) and is retried with the Phase A
+# backoff instead of stalling every writer of the table.
+_INDEX_DDL_SET_LOCK_TIMEOUT_SQL = f"SET lock_timeout = '{_PHASE_A_LOCK_TIMEOUT_MS}ms'"
+_INDEX_DDL_RESET_LOCK_TIMEOUT_SQL = "RESET lock_timeout"
 
 # Plain ``DROP INDEX`` — NOT ``CONCURRENTLY`` — for the same
 # advisory-lock deadlock reason as the create path above.
@@ -1461,8 +1477,10 @@ async def _ensure_schema_extras() -> None:
       where the function definition just got refreshed; running this on
       an existing install drops the prior trigger and re-creates it
       bound to the (functionally identical) replaced function.
-    * ``CREATE INDEX IF NOT EXISTS`` is a fast no-op when the index
-      already exists.
+    * A present and valid index is skipped on a catalog probe, with no
+      DDL: ``CREATE INDEX IF NOT EXISTS`` locks the table before it
+      checks existence. A missing one is built under ``lock_timeout``
+      with the Phase A retry.
     * The live-safe NOT NULL sequence (CHECK NOT VALID → VALIDATE →
       SET NOT NULL → DROP CHECK) is short-circuited up front when the
       column is already NOT NULL (the common case after every boot
@@ -1611,21 +1629,52 @@ async def _ensure_schema_extras() -> None:
             # sweeper index and the ``(knowledge_base_id, status)`` count
             # index — so a single SET statement_timeout=0 covers both
             # and we don't open a second connection (one AUTOCOMMIT flip).
-            for index_name, create_sql, drop_sql in _KB_DOCUMENT_CONCURRENT_INDEXES:
-                invalid_row = await autocommit_conn.execute(
-                    text(_KB_DOCUMENT_STATUS_UPDATED_AT_INDEX_INVALID_CHECK_SQL),
-                    {"index_name": index_name},
-                )
-                if invalid_row.scalar() is not None:
-                    logger.warning(
-                        "Detected invalid %s from prior failed bootstrap — "
-                        "dropping before re-creating so "
-                        "``CREATE INDEX IF NOT EXISTS`` does not silently skip.",
-                        index_name,
-                    )
-                    await autocommit_conn.execute(text(drop_sql))
-
-                await autocommit_conn.execute(text(create_sql))
+            lock_timeout_set = False
+            try:
+                for index_name, create_sql, drop_sql in _KB_DOCUMENT_CONCURRENT_INDEXES:
+                    for attempt in range(1, _PHASE_A_MAX_ATTEMPTS + 1):
+                        state = (
+                            await autocommit_conn.execute(
+                                text(_KB_DOCUMENT_STATUS_UPDATED_AT_INDEX_INVALID_CHECK_SQL),
+                                {"index_name": index_name},
+                            )
+                        ).scalar()
+                        if state is True:
+                            # Present and valid: no DDL, no lock on the table.
+                            break
+                        if not lock_timeout_set:
+                            await autocommit_conn.execute(text(_INDEX_DDL_SET_LOCK_TIMEOUT_SQL))
+                            lock_timeout_set = True
+                        try:
+                            if state is not None:
+                                logger.warning(
+                                    "Detected invalid %s from prior failed bootstrap — "
+                                    "dropping before re-creating so "
+                                    "``CREATE INDEX IF NOT EXISTS`` does not silently skip.",
+                                    index_name,
+                                )
+                                await autocommit_conn.execute(text(drop_sql))
+                            await autocommit_conn.execute(text(create_sql))
+                            break
+                        except Exception as exc:
+                            if not _is_retryable_ddl_lock_error(exc) or attempt >= _PHASE_A_MAX_ATTEMPTS:
+                                raise
+                            delay = min(
+                                _PHASE_A_RETRY_BASE_DELAY * (2 ** (attempt - 1)),
+                                _PHASE_A_RETRY_MAX_DELAY,
+                            )
+                            logger.warning(
+                                "Building %s hit lock contention (attempt %d/%d): %s — retrying in %.1fs",
+                                index_name,
+                                attempt,
+                                _PHASE_A_MAX_ATTEMPTS,
+                                format_exception_message(exc),
+                                delay,
+                            )
+                            await asyncio.sleep(delay)
+            finally:
+                if lock_timeout_set:
+                    await autocommit_conn.execute(text(_INDEX_DDL_RESET_LOCK_TIMEOUT_SQL))
     except Exception as exc:
         logger.error(
             "Failed to ensure knowledge_documents concurrent indexes "

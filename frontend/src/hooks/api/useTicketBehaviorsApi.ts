@@ -30,6 +30,8 @@ export interface TicketBehavior {
   sync: Partial<TicketingSync>;
   /** Whether this behaviour opens tickets (an integration is set). */
   configured: boolean;
+  /** The default assignee's display name read through the integration (#5394); null: none set or not resolved. */
+  assignee_name?: string | null;
   revision: number;
   updated_at: string | null;
 }

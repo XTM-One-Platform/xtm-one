@@ -605,17 +605,17 @@ def test_frontend_studio_picker_offers_only_agents_that_carry_the_deck_tool():
     shared = _read("src/hooks/useToolAgents.ts")
     pure = _read("src/lib/tool-agents.ts")
     # The list itself is filtered - not a badge on an unfiltered list. The
-    # filter goes through ``carriesJob`` so an agent storing a
-    # [DEPRECATED] former id of a merged group still counts.
+    # filter goes through ``carriesJob``: the group, and its allow list when
+    # it has one (#5257: stored ids are group ids, no former id is read).
     assert re.search(
         r"\.filter\(\(a\) => a\.enabled && !a\.disable_chat && "
-        r"carriesJob\(a\.builtin_tool_ids, a\.builtin_allowed_tools, job, aliases\)\)",
+        r"carriesJob\(a\.builtin_tool_ids, a\.builtin_allowed_tools, job\)\)",
         pure,
     )
     # The General Assistant follows general_chat's precedence: the user's own
     # override, else the platform configuration - and a General Assistant linked
     # to an agent is that agent (offered on its own merits, not twice).
-    assert "carriesJob(user?.ga_builtin_tool_ids ?? gaConfig?.builtin_tool_ids ?? [], null, suite, aliases)" in shared
+    assert "carriesJob(user?.ga_builtin_tool_ids ?? gaConfig?.builtin_tool_ids ?? [], null, suite)" in shared
     assert "!linkedAgentId &&" in shared
     assert "none: toolAgents.length === 0 && !generalAssistantOffered" in shared
     # The rail's picker is the panel's, fed by the web chat's agent list under

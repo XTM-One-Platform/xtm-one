@@ -205,6 +205,7 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
     async def _inventory() -> str:
         from app.core.database import async_session
         from app.services.inventory import asset_records as records
+        from app.services.inventory import query as inventory_query
         from app.services.inventory import sync as osync
         from app.services.organization import profile as oc
 
@@ -215,6 +216,12 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
                     return stop
                 sizes = await oc.agent_list_counts(db, primary.id) or {}
                 facets = await records.counts(db, primary.id)
+                # #5424: the breakdowns count distinct assets, as aggregate_inventory does, so they
+                # sum to `assets`; the per-record facets keep explicit *_records names.
+                breakdowns = await inventory_query.asset_breakdowns(db, primary.id)
+                if not breakdowns.get("category"):
+                    # No merged asset yet: `assets` is the record count, so the record facets match it.
+                    breakdowns = facets
                 syncs = [
                     {
                         "id": str(s.id),
@@ -232,9 +239,13 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
                     "asset_records": int(facets.get("total") or 0),
                     "asset_groups": int(sizes.get("asset_groups") or 0),
                     "software": int(sizes.get("software") or 0),
-                    "by_category": facets.get("category") or {},
-                    "by_criticality": facets.get("criticality") or {},
-                    "by_internet_facing": facets.get("internet_facing") or {},
+                    "by_category": breakdowns.get("category") or {},
+                    "by_criticality": breakdowns.get("criticality") or {},
+                    "by_internet_facing": breakdowns.get("internet_facing") or {},
+                    "by_category_records": facets.get("category") or {},
+                    "note": "by_category, by_criticality and by_internet_facing count distinct assets (each "
+                    "sums to assets); asset_records and by_category_records count source records (an asset "
+                    "seen by two sources counts twice).",
                     "syncs": syncs,
                     "next": "search_assets, get_asset, search_software, find_assets_running read the rows.",
                 }

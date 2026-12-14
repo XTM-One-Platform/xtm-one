@@ -116,7 +116,7 @@ def test_the_executor_rereads_a_coalesced_payload_under_the_row_lock_before_it_s
     source = inspect.getsource(assignment_engine.execute_assignment_run)
     reread = source.index("select(AssignmentRun.trigger_payload)")
     assert "event_coalescing.context_key(" in source[reread - 400 : reread]
-    assert "with_for_update()" in source[reread : reread + 200]
+    assert "with_for_update(key_share=True)" in source[reread : reread + 200]
     assert reread < source.index('run.status = "running"')
 
 
@@ -179,4 +179,4 @@ def test_the_fold_targets_a_waiting_run_of_the_same_assignment_and_key_under_a_r
     assert "AssignmentRun.status.in_(event_coalescing.FOLDABLE_STATUSES)" in source
     assert "AssignmentRun.assignment_id == assignment.id" in source
     assert "event_coalescing.CONTEXT_KEY" in source
-    assert "with_for_update()" in source
+    assert "with_for_update(key_share=True)" in source

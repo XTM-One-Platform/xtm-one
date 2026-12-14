@@ -40,6 +40,7 @@ from app.core.config import settings
 from app.core.feature_flags import FeatureFlag
 from app.models.agent_skill import INTERNAL_SKILL_TAG
 from app.models.general_assistant_config import DEFAULT_GA_BUILTIN_TOOL_IDS, DEFAULT_MAX_ITERATIONS
+from app.services.builtin_tool_wiring import seed_selection
 from app.services.builtin_tools.ctem_settings import INVENTORY_SUMMARY_TOOL
 from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
 
@@ -464,7 +465,7 @@ _STAGE_DEFS: list[dict] = [
         "name": "CTEM Prioritization Analyst",
         "icon": "Target",
         "focus": "whether attention is focused on what matters most",
-        "cyber": "which exposures to fix FIRST: weigh known-exploited (CISA KEV) and high-EPSS CVEs, indicator sightings (threats actually observed vs merely theoretical) and Priority Intelligence Requirements, and judge each against the organization's software inventory (search_software, find_assets_running) - a critical CVE in software they don't run is not a priority",
+        "cyber": "which exposures to fix FIRST: weigh known-exploited (CISA KEV) and high-EPSS CVEs, indicator sightings (threats actually observed vs merely theoretical) and Priority Intelligence Requirements, and judge each against the organization's software inventory (search_software, then find_assets_running to confirm a zero) - a critical CVE in software they don't run is not a priority, and a name-search zero alone does not prove they don't run it",
         "fimi": "attribution focus - the share of channels attributed to a threat actor, narratives targeting imminent high-stakes events, and amplification",
         "fraud": "containment - live phishing infrastructure, leaked card/credential volume, and how much fraud is neutralized vs. still active",
     },
@@ -542,6 +543,39 @@ _DISCOVERY_PASSES_PROMPT = (
     "text, never as no data."
 )
 
+
+# A name-only search_software zero is not proof a CVE's product is absent, an
+# unresolved CPE is not a blocker, and a CVE with an open case is never
+# de-prioritised (#5405): the prioritization analyst confirms with
+# find_assets_running and reads the open cases before excluding a CVE.
+_PRIORITIZATION_RULE = (
+    "7. Absence needs proof. A search_software zero by name alone never means "
+    "a tracked CVE's product is absent: before writing that the organization "
+    "does not run it, call find_assets_running with the product (and the "
+    "vendor, or the cpe when known). When find_assets_running was not run, or "
+    "it disagrees with the name search, the product is unknown, never absent. "
+    "These confirmation calls are exempt from the light-run limit of rule 2.\n"
+    "8. An unresolved CPE is a caveat, never the headline and never a blocker: "
+    "find_assets_running matches by product and version without a CPE. Write "
+    "the unresolved CPE count in `caveats` and keep ranking the CVEs.\n"
+    "9. Before recommending to de-prioritise, defer or exclude a CVE, read its "
+    "open cases with list_ctem_cases; never recommend de-prioritising a CVE "
+    "that has an open case, which proves the exposure is live.\n"
+    "10. The recommended_action names a sync or connector as the fix only when "
+    "that sync's own configuration does that work (a security-tool software "
+    "sync is not a CPE resolver).\n"
+)
+_PRIORITIZATION_PROMPT = (
+    " A search_software zero by name is not absence: confirm with "
+    "find_assets_running by product (and vendor, or cpe) before saying a "
+    "product is not run; unconfirmed or disagreeing reads are unknown, never "
+    "absent. An unresolved CPE goes to `caveats`, never the headline or a "
+    "blocker. Read the open cases (list_ctem_cases) before recommending to "
+    "de-prioritise or exclude a CVE, and never de-prioritise a CVE with an "
+    "open case. Name a sync or connector as the fix only when its own "
+    "configuration does that work."
+)
+
 #: The functions each stage analyst holds, per tile (#2936, #4880, #5222): every
 #: stage reads its previous assessment (``ctem`` tile); discovery also reads the
 #: attack surface passes, a function of the ``signals`` tile since #5222.
@@ -549,6 +583,11 @@ _STAGE_ASSESSMENT_READ = "get_ctem_stage_assessment"
 _STAGE_PASSES_READ = "list_ctem_attack_surface_passes"
 _STAGE_SIGNALS_TOOLS: dict[str, tuple[str, ...]] = {
     "discovery": (_STAGE_PASSES_READ,),
+}
+#: The ``ctem`` reads a stage holds beside its previous assessment: the
+#: prioritization analyst reads the open cases before excluding a CVE (#5405).
+_STAGE_CTEM_EXTRA_READS: dict[str, tuple[str, ...]] = {
+    "prioritization": ("list_ctem_cases",),
 }
 
 
@@ -561,7 +600,7 @@ def _stage_tool_ids(d: dict) -> list[str]:
 def _stage_allowed_tools(d: dict) -> dict[str, list[str]]:
     """The allowlist per tile seeded on the analyst of stage *d* (#5222); the inventory reads, no write (#5331)."""
     allowed: dict[str, list[str]] = {
-        "ctem": [_STAGE_ASSESSMENT_READ],
+        "ctem": [_STAGE_ASSESSMENT_READ, *_STAGE_CTEM_EXTRA_READS.get(d["key"], ())],
         "inventory": [*INVENTORY_QUERY_TOOLS, INVENTORY_SUMMARY_TOOL],
     }
     if d["key"] in _STAGE_SIGNALS_TOOLS:
@@ -599,7 +638,8 @@ def _stage_persona(d: dict) -> str:
         f"   - fraud: {d['fraud']}.\n"
         "2. Make a SMALL number of focused tool calls (count / aggregation / "
         "distribution queries over raw enumeration) - this runs weekly per user "
-        "and must stay light. The data is already scoped to this user's "
+        "and must stay light; a check a numbered rule below requires is never "
+        "skipped to save a call. The data is already scoped to this user's "
         "permissions; report only what the tools return.\n"
         "3. Compute the 1-3 metrics that matter for this stage, a posture read "
         "(score_read), and ONE concrete recommended action. Ground every number "
@@ -618,6 +658,7 @@ def _stage_persona(d: dict) -> str:
         "and never a recommendation to connect it.\n"
         + (_SUSPECT_ZERO_RULE if d["key"] == "validation" else "")
         + (_DISCOVERY_PASSES_RULE if d["key"] == "discovery" else "")
+        + (_PRIORITIZATION_RULE if d["key"] == "prioritization" else "")
         + "\n"
         "Lead with what the organization HAS: the headline and the start of the "
         "assessment must surface the strongest finding from the CONNECTED "
@@ -664,6 +705,7 @@ def _stage_prompt(d: dict) -> str:
         "the headline or the assessment equals the number of items listed."
         + (_SUSPECT_ZERO_PROMPT if d["key"] == "validation" else "")
         + (_DISCOVERY_PASSES_PROMPT if d["key"] == "discovery" else "")
+        + (_PRIORITIZATION_PROMPT if d["key"] == "prioritization" else "")
         + " Output only the JSON object. "
         + _STAGE_STORED_RULE
     )
@@ -775,7 +817,7 @@ _STAGE_ASSIGNMENTS: list[dict] = [
 #: specialist, and the assistant ``global.assistant`` resolves to on each
 #: vertical - what the embedded chat of OpenCTI, OpenAEV and OpenCRQ talks to.
 #: Each turns the data it reads into a report, a deck or a video out of the box:
-#: it carries :data:`DEFAULT_ASSISTANT_MEDIA_TOOL_IDS`, and the skills that
+#: it carries :data:`DEFAULT_ASSISTANT_MEDIA_GROUPS`, and the skills that
 #: teach those tools are bound to these slugs (``BUILTIN_SKILLS``).
 DEFAULT_ASSISTANT_SLUGS: tuple[str, ...] = (
     "ctem-assistant",
@@ -787,16 +829,15 @@ DEFAULT_ASSISTANT_SLUGS: tuple[str, ...] = (
 )
 
 #: What a default assistant makes from data: files, images, reports, decks and
-#: videos, and the template lookup that dresses them in the brand. Both former
-#: ids of ``files`` are named, so the seed stores that group unscoped (#2327).
-DEFAULT_ASSISTANT_MEDIA_TOOL_IDS: tuple[str, ...] = (
-    "generate_file",
-    "generate_image",
+#: videos (whole groups; ``files`` unscoped, #2327), and the template lookup
+#: that dresses them in the brand (the ``template_search`` sub-suite of ``design``).
+DEFAULT_ASSISTANT_MEDIA_GROUPS: tuple[str, ...] = (
+    "files",
     "generate_report",
     "generate_presentation",
-    "template_search",
     "video_studio",
 )
+DEFAULT_ASSISTANT_MEDIA_SUB_SUITES: tuple[str, ...] = ("template_search",)
 
 #: What every default assistant builds the platform with, in place: agents,
 #: assignments, skills and knowledge bases (``agent_builder``) and fleets with
@@ -805,7 +846,16 @@ DEFAULT_ASSISTANT_MEDIA_TOOL_IDS: tuple[str, ...] = (
 #: is answered there, never transferred. The administrator-only functions are
 #: wired for an administrator alone (``caller_may_run``); an A2A partner's task
 #: gets the read half only (``agent_chat._platform_builder_actor``).
-DEFAULT_ASSISTANT_PLATFORM_TOOL_IDS: tuple[str, ...] = ("agent_builder", "fleets")
+DEFAULT_ASSISTANT_PLATFORM_SUB_SUITES: tuple[str, ...] = ("agent_builder", "fleets")
+
+
+def default_assistant_tools(*groups: str, sub_suites: tuple[str, ...] = ()) -> dict:
+    """A default assistant's built-in selection in current group ids (``seed_selection``):
+    *groups* and *sub_suites*, the web reader, the platform builder and the media tools."""
+    return seed_selection(
+        (*groups, *DEFAULT_ASSISTANT_MEDIA_GROUPS),
+        sub_suites=("web_fetch", *sub_suites, *DEFAULT_ASSISTANT_PLATFORM_SUB_SUITES, *DEFAULT_ASSISTANT_MEDIA_SUB_SUITES),
+    )
 
 #: The skills every default assistant carries (#12343): the fleet practices and
 #: the fleet health advisory (until now an orchestrator's alone) and the craft
@@ -890,7 +940,7 @@ BUILTIN_AGENTS: list[dict] = [
             "opencrq-assistant": "transfer",
             "ctem-assistant": "transfer",
         },
-        "builtin_tool_ids": ["web_fetch", *DEFAULT_ASSISTANT_PLATFORM_TOOL_IDS, *DEFAULT_ASSISTANT_MEDIA_TOOL_IDS],
+        **default_assistant_tools(),
         "integration_template_bindings": [],
         "supported_intents": {
             "global.assistant": 1,
@@ -986,7 +1036,7 @@ BUILTIN_AGENTS: list[dict] = [
         "disable_chat": True,
         "max_iterations": 100,
         "tags": ["builtin", "opencti"],
-        "builtin_tool_ids": ["web_fetch"],
+        **seed_selection(sub_suites=("web_fetch",)),
         "integration_template_bindings": ["opencti"],
         # Delegated by the Threat Hunt Creator: converts rules, never changes a
         # platform setting (#2660).
@@ -1018,8 +1068,7 @@ BUILTIN_AGENTS: list[dict] = [
             "ctem-assistant": "transfer",
         },
         # The inventory reads the persona cites (search_software), no write (#5222).
-        "builtin_tool_ids": ["web_fetch", "inventory"],
-        "builtin_allowed_tools": {"inventory": list(INVENTORY_QUERY_TOOLS)},
+        **seed_selection(sub_suites=("web_fetch",), allowed={"inventory": list(INVENTORY_QUERY_TOOLS)}),
         "integration_template_bindings": ["opencti"],
         # A hunt package is knowledge, staged in a draft for review; a platform
         # setting (vocabulary, entity setting, workflow status, decay, retention,
@@ -1060,7 +1109,7 @@ BUILTIN_AGENTS: list[dict] = [
             "ctem-assistant": "transfer",
             "xtm-one-assistant": "transfer",
         },
-        "builtin_tool_ids": ["web_fetch", *DEFAULT_ASSISTANT_PLATFORM_TOOL_IDS, *DEFAULT_ASSISTANT_MEDIA_TOOL_IDS],
+        **default_assistant_tools(),
         "integration_template_bindings": ["opencti"],
         "supported_intents": {
             "global.assistant": {"cti": 5},
@@ -1106,13 +1155,7 @@ BUILTIN_AGENTS: list[dict] = [
             "ctem-assistant": "transfer",
             "fimi-infrastructure-investigator": "consult",
         },
-        "builtin_tool_ids": [
-            "fimi_analytics",
-            "web_fetch",
-            "workset",
-            *DEFAULT_ASSISTANT_PLATFORM_TOOL_IDS,
-            *DEFAULT_ASSISTANT_MEDIA_TOOL_IDS,
-        ],
+        **default_assistant_tools(sub_suites=("fimi_analytics", "workset")),
         "integration_template_bindings": ["opencti"],
         # The workset holds what a large source read returns (``to_workset``),
         # one corpus per conversation and per user: a company-managed agent's
@@ -1166,7 +1209,7 @@ BUILTIN_AGENTS: list[dict] = [
         "memory_medium_term_enabled": False,
         "memory_persistent_enabled": False,
         "memory_user_enabled": False,
-        "builtin_tool_ids": ["stix_bundle_validator"],
+        **seed_selection(sub_suites=("stix_bundle_validator",)),
         "integration_template_bindings": ["opencti"],
         # Scoped to the fimi vertical; the generic ``cti-stix-transformer``
         # stays bound to cti, so a playbook resolves the transformer that
@@ -1194,7 +1237,7 @@ BUILTIN_AGENTS: list[dict] = [
         "disable_chat": True,
         "max_iterations": 100,
         "tags": ["builtin", "opencti", "fimi", "infrastructure"],
-        "builtin_tool_ids": ["web_fetch"],
+        **seed_selection(sub_suites=("web_fetch",)),
         "integration_template_bindings": ["opencti"],
         # Stateless like the analyst it serves: every pivot is read again.
         "memory_short_term_enabled": False,
@@ -1380,7 +1423,7 @@ BUILTIN_AGENTS: list[dict] = [
         # The orchestrator coordinates a durable run: shared-state blackboard for
         # evolving attack state and the work-item queue for the target/technique
         # backlog. web_fetch/generate_file support recon and the case-file report.
-        "builtin_tool_ids": ["shared_state", "work_items", "web_fetch", "generate_file"],
+        **seed_selection(sub_suites=("shared_state", "work_items", "web_fetch", "generate_file")),
         "integration_template_bindings": ["openaev"],
         # Hard gate: an autonomous attack-path run must build EVERY technique as a
         # chained workflow step via author_openaev_attack_path_step, which runs it
@@ -1517,7 +1560,7 @@ BUILTIN_AGENTS: list[dict] = [
             "ctem-assistant": "transfer",
             "xtm-one-assistant": "transfer",
         },
-        "builtin_tool_ids": ["web_fetch", *DEFAULT_ASSISTANT_PLATFORM_TOOL_IDS, *DEFAULT_ASSISTANT_MEDIA_TOOL_IDS],
+        **default_assistant_tools(),
         "integration_template_bindings": ["openaev"],
         "supported_intents": {
             "global.assistant": {"aev": 5},
@@ -1557,7 +1600,7 @@ BUILTIN_AGENTS: list[dict] = [
             "ctem-assistant": "transfer",
             "xtm-one-assistant": "transfer",
         },
-        "builtin_tool_ids": ["web_fetch", *DEFAULT_ASSISTANT_PLATFORM_TOOL_IDS, *DEFAULT_ASSISTANT_MEDIA_TOOL_IDS],
+        **default_assistant_tools(),
         "integration_template_bindings": ["opencrq"],
         "supported_intents": {
             "global.assistant": {"crq": 5},
@@ -1909,7 +1952,7 @@ BUILTIN_AGENTS: list[dict] = [
         "memory_persistent_enabled": False,
         "memory_user_enabled": False,
         "temperature": 0.0,
-        "builtin_tool_ids": ["stix_bundle_validator"],
+        **seed_selection(sub_suites=("stix_bundle_validator",)),
         "integration_template_bindings": ["opencti"],
         "supported_intents": {"cti.stix_harvester": {"cti": 5}},
         # When stix_bundle_validator returns valid=true, return the bundle
@@ -1988,7 +2031,7 @@ BUILTIN_AGENTS: list[dict] = [
         "memory_medium_term_enabled": False,
         "memory_persistent_enabled": False,
         "memory_user_enabled": False,
-        "builtin_tool_ids": ["stix_bundle_validator"],
+        **seed_selection(sub_suites=("stix_bundle_validator",)),
         "integration_template_bindings": ["opencti"],
         "supported_intents": {"cti.stix_transformer": {"cti": 0}},
         # Patch output mode: the input bundle is ``$input`` and the agent
@@ -2257,11 +2300,7 @@ BUILTIN_AGENTS: list[dict] = [
         # single turn without the agent running out mid-preview.
         "max_iterations": 100,
         "tags": ["builtin", "templates", "presentation", "design"],
-        "builtin_tool_ids": [
-            "template_search",
-            "template_authoring",
-            "generate_presentation",
-        ],
+        **seed_selection(("generate_presentation",), sub_suites=("template_search", "template_authoring")),
         "integration_template_bindings": [],
         # No intent binding: this agent is chosen deliberately, never routed to.
         # "make me a deck" is generate_presentation's job on whatever agent the
@@ -2295,13 +2334,7 @@ BUILTIN_AGENTS: list[dict] = [
         # (capture, measure, fix, regenerate) — each round is four calls.
         "max_iterations": 100,
         "tags": ["builtin", "templates", "presentation", "import"],
-        "builtin_tool_ids": [
-            "document_vision",
-            "generate_file",
-            "template_search",
-            "template_authoring",
-            "generate_presentation",
-        ],
+        **seed_selection(("design", "generate_presentation"), sub_suites=("generate_file",)),
         "integration_template_bindings": [],
         # Chosen deliberately, never routed to: an uploaded PDF is not by itself
         # a request to build a template out of it.
@@ -2333,7 +2366,7 @@ BUILTIN_AGENTS: list[dict] = [
         "tags": ["builtin", "opencti", "cti", "decay"],
         "handover_agent_slugs": ["indicator-decay-judge"],
         "handover_type_slugs": {"indicator-decay-judge": "consult"},
-        "builtin_tool_ids": ["workset"],
+        **seed_selection(sub_suites=("workset",)),
         "integration_template_bindings": ["opencti"],
         # Stateless between runs: the workset is the record, not memory.
         "memory_short_term_enabled": False,
@@ -2404,7 +2437,7 @@ BUILTIN_AGENTS: list[dict] = [
             "ctem-risk-quantifier": "delegate",
             "ctem-remediation-coordinator": "delegate",
         },
-        "builtin_tool_ids": ["shared_state", "work_items"],
+        **seed_selection(sub_suites=("shared_state", "work_items")),
         "integration_template_bindings": ["opencti", "openaev", "opencrq"],
         # A company-managed CTEM seed keeps no per-user memory (#1837).
         "memory_user_enabled": False,
@@ -2527,7 +2560,7 @@ CTEM_FLEET_AGENTS: list[dict] = [
         # (ctem:f1:<id> work items, needs_human for every environment write).
         # The CTEM tiles (signals, inventory and findings, cases) are bound
         # unscoped to every CTEM fleet member below (#5222).
-        "builtin_tool_ids": ["shared_state", "work_items", "generate_file"],
+        **seed_selection(sub_suites=("shared_state", "work_items", "generate_file")),
         # EDR and device-management coverage and protection state (onboarding,
         # health, antivirus status: #2863) are read from the organization inventory
         # those sources sync into (#2354), never through a template binding here:
@@ -2710,7 +2743,7 @@ BUILTIN_AGENTS.append(
         # shared_state: the refresh debounce and the fleets' counters
         # (``ctem:fN:state``); ctem: the CTEM cases the board report counts
         # (#1832), within the acting person's CTEM right (one CTEM group, #2443).
-        "builtin_tool_ids": ["shared_state", "ctem"],
+        **seed_selection(("ctem",), sub_suites=("shared_state",)),
         "integration_template_bindings": ["opencti", "openaev", "opencrq"],
         "memory_short_term_enabled": True,
         "memory_medium_term_enabled": False,
@@ -5357,19 +5390,6 @@ BUILTIN_SKILLS: list[dict] = [
         "platform_targets": ["xtm_one", "dev"],
     },
 ]
-
-#: Built-in skill slugs renamed in place: former slug -> current slug. The seed
-#: adopts a row still tagged ``slug:<former>`` under the current slug (same row,
-#: same id, so every agent's ``skill_ids`` keeps pointing at it) instead of
-#: deleting it as stale and inserting a new one. Platform Health S1 (#101).
-RENAMED_BUILTIN_SKILL_SLUGS: dict[str, str] = {
-    "concierge-quality-analyst": "health-quality-analyst",
-    "concierge-experimenter": "health-experimenter",
-    "concierge-flow-lab": "health-flow-lab",
-    # #1943: the OpenCTI playbook's row becomes the one module checks skill (its id and
-    # history kept); the OpenAEV and OpenCRQ rows are deleted as stale.
-    "health-opencti-checks": "health-module-checks",
-}
 
 # The CTI skills (cti-skills pack, Liberty91, MIT), shipped in XTM One mode.
 BUILTIN_SKILLS.extend(CTI_SKILLS)

@@ -2090,7 +2090,7 @@ async def _cancel_child_run(
     from app.models.assignment import AssignmentRun
 
     child_run = (
-        await db.execute(select(AssignmentRun).where(AssignmentRun.id == run_uuid).with_for_update())
+        await db.execute(select(AssignmentRun).where(AssignmentRun.id == run_uuid).with_for_update(key_share=True))
     ).scalar_one_or_none()
     if child_run is None or child_run.status not in _CHILD_RUN_LIVE_STATUSES:
         return False
@@ -3865,7 +3865,7 @@ async def _fail_orphaned_task(
 
     run = (
         await db.execute(
-            select(AssignmentRun).where(AssignmentRun.id == run_uuid).with_for_update()
+            select(AssignmentRun).where(AssignmentRun.id == run_uuid).with_for_update(key_share=True)
         )
     ).scalar_one_or_none()
     if run is not None and run.status in (

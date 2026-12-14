@@ -5891,6 +5891,7 @@ def test_xtm_one_entry_point_carries_the_deck_tools_the_general_assistant_ships_
     ctem = next(a for a in BUILTIN_AGENTS if a["slug"] == "ctem-assistant")
     missing = [t for t in DEFAULT_GA_BUILTIN_TOOL_IDS if t not in ctem["builtin_tool_ids"]]
     assert not missing, f"ctem-assistant lacks the GA's default tools: {missing!r}"
-    assert "agent_builder" in ctem["builtin_tool_ids"]
+    # #5257: current group ids (the builder rides platform, the template reads ride design).
+    assert "platform" in ctem["builtin_tool_ids"]
     assert "generate_presentation" in ctem["builtin_tool_ids"]
-    assert "template_search" in ctem["builtin_tool_ids"]
+    assert "design" in ctem["builtin_tool_ids"]

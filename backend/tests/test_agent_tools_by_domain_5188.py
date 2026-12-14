@@ -14,7 +14,6 @@ from pathlib import Path
 
 import pytest
 
-from app.services.builtin_tool_aliases import RENAMED_BUILTIN_FUNCTIONS, current_function_name
 from app.services.builtin_tools import organization as read_mod
 from app.services.builtin_tools import organization_write as write_mod
 
@@ -45,8 +44,9 @@ def _migration():
 
 @pytest.mark.parametrize("former", sorted(_FORMER_TO_CURRENT))
 def test_a_former_name_is_no_longer_mapped(former: str) -> None:
-    assert former not in RENAMED_BUILTIN_FUNCTIONS
-    assert current_function_name(former) == former
+    # #5257: the runtime alias module is gone; nothing maps a former name.
+    assert importlib.util.find_spec("app.services.builtin_tool_aliases") is None
+    assert former != _FORMER_TO_CURRENT[former]
 
 
 def test_no_definition_answers_a_former_name() -> None:

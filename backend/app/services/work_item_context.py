@@ -512,7 +512,6 @@ class _Lookup:
             "agents": [self.agent(t) for t in impact["targets"]],
             "kind": impact.get("kind"),
             "instructions": impact.get("instructions"),
-            "inferred": bool(impact.get("inferred")),
         }
 
     def _origin(self, item: dict) -> dict:

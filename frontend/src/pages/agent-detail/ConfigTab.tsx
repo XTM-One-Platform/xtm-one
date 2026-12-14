@@ -128,7 +128,7 @@ export function ConfigTab({
   const { toast } = useToast();
   const { user, isAdmin } = useAuth();
   const [confirmSharingElement, confirmSharing] = useCredentialSharingConfirm();
-  const { describe: describeBuiltinTool, carries: carriesBuiltin, canonicalIds: canonicalBuiltinIds } = useBuiltinTools();
+  const { describe: describeBuiltinTool, carries: carriesBuiltin } = useBuiltinTools();
   const isXtmOne = useIsXtmOne();
   const isShared = isEntityShared(agent, user?.id);
   // Each picker offers the viewer's library set plus what the agent is already
@@ -1072,8 +1072,7 @@ export function ConfigTab({
     setEditingMcp(false); setMcpSearch("");
   };
   const startEditingBuiltinTools = () => {
-    // A [DEPRECATED] former id edits as its group card.
-    setBuiltinToolIds(canonicalBuiltinIds(agent.builtin_tool_ids));
+    setBuiltinToolIds(agent.builtin_tool_ids || []);
     setBuiltinAllowed(agent.builtin_allowed_tools || {});
     setWorkItemOwnerIds(agent.work_item_owner_agent_ids || []);
     setTraceSupervisionTargetIds(agent.trace_supervision_target_agent_ids || []);

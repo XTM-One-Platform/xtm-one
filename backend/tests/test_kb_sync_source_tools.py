@@ -20,7 +20,7 @@ from fastapi import HTTPException
 from app.api.v1 import knowledge_bases as kb_api
 from app.api.v1 import mcp_xtm
 from app.services import kb_sync
-from app.services.builtin_tool_aliases import alias_scoped_functions
+from app.services.builtin_tool_wiring import sub_suite_functions
 from app.services.builtin_tools import kb_sync_sources as tools
 from app.services.tool_classification import infer_tool_type
 
@@ -305,7 +305,7 @@ def test_the_read_is_a_read_and_the_writes_are_not():
 def test_the_agent_builder_offers_and_registers_the_tools():
     from app.services.builtin_tools import build_agent_builder_tool
 
-    assert set(alias_scoped_functions("agent_builder")) >= tools.KB_SYNC_SOURCE_TOOL_NAMES
+    assert set(sub_suite_functions("agent_builder")) >= tools.KB_SYNC_SOURCE_TOOL_NAMES
     definitions, executor = build_agent_builder_tool(None, "")
     assert {d.name for d in definitions} >= tools.KB_SYNC_SOURCE_TOOL_NAMES
     assert set(executor.tool_names) >= tools.KB_SYNC_SOURCE_TOOL_NAMES

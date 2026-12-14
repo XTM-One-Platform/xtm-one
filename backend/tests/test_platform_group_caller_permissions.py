@@ -14,11 +14,11 @@ import uuid
 import pytest
 
 from app.services.agent_chat import _add_platform_builder_tools
-from app.services.builtin_tool_aliases import (
+from app.services.builtin_tool_wiring import (
     PLATFORM_ADMIN_FUNCTIONS,
-    alias_group,
-    alias_scoped_functions,
     caller_may_run,
+    sub_suite_functions,
+    sub_suite_group,
 )
 from app.tools.base import CompositeToolExecutor
 
@@ -39,9 +39,9 @@ def _offered(*, caller_is_admin: bool) -> set[str]:
 
 
 def test_every_admin_only_function_is_a_function_of_the_platform_group():
-    granted = {fn for alias in ("agent_builder", "fleets", "flow_builder") for fn in alias_scoped_functions(alias)}
+    granted = {fn for alias in ("agent_builder", "fleets", "flow_builder") for fn in sub_suite_functions(alias)}
     assert granted >= PLATFORM_ADMIN_FUNCTIONS
-    assert {alias_group(a) for a in ("agent_builder", "fleets", "flow_builder")} == {"platform"}
+    assert {sub_suite_group(a) for a in ("agent_builder", "fleets", "flow_builder")} == {"platform"}
 
 
 def test_caller_may_run():

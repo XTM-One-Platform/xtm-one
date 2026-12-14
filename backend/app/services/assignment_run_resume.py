@@ -1003,7 +1003,7 @@ async def hand_back(
     async with async_session() as db:
         run = (
             await db.execute(
-                select(AssignmentRun).where(AssignmentRun.id == uuid.UUID(str(run_id))).with_for_update()
+                select(AssignmentRun).where(AssignmentRun.id == uuid.UUID(str(run_id))).with_for_update(key_share=True)
             )
         ).scalar_one_or_none()
         if run is None or run.status != "running":

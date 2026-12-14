@@ -27,7 +27,6 @@ import app.services.builtin_tools as builtin_tools_module
 from app.models.agent import Agent
 from app.models.knowledge_base import KnowledgeBase
 from app.services import custom_tool_versioning
-from app.services.builtin_tool_aliases import alias_scoped_functions
 from app.tools.base import ToolCall
 
 build_agent_builder_tool = builtin_tools_module.build_agent_builder_tool
@@ -2978,20 +2977,18 @@ async def test_update_agent_company_managed_noop_when_unchanged(monkeypatch):
     assert created[0].commits == 0
 
 
-def test_workset_is_a_valid_builtin_tool_id():
-    """The one-line allow-list change: `workset` is offered, an unknown id is
-    not (so the refusal below is a real gate, not a vacuous one)."""
+def test_workset_is_no_builtin_tool_id():
+    """#5257: ``workset`` is a sub-suite of ``coordination``, never an id a caller names."""
     from app.services.builtin_tools.agent_builder import _VALID_BUILTIN_TOOL_IDS
 
-    assert "workset" in _VALID_BUILTIN_TOOL_IDS
-    assert "not_a_builtin" not in _VALID_BUILTIN_TOOL_IDS
+    assert "workset" not in _VALID_BUILTIN_TOOL_IDS
+    assert "coordination" in _VALID_BUILTIN_TOOL_IDS
 
 
 @pytest.mark.asyncio
-async def test_update_agent_accepts_workset_and_refuses_unknown_builtin(monkeypatch):
-    """Drive the builder end to end: `builtin_tool_ids="workset"` is accepted
-    and stored, while an unknown id is refused before any write. Pins the
-    allow-list change on the real validation path, not just the tuple."""
+async def test_update_agent_accepts_coordination_and_refuses_unknown_builtin(monkeypatch):
+    """Drive the builder end to end: ``coordination`` is accepted and stored, an
+    unknown id (``workset`` included) is refused before any write."""
     agent = _builder_agent(
         id=uuid.uuid4(),
         name="Helper",
@@ -3005,29 +3002,21 @@ async def test_update_agent_accepts_workset_and_refuses_unknown_builtin(monkeypa
     monkeypatch.setattr(database, "async_session", _session_factory(created))
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
 
-    bad = await _call(
-        executor, "update_agent", agent_id=str(agent.id), builtin_tool_ids="not_a_builtin"
-    )
-    assert "Invalid builtin_tool_ids: not_a_builtin" in bad.content
+    for bad_id in ("not_a_builtin", "workset"):
+        bad = await _call(executor, "update_agent", agent_id=str(agent.id), builtin_tool_ids=bad_id)
+        assert f"Invalid builtin_tool_ids: {bad_id}" in bad.content
     assert agent.builtin_tool_ids == []
     assert all(c.commits == 0 for c in created)
 
-    good = await _call(
-        executor, "update_agent", agent_id=str(agent.id), builtin_tool_ids="workset"
-    )
+    good = await _call(executor, "update_agent", agent_id=str(agent.id), builtin_tool_ids="coordination")
     assert not good.is_error
-    assert "Invalid builtin_tool_ids" not in good.content
-    # ``workset`` is a [DEPRECATED] alias of ``coordination``: stored
-    # as its group, scoped to the functions it granted.
     assert agent.builtin_tool_ids == ["coordination"]
-    assert agent.builtin_allowed_tools == {"coordination": list(alias_scoped_functions("workset"))}
     assert any(c.commits == 1 for c in created)
 
 
-def test_every_registered_group_and_former_id_is_a_valid_builtin_tool_id():
+def test_every_registered_group_and_nothing_else_is_a_valid_builtin_tool_id():
     """The accepted ids are the registry, not a hand-kept tuple (#8827): every
-    group the settings picker sets and every [DEPRECATED] former id."""
-    from app.services.builtin_tool_aliases import BUILTIN_GROUP_ALIASES, RENAMED_BUILTIN_GROUPS
+    group the settings picker sets, and no former id (#5257)."""
     from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
     from app.services.builtin_tools.agent_builder import (
         _VALID_BUILTIN_TOOL_IDS,
@@ -3035,7 +3024,8 @@ def test_every_registered_group_and_former_id_is_a_valid_builtin_tool_id():
     )
 
     groups = {group.id for group in BUILTIN_TOOL_GROUPS}
-    assert set(_VALID_BUILTIN_TOOL_IDS) == groups | set(BUILTIN_GROUP_ALIASES) | set(RENAMED_BUILTIN_GROUPS)
+    assert set(_VALID_BUILTIN_TOOL_IDS) == groups
+    assert not {"web_fetch", "work_items", "agent_builder", "ctem_read", "concierge_orchestrator"} & groups
     assert {"files", "web", "cti", "design", "coordination"} <= set(_VALID_BUILTIN_TOOL_IDS)
     # Advertised: groups only, never a former id.
     assert set(_advertised_builtin_tool_ids()) <= groups
@@ -3098,12 +3088,12 @@ async def test_update_agent_add_mode_keeps_every_group(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_update_agent_add_mode_does_not_duplicate_a_group_through_its_former_id(monkeypatch):
+async def test_update_agent_add_mode_does_not_duplicate_a_group(monkeypatch):
     agent = _builder_agent(id=uuid.uuid4(), name="Helper", is_company_managed=False, builtin_tool_ids=["coordination"])
     executor, _created = _builder_for(monkeypatch, agent)
 
     result = await _call(
-        executor, "update_agent", agent_id=str(agent.id), builtin_tool_ids="work_items", binding_mode="add"
+        executor, "update_agent", agent_id=str(agent.id), builtin_tool_ids="coordination", binding_mode="add"
     )
 
     assert not result.is_error, result.content
@@ -3138,9 +3128,8 @@ async def test_update_agent_remove_mode_drops_a_group_and_refuses_clear(monkeypa
     assert "only valid with binding_mode='replace'" in refused.content
     assert agent.builtin_tool_ids == ["files", "web", "cti"]
 
-    # A former id removes its group.
     result = await _call(
-        executor, "update_agent", agent_id=str(agent.id), builtin_tool_ids="browser", binding_mode="remove"
+        executor, "update_agent", agent_id=str(agent.id), builtin_tool_ids="web", binding_mode="remove"
     )
     assert not result.is_error, result.content
     assert agent.builtin_tool_ids == ["files", "cti"]
@@ -4484,7 +4473,7 @@ async def test_update_agent_temperature_out_of_range_rejected(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_update_agent_sets_builtin_tools_and_validates(monkeypatch):
-    """builtin_tool_ids accepts the supported set and rejects unknown tools."""
+    """builtin_tool_ids accepts the group ids and refuses anything else."""
     agent = Agent(id=uuid.uuid4(), name="Tools")
     _stub_writable_agent(monkeypatch, agent=agent)
     created: list = []
@@ -4495,12 +4484,10 @@ async def test_update_agent_sets_builtin_tools_and_validates(monkeypatch):
         executor,
         "update_agent",
         agent_id=str(agent.id),
-        builtin_tool_ids="code_interpreter, generate_image",
+        builtin_tool_ids="code_interpreter, files",
     )
     assert not ok.is_error
-    # ``generate_image`` folds into ``files``, scoped to what it granted.
     assert agent.builtin_tool_ids == ["code_interpreter", "files"]
-    assert agent.builtin_allowed_tools == {"files": ["generate_image"]}
 
     bad = await _call(
         executor,
@@ -4512,32 +4499,43 @@ async def test_update_agent_sets_builtin_tools_and_validates(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "former", ["web_fetch", "browser", "generate_image", "agent_builder", "work_items", "ctem_read"]
+)
+async def test_update_agent_refuses_a_former_builtin_id(monkeypatch, former):
+    """#5257: a former id is refused with the valid ids, never folded into its group."""
+    agent = Agent(id=uuid.uuid4(), name="Tools")
+    agent.builtin_tool_ids = ["files"]
+    _stub_writable_agent(monkeypatch, agent=agent)
+    created: list = []
+    monkeypatch.setattr(database, "async_session", _session_factory(created))
+
+    _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
+    bad = await _call(executor, "update_agent", agent_id=str(agent.id), builtin_tool_ids=former)
+    assert f"Invalid builtin_tool_ids: {former}" in bad.content
+    assert "Supported: " in bad.content
+    assert agent.builtin_tool_ids == ["files"]
+    assert all(c.commits == 0 for c in created)
+
+
+@pytest.mark.asyncio
 async def test_update_agent_accepts_all_platform_builtin_tool_ids(monkeypatch):
-    """builtin_tool_ids must accept the full platform set, not just
-    code_interpreter / generate_image (parity with the runtime + UI)."""
+    """builtin_tool_ids accepts every group the runtime and the UI know."""
     agent = Agent(id=uuid.uuid4(), name="Tools")
     _stub_writable_agent(monkeypatch, agent=agent)
     created: list = []
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
-    extended = "web_fetch, browser, generate_file, stix_bundle_validator, agent_builder"
     ok = await _call(
         executor,
         "update_agent",
         agent_id=str(agent.id),
-        builtin_tool_ids=extended,
+        builtin_tool_ids="web, files, cti, platform",
     )
     assert not ok.is_error
-    # Former ids are stored as their group: ``web_fetch`` and
-    # ``browser`` give the whole ``web`` group, the others keep what they granted;
-    # ``agent_builder`` is the platform group's builder sub-area.
     assert agent.builtin_tool_ids == ["web", "files", "cti", "platform"]
-    assert agent.builtin_allowed_tools == {
-        "files": list(alias_scoped_functions("generate_file")),
-        "cti": ["stix_bundle_validator"],
-        "platform": list(alias_scoped_functions("agent_builder")),
-    }
+    assert not agent.builtin_allowed_tools
 
 
 @pytest.mark.asyncio

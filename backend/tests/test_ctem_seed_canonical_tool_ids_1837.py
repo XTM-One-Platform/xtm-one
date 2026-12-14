@@ -1,14 +1,16 @@
-"""Seeded agents are stored under canonical built-in group ids (#1837, gap ctem-seed-agent-hygiene).
+"""Seeded agents are stored under current built-in group ids only (#1837, #5257).
 
-A definition may still name a [DEPRECATED] former id (``work_items``, ``web_fetch``...).
-The seed writes it as its group, scoped to the functions the former id granted, so the
-row reads as the builder shows it and the runtime wires exactly the same tools.
+A definition composes its selection with ``builtin_tool_wiring.seed_selection``
+(groups and sub-suites in, current group ids out); the seed refuses any other id.
 """
+
+import pytest
 
 from app.agents.builtin_agents import BUILTIN_AGENTS
 from app.agents.seed import _sync_agent_fields
 from app.models.agent import Agent
-from app.services.builtin_tool_aliases import is_former_builtin_id, runtime_builtin_tool_ids
+from app.services.builtin_allowed_tools import BuiltinToolIdsError, builtin_group_ids
+from app.services.builtin_tool_wiring import seed_selection
 
 
 def _seeded(data: dict) -> Agent:
@@ -17,11 +19,11 @@ def _seeded(data: dict) -> Agent:
     return agent
 
 
-def test_former_ids_are_stored_as_their_group_scoped_to_what_they_granted() -> None:
+def test_sub_suites_are_stored_as_their_group_scoped_to_what_they_wire() -> None:
     data = {
         "slug": "ctem-threat-relevance-analyst",
         "name": "X",
-        "builtin_tool_ids": ["shared_state", "work_items", "web_fetch"],
+        **seed_selection(sub_suites=("shared_state", "work_items", "web_fetch")),
     }
     agent = _seeded(data)
     assert agent.builtin_tool_ids == ["coordination", "web"]
@@ -30,26 +32,19 @@ def test_former_ids_are_stored_as_their_group_scoped_to_what_they_granted() -> N
     assert "browser" not in agent.builtin_allowed_tools["web"]
 
 
-def test_canonical_ids_wire_the_same_functions_as_the_former_ids() -> None:
-    for data in BUILTIN_AGENTS:
-        ids = data.get("builtin_tool_ids") or []
-        if not any(is_former_builtin_id(str(i)) for i in ids):
-            continue
-        agent = _seeded(data)
-        before = set(runtime_builtin_tool_ids(ids, data.get("builtin_allowed_tools")))
-        after = set(runtime_builtin_tool_ids(agent.builtin_tool_ids, agent.builtin_allowed_tools))
-        assert before == after, data["slug"]
+@pytest.mark.parametrize("data", BUILTIN_AGENTS, ids=lambda d: d["slug"])
+def test_every_seeded_agent_names_current_group_ids_only(data: dict) -> None:
+    agent = _seeded(data)
+    assert set(agent.builtin_tool_ids or []) <= set(builtin_group_ids()), data["slug"]
+    assert set(agent.builtin_allowed_tools or {}) <= set(builtin_group_ids()), data["slug"]
 
 
-def test_no_seeded_ctem_agent_is_stored_with_a_former_id() -> None:
-    for data in BUILTIN_AGENTS:
-        if "ctem" not in (data.get("tags") or []):
-            continue
-        agent = _seeded(data)
-        assert not [i for i in agent.builtin_tool_ids if is_former_builtin_id(i)], data["slug"]
+def test_a_definition_naming_a_former_id_fails_the_seed() -> None:
+    with pytest.raises(BuiltinToolIdsError, match="work_items"):
+        _seeded({"slug": "x", "name": "X", "builtin_tool_ids": ["work_items"]})
 
 
-def test_a_canonical_definition_is_left_unscoped() -> None:
+def test_a_group_definition_is_left_unscoped() -> None:
     agent = _seeded({"slug": "ctem-risk-quantifier", "name": "Y", "builtin_tool_ids": ["coordination"]})
     assert agent.builtin_tool_ids == ["coordination"]
     assert agent.builtin_allowed_tools is None

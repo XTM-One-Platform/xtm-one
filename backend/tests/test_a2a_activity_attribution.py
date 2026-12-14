@@ -115,16 +115,17 @@ class TestPartnerClientIds:
 
         assert not (first & second)
 
-    async def test_legacy_exposure_credentials_count_for_entra_only(self):
-        """A federated partner predating the integration model still calls under
-        the credential its exposure minted, so excluding those would erase its
-        whole history."""
+    async def test_no_exposure_registration_is_claimed_by_a_federated_partner(self):
+        """#5257, no legacy: the per-exposure registration is gone, so an Entra
+        partner owns its derived identity alone and ONE query is issued."""
         integ = _Integration(ENTRA_A2A_PROVIDER)
         db = _SequencedDB([], ["a2a-legacy-exposure"])
 
         ids = await partner_client_ids(db, integ)
 
-        assert "a2a-legacy-exposure" in ids
+        assert "a2a-legacy-exposure" not in ids
+        assert ids == [partner_client_id(integ.id, ENTRA_A2A_PROVIDER)]
+        assert db.calls == 1
 
     async def test_oauth_never_claims_a_legacy_exposure_credential(self):
         """The misattribution this exists to avoid: a per-exposure credential

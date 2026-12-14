@@ -265,9 +265,9 @@ async def test_the_general_assistant_counts_whenever_chat_is_on(monkeypatch, pla
     conversation and the session's tool list replaces the configured ones
     (``GeneralAssistantConfig.builtin_tool_ids``, an admin's
     ``User.ga_builtin_tool_ids``), so no configured list keeps it out."""
-    from app.models.general_assistant_config import GENERAL_ASSISTANT_BUILTIN_TOOL_IDS
+    from app.models.general_assistant_config import GENERAL_ASSISTANT_BUILTIN_GROUP_IDS
 
-    assert "agent_builder" in GENERAL_ASSISTANT_BUILTIN_TOOL_IDS
+    assert "platform" in GENERAL_ASSISTANT_BUILTIN_GROUP_IDS
     general_chat = (Path(__file__).resolve().parents[1] / "app" / "services" / "general_chat.py").read_text(
         encoding="utf-8"
     )

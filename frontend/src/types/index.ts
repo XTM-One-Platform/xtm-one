@@ -1539,7 +1539,6 @@ export interface BuiltinToolGroup {
   /** Internal to Platform Health (#1943): carried by its fleet's own agents alone; no picker, Tools page or chat offers it. */
   internal: boolean;
   named_after_platform: boolean;
-  aliases: string[];
   /** False while this deployment withholds the suite (a flag off): its functions are then empty. */
   offered: boolean;
   functions: string[];
@@ -6947,8 +6946,6 @@ export interface WorkItemFleetImpactRef {
   agents: (WorkItemAgentRef | null)[];
   kind: WorkItemFleetImpactKind | null;
   instructions: string | null;
-  /** Read from a legacy follow-through section of its description, not set by an agent. */
-  inferred: boolean;
 }
 
 /**

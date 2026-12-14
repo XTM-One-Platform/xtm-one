@@ -719,8 +719,8 @@ async def _evict_oldest_clients_if_full(db: AsyncSession) -> None:
 
     cap = max(1, settings.mcp_dcr_max_clients)
     # DCR clients only. A2A partner credentials share this table but are not
-    # dynamically registered: they are minted when an agent is exposed and
-    # revoked with it, and an evicted one cannot self-heal by re-registering
+    # dynamically registered: they are minted for an ``oauth_a2a``
+    # integration and deleted with it, and an evicted one cannot self-heal by re-registering
     # the way an RFC 7591 client can - it just returns invalid_client forever,
     # silently breaking a live partner integration. Ordinary MCP churn past
     # the cap (or the unauthenticated register endpoint) must not reach them,
@@ -730,7 +730,7 @@ async def _evict_oldest_clients_if_full(db: AsyncSession) -> None:
         await db.scalar(
             select(func.count())
             .select_from(OAuthClient)
-            .where(OAuthClient.a2a_exposure_id.is_(None))
+            .where(OAuthClient.a2a_integration_id.is_(None))
             .where(~OAuthClient.client_id.startswith(PLATFORM_CLIENT_PREFIX))
         )
     ) or 0
@@ -747,7 +747,7 @@ async def _evict_oldest_clients_if_full(db: AsyncSession) -> None:
     overflow = count - cap + 1
     oldest_ids = (
         select(OAuthClient.id)
-        .where(OAuthClient.a2a_exposure_id.is_(None))
+        .where(OAuthClient.a2a_integration_id.is_(None))
         .where(~OAuthClient.client_id.startswith(PLATFORM_CLIENT_PREFIX))
         .order_by(OAuthClient.created_at.asc())
         .limit(overflow)

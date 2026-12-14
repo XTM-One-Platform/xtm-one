@@ -5134,7 +5134,7 @@ async def _check_mcp(db: AsyncSession, findings: list[AuditFinding], platform: o
         registered = (
             await db.execute(
                 select(func.count(OAuthClient.id)).where(
-                    OAuthClient.a2a_exposure_id.is_(None), OAuthClient.a2a_integration_id.is_(None)
+                    OAuthClient.a2a_integration_id.is_(None)
                 )
             )
         ).scalar() or 0
@@ -6089,7 +6089,7 @@ async def _check_insecure_transport(db: AsyncSession, findings: list[AuditFindin
         clients = (
             await db.execute(
                 select(func.count(OAuthClient.id)).where(
-                    OAuthClient.a2a_exposure_id.is_(None), OAuthClient.a2a_integration_id.is_(None)
+                    OAuthClient.a2a_integration_id.is_(None)
                 )
             )
         ).scalar() or 0

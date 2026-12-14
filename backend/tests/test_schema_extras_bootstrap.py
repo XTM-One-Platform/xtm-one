@@ -349,6 +349,8 @@ class _StatefulCheckTracker:
 def _build_fake_engine(
     *,
     invalid_index_present: bool = False,
+    valid_index_present: bool = False,
+    index_create_outcomes: list[BaseException | None] | None = None,
     column_already_not_null: bool = True,
     default_already_set: bool = True,
     trigger_already_current: bool = True,
@@ -458,7 +460,14 @@ def _build_fake_engine(
             # so the helper takes / does not take the DROP branch as
             # the test scenario requires.
             if "indisvalid" in sql:
-                return _Result(1 if invalid_index_present else None)
+                if valid_index_present:
+                    return _Result(True)
+                return _Result(False if invalid_index_present else None)
+            # Drive the build retry: each CREATE pops the next outcome.
+            if index_create_outcomes and "CREATE INDEX" in sql:
+                outcome = index_create_outcomes.pop(0)
+                if isinstance(outcome, BaseException):
+                    raise outcome
             # Simulate a failure on the CREATE INDEX only if the test
             # asks for one — used by the timeout / leftover
             # invalid-index regression cases below.
@@ -603,27 +612,28 @@ async def test_ensure_schema_extras_runs_trigger_in_transaction_index_in_autocom
         f"running the index builds; got isolation calls: {isolation_calls}"
     )
 
-    # On a clean run (no invalid index) the AUTOCOMMIT path runs exactly
-    # five statements in this order — one SET, then a (check, CREATE) pair
-    # for each of the two bootstrap-managed indexes:
+    # With both indexes missing the AUTOCOMMIT path runs, in order:
     #   1. SET statement_timeout = 0  (so the builds can outlast 30 s)
-    #   2. invalid-index pre-check for (status, updated_at)   → None → no DROP
-    #   3. CREATE INDEX IF NOT EXISTS (status, updated_at)
-    #   4. invalid-index pre-check for (knowledge_base_id, status)
-    #   5. CREATE INDEX IF NOT EXISTS (knowledge_base_id, status)
+    #   2. catalog probe for (status, updated_at)   -> no row -> build
+    #   3. SET lock_timeout (a blocked build gives up its queue slot)
+    #   4. CREATE INDEX IF NOT EXISTS (status, updated_at)
+    #   5. catalog probe for (knowledge_base_id, status)
+    #   6. CREATE INDEX IF NOT EXISTS (knowledge_base_id, status)
+    #   7. RESET lock_timeout
     sql_only = [sql for sql, _params in connect_executed]
-    assert len(sql_only) == 5, (
-        f"clean-run AUTOCOMMIT path should issue exactly 5 statements "
-        f"(SET timeout, then check+CREATE for each of the two indexes); got "
+    assert len(sql_only) == 7, (
+        f"missing-index AUTOCOMMIT path should issue exactly 7 statements; got "
         f"{len(sql_only)}: {sql_only}"
     )
     assert "SET statement_timeout = 0" in sql_only[0]
     assert "indisvalid" in sql_only[1]
-    assert "CREATE INDEX IF NOT EXISTS" in sql_only[2]
-    assert "(status, updated_at)" in sql_only[2]
-    assert "indisvalid" in sql_only[3]
-    assert "CREATE INDEX IF NOT EXISTS" in sql_only[4]
-    assert "(knowledge_base_id, status)" in sql_only[4]
+    assert "SET lock_timeout" in sql_only[2]
+    assert "CREATE INDEX IF NOT EXISTS" in sql_only[3]
+    assert "(status, updated_at)" in sql_only[3]
+    assert "indisvalid" in sql_only[4]
+    assert "CREATE INDEX IF NOT EXISTS" in sql_only[5]
+    assert "(knowledge_base_id, status)" in sql_only[5]
+    assert "RESET lock_timeout" in sql_only[6]
     # The deadlock regression guard: NO statement on the boot path may
     # use CONCURRENTLY.
     assert not any("CONCURRENTLY" in s for s in sql_only), (
@@ -700,17 +710,19 @@ async def test_ensure_schema_extras_drops_invalid_index_before_recreate(monkeypa
 
     sql_only = [sql for sql, _params in connect_executed]
     # Both bootstrap-managed indexes report invalid here, so the path runs
-    # SET + (check, DROP, CREATE) × 2 = 7 statements.
-    assert len(sql_only) == 7, (
-        f"invalid-index recovery should issue 7 statements (SET, then "
-        f"check+DROP+CREATE for each of the two indexes); got "
+    # SET + check + SET lock_timeout + DROP + CREATE, check + DROP + CREATE,
+    # RESET lock_timeout = 9 statements.
+    assert len(sql_only) == 9, (
+        f"invalid-index recovery should issue 9 statements; got "
         f"{len(sql_only)}: {sql_only}"
     )
     assert "SET statement_timeout = 0" in sql_only[0]
     assert "indisvalid" in sql_only[1]
-    assert "DROP INDEX IF EXISTS" in sql_only[2]
-    assert migrations._KB_DOCUMENT_STATUS_UPDATED_AT_INDEX_NAME in sql_only[2]
-    assert "CREATE INDEX IF NOT EXISTS" in sql_only[3]
+    assert "SET lock_timeout" in sql_only[2]
+    assert "DROP INDEX IF EXISTS" in sql_only[3]
+    assert migrations._KB_DOCUMENT_STATUS_UPDATED_AT_INDEX_NAME in sql_only[3]
+    assert "CREATE INDEX IF NOT EXISTS" in sql_only[4]
+    assert "RESET lock_timeout" in sql_only[-1]
     # The recovery path must not deadlock either.
     assert not any("CONCURRENTLY" in s for s in sql_only), (
         f"invalid-index recovery MUST NOT issue CONCURRENTLY DDL; "
@@ -1304,3 +1316,76 @@ async def test_phase_a_raises_immediately_on_non_retryable_error(monkeypatch):
         f"non-retryable errors MUST fail fast with no backoff sleeps; "
         f"got: {sleeps}"
     )
+
+
+@pytest.mark.asyncio
+async def test_a_boot_with_the_indexes_present_issues_no_index_ddl(monkeypatch):
+    """``CREATE INDEX IF NOT EXISTS`` takes its SHARE lock on the table
+    before it checks the index exists: issued on every boot, it queued
+    behind the previous pods' open writes while holding the migration
+    lock. Present and valid indexes are skipped on the catalog probe
+    alone: no CREATE, no DROP, no lock_timeout on the connection."""
+    fake_engine, _begin, connect_executed, _iso = _build_fake_engine(valid_index_present=True)
+    monkeypatch.setattr(migrations, "engine", fake_engine)
+
+    await migrations._ensure_schema_extras()
+
+    sql_only = [sql for sql, _params in connect_executed]
+    assert not any("CREATE INDEX" in s for s in sql_only), sql_only
+    assert not any("DROP INDEX" in s for s in sql_only), sql_only
+    assert not any("lock_timeout" in s for s in sql_only), sql_only
+    assert sum("indisvalid" in s for s in sql_only) == len(migrations._KB_DOCUMENT_CONCURRENT_INDEXES)
+
+
+@pytest.mark.asyncio
+async def test_a_missing_index_is_built_under_lock_timeout_and_retried(monkeypatch):
+    """A build blocked by a writer gives up its queue slot (55P03) and is
+    retried with the Phase A backoff, the probe read again first."""
+    sleeps: list[float] = []
+
+    async def _fake_sleep(delay):
+        sleeps.append(delay)
+
+    monkeypatch.setattr(migrations.asyncio, "sleep", _fake_sleep)
+
+    class _LockTimeoutError(Exception):
+        sqlstate = "55P03"
+
+    fake_engine, _begin, connect_executed, _iso = _build_fake_engine(
+        index_create_outcomes=[_LockTimeoutError("canceling statement due to lock timeout"), None, None],
+    )
+    monkeypatch.setattr(migrations, "engine", fake_engine)
+
+    await migrations._ensure_schema_extras()
+
+    sql_only = [sql for sql, _params in connect_executed]
+    set_at = next(i for i, s in enumerate(sql_only) if "SET lock_timeout" in s)
+    first_create = next(i for i, s in enumerate(sql_only) if "CREATE INDEX" in s)
+    assert set_at < first_create, sql_only
+    assert sum("CREATE INDEX" in s for s in sql_only) == 3, sql_only
+    assert sleeps == [migrations._PHASE_A_RETRY_BASE_DELAY]
+    assert "RESET lock_timeout" in sql_only[-1]
+
+
+@pytest.mark.asyncio
+async def test_an_index_build_still_blocked_after_every_attempt_halts_startup(monkeypatch):
+    async def _fake_sleep(_delay):
+        return None
+
+    monkeypatch.setattr(migrations.asyncio, "sleep", _fake_sleep)
+
+    class _LockTimeoutError(Exception):
+        sqlstate = "55P03"
+
+    fake_engine, _begin, connect_executed, _iso = _build_fake_engine(
+        index_create_outcomes=[_LockTimeoutError("lock timeout")] * migrations._PHASE_A_MAX_ATTEMPTS,
+    )
+    monkeypatch.setattr(migrations, "engine", fake_engine)
+
+    with pytest.raises(RuntimeError) as exc:
+        await migrations._ensure_schema_extras()
+
+    assert "Schema-extras bootstrap failed" in str(exc.value)
+    sql_only = [sql for sql, _params in connect_executed]
+    assert sum("CREATE INDEX" in s for s in sql_only) == migrations._PHASE_A_MAX_ATTEMPTS
+    assert "RESET lock_timeout" in sql_only[-1]

@@ -2,7 +2,7 @@
 
 Built-in tools consolidation, stage 2b PR 5. Twelve former ids become five
 groups; the former ids stay accepted as [DEPRECATED] aliases
-(``app.services.builtin_tool_aliases.BUILTIN_GROUP_ALIASES``), so this
+(``app.core.migration_builtin_fold`` (frozen; the runtime refuses former ids since #5257)), so this
 migration only rewrites stored rows into the canonical form:
 
 - ``agents.builtin_tool_ids`` / ``assignments.builtin_tool_ids`` (when the
@@ -106,7 +106,7 @@ def _write(conn, table: str, row_id, ids, allowed, has_ids: bool) -> None:
 
 
 def upgrade() -> None:
-    from app.services.builtin_tool_aliases import canonical_builtin_selection
+    from app.core.migration_builtin_fold import canonical_builtin_selection
 
     conn = op.get_bind()
     for table in _TABLES:
@@ -127,10 +127,10 @@ def downgrade_selection(ids: list[str], allowed: dict | None) -> tuple[list[str]
     A group becomes the former ids its allow list keeps; the list moves under
     each of them as the functions of that id it keeps, when that narrows the
     id. Every other group (``observability`` included) and its list are kept
-    as they are. Pure, so ``tests/test_builtin_tool_aliases.py`` pins it
+    as they are. Pure, so ````app.core.migration_builtin_fold`` (frozen; the runtime refuses former ids since #5257)`` pins it
     against the upgrade.
     """
-    from app.services.builtin_tool_aliases import alias_scoped_functions, runtime_builtin_tool_ids
+    from app.core.migration_builtin_fold import alias_scoped_functions, runtime_builtin_tool_ids
 
     allowed = dict(allowed or {})
     out: list[str] = []
