@@ -135,6 +135,7 @@ async def apply_import(
     batch_type: str = "",
     remove_gone: bool = False,
     revision: int | None = None,
+    sync_id: str = "",
 ) -> ImportOutcome:
     """Import one section from one platform and save it (#11780; the route's body before #5216); commits.
 
@@ -153,6 +154,7 @@ async def apply_import(
         filters=filters,
         batch_type=batch_type,
         remove_gone=remove_gone,
+        sync_id=sync_id,
     )
     # The records' first-touch import (#1543) lands whatever the answer below.
     await db.commit()
@@ -245,7 +247,7 @@ async def _write(redis: Any, job: dict[str, Any], *, ttl: int | None = None) -> 
 
 def public(job: dict[str, Any]) -> dict[str, Any]:
     """The job as the API answers it: never its filters' raw values beyond what the table shows."""
-    keys = ("id", "section", "source", "state", "keep_in_sync", "queued_at", "started_at", "ended_at", "progress")
+    keys = ("id", "section", "source", "state", "sync_id", "queued_at", "started_at", "ended_at", "progress")
     answer = {key: job.get(key) for key in keys}
     answer["result"] = job.get("result") or None
     answer["error"] = job.get("error") or None
@@ -298,9 +300,12 @@ async def start(
     filters: dict[str, Any],
     batch_type: str = "",
     remove_gone: bool = False,
-    keep_in_sync: bool = False,
+    sync_id: str = "",
 ) -> tuple[dict[str, Any], bool]:
     """Start the import of *section* from *source* as *admin*: ``(job, started)``.
+
+    *sync_id* is the sync this import runs (#5308, :func:`save_import_sync`): its rows carry it and the run is
+    recorded on it, so the import stays listed and editable to a schedule.
 
     A run of the same section and source already queued or running is answered as is, ``started`` False:
     two runs of one source never overlap. Raises :class:`ImportRefusedError` 503 when Redis cannot be written.
@@ -322,7 +327,7 @@ async def start(
             "filters": filters,
             "batch_type": batch_type,
             "remove_gone": remove_gone,
-            "keep_in_sync": keep_in_sync,
+            "sync_id": sync_id,
             "started_by": str(admin.id),
             "started_by_email": getattr(admin, "email", None),
             "queued_at": _now(),
@@ -363,7 +368,7 @@ async def retry(admin: Any, *, section: str, source: str) -> tuple[dict[str, Any
         filters=last.get("filters") or {},
         batch_type=last.get("batch_type") or "",
         remove_gone=bool(last.get("remove_gone")),
-        keep_in_sync=bool(last.get("keep_in_sync")),
+        sync_id=str(last.get("sync_id") or ""),
     )
 
 
@@ -442,8 +447,98 @@ async def _run(job: dict[str, Any]) -> dict[str, Any]:
             filters=job.get("filters") or {},
             batch_type=job.get("batch_type") or "",
             remove_gone=bool(job.get("remove_gone")),
+            sync_id=str(job.get("sync_id") or ""),
         )
-        return outcome.counts()
+        counts = outcome.counts()
+        await _record_on_sync(db, job, counts)
+        return counts
+
+
+async def _record_on_sync(db: AsyncSession, job: dict[str, Any], counts: dict[str, Any]) -> None:
+    """Write the run on the sync it ran (#5308): its last run and result, as a scheduled run writes them."""
+    raw = str(job.get("sync_id") or "")
+    if not raw:
+        return
+    from app.models.organization_profile import OrganizationContextSync
+
+    try:
+        sync = await db.get(OrganizationContextSync, uuid.UUID(raw))
+    except ValueError:
+        return
+    if sync is None:
+        return
+    sync.last_run_at = datetime.now(UTC)
+    sync.last_result = {
+        "added": counts.get("new", 0),
+        "updated": counts.get("updated", 0),
+        "removed": counts.get("removed", 0),
+        "version": counts.get("version"),
+        "error": None,
+        "rows_written": counts.get("rows_written", 0),
+    }
+    await db.commit()
+
+
+async def save_import_sync(
+    db: AsyncSession,
+    admin: Any,
+    *,
+    section: str,
+    source: str,
+    filters: dict[str, Any],
+    batch_type: str = "",
+    remove_gone: bool = False,
+) -> str:
+    """The sync an import runs (#5308): there is no import outside a sync; commits; ``""`` for a section no sync keeps.
+
+    An inbound sync of the same section, source, filters and batch type is reused whatever its schedule, so an
+    import run again never lists a second line. Otherwise a new sync with the schedule Once is saved by *admin*:
+    listed in Sources, editable to a schedule, deletable like any other. Its ``next_run_at`` stays empty: this
+    job runs it, the scheduler never runs it a second time.
+    """
+    from sqlalchemy import select
+
+    from app.models.organization_profile import OrganizationContextSync
+    from app.services.inventory import sync as osync
+
+    if section not in osync.SYNCABLE_SECTIONS:
+        return ""
+    rows = (
+        (
+            await db.execute(
+                select(OrganizationContextSync).where(
+                    OrganizationContextSync.section == section,
+                    OrganizationContextSync.source == source,
+                    OrganizationContextSync.direction == "inbound",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for row in rows:
+        if (row.filters or {}) == (filters or {}) and (row.batch_type or "") == (batch_type or ""):
+            return str(row.id)
+    # The id is set here, not at the flush: the job records it before the row is read back.
+    sync = OrganizationContextSync(id=uuid.uuid4())
+    try:
+        osync.define(
+            sync,
+            owner_id=admin.id,
+            section=section,
+            source=source,
+            filters=filters,
+            batch_type=batch_type,
+            remove_gone=remove_gone,
+            frequency=osync.ONCE,
+            direction="inbound",
+        )
+    except osync.SyncRefusedError as exc:
+        raise ImportRefusedError(422, str(exc)) from None
+    sync.next_run_at = None
+    db.add(sync)
+    await db.commit()
+    return str(sync.id)
 
 
 def readable_detail(message: str) -> str:

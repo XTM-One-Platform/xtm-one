@@ -1156,7 +1156,7 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
             "receives none). A Microsoft Graph notification for a Teams bot's "
             "private or shared channel is acted on only when it carries the subscription id and the "
             "random clientState recorded for its channel, and the next maintenance pass replaces the "
-            "subscriptions created before 2026-07-02 (derivable clientState) or whose clientState can "
+            "subscriptions that record no clientState or whose clientState can "
             "no longer be decrypted, deleting each before creating its replacement: if Microsoft Graph "
             "refuses the new one, that channel's follow-ups stop until a later pass creates it."
         ),

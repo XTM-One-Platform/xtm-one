@@ -11,8 +11,8 @@
  * (GET /inventory/import/options), the mapping of each profile field
  * with its source attribute and its fallback, then the last step: "Import" reads
  * the source whole and saves the next profile version (rows typed by hand are
- * never overwritten), "Keep in sync" also saves the import as a scheduled sync
- * (#11913), listed under Settings > Organization > Syncs. There is no preview
+ * never overwritten). #5308: every import is a sync, run now; its schedule is Once
+ * (kept listed, editable later) or a repeating one, listed under Sources and syncs. There is no preview
  * (#3923): a row-level plan does not hold on an estate of thousands of rows.
  */
 import { useEffect, useRef, useState, type ElementType, type KeyboardEvent } from "react";
@@ -33,6 +33,7 @@ import {
   useOrganizationSyncDirections,
   useOrganizationSyncs,
   useStartOrganizationImport,
+  useUpdateOrganizationSync,
   type ImportSectionKey,
   type ImportSourceKey,
   type OrganizationImportJob,
@@ -747,8 +748,8 @@ interface Props {
    */
   sections?: readonly ImportSectionKey[];
   /**
-   * The section and platform picked when the dialog opens (#1940): "Set up a sync" on a platform source whose rows
-   * outlived their sync opens the import on that platform and the section its rows feed.
+   * The section and platform picked when the dialog opens (#1940): a caller that opens the import on one platform and
+   * section presets them here.
    */
   initialSection?: ImportSectionKey;
   initialSource?: ImportSourceKey;
@@ -767,6 +768,7 @@ export function InventoryImportDialog({ open, onOpenChange, sections: offered, i
   // #5216: the import runs as a background job; the dialog closes as soon as the job is started.
   const apply = useStartOrganizationImport();
   const createSync = useCreateOrganizationSync();
+  const updateSync = useUpdateOrganizationSync();
   const directionMatrix = useOrganizationSyncDirections(open);
   // #11994: the import reads, and a sync runs, with the signed-in administrator's permissions.
   const { data: me } = useMe(open);
@@ -791,9 +793,11 @@ export function InventoryImportDialog({ open, onOpenChange, sections: offered, i
   // The batch's type on OpenAEV's taxonomy (#11781): the fallback of a row the source gives no category.
   const [batchType, setBatchType] = useState("generic_asset");
   const [removeGone, setRemoveGone] = useState(false);
-  // "Import once" (off) or "Import and keep in sync" (on, #11913) with its schedule; on by default.
-  const [keepSync, setKeepSync] = useState(true);
-  const [schedule, setSchedule] = useState<SyncSchedule>(defaultSchedule);
+  // #5308: every import is a sync; its schedule is Once (run now, kept listed, editable later) or a repeating one.
+  // An import starts Once (Sam, 13 Dec 2026: a one-off by default, made repeating here or by Edit later); a push repeats.
+  const firstSchedule = (dir: SyncDirection): SyncSchedule => ({ ...defaultSchedule(), frequency: dir === "outbound" ? "daily" : "once" });
+  const [schedule, setSchedule] = useState<SyncSchedule>(() => firstSchedule("inbound"));
+  const repeats = schedule.frequency !== "once";
   // #2650: who a sync of OpenCTI, OpenAEV or OpenCRQ acts as in the module; the caller by default.
   const [runAs, setRunAs] = useState("");
   // #3942: the shared-context notice folds to its title once read, remembered on this browser.
@@ -830,8 +834,7 @@ export function InventoryImportDialog({ open, onOpenChange, sections: offered, i
       setSource(null);
       setFilters({});
       setRemoveGone(false);
-      setKeepSync(true);
-      setSchedule(defaultSchedule());
+      setSchedule(firstSchedule("inbound"));
       setRunAs("");
       apply.reset();
       createSync.reset();
@@ -848,29 +851,38 @@ export function InventoryImportDialog({ open, onOpenChange, sections: offered, i
     setFilters({});
   };
 
-  /** The import saved as a sync: the same source, filters, batch type and removal policy, on the schedule picked. */
-  const saveSync = (imported: boolean, job?: OrganizationImportJob) => {
+  /** The sync's body: the same source, filters, batch type and removal policy, on the schedule picked. */
+  const syncBody = () => {
     const { section: syncSection, source: syncSource, filters: syncFilters, batch_type } = body();
-    createSync.mutate(
-      {
-        section: syncSection,
-        source: syncSource,
-        filters: syncFilters,
-        batch_type,
-        remove_gone: outbound ? false : removeGone,
-        direction,
-        ...schedule,
-        enabled: true,
-        ...(isRunAsModule(syncSource) ? { run_as_user_id: runAs } : {}),
+    return {
+      section: syncSection,
+      source: syncSource,
+      filters: syncFilters,
+      batch_type,
+      remove_gone: outbound ? false : removeGone,
+      direction,
+      ...schedule,
+      enabled: true,
+      ...(isRunAsModule(syncSource) ? { run_as_user_id: runAs } : {}),
+    };
+  };
+
+  /** An outbound sync, saved on its schedule. */
+  const saveSync = () =>
+    createSync.mutate(syncBody(), {
+      onSuccess: () => {
+        toast({ title: t_i18n("Sync saved"), variant: "success" });
+        close(false);
       },
-      {
-        onSuccess: () => {
-          if (imported && job) return started(job);
-          toast({ title: t_i18n("Sync saved"), variant: "success" });
-          close(false);
-        },
-      },
-    );
+    });
+
+  /**
+   * #5308: the import runs as its Once sync (the backend saves or reuses it); a repeating schedule is then set on that
+   * same sync, so the table lists one line, never an import apart from its sync.
+   */
+  const scheduleImport = (job: OrganizationImportJob) => {
+    if (!job.sync_id) return started(job);
+    updateSync.mutate({ id: job.sync_id, body: syncBody() }, { onSuccess: () => started(job) });
   };
 
   /** #5216: the job is started, the dialog closes; the source row of Sources and syncs follows the run. */
@@ -884,21 +896,17 @@ export function InventoryImportDialog({ open, onOpenChange, sections: offered, i
     close(false);
   };
 
-  // #3923: no preview. #5216: Import starts the read and save in the background; the sync, when asked, is saved
-  // once the job is started, then the dialog closes.
+  // #3923: no preview. #5216: Import starts the read and save in the background, then the dialog closes.
   const runImport = () => {
-    createSync.reset();
-    // The import already started and only the sync failed: saving the sync again, never a second import.
-    if (keepSync && apply.isSuccess) return saveSync(true, apply.data);
-    apply.mutate(
-      { ...body(), keep_in_sync: keepSync && !outbound },
-      {
-        onSuccess: (job) => {
-          if (keepSync) return saveSync(true, job);
-          started(job);
-        },
+    updateSync.reset();
+    // The import already started and only the schedule failed: saving the schedule again, never a second import.
+    if (repeats && apply.isSuccess) return scheduleImport(apply.data);
+    apply.mutate(body(), {
+      onSuccess: (job) => {
+        if (repeats) return scheduleImport(job);
+        started(job);
       },
-    );
+    });
   };
 
   const next = () => {
@@ -912,6 +920,7 @@ export function InventoryImportDialog({ open, onOpenChange, sections: offered, i
   const pickDirection = (next: SyncDirection) => {
     setDirection(next);
     // The sections and platforms differ by direction: the choice starts over.
+    setSchedule(firstSchedule(next));
     setSection(null);
     setSource(null);
     setFilters({});
@@ -1177,27 +1186,18 @@ export function InventoryImportDialog({ open, onOpenChange, sections: offered, i
         checked={removeGone}
         onCheckedChange={setRemoveGone}
       />
-      <SettingsSwitchField
-        id="org-import-keep-sync"
-        label={t_i18n("Keep in sync")}
-        helper={keepSync ? t_i18n("This import runs again on the schedule below, with the same filters and the same choice for the rows that left.") : t_i18n("Off: the import runs once. On: it also runs again on a schedule.")}
-        info={t_i18n("A run saves a new profile version only when something changed, and never overwrites a row typed by hand. Edit, pause or delete it under Syncs on this page.")}
-        checked={keepSync}
-        onCheckedChange={setKeepSync}
-      >
-        {keepSync && <SyncScheduleFields idPrefix="org-import-sync" value={schedule} onChange={setSchedule} />}
-        {keepSync && isRunAsModule(source) && <ModuleRunAsField module={source} value={runAs} onChange={setRunAs} active={open} disabled={createSync.isPending} />}
-      </SettingsSwitchField>
-      {!(keepSync && isRunAsModule(source)) && <InventorySharedNotice elevation={1} actor={{ mode: keepSync ? "runs" : "reads", who: meLabel }} />}
+      <SyncScheduleFields idPrefix="org-import-sync" value={schedule} onChange={setSchedule} />
+      {repeats && isRunAsModule(source) && <ModuleRunAsField module={source} value={runAs} onChange={setRunAs} active={open} disabled={updateSync.isPending} />}
+      {!(repeats && isRunAsModule(source)) && <InventorySharedNotice elevation={1} actor={{ mode: repeats ? "runs" : "reads", who: meLabel }} />}
       {apply.isError && (
         <div className="space-y-1" data-testid="org-import.apply-error">
           <p className="content-compact text-feedback-error-primary">{t_i18n("The import was not started.")}</p>
           {reasonOf(apply.error) && <p className="content-compact text-default-secondary">{t_i18n("Reason: {reason}", { reason: reasonOf(apply.error) })}</p>}
         </div>
       )}
-      {createSync.isError && (
+      {updateSync.isError && (
         <p className="content-compact text-feedback-error-primary" data-testid="org-import.sync-error">
-          {apply.isSuccess ? t_i18n("The import started, but the sync was not saved. Try Keep in sync again.") : t_i18n("The sync was not saved. Try again in a moment.")}
+          {t_i18n("The import started, but its schedule was not saved. Import again to save it, or edit the sync in Sources and syncs.")}
         </p>
       )}
     </div>
@@ -1206,7 +1206,7 @@ export function InventoryImportDialog({ open, onOpenChange, sections: offered, i
   const content = { section: sectionStep, source: sourceStep, filters: filtersStep, mapping: mappingStep, save: saveStep }[step];
   // A sync of a module saves only once somebody is chosen to act as there (#2650).
   const runAsMissing = isRunAsModule(source) && !runAs;
-  const busy = apply.isPending || createSync.isPending;
+  const busy = apply.isPending || createSync.isPending || updateSync.isPending;
 
   return (
     <Dialog open={open} onOpenChange={close}>
@@ -1252,12 +1252,12 @@ export function InventoryImportDialog({ open, onOpenChange, sections: offered, i
           )}
           {step === "save" ? (
             <Button
-              onClick={outbound ? () => saveSync(false) : runImport}
-              disabled={busy || ((outbound || keepSync) && runAsMissing)}
+              onClick={outbound ? saveSync : runImport}
+              disabled={busy || ((outbound || repeats) && runAsMissing)}
               aria-busy={busy || undefined}
             >
               {busy && <Spinner size="sm" tone="inherit" label={t_i18n("Saving...")} />}
-              {outbound ? t_i18n("Save the sync") : keepSync ? t_i18n("Import and keep in sync") : t_i18n("Import")}
+              {outbound ? t_i18n("Save the sync") : repeats ? t_i18n("Import and keep in sync") : t_i18n("Import")}
             </Button>
           ) : (
             <Button onClick={next} disabled={!canNext}>
