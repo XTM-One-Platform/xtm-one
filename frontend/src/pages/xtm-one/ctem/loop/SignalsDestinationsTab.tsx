@@ -580,18 +580,28 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
               />
             </div>
             <SkippedBar skipped={skipped} />
-            {run.partial && (
+            {run.partial && (run.waiting ?? 0) > 0 && (
               // #5533 (Sam, 14 Dec 2026): a run cut by its time budget says what waits in one plain sentence, never a chip.
-              <p className="content-compact text-default-secondary" data-testid="ctem-destination-waiting">
-                {t_i18n("{count, plural, one {# finding waits} other {# findings wait}} for the next run; nothing is withdrawn until all are read.", {
+              // UX r1 B1/B2 on #5536: the count is compact with its exact value on hover; a block stored before #5533 (no count) says nothing.
+              <p className="content-compact text-default-secondary" data-testid="ctem-destination-waiting" title={n.exactCount(run.waiting)}>
+                {t_i18n("{count, plural, one {{waiting} finding waits} other {{waiting} findings wait}} for the next run; nothing is withdrawn until all are read.", {
                   count: run.waiting ?? 0,
+                  waiting: n.count(run.waiting),
                 })}
               </p>
             )}
             {!run.error && run.pushed === 0 && typeof run.matched === "number" && (
-              <p className="content-compact text-default-secondary" data-testid="ctem-destination-nothing">
+              <p
+                className="content-compact text-default-secondary"
+                data-testid="ctem-destination-nothing"
+                title={run.matched >= 1000 ? n.exactCount(run.matched) : undefined}
+              >
                 {run.matched > 0
-                  ? t_i18n("Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.", { count: run.matched, module: name })
+                  ? t_i18n("Nothing new: {count, plural, one {{matched} matching finding is} other {{matched} matching findings are}} already in {module}.", {
+                      count: run.matched,
+                      matched: n.count(run.matched),
+                      module: name,
+                    })
                   : skippedTotal > 0
                     ? t_i18n("Nothing pushed: every finding in scope was skipped, see the reasons above.")
                     : zeroText(run.zero, t_i18n, n.count, (items) => formatList(items, locale))}

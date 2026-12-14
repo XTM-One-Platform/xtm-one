@@ -315,11 +315,32 @@ describe("the compact destination card (#5267)", () => {
   it("says in one sentence how many findings a cut run left, with no chip (#5533)", async () => {
     serve(opencti({ matched: 1, pushed: 1, in_scope: 20000, partial: true, waiting: 12400 }));
     renderWithProviders(<SignalsDestinationsTab />);
-    expect(await screen.findByTestId("ctem-destination-waiting")).toHaveTextContent(
-      "12,400 findings wait for the next run; nothing is withdrawn until all are read.",
-    );
+    const waiting = await screen.findByTestId("ctem-destination-waiting");
+    // UX r1 B1 on #5536: the count is compact, its exact value on hover.
+    expect(waiting).toHaveTextContent("12.4K findings wait for the next run; nothing is withdrawn until all are read.");
+    expect(waiting).toHaveAttribute("title", "12,400");
     expect(screen.queryByText("Partial read")).not.toBeInTheDocument();
     expect(screen.queryByTestId("ctem-destination-partial")).not.toBeInTheDocument();
+  });
+
+  it("says nothing for a cut run stored without a count, never '0 findings wait' (UX r1 B2 on #5536)", async () => {
+    serve(opencti({ matched: 1, pushed: 1, in_scope: 20000, partial: true }));
+    const { unmount } = renderWithProviders(<SignalsDestinationsTab />);
+    await screen.findByTestId("ctem-destination-in-scope");
+    expect(screen.queryByTestId("ctem-destination-waiting")).not.toBeInTheDocument();
+    unmount();
+    serve(opencti({ matched: 1, pushed: 1, in_scope: 20000, partial: true, waiting: 0 }));
+    renderWithProviders(<SignalsDestinationsTab />);
+    await screen.findByTestId("ctem-destination-in-scope");
+    expect(screen.queryByTestId("ctem-destination-waiting")).not.toBeInTheDocument();
+  });
+
+  it("draws the 'Nothing new' count compact with its exact value on hover (UX r1 A1 on #5536)", async () => {
+    serve(opencti({ matched: 58000, pushed: 0, in_scope: 58000 }));
+    renderWithProviders(<SignalsDestinationsTab />);
+    const nothing = await screen.findByTestId("ctem-destination-nothing");
+    expect(nothing).toHaveTextContent("Nothing new: 58K matching findings are already in OpenCTI.");
+    expect(nothing).toHaveAttribute("title", "58,000");
   });
 
   it("says nothing about waiting findings after a whole read (#5533)", async () => {
