@@ -44,17 +44,18 @@
           },
           "known_exploited_unconfirmed": {"type": ["boolean", "null"], "description": "Null; the platform writes true when known_exploited has no web evidence while search is bound."},
           "relevance_override": {"type": ["string", "null"], "description": "Why the threat is relevant under the bar (the exploitation floor), else null."},
+          "exposure_unbacked": {"type": ["boolean", "null"], "description": "Null; the platform writes true when exposure_confirmed and exposure_reads contradict each other."},
           "below_bar_settled": {"type": ["boolean", "null"], "description": "Null; the platform writes it on a threat not relevant: true when no unread fact can lift it to the bar."},
           "exposure_reads": {
             "type": "array",
-            "description": "Known exploited only: the exposure reads run, one inventory read per exploited product and the discovery read. No list, a failed or missing read: the threat is never settled below the bar.",
+            "description": "Every exposure read run: one inventory read per exploited product and the discovery read. A read that found the vulnerable version running is confirmed. The platform sets a read no tool call of the run backs to not_run. No list, a failed or missing read: the threat is never settled below the bar.",
             "items": {
               "type": "object",
               "properties": {
                 "product": {"type": "string"},
                 "source": {"type": "string", "enum": ["inventory", "discovery"]},
-                "result": {"type": "string", "enum": ["none", "candidate", "failed", "not_run", "unreadable"]},
-                "pointer": {"type": ["string", "null"], "description": "An unreadable class: what read points at it being present, else null."}
+                "result": {"type": "string", "enum": ["none", "candidate", "confirmed", "failed", "not_run", "unreadable"]},
+                "pointer": {"type": ["string", "null"], "description": "A confirmed read: the evidence (asset, version). An unreadable class: what read points at it being present. Else null."}
               },
               "required": ["product", "source", "result"],
               "additionalProperties": false
