@@ -137,7 +137,8 @@ async def test_a_ctem_loop_reminder_is_taken_by_the_seeded_listener(monkeypatch)
 
     serialized = platform_timers.serialize_timer(timer)
     assert await platform_timers.unheard_warning(serialized, user_id=str(timer.user_id)) is None
-    for legacy in ("ctem-gate-watch:case-1", "ctem-loop-watch:case-1"):
-        old = _timer(agent_id=timer.agent_id, user_id=timer.user_id, correlation_key=legacy)
+    # The prefixes armed before #1574 are no longer heard (#5257): their timers were cancelled.
+    for former in ("ctem-gate-watch:case-1", "ctem-loop-watch:case-1"):
+        old = _timer(agent_id=timer.agent_id, user_id=timer.user_id, correlation_key=former)
         _in_scope, taking = await platform_timers.timer_listeners(timer_due_data(old))
-        assert taking == [mine], legacy
+        assert taking == [], former

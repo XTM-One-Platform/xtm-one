@@ -1163,16 +1163,10 @@ def build_computer_use_tools(
     executor.register("computer_action", _computer_action)
     executor.register("run_shell", _run_shell)
     executor.register("shell_jobs", _shell_jobs)
-    # ``runner_`` names; the former names resolve as the aliases each
-    # definition declares (``ToolDefinition.aliases``). The runner command kinds keep their names.
+    # The tools are ``runner_`` names; the runner command kinds keep their names.
     executor.register("runner_read_file", _read_file)
     executor.register("runner_write_file", _write_file)
     executor.register("runner_list_dir", _list_dir)
-    # The [DEPRECATED] names run the same handlers for a caller holding this
-    # executor directly; no definition is offered under them.
-    executor.register("read_file", _read_file)
-    executor.register("write_file", _write_file)
-    executor.register("list_dir", _list_dir)
     executor.register("browser_control", _browser_control)
 
     definitions = _tool_definitions(local_runner)

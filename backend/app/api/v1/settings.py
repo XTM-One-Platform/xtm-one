@@ -7780,8 +7780,7 @@ def _validate_data_url(field: str, value: str) -> None:
         )
 
 
-#: The image fields an absolute URL may fill: the logo carries the former
-#: ``platform_logo_url`` values its migration moved in.
+#: The image fields an absolute http(s) URL may fill.
 _BRANDING_URL_IMAGE_FIELDS = frozenset({"platform_logo", "platform_og_image"})
 
 
