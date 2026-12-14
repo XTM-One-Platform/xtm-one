@@ -752,10 +752,170 @@ def _odata_quote(value: str) -> str:
     such as display names, UPNs, or service-source names can legitimately contain
     an apostrophe (e.g. ``O'Brien``), which would otherwise terminate the literal
     early and break the ``$filter`` (or allow filter injection). This does not
-    apply to raw caller-supplied ``odata_filter`` expressions, which are passed
-    through verbatim by design.
+    apply to raw caller-supplied ``odata_filter`` expressions, which are checked
+    by :func:`_odata_filter_error` and then passed through unchanged.
     """
     return value.replace("'", "''")
+
+
+# The $filter contract of the MDE list endpoints, per Microsoft's API reference
+# (List machines, Get all vulnerabilities, List software, List all
+# recommendations): a fixed set of filterable properties and the comparison and
+# logical operators. Defender answers any other property, or a string function
+# such as contains(), with a bare 400 ('Filter parameter is invalid') that names
+# nothing, so the raw ``odata_filter`` of these tools is checked before the call.
+_ODATA_OPERATORS = ("eq", "ne", "gt", "ge", "lt", "le", "and", "or")
+_ODATA_LITERALS = frozenset({"true", "false", "null"})
+_ODATA_UNSUPPORTED_OPERATORS = frozenset({"not", "in", "has", "add", "sub", "mul", "div", "mod"})
+
+
+class _ODataFilterSpec:
+    """What one MDE list endpoint accepts in ``$filter``, and where to go instead."""
+
+    def __init__(
+        self,
+        properties: tuple[str, ...],
+        alternative: str,
+        *,
+        functions: frozenset[str] = frozenset(),
+        lambda_properties: frozenset[str] = frozenset(),
+    ) -> None:
+        self.properties = properties
+        self.alternative = alternative
+        # Lower-cased: the MDE documentation itself writes ComputerDnsName and
+        # computerDnsName for the same property.
+        self.lowered = frozenset(p.lower() for p in properties)
+        self.functions = functions
+        self.lambda_properties = lambda_properties
+
+
+_ODATA_FILTER_SPECS: dict[str, _ODataFilterSpec] = {
+    "machines": _ODataFilterSpec(
+        (
+            "computerDnsName",
+            "id",
+            "version",
+            "deviceValue",
+            "aadDeviceId",
+            "machineTags",
+            "lastSeen",
+            "exposureLevel",
+            "onboardingStatus",
+            "lastIpAddress",
+            "healthStatus",
+            "osPlatform",
+            "riskScore",
+            "rbacGroupId",
+        ),
+        "For any other device property (osBuild, osVersion, osProcessor...) run "
+        "run_defender_hunting_query on DeviceInfo, e.g. "
+        "'DeviceInfo | summarize arg_max(Timestamp, *) by DeviceId | where OSBuild == 19045'.",
+        functions=frozenset({"startswith"}),
+        lambda_properties=frozenset({"machinetags"}),
+    ),
+    "vulnerabilities": _ODataFilterSpec(
+        ("id", "name", "description", "cvssV3", "publishedOn", "severity", "updatedOn"),
+        "For exploit flags (exploitVerified, exploitInKit, publicExploit), EPSS or exposure, "
+        "run run_defender_hunting_query on DeviceTvmSoftwareVulnerabilitiesKB (IsExploitAvailable, "
+        "CvssScore), or list without that condition: each row prints the exploit flags.",
+    ),
+    "software": _ODataFilterSpec(
+        ("id", "name", "vendor"),
+        "To match part of a name, pass name_contains (case-insensitive, applied after paging) "
+        "instead of a filter; for versions or devices run run_defender_hunting_query on "
+        "DeviceTvmSoftwareInventory.",
+    ),
+    "recommendations": _ODataFilterSpec(
+        (
+            "id",
+            "productName",
+            "vendor",
+            "recommendedVersion",
+            "recommendationCategory",
+            "subCategory",
+            "severityScore",
+            "remediationType",
+            "recommendedProgram",
+            "recommendedVendor",
+            "status",
+        ),
+        "To match words of recommendationName, pass name_contains (case-insensitive, applied "
+        "after paging) instead of a filter.",
+    ),
+}
+
+_ODATA_TOKEN = re.compile(
+    r"\s+"
+    r"|(?P<string>'(?:[^']|'')*')"
+    r"|(?P<literal>-?[0-9][0-9A-Za-z:.+\-]*)"
+    r"|(?P<name>[A-Za-z_][A-Za-z0-9_]*(?:/[A-Za-z_][A-Za-z0-9_]*)*)"
+    r"|(?P<punct>[(),:])"
+    r"|(?P<other>.)"
+)
+
+
+def _odata_filter_error(endpoint: str, expression: str) -> str | None:
+    """The refusal for a raw ``$filter`` the endpoint rejects, or None when it passes.
+
+    Checks each property name against the endpoint's filterable set and each
+    function call against the functions it supports, before any Defender call,
+    and names the rejected part, what is allowed and where to go instead.
+    """
+    spec = _ODATA_FILTER_SPECS[endpoint]
+    tokens = [(m.lastgroup, m.group()) for m in _ODATA_TOKEN.finditer(expression) if m.lastgroup]
+    rejected: list[str] = []
+    range_variables: set[str] = set()
+    for index, (kind, text) in enumerate(tokens):
+        following = tokens[index + 1][1] if index + 1 < len(tokens) else ""
+        if kind == "other":
+            rejected.append(f"unexpected character '{text}'")
+            continue
+        if kind != "name":
+            continue
+        head, _, rest = text.partition("/")
+        lowered = text.lower()
+        if lowered in _ODATA_UNSUPPORTED_OPERATORS:
+            rejected.append(f"operator '{text}' is not supported")
+            continue
+        if lowered in _ODATA_OPERATORS or lowered in _ODATA_LITERALS:
+            # Before the function branch: `and (` / `or (` open a group, not a call.
+            continue
+        if following == "(":
+            # A function call, or a lambda on a collection (machineTags/any(t: ...)).
+            if rest and head.lower() in spec.lambda_properties and rest.lower() in {"any", "all"}:
+                continue
+            if not rest and lowered in spec.functions:
+                continue
+            rejected.append(f"function '{text}()' is not supported")
+            continue
+        if following == ":" and not rest:
+            range_variables.add(lowered)
+            continue
+        if head.lower() in range_variables:
+            continue
+        if lowered not in spec.lowered:
+            rejected.append(f"property '{text}' cannot be filtered on")
+    if not rejected:
+        return None
+    functions = ", ".join(sorted(spec.functions)) or "none"
+    return (
+        f"Error: odata_filter not sent to Defender (the {endpoint} endpoint would answer "
+        f"'Filter parameter is invalid'): {'; '.join(dict.fromkeys(rejected))}. "
+        f"Filterable properties: {', '.join(spec.properties)}. "
+        f"Operators: {', '.join(_ODATA_OPERATORS)}; functions: {functions}. "
+        f"{spec.alternative}"
+    )
+
+
+# One page of the TVM endpoints' documented maximum ($top up to 10,000): a
+# name_contains match is applied to that whole page, then cut to ``count``.
+_NAME_SCAN_TOP = 10000
+
+
+def _name_matches(row: dict[str, Any], fields: tuple[str, ...], needle: str) -> bool:
+    """Case-insensitive substring match of ``needle`` on any of ``fields``."""
+    lowered = needle.lower()
+    return any(lowered in str(row.get(field) or "").lower() for field in fields)
 
 
 # ---------------------------------------------------------------------------
@@ -2336,6 +2496,8 @@ def build_tools(
         odata_filter: str = "",
     ) -> str:
         """List onboarded devices (machines) in Defender for Endpoint."""
+        if odata_filter and (refusal := _odata_filter_error("machines", odata_filter)):
+            return refusal
         access_token = await _mde_token()
         if not access_token:
             return _auth_error(_MDE_SCOPE)
@@ -2970,6 +3132,8 @@ def build_tools(
         count: int = 25, odata_filter: str = ""
     ) -> str:
         """List vulnerabilities (CVEs) known across the organization (TVM)."""
+        if odata_filter and (refusal := _odata_filter_error("vulnerabilities", odata_filter)):
+            return refusal
         access_token = await _mde_token()
         if not access_token:
             return _auth_error(_MDE_SCOPE)
@@ -2998,7 +3162,12 @@ def build_tools(
                     f"CVSS {v.get('cvssV3', '?')} — {_trunc(v.get('name'), 70)}\n"
                     f"    Exposed devices: {v.get('exposedMachines', '?')} | "
                     f"Public exploit: {v.get('publicExploit', '?')} | "
-                    f"Published: {_dt(v.get('publishedOn'))}"
+                    + "".join(
+                        f"{label}: {v[key]} | "
+                        for key, label in (("exploitVerified", "Exploit verified"), ("exploitInKit", "Exploit in kit"))
+                        if v.get(key) is not None
+                    )
+                    + f"Published: {_dt(v.get('publishedOn'))}"
                 )
 
             return format_entity_list(vulns, _fmt, noun="vulnerability")
@@ -3061,13 +3230,15 @@ def build_tools(
 
             return format_entity_list(machines, _fmt, noun="affected device")
 
-    async def list_defender_software(count: int = 25, odata_filter: str = "") -> str:
+    async def list_defender_software(count: int = 25, odata_filter: str = "", name_contains: str = "") -> str:
         """List software inventory across the organization (TVM)."""
+        if odata_filter and (refusal := _odata_filter_error("software", odata_filter)):
+            return refusal
         access_token = await _mde_token()
         if not access_token:
             return _auth_error(_MDE_SCOPE)
 
-        params: dict[str, Any] = {"$top": min(count, 100)}
+        params: dict[str, Any] = {"$top": _NAME_SCAN_TOP if name_contains else min(count, 100)}
         if odata_filter:
             params["$filter"] = odata_filter
 
@@ -3084,6 +3255,9 @@ def build_tools(
             if err:
                 return err
             software = resp.json().get("value", [])
+            if name_contains:
+                software = [s for s in software if _name_matches(s, ("name", "vendor"), name_contains)]
+                software = software[: min(count, 100)]
 
             def _fmt(s: dict) -> str:
                 return (
@@ -3098,14 +3272,16 @@ def build_tools(
             return format_entity_list(software, _fmt, noun="software")
 
     async def list_defender_security_recommendations(
-        count: int = 25, odata_filter: str = ""
+        count: int = 25, odata_filter: str = "", name_contains: str = ""
     ) -> str:
         """List security recommendations from Defender Vulnerability Management."""
+        if odata_filter and (refusal := _odata_filter_error("recommendations", odata_filter)):
+            return refusal
         access_token = await _mde_token()
         if not access_token:
             return _auth_error(_MDE_SCOPE)
 
-        params: dict[str, Any] = {"$top": min(count, 100)}
+        params: dict[str, Any] = {"$top": _NAME_SCAN_TOP if name_contains else min(count, 100)}
         if odata_filter:
             params["$filter"] = odata_filter
 
@@ -3122,6 +3298,13 @@ def build_tools(
             if err:
                 return err
             recs = resp.json().get("value", [])
+            if name_contains:
+                recs = [
+                    r
+                    for r in recs
+                    if _name_matches(r, ("recommendationName", "productName", "relatedComponent"), name_contains)
+                ]
+                recs = recs[: min(count, 100)]
 
             def _fmt(r: dict) -> str:
                 return (
@@ -4228,7 +4411,13 @@ def build_tools(
                     },
                     "odata_filter": {
                         "type": "string",
-                        "description": "Raw OData $filter expression (advanced)",
+                        "description": (
+                            "OData $filter on computerDnsName, id, version, deviceValue, aadDeviceId, "
+                            "machineTags, lastSeen, exposureLevel, onboardingStatus, lastIpAddress, "
+                            "healthStatus, osPlatform, riskScore, rbacGroupId; eq ne gt ge lt le and or, "
+                            "startswith(). E.g. \"riskScore eq 'High'\". Other properties (osBuild): "
+                            "run_defender_hunting_query on DeviceInfo"
+                        ),
                     },
                 },
                 "required": [],
@@ -4548,14 +4737,20 @@ def build_tools(
             name="list_defender_vulnerabilities",
             description=(
                 "List vulnerabilities (CVEs) known across the organization from "
-                "Defender Vulnerability Management. Supports a raw OData $filter "
-                "(e.g. \"cvssV3 ge 8\" or \"severity eq 'Critical'\")."
+                "Defender Vulnerability Management, with exploit flags."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
                     "count": {"type": "integer", "default": 25},
-                    "odata_filter": {"type": "string"},
+                    "odata_filter": {
+                        "type": "string",
+                        "description": (
+                            "OData $filter on id, name, description, cvssV3, publishedOn, severity, "
+                            'updatedOn; eq ne gt ge lt le and or, no functions. E.g. "cvssV3 ge 8". '
+                            "Exploit flags: run_defender_hunting_query on DeviceTvmSoftwareVulnerabilitiesKB"
+                        ),
+                    },
                 },
                 "required": [],
             },
@@ -4589,13 +4784,23 @@ def build_tools(
             description=(
                 "List software inventory across the organization with exposure "
                 "metrics (weaknesses, public exploit, active alert, installed "
-                "devices). Supports a raw OData $filter."
+                "devices)."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
                     "count": {"type": "integer", "default": 25},
-                    "odata_filter": {"type": "string"},
+                    "odata_filter": {
+                        "type": "string",
+                        "description": (
+                            "OData $filter on id, name, vendor; eq ne gt ge lt le and or, no functions. "
+                            "E.g. \"vendor eq 'microsoft'\". Partial name: name_contains"
+                        ),
+                    },
+                    "name_contains": {
+                        "type": "string",
+                        "description": "Case-insensitive part of the name or vendor, matched after paging",
+                    },
                 },
                 "required": [],
             },
@@ -4606,14 +4811,25 @@ def build_tools(
             name="list_defender_security_recommendations",
             description=(
                 "List security recommendations (improvement actions) from Defender "
-                "Vulnerability Management, ranked by severity and exposure. "
-                "Supports a raw OData $filter."
+                "Vulnerability Management, ranked by severity and exposure."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
                     "count": {"type": "integer", "default": 25},
-                    "odata_filter": {"type": "string"},
+                    "odata_filter": {
+                        "type": "string",
+                        "description": (
+                            "OData $filter on id, productName, vendor, recommendedVersion, "
+                            "recommendationCategory, subCategory, severityScore, remediationType, "
+                            "recommendedProgram, recommendedVendor, status; eq ne gt ge lt le and or, "
+                            "no functions. E.g. \"status eq 'Active'\". Words of the name: name_contains"
+                        ),
+                    },
+                    "name_contains": {
+                        "type": "string",
+                        "description": "Case-insensitive part of the recommendation or product name, matched after paging",
+                    },
                 },
                 "required": [],
             },

@@ -364,6 +364,8 @@ async def record_findings(
             if layer_committed
             else await exposure_findings.record(db, **layer_args)
         )
+        # #5403: the layer rows of the whole read are released before the routing; only their keys are kept.
+        del layer_args, layer_rows
         if layer_committed:
             # The sync's own read: what the layer took is said on its last result (#5136).
             counts["layer_written"] = layer.written

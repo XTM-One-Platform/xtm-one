@@ -830,12 +830,12 @@ def case_progress(case: Any, events: list[Any]) -> dict[str, Any]:
     A stage is passed only when it ran (#5355): the case went past ``validate`` with no ``validation``
     event recorded, so ``validate`` has no time and the trace reads it skipped, never passed.
     """
-    from app.models.ctem_case import CLOSED_STATES, LEGACY_STATES
+    from app.models.ctem_case import CLOSED_STATES
 
-    state = LEGACY_STATES.get(case.state, case.state)
+    state = case.state
     reached: dict[str, str | None] = {"prioritize": _iso(getattr(case, "created_at", None))}
     for event in sorted((e for e in events if e.kind == "state"), key=lambda e: e.at):
-        target = LEGACY_STATES.get(event.to_value or "", event.to_value or "")
+        target = event.to_value or ""
         stage = "close" if target in CLOSED_STATES else CASE_STATE_STAGE.get(target)
         if stage is not None and stage not in reached:
             reached[stage] = _iso(event.at)

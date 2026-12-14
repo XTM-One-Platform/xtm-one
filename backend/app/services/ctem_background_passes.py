@@ -619,7 +619,15 @@ async def _ticketing_sync(deadline: float) -> None:
         return
     async with async_session() as db:
         pending = ctem_case_loop.PendingEvents()
-        counts = await ctem_ticketing.sync_cases(db, events=pending, base_url=app_settings.frontend_url)
+        # #5415: each case commits as it is synced and the pass stops before its deadline, so a pass cut at its
+        # budget keeps the pulls already done; the next pass resumes after the last case committed.
+        counts = await ctem_ticketing.sync_cases(
+            db,
+            events=pending,
+            base_url=app_settings.frontend_url,
+            deadline=deadline - ctem_ticketing.SYNC_COMMIT_MARGIN,
+            commit_each=True,
+        )
         await db.commit()
         await ctem_case_loop.publish_pending(pending)
         if any(v for k, v in counts.items() if k != "not_connected"):

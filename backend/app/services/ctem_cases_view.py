@@ -1501,7 +1501,8 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         # The OpenCRQ expected loss of a priced post-quantum case (#3879): orders the list.
         "risk_expected_loss": case.risk_expected_loss if view.opencrq else None,
         "risk_currency": case.risk_currency if view.opencrq else None,
-        "tickets": list(case.tickets or []),
+        # #5415: a ticket the scheduled pass has not pulled for several cadences reads out of date, never in sync.
+        "tickets": _tickets_as_read(case),
         "validations": list(case.validations or []),
         "validation_plan": bool(case.validation_plan),
         "resolution_kind": case.resolution_kind,
@@ -1509,6 +1510,13 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "version_unverified": unverified is not None,
         "version_unverified_reason": unverified,
     }
+
+
+def _tickets_as_read(case: CtemCase) -> list[Any]:
+    """#5415: the case's tickets, a managed one not pulled for several cadences marked out of date."""
+    from app.services.ctem_ticketing import with_staleness
+
+    return with_staleness(case)
 
 
 #: The running-versions record of a case (``ctem_case_version_history.KIND``, #1694).

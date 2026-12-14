@@ -846,6 +846,9 @@ class TicketingSync(BaseModel):
     on_reopen: Literal["reopen", "linked", "off"] = "reopen"
     #: Put the case's due date (its SLA) on the ticket.
     due_date_from_sla: bool = True
+    #: #5410: a ticket opened once its case's SLA is already past is due this many business days after the
+    #: create (its description names the original SLA date and "breached"); never a due date already past.
+    breached_lead_days: int = Field(default=2, ge=0, le=30)
     #: At most this many new tickets an agent opens per UTC day (#2901); ``None``: no cap. A person's create is never capped.
     max_tickets_per_day: int | None = Field(default=None, ge=1, le=10000)
     #: The eligibility policy of an agent's ticket (#4904), every rule off by default. A member of a patch case

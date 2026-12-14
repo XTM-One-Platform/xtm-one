@@ -35,8 +35,10 @@ def test_the_other_stage_analysts_keep_their_one_ctem_read_and_the_inventory_rea
     assert len(others) == 4
     for analyst in others:
         assert analyst["builtin_tool_ids"] == ["ctem", "inventory"], analyst["slug"]
+        # The prioritization analyst also reads the open cases (#5405).
+        ctem = [_ASSESSMENT, "list_ctem_cases"] if analyst["slug"] == "ctem-prioritization-analyst" else [_ASSESSMENT]
         assert analyst["builtin_allowed_tools"] == {
-            "ctem": [_ASSESSMENT],
+            "ctem": ctem,
             "inventory": _INVENTORY_READS,
         }, analyst["slug"]
         assert _PASSES not in analyst["persona"], analyst["slug"]

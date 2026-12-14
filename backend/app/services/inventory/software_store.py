@@ -99,6 +99,48 @@ def _key(value: Any) -> str:
     return " ".join(str(value or "").split()).casefold()
 
 
+#: The separators a software search folds to one space (#5408): a source writes ``.net_framework``
+#: (Microsoft Defender) where a person types ``.NET Framework``. The SQL form is :data:`_SQL_SEPARATORS`.
+_SEPARATORS = re.compile(r"[\s_./-]+")
+_SQL_SEPARATORS = "[[:space:]_./-]+"
+
+
+def search_key(value: Any) -> str:
+    """The search form of a name (#5408): case-folded, ``_ - . /`` and whitespace runs as one space, trimmed.
+
+    ``.net_framework``, ``.NET Framework`` and ``net-framework`` all read ``net framework``. The stored
+    keys keep the source's spelling; a search compares this form of both sides (:func:`search_column`).
+    """
+    return _SEPARATORS.sub(" ", str(value or "").casefold()).strip()
+
+
+def search_column(column: Any) -> Any:
+    """*column* (a stored, case-folded key) in :func:`search_key` form, computed in SQL so no row is rewritten."""
+    return func.btrim(func.regexp_replace(column, _SQL_SEPARATORS, " ", "g"))
+
+
+def _like_escape(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def search_terms(q: str) -> list[str]:
+    """The terms of a software search (#5408): each word the person typed, in :func:`search_key` form.
+
+    A term is split on whitespace only, so ``a_c`` stays the one term ``a c`` (never ``a`` and ``c``
+    apart), while ``microsoft .NET Framework`` is ``microsoft``, ``net`` and ``framework``.
+    """
+    return [t for t in (search_key(word) for word in str(q or "").split()) if t]
+
+
+def search_match(q: str, columns: Sequence[Any]) -> Any:
+    """Every term of *q* contained in one of *columns* (any column per term), escaped, separators folded (#5408)."""
+    folded = [search_column(c) for c in columns]
+    return and_(
+        *(or_(*(c.like(f"%{_like_escape(term)}%", escape="\\") for c in folded)) for term in search_terms(q)),
+        true(),
+    )
+
+
 def _cut(value: Any, size: int) -> str:
     return str(value or "").strip()[:size]
 
@@ -761,9 +803,10 @@ def search_rank(q: str) -> list[Any]:
     soft = OrganizationSoftware
     ver = OrganizationSoftwareVersion
     inst = OrganizationAssetSoftware
-    key = _key(q)
-    needle = key.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    columns = (soft.product_key, soft.name_key)
+    # Both sides in search form (#5408): ``.net_framework`` is an exact match of ``.NET Framework``.
+    key = search_key(q)
+    needle = _like_escape(key)
+    columns = (search_column(soft.product_key), search_column(soft.name_key))
     word = (needle + " %", "% " + needle, "% " + needle + " %")
     tier = case(
         (or_(*(c == key for c in columns)), 0),
@@ -799,9 +842,8 @@ def _software_where(
     ver = OrganizationSoftwareVersion
     picked = {name: _values(value) for name, value in (filters or {}).items() if name != skip}
     where: list[Any] = [soft.organization_id == organization_id]
-    if q.strip():
-        needle = f"%{_key(q)}%"
-        where.append(or_(soft.name_key.like(needle), soft.vendor_key.like(needle), soft.product_key.like(needle)))
+    if search_terms(q):
+        where.append(search_match(q, (soft.name_key, soft.vendor_key, soft.product_key)))
     if types := picked.get("type"):
         where.append(soft.software_type.in_(types))
     if vendor.strip():
@@ -896,7 +938,7 @@ async def list_software(
     )
     total = (await db.execute(select(func.count()).select_from(soft).where(*where))).scalar() or 0
     order: list[Any] = [soft.name_key, soft.id]
-    if q.strip():
+    if search_terms(q):
         order = [*search_rank(q), soft.name_key, soft.id]
     page = (await db.execute(select(soft).where(*where).order_by(*order).offset(offset).limit(limit))).scalars().all()
     ids = [s.id for s in page]

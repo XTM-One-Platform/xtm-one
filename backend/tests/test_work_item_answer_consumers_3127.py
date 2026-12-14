@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -173,11 +174,37 @@ def test_a_flagged_answer_is_unapplied_until_replayed():
     assert consumers.unapplied_answer(replayed) is None
 
 
-def test_a_legacy_answer_counts_only_when_the_item_did_not_move_since():
-    legacy = {"answer": {"answered_at": NOW.isoformat()}}
-    assert consumers.unapplied_answer(legacy, last_activity_at=NOW) is not None
-    assert consumers.unapplied_answer(legacy, last_activity_at=NOW + timedelta(minutes=2)) is None
-    assert consumers.unapplied_answer({}, last_activity_at=NOW) is None
+def test_only_the_flag_decides_an_unapplied_answer_5416() -> None:
+    # No legacy rule: an answer without the flag is never read as unapplied, moved or not.
+    unflagged = {"answer": {"answered_at": NOW.isoformat()}}
+    assert consumers.unapplied_answer(unflagged) is None
+    assert consumers.unapplied_answer({}) is None
+    taken = {"answer": {"answered_at": NOW.isoformat(), "unapplied": False}}
+    assert consumers.unapplied_answer(taken) is None
+    assert not hasattr(consumers, "_LEGACY_SLACK")
+
+
+def test_a_consumed_answer_is_a_waiting_answer_until_replayed_5416() -> None:
+    taken = {"answer": {"answered_at": NOW.isoformat(), "unapplied": False}}
+    assert consumers.waiting_answer(taken) is not None
+    assert consumers.waiting_answer({"answer": {"unapplied": True}}) is None
+    assert consumers.waiting_answer({"answer": {"answered_at": NOW.isoformat()}}) is None
+    assert consumers.waiting_answer({"answer": {"unapplied": False, "replayed_at": NOW.isoformat()}}) is None
+
+
+@pytest.mark.asyncio
+async def test_runs_in_flight_are_read_by_the_item_id_of_their_payload_5416() -> None:
+    first, second = uuid.uuid4(), uuid.uuid4()
+    db = MagicMock()
+    result = MagicMock()
+    result.all.return_value = [(str(first),), ("not-an-asked-id",)]
+    db.execute = AsyncMock(return_value=result)
+    assert await consumers.items_with_runs_in_flight(db, [first, second]) == {first}
+    sql = str(db.execute.await_args.args[0])
+    assert "assignment_runs.status IN" in sql
+    db.execute.reset_mock()
+    assert await consumers.items_with_runs_in_flight(db, []) == set()
+    db.execute.assert_not_awaited()
 
 
 # ── the replay after the resume commits ───────────────────────────────────
@@ -210,6 +237,82 @@ def test_the_finding_is_an_owner_fix_with_its_advice():
     assert signals.FINDING_FIX["answered_decision_unapplied"] == signals.FIX_OWNER
     assert "enable" in signals.FINDING_ADVICE["answered_decision_unapplied"]
     assert timedelta(minutes=15) == signals.UNAPPLIED_AFTER
+    # The queued finding never sends the operator to enable anything (#5416).
+    advice = signals.FINDING_ADVICE["answered_decision_queued"]
+    assert advice.startswith("Nothing to enable")
+    assert "Gate answered listener" not in advice
+
+
+def _rows_db(rows: list[tuple[uuid.UUID, dict[str, Any]]], *, items: dict[uuid.UUID, Any] | None = None) -> MagicMock:
+    db = MagicMock()
+    result = MagicMock()
+    result.all.return_value = rows
+    db.execute = AsyncMock(return_value=result)
+    db.get = AsyncMock(side_effect=lambda _model, wid: (items or {}).get(wid))
+    return db
+
+
+def _answered(flag: bool | None) -> dict[str, Any]:
+    answer: dict[str, Any] = {"answered_at": (NOW - timedelta(minutes=20)).isoformat(), "option": "A"}
+    if flag is not None:
+        answer["unapplied"] = flag
+    return {"answer": answer}
+
+
+@pytest.mark.asyncio
+async def test_an_answer_whose_listener_run_is_queued_is_queued_not_unapplied_5416(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Acceptance 1: a Gate answered listener run queued 20 minutes.
+    wid = uuid.uuid4()
+    monkeypatch.setattr(consumers, "items_with_runs_in_flight", AsyncMock(return_value={wid}))
+    consumer = AsyncMock(return_value=False)
+    monkeypatch.setattr(consumers, "has_answer_consumer", consumer)
+    unapplied, queued = await signals._answered_unapplied(_rows_db([(wid, _answered(False))]), True, NOW)
+    assert unapplied == [] and queued == [wid]
+    consumer.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_answers_a_serial_inbox_takes_next_are_queued_5416(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Acceptance 2: an enabled serial inbox, five answered items, none started yet.
+    ids = [uuid.uuid4() for _ in range(5)]
+    items = {wid: _item() for wid in ids}
+    monkeypatch.setattr(consumers, "items_with_runs_in_flight", AsyncMock(return_value=set()))
+    monkeypatch.setattr(consumers, "has_answer_consumer", AsyncMock(return_value=True))
+    db = _rows_db([(wid, _answered(False)) for wid in ids], items=items)
+    unapplied, queued = await signals._answered_unapplied(db, True, NOW)
+    assert unapplied == [] and queued == ids
+
+
+@pytest.mark.asyncio
+async def test_a_consumer_gone_since_the_answer_with_nothing_in_flight_is_unapplied_5416(monkeypatch: pytest.MonkeyPatch) -> None:
+    wid = uuid.uuid4()
+    monkeypatch.setattr(consumers, "items_with_runs_in_flight", AsyncMock(return_value=set()))
+    monkeypatch.setattr(consumers, "has_answer_consumer", AsyncMock(return_value=False))
+    db = _rows_db([(wid, _answered(False))], items={wid: _item()})
+    assert await signals._answered_unapplied(db, True, NOW) == ([wid], [])
+
+
+@pytest.mark.asyncio
+async def test_a_flagged_answer_is_unapplied_and_an_unflagged_one_is_not_reported_5416(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Acceptance 3: no consumer at answer time, flagged true, reported as before.
+    # Acceptance 4 as amended by the brief: no legacy path, an answer without the flag is not reported.
+    flagged, unflagged = uuid.uuid4(), uuid.uuid4()
+    in_flight = AsyncMock(return_value=set())
+    monkeypatch.setattr(consumers, "items_with_runs_in_flight", in_flight)
+    db = _rows_db([(flagged, _answered(True)), (unflagged, _answered(None))])
+    assert await signals._answered_unapplied(db, True, NOW) == ([flagged], [])
+    in_flight.assert_not_awaited()
+
+
+def test_the_queued_finding_names_the_queue_not_missing_automation_5416() -> None:
+    queued_id, flagged_id = uuid.uuid4(), uuid.uuid4()
+    only_queued = signals.answered_findings([], [queued_id])
+    assert [f.kind for f in only_queued] == ["answered_decision_queued"]
+    summary = only_queued[0].summary
+    assert "owner's queue" in summary and "no enabled automation" not in summary
+    both = {f.kind: f for f in signals.answered_findings([flagged_id], [queued_id])}
+    assert "no enabled automation" in both["answered_decision_unapplied"].summary
+    assert signals.answered_findings([], []) == []
 
 
 # ── an ask sent to an inbox nobody took (#4111) ───────────────────────────

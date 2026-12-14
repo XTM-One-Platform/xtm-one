@@ -203,7 +203,9 @@ def test_partial_validation_names_the_untested_techniques_and_is_never_full() ->
     assert partial is not None
     assert partial["ids"] == ["T1003", "T1021.001"]
     assert partial["conclusive"] is False
-    assert "10 of 18 techniques played" in partial["note"] and "T1003" in partial["note"]
+    # #5432: no launch recorded, so the played set is unknown, never the scenario's playability.
+    assert "played set unknown" in partial["note"] and "10 of 18 techniques" in partial["note"]
+    assert "T1003" in partial["note"]
 
 
 def test_partial_validation_of_incompatible_only_keeps_the_result_and_names_them() -> None:

@@ -31,7 +31,13 @@ Three halves, one module:
   exactly once per item: the flag is cleared under the row lock before the
   event leaves.
 * :func:`unapplied_answer` is the read the fleet health finding
-  ``answered_decision_unapplied`` uses.
+  ``answered_decision_unapplied`` uses; :func:`waiting_answer` and
+  :func:`items_with_runs_in_flight` tell it an answer a consumer takes but has
+  not reached yet (``answered_decision_queued``, #5416).
+
+The flag is written at every answer (#5416): ``unapplied`` true when nothing
+was there to apply it, false when a consumer was. An answer without the flag
+is never read as unapplied.
 """
 
 from __future__ import annotations
@@ -40,7 +46,7 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Mapping
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -59,9 +65,6 @@ ANSWERED_EVENT = "work_item.status_changed"
 CONSUMER_TRIGGER_TYPES = ("work_item", "platform_event")
 #: Open items of one owner read per replay.
 REPLAY_SCAN = 200
-#: A legacy answer (recorded before the flag existed) counts as never taken when the
-#: item has not moved since it: its last activity is the answer itself.
-_LEGACY_SLACK = timedelta(seconds=5)
 
 _SESSION_KEY = "work_item_answer_replay_agents"
 
@@ -219,37 +222,50 @@ async def answer_consumer_warning(work_item_id: Any) -> str | None:
     return missing_consumer_warning(key)
 
 
-def unapplied_answer(payload: Any, *, last_activity_at: datetime | None = None) -> dict[str, Any] | None:
-    """The answer of *payload* that nothing applied yet; ``None`` when there is none.
-
-    Flagged ``unapplied`` at answer time and not replayed since; or a legacy
-    answer (no flag either way) on an item that has not moved since it.
-    """
+def _answer_of(payload: Any) -> Mapping[str, Any] | None:
     answer = (payload or {}).get("answer") if isinstance(payload, Mapping) else None
     if not isinstance(answer, Mapping) or answer.get(REPLAYED_AT_KEY):
         return None
-    if answer.get(UNAPPLIED_KEY) is True:
-        return dict(answer)
-    if UNAPPLIED_KEY in answer or last_activity_at is None:
-        return None
-    answered_at = _parse(answer.get("answered_at"))
-    if answered_at is None:
-        return None
-    moved = _aware(last_activity_at) - answered_at
-    return dict(answer) if moved <= _LEGACY_SLACK else None
+    return answer
 
 
-def _parse(raw: Any) -> datetime | None:
-    if not isinstance(raw, str) or not raw:
-        return None
-    try:
-        return _aware(datetime.fromisoformat(raw))
-    except ValueError:
-        return None
+def unapplied_answer(payload: Any) -> dict[str, Any] | None:
+    """The answer of *payload* nothing was there to apply, not replayed since; else ``None``.
+
+    Only the ``unapplied`` flag written at answer time decides (#5416): an
+    answer without it is never read as unapplied.
+    """
+    answer = _answer_of(payload)
+    return dict(answer) if answer is not None and answer.get(UNAPPLIED_KEY) is True else None
 
 
-def _aware(value: datetime) -> datetime:
-    return value if value.tzinfo else value.replace(tzinfo=UTC)
+def waiting_answer(payload: Any) -> dict[str, Any] | None:
+    """The answer of *payload* a consumer was there to take at answer time (``unapplied`` false, #5416)."""
+    answer = _answer_of(payload)
+    return dict(answer) if answer is not None and answer.get(UNAPPLIED_KEY) is False else None
+
+
+async def items_with_runs_in_flight(db: Any, item_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+    """The ids among *item_ids* a queued, pending, delayed or running run was started for (#5416).
+
+    A Gate answered listener run and an inbox run both carry the item's id as
+    ``trigger_payload.work_item_id``: the answer is being taken, only later.
+    """
+    from app.models.assignment import AssignmentRun
+    from app.services.assignment_engine import ACTIVE_RUN_STATUSES, QUEUED_RUN_STATUS
+
+    if not item_ids:
+        return set()
+    by_text = {str(wid): wid for wid in item_ids}
+    rows = (
+        await db.execute(
+            select(AssignmentRun.trigger_payload["work_item_id"].as_string()).where(
+                AssignmentRun.status.in_([*ACTIVE_RUN_STATUSES, QUEUED_RUN_STATUS]),
+                AssignmentRun.trigger_payload["work_item_id"].as_string().in_(list(by_text)),
+            )
+        )
+    ).all()
+    return {by_text[raw] for (raw,) in rows if raw in by_text}
 
 
 async def replay_unapplied_answers(agent_id: uuid.UUID) -> list[uuid.UUID]:
@@ -269,7 +285,7 @@ async def replay_unapplied_answers(agent_id: uuid.UUID) -> list[uuid.UUID]:
         async with async_session() as db:
             rows = (
                 await db.execute(
-                    select(WorkItem.id, WorkItem.payload, WorkItem.last_activity_at)
+                    select(WorkItem.id, WorkItem.payload)
                     .where(
                         WorkItem.owner_agent_id == agent_id,
                         WorkItem.status == "open",
@@ -280,7 +296,7 @@ async def replay_unapplied_answers(agent_id: uuid.UUID) -> list[uuid.UUID]:
                     .limit(REPLAY_SCAN)
                 )
             ).all()
-            candidates = [wid for wid, payload, last in rows if unapplied_answer(payload, last_activity_at=last)]
+            candidates = [wid for wid, payload in rows if unapplied_answer(payload)]
             now = datetime.now(UTC)
             for wid in candidates:
                 item = (
@@ -289,7 +305,7 @@ async def replay_unapplied_answers(agent_id: uuid.UUID) -> list[uuid.UUID]:
                 if item is None or item.status != "open" or item.claimed_by_agent_id is not None:
                     await db.rollback()
                     continue
-                answer = unapplied_answer(item.payload, last_activity_at=item.last_activity_at)
+                answer = unapplied_answer(item.payload)
                 if answer is None or not await has_answer_consumer(db, item):
                     await db.rollback()
                     continue

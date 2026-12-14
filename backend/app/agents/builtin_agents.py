@@ -465,7 +465,7 @@ _STAGE_DEFS: list[dict] = [
         "name": "CTEM Prioritization Analyst",
         "icon": "Target",
         "focus": "whether attention is focused on what matters most",
-        "cyber": "which exposures to fix FIRST: weigh known-exploited (CISA KEV) and high-EPSS CVEs, indicator sightings (threats actually observed vs merely theoretical) and Priority Intelligence Requirements, and judge each against the organization's software inventory (search_software, find_assets_running) - a critical CVE in software they don't run is not a priority",
+        "cyber": "which exposures to fix FIRST: weigh known-exploited (CISA KEV) and high-EPSS CVEs, indicator sightings (threats actually observed vs merely theoretical) and Priority Intelligence Requirements, and judge each against the organization's software inventory (search_software, then find_assets_running to confirm a zero) - a critical CVE in software they don't run is not a priority, and a name-search zero alone does not prove they don't run it",
         "fimi": "attribution focus - the share of channels attributed to a threat actor, narratives targeting imminent high-stakes events, and amplification",
         "fraud": "containment - live phishing infrastructure, leaked card/credential volume, and how much fraud is neutralized vs. still active",
     },
@@ -543,6 +543,39 @@ _DISCOVERY_PASSES_PROMPT = (
     "text, never as no data."
 )
 
+
+# A name-only search_software zero is not proof a CVE's product is absent, an
+# unresolved CPE is not a blocker, and a CVE with an open case is never
+# de-prioritised (#5405): the prioritization analyst confirms with
+# find_assets_running and reads the open cases before excluding a CVE.
+_PRIORITIZATION_RULE = (
+    "7. Absence needs proof. A search_software zero by name alone never means "
+    "a tracked CVE's product is absent: before writing that the organization "
+    "does not run it, call find_assets_running with the product (and the "
+    "vendor, or the cpe when known). When find_assets_running was not run, or "
+    "it disagrees with the name search, the product is unknown, never absent. "
+    "These confirmation calls are exempt from the light-run limit of rule 2.\n"
+    "8. An unresolved CPE is a caveat, never the headline and never a blocker: "
+    "find_assets_running matches by product and version without a CPE. Write "
+    "the unresolved CPE count in `caveats` and keep ranking the CVEs.\n"
+    "9. Before recommending to de-prioritise, defer or exclude a CVE, read its "
+    "open cases with list_ctem_cases; never recommend de-prioritising a CVE "
+    "that has an open case, which proves the exposure is live.\n"
+    "10. The recommended_action names a sync or connector as the fix only when "
+    "that sync's own configuration does that work (a security-tool software "
+    "sync is not a CPE resolver).\n"
+)
+_PRIORITIZATION_PROMPT = (
+    " A search_software zero by name is not absence: confirm with "
+    "find_assets_running by product (and vendor, or cpe) before saying a "
+    "product is not run; unconfirmed or disagreeing reads are unknown, never "
+    "absent. An unresolved CPE goes to `caveats`, never the headline or a "
+    "blocker. Read the open cases (list_ctem_cases) before recommending to "
+    "de-prioritise or exclude a CVE, and never de-prioritise a CVE with an "
+    "open case. Name a sync or connector as the fix only when its own "
+    "configuration does that work."
+)
+
 #: The functions each stage analyst holds, per tile (#2936, #4880, #5222): every
 #: stage reads its previous assessment (``ctem`` tile); discovery also reads the
 #: attack surface passes, a function of the ``signals`` tile since #5222.
@@ -550,6 +583,11 @@ _STAGE_ASSESSMENT_READ = "get_ctem_stage_assessment"
 _STAGE_PASSES_READ = "list_ctem_attack_surface_passes"
 _STAGE_SIGNALS_TOOLS: dict[str, tuple[str, ...]] = {
     "discovery": (_STAGE_PASSES_READ,),
+}
+#: The ``ctem`` reads a stage holds beside its previous assessment: the
+#: prioritization analyst reads the open cases before excluding a CVE (#5405).
+_STAGE_CTEM_EXTRA_READS: dict[str, tuple[str, ...]] = {
+    "prioritization": ("list_ctem_cases",),
 }
 
 
@@ -562,7 +600,7 @@ def _stage_tool_ids(d: dict) -> list[str]:
 def _stage_allowed_tools(d: dict) -> dict[str, list[str]]:
     """The allowlist per tile seeded on the analyst of stage *d* (#5222); the inventory reads, no write (#5331)."""
     allowed: dict[str, list[str]] = {
-        "ctem": [_STAGE_ASSESSMENT_READ],
+        "ctem": [_STAGE_ASSESSMENT_READ, *_STAGE_CTEM_EXTRA_READS.get(d["key"], ())],
         "inventory": [*INVENTORY_QUERY_TOOLS, INVENTORY_SUMMARY_TOOL],
     }
     if d["key"] in _STAGE_SIGNALS_TOOLS:
@@ -600,7 +638,8 @@ def _stage_persona(d: dict) -> str:
         f"   - fraud: {d['fraud']}.\n"
         "2. Make a SMALL number of focused tool calls (count / aggregation / "
         "distribution queries over raw enumeration) - this runs weekly per user "
-        "and must stay light. The data is already scoped to this user's "
+        "and must stay light; a check a numbered rule below requires is never "
+        "skipped to save a call. The data is already scoped to this user's "
         "permissions; report only what the tools return.\n"
         "3. Compute the 1-3 metrics that matter for this stage, a posture read "
         "(score_read), and ONE concrete recommended action. Ground every number "
@@ -619,6 +658,7 @@ def _stage_persona(d: dict) -> str:
         "and never a recommendation to connect it.\n"
         + (_SUSPECT_ZERO_RULE if d["key"] == "validation" else "")
         + (_DISCOVERY_PASSES_RULE if d["key"] == "discovery" else "")
+        + (_PRIORITIZATION_RULE if d["key"] == "prioritization" else "")
         + "\n"
         "Lead with what the organization HAS: the headline and the start of the "
         "assessment must surface the strongest finding from the CONNECTED "
@@ -665,6 +705,7 @@ def _stage_prompt(d: dict) -> str:
         "the headline or the assessment equals the number of items listed."
         + (_SUSPECT_ZERO_PROMPT if d["key"] == "validation" else "")
         + (_DISCOVERY_PASSES_PROMPT if d["key"] == "discovery" else "")
+        + (_PRIORITIZATION_PROMPT if d["key"] == "prioritization" else "")
         + " Output only the JSON object. "
         + _STAGE_STORED_RULE
     )
@@ -3345,7 +3386,7 @@ CTEM_F2_ASSIGNMENTS: list[dict] = [
             "case_id). Read the case with get_ctem_case. Step 1, propose: when the gate "
             "ctem.validation.non_readonly waits for this case, file the re-run of the validation its "
             "validations list names as one decision item keyed `ctem:validation:` followed by the "
-            "case_id (what runs, with the ids of the injects it runs, on which targets: on a bounded case its own assets with no scope choice; "
+            "case_id (what runs, with the ids of the injects it runs, also set as approved_inject_ids on its payload, on which targets: on a bounded case its own assets with no scope choice; "
             "else the default scope first and recommended, a sample of "
             "the group second, each with its asset count; your recommendation) and end the run: the 'Gate "
             "answered' assignment launches it on approval. "
@@ -3813,7 +3854,10 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
             "with case_id and those asset_ids: the case scenario itself on the sampled assets, never a "
             "copy; write the targets used in the case note, a later full-scope run resets them to the "
             "case assets and runs every inject, the tool re-enabling the injects the sample left "
-            "out). An approval that covers specific "
+            "out). A validation gate whose payload names approved_inject_ids launches with inject_ids set to "
+            "exactly those (minus any excluded below), whatever the scope chosen; the tool runs only approved "
+            "injects, enables those built disabled for safety for that launch and refuses any other (#5431). "
+            "An approval that covers specific "
             "checks launches with inject_ids set to exactly those injects, never the whole scenario; "
             "a validation gate whose payload names excluded_injectors (an execution failure accepted, "
             "#4334) launches with inject_ids set to the scenario's injects minus those of the excluded "
@@ -4140,7 +4184,8 @@ CTEM_F1_ASSIGNMENTS: list[dict] = [
             "followed by the case_id). Read the case with get_ctem_case. Step 1, propose: when the gate "
             "ctem.validation.non_readonly waits for this case, file the re-run of its validated scenario "
             "as one decision item keyed `ctem:validation:` followed by the case_id (the scenario, the ids of "
-            "the injects it runs and what they will do to which targets, the schedule; on a bounded case its own assets with no "
+            "the injects it runs, also set as approved_inject_ids on its payload, and what they will do to which targets, "
+            "the schedule; on a bounded case its own assets with no "
             "scope choice, else the default scope first and recommended, a "
             "sample of the group second, each with its asset count; your recommendation) "
             "and end the run: the 'Gate answered' assignment launches it on approval. "
@@ -5349,19 +5394,6 @@ BUILTIN_SKILLS: list[dict] = [
         "platform_targets": ["xtm_one", "dev"],
     },
 ]
-
-#: Built-in skill slugs renamed in place: former slug -> current slug. The seed
-#: adopts a row still tagged ``slug:<former>`` under the current slug (same row,
-#: same id, so every agent's ``skill_ids`` keeps pointing at it) instead of
-#: deleting it as stale and inserting a new one. Platform Health S1 (#101).
-RENAMED_BUILTIN_SKILL_SLUGS: dict[str, str] = {
-    "concierge-quality-analyst": "health-quality-analyst",
-    "concierge-experimenter": "health-experimenter",
-    "concierge-flow-lab": "health-flow-lab",
-    # #1943: the OpenCTI playbook's row becomes the one module checks skill (its id and
-    # history kept); the OpenAEV and OpenCRQ rows are deleted as stale.
-    "health-opencti-checks": "health-module-checks",
-}
 
 # The CTI skills (cti-skills pack, Liberty91, MIT), shipped in XTM One mode.
 BUILTIN_SKILLS.extend(CTI_SKILLS)

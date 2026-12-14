@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 
 import {
   assetAgeDaysOf,
+  breachedLeadDaysOf,
   DEFAULT_TICKETING_SYNC,
   formatAmount,
   fromForm,
@@ -185,6 +186,13 @@ describe("organization profile form", () => {
     assert.equal(assetAgeDaysOf(""), null);
     assert.equal(assetAgeDaysOf("0"), null);
     assert.equal(assetAgeDaysOf("99999"), 3650);
+  });
+
+  it("reads a typed breached lead as a whole number from 0 to 30, never clamped nor defaulted (#5418 UX r1 B2)", () => {
+    assert.equal(breachedLeadDaysOf("0"), 0);
+    assert.equal(breachedLeadDaysOf(" 5 "), 5);
+    assert.equal(breachedLeadDaysOf("30"), 30);
+    for (const bad of ["", "31", "59", "-1", "2.5", "abc"]) assert.equal(breachedLeadDaysOf(bad), null, bad);
   });
 
   it("accepts only the three ServiceNow tables the case sync writes to, any Jira issue type", () => {
