@@ -36,7 +36,15 @@ _INSTALLS = [
     ("mac", "Google LLC", "Google Chrome", "Google Chrome", "154.0.8037.97"),
     ("tb", "Mozilla", "Mozilla Thunderbird", "Mozilla Thunderbird", "115.10.1"),
     ("tb-esr", "Mozilla", "Mozilla Thunderbird ESR", "Mozilla Thunderbird ESR", "115.9.0"),
+    ("linux", "Google", "Google Chrome for Linux", "Google Chrome for Linux", "152.0.7977.75"),
+    ("mac-keyed", "google", "chrome_for_mac", "chrome_for_mac", "150.0.7800.10"),
+    ("llm", "litellm", "litellm", "litellm", "1.40.0"),
+    ("llm-mac", "litellm", "litellm_for_mac", "litellm_for_mac", "1.40.0"),
+    ("llm-linux", "litellm", "litellm_for_linux", "litellm_for_linux", "1.40.0"),
 ]
+
+#: Every Chrome host of the fixture, whatever form its record takes.
+_CHROME = {"win-old", "mac", "linux", "mac-keyed"}
 
 _BOUND = "157.0.8103.50"
 
@@ -117,9 +125,21 @@ async def test_the_full_name_and_the_short_product_answer_the_same_hosts() -> No
             for product in ("Google Chrome", "google chrome", "chrome", "Chrome")
         }
         for product, found in answers.items():
-            assert _names(found) == {"win-old", "mac"}, product
-            assert found["products_matched"] and set(found["products_matched"]) == {"Google Chrome"}, product
-            assert found["versions_matched"] == 2, product
+            assert _names(found) == _CHROME, product
+            assert set(found["products_matched"]) == {"Google Chrome", "Google Chrome for Linux", "chrome_for_mac"}, (
+                product
+            )
+            assert found["versions_matched"] == 4, product
+
+
+async def test_a_platform_suffix_is_the_same_product() -> None:
+    async with _database() as sessions, sessions() as session:
+        world = await _inventory(session)
+        found = await q.find_assets_running(
+            session, world["org"], vendor="litellm", product="litellm", max_version="2.0"
+        )
+        assert _names(found) == {"llm", "llm-mac", "llm-linux"}
+        assert set(found["products_matched"]) == {"litellm", "litellm_for_mac", "litellm_for_linux"}
 
 
 async def test_the_shown_name_reads_the_record_get_software_resolves() -> None:
@@ -130,7 +150,7 @@ async def test_the_shown_name_reads_the_record_get_software_resolves() -> None:
         resolved = await q._resolve_software(session, org, "chrome")
         assert resolved == world["software"]["win-old"]
         named = await q._software_named(session, org, "Google Chrome", "")
-        assert {sid for sid, _name in named} == {world["software"]["win-old"], world["software"]["mac"]}
+        assert {sid for sid, _name in named} == {world["software"][host] for host in _CHROME}
 
 
 async def test_an_edition_stays_another_product() -> None:
