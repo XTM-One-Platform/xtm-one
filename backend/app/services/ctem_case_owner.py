@@ -984,13 +984,7 @@ async def route_open_cases(db: AsyncSession, *, now: Any, actor: str = "system",
             .scalars()
             .all()
         )
-        names: list[str] = []
-        for signal in signals:
-            # #5145: the assets the case page shows, the gate decision's matched hosts included.
-            names += case_signal_asset_names(signal)
-        if not names:  # #5114: the signals' own assets first, the product's installs only without them
-            names += await case_asset_names(db, None, case)
-        names = list(dict.fromkeys(names))[:MAX_ASSETS]
+        names = await _routing_names(db, case, signals)
         org = case.organization_id
         if org not in defaults_by_org:
             defaults_by_org[org] = await default_owner(db, org)
@@ -1014,6 +1008,74 @@ async def route_open_cases(db: AsyncSession, *, now: Any, actor: str = "system",
         await decision_routing.move_pending_cards(db, case, now=now)
         count += 1
     return count
+
+
+async def _routing_names(db: AsyncSession, case: Any, signals: Sequence[Any]) -> list[str]:
+    """The affected asset names a routing reads for *case* from its *signals* (#5145, #5114)."""
+    names: list[str] = []
+    for signal in signals:
+        # #5145: the assets the case page shows, the gate decision's matched hosts included.
+        names += case_signal_asset_names(signal)
+    if not names:  # #5114: the signals' own assets first, the product's installs only without them
+        names += await case_asset_names(db, None, case)
+    return list(dict.fromkeys(names))[:MAX_ASSETS]
+
+
+async def newest_owner_event(db: AsyncSession, case_id: Any) -> Any:
+    """The newest ``owner`` event of the case, ``None`` when it has none."""
+    from app.models.ctem_case import CtemCaseEvent
+
+    event = CtemCaseEvent
+    return (
+        await db.execute(
+            select(event).where(event.case_id == case_id, event.kind == "owner").order_by(event.at.desc()).limit(1)
+        )
+    ).scalar_one_or_none()
+
+
+async def merged_owner_event(db: AsyncSession, case: Any, kept: Any, *, now: Any, actor: str = "system") -> Any:
+    """The ``owner`` event that re-states the survivor's basis after a merge (#5460); ``None`` when none is owed.
+
+    A merge moves the folded cases' ``owner`` events to the survivor with their own ``at``, so the
+    newest of them would explain an owner the survivor never took. The owner columns never change
+    (no ``ctem_case.owner_changed``, #5363): the event's ``from`` and ``to`` are both the current owner.
+    *kept* is the survivor's newest ``owner`` event read before the merge. An owner the routing gave
+    (*kept* by *actor*, or no event) is routed again over the union of the members: its basis is
+    recorded when it lands on the same owner; otherwise, and for an owner a person set, *kept* is
+    re-stated as it was. A fallback route (no asset owner read) never replaces a basis the survivor had.
+    Nothing when the survivor had no event and the routing finds no same owner.
+    """
+    from app.models.ctem_case import CtemCaseEvent
+    from app.models.ctem_signal import CtemSignal
+
+    current = owner_value(getattr(case, "owner_user_id", None), getattr(case, "owner_group_id", None))
+    if kept is None or getattr(kept, "actor", None) == actor:
+        signals = (
+            (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id).limit(ROUTE_SIGNALS)))
+            .scalars()
+            .all()
+        )
+        names = await _routing_names(db, case, signals)
+        org = getattr(case, "organization_id", None)
+        route = await route_case(db, org, names, default=await default_owner(db, org))
+        if (
+            (kept is None or not route.fallback)
+            and not route.empty
+            and owner_value(route.owner, route.team_id) == current
+        ):
+            return owner_event(case.id, route, now=now, actor=actor, previous=current)
+    if kept is None:
+        return None
+    return CtemCaseEvent(
+        case_id=case.id,
+        actor=kept.actor,
+        kind="owner",
+        at=now,
+        from_value=current,
+        to_value=current,
+        reason=kept.reason,
+        evidence=kept.evidence,
+    )
 
 
 async def _basis_changed(db: AsyncSession, case_id: Any, reason: str | None, actor: str) -> bool:
