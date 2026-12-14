@@ -1,13 +1,11 @@
-"""Backward-compat + safety for the KB read/write access rework.
+"""No legacy + safety for the KB read/write access model.
 
 Two guards:
 
-1. Legacy clients that still send the deprecated WRITE fields
-   (``write_knowledge_base_enabled`` / ``target_knowledge_base_id``) must be
-   normalized onto the new ``write_knowledge_base_ids`` field, so the new
-   ``NULL`` = inherit-all-writable semantics don't silently grant writes. Read
-   has no "none" state (NULL/[] both = inherit all agent KBs), so the deprecated
-   ``use_knowledge_bases`` flag is no longer consulted and never coerces read.
+1. The keys of the first knowledge-base model (``use_knowledge_bases``,
+   ``write_knowledge_base_enabled``, ``target_knowledge_base_id``) are refused on
+   create, update and import (#5257, release 1212, no legacy): they are never
+   mapped onto ``read_knowledge_base_ids`` / ``write_knowledge_base_ids``.
    Modern clients (which send the new fields, or omit everything) are untouched.
 
 2. ``store_knowledge`` must not resolve an ambiguous KB *name* (KB names aren't
@@ -17,73 +15,73 @@ Two guards:
 from __future__ import annotations
 
 import pytest
+from fastapi import HTTPException
 from pydantic import ValidationError
 
+from app.api.v1.agent_import import _refuse_former_kb_keys_in_assignments
 from app.api.v1.schemas.agent import CreateAgentRequest, UpdateAgentRequest
 from app.api.v1.schemas.assignment import (
+    FORMER_KB_KEYS,
+    AssignmentResponse,
     CreateAssignmentRequest,
     UpdateAssignmentRequest,
 )
+from app.models.assignment import Assignment
 from app.services.builtin_tools import build_kb_store_tool
 from app.tools.base import ToolCall
 
-# ── Deprecated-field normalization ──────────────────────────────────────────
+_CREATE = {"agent_id": "a", "name": "n", "trigger_type": "manual", "prompt": "p"}
+
+# ── The former KB keys are refused ──────────────────────────────────────
 
 
-def test_legacy_write_disabled_pins_write_to_empty():
-    """Legacy ``write_knowledge_base_enabled=False`` with no new write field
-    must pin ``write_knowledge_base_ids=[]`` (not leave NULL = inherit-all)."""
-    req = CreateAssignmentRequest(
-        agent_id="a", name="n", trigger_type="manual", prompt="p",
-        write_knowledge_base_enabled=False,
-    )
-    assert req.write_knowledge_base_ids == []
+@pytest.mark.parametrize("key", FORMER_KB_KEYS)
+@pytest.mark.parametrize("value", [True, False, None, "kb-1"])
+def test_create_refuses_a_former_kb_key(key, value):
+    with pytest.raises(ValidationError) as exc:
+        CreateAssignmentRequest.model_validate({**_CREATE, key: value})
+    assert f"{key} is no longer accepted" in str(exc.value)
 
 
-def test_legacy_write_enabled_with_target_maps_to_list():
-    req = CreateAssignmentRequest(
-        agent_id="a", name="n", trigger_type="manual", prompt="p",
-        write_knowledge_base_enabled=True, target_knowledge_base_id="kb-1",
-    )
-    assert req.write_knowledge_base_ids == ["kb-1"]
+@pytest.mark.parametrize("key", FORMER_KB_KEYS)
+@pytest.mark.parametrize("value", [True, False, None])
+def test_update_refuses_a_former_kb_key(key, value):
+    with pytest.raises(ValidationError) as exc:
+        UpdateAssignmentRequest.model_validate({key: value})
+    assert f"{key} is no longer accepted" in str(exc.value)
 
 
-def test_legacy_use_kbs_false_does_not_disable_read():
-    """Read has no "none" state (NULL/[] both = inherit all agent KBs), so the
-    deprecated ``use_knowledge_bases=False`` flag has nothing to map onto and is
-    no longer consulted: it must leave ``read_knowledge_base_ids`` as NULL
-    (inherit all) rather than coercing a meaningless empty list."""
-    req = CreateAssignmentRequest(
-        agent_id="a", name="n", trigger_type="manual", prompt="p",
-        use_knowledge_bases=False,
-    )
-    assert req.read_knowledge_base_ids is None
+def test_import_refuses_a_former_kb_key_and_names_the_assignment():
+    with pytest.raises(HTTPException) as exc:
+        _refuse_former_kb_keys_in_assignments(
+            [{"name": "ok"}, {"name": "Triage", "write_knowledge_base_enabled": True}]
+        )
+    assert exc.value.status_code == 422
+    assert "Imported assignment 'Triage'" in exc.value.detail
+    assert "write_knowledge_base_enabled is no longer accepted" in exc.value.detail
+    _refuse_former_kb_keys_in_assignments([{"name": "ok", "write_knowledge_base_ids": []}])
+
+
+def test_the_former_kb_keys_are_gone_from_the_model_and_the_response():
+    columns = set(Assignment.__table__.columns.keys())
+    for key in FORMER_KB_KEYS:
+        assert key not in columns
+        assert key not in AssignmentResponse.model_fields
+        assert key not in CreateAssignmentRequest.model_fields
+        assert key not in UpdateAssignmentRequest.model_fields
 
 
 def test_modern_client_defaults_are_untouched():
-    """A modern client that sends neither deprecated nor new KB fields keeps the
-    new NULL = inherit-all defaults (normalization must not fire)."""
-    req = CreateAssignmentRequest(
-        agent_id="a", name="n", trigger_type="manual", prompt="p"
-    )
+    """A client that sends no KB field keeps the NULL = inherit-all defaults."""
+    req = CreateAssignmentRequest(**_CREATE)
     assert req.read_knowledge_base_ids is None
     assert req.write_knowledge_base_ids is None
 
 
-def test_explicit_new_field_wins_over_deprecated():
-    """When both a deprecated and its new counterpart are sent, the explicit new
-    field is authoritative (no override)."""
-    req = CreateAssignmentRequest(
-        agent_id="a", name="n", trigger_type="manual", prompt="p",
-        write_knowledge_base_enabled=False,
-        write_knowledge_base_ids=["kb-9"],
-    )
+def test_explicit_new_fields_pass():
+    req = CreateAssignmentRequest(**_CREATE, write_knowledge_base_ids=["kb-9"])
     assert req.write_knowledge_base_ids == ["kb-9"]
-
-
-def test_update_request_normalizes_deprecated_write():
-    req = UpdateAssignmentRequest(write_knowledge_base_enabled=False)
-    assert req.write_knowledge_base_ids == []
+    assert UpdateAssignmentRequest(write_knowledge_base_ids=[]).write_knowledge_base_ids == []
 
 
 def test_update_request_modern_partial_untouched():

@@ -6073,7 +6073,6 @@ async def execute_assignment_run(
                     "delay": assignment.delay,
                     "human_in_the_loop": assignment.human_in_the_loop,
                     "tool_deny_list": agent.tool_deny_list,
-                    "use_knowledge_bases": assignment.use_knowledge_bases,
                     **_quota_trace_meta,
                     # Event origin to run start: timestamps only.
                     **({"event_latency": _event_latency} if _event_latency else {}),
