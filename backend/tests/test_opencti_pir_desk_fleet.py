@@ -107,3 +107,29 @@ def test_no_hard_dependency_on_new_pir_criteria_types():
         assert text.strip(), slug
     triage = (personas / f"{m1.TRIAGE_ANALYST}.md").read_text(encoding="utf-8")
     assert "never require" in triage
+
+
+def test_the_triage_analyst_reads_the_inventory_and_writes_nothing():
+    """#5379: product exposure is confirmed from the inventory reads, the CTEM stage analysts' grant."""
+    from app.services.builtin_tools.ctem_settings import INVENTORY_SUMMARY_TOOL
+    from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
+    from app.services.builtin_tools.organization_write import INVENTORY_WRITE_TOOL_NAMES
+
+    triage = _agents()[m1.TRIAGE_ANALYST]
+    assert triage["builtin_tool_ids"] == ["inventory"]
+    allowed = triage["builtin_allowed_tools"]
+    assert allowed == {"inventory": [*INVENTORY_QUERY_TOOLS, INVENTORY_SUMMARY_TOOL]}
+    assert {"search_software", "find_assets_running", "get_asset"} <= set(allowed["inventory"])
+    assert not set(allowed["inventory"]) & set(INVENTORY_WRITE_TOOL_NAMES)
+    assert triage["integration_template_read_only"] == ["opencti"]
+
+
+def test_the_triage_persona_points_at_the_inventory_tools_never_a_category():
+    from pathlib import Path
+
+    personas = Path(m1.__file__).resolve().parent / "seed_data" / "agent_persona"
+    triage = (personas / f"{m1.TRIAGE_ANALYST}.md").read_text(encoding="utf-8")
+    for tool in ("search_software", "find_assets_running", "get_asset", "get_inventory_summary"):
+        assert f"`{tool}`" in triage, tool
+    assert "assets_exposure" not in triage
+    assert "category" not in triage

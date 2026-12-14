@@ -4812,7 +4812,7 @@ async def receive_signal_source_webhook(
     The OpenCTI and OpenAEV objects an enabled source provisions
     (``services/ctem_platform_sources.py``) post here, never to an assignment.
     The same gates as the per-assignment receiver: the integration's
-    ``webhook_secret`` (``X-OpenCTI-Token`` / ``X-OpenAEV-Token``), a
+    ``webhook_secret`` (``X-Webhook-Token`` / ``X-OpenAEV-Token``), a
     per-source throttle and the delivery de-duplication. A verified delivery
     is written to the durable inbox and answered at once (#2570:
     ``ctem_signal_inbox.accept``); the autonomous tick then records its signal
