@@ -68,8 +68,9 @@ exploitation floor and never settles the threat below the bar: it keeps the case
 Exposure reads are checked against the verdict and the run (#5381). ``exposure_reads`` records every
 exposure read of every assessed threat; a read that found the vulnerable version running is
 ``confirmed``, its ``pointer`` naming the evidence. Run as the pipeline's FINALIZE step, the step
-knows the turn's tool calls (``finalize_turn_calls``): an inventory read with no inventory tool call
-left to back it, or a discovery read in a run that made no discovery call, is set to ``not_run``,
+knows the turn's tool calls (``finalize_turn_calls``), spent across every threat of the answer (one
+inventory call backs one inventory read of the whole answer): an inventory read with no inventory
+tool call left to back it, or a discovery read in a run that made no discovery call, is set to ``not_run``,
 so a read that never ran never settles a threat. Then ``exposure_confirmed`` true with no
 ``confirmed`` read (nor a ``candidate`` with a pointer), or a ``confirmed`` read beside
 ``exposure_confirmed`` false, is a contradiction: the step marks ``exposure_unbacked`` and says so in
@@ -349,27 +350,39 @@ def _settled_why(threat: dict[str, Any], settled: bool | None, bar: int) -> str:
     return f"below_bar_settled set to false: a confirmed software exposure could lift the score to the bar {bar}."
 
 
-def unbacked_reads(threat: dict[str, Any], calls: Sequence[str]) -> list[int]:
+class ReadBudget:
+    """The run's read tool calls, spent by the exposure reads of every threat of one answer (#5381).
+
+    One budget is built per answer and shared across its threats, so one inventory call backs one
+    inventory read of the whole answer, never one read per threat.
+    """
+
+    def __init__(self, calls: Sequence[str]) -> None:
+        self.inventory_calls = sum(1 for name in calls if name in INVENTORY_READ_TOOLS)
+        self.discovery_ran = any(name in DISCOVERY_READ_TOOLS for name in calls)
+
+
+def unbacked_reads(threat: dict[str, Any], calls: Sequence[str] | ReadBudget) -> list[int]:
     """The positions of *threat*'s exposure reads that say they ran with no tool call of *calls* behind them (#5381).
 
-    *calls* names the turn's tool calls, one entry per call. Each inventory call backs one inventory
-    read (in read order) whose result says it ran (``none``, ``candidate``, ``confirmed``); a discovery
-    read is backed when the run made at least one discovery call. ``failed``, ``not_run`` and
-    ``unreadable`` reads claim no call and are never counted.
+    *calls* names the turn's tool calls, one entry per call, or is the :class:`ReadBudget` the
+    answer's threats share (spent in place). Each inventory call backs one inventory read (in read
+    order) whose result says it ran (``none``, ``candidate``, ``confirmed``); a discovery read is
+    backed when the run made at least one discovery call. ``failed``, ``not_run`` and ``unreadable``
+    reads claim no call and are never counted.
     """
+    budget = calls if isinstance(calls, ReadBudget) else ReadBudget(calls)
     reads = threat.get("exposure_reads")
-    inventory_calls = sum(1 for name in calls if name in INVENTORY_READ_TOOLS)
-    discovery_ran = any(name in DISCOVERY_READ_TOOLS for name in calls)
     unbacked: list[int] = []
     for index, read in enumerate(reads if isinstance(reads, list) else []):
         if not isinstance(read, dict) or read.get("result") not in _RAN_RESULTS:
             continue
         if read.get("source") == READ_INVENTORY:
-            if inventory_calls > 0:
-                inventory_calls -= 1
+            if budget.inventory_calls > 0:
+                budget.inventory_calls -= 1
             else:
                 unbacked.append(index)
-        elif read.get("source") == READ_DISCOVERY and not discovery_ran:
+        elif read.get("source") == READ_DISCOVERY and not budget.discovery_ran:
             unbacked.append(index)
     return unbacked
 
@@ -461,11 +474,12 @@ def _state_corrections(threat: dict[str, Any], changes: dict[str, tuple[Any, Any
 
 
 def _check_exposure_reads(
-    threat: dict[str, Any], calls: Sequence[str] | None, changes: dict[str, tuple[Any, Any]]
+    threat: dict[str, Any], calls: ReadBudget | None, changes: dict[str, tuple[Any, Any]]
 ) -> None:
     """Check *threat*'s exposure reads against *calls* and its ``exposure_confirmed`` (#5381), into *changes*.
 
-    *calls* ``None``: the run's tool calls are unknown and no read is downgraded.
+    *calls*: the budget the answer's threats share; ``None``: the run's tool calls are unknown and no
+    read is downgraded.
     """
     reads = threat.get("exposure_reads")
     if calls is not None and isinstance(reads, list):
@@ -490,14 +504,15 @@ def _correct_threat(
     bar: int,
     *,
     search: bool = False,
-    calls: Sequence[str] | None = None,
+    calls: ReadBudget | None = None,
 ) -> dict[str, tuple[Any, Any]] | None:
     """The correction of one threat entry (``{score: (old, new), relevant: (old, new)}``), or ``None``.
 
     Every correction a reader would see contradicted by the analyst's prose is also stated at the
     end of ``reason`` (:func:`_state_corrections`). *search*: a search integration is bound to the
     analyst, so a ``known_exploited`` with no web evidence is marked unconfirmed (#5344). *calls*: the
-    run's tool call names, which back the exposure reads (#5381); ``None`` when unknown.
+    budget of the run's tool calls the answer's threats share, which backs the exposure reads (#5381);
+    ``None`` when unknown.
     """
     computed = weighted_score(threat.get("factors"), weights)
     submitted = threat.get("score")
@@ -588,10 +603,12 @@ def correct_relevance_answer(
     weights, default = _weights()
     bar = default if bar is None else bar
     corrected = False
+    # One budget for the whole answer: a call backs one read across every threat (#5381).
+    budget = None if calls is None else ReadBudget(calls)
     for threat in payload["threats"]:
         if not isinstance(threat, dict):
             continue
-        changes = _correct_threat(threat, weights, bar, search=search, calls=calls)
+        changes = _correct_threat(threat, weights, bar, search=search, calls=budget)
         if changes:
             corrected = True
             logger.warning(

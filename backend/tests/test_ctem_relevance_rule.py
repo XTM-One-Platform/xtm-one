@@ -739,6 +739,27 @@ def test_unknown_calls_downgrade_nothing() -> None:
     assert out["below_bar_settled"] is True
 
 
+def test_one_inventory_call_backs_one_read_across_every_threat() -> None:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+
+    threats = []
+    for _ in range(2):
+        threat = json.loads(_answer(40, False, _KEV_40_FACTORS))["threats"][0]
+        reads = [
+            {"product": "FortiOS", "source": "inventory", "result": "none"},
+            {"product": "FortiOS", "source": "discovery", "result": "none"},
+        ]
+        threat.update(known_exploited=True, exposure_confirmed=False, exposure_reads=reads)
+        threats.append(threat)
+    calls = ["search_software", "list_exposure_findings"]
+    out = json.loads(correct_relevance_answer(json.dumps({"threats": threats}), 50, calls=calls))["threats"]
+    # The single inventory call backs the first threat's inventory read only.
+    assert [r["result"] for r in out[0]["exposure_reads"]] == ["none", "none"]
+    assert [r["result"] for r in out[1]["exposure_reads"]] == ["not_run", "none"]
+    assert out[0]["below_bar_settled"] is True
+    assert out[1]["below_bar_settled"] is False
+
+
 def test_the_finalize_tool_reads_the_turn_calls(monkeypatch: pytest.MonkeyPatch) -> None:
     import asyncio
 
