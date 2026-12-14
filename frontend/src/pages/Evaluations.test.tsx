@@ -63,8 +63,6 @@ beforeEach(() => {
         model_id: "gpt-x",
         status: "completed",
         score: 81,
-        speed_score: null,
-        overall_score: null,
         f1_score: null,
         quality_score: 64,
         performance_score: null,

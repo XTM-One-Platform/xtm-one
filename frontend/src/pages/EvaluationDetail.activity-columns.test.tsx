@@ -48,8 +48,6 @@ const RUN: EvaluationRun = {
   status: "completed",
   trigger_reason: "manual",
   score: 64,
-  speed_score: null,
-  overall_score: null,
   f1_score: null,
   quality_score: 58.12,
   performance_score: 80,

@@ -17,7 +17,6 @@ import {
   partialCoverage,
   performanceHeadline,
   judgeNaNote,
-  legacyOverallNaNote,
   runJudged,
 } from "./evaluation-headlines";
 
@@ -45,9 +44,9 @@ describe("what a headline is", () => {
     expect(HEADLINE_NOTES.performance).toMatch(/Comparative within this evaluation/);
   });
 
-  it("says a legacy speed score is one, never that it is comparative", () => {
-    const legacy = performanceHeadline({ score: null, quality_score: null, performance_score: null, speed_score: 40 });
-    expect(legacy.note).toBe(HEADLINE_NOTES.legacySpeed);
+  it("reads an unmeasured Overall Performance as N/A, never as comparative", () => {
+    const unmeasured = performanceHeadline({ score: null, quality_score: null, performance_score: null });
+    expect([unmeasured.value, unmeasured.comparative, unmeasured.metricKeys]).toEqual([null, false, []]);
   });
 
   it("names every failed verdict when there were some, and nothing gradeable otherwise", () => {
@@ -108,14 +107,6 @@ describe("naReason for Overall Performance", () => {
 
   it("keeps the no-shared-metric sentence for runs that share nothing", () => {
     expect(reasonFor([])).toMatch(/No performance metric was measured on every run/);
-  });
-});
-
-describe("legacyOverallNaNote", () => {
-  it("blames the judge only when its verdicts failed, else says the blended score is retired", () => {
-    expect(legacyOverallNaNote({ score: null, judge_failure_count: 2 })).toEqual([HEADLINE_NOTES.allVerdictsFailed, { count: 2 }]);
-    expect(legacyOverallNaNote({ score: null, judge_failure_count: 0, scorer_selection: [] })).toEqual([HEADLINE_NOTES.legacyOverallNotComputed]);
-    expect(legacyOverallNaNote({ score: 80, judge_failure_count: 0 })).toEqual([HEADLINE_NOTES.legacyOverallNotComputed]);
   });
 });
 

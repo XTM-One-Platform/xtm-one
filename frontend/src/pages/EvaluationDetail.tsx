@@ -130,7 +130,7 @@ import {
   Zap,
 } from "lucide-react";
 import { Icon, Spinner } from "@filigran/design-system";
-import { HEADLINE_LABELS, HEADLINE_NOTES, aggregateNaReason, isLegacyRun, judgeHeadline, judgeNaNote, legacyOverallNaNote, naReason, performanceHeadline, qualityHeadline } from "@/lib/evaluation-headlines";
+import { HEADLINE_LABELS, HEADLINE_NOTES, aggregateNaReason, judgeHeadline, judgeNaNote, naReason, performanceHeadline, qualityHeadline } from "@/lib/evaluation-headlines";
 import { InfoLabel, InfoTip } from "@/components/ui/info-tip";
 import { NeedsFamilyBadge } from "@/components/ui/needs-family-badge";
 import { ForTrainingBadge } from "@/components/evaluation/training/ForTrainingBadge";
@@ -462,9 +462,7 @@ export function OverviewTab({ evaluationId }: { evaluationId: string }) {
       model: r.model_id,
       score: r.score ?? null,
       quality: r.quality_score ?? null,
-      // Overall Performance via the shared resolver, which also supplies the
-      // legacy `speed_score` fallback for older runs; a run shows one or the
-      // other, never both.
+      // Overall Performance via the shared resolver.
       performance: performanceHeadline(r),
       isBaseline: !!r.is_baseline,
       // What the run recorded: a persona-only score ranked among agents must say so.
@@ -516,10 +514,7 @@ export function OverviewTab({ evaluationId }: { evaluationId: string }) {
   // indistinguishable from a real result.
   const valueOn = (d: typeof quadrantUnique[0], id: HeadlineTrendKey): number | null =>
     id === "quality" ? d.quality
-      // The legacy `speed_score` fallback is display-only. A run with a null
-      // `performance_score` is excluded from ranking, leader selection and the
-      // correlation views: the two values are on different scales.
-      : id === "performance" ? (d.performance.legacy ? null : d.performance.value)
+      : id === "performance" ? d.performance.value
       : d.score;
 
   const leaders = HEADLINES.map((h) => {
@@ -1458,13 +1453,6 @@ function ActivityTab({
         const anyRunning = batch.runs.some((r) => r.status === "running" || r.status === "pending");
         const totalProgress = batch.runs.reduce((s, r) => s + r.completed_entries, 0);
         const totalEntries = batch.runs.reduce((s, r) => s + r.total_entries, 0);
-        // The legacy blended score is not written for new runs: render its
-        // column only where a stored value exists.
-        const batchHasLegacyOverall = batch.runs.some((r) => r.overall_score !== null);
-        // When every run in the batch is legacy, Overall Quality has no value on any
-        // row, so its column is hidden and Overall Performance's header names what it
-        // shows. A mixed batch keeps both columns for its newer runs.
-        const batchFullyLegacy = batch.runs.length > 0 && batch.runs.every((r) => r.overall_score !== null);
 
         return (
           <Card key={batch.key} className="layer-1 bg-elevation-default backdrop-blur-sm border-elevation-subtle-soft">
@@ -1568,36 +1556,22 @@ function ActivityTab({
                       <th className="text-left content-caption font-medium text-default-secondary uppercase tracking-wider px-3 py-2">{t_i18n("Agent")}</th>
                       <th className="text-left content-caption font-medium text-default-secondary uppercase tracking-wider px-3 py-2">{t_i18n("Model")}</th>
                       <th className="text-left content-caption font-medium text-default-secondary uppercase tracking-wider px-3 py-2">{t_i18n("Versions")}</th>
-                      {/* The score columns the viewer picked, in the tab's order. Overall
-                          Quality has no value on a fully legacy batch, so it is left out there. */}
-                      {scoreColumns.map((column) =>
-                        column.key === "quality" && batchFullyLegacy ? null : (
+                      {/* The score columns the viewer picked, in the tab's order. */}
+                      {scoreColumns.map((column) => (
                           <th key={column.key} className="text-center content-caption font-medium text-default-secondary uppercase tracking-wider px-3 py-2">
                             {column.key === "judge" ? (
                               <InfoLabel content={t_i18n(HEADLINE_NOTES.judge)}>{t_i18n(HEADLINE_LABELS.judge)}</InfoLabel>
                             ) : column.key === "quality" ? (
                               <InfoLabel content={t_i18n(HEADLINE_NOTES.quality)}>{t_i18n(HEADLINE_LABELS.quality)}</InfoLabel>
                             ) : column.key === "performance" ? (
-                              batchFullyLegacy ? (
-                                <InfoLabel content={t_i18n(HEADLINE_NOTES.legacySpeed)}>{t_i18n("Speed (legacy)")}</InfoLabel>
-                              ) : (
-                                <InfoLabel content={t_i18n(HEADLINE_NOTES.performance)}>{t_i18n(HEADLINE_LABELS.performance)}</InfoLabel>
-                              )
+                              <InfoLabel content={t_i18n(HEADLINE_NOTES.performance)}>{t_i18n(HEADLINE_LABELS.performance)}</InfoLabel>
                             ) : column.key === COST_COLUMN ? (
                               <InfoLabel content={t_i18n(ACTIVITY_COLUMN_NOTES.cost)}>{t_i18n("Cost")}</InfoLabel>
                             ) : (
                               <ActivityMetricHeader column={column} />
                             )}
                           </th>
-                        ),
-                      )}
-                      {/* Legacy blended score. Not written for new runs, so shown
-                          only where a stored value exists. */}
-                      {batchHasLegacyOverall && (
-                        <th className="text-center content-caption font-medium text-default-secondary uppercase tracking-wider px-3 py-2">
-                          <InfoLabel content={t_i18n(HEADLINE_NOTES.legacyOverall)}>{t_i18n("Overall (legacy)")}</InfoLabel>
-                        </th>
-                      )}
+                      ))}
                       <th className="text-center content-caption font-medium text-default-secondary uppercase tracking-wider px-3 py-2">{t_i18n("Status")}</th>
                       <th className="text-center content-caption font-medium text-default-secondary uppercase tracking-wider px-3 py-2">{t_i18n("Progress")}</th>
                       <th className="text-right content-caption font-medium text-default-secondary uppercase tracking-wider px-3 py-2 w-16"></th>
@@ -1749,8 +1723,8 @@ function ActivityTab({
                             </td>
                           );
                           // Overall Quality: the persisted value, never recomputed. `null`
-                          // renders "N/A", never 0. Hidden when the whole batch is legacy.
-                          if (column.key === "quality") return batchFullyLegacy ? null : (
+                          // renders "N/A", never 0.
+                          if (column.key === "quality") return (
                             <td key="quality" className="px-3 py-2 text-center">
                               {(() => {
                                 if (run.status === "running") return <div className="flex justify-center text-default-secondary"><Spinner size="sm" tone="inherit" label={t_i18n("Running")} /></div>;
@@ -1765,7 +1739,7 @@ function ActivityTab({
                                     </InfoLabel>
                                   );
                                 }
-                                if (run.status === "failed" || run.status === "cancelled" || isLegacyRun(run)) {
+                                if (run.status === "failed" || run.status === "cancelled") {
                                   return <span className="content-compact text-default-secondary">—</span>;
                                 }
                                 if (run.status === "completed") {
@@ -1780,8 +1754,7 @@ function ActivityTab({
                             </td>
                           );
                           // Overall Performance: comparative within this evaluation, as the
-                          // tooltip says. An older run falls back to its legacy `speed_score`,
-                          // labelled as such, never both.
+                          // tooltip says.
                           if (column.key === "performance") return (
                             <td key="performance" className="px-3 py-2 text-center">
                               {(() => {
@@ -1792,15 +1765,12 @@ function ActivityTab({
                                     <span className="inline-flex items-baseline justify-center gap-1">
                                       <InfoLabel
                                         content={headlineTip(perf, t_i18n)}
-                                        className={cn("font-medium content-base", perf.legacy ? "text-default-secondary" : headlineColorClass(perf.value))}
+                                        className={cn("font-medium content-base", headlineColorClass(perf.value))}
                                       >
                                         {perf.value}
-                                        {perf.legacy && !batchFullyLegacy && (
-                                          <span className="content-caption text-default-secondary ml-1 uppercase tracking-wide">{t_i18n("legacy")}</span>
-                                        )}
                                       </InfoLabel>
                                       {/* The run's own duration, not a unit of the comparative score beside it. */}
-                                      {!perf.legacy && run.duration_seconds !== null && (
+                                      {run.duration_seconds !== null && (
                                         <InfoLabel content={t_i18n(EVALUATION_TERMS.runDuration)} className="content-caption text-default-secondary">
                                           ({run.duration_seconds}s)
                                         </InfoLabel>
@@ -1834,25 +1804,6 @@ function ActivityTab({
                             </td>
                           );
                         })}
-                        {batchHasLegacyOverall && (
-                        <td className="px-3 py-2 text-center">
-                          {run.status === "running" ? (
-                            <div className="flex justify-center text-default-secondary"><Spinner size="sm" tone="inherit" label={t_i18n("Running")} /></div>
-                          ) : run.overall_score !== null ? (
-                            <InfoLabel content={t_i18n(HEADLINE_NOTES.legacyOverall)} className="font-medium content-base text-default-secondary">
-                              {run.overall_score}
-                            </InfoLabel>
-                          ) : (run.status === "failed" || run.status === "cancelled") ? (
-                            <span className="content-compact text-default-secondary">—</span>
-                          ) : run.status === "completed" ? (
-                            <InfoLabel content={t_i18n(...legacyOverallNaNote(run))} className="content-compact text-default-secondary italic">
-                              {t_i18n("N/A")}
-                            </InfoLabel>
-                          ) : (
-                            <div className="flex justify-center text-default-secondary"><Spinner size="sm" tone="inherit" label={t_i18n("Running")} /></div>
-                          )}
-                        </td>
-                        )}
                         <td className="px-3 py-2 text-center">
                           <div className="flex items-center justify-center gap-1.5">
                             {getStatusBadge(run.status)}

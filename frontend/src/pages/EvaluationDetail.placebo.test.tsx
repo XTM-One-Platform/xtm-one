@@ -49,8 +49,6 @@ function run(id: string, over: Partial<EvaluationRun> = {}): EvaluationRun {
     status: "completed",
     trigger_reason: "manual",
     score: 80,
-    speed_score: null,
-    overall_score: null,
     f1_score: null,
     quality_score: 80,
     performance_score: null,
