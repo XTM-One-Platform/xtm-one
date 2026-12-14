@@ -335,6 +335,9 @@ export interface CtemCaseEvent {
   autonomy?: string;
   actor_type?: "person" | "agent" | "system";
   actor_name?: string | null;
+  /** #5355: an owner event's previous and new owner by name (a person or a team); absent on an older API. */
+  from_name?: string | null;
+  to_name?: string | null;
   headline?: string | null;
   refs?: { kind: "task" | "run" | "item"; id: string; full: boolean }[];
   /** A waiting gate: its later answer, null while it still waits. */
@@ -673,13 +676,54 @@ export interface CtemCaseAffectedAssets {
   not_affected_count?: number;
 }
 
-/** The scoping verdict the case header shows (#5128): read from the newest `Verdict scoping:` note, its figures as written. */
+/** One factor the Threat Relevance Analyst scored (#5355): its fixed weight and a one-line reason. */
+export interface CtemRelevanceFactor {
+  name: "sector" | "region" | "software" | "primary_assets" | "pir" | "activity";
+  score: number;
+  weight: number;
+  applicable: boolean;
+  reason: string;
+}
+
+/** The rule that qualified a threat (#5355): score at the bar, PIR at the PIR bar, or exploited with exposure proven. */
+export type CtemRelevanceRule = "score_bar" | "pir_bar" | "exploited_exposed";
+
+/**
+ * What the relevance panel shows (#5355, backend ctem_case_loop.relevance_explained): the structured
+ * record written with the scoping verdict, never a note's words. `factors` null on a record written
+ * before they were.
+ */
+export interface CtemCaseRelevance {
+  relevant: boolean | null;
+  pir_score: number | null;
+  pir_bar: number | null;
+  rule: CtemRelevanceRule | null;
+  /** False when the platform derived the rule from the figures. */
+  rule_recorded: boolean;
+  factors: CtemRelevanceFactor[] | null;
+  /** The weighted sum of the applicable factors, one decimal. */
+  weighted_sum: number | null;
+  rounding: "half_up" | null;
+  /** Whether the recorded score is the weighted sum rounded. */
+  sum_matches: boolean;
+  decisive: CtemRelevanceFactor["name"] | null;
+  scorer: { agent_id: string | null; agent_name: string | null; run_id: string | null; at: string | null } | null;
+  pir_id: string | null;
+  /** The decisive PIR named, with the policy fields the organization left empty. */
+  pir: { id: string; name: string; missing: Array<"question" | "owner" | "review_cadence"> } | null;
+  /** CVEs a source linked to the threat by a name match alone, with the link's confidence. */
+  name_match_cves: Array<{ cve: string; confidence: number }>;
+}
+
+/** The scoping verdict the case header shows (#5128): read from the newest `Verdict scoping:` note, its figures from the relevance record (#5329). */
 interface CtemCaseScoping {
   verdict: "proven affected" | "proven not affected" | "unproven";
   /** The relevance score and bar the note states, null when it states none. */
   score: number | null;
   bar: number | null;
   at: string;
+  /** Absent on an API older than #5355; null without a relevance record. */
+  relevance?: CtemCaseRelevance | null;
 }
 
 /** One source the agent read for its exposure verdict (#5355), as it wrote it. */
@@ -737,6 +781,10 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   /** The phases of the audit trail in CTEM order (#1490); absent on an API older than #1494. */
   phases?: CtemCasePhase[];
   current_phase?: string | null;
+  /** #5355: the agents that wrote to the case, most active first (the ones the viewer may see); absent on an older API. */
+  workers?: CtemCaseWorker[];
+  /** #5355: the one line of why of the owner (routing version, fallback, who set it); absent on an older API. */
+  owner_route?: CtemCaseOwnerRoute | null;
   /** Absent on an API older than #936. */
   exploitation?: CtemCaseExploitation[];
   /** Null before triage read it; absent on an API older than #1289. */
@@ -781,6 +829,21 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   owner_contributors?: CtemCaseOwnerContributor[];
 }
 
+/** An agent that wrote to a case (#5355), with how many events it wrote and when last. */
+interface CtemCaseWorker {
+  agent_id: string;
+  name: string;
+  events: number;
+  last_at: string | null;
+}
+
+/** How a case's owner was set (#5355): the routing version, whether it fell back, or the person who set it. */
+export interface CtemCaseOwnerRoute {
+  version: number | null;
+  fallback: boolean | null;
+  set_by: string | null;
+}
+
 /** The platform group owning a case as a team (#2577), carried on the routing basis. */
 export interface CtemCaseOwnerTeam {
   id: string;
@@ -798,7 +861,9 @@ export type CtemCaseOwnerBasis =
   | { kind: "default" }
   | { kind: "decider"; source: "decide_group" | "administrator"; candidates: number }
   | { kind: "kept" }
-  | { kind: "person"; team?: CtemCaseOwnerTeam };
+  | { kind: "person"; team?: CtemCaseOwnerTeam }
+  /** #5355: a person gave the case to a team. */
+  | { kind: "team"; team_id: string | null };
 
 /** Another asset group owner of a case (#2560): a person (`user_id`) or a team (`group_id`, #5271). */
 export interface CtemCaseOwnerContributor {

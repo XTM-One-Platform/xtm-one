@@ -118,8 +118,6 @@ from app.models.assignment import (
     EVENT_MATCHING_EXACT,
     EVENT_MATCHING_KEY,
     EVENT_MATCHING_TRIGGER_TYPES,
-    LEGACY_TRIGGER_EVENT_KEY,
-    TRIGGER_EVENT_KEY,
     Assignment,
 )
 from app.models.audit_log import AuditLog
@@ -3813,43 +3811,25 @@ def _stored_config_text(config: dict, key: str) -> str:
 
 
 async def _check_event_matching(db: AsyncSession, findings: list[AuditFinding]) -> None:
-    """Event triggers still on the prefix match, and the legacy ``event_type`` key."""
+    """Event triggers still on the prefix match."""
     unmarked_config = _sql_can_parse(_config_text(EVENT_MATCHING_KEY) != EVENT_MATCHING_EXACT)
-    # Read only on a trigger marked exact (``models.assignment.read_trigger_config``).
-    unread_legacy_key = and_(
-        Assignment.trigger_type == "integration_event",
-        _sql_can_parse(
-            and_(
-                _config_text(LEGACY_TRIGGER_EVENT_KEY) != "",
-                _config_text(TRIGGER_EVENT_KEY) == "",
-                _config_text(EVENT_MATCHING_KEY) != EVENT_MATCHING_EXACT,
-            )
-        ),
-    )
     row = (
         await db.execute(
             select(
                 func.count(Assignment.id),
                 func.coalesce(func.sum(case((unmarked_config, 1), else_=0)), 0),
-                func.coalesce(func.sum(case((unread_legacy_key, 1), else_=0)), 0),
             ).where(
                 Assignment.enabled.is_(True),
                 Assignment.trigger_type.in_(sorted(EVENT_MATCHING_TRIGGER_TYPES)),
             )
         )
     ).one()
-    triggers, unmarked, unread = (int(value or 0) for value in row)
+    triggers, unmarked = (int(value or 0) for value in row)
     for trigger_type in sorted(EVENT_MATCHING_TRIGGER_TYPES):
         for config in await _unparsed_trigger_configs(db, trigger_type):
             if _stored_config_text(config, EVENT_MATCHING_KEY) == EVENT_MATCHING_EXACT:
                 continue
             unmarked += 1
-            if (
-                trigger_type == "integration_event"
-                and _stored_config_text(config, LEGACY_TRIGGER_EVENT_KEY)
-                and not _stored_config_text(config, TRIGGER_EVENT_KEY)
-            ):
-                unread += 1
     everywhere = bool(security_option("webhook_exact_event_matching"))
 
     if unmarked and not everywhere:
@@ -3890,26 +3870,6 @@ async def _check_event_matching(db: AsyncSession, findings: list[AuditFinding]) 
                     "its events on a version with exact event matching."
                 ),
                 control="assignments.exact_event_matching",
-            )
-        )
-
-    if unread:
-        findings.append(
-            AuditFinding(
-                id="assignments.legacy_event_type_key",
-                category="assignments",
-                severity="info",
-                title=f"{unread} integration-event trigger(s) name their event with the old event_type key",
-                description=(
-                    "The agent builder once stored an integration-event trigger's event under "
-                    "event_type, a key the platform does not read on these triggers: each runs on "
-                    "every event its provider delivers by webhook, and the poller never runs it. "
-                    "They keep working as they always did."
-                ),
-                recommendation=(
-                    "Open each assignment and choose Use exact matching on its trigger card: it then "
-                    "runs only on the event it names, a polled one from its next new event on."
-                ),
             )
         )
 

@@ -297,13 +297,21 @@ def test_owner_details_read_the_newest_owner_event() -> None:
             {"user_id": str(CLOUD), "group_id": None, "via": "asset group: DNS", "group": "DNS"},
             {"user_id": None, "group_id": str(team), "via": "asset group: Mail", "group": "Mail"},
         ],
+        # #5355: the one line of why: the routing version that wrote it, no fallback, nobody set it by hand.
+        "owner_route": {"version": owner_of.ROUTE_VERSION, "fallback": False, "set_by": None},
     }
     assert owner_of.owner_details([older]) == {
         "owner_reason": "fallback: CTEM decider (administrator)",
         "owner_basis": {"kind": "decider", "source": "administrator", "candidates": 1},
         "owner_contributors": [],
+        "owner_route": {"version": None, "fallback": True, "set_by": None},
     }
-    assert owner_of.owner_details([]) == {"owner_reason": None, "owner_basis": None, "owner_contributors": []}
+    assert owner_of.owner_details([]) == {
+        "owner_reason": None,
+        "owner_basis": None,
+        "owner_contributors": [],
+        "owner_route": None,
+    }
 
 
 def test_the_basis_is_stored_as_data_and_read_from_older_reasons() -> None:

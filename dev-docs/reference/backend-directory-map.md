@@ -217,7 +217,6 @@ backend/
 │   │   ├── sub_agent_files.py ← How a background task's produced files reach its parent (FileContext, wake turn, attached message)
 │   │   ├── skill_source.py  ← Authenticated skill sources (SKILL.md in a private GitHub repo)
 │   │   ├── presentation_spec.py ← PresentationSpec validation: the single authority on what an agent-generated deck may contain
-│   │   ├── presentation_legacy.py ← Retired v1 slide layouts upgraded to v2 on read and write, no data migration
 │   │   ├── presentations.py ← Deck persistence (create / rewrite-in-place + revision), owner-scoped edit lookup, template theme resolution
 │   │   ├── share_principals.py ← The people and groups a share grant names, as an agent tool reads them (`resolve_principals()`, `plan_grants()`, `load_principals()`); writes nothing
 │   │   ├── presentation_sharing.py ← Who can open a deck: `apply_sharing()`, behind `PATCH /presentations/{id}` and the `share_presentation` tool

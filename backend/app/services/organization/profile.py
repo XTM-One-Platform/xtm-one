@@ -1820,11 +1820,9 @@ async def software_profile(
 
     The software the organization runs is the Software entities of the asset
     store (synced from Intune, Defender, OpenAEV and the SBOMs, or typed by an
-    administrator), plus the profile rows typed before the move that no entity
-    carries (``organization_software_store.matcher_entries``, the CVE matcher's
-    reading). Read-only: the answer is never saved, a writer reads
-    :func:`current_version`. Before the store holds any software the profile
-    rows are answered as they are.
+    administrator; ``organization_software_store.matcher_entries``, the CVE
+    matcher's reading), the one store of its software since #5261. Read-only:
+    the answer is never saved, a writer reads :func:`current_version`.
     """
     from app.services.inventory import software_store
 
@@ -1832,12 +1830,9 @@ async def software_profile(
     if row is None or row.organization_id is None:
         return row, profile
     software = await software_store.matcher_software(db, row.organization_id)
-    if not software:
-        return row, profile
-    typed = [{"vendor": e.vendor, "product": e.product, "cpe": e.cpe, "version": e.version} for e in profile.software]
     # Pure CPU over every software of the store (thousands on a large estate): built in a worker
     # thread so the web event loop keeps serving requests meanwhile.
-    entries = await asyncio.to_thread(_software_entries, software, typed)
+    entries = await asyncio.to_thread(_software_entries, software)
     # model_copy does not validate: the store may hold more software than a typed list may.
     return row, profile.model_copy(update={"software": entries})
 
@@ -1845,31 +1840,23 @@ async def software_profile(
 async def software_count(db: AsyncSession, row: OrganizationProfileRecord | None) -> int:
     """``len(software_profile(db)[1].software)`` for the saved *row*, without hydrating its assets (#3164).
 
-    The software of :func:`software_profile` reads only the typed rows of the
-    version and the Software store: the asset records and the PIR overlay
-    :func:`hydrated_profile` adds never change it, so the count skips them.
+    The software of :func:`software_profile` reads only the Software store: the
+    asset records and the PIR overlay :func:`hydrated_profile` adds never change
+    it, so the count skips them.
     """
     from app.services.inventory import software_store
 
-    if row is None:
+    if row is None or row.organization_id is None:
         return 0
-    # Parsed once per saved version on this worker (#3164): the setup screen reads it on every load.
-    profile = cached_profile(row)
-    if row.organization_id is None:
-        return len(profile.software)
-    if not profile.software:
-        # No typed row to fold in (#3164): one entry per stored software with a product, counted
-        # in the database (the store's vendor and product key is unique), never every row loaded.
-        counted = await software_store.software_with_product_count(db, row.organization_id)
-        if counted is not None:
-            return counted
-    # One entry per vendor and product (#3164): the count reads the two stored keys of each software,
-    # never its rows, versions or OS families (8,012 software rows took 10.6 s cold on ctem.one).
+    # One entry per stored software with a product, counted in the database (#3164: the store's
+    # vendor and product key is unique), never every row loaded.
+    counted = await software_store.software_with_product_count(db, row.organization_id)
+    if counted is not None:
+        return counted
+    # A vendor-less software may fold into its namesake (#3164): the count reads the two stored keys
+    # of each software, never its rows, versions or OS families (8,012 rows took 10.6 s cold on ctem.one).
     keys = await software_store.software_entry_keys(db, row.organization_id)
-    if not keys:
-        return len(profile.software)
-    typed = [{"vendor": e.vendor, "product": e.product} for e in profile.software]
-    return await asyncio.to_thread(software_store.entry_count, keys, typed)
+    return await asyncio.to_thread(software_store.entry_count, keys)
 
 
 async def context_missing_fields(
@@ -1882,7 +1869,7 @@ async def context_missing_fields(
     :func:`hydrated_profile` (up to 5,000 records validated) and the software
     matcher entries it rebuilt on every page load. Same answer: the PIR fields
     are overlaid as :func:`hydrated_profile` does, and ``software`` is filled
-    when a typed row or a Software entity with a product exists (what
+    when a Software entity with a product exists (what
     ``organization_software_store.matcher_entries`` keeps). ``(None, [])``
     when no version is saved.
     """
@@ -1911,8 +1898,8 @@ async def context_missing_fields(
     return row, missing
 
 
-def _software_entries(software: list[dict[str, Any]], typed: list[dict[str, Any]]) -> list[SoftwareEntry]:
-    """The profile's software rows for the store's *software* and the *typed* rows (pure)."""
+def _software_entries(software: list[dict[str, Any]]) -> list[SoftwareEntry]:
+    """The profile's software rows for the store's *software* (pure)."""
     from app.services.inventory import software_store
 
     return [
@@ -1923,7 +1910,7 @@ def _software_entries(software: list[dict[str, Any]], typed: list[dict[str, Any]
             version=entry["version"][:100],
             source="software",
         )
-        for entry in software_store.matcher_entries(software, typed)
+        for entry in software_store.matcher_entries(software)
     ]
 
 

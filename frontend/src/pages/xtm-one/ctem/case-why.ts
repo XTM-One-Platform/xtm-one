@@ -204,6 +204,9 @@ export type CaseWhyNowReason =
   | "not_detected"
   | "not_stopped"
   | "relevant"
+  | "relevant_score"
+  | "relevant_pir"
+  | "relevant_exploited"
   | "primary_assets"
   | "sla_breached"
   | "sla_soon";
@@ -227,7 +230,14 @@ export function caseWhyNowReasons(kase: WhyCase, now: number): CaseWhyNowReason[
   else if (read) reasons.push("exposure_read");
   if (caseUndetectedCount(kase) > 0) reasons.push("not_detected");
   else if (failed.some((v) => isAttackSimulation(v))) reasons.push("not_stopped");
-  if (scoping?.score != null && scoping.bar != null && scoping.score >= scoping.bar) reasons.push("relevant");
+  // The rule that qualified the threat (#5355), never the tile's figures again: the PIR, the exploited
+  // and exposed floor, or the score with its decisive factor; "relevant" alone on a record without a rule.
+  const rule = scoping?.relevance?.rule;
+  if (rule === "pir_bar") reasons.push("relevant_pir");
+  else if (rule === "exploited_exposed") {
+    if (!reasons.includes("exploited") || !reasons.includes("exposure_proven")) reasons.push("relevant_exploited");
+  } else if (rule === "score_bar" && scoping?.relevance?.decisive) reasons.push("relevant_score");
+  else if (scoping?.score != null && scoping.bar != null && scoping.score >= scoping.bar) reasons.push("relevant");
   if (kase.aggregates_restricted !== true && (kase.primary_asset_count ?? 0) > 0) reasons.push("primary_assets");
   if (!kase.sla_provisional && kase.sla_due_at) {
     const due = Date.parse(kase.sla_due_at);
