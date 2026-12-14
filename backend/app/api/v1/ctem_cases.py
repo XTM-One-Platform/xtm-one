@@ -87,7 +87,7 @@ class CaseValidation(BaseModel):
     ref: str = Field(min_length=1, max_length=300)
     result: Literal["passed", "not_exposed", "failed", "pending"]
     mitigation_only: bool = False
-    note: str | None = Field(default=None, max_length=500)
+    note: str | None = Field(default=None, max_length=case_loop.VALIDATION_NOTE_MAX)
     #: The target asset groups in the order they were tested.
     run_order: list[str] | None = Field(default=None, max_length=20)
     #: #1500: remediation (a version inventory) or validation (a test); a patch or upgrade case resolves

@@ -874,6 +874,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
     not exist for the agent, an issue they cannot see is a Restricted row, and
     a new owner must see the case too. Without a user there is no case.
     """
+    from app.services.ctem_case_loop import VALIDATION_NOTE_MAX
+
     scope = _uuid(user_id)
 
     async def _context(db: AsyncSession) -> tuple[uuid.UUID | None, str]:
@@ -1551,6 +1553,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             checked = reach.parse_control(control, result=result) if result == reach.PENDING_RESULT else None
         except reach.ControlError as exc:
             return f"Refused: {exc}. Nothing was changed."
+        own_note = (note or "").strip()
+        if len(own_note) > VALIDATION_NOTE_MAX:
+            # #5496: an over-long note is refused, never cut, so the caller rewrites it whole.
+            return (
+                f"Refused: note is {len(own_note)} characters, at most {VALIDATION_NOTE_MAX}: "
+                "shorten it (verdict first). Nothing was changed."
+            )
         untested = [str(i).strip() for i in (not_tested or []) if str(i).strip()]
         bad_id = case_id_shape_error(case_id)
         if bad_id:
@@ -3516,7 +3525,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "result": {"type": "string", "enum": ["passed", "not_exposed", "failed", "pending"]},
                     "kind": {"type": "string", "description": "validation or retest (default retest)."},
                     "mitigation_only": {"type": "boolean"},
-                    "note": {"type": "string"},
+                    "note": {
+                        "type": "string",
+                        "maxLength": VALIDATION_NOTE_MAX,
+                        "description": f"Verdict first; at most {VALIDATION_NOTE_MAX} characters.",
+                    },
                     "not_tested": {
                         "type": "array",
                         "items": {"type": "string"},
