@@ -3032,8 +3032,8 @@ class Settings(BaseSettings):
     # drops LinkedIn notifications when no client secret is configured. It also makes
     # POST /api/channels/teams/graph-notifications (the Teams bot's private and shared
     # channels) act only on a notification that proves the subscription recorded for
-    # its channel, and the maintenance pass replace the subscriptions created with the
-    # derivable clientState or whose clientState can no longer be decrypted.
+    # its channel, and the maintenance pass replace the subscriptions that record no
+    # clientState or whose clientState can no longer be decrypted.
     integration_notifications_require_verification: bool = False
 
     # --- XTM One Runners (native, pull-based OS-control daemons) ---

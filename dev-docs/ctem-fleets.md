@@ -829,7 +829,7 @@ The scheduler tick (`services/trigger_provisioning.py`, provider registry;
 OpenCTI pass in `services/opencti_trigger_provisioning.py`) creates in
 OpenCTI, under the bound integration's identity, a Generic webhook notifier
 posting to `/api/hooks/integrations/<integration>/assignments/<assignment>`
-with `X-OpenCTI-Token` set to the integration's `webhook_secret` (no secret:
+with `X-Webhook-Token` set to the integration's `webhook_secret` (no secret:
 nothing is provisioned, the state says why; a platform-managed integration,
 which the registration writes without one, gets a secret generated and stored
 in its extra config by the first pass that needs it,

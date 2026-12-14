@@ -616,7 +616,7 @@ SSO configuration is DB-backed (`SSOConfig` model) and admin-managed via the UI.
 | `/api/v1/web` | The streamed web chat (HTTP + SSE): send, steer, approve, cancel, follow a conversation (`api/v1/chat_web_stream.py`) |
 | `/api/v1/public` | Public chat widget (web-embedded agents) |
 | `/api/v1/public/catalog` | Filigran AI Catalog — browse & clone published entities (no auth for reads) |
-| `/api/hooks/{agent_id}/{path}` | Webhook receiver for assignments |
+| `/api/hooks/assignments/{assignment_id}` | Webhook receiver for assignments |
 | `/api/v1/settings` | LLM providers, general assistant config, user preferences, SSO, OAuth defaults, Langfuse, disabled providers, tags, memory purge |
 | `/api/v1/auth` | Register, login, me, auth config |
 | `/api/v1/users` | User management (admin) |
