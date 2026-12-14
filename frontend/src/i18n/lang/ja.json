@@ -24900,5 +24900,9 @@
   "Findings sent on the last run that {module} refused or did not record.": "前回の実行で送信したもののうち、{module} が拒否した、または記録しなかった検出事項です。",
   "Findings removed from {module} on the last run: fixed, gone, outside the filters or purged. A partial read withdraws nothing.": "前回の実行で {module} から取り下げた検出事項です(修正済み、消失、フィルター外、またはパージ)。部分的な読み取りでは何も取り下げません。",
   "The bars show the last runs, this one included.": "バーは今回を含む直近の実行を示します。",
-  "{info} {bars}": "{info}{bars}"
+  "{info} {bars}": "{info}{bars}",
+  "Last refresh failed: your account lacks a permission in {modules}. Ask an administrator.": "前回の更新に失敗しました。{modules} でアカウントに権限が不足しています。管理者に依頼してください。",
+  "Last refresh failed: sign in to {modules} once, then regenerate.": "前回の更新に失敗しました。{modules} に一度サインインしてから再生成してください。",
+  "The last refresh could not assess this stage: your account lacks a permission in {modules}. Ask an administrator. Showing the previous assessment.": "前回の更新ではこのステージを評価できませんでした。{modules} でアカウントに権限が不足しています。管理者に依頼してください。前回の評価を表示しています。",
+  "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "前回の更新ではこのステージを評価できませんでした。{modules} に一度サインインしてから再生成してください。前回の評価を表示しています。"
 }

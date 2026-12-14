@@ -24900,5 +24900,9 @@
   "Findings sent on the last run that {module} refused or did not record.": "Findings sent on the last run that {module} refused or did not record.",
   "Findings removed from {module} on the last run: fixed, gone, outside the filters or purged. A partial read withdraws nothing.": "Findings removed from {module} on the last run: fixed, gone, outside the filters or purged. A partial read withdraws nothing.",
   "The bars show the last runs, this one included.": "The bars show the last runs, this one included.",
-  "{info} {bars}": "{info} {bars}"
+  "{info} {bars}": "{info} {bars}",
+  "Last refresh failed: your account lacks a permission in {modules}. Ask an administrator.": "Last refresh failed: your account lacks a permission in {modules}. Ask an administrator.",
+  "Last refresh failed: sign in to {modules} once, then regenerate.": "Last refresh failed: sign in to {modules} once, then regenerate.",
+  "The last refresh could not assess this stage: your account lacks a permission in {modules}. Ask an administrator. Showing the previous assessment.": "The last refresh could not assess this stage: your account lacks a permission in {modules}. Ask an administrator. Showing the previous assessment.",
+  "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment."
 }

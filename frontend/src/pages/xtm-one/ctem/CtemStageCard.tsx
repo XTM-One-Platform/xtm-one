@@ -18,6 +18,7 @@ import { SampleBadge } from "@/components/ui/sample-badge";
 import { cn, safeExternalUrl, exactMetricValue, formatMetricValue } from "@/lib/utils";
 import { useFormatter } from "@/i18n";
 import { StageSignInHint } from "./stage-sign-in-hint";
+import { StageRefreshFailedHint } from "./stage-refresh-failed-hint";
 import { CTEM_BAND_CONFIG, CTEM_BAND_SCALE_TEXT, CTEM_PRODUCT_INFO, CTEM_STAGE_CONFIG, CTEM_EXPECTATION_BUCKETS, CTEM_EXPECTATION_TYPE_ORDER, ctemExpectationLabel, ctemExpectationOrder, type CtemStageKey } from "@/lib/constants";
 import { useCtemStageAssessment, useRefreshStageAssessment } from "@/hooks/api/useCtemMetricsApi";
 import { useAiActionDisabled } from "@/hooks/useAiDisabled";
@@ -159,6 +160,10 @@ function StageAssessmentStrip({ stage, vertical }: { stage: string; vertical: Ct
   // The newest run was skipped before any model call: the member has no
   // account on these modules yet and signs in to them once (#2042).
   const unsignedModules = data.status === "no_module_account" ? data.no_module_account ?? [] : [];
+  // A newer refresh could not assess the stage (#5518): the earlier assessment
+  // stays, and the strip says why in place of the recommended action (the
+  // stage page keeps both), so the strip keeps its fixed height.
+  const refreshFailed = a && !generating ? data.refresh_failed ?? null : null;
   return (
     // Fixed height + fixed line-clamps so the AI assessment strip is identical
     // across every card in a row (the card body above grows to fill, pinning the
@@ -186,8 +191,12 @@ function StageAssessmentStrip({ stage, vertical }: { stage: string; vertical: Ct
       {a ? (
         <>
           <p className="text-[11px] font-medium leading-snug line-clamp-1">{a.headline}</p>
-          <p className="content-caption text-default-secondary leading-relaxed line-clamp-2">{a.assessment}</p>
-          {a.recommended_action && (
+          <p className={cn("content-caption text-default-secondary leading-relaxed", refreshFailed ? "line-clamp-1" : "line-clamp-2")}>
+            {a.assessment}
+          </p>
+          {refreshFailed ? (
+            <StageRefreshFailedHint hint={refreshFailed} compact className="mt-auto" />
+          ) : a.recommended_action && (
             <p className="content-caption text-accent/80 flex items-start gap-1 mt-auto">
               <Lightbulb className="h-3 w-3 mt-px shrink-0" />
               <span className="line-clamp-1">{a.recommended_action}</span>
