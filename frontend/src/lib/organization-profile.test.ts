@@ -27,7 +27,7 @@ const PROFILE: ProfileLike = {
   sub_sector: "",
   regions: ["FR", "DE"],
   size: "251-1000",
-  primary_assets: [{ name: "Payments", business_service: "Cards", owner: "CISO", criticality: "critical", opencrq_asset_id: "a-1" }],
+  primary_assets: [{ name: "Payments", business_service: "Cards", owner: "CISO", criticality: "critical" }],
   software: [],
   pir_ids: ["pir-1"],
   pir_names: { "pir-1": "Ransomware on energy" },
@@ -132,7 +132,7 @@ describe("organization profile form", () => {
 
   it("drops rows with no name and normalises the currency", () => {
     const form = toForm(PROFILE);
-    form.primary_assets.push({ name: "  ", business_service: "", owner: "", criticality: "high", opencrq_asset_id: "" });
+    form.primary_assets.push({ name: "  ", business_service: "", owner: "", criticality: "high" });
     form.currency = " usd ";
     const result = fromForm(form);
     assert.ok("profile" in result);
