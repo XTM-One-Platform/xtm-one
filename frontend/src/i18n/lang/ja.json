@@ -17727,6 +17727,7 @@
   "A vulnerability in CISA KEV passes the thresholds whatever its scores.": "CISA KEV に含まれる脆弱性は、スコアに関係なくしきい値を通過します。",
   "Accepted risk": "受容したリスク",
   "Accepted risks": "受容したリスク",
+  "Findings a decision owner accepted until an expiry date: they are left out of the ranking.": "判断責任者が有効期限まで受容した検出結果です: 順位付けから除外されます。",
   "Add an accepted risk": "受容したリスクを追加",
   "Add an asset": "資産を追加",
   "Any criticality": "すべての重要度",
