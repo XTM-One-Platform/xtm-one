@@ -3282,10 +3282,19 @@ CTEM_ONE_OFF_ATOMIC_RULE = (
     "gate that re-runs or reads one existing atomic test carries payload validation_scope atomic, so "
     "its card keeps your question and options."
 )
+#: A re-test gate carries the scenario healthcheck its run read (#5552): when the platform cannot read
+#: it, the recorded one leads the card instead of an unread warning.
+CTEM_RETEST_HEALTHCHECK_RULE = (
+    "Before filing the gate, read the scenario healthcheck with manage_openaev_scenario (action "
+    "healthcheck) and record its rows on the decision's payload as healthcheck {read_at: now in ISO 8601 "
+    "UTC, rows: the answered list}; the card states it, and says when the platform moved your "
+    "recommendation. "
+)
 #: A re-test run that stops at the validation gate blocks its own item on the decision (#4920):
 #: released back to open, the inbox dispatched it again a minute later, run after run.
 CTEM_RETEST_GATE_BLOCK_RULE = (
-    "When a `ctem:validation:` decision for this case is already open, file nothing and use that one. "
+    CTEM_RETEST_HEALTHCHECK_RULE
+    + "When a `ctem:validation:` decision for this case is already open, file nothing and use that one. "
     "Before ending, block this re-test item on the decision with update_work_item (status blocked, "
     "blocked_on its id): never leave it to go back to the queue while the gate waits; the answer "
     "releases it. " + RETEST_END_OF_RUN_RULE
