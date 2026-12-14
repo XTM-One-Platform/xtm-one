@@ -4416,6 +4416,7 @@ BUILTIN_ASSIGNMENTS.extend(CTEM_F1_ASSIGNMENTS)
 #: The Threat Hunt Creator's inbox (#5505): a consult to it cut at its caller's deadline
 #: becomes a durable ask (``consult_watchdog.durable_consult_after_cut``) only when an
 #: inbox takes its queue. Seeded off like every fleet automation, switched on by Enable fleet.
+#: It takes the durable consult asks alone (``consult_watchdog.durable_consult_key``).
 CTEM_HUNT_CREATOR = "opencti-threat-hunt-creator"
 CTEM_HUNT_ASKS = "Hunt asks"
 CTEM_HUNT_ASKS_ASSIGNMENT: dict[str, Any] = {
@@ -4424,19 +4425,20 @@ CTEM_HUNT_ASKS_ASSIGNMENT: dict[str, Any] = {
     "name": CTEM_HUNT_ASKS,
     "description": (
         "A hunt package an agent asked for and could not wait on (a consult cut at its caller's "
-        "deadline, or a work item a fleet member filed): build it and answer with the result."
+        "deadline, filed as a durable ask keyed `consult:`): build it and answer with the result."
     ),
     "trigger_type": "work_item",
-    "trigger_config": {},
+    "trigger_config": {"correlation_prefix": "consult:"},
     "ai_label": False,
     "notify_on_complete": False,
     "show_in_digest": False,
     "max_iterations": 100,
     "timeout_seconds": 1800,
     "prompt": (
-        "A work item asks you for a hunt package: an agent's consult was cut before you answered, or "
-        "a fleet member filed the ask. Read it with get_work_item: the description holds the question "
-        "and the caller. Run your autonomous path (no person answers in this run): the platform from "
+        "A work item asks you for a hunt package: an agent's consult was cut before you answered and "
+        "the platform filed it as a durable ask (key `consult:`). Read it with get_work_item: the "
+        "description holds the question and the caller. Run your autonomous path (no person answers "
+        "in this run): the platform from "
         "the question or the organization context, a new draft named after the threat, the Grouping "
         "and the indicators created, and a `missing` list for any choice a person should make. Complete "
         "the item with the WHOLE answer as its result: the caller reads the result, nothing else. When "

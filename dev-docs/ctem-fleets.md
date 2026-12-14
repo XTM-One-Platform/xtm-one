@@ -2633,7 +2633,10 @@ sweep count no finished hunt gave. The Hunt Creator also carries a seeded
 switched on by Enable fleet; an already enabled fleet lists it off until the
 administrator enables it): a consult to it cut at a caller's deadline then
 becomes a durable ask (`consult_watchdog.durable_consult_after_cut`) instead
-of the no-inbox answer. `tests/test_ctem_hunt_delegation_5505.py` pins it.
+of the no-inbox answer. The inbox is narrowed to `correlation_prefix`
+`consult:` (the durable ask key), so it never drains the rest of the Hunt
+Creator's queue (`tests/test_seeded_fleet_guards.py`).
+`tests/test_ctem_hunt_delegation_5505.py` pins it.
 
 Agent hygiene of every seeded agent tagged `ctem` (#1837): the seed writes
 `guardrails` (`CTEM_SEED_GUARDRAILS`: sourced findings, no invented

@@ -61,8 +61,10 @@ def test_the_persona_step_5_runs_the_hunt_as_a_background_task_and_reads_it_back
 def test_the_hunt_creator_has_a_seeded_inbox_off_and_opt_in():
     inbox = _inbox()
     assert inbox["trigger_type"] == "work_item"
-    # No prefix: every item of its queue, the durable consult asks (consult:<id8>-...) included.
-    assert not (inbox.get("trigger_config") or {}).get("correlation_prefix")
+    # Narrowed to the durable consult asks (consult:<id8>-...): a seeded event inbox never takes
+    # every item of its queue (test_seeded_fleet_guards).
+    assert inbox["trigger_config"]["correlation_prefix"] == "consult:"
+    assert durable_consult_key("hunt-agent-id", "any question").startswith("consult:")
     assert inbox["enabled"] is False and inbox["admin_opt_in"] is True
     assert (CTEM_HUNT_CREATOR, CTEM_HUNT_ASKS) in ADMIN_OPT_IN_BUILTIN_ASSIGNMENTS
     assert (CTEM_HUNT_CREATOR, CTEM_HUNT_ASKS) in FLEET_OPT_IN_ASSIGNMENTS
@@ -96,6 +98,14 @@ def test_a_cut_consult_to_the_hunt_creator_becomes_a_durable_ask_once_its_inbox_
         is_company_managed=False,
     )
     assert takes is True
+    # Another item of its queue is left to whoever filed it, never drained by this inbox.
+    assert not peer_inbox_takes(
+        [_inbox_row(prefix=_inbox()["trigger_config"]["correlation_prefix"])],
+        owner_agent_id="hunt-agent-id",
+        correlation_key="dev:other-ask",
+        priority=DURABLE_CONSULT_PRIORITY,
+        is_company_managed=False,
+    )
 
 
 def test_without_the_inbox_the_cut_answer_still_names_spawn_background_task():
