@@ -506,11 +506,15 @@ export const ASSET_AGE_DAYS_MAX = 3650;
 export const BREACHED_LEAD_DAYS_MIN = 0;
 export const BREACHED_LEAD_DAYS_MAX = 30;
 
-/** #5410: a typed breached lead as saved: a whole number within the bounds, else the default. */
-export function breachedLeadDaysOf(raw: string): number {
-  const value = Number.parseInt(raw.trim(), 10);
-  if (!Number.isFinite(value)) return DEFAULT_TICKETING_SYNC.breached_lead_days;
-  return Math.min(Math.max(value, BREACHED_LEAD_DAYS_MIN), BREACHED_LEAD_DAYS_MAX);
+/**
+ * #5410: a typed breached lead as saved: a whole number within the bounds, else null. Never clamped nor
+ * defaulted while typing (UX round 1 B2 of #5418): the field keeps the text, shows it invalid and Save is held.
+ */
+export function breachedLeadDaysOf(raw: string): number | null {
+  const text = raw.trim();
+  if (!/^\d+$/.test(text)) return null;
+  const value = Number.parseInt(text, 10);
+  return value >= BREACHED_LEAD_DAYS_MIN && value <= BREACHED_LEAD_DAYS_MAX ? value : null;
 }
 
 /** #4904: a typed asset age as saved: a whole number within the bounds, else null (no limit). */

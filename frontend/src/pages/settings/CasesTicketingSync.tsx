@@ -19,6 +19,7 @@
  */
 import { Icon } from "@filigran/design-system";
 import type * as React from "react";
+import { useEffect, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -114,12 +115,36 @@ interface Props {
   /** A save refusal naming a field map entry or the assignee (#4899), drawn on that control. */
   syncRefusal?: TicketingSyncRefusal | null;
   onSyncRefusalClear?: () => void;
+  /** Draw every field error now (the dialog's Save was pressed), not only after a field is left. */
+  showErrors?: boolean;
+  /** Told whether a typed value the save would refuse is in the form (#5410 UX r1 B2): the dialog holds Save. */
+  onInvalidChange?: (invalid: boolean) => void;
 }
 
-export function CasesTicketingSync({ sync: stored, provider, editing, onChange, idPrefix, target, syncRefusal = null, onSyncRefusalClear }: Props) {
+export function CasesTicketingSync({
+  sync: stored,
+  provider,
+  editing,
+  onChange,
+  idPrefix,
+  target,
+  syncRefusal = null,
+  onSyncRefusalClear,
+  showErrors = false,
+  onInvalidChange,
+}: Props) {
   const { t_i18n } = useFormatter();
   const info = (key: keyof typeof FIELD_INFO) => t_i18n(FIELD_INFO[key]);
   const sync = ticketingSyncOf(stored);
+  // #5410 UX r1 B2: the lead keeps the typed text (an emptied field stays empty); only a whole number
+  // within the bounds reaches the sync, anything else is shown invalid on blur or Save and holds Save.
+  const [leadText, setLeadText] = useState(String(sync.breached_lead_days));
+  const [leadLeft, setLeadLeft] = useState(false);
+  const leadInvalid = editing && sync.due_date_from_sla && breachedLeadDaysOf(leadText) === null;
+  useEffect(() => {
+    onInvalidChange?.(leadInvalid);
+    return () => onInvalidChange?.(false);
+  }, [leadInvalid, onInvalidChange]);
   const defaults = ticketingDefaults(provider);
   const set = (patch: Partial<TicketingSync>) => onChange({ ...sync, ...patch });
   const statusRows = Object.entries(sync.status_map);
@@ -418,24 +443,41 @@ export function CasesTicketingSync({ sync: stored, provider, editing, onChange, 
         onCheckedChange={(checked) => set({ due_date_from_sla: checked })}
       />
       {sync.due_date_from_sla && (
-        <SettingsField
-          id={`${idPrefix}-breached-lead`}
-          label={t_i18n("Lead after a breached SLA")}
-          helper={t_i18n("In business days after the ticket is opened, when the case's SLA is already past.")}
-          info={info("breached_lead")}
-        >
-          <Input
+        // A short number field takes one column, as "Devices seen within" (#5418 UX r1 B1).
+        <SettingsFieldGrid>
+          <SettingsField
             id={`${idPrefix}-breached-lead`}
-            type="number"
-            inputMode="numeric"
-            min={BREACHED_LEAD_DAYS_MIN}
-            max={BREACHED_LEAD_DAYS_MAX}
-            aria-labelledby={settingsFieldLabelId(`${idPrefix}-breached-lead`)}
-            aria-describedby={settingsFieldHintId(`${idPrefix}-breached-lead`)}
-            value={sync.breached_lead_days}
-            onChange={(e) => set({ breached_lead_days: breachedLeadDaysOf(e.target.value) })}
-          />
-        </SettingsField>
+            label={t_i18n("Lead after a breached SLA")}
+            helper={t_i18n("In business days, {min} to {max}, after the ticket is opened, when the case's SLA is already past.", {
+              min: BREACHED_LEAD_DAYS_MIN,
+              max: BREACHED_LEAD_DAYS_MAX,
+            })}
+            error={
+              leadInvalid && (leadLeft || showErrors)
+                ? t_i18n("Enter a whole number from {min} to {max}.", { min: BREACHED_LEAD_DAYS_MIN, max: BREACHED_LEAD_DAYS_MAX })
+                : undefined
+            }
+            info={info("breached_lead")}
+          >
+            <Input
+              id={`${idPrefix}-breached-lead`}
+              type="number"
+              inputMode="numeric"
+              min={BREACHED_LEAD_DAYS_MIN}
+              max={BREACHED_LEAD_DAYS_MAX}
+              step={1}
+              aria-labelledby={settingsFieldLabelId(`${idPrefix}-breached-lead`)}
+              aria-describedby={settingsFieldHintId(`${idPrefix}-breached-lead`)}
+              value={leadText}
+              onBlur={() => setLeadLeft(true)}
+              onChange={(e) => {
+                setLeadText(e.target.value);
+                const lead = breachedLeadDaysOf(e.target.value);
+                if (lead !== null) set({ breached_lead_days: lead });
+              }}
+            />
+          </SettingsField>
+        </SettingsFieldGrid>
       )}
 
       <CasesTicketingPolicy sync={sync} editing set={set} idPrefix={idPrefix} />
