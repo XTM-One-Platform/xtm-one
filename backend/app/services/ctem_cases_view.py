@@ -1886,10 +1886,13 @@ def treatment_plan_for(events: list[CtemCaseEvent], view: ViewerView) -> dict[st
 def risk_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     """The case's expected loss as risk quantification read it (#3068), from its ``risk`` events.
 
-    ``before`` is the first figure recorded before any treatment (the oldest ``priced`` or ``planned``
-    record), ``planned`` the newest plan's simulated after, ``after`` the newest re-priced figure once
-    the re-test passed; ``avoided`` is ``before - after`` when both are known in one currency. A
-    record in another currency than the first is left out, never added across currencies.
+    The header figures belong to ONE scenario, the newest record's (#5436): ``before`` is the first
+    figure recorded on it before any treatment (its oldest ``priced`` or ``planned`` record),
+    ``planned`` its newest plan's simulated after, ``after`` its newest re-priced figure once the
+    re-test passed; ``avoided`` is ``before - after`` when both are known, never across scenarios.
+    A case re-priced on another scenario names the earlier ones in ``superseded_scenarios``; their
+    records stay in ``history``. A record in another currency than the first is left out, never
+    added across currencies.
     """
     rows = sorted(
         (e for e in events if e.kind == "risk" and e.at is not None and e.evidence),
@@ -1907,27 +1910,34 @@ def risk_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
         return None
     currency = records[0].get("currency")
     same = [r for r in records if r.get("currency") == currency]
-    before = next((r["expected_loss_before"] for r in same if r.get("expected_loss_before") is not None), None)
+    newest = same[-1]
+    scenario_id = newest.get("scenario_id")
+    current = [r for r in same if r.get("scenario_id") == scenario_id]
+    superseded: dict[Any, str] = {}
+    for r in same:
+        if r.get("scenario_id") != scenario_id:
+            superseded[r.get("scenario_id")] = r["at"]
+    before = next((r["expected_loss_before"] for r in current if r.get("expected_loss_before") is not None), None)
     planned = next(
-        (r for r in reversed(same) if r.get("stage") == "planned" and r.get("expected_loss_after") is not None),
+        (r for r in reversed(current) if r.get("stage") == "planned" and r.get("expected_loss_after") is not None),
         None,
     )
     repriced = next(
-        (r for r in reversed(same) if r.get("stage") == "repriced" and r.get("expected_loss_after") is not None),
+        (r for r in reversed(current) if r.get("stage") == "repriced" and r.get("expected_loss_after") is not None),
         None,
     )
     after = repriced["expected_loss_after"] if repriced else None
-    newest = same[-1]
     return {
         "currency": currency,
-        "scenario_id": newest.get("scenario_id"),
-        "scenario_url": next((r["scenario_url"] for r in reversed(same) if r.get("scenario_url")), None),
-        "plan_id": next((r["plan_id"] for r in reversed(same) if r.get("plan_id")), None),
+        "scenario_id": scenario_id,
+        "scenario_url": next((r["scenario_url"] for r in reversed(current) if r.get("scenario_url")), None),
+        "plan_id": next((r["plan_id"] for r in reversed(current) if r.get("plan_id")), None),
         "expected_loss_before": before,
         "expected_loss_planned": planned["expected_loss_after"] if planned else None,
         "expected_loss_after": after,
         "loss_avoided": before - after if before is not None and after is not None else None,
         "repriced_at": repriced["at"] if repriced else None,
+        "superseded_scenarios": [{"scenario_id": sid, "at": at} for sid, at in superseded.items()],
         "history": same,
     }
 
