@@ -278,7 +278,7 @@ function AgenticStepsCard({ steps }: { steps: AgenticStep[] }) {
             if (DELEGATION_TOOL_NAMES.has(t.name)) {
               const matchingResult = it.toolResults.find((r) => r.type === "tool_result" && r.tool_call_id === t.id);
               delegationEntries.push({
-                type: t.name === "consult_agent" ? "Consult" : (t.name === "transfer_to_agent" || t.name === "handover_to_agent") ? "Transfer" : "Background Task",
+                type: t.name === "consult_agent" ? "Consult" : t.name === "transfer_to_agent" ? "Transfer" : "Background Task",
                 toolName: t.name,
                 args: t.arguments,
                 result: matchingResult?.type === "tool_result" ? matchingResult.content : undefined,

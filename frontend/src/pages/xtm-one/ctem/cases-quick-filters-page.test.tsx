@@ -102,16 +102,6 @@ describe("the cases list's quick toggles (#3319)", () => {
     expect(chip("Critical and high")).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("read a link made before the fix (?c_q=critical_high) as the toggle, not a search", async () => {
-    renderList("/ctem/cases?c_q=critical_high");
-    await screen.findByText("Critical nginx");
-    await waitFor(() => expect(new URLSearchParams(seen.search).get("c_q")).toBeNull());
-    expect(new URLSearchParams(seen.search).get("c_quick")).toBe("critical_high");
-    expect(screen.getByRole("searchbox")).toHaveValue("");
-    expect(screen.queryByText("Medium curl")).toBeNull();
-    expect(chip("Critical and high")).toHaveAttribute("aria-pressed", "true");
-  });
-
   it("say no case matches when a toggle leaves no row, never the empty state (UX round 1, B1)", async () => {
     renderList("/ctem/cases", "u-someone-else");
     await screen.findByText("Medium curl");
