@@ -104,6 +104,11 @@ _TEXT_REFUSES = re.compile(
     r"\b(?:not|never|no|dont|don't|won't|wont|cannot|can't|cant|refuse to|decline to|unable to)\s+"
     r"(?:\w+\s+){0,2}accept|\brisks?\s+(?:is|are)\s+not\s+accepted\b"
 )
+#: A question or a condition makes it no accept (#5483 review): "can we accept the risk?", "accept the risk if ...".
+_TEXT_UNSURE = re.compile(
+    r"\?|\b(?:if|unless|whether|should|could|would|might|maybe|perhaps)\b"
+    r"|\b(?:can|shall|may|do|must)\s+(?:we|i)\b"
+)
 #: The refusals of an accept answer missing what the case page's Accept risk dialog asks (#5174).
 ACCEPT_NEEDS_REASON = "accepting the risk needs a reason"
 ACCEPT_NEEDS_DATE = "accepting the risk needs a review date (the day the case returns to New)"
@@ -145,9 +150,14 @@ def accepts_risk(option: object, label: object = None) -> bool:
 
 
 def text_accepts_risk(text: object) -> bool:
-    """Whether a free-text answer says it accepts the risk, with no refusal in it (#5483). Pure."""
+    """Whether a free-text answer accepts the risk, with no refusal, question or condition in it (#5483). Pure."""
     words = " ".join(str(text or "").casefold().replace("\u2019", "'").split())
-    return bool(words) and _TEXT_ACCEPTS.search(words) is not None and _TEXT_REFUSES.search(words) is None
+    return (
+        bool(words)
+        and _TEXT_ACCEPTS.search(words) is not None
+        and _TEXT_REFUSES.search(words) is None
+        and _TEXT_UNSURE.search(words) is None
+    )
 
 
 def answer_accepts(gate: str, option: object, label: object = None, text: object = None) -> bool:
