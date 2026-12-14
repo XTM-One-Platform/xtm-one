@@ -318,3 +318,18 @@ async def test_sync_all_runs_every_section_sync_and_sums_them(monkeypatch, stubs
     assert [s for s, _ in seen] == ["assets", "software"] and seen[0][1] == "schedule, sync all"
     assert (totals["runs"], totals["added"], totals["updated"], totals["version"]) == (2, 4, 2, 9)
     assert everything.last_result == totals
+
+
+@pytest.mark.asyncio
+async def test_sync_all_never_selects_a_once_sync() -> None:
+    # #5308 review: a Once sync (an import, or one the v5308once01 migration stamps) runs once; Sync all skips it.
+    statements: list[object] = []
+
+    class _Capture:
+        async def execute(self, statement: object) -> SimpleNamespace:
+            statements.append(statement)
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=list))
+
+    assert await osync.section_syncs(_Capture()) == []  # type: ignore[arg-type]
+    compiled = str(statements[0].compile(compile_kwargs={"literal_binds": True}))  # type: ignore[attr-defined]
+    assert "frequency != 'once'" in compiled

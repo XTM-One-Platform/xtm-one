@@ -1132,7 +1132,10 @@ async def preview_outbound(db: AsyncSession, sync: OrganizationContextSync, *, p
 
 
 async def section_syncs(db: AsyncSession) -> list[OrganizationContextSync]:
-    """Every enabled, unpaused section sync, in the order they were saved (what ``all`` runs)."""
+    """Every enabled, unpaused, repeating section sync, in the order they were saved (what ``all`` runs).
+
+    A Once sync runs only at its save or through its own Run now: Sync all never re-runs it (#5308).
+    """
     return list(
         (
             await db.execute(
@@ -1141,6 +1144,7 @@ async def section_syncs(db: AsyncSession) -> list[OrganizationContextSync]:
                     OrganizationContextSync.enabled.is_(True),
                     OrganizationContextSync.paused_reason == "",
                     OrganizationContextSync.section != ALL_SECTIONS,
+                    OrganizationContextSync.frequency != ONCE,
                 )
                 .order_by(OrganizationContextSync.created_at)
             )
