@@ -108,7 +108,7 @@ backend/
 │   │       ├── mcp_servers.py ← MCP server CRUD + test + company-managed
 │   │       ├── mcp_endpoint.py ← MCP endpoint (global + user agent exposure via Streamable HTTP)
 │   │       ├── mcp_auth.py  ← The one authentication of the MCP endpoints taking a user's credentials (`/mcp/user`, `/mcp/xtm`, the Platform MCP Servers): `authenticate_user()` (an `/mcp/oauth` token for the resource hit, else an `fcp-` key for the MCP surface), `try_oauth_token()` (also used by `/mcp/global`), `raise_unauthorized()` (401 + RFC 9728 `WWW-Authenticate`); kept out of the Enterprise Edition `mcp_endpoint.py`, which no Platform MCP Server file imports (direct imports only)
-│   │       ├── mcp_transport.py ← The one MCP Streamable HTTP transport of the MCP endpoints: 2026-07-28 requests served statelessly and validated, handshake revisions (2025-11-25 / 2025-06-18 / 2025-03-26) via `initialize`, `Origin` validation, tool errors in-band; `is_modern_request()`
+│   │       ├── mcp_transport.py ← The one MCP Streamable HTTP transport of the MCP endpoints: 2026-07-28 requests served statelessly and validated (earlier revisions, `initialize` and batches refused), `Origin` validation, tool errors in-band; `is_modern_request()`
 │   │       ├── mcp_platform.py ← Platform MCP servers (OpenCTI / OpenAEV / OpenCRQ business tools)
 │   │       ├── mcp_xtm.py   ← XTM One MCP server (this platform's own tools: traces, agents, KBs, prompts, skills)
 │   │       ├── mcp_oauth.py ← MCP OAuth 2.1 authorization server
@@ -287,7 +287,7 @@ Assignment triggers (all call trigger_assignment()):
   Schedule: the scheduler loop in main.py (autonomous.run_autonomous_tick, every ~60s,
             once per platform via a Redis lock) checks cron
   Webhook:  POST /api/hooks/assignments/{assignment_id} (a delivery arriving while a run
-            is active is queued as a `queued` run); legacy POST /api/hooks/{agent_id}/{path}
+            is active is queued as a `queued` run)
   Event:    integration pollers, MS Graph / Slack notifications
   Manual:   POST /api/v1/assignments/{id}/trigger
 
