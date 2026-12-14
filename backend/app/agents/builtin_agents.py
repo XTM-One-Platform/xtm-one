@@ -2785,6 +2785,18 @@ CTEM_LEARNED_SKILL_CONSOLIDATION_RULE = (
     "say so in your result: the lesson, its scope and the skill size."
 )
 
+#: How every CTEM agent classifies its own frictions (#5540): a member disposing in its run
+#: read a product 500 as transient and accepted it, so the defect never reached the gaps register.
+CTEM_FRICTION_CLASSIFICATION_RULE = (
+    "\n- Frictions: a tool error that is an HTTP 5xx, a server error, or a write reported failed "
+    "while it was applied is a product defect: dispose it harness, shared_state, ref the fleet's "
+    "gaps register key (ctem:loop:harness-gaps), after writing the gap there (without shared state "
+    "tools, leave it undisposed: the loop's sweep files it); never "
+    "platform_acceptable, never a memory telling later runs to work around it. platform_acceptable "
+    "is only a rollout or restart resume and the call's own wrong argument; an expected not-found "
+    "(a read-back after a delete) is accepted."
+)
+
 #: The guardrails every seeded CTEM agent carries (#1837, gap ctem-seed-agent-hygiene):
 #: facts the agent decides with, never a gate, an approval card or a refusal inside a run.
 _CTEM_SEED_GUARDRAILS_BASE = """\
@@ -2797,7 +2809,12 @@ what could not be read is said, never filled in.
 about how the organization runs its loop (what to propose, recommend, skip or route, and to whom) \
 is an organization lesson that applies to the later cases it covers.
 """
-CTEM_SEED_GUARDRAILS = _CTEM_SEED_GUARDRAILS_BASE + CTEM_OPERATOR_LEARNING_RULE + CTEM_LEARNED_SKILL_CONSOLIDATION_RULE
+CTEM_SEED_GUARDRAILS = (
+    _CTEM_SEED_GUARDRAILS_BASE
+    + CTEM_OPERATOR_LEARNING_RULE
+    + CTEM_LEARNED_SKILL_CONSOLIDATION_RULE
+    + CTEM_FRICTION_CLASSIFICATION_RULE
+)
 
 for _ctem_agent in BUILTIN_AGENTS:
     if "ctem" in (_ctem_agent.get("tags") or []):
@@ -4393,7 +4410,8 @@ CTEM_F1_ASSIGNMENTS.append(
             "Runs of your fleet ended with frictions undisposed: the trigger below lists them "
             "(run_id, agent_id, count, friction_ids). For each run, read its frictions with "
             "list_frictions (run_id, undisposed true). Classify each one: harness (a tool missing, "
-            "refused or wrong, a sandbox or integration failure; unclear is harness), procedure, "
+            "refused or wrong, an HTTP 5xx or a write reported failed, a sandbox or integration "
+            "failure; unclear is harness), procedure, "
             "knowledge, persona_prompt_trigger, or platform_acceptable. A harness friction goes to "
             f"the fleet's gaps register, shared state `{CTEM_LOOP_GAPS_KEY}`: read it first with "
             "get_shared_state (path `gaps`, where_json on the tool); a gap already listed for the "

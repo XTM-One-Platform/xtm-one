@@ -341,11 +341,10 @@ def build_friction_tools(
         ToolDefinition(
             name="dispose_friction",
             description=(
-                "Classify a friction and name what carries its fix: class harness (a tool or platform "
-                "fix), procedure (a skill), persona_prompt_trigger, knowledge, or platform_acceptable; "
-                "disposition work_item (ref = the id or 8+ char prefix of the item with the fix, checked), "
-                "shared_state (ref = the key), skill_edit or prompt_edit (ref = the object and section), "
-                "or accepted (no ref)."
+                "Classify a friction and name its fix: class harness (tool or platform fix; any HTTP 5xx), "
+                "procedure (skill), persona_prompt_trigger, knowledge, or platform_acceptable (a rollout resume, "
+                "the call's own wrong argument); disposition work_item (ref: item id or 8+ char prefix), "
+                "shared_state (ref: key), skill_edit or prompt_edit (ref: object and section), or accepted."
             ),
             input_schema={
                 "type": "object",
