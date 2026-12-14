@@ -94,6 +94,7 @@ PLATFORM_VIEWS: tuple[str, ...] = (
     "map", "choroplethsvg", "linkgraph", "networkgraph", "sankey", "parallel", "timeline", "treemap", "attackflow",
     "radar", "polar", "wordcloud", "heatmap",
     "outcomematrix", "pathgraph", "exposureconsole", "scoregauge", "ringgauge", "domaincards",
+    "kanban",
 )  # fmt: skip
 
 DataShape = Literal["number", "series", "distribution", "rows", "geo", "graph", "events", "tree", "text", "outcomes"]
@@ -104,7 +105,7 @@ SHAPE_VIEWS: dict[str, tuple[str, ...]] = {
     "number": ("number", "icon", "radial", "filler", "marker"),
     "series": ("line", "area", "bar", "scatter", "heatmap", "radar"),
     "distribution": ("distribution", "donut", "hbar", "bar", "treemap", "radar", "polar", "wordcloud"),
-    "rows": ("list", "table", "scatter", "bubble", "punchcard", "timeline", "linkgraph", "networkgraph", "sankey", "parallel"),
+    "rows": ("list", "table", "kanban", "scatter", "bubble", "punchcard", "timeline", "linkgraph", "networkgraph", "sankey", "parallel"),
     "geo": ("map", "choroplethsvg"),
     "graph": ("networkgraph", "linkgraph", "sankey", "attackflow"),
     "events": ("timeline",),

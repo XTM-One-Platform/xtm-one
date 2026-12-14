@@ -33,8 +33,15 @@ like any other. Each viewer still reads with their own access
 (``dashboard_sources``). The dashboard is tagged ``integration`` and
 ``integration:<provider>``; the integration it reads is in its sources.
 
-The catalog says which providers ship one (:func:`shipped_summary`), so the
-integration's page offers it; nothing is seeded at startup.
+An imported integration bundle ships one the same way, as the ``dashboard``
+field of its ``metadata.json`` (:data:`BUNDLE_DASHBOARD_KEY`): checked when the
+bundle is imported (:func:`check_bundle_dashboard`), its ``integration``
+sources naming the bundle's own read tools only, and read back from the
+bundle's definition (:func:`provider_dashboard`).
+
+The catalog says which providers ship one (:func:`shipped_summary`,
+:func:`dashboard_summary`), so the integration's page offers it; nothing is
+seeded at startup.
 """
 
 from __future__ import annotations
@@ -139,9 +146,79 @@ def shipped_dashboard(provider: str) -> dict | None:
     return shipped_dashboards().get(provider)
 
 
+#: The ``metadata.json`` field an integration bundle ships its dashboard in.
+BUNDLE_DASHBOARD_KEY = "dashboard"
+_BUNDLE_WHERE = f"metadata.json field '{BUNDLE_DASHBOARD_KEY}'"
+
+
+def _bundle_read_tools(metadata: dict) -> set[str]:
+    tools = metadata.get("tools")
+    if not isinstance(tools, list):
+        tools = metadata.get("available_tools")
+    return {
+        tool["name"].strip()
+        for tool in tools or []
+        if isinstance(tool, dict) and isinstance(tool.get("name"), str) and tool.get("tool_type") == "read"
+    }
+
+
+def check_bundle_dashboard(metadata: object) -> dict | None:
+    """The dashboard a bundle's *metadata* ships, checked as a shipped file is; ``None`` when it ships none.
+
+    :class:`IntegrationDashboardError` when it is malformed or one of its sources reads a tool the bundle does
+    not declare, or declares as anything but ``read``: a dashboard only reads.
+    """
+    if not isinstance(metadata, dict) or metadata.get(BUNDLE_DASHBOARD_KEY) is None:
+        return None
+    checked = check_shipped(metadata[BUNDLE_DASHBOARD_KEY], where=_BUNDLE_WHERE)
+    read_tools = _bundle_read_tools(metadata)
+    for sid, source in (checked.get("dataSources") or {}).items():
+        tool = (source.get("options") or {}).get("tool") if source.get("type") == "integration" else None
+        if tool is not None and tool not in read_tools:
+            raise IntegrationDashboardError(
+                f"{_BUNDLE_WHERE}: data source '{sid}' reads '{tool}', which is not one of the bundle's read tools"
+            )
+    return checked
+
+
+def bundle_dashboard(metadata: object) -> dict | None:
+    """The dashboard a stored bundle definition ships; ``None`` without one, or when it no longer passes its checks
+    (logged: the bundle was imported before a check it now fails)."""
+    try:
+        return check_bundle_dashboard(metadata)
+    except IntegrationDashboardError as exc:
+        logger.warning("Bundle dashboard refused: %s", str(exc)[:300])
+        return None
+
+
+async def provider_dashboard(db: AsyncSession, provider: str) -> dict | None:
+    """The dashboard *provider* ships: its file for a built-in provider, its bundle's for an enabled imported one."""
+    shipped = shipped_dashboard(provider)
+    if shipped is not None or not provider.startswith("custom:"):
+        # An imported bundle's provider is always ``custom:<slug>``.
+        return shipped
+    from sqlalchemy import select
+
+    from app.models.custom_integration_definition import CustomIntegrationDefinition
+
+    metadata = (
+        await db.execute(
+            select(CustomIntegrationDefinition.metadata_json).where(
+                CustomIntegrationDefinition.provider_key == provider,
+                CustomIntegrationDefinition.enabled.is_(True),
+            )
+        )
+    ).scalar_one_or_none()
+    return bundle_dashboard(metadata)
+
+
 def shipped_summary(provider: str) -> dict[str, Any] | None:
     """What the catalog says of *provider*'s shipped dashboard: its title, description and size; ``None`` without one."""
-    definition = shipped_dashboard(provider)
+    return dashboard_summary(shipped_dashboard(provider))
+
+
+def dashboard_summary(definition: dict | None) -> dict[str, Any] | None:
+    """What the catalog says of a provider's dashboard *definition*; ``None`` without one."""
     if definition is None:
         return None
     return {
@@ -167,7 +244,7 @@ async def create_from_integration(db: AsyncSession, *, user_id: uuid.UUID, integ
     """
     from app.services.custom_dashboards import clean_tags, save_dashboard
 
-    template = shipped_dashboard(str(integration.provider))
+    template = await provider_dashboard(db, str(integration.provider))
     if template is None:
         raise IntegrationDashboardError("This integration ships no dashboard.")
     spec = bind(template, integration.id)
@@ -184,10 +261,15 @@ async def create_from_integration(db: AsyncSession, *, user_id: uuid.UUID, integ
 
 
 __all__ = [
+    "BUNDLE_DASHBOARD_KEY",
     "IntegrationDashboardError",
     "bind",
+    "bundle_dashboard",
+    "check_bundle_dashboard",
     "check_shipped",
     "create_from_integration",
+    "dashboard_summary",
+    "provider_dashboard",
     "shipped_dashboard",
     "shipped_dashboards",
     "shipped_summary",

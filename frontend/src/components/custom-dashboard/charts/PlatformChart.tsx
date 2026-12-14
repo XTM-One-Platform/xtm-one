@@ -46,6 +46,7 @@ import OutcomeViews from "./OutcomeViews";
 import PieChart from "./PieChart";
 import { emptyNote, isAllEmpty, readLook, sampleFor } from "./look";
 import { VizNote } from "./VizNote";
+import KanbanView from "./KanbanView";
 import RowsView from "./RowsViews";
 import { HeatmapChart, PolarAreaChart, RadarChart, WordCloud } from "./PolarCharts";
 import ScatterChart from "./ScatterChart";
@@ -103,6 +104,9 @@ function Drawing({ view, ...props }: ChartProps & { view: PlatformView }) {
   }
   if (view === "scatter" || view === "bubble" || view === "punchcard") return <ScatterChart {...props} view={view} />;
   if (view === "donut") return <PieChart {...props} />;
+  if (props.shape === "rows" && view === "kanban") {
+    return <KanbanView data={props.data as WidgetRowsData} options={props.scope.options} height={props.height} />;
+  }
   if (props.shape === "rows") {
     return view === "list" ? <RowsView data={props.data as WidgetRowsData} options={props.scope.options} height={props.height} /> : <DataTable {...props} />;
   }

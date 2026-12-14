@@ -64,7 +64,7 @@ _KIND_ROWS = {
     "text": 2,
 }
 #: The rows of a platform widget by how it is drawn; a type drawn as a link is short.
-_VIEW_ROWS = {"number": 3, "list": 4, "table": 4}
+_VIEW_ROWS = {"number": 3, "list": 4, "table": 4, "kanban": 6}
 _CHART_ROWS = 4
 _LINK_ROWS = 2
 #: The old ``size`` of a platform widget, as rows.

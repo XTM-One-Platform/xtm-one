@@ -157,6 +157,9 @@ def test_options_are_stored_under_their_camel_case_names():
         ("xtm.table", {"count": 0}, "options.count: Input should be greater than or equal to 1"),
         ("xtm.list", {"count": 3}, "options.count: Extra inputs are not permitted"),
         ("xtm.scatter", {"bubbleSizeMax": 100}, "options.bubbleSizeMax: Input should be less than or equal to 60"),
+        ("xtm.kanban", {"cardsPerLane": 0}, "options.cardsPerLane: Input should be greater than or equal to 1"),
+        ("xtm.kanban", {"laneOrder": ["x"] * 31}, "options.laneOrder: List should have at most 30 items"),
+        ("xtm.kanban", {"groupBy": "status"}, "options.groupBy: Extra inputs are not permitted"),
     ],
 )
 def test_options_outside_their_type_s_model_are_refused_with_their_path(viz_type, options, error):
@@ -253,3 +256,12 @@ def test_a_platform_widget_with_a_new_view_round_trips_through_the_definition():
     definition = from_widgets({"title": "Board", "widgets": [widget]})
     assert definition["visualizations"]["kev"]["type"] == "xtm.singlevalueradial"
     assert widget_view(definition)[0]["view"] == "radial"
+
+
+def test_a_table_may_be_drawn_as_a_kanban():
+    options = {"laneField": "status", "titleField": "title", "subtitleField": "id", "badgeField": "type",
+               "linkField": "url", "alertField": "overdue", "laneOrder": ["draft", "review"], "cardsPerLane": 20,
+               "showEmptyLanes": True}  # fmt: skip
+    stored = validate_definition(_definition({"type": "xtm.kanban", "options": options}))
+    assert stored["visualizations"]["viz"]["options"] == options
+    assert TYPE_TO_VIEW["xtm.kanban"] == "kanban" and "kanban" in SHAPE_VIEWS["rows"]

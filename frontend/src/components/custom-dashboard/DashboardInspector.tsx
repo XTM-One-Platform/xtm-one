@@ -41,7 +41,7 @@ const VIEW_FAMILIES: PlatformView[][] = [
   ["number", "icon", "radial", "filler", "marker"],
   ["line", "area", "bar", "scatter", "heatmap", "radar"],
   ["distribution", "donut", "hbar", "bar", "treemap", "radar", "polar", "wordcloud"],
-  ["list", "table", "scatter", "bubble", "punchcard", "timeline", "linkgraph", "networkgraph", "sankey", "parallel"],
+  ["list", "table", "kanban", "scatter", "bubble", "punchcard", "timeline", "linkgraph", "networkgraph", "sankey", "parallel"],
   ["map", "choroplethsvg"],
   ["networkgraph", "linkgraph", "sankey", "attackflow"],
   ["timeline"],
@@ -92,6 +92,7 @@ const VIEW_LABELS = {
   scoregauge: "Score gauge",
   ringgauge: "Ring gauge",
   domaincards: "Domain cards",
+  kanban: "Kanban",
 } as const satisfies Record<PlatformView, string>;
 
 export interface DashboardInspectorProps {

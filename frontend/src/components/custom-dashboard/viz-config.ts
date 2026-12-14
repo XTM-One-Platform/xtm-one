@@ -51,7 +51,7 @@ const SHAPE_VIEWS: Record<string, readonly string[]> = {
   number: ["number", "icon", "radial", "filler", "marker"],
   series: ["line", "area", "bar", "scatter", "heatmap", "radar"],
   distribution: ["distribution", "donut", "hbar", "bar", "treemap", "radar", "polar", "wordcloud"],
-  rows: ["list", "table", "scatter", "bubble", "punchcard", "timeline", "linkgraph", "networkgraph", "sankey", "parallel"],
+  rows: ["list", "table", "kanban", "scatter", "bubble", "punchcard", "timeline", "linkgraph", "networkgraph", "sankey", "parallel"],
   geo: ["map", "choroplethsvg"],
   graph: ["networkgraph", "linkgraph", "sankey", "attackflow"],
   events: ["timeline"],
@@ -87,6 +87,7 @@ export const TYPE_LABELS = {
   "xtm.bubble": "Bubble chart",
   "xtm.punchcard": "Punchcard",
   "xtm.table": "Table",
+  "xtm.kanban": "Kanban",
   "xtm.list": "List",
   "xtm.map": "Map",
   "xtm.choropleth.svg": "Choropleth SVG",
@@ -150,7 +151,7 @@ const LOOK = [
 /** The maps, graphs and flows (`STUDIO_VIZ_TYPES`): their options are kept as written. */
 const STUDIO_TYPES = ["xtm.map", "xtm.choropleth.svg", "xtm.linkgraph", "xtm.networkgraph", "xtm.sankey", "xtm.parallelcoordinates", "xtm.timeline", "xtm.treemap", "xtm.attackflow"];
 
-type Group = "plain" | "xy" | "pie" | "polar" | "radar" | "wordcloud" | "heatmap" | "scatter" | "single" | "icon" | "radial" | "gauge" | "table" | "outcome" | "studio";
+type Group = "plain" | "xy" | "pie" | "polar" | "radar" | "wordcloud" | "heatmap" | "scatter" | "single" | "icon" | "radial" | "gauge" | "table" | "kanban" | "outcome" | "studio";
 
 /** The options each model takes; `studio` takes any (`StudioVizOptions`). */
 const GROUP_KEYS: Record<Exclude<Group, "studio">, readonly string[]> = {
@@ -168,6 +169,7 @@ const GROUP_KEYS: Record<Exclude<Group, "studio">, readonly string[]> = {
   radial: [...BASE, ...SINGLE, "maxValue", "radialStrokeColor", "radialBackgroundColor"],
   gauge: [...BASE, ...GAUGE],
   table: [...BASE, "count", "headerVisibility", "showRowNumbers", "showTotals", "columnFormat", "tableFormat"],
+  kanban: [...BASE, "laneField", "titleField", "subtitleField", "badgeField", "linkField", "alertField", "laneOrder", "cardsPerLane", "showEmptyLanes"],
   outcome: [...BASE, "sampleDisplay"],
 };
 
@@ -207,6 +209,8 @@ function groupOf(type: string): Group {
       return "gauge";
     case "xtm.table":
       return "table";
+    case "xtm.kanban":
+      return "kanban";
     default:
       if (OUTCOME_TYPES.includes(type)) return "outcome";
       return STUDIO_TYPES.includes(type) ? "studio" : "plain";
@@ -294,6 +298,14 @@ export const FIELD_LABELS = {
   sharedScale: "Same scale in every panel",
   sort: "Panel order",
   sampleDisplay: "Sample while there is no data",
+  laneField: "Lane column",
+  titleField: "Card title column",
+  subtitleField: "Card subtitle column",
+  badgeField: "Card badge column",
+  linkField: "Card link column",
+  alertField: "Alert column (true marks the card)",
+  cardsPerLane: "Cards per lane",
+  showEmptyLanes: "Show the empty lanes of the lane order",
 } as const;
 type FieldLabel = keyof typeof FIELD_LABELS;
 
@@ -444,6 +456,16 @@ const DISPLAY: Record<Group, FieldSpec[]> = {
     { kind: "switch", key: "showRowNumbers", fallback: false },
     { kind: "switch", key: "showTotals", fallback: false },
   ],
+  kanban: [
+    { kind: "text", key: "laneField", max: 120 },
+    { kind: "text", key: "titleField", max: 120 },
+    { kind: "text", key: "subtitleField", max: 120 },
+    { kind: "text", key: "badgeField", max: 120 },
+    { kind: "text", key: "linkField", max: 120 },
+    { kind: "text", key: "alertField", max: 120 },
+    { kind: "number", key: "cardsPerLane", min: 1, max: 100, step: 1 },
+    { kind: "switch", key: "showEmptyLanes", fallback: false },
+  ],
   outcome: [{ kind: "select", key: "sampleDisplay", choices: ["full", "subtle", "off"] }],
 };
 
@@ -458,6 +480,7 @@ const COLORS: Record<Group, FieldSpec[]> = {
   plain: [],
   studio: [],
   table: [],
+  kanban: [],
   outcome: [],
   xy: [{ kind: "colors", key: "seriesColors" }, { kind: "color", key: "annotationColor" }],
   pie: [{ kind: "colors", key: "seriesColors" }],

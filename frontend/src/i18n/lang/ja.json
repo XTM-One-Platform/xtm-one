@@ -24904,5 +24904,15 @@
   "Last refresh failed: your account lacks a permission in {modules}. Ask an administrator.": "前回の更新に失敗しました。{modules} でアカウントに権限が不足しています。管理者に依頼してください。",
   "Last refresh failed: sign in to {modules} once, then regenerate.": "前回の更新に失敗しました。{modules} に一度サインインしてから再生成してください。",
   "The last refresh could not assess this stage: your account lacks a permission in {modules}. Ask an administrator. Showing the previous assessment.": "前回の更新ではこのステージを評価できませんでした。{modules} でアカウントに権限が不足しています。管理者に依頼してください。前回の評価を表示しています。",
-  "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "前回の更新ではこのステージを評価できませんでした。{modules} に一度サインインしてから再生成してください。前回の評価を表示しています。"
+  "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "前回の更新ではこのステージを評価できませんでした。{modules} に一度サインインしてから再生成してください。前回の評価を表示しています。",
+  "Kanban": "カンバン",
+  "No value": "値なし",
+  "Lane column": "レーンの列",
+  "Card title column": "カードのタイトルの列",
+  "Card subtitle column": "カードのサブタイトルの列",
+  "Card badge column": "カードのバッジの列",
+  "Card link column": "カードのリンクの列",
+  "Alert column (true marks the card)": "アラートの列（true でカードを強調）",
+  "Cards per lane": "レーンごとのカード数",
+  "Show the empty lanes of the lane order": "レーン順の空のレーンを表示"
 }

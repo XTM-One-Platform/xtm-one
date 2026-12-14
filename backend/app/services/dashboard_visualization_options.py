@@ -409,6 +409,25 @@ class ScatterOptions(_Axes, _Palette):
     bubble_size_max: Annotated[float, Field(ge=2, le=60)] | None = None
 
 
+class KanbanOptions(_Options):
+    """A table drawn as lanes of cards (``viz/kanban.ts``): one lane per value of *lane_field*, a card per row.
+
+    Each field names a column; unset, the lane is the first text column and the card's title the next one.
+    *lane_order* puts these lanes first, in this order (the others follow as met); *alert_field* marks a card
+    whose cell is true (an overdue task).
+    """
+
+    lane_field: FieldName | None = None
+    title_field: FieldName | None = None
+    subtitle_field: FieldName | None = None
+    badge_field: FieldName | None = None
+    link_field: FieldName | None = None
+    alert_field: FieldName | None = None
+    lane_order: Annotated[list[Annotated[str, Field(min_length=1, max_length=120)]], Field(max_length=30)] | None = None
+    cards_per_lane: Annotated[int, Field(ge=1, le=100)] | None = None
+    show_empty_lanes: bool | None = None
+
+
 class SingleValueOptions(_Options):
     """A single value: its value, trend and sparkline, their formats and colours.
 
@@ -563,6 +582,7 @@ OPTIONS_BY_TYPE: dict[str, type[_Options]] = {
     "xtm.bubble": ScatterOptions,
     "xtm.punchcard": ScatterOptions,
     "xtm.table": TableOptions,
+    "xtm.kanban": KanbanOptions,
     "xtm.radar": RadarOptions,
     # A polar area is a pie whose slices share the circle and grow with their value.
     "xtm.polararea": PieOptions,
