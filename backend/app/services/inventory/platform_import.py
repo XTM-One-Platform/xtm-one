@@ -1680,6 +1680,22 @@ async def _read_opencti(
     return result
 
 
+async def pushed_primary_asset_ids(db: AsyncSession) -> set[str]:
+    """The OpenCRQ primary assets the outbound primary-asset syncs created (#5263): XTM One's, never imported."""
+    from sqlalchemy import select
+
+    from app.models.organization_profile import OrganizationContextSync
+
+    rows = await db.execute(
+        select(OrganizationContextSync.outbound_ids).where(
+            OrganizationContextSync.section == "primary_assets",
+            OrganizationContextSync.source == "opencrq",
+            OrganizationContextSync.direction == "outbound",
+        )
+    )
+    return {str(i) for ids in rows.scalars() for i in (ids or {}).values() if i}
+
+
 async def _read_opencrq(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
     """OpenCRQ PRIMARY assets as profile primary asset rows (#1591), every organization of the tenant.
 
@@ -1702,7 +1718,9 @@ async def _read_opencrq(db: AsyncSession, user_id: str, filters: dict[str, Any])
     if err:
         return ReadResult(error=f"OpenCRQ: {err}")
     level = str(filters.get("min_criticality") or "")
-    rows = [j for j in (opencrq_primary_asset(a, level) for a in primary) if j]
+    # #5263: a primary asset an outbound sync created is XTM One's own row, never read back (no echo loop).
+    pushed = await pushed_primary_asset_ids(db)
+    rows = [j for j in (opencrq_primary_asset(a, level) for a in primary if str(a.get("id")) not in pushed) if j]
     rows.sort(key=lambda j: ("critical", "high", "medium", "low").index(j.criticality))
     supporting, err = await _list_assets(base_url, headers, tenant or "")
     superseded = set() if err else {str(a.get("id")) for a in supporting if a.get("id")}
@@ -2344,22 +2362,51 @@ async def _openaev_options(db: AsyncSession, user_id: str, section: str) -> Filt
     return result
 
 
-async def _opencrq_options(db: AsyncSession, user_id: str) -> FilterOptions:
-    from app.integrations.providers.opencrq._common import _trpc
+#: The OpenCRQ lists a primary-asset push writes into (#5263): filter key -> (tRPC procedure, action).
+OPENCRQ_PRIMARY_ASSET_TARGETS: dict[str, tuple[str, str]] = {
+    "organization_id": ("organizations.getOrganizations", "list organizations"),
+    "business_value_category_id": (
+        "businessValueCategories.getBusinessValueCategories",
+        "list business value categories",
+    ),
+}
+
+
+async def _opencrq_options(db: AsyncSession, user_id: str, *, targets: bool = False) -> FilterOptions:
+    """OpenCRQ's levels and tenants; with *targets*, the organizations and business value categories of
+    the default tenant a primary-asset push writes into (#5263), unavailable when the tenant is not one."""
+    from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
     from app.services.inventory.opencrq_primary_assets import _opencrq_connection
 
     result = FilterOptions(options={"min_criticality": [_option(level) for level in OPENCRQ_LEVELS]})
     connection = await _opencrq_connection(db, user_id)
     if isinstance(connection, str):
         result.unavailable["tenant_id"] = "not_connected"
+        if targets:
+            result.unavailable.update(dict.fromkeys(OPENCRQ_PRIMARY_ASSET_TARGETS, "not_connected"))
         return result
     base_url, headers = connection
     tenants, err = await _trpc(base_url, headers, "tenants.getTenants", "list tenants")
     if err:
         logger.warning("Organization import: OpenCRQ tenants unreadable: %s", err)
         result.unavailable["tenant_id"] = "unreadable"
+        if targets:
+            result.unavailable.update(dict.fromkeys(OPENCRQ_PRIMARY_ASSET_TARGETS, "unreadable"))
         return result
     result.options["tenant_id"] = [_option(t["id"], t.get("name")) for t in (tenants or []) if t.get("id")]
+    if not targets:
+        return result
+    tenant, err = await _resolve_tenant(base_url, headers, "")
+    for key, (procedure, action) in OPENCRQ_PRIMARY_ASSET_TARGETS.items():
+        items, err_items = (
+            (None, err) if err else await _trpc(base_url, headers, procedure, action, tenant_id=tenant or "")
+        )
+        if err_items:
+            result.unavailable[key] = "unreadable"
+            continue
+        result.options[key] = [
+            _option(str(i["id"]), i.get("name")) for i in (items or []) if isinstance(i, dict) and i.get("id")
+        ][:1000]
     return result
 
 
@@ -2529,7 +2576,7 @@ async def filter_options(db: AsyncSession, *, user_id: uuid.UUID, section: str, 
             return _snyk_options()
         if source == "sentinelone":
             return _sentinelone_options()
-        options = await _opencrq_options(db, str(user_id))
+        options = await _opencrq_options(db, str(user_id), targets=section == "primary_assets")
         if section == "assets":
             # #4193: OpenCRQ's taxonomy is the profile's own (lower-case ids).
             taxonomy = taxonomy_options(upper=False)

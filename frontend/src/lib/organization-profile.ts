@@ -21,7 +21,6 @@ export interface ProfileLike {
     business_service: string;
     owner: string;
     criticality: string;
-    opencrq_asset_id: string;
     /** The assets and asset groups (by name) the primary asset runs on (#11543, groups apart since #11781). */
     asset_names?: string[];
   } & Provenance)[];
