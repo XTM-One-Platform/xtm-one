@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { CtemCaseOwnerBasis, CtemCaseOwnerTeam } from "@/hooks/api/useCtemCasesApi";
+import type { CtemCaseOwnerBasis, CtemCaseOwnerRoute, CtemCaseOwnerTeam } from "@/hooks/api/useCtemCasesApi";
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
 
@@ -105,7 +105,23 @@ export function ownerBasisSentences(basis: CtemCaseOwnerBasis, t: Translate, tea
     case "kept":
       return [t("No owner was found: the current owner is kept."), fallbackHint];
     case "person":
+    case "team":
       if (team) return [t("A person gave this case to the team {team}.", { team: team.name })];
       return [t("Set by a person.")];
   }
+}
+
+/**
+ * The one line of why of a case owner (#5355): the routing that set it, with its version and
+ * whether it fell back, or the person who set it by name; null when the API says nothing.
+ */
+export function ownerRouteLine(route: CtemCaseOwnerRoute | null | undefined, t: Translate, personName: (id: string) => string | null): string | null {
+  if (!route) return null;
+  if (route.set_by) return t("Set by {name}", { name: personName(route.set_by) ?? t("a person") });
+  if (route.version !== null) {
+    return route.fallback
+      ? t("Routed by the case routing (version {version}), as a fallback", { version: route.version })
+      : t("Routed by the case routing (version {version})", { version: route.version });
+  }
+  return route.fallback ? t("Routed by the case routing, as a fallback") : t("Routed by the case routing");
 }
