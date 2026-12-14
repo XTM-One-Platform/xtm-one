@@ -1539,7 +1539,6 @@ export interface BuiltinToolGroup {
   /** Internal to Platform Health (#1943): carried by its fleet's own agents alone; no picker, Tools page or chat offers it. */
   internal: boolean;
   named_after_platform: boolean;
-  aliases: string[];
   /** False while this deployment withholds the suite (a flag off): its functions are then empty. */
   offered: boolean;
   functions: string[];
