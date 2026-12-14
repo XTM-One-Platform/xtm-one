@@ -51,9 +51,6 @@ function registrationMatchesProvider(
   platformIdentifier: string,
   provider: string,
 ): boolean {
-  if (provider === "openaev") {
-    return platformIdentifier === "openaev" || platformIdentifier === "openbas";
-  }
   return platformIdentifier === provider;
 }
 

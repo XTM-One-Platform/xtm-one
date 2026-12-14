@@ -132,9 +132,10 @@ describe("caseWork", () => {
 });
 
 describe("caseSources and noSignalOrigin", () => {
-  it("reads each product from the registrations, OpenBAS read as OpenAEV", () => {
+  it("reads each product from the registrations, a former identifier as none (#5257)", () => {
     expect(caseSources(undefined)).toEqual({ opencrq: null, opencti: null, openaev: null });
-    expect(caseSources([{ platform_identifier: "opencti" }, { platform_identifier: "openbas" }])).toEqual({ opencrq: false, opencti: true, openaev: true });
+    expect(caseSources([{ platform_identifier: "opencti" }, { platform_identifier: "openaev" }])).toEqual({ opencrq: false, opencti: true, openaev: true });
+    expect(caseSources([{ platform_identifier: "openbas" }])).toEqual({ opencrq: false, opencti: false, openaev: false });
   });
 
   it("reads a split from its manual creation, anything else as a legacy source read", () => {

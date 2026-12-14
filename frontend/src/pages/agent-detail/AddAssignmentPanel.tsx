@@ -276,7 +276,7 @@ export function AddAssignmentPanel({ agent, onClose, preset }: { agent: Agent; o
             <Label className="block" id={scopedId}>{t_i18n("Scoped Integrations")}</Label>
             {scopedProviders.map((provider) => {
               const boundPlatformId = scopeBindings[provider]?.[0] ?? "";
-              const providerPlatforms = platformsWithInteg.filter((r) => r.platform_identifier === provider || (r.platform_identifier === "openbas" && provider === "openaev"));
+              const providerPlatforms = platformsWithInteg.filter((r) => r.platform_identifier === provider);
               return (
                 <div key={provider} className="flex items-center gap-3 rounded-sm border border-feedback-alert-primary/20 bg-feedback-alert-primary/5 px-3 py-2.5">
                   <img src={providerLogoSrc(provider)} alt={provider} className="h-4 w-4 shrink-0" />
