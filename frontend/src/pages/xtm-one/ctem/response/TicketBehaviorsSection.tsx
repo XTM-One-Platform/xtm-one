@@ -17,10 +17,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
+import { useTriggerTabIndex } from "@/components/ui/row-target-context";
 import { SECTION_BAR_ANCHOR_CLASS } from "@/components/ui/section-index";
 import { SettingsCard } from "@/components/ui/settings-form";
 import { useToast } from "@/components/ui/toast";
-import { Tip } from "@/components/ui/tooltip";
+import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useIntegrations } from "@/hooks/api/useIntegrationApi";
 import { type TicketBehavior, useDeleteTicketBehavior, useTicketBehaviors } from "@/hooks/api/useTicketBehaviorsApi";
@@ -39,6 +40,21 @@ const TICKET_BEHAVIORS_ANCHOR = "ctem-cases-configuration-ticket-behaviors";
 const LANDING_CARDS: readonly string[] = ["ticketing_targets", "ticketing"];
 
 const TicketGlyph = ({ className }: { className?: string }) => <Icon name="refresh-cw" size={16} className={className} aria-hidden />;
+
+/**
+ * An assignee id no integration resolves (#5394): "Unknown user" in secondary text, the id in the
+ * tooltip, reachable from the keyboard with the focus ring like every tooltip trigger (UX r1 B1).
+ */
+export function UnknownAssignee({ id, label, testId }: { id: string; label: string; testId?: string }) {
+  const tabIndex = useTriggerTabIndex();
+  return (
+    <Tip content={id}>
+      <span className={`text-default-secondary ${TIP_WRAP_FOCUS_RING}`} tabIndex={tabIndex} data-testid={testId}>
+        {label}
+      </span>
+    </Tip>
+  );
+}
 
 /** The dialog state: closed, a new team behaviour, or the behaviour edited. */
 type Editing = { kind: "closed" } | { kind: "new" } | { kind: "edit"; behavior: TicketBehavior };
@@ -71,13 +87,7 @@ export function TicketBehaviorsSection() {
     const assignee = assigneeOf(b);
     if (assignee.kind === "named") return <TruncatedText text={assignee.name} />;
     if (assignee.kind === "none") return <TruncatedText text={assigneeLabel(b)} className="text-default-secondary" />;
-    return (
-      <Tip content={assignee.id}>
-        <span className="text-default-secondary" data-testid={`ctem-ticket-behaviors.assignee-unknown-${b.key}`}>
-          {assigneeLabel(b)}
-        </span>
-      </Tip>
-    );
+    return <UnknownAssignee id={assignee.id} label={assigneeLabel(b)} testId={`ctem-ticket-behaviors.assignee-unknown-${b.key}`} />;
   };
   const recordTypeOf = (b: TicketBehavior) => {
     if (!b.integration) return "";
