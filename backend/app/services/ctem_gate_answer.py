@@ -736,9 +736,7 @@ async def _hand_back_answered(
     requests = (
         (
             await db.execute(
-                select(CtemCaseEvent).where(
-                    CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "evidence_request"
-                )
+                select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "evidence_request")
             )
         )
         .scalars()
