@@ -11,7 +11,7 @@
  * resolution mapping (#4935: a ticket closed Won't Do is cancelled, detached and
  * never reopened), and the three loop switches (done asks the re-test, a
  * reopened case reopens or links its ticket or reopens nothing, the due date
- * from the SLA, with the lead of a ticket opened after a breached SLA, #5410). Part of the whole-profile form: nothing
+ * from the SLA). Part of the whole-profile form: nothing
  * is written until the profile is saved, and the next sync reads it with no
  * restart. On a Jira target, the project fields by severity and the default
  * assignee (#4899) come from CasesTicketingJiraFields; the ticket eligibility
@@ -19,7 +19,6 @@
  */
 import { Icon } from "@filigran/design-system";
 import type * as React from "react";
-import { useEffect, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -31,9 +30,6 @@ import { SettingsReadField, SettingsReadGrid } from "@/components/ui/settings-re
 import { TagInput } from "@/components/ui/tag-input";
 import { useFormatter } from "@/i18n";
 import {
-  BREACHED_LEAD_DAYS_MAX,
-  BREACHED_LEAD_DAYS_MIN,
-  breachedLeadDaysOf,
   CASE_SEVERITIES,
   CASE_TICKET_STATUSES,
   type CaseTicketStatus,
@@ -98,8 +94,6 @@ const FIELD_INFO = {
     "Jira only: the resolution of a closed ticket mapped to the case ticket status. Example: Out of scope to Cancelled. Read after the status mapping. A ticket read Cancelled is detached from its case: no re-test, never reopened. Empty: Won't Do, Cancelled, Declined and Duplicate are Cancelled, any other resolution follows the status.",
   due_sla:
     "Whether the ticket's due date is the case's SLA due date. Example: a P1 case due in 24 hours gives a ticket due the same day. Used by the CTEM case sync on create and update. Off: tickets carry no due date.",
-  breached_lead:
-    "The due date of a ticket opened once its case's SLA is already past, in business days after the ticket is opened. Example: 2 gives a ticket opened on a Thursday a due date on the next Monday, and its description keeps the original SLA date marked breached. Used by the CTEM case sync on create; an update never moves the due date. 0: due the day it is opened.",
 } as const;
 
 interface Props {
@@ -115,36 +109,14 @@ interface Props {
   /** A save refusal naming a field map entry or the assignee (#4899), drawn on that control. */
   syncRefusal?: TicketingSyncRefusal | null;
   onSyncRefusalClear?: () => void;
-  /** Draw every field error now (the dialog's Save was pressed), not only after a field is left. */
-  showErrors?: boolean;
-  /** Told whether a typed value the save would refuse is in the form (#5410 UX r1 B2): the dialog holds Save. */
-  onInvalidChange?: (invalid: boolean) => void;
+  /** The saved Jira assignee with the name the behaviours list resolved (#5394), the same name as the table. */
+  savedAssignee?: { id: string; name: string | null } | null;
 }
 
-export function CasesTicketingSync({
-  sync: stored,
-  provider,
-  editing,
-  onChange,
-  idPrefix,
-  target,
-  syncRefusal = null,
-  onSyncRefusalClear,
-  showErrors = false,
-  onInvalidChange,
-}: Props) {
+export function CasesTicketingSync({ sync: stored, provider, editing, onChange, idPrefix, target, syncRefusal = null, onSyncRefusalClear, savedAssignee = null }: Props) {
   const { t_i18n } = useFormatter();
   const info = (key: keyof typeof FIELD_INFO) => t_i18n(FIELD_INFO[key]);
   const sync = ticketingSyncOf(stored);
-  // #5410 UX r1 B2: the lead keeps the typed text (an emptied field stays empty); only a whole number
-  // within the bounds reaches the sync, anything else is shown invalid on blur or Save and holds Save.
-  const [leadText, setLeadText] = useState(String(sync.breached_lead_days));
-  const [leadLeft, setLeadLeft] = useState(false);
-  const leadInvalid = editing && sync.due_date_from_sla && breachedLeadDaysOf(leadText) === null;
-  useEffect(() => {
-    onInvalidChange?.(leadInvalid);
-    return () => onInvalidChange?.(false);
-  }, [leadInvalid, onInvalidChange]);
   const defaults = ticketingDefaults(provider);
   const set = (patch: Partial<TicketingSync>) => onChange({ ...sync, ...patch });
   const statusRows = Object.entries(sync.status_map);
@@ -162,6 +134,7 @@ export function CasesTicketingSync({
         refusal={syncRefusal}
         onRefusalClear={onSyncRefusalClear}
         wideTiles={wideTiles}
+        savedAssignee={savedAssignee}
       />
     ) : null;
   const statusLine = statusRows.length
@@ -183,11 +156,7 @@ export function CasesTicketingSync({
       <SettingsReadField
         label={t_i18n("Due date from the SLA")}
         info={info("due_sla")}
-        value={
-          sync.due_date_from_sla
-            ? t_i18n("On, {count, plural, one {# business day} other {# business days}} after a breached SLA", { count: sync.breached_lead_days })
-            : t_i18n("Off")
-        }
+        value={t_i18n(sync.due_date_from_sla ? "On" : "Off")}
         wide={jiraTarget}
       />
     );
@@ -442,43 +411,6 @@ export function CasesTicketingSync({
         checked={sync.due_date_from_sla}
         onCheckedChange={(checked) => set({ due_date_from_sla: checked })}
       />
-      {sync.due_date_from_sla && (
-        // A short number field takes one column, as "Devices seen within" (#5418 UX r1 B1).
-        <SettingsFieldGrid>
-          <SettingsField
-            id={`${idPrefix}-breached-lead`}
-            label={t_i18n("Lead after a breached SLA")}
-            helper={t_i18n("In business days, {min} to {max}, after the ticket is opened, when the case's SLA is already past.", {
-              min: BREACHED_LEAD_DAYS_MIN,
-              max: BREACHED_LEAD_DAYS_MAX,
-            })}
-            error={
-              leadInvalid && (leadLeft || showErrors)
-                ? t_i18n("Enter a whole number from {min} to {max}.", { min: BREACHED_LEAD_DAYS_MIN, max: BREACHED_LEAD_DAYS_MAX })
-                : undefined
-            }
-            info={info("breached_lead")}
-          >
-            <Input
-              id={`${idPrefix}-breached-lead`}
-              type="number"
-              inputMode="numeric"
-              min={BREACHED_LEAD_DAYS_MIN}
-              max={BREACHED_LEAD_DAYS_MAX}
-              step={1}
-              aria-labelledby={settingsFieldLabelId(`${idPrefix}-breached-lead`)}
-              aria-describedby={settingsFieldHintId(`${idPrefix}-breached-lead`)}
-              value={leadText}
-              onBlur={() => setLeadLeft(true)}
-              onChange={(e) => {
-                setLeadText(e.target.value);
-                const lead = breachedLeadDaysOf(e.target.value);
-                if (lead !== null) set({ breached_lead_days: lead });
-              }}
-            />
-          </SettingsField>
-        </SettingsFieldGrid>
-      )}
 
       <CasesTicketingPolicy sync={sync} editing set={set} idPrefix={idPrefix} />
     </div>

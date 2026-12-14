@@ -143,7 +143,7 @@ async def test_one_ticket_per_case_whatever_the_replays():
 
 def test_draft_maps_title_priority_due_date_labels_and_link():
     case = _case(severity="P2")
-    draft = tk.draft_of(case, TicketingSync(labels=["security"]), base_url="https://xtm.example/", now=NOW)
+    draft = tk.draft_of(case, TicketingSync(labels=["security"]), base_url="https://xtm.example/")
     assert draft.title.startswith("[P2] ")
     assert draft.priority == "High"
     assert draft.due_date == (NOW + timedelta(hours=24)).date().isoformat()
@@ -718,7 +718,15 @@ async def test_scheduled_pass_with_no_ticketing_does_nothing(monkeypatch):
 
     monkeypatch.setattr(oc, "current_version", _none)
     counts = await tk.sync_cases(_SyncSession([_case()]), now=NOW)
-    assert counts == {"created": 0, "pulled": 0, "pushed": 0, "retest": 0, "errors": 0, "not_connected": 1}
+    assert counts == {
+        "created": 0,
+        "pulled": 0,
+        "pushed": 0,
+        "retest": 0,
+        "errors": 0,
+        "deferred": 0,
+        "not_connected": 1,
+    }
 
 
 @pytest.mark.asyncio
@@ -1207,6 +1215,157 @@ async def test_policy_no_steps_refuses_an_agent_create_without_steps():
         FakeSession(), case, adapter, sync, integration="i", create=True, steps=["Update Chrome"], now=NOW
     )
     assert done.action == "created" and adapter.created == 1
+
+
+class _CommitSession(_SyncSession):
+    """Answers the cases by id order from a cursor (#5415) and records what each commit kept."""
+
+    def __init__(self, cases: list[CtemCase]) -> None:
+        super().__init__(sorted(cases, key=lambda c: c.id))
+        self.commits: list[dict[uuid.UUID, str | None]] = []
+        self.statements: list[Any] = []
+
+    async def execute(self, statement):
+        self.statements.append(statement)
+        params = statement.compile().params
+        bound = next((v for k, v in params.items() if k.startswith("id_")), None)
+        text = str(statement)
+        if bound is None:
+            chosen = list(self.cases)
+        elif "ctem_cases.id >" in text:
+            chosen = [c for c in self.cases if c.id > bound]
+        else:
+            chosen = [c for c in self.cases if c.id <= bound]
+        return type("R", (), {"scalars": lambda self: type("S", (), {"all": lambda s: list(chosen)})()})()
+
+    async def commit(self) -> None:
+        self.commits.append({c.id: (tk.managed_ticket(c) or {}).get("status") for c in self.cases})
+
+
+def _ticketed(org: uuid.UUID, key: str) -> CtemCase:
+    return _case(
+        organization_id=org,
+        tickets=[
+            {
+                "integration": "i",
+                "key": key,
+                "status": "open",
+                "at": NOW.isoformat(),
+                "sync": {"state": "in_sync", "since": NOW.isoformat(), "provider": "jira", "correlation": key},
+            }
+        ],
+    )
+
+
+def _cursor_world(monkeypatch: pytest.MonkeyPatch, org: uuid.UUID, adapter: FakeAdapter) -> dict[str, Any]:
+    from app.services.organization import profile as oc
+
+    row = _row(org, {"integration": "i", "project": "ITS"})
+    store: dict[str, Any] = {"cursor": None}
+
+    async def _current(db, organization_id=None):
+        return row
+
+    async def _adapter(db, *, target=None, repository=""):
+        return adapter
+
+    async def _read():
+        return store["cursor"]
+
+    async def _write(case_id):
+        store["cursor"] = case_id
+
+    monkeypatch.setattr(oc, "current_version", _current)
+    monkeypatch.setattr(tk, "adapter_for", _adapter)
+    monkeypatch.setattr(tk, "read_sync_cursor", _read)
+    monkeypatch.setattr(tk, "write_sync_cursor", _write)
+    return store
+
+
+@pytest.mark.asyncio
+async def test_a_pass_cut_at_its_deadline_keeps_the_pulls_already_committed(monkeypatch: pytest.MonkeyPatch):
+    """#5415: each case commits as it is synced; the pass stops before its deadline and counts the rest deferred."""
+    org = uuid.uuid4()
+    adapter = FakeAdapter()
+    cases = [_ticketed(org, f"ITS-{n}") for n in range(1, 5)]
+    for case in cases:
+        key = case.tickets[0]["key"]
+        adapter.tickets[key] = tk.RemoteTicket(key=key, url="u", status="in_progress", external_status="Doing")
+    _cursor_world(monkeypatch, org, adapter)
+    db = _CommitSession(cases)
+    clock = iter([0.0, 0.0, 10.0, 10.0, 10.0])
+    monkeypatch.setattr(tk, "_monotonic", lambda: next(clock))
+
+    counts = await tk.sync_cases(db, now=NOW + timedelta(minutes=5), deadline=5.0, commit_each=True)
+
+    assert counts["pulled"] == 2 and counts["deferred"] == 2
+    assert len(db.commits) == 2
+    first, second = db.cases[0].id, db.cases[1].id
+    # The pulls of the two processed cases are in the committed state; the rest was never touched.
+    assert db.commits[-1][first] == "in_progress" and db.commits[-1][second] == "in_progress"
+    assert all(tk.managed_ticket(c)["status"] == "open" for c in db.cases[2:])
+
+
+@pytest.mark.asyncio
+async def test_the_next_pass_resumes_after_the_last_case_committed(monkeypatch: pytest.MonkeyPatch):
+    """#5415: no starvation: a pass cut after two cases leaves the cursor there, the next starts at the third."""
+    org = uuid.uuid4()
+    adapter = FakeAdapter()
+    cases = [_ticketed(org, f"ITS-{n}") for n in range(1, 5)]
+    for case in cases:
+        key = case.tickets[0]["key"]
+        adapter.tickets[key] = tk.RemoteTicket(key=key, url="u", status="done", external_status="Done")
+    store = _cursor_world(monkeypatch, org, adapter)
+    db = _CommitSession(cases)
+    ordered = [c.id for c in db.cases]
+    clock = iter([0.0, 0.0, 10.0])
+    monkeypatch.setattr(tk, "_monotonic", lambda: next(clock, 0.0))
+
+    await tk.sync_cases(db, now=NOW, deadline=5.0, commit_each=True)
+    assert store["cursor"] == ordered[1]
+
+    monkeypatch.setattr(tk, "_monotonic", lambda: 0.0)
+    pulled: list[str] = []
+    read = adapter.read_status
+
+    async def _tracking(key: str):
+        pulled.append(key)
+        return await read(key)
+
+    monkeypatch.setattr(adapter, "read_status", _tracking)
+    await tk.sync_cases(db, now=NOW, deadline=5.0, commit_each=True)
+    keys = {c.id: c.tickets[0]["key"] for c in db.cases}
+    # The third and fourth cases first, then the walk wraps to the first two.
+    assert pulled[:2] == [keys[ordered[2]], keys[ordered[3]]]
+    assert store["cursor"] == ordered[1]
+
+
+@pytest.mark.asyncio
+async def test_without_commit_each_the_caller_commits_and_no_cursor_is_read(monkeypatch: pytest.MonkeyPatch):
+    """The Mobilization tool and the tests keep the contract: the caller commits, the walk starts at the first case."""
+    org = uuid.uuid4()
+    adapter = FakeAdapter()
+    case = _ticketed(org, "ITS-1")
+    adapter.tickets["ITS-1"] = tk.RemoteTicket(key="ITS-1", url="u", status="open", external_status="To Do")
+    store = _cursor_world(monkeypatch, org, adapter)
+    store["cursor"] = uuid.UUID(int=2**128 - 1)
+    db = _CommitSession([case])
+    counts = await tk.sync_cases(db, now=NOW)
+    assert counts["pulled"] == 1 and db.commits == []
+
+
+def test_a_ticket_not_pulled_for_several_cadences_reads_out_of_date():
+    """#5415: an open case never says in sync on a status the pass has not read for three cadences."""
+    case = _ticketed(uuid.uuid4(), "ITS-1")
+    fresh = tk.with_staleness(case, now=NOW + tk.stale_after() - timedelta(seconds=1))
+    assert fresh[0]["sync"]["state"] == "in_sync" and "stale" not in fresh[0]["sync"]
+    stale = tk.with_staleness(case, now=NOW + tk.stale_after() + timedelta(seconds=1))
+    assert stale[0]["sync"]["state"] == "out_of_date" and stale[0]["sync"]["stale"] is True
+    assert stale[0]["sync"]["since"] == NOW.isoformat()
+    # The stored record is never changed by the read.
+    assert case.tickets[0]["sync"]["state"] == "in_sync"
+    case.state = "resolved"
+    assert tk.with_staleness(case, now=NOW + timedelta(days=3))[0]["sync"]["state"] == "in_sync"
 
 
 @pytest.mark.asyncio
