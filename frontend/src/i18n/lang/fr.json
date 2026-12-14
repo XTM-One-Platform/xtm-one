@@ -15969,6 +15969,8 @@
   "Answer by {date}": "Réponse attendue avant le {date}",
   "Answer differently": "Répondre autrement",
   "Answer sent": "Réponse envoyée",
+  "Sending your answer: {option}.": "Envoi de votre réponse : {option}.",
+  "Sending your answer.": "Envoi de votre réponse.",
   "The work item is back with its agent, with your answer.": "L'élément de travail est revenu à son agent, avec votre réponse.",
   "Failed to send the answer": "Échec de l'envoi de la réponse",
   "Try again, or reload the item if it changed.": "Réessayez, ou rechargez l'élément s'il a changé.",
