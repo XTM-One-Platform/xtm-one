@@ -231,6 +231,7 @@ from app.services.evaluation.ownership import (
     transfer_evaluation_module_entity,
     transfer_response,
 )
+from app.services.evaluation.reference_runs import any_in_variant_launch, reference_run
 from app.services.evaluation.resume_secret import (
     RESUME_SECRET_KEY,
     resume_secret,
@@ -794,6 +795,9 @@ def predates_headlines(run: EvaluationRun) -> bool:
 #: Why a placebo comparison's run is never re-run alone: the 422 of the
 #: replay and trigger-from-runs routes, and a comparison run's ``replay_block_reason``.
 COMPARISON_RUN_REFUSAL = "A placebo comparison's run cannot be re-run on its own: launch a new placebo comparison"
+VARIANT_LAUNCH_RUN_REFUSAL = (
+    "A run of a variant launch cannot be re-run on its own: its variants and trials are compared together"
+)
 #: Nor re-scored alone: its comparison's statistics stay on the scores it settled with.
 COMPARISON_RUN_RESCORE_REFUSAL = (
     "A placebo comparison's run cannot be re-scored on its own: launch a new placebo comparison"
@@ -1082,12 +1086,13 @@ async def _build_evaluation_export_bundle(
             }
         )
 
-    # 3) Runs + results for this evaluation. A placebo comparison's runs stay
-    # out: the bundle carries no arm, so an import would turn its
-    # control runs into the agent's own.
+    # 3) Runs + results for this evaluation. A placebo comparison's runs, a
+    # variant's and a launch's repeated trials stay out: the bundle carries no
+    # arm, variant or trial (#4616), so an import would turn them into the
+    # agent's own configurations.
     runs_result = await db.execute(
         select(EvaluationRun)
-        .where(EvaluationRun.evaluation_id == evaluation.id, EvaluationRun.placebo_comparison_id.is_(None))
+        .where(EvaluationRun.evaluation_id == evaluation.id, reference_run())
         .order_by(EvaluationRun.created_at)
     )
     runs = runs_result.scalars().all()
@@ -2466,6 +2471,7 @@ async def replay_run(
     if not evaluation:
         raise HTTPException(status_code=404, detail="Evaluation not found")
     _refuse_comparison_runs([original])
+    await _refuse_variant_launch_runs(db, [original])
     _refuse_imported_runs([original])
     await _require_launchable(db, evaluation)
     await _require_runs_subjects_visible(db, evaluation, [original])
@@ -5149,6 +5155,17 @@ def _refuse_comparison_runs(runs: list[EvaluationRun] | tuple[EvaluationRun, ...
         raise HTTPException(status_code=422, detail=COMPARISON_RUN_REFUSAL)
 
 
+async def _refuse_variant_launch_runs(db: AsyncSession, runs: Iterable[EvaluationRun]) -> None:
+    """A run of a variant launch (a variant's, or one of repeated trials) is never re-run on its own: 422.
+
+    Its reference included: copied alone, it leaves behind the variants and
+    trials it is paired with, and the copy of a variant's run would carry no
+    variant (dev-docs/evaluation-variants.md, D6).
+    """
+    if await any_in_variant_launch(db, runs):
+        raise HTTPException(status_code=422, detail=VARIANT_LAUNCH_RUN_REFUSAL)
+
+
 def _refuse_imported_runs(runs: list[EvaluationRun] | tuple[EvaluationRun, ...]) -> None:
     """A run of imported answers (#2508) never runs again: 422. Its answers were
     produced outside the platform; only importing new ones scores new ones."""
@@ -5471,6 +5488,7 @@ async def trigger_evaluation_from_runs(
             detail="Baseline run(s) not found in this evaluation: " + ", ".join(missing),
         )
     _refuse_comparison_runs(baseline_runs)
+    await _refuse_variant_launch_runs(db, baseline_runs)
     _refuse_imported_runs(baseline_runs)
     await _require_runs_subjects_visible(db, evaluation, baseline_runs)
 
@@ -5911,7 +5929,7 @@ async def list_runs(
     if model_id:
         query = query.where(EvaluationRun.model_id == model_id)
     if exclude_comparisons:
-        query = query.where(EvaluationRun.placebo_comparison_id.is_(None))
+        query = query.where(reference_run())
 
     query = query.limit(limit).offset(offset)
 
@@ -6141,9 +6159,9 @@ async def get_chart_data(
             # measured on Overall Quality and Overall Performance like any
             # other. Excluding it could name a lower-scoring run as the leader.
             #
-            # A placebo comparison's runs are not: they are trials of
-            # control variants, not the agent's configurations over time.
-            EvaluationRun.placebo_comparison_id.is_(None),
+            # A placebo comparison's runs, a variant's and a launch's repeated
+            # trials are not: they are not the agent's configurations over time.
+            reference_run(),
         )
         .order_by(EvaluationRun.created_at)
     )

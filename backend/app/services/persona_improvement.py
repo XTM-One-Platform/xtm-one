@@ -65,6 +65,7 @@ from app.models.improvement_proposal import (
     ImprovementProposal,
 )
 from app.models.user import User
+from app.services.evaluation.reference_runs import reference_run
 from app.services.evaluation_comparison import QUALITY_METRIC
 from app.services.improvement_proposals import (
     ProposalError,
@@ -195,9 +196,9 @@ async def latest_baseline_run(db: AsyncSession, evaluation_id: uuid.UUID, agent_
             EvaluationRun.evaluation_id == evaluation_id,
             EvaluationRun.agent_id == agent_id,
             EvaluationRun.status == "completed",
-            # A placebo comparison's run measures a control variant,
-            # not the persona a rewrite starts from.
-            EvaluationRun.placebo_comparison_id.is_(None),
+            # A placebo arm, a variant (a ``set persona`` one included) or a
+            # repeated trial is not the persona a rewrite starts from.
+            reference_run(),
         )
         .order_by(EvaluationRun.completed_at.desc().nulls_last(), EvaluationRun.created_at.desc())
         .limit(1)

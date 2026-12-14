@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | In delivery (#3287). Done: the single override accessor (#4613); the `evaluation_variants` table, the run columns, the catalog's checks and the variant routes (#4614, first part). |
+| Status | In delivery (#3287). Done: the single override accessor (#4613); the `evaluation_variants` table, the run columns, the catalog's checks and the variant routes (#4614, first part); the reference's reads and the re-run refusals (#4614, second part: until launches write variant runs, trigger-from-runs refuses any run of a variant launch, and takes a whole launch with the third part). |
 | Area | Evaluations (`dev-docs/reference/evaluations.md`, `dev-docs/agent-placebo-evaluation.md`, `dev-docs/health-evaluation.md`) |
 | Depends on | #3286 (runs grouped by launch); #3275, #3277 (the reuse fingerprint carries the agent's state) for reuse, not for a first delivery |
 

@@ -3704,9 +3704,17 @@ async def execute_evaluation_run(
             param_rows = await run_params.get_run_params(db, run_uuid)
             reuse_val = next((p["value"] for p in param_rows if p["key"] == "reuse"), None)
             reuse_effective = reuse_val if reuse_val in ("on", "off") else getattr(evaluation, "reuse_default", "off")
-            # A placebo comparison's runs never reuse: every arm and
-            # trial is an execution of its own, or the statistics compare copies.
-            reuse_enabled = (reuse_effective == "on") and not await_callback and run.placebo_comparison_id is None
+            # A placebo comparison's runs and a variant launch's never reuse:
+            # every arm, variant and trial is an execution of its own, or the
+            # statistics compare copies (dev-docs/evaluation-variants.md, D10).
+            from app.services.evaluation.reference_runs import any_in_variant_launch
+
+            reuse_enabled = (
+                (reuse_effective == "on")
+                and not await_callback
+                and run.placebo_comparison_id is None
+                and not await any_in_variant_launch(db, [run])
+            )
         except Exception as reuse_err:  # pragma: no cover - defensive
             logger.warning("Failed to resolve reuse for run %s: %s", run_uuid, reuse_err)
             reuse_enabled = False
@@ -4976,15 +4984,18 @@ async def _recompute_performance_headlines(
         {"key": f"evaluation_headlines:{evaluation_id}"},
     )
 
-    # A placebo comparison's runs stay out: its trials of three variants
-    # would move every other run's performance, and they rank no configuration.
+    # A placebo comparison's runs, a variant's and a launch's repeated trials
+    # stay out: they would move every other run's performance, and they rank
+    # no configuration.
+    from app.services.evaluation.reference_runs import reference_run
+
     basis = (
         (
             await db.execute(
                 select(EvaluationRun).where(
                     EvaluationRun.evaluation_id == evaluation_id,
                     EvaluationRun.status == "completed",
-                    EvaluationRun.placebo_comparison_id.is_(None),
+                    reference_run(),
                 )
             )
         )
