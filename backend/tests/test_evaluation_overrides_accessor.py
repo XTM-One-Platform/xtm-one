@@ -51,7 +51,8 @@ def _passes_through_accessor(node: ast.AST) -> bool:
 
 def _names_in(node: ast.AST | None) -> set[str]:
     """The names whose mapping an expression *is*: the name itself, either branch of a
-    conditional or a boolean, a copy (``dict(x)``, ``x.copy()``, ``{**x}``). A call that
+    conditional or a boolean, a copy (``dict(x)``, ``x.copy()``, ``{**x}``), a merge
+    (``x | {...}``). A call that
     takes the mapping (``run_agent_chat(..., evaluation_overrides=x)``) returns something
     else, and the accessor's own argument is read through it."""
     if node is None or _passes_through_accessor(node):
@@ -62,6 +63,8 @@ def _names_in(node: ast.AST | None) -> set[str]:
         return _names_in(node.body) | _names_in(node.orelse)
     if isinstance(node, ast.BoolOp):
         return set().union(*(_names_in(value) for value in node.values))
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        return _names_in(node.left) | _names_in(node.right)
     if isinstance(node, ast.NamedExpr | ast.Await):
         return _names_in(node.value)
     if isinstance(node, ast.Dict):
@@ -213,8 +216,10 @@ def _parsed(source: str) -> list[tuple[str, ast.Module]]:
         "def engine(db, evaluation_overrides):\n    return build(db, evaluation_overrides)\n",
         "class Builder:\n    def build(self, mapping):\n        return mapping['persona']\n\n"
         "def engine(builder, evaluation_overrides):\n    return builder.build(mapping=evaluation_overrides)\n",
+        "def turn(evaluation_overrides):\n    merged = evaluation_overrides | {'temperature': 0.2}\n"
+        "    return merged.get('persona')\n",
     ],
-    ids=["get", "in", "subscript", "alias", "positional-callee", "keyword-method"],
+    ids=["get", "in", "subscript", "alias", "positional-callee", "keyword-method", "merge"],
 )
 def test_the_tripwire_follows_the_mapping(source):
     assert len(_raw_reads(_parsed(source))) == 1

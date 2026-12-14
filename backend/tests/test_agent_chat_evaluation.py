@@ -1626,17 +1626,23 @@ async def _loop_inputs(*, evaluation_mode: bool, evaluation_overrides: dict | No
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("platform_mode", ["xtm_one", "copilot"])
 @pytest.mark.parametrize("overrides", [None, {}], ids=["no-overrides", "empty-overrides"])
-async def test_an_evaluated_reference_turn_sends_what_chat_sends(overrides):
+async def test_an_evaluated_reference_turn_sends_what_chat_sends(overrides, platform_mode, monkeypatch):
     """With nothing overridden, an evaluated turn sends the system prompt, tools and cap a chat turn sends.
 
     The known evaluation differences only: the autonomous directive (no human answers follow-up
     questions) and the identity block (an evaluation scores the agent whoever owns it, so it
-    names no user). A variant (#3287) changes the agent through overrides alone, so this is the
-    reference every variant is measured against (#4613).
+    names no user, and, in XTM One, reads the default CTEM vertical a new user's chat gets).
+    A variant (#3287) changes the agent through overrides alone, so this is the reference
+    every variant is measured against (#4613). Both platform modes, whatever the environment's.
     """
-    from app.services.builtin_tools import build_identity_context
+    from app.core.config import settings
+    from app.services.builtin_tools import build_identity_context, format_ctem_vertical_line
+    from app.services.ctem_verticals import DEFAULT_VERTICAL
     from app.services.evaluation.framing import build_autonomous_system_suffix
+
+    monkeypatch.setattr(settings, "platform_mode", platform_mode)
 
     chat = await _loop_inputs(evaluation_mode=False, evaluation_overrides=None)
     evaluated = await _loop_inputs(evaluation_mode=True, evaluation_overrides=overrides)
@@ -1645,6 +1651,13 @@ async def test_an_evaluated_reference_turn_sends_what_chat_sends(overrides):
     directive = f"\n\n\n{build_autonomous_system_suffix()}"
     assert evaluated["system"].count(directive) == 1
     evaluated["system"] = evaluated["system"].replace(directive, "", 1)
+    # The default vertical's line, which the anonymous chat turn does not carry (XTM One only).
+    vertical = format_ctem_vertical_line(DEFAULT_VERTICAL)
+    assert (vertical is not None) == (platform_mode == "xtm_one")
+    if vertical is not None:
+        assert evaluated["system"].count(vertical) == 1
+        assert vertical not in chat["system"]
+        evaluated["system"] = evaluated["system"].replace(f"\n{vertical}", "", 1)
     # The anonymous chat user's identity parts, which the evaluated turn leaves out.
     nobody = build_identity_context(None)
     for part in build_identity_context(None, is_anonymous=True):
@@ -1655,8 +1668,12 @@ async def test_an_evaluated_reference_turn_sends_what_chat_sends(overrides):
 
 
 @pytest.mark.asyncio
-async def test_overrides_outside_evaluation_mode_change_nothing():
+@pytest.mark.parametrize("platform_mode", ["xtm_one", "copilot"])
+async def test_overrides_outside_evaluation_mode_change_nothing(platform_mode, monkeypatch):
     """A chat turn handed overrides (by mistake) runs the agent as configured."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "platform_mode", platform_mode)
     chat = await _loop_inputs(evaluation_mode=False, evaluation_overrides=None)
     handed = await _loop_inputs(
         evaluation_mode=False,
