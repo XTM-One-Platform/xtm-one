@@ -161,7 +161,7 @@ async def test_every_unread_path_is_none_and_logs_a_warning(
 
 
 async def test_a_long_context_keeps_the_collector_sentence(monkeypatch: pytest.MonkeyPatch) -> None:
-    filler = " ".join(f"Endpoint group {name} was reviewed by the team last quarter." for name in "abcdefghijkl")
+    filler = " ".join(f"Endpoint group {name} was reviewed by the team last quarter." for name in "abcdefghijklmnop")
     filler = filler.replace("0", "").replace("1", "")
     long_context = f"{filler} {_COLLECTOR} The run should wait for the owner."
     assert len(long_context) > 800
