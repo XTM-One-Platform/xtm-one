@@ -1471,6 +1471,10 @@ async def delete_group(
     )
     await db.delete(group)
     await db.flush()
+    # The group's owner (set or suggested) leaves with it (#5393).
+    from app.services.inventory import asset_owners as owners
+
+    await owners.drop_gone_subjects(db, organization_id, asset_keys=[], group_keys=[str(group_id)])
     if members:
         await refresh_clusters(db, organization_id, [r.id for r in members])
 
@@ -1634,7 +1638,17 @@ async def refresh_clusters(
     written = await _write_things(db, organization_id, records, known)
     await _refresh_possible_matches(db, organization_id, written)
     await _sync_software(db, organization_id)
+    await _drop_gone_owners(db, organization_id, known)
     return len(written)
+
+
+async def _drop_gone_owners(db: AsyncSession, organization_id: uuid.UUID, known: Mapping[str, uuid.UUID]) -> None:
+    """The owner suggestions of the canonical keys a re-match no longer writes leave with their asset (#5393)."""
+    if not known:
+        return
+    from app.services.inventory import asset_owners as owners
+
+    await owners.drop_gone_subjects(db, organization_id, asset_keys=list(known), group_keys=[])
 
 
 async def _write_things(
@@ -1837,6 +1851,10 @@ async def rebuild_from_records(db: AsyncSession, organization_id: uuid.UUID, *, 
     written = await _write_things(db, organization_id, records, known)
     await _refresh_possible_matches(db, organization_id, written)
     await _sync_software(db, organization_id)
+    # A rebuild checks every owner row of the organization: the orphans an older release left go too.
+    from app.services.inventory import asset_owners as owners
+
+    await owners.drop_gone_subjects(db, organization_id)
     return len(written)
 
 

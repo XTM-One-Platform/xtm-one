@@ -251,3 +251,92 @@ async def test_an_owner_that_no_longer_resolves_is_skipped_by_the_reader() -> No
         # The dangling owners fall through: no group and no default here, so no owner.
         assert found[inactive.id].owner is None and found[inactive.id].origin is None
         assert found[no_group.id].owner is None and found[no_group.id].origin is None
+
+
+@pytest.mark.asyncio
+async def test_the_unresolved_owners_are_paged_searched_filtered_and_list_only_live_subjects() -> None:
+    """#5393: a server page with its total and facets; a suggestion of a deleted asset or group is never listed."""
+    async with (
+        scratch_database("assetownersunresolved", tables=ALL_TABLES, extensions=("vector",)) as db,
+        db.sessions() as session,
+    ):
+        org = Organization(id=uuid.uuid4(), name="Org", role="primary")
+        session.add(org)
+        await session.flush()
+        assets = [_asset(org.id, f"web-{i:02d}") for i in range(5)]
+        servers = OrganizationAssetGroup(
+            organization_id=org.id, source="manual", external_id="servers", name="Servers", name_key="servers"
+        )
+        session.add_all([*assets, servers])
+        await session.flush()
+        await owners.suggest_owners(
+            session,
+            org.id,
+            "asset",
+            [(a.canonical_key, f"Squad {i:02d}", "servicenow" if i % 2 else "openaev") for i, a in enumerate(assets)]
+            + [("gone-asset", "Ghost Squad", "openaev")],
+        )
+        await owners.suggest_owners(
+            session,
+            org.id,
+            "asset_group",
+            [(str(servers.id), "Infra Squad", "text owner"), (str(uuid.uuid4()), "Gone Squad", "text owner")],
+        )
+        await session.commit()
+
+        page = await owners.unresolved_owners(session, org.id, offset=0, limit=2)
+        # The deleted asset and the deleted group are not listed, nor counted.
+        assert page["total"] == 6
+        assert [r["text"] for r in page["items"]] == ["Infra Squad", "Squad 00"]
+        assert page["facets"] == {
+            "source": {"openaev": 3, "servicenow": 2, "text owner": 1},
+            "kind": {"asset": 5, "asset_group": 1},
+        }
+        group_row = page["items"][0]
+        assert group_row["subject_id"] == str(servers.id) and group_row["subject_name"] == "Servers"
+        assert page["items"][1]["subject_id"] == str(assets[0].id)
+
+        second = await owners.unresolved_owners(session, org.id, offset=2, limit=2, sort="text", direction="desc")
+        assert [r["text"] for r in second["items"]] == ["Squad 02", "Squad 01"]
+
+        filtered = await owners.unresolved_owners(session, org.id, sources=["servicenow"], kinds=["asset"])
+        assert filtered["total"] == 2 and {r["text"] for r in filtered["items"]} == {"Squad 01", "Squad 03"}
+
+        searched = await owners.unresolved_owners(session, org.id, q="web-04")
+        assert [r["text"] for r in searched["items"]] == ["Squad 04"] and searched["total"] == 1
+        assert (await owners.unresolved_owners(session, org.id, q="100%"))["total"] == 0
+
+
+@pytest.mark.asyncio
+async def test_the_owner_rows_of_gone_subjects_are_dropped_and_a_person_s_asset_owner_is_kept() -> None:
+    """#5393: the suggestions of a removed asset and every owner of a removed group leave with them."""
+    async with (
+        scratch_database("assetownersgone", tables=ALL_TABLES, extensions=("vector",)) as db,
+        db.sessions() as session,
+    ):
+        org = Organization(id=uuid.uuid4(), name="Org", role="primary")
+        infra = Group(id=uuid.uuid4(), name=f"Infra {uuid.uuid4().hex[:6]}")
+        session.add_all([org, infra])
+        await session.flush()
+        live = _asset(org.id, "live")
+        session.add(live)
+        await session.flush()
+        await owners.suggest_owners(
+            session, org.id, "asset", [("live", "Squad", "openaev"), ("gone", "Squad", "openaev")]
+        )
+        await owners.set_owner(session, org.id, "asset", "held", owners.OwnerRef(group_id=infra.id), actor="admin")
+        gone_group = str(uuid.uuid4())
+        await owners.set_owner(
+            session, org.id, "asset_group", gone_group, owners.OwnerRef(group_id=infra.id), actor="admin"
+        )
+        await session.commit()
+
+        # Scoped to keys the write did not remove: nothing goes.
+        assert await owners.drop_gone_subjects(session, org.id, asset_keys=["live"], group_keys=[]) == 0
+        assert await owners.drop_gone_subjects(session, org.id) == 2
+        await session.commit()
+        left = {
+            (r.subject_kind, r.subject_key, r.origin)
+            for r in (await session.execute(select(OrganizationAssetOwner))).scalars()
+        }
+        assert left == {("asset", "live", owners.BY_SUGGESTION), ("asset", "held", owners.BY_PERSON)}

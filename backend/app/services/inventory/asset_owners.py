@@ -522,63 +522,172 @@ async def effective_owners(
     return out
 
 
-async def unresolved_owners(db: AsyncSession, organization_id: uuid.UUID, *, limit: int = 200) -> list[dict[str, Any]]:
-    """The suggested owner texts no user or group matched, for an administrator to map.
+#: The orders the unresolved owners list takes (the table's sortable columns).
+UNRESOLVED_SORTS: tuple[str, ...] = ("text", "subject", "source", "kind")
+#: The most rows one page of the unresolved owners list answers.
+UNRESOLVED_MAX_PAGE = 200
 
-    Each row names its subject (#5152): ``subject_id`` (the asset's or the group's id, what the inventory
-    opens and what the owner write takes) and ``subject_name``; both ``None`` when the subject is gone.
+
+def _like(term: str) -> str:
+    escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+async def unresolved_owners(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    *,
+    offset: int = 0,
+    limit: int = 50,
+    q: str = "",
+    sort: str = "text",
+    direction: str = "asc",
+    sources: Sequence[str] = (),
+    kinds: Sequence[str] = (),
+) -> dict[str, Any]:
+    """One page of the suggested owner texts no user or group matched, for an administrator to map (#5393).
+
+    Only the suggestions whose asset or asset group still exists are listed: a suggestion of a subject that is gone
+    has nothing to map. The page is searched (the text and the subject's name), filtered by source
+    (``suggested_by``) and by subject kind, sorted by *sort* (:data:`UNRESOLVED_SORTS`) and paged on the server;
+    ``total`` counts every match and ``facets`` the matches of the search per source and per kind, so the table's
+    filters offer what is there. Each row names its subject (#5152): ``subject_id`` (what the inventory opens and the
+    owner write takes) and ``subject_name``.
     """
+    from sqlalchemy import String, and_, cast, or_
+
     from app.models.organization_asset import OrganizationAsset
     from app.models.organization_asset_record import OrganizationAssetGroup
 
-    rows = list(
-        (
-            await db.execute(
-                select(OrganizationAssetOwner)
-                .where(
-                    OrganizationAssetOwner.organization_id == organization_id, OrganizationAssetOwner.unresolved != ""
-                )
-                .order_by(OrganizationAssetOwner.unresolved, OrganizationAssetOwner.subject_key)
-                .limit(limit)
-            )
-        ).scalars()
-    )
-    asset_keys = [r.subject_key for r in rows if r.subject_kind == "asset"]
-    group_ids = [_uuid(r.subject_key) for r in rows if r.subject_kind == "asset_group"]
-    names: dict[tuple[str, str], tuple[str, str]] = {}
-    if asset_keys:
-        for key, asset_id, name in await db.execute(
-            select(OrganizationAsset.canonical_key, OrganizationAsset.id, OrganizationAsset.name).where(
-                OrganizationAsset.organization_id == organization_id, OrganizationAsset.canonical_key.in_(asset_keys)
-            )
-        ):
-            names[("asset", str(key))] = (str(asset_id), str(name))
-    if any(group_ids):
-        for group_id, name in await db.execute(
-            select(OrganizationAssetGroup.id, OrganizationAssetGroup.name).where(
-                OrganizationAssetGroup.organization_id == organization_id,
-                OrganizationAssetGroup.id.in_([g for g in group_ids if g is not None]),
-            )
-        ):
-            names[("asset_group", str(group_id))] = (str(group_id), str(name))
-    out: list[dict[str, Any]] = []
-    for r in rows:
-        subject_id, subject_name = names.get((r.subject_kind, r.subject_key), (None, None))
-        out.append(
-            {
-                "subject_kind": r.subject_kind,
-                "subject_key": r.subject_key,
-                "subject_id": subject_id,
-                "subject_name": subject_name,
-                "text": r.unresolved,
-                "suggested_by": r.suggested_by,
-            }
+    owner = OrganizationAssetOwner
+    asset_id = OrganizationAsset.id
+    group_key = cast(OrganizationAssetGroup.id, String)
+    subject_id = func.coalesce(cast(asset_id, String), group_key)
+    subject_name = func.coalesce(OrganizationAsset.name, OrganizationAssetGroup.name)
+    joined = (
+        select(owner)
+        # Explicit, so the counts and the page keep the owner table as the left side of the joins.
+        .select_from(owner)
+        .outerjoin(
+            OrganizationAsset,
+            and_(
+                owner.subject_kind == "asset",
+                OrganizationAsset.organization_id == organization_id,
+                OrganizationAsset.canonical_key == owner.subject_key,
+            ),
         )
-    return out
+        .outerjoin(
+            OrganizationAssetGroup,
+            and_(
+                owner.subject_kind == FROM_GROUP,
+                OrganizationAssetGroup.organization_id == organization_id,
+                group_key == owner.subject_key,
+            ),
+        )
+        .where(
+            owner.organization_id == organization_id,
+            owner.unresolved != "",
+            or_(asset_id.is_not(None), OrganizationAssetGroup.id.is_not(None)),
+        )
+    )
+    term = " ".join(str(q or "").split())
+    if term:
+        pattern = _like(term)
+        joined = joined.where(
+            or_(owner.unresolved.ilike(pattern, escape="\\"), subject_name.ilike(pattern, escape="\\"))
+        )
+    searched = joined
+    if sources:
+        joined = joined.where(owner.suggested_by.in_(list(sources)))
+    if kinds:
+        joined = joined.where(owner.subject_kind.in_(list(kinds)))
+
+    total = int((await db.execute(select(func.count()).select_from(joined.subquery()))).scalar_one())
+    facets: dict[str, dict[str, int]] = {"source": {}, "kind": {}}
+    for column, name in ((owner.suggested_by, "source"), (owner.subject_kind, "kind")):
+        rows = await db.execute(searched.with_only_columns(column, func.count()).group_by(column))
+        facets[name] = {str(value): int(count) for value, count in rows.all()}
+
+    order_column = {
+        "text": func.lower(owner.unresolved),
+        "subject": func.lower(subject_name),
+        "source": owner.suggested_by,
+        "kind": owner.subject_kind,
+    }.get(sort if sort in UNRESOLVED_SORTS else "text", func.lower(owner.unresolved))
+    ordered = order_column.desc() if direction == "desc" else order_column.asc()
+    page = await db.execute(
+        joined.with_only_columns(
+            owner.subject_kind, owner.subject_key, subject_id, subject_name, owner.unresolved, owner.suggested_by
+        )
+        .order_by(ordered, owner.subject_kind, owner.subject_key)
+        .offset(max(0, int(offset)))
+        .limit(max(1, min(int(limit), UNRESOLVED_MAX_PAGE)))
+    )
+    items = [
+        {
+            "subject_kind": kind,
+            "subject_key": key,
+            "subject_id": str(sid),
+            "subject_name": str(name or ""),
+            "text": text,
+            "suggested_by": source,
+        }
+        for kind, key, sid, name, text, source in page.all()
+    ]
+    return {"items": items, "total": total, "facets": facets}
 
 
-def _uuid(value: str) -> uuid.UUID | None:
-    try:
-        return uuid.UUID(value)
-    except ValueError:
-        return None
+async def drop_gone_subjects(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    *,
+    asset_keys: Iterable[str] | None = None,
+    group_keys: Iterable[str] | None = None,
+) -> int:
+    """Delete the owner rows of assets and asset groups that no longer exist (#5393); answer how many.
+
+    Owner rows carry no foreign key to their subject (an asset's ``canonical_key``, a group's id): when a re-match
+    folds an asset into another, a sync removes it, or a group is deleted, its row would stay behind and its
+    suggestion would be listed for nobody to map. *asset_keys* and *group_keys* scope the check to the subjects a
+    write may have removed; ``None`` checks every row of that kind of the organization, an empty list none.
+    An asset's owner a person set is kept (a rebuild gives the asset back its key); a suggestion and every owner of
+    a deleted group go.
+    """
+    from sqlalchemy import String, cast, delete, exists
+
+    from app.models.organization_asset import OrganizationAsset
+    from app.models.organization_asset_record import OrganizationAssetGroup
+
+    owner = OrganizationAssetOwner
+    removed = 0
+    scopes: list[tuple[str, list[str] | None]] = [
+        ("asset", None if asset_keys is None else sorted({str(k) for k in asset_keys if k})),
+        (FROM_GROUP, None if group_keys is None else sorted({str(k) for k in group_keys if k})),
+    ]
+    for kind, keys in scopes:
+        if keys is not None and not keys:
+            continue
+        if kind == "asset":
+            alive = exists().where(
+                OrganizationAsset.organization_id == organization_id,
+                OrganizationAsset.canonical_key == owner.subject_key,
+            )
+            extra = [owner.origin == BY_SUGGESTION]
+        else:
+            alive = exists().where(
+                OrganizationAssetGroup.organization_id == organization_id,
+                cast(OrganizationAssetGroup.id, String) == owner.subject_key,
+            )
+            extra = []
+        chunks: list[list[str] | None] = (
+            [None] if keys is None else [keys[start : start + 1000] for start in range(0, len(keys), 1000)]
+        )
+        for chunk in chunks:
+            statement = delete(owner).where(
+                owner.organization_id == organization_id, owner.subject_kind == kind, ~alive, *extra
+            )
+            if chunk is not None:
+                statement = statement.where(owner.subject_key.in_(chunk))
+            result = await db.execute(statement.execution_options(synchronize_session=False))
+            removed += int(getattr(result, "rowcount", 0) or 0)
+    return removed

@@ -2133,14 +2133,37 @@ async def asset_group_owner(
 
 @router.get("/assets/owners/unresolved")
 async def unresolved_asset_owners(
+    q: str = Query("", max_length=200),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=200),
+    sort: str = Query("text", max_length=20),
+    direction: str = Query("asc", pattern="^(asc|desc)$"),
+    source: list[str] = Query(default_factory=list, max_length=50),
+    kind: list[str] = Query(default_factory=list, max_length=2),
     db: AsyncSession = Depends(get_db),
     _admin: User = Depends(require_admin),
 ) -> dict[str, Any]:
-    """The suggested owner texts no user or group matched, for an administrator to map (#5150)."""
+    """One page of the suggested owner texts no user or group matched, for an administrator to map (#5150, #5393).
+
+    Paged, searched, filtered and sorted on the server; only suggestions whose asset or asset group still exists.
+    ``total`` counts every match, ``facets`` the matches per source and per subject kind.
+    """
     from app.services.inventory import asset_owners as owners
 
     org = await _built_store(db)
-    return {"items": await owners.unresolved_owners(db, org) if org is not None else []}
+    if org is None:
+        return {"items": [], "total": 0, "facets": {"source": {}, "kind": {}}}
+    return await owners.unresolved_owners(
+        db,
+        org,
+        offset=offset,
+        limit=limit,
+        q=q,
+        sort=sort,
+        direction=direction,
+        sources=source,
+        kinds=[k for k in kind if k in ("asset", "asset_group")],
+    )
 
 
 @router.put("/assets/{asset_id}/owner")

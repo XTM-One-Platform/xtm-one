@@ -6,7 +6,7 @@
  * else the instance default; every inventory reader reads it with its name, only an administrator sets it.
  */
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 
 /** Where an asset's owner comes from. */
@@ -32,15 +32,33 @@ export interface EffectiveOwner {
   fallback?: EffectiveOwner | null;
 }
 
-/** A suggested owner text no account or team matched, and the asset or group it was suggested for. */
+/** A suggested owner text no account or team matched, and the asset or group it was suggested for (which exists). */
 export interface UnresolvedOwner {
   subject_kind: "asset" | "asset_group";
   subject_key: string;
-  /** The asset's or the group's id; `null` when it no longer exists. */
-  subject_id: string | null;
-  subject_name: string | null;
+  /** The asset's or the group's id. */
+  subject_id: string;
+  subject_name: string;
   text: string;
   suggested_by: string;
+}
+
+/** One server page of the suggested owners (#5393): `total` counts every match, `facets` the matches per source and kind. */
+export interface UnresolvedOwnersPage {
+  items: UnresolvedOwner[];
+  total: number;
+  facets: { source: Record<string, number>; kind: Record<string, number> };
+}
+
+/** What the suggested owners table asks the server for. */
+export interface UnresolvedOwnersQuery {
+  offset: number;
+  limit: number;
+  q?: string;
+  sort?: "text" | "subject" | "source" | "kind";
+  direction?: "asc" | "desc";
+  sources?: readonly string[];
+  kinds?: readonly string[];
 }
 
 /** The owner a person sets: a user or a team, or neither to clear it. */
@@ -61,12 +79,24 @@ export function useEffectiveOwners(assetIds: readonly string[]) {
   });
 }
 
-/** The suggested owners no account or team matched, for an administrator to map (at most 200). */
-export function useUnresolvedOwners(enabled: boolean) {
-  return useQuery<{ items: UnresolvedOwner[] }>({
-    queryKey: [...OWNERS_KEY, "unresolved"],
-    queryFn: () => api.get("/inventory/assets/owners/unresolved"),
+/**
+ * One page of the suggested owners no account or team matched, for an administrator to map (#5393): searched,
+ * filtered, sorted and paged on the server; only suggestions whose asset or group still exists.
+ */
+export function useUnresolvedOwners(enabled: boolean, query: UnresolvedOwnersQuery) {
+  const qs = new URLSearchParams({ offset: String(query.offset), limit: String(query.limit) });
+  if (query.q?.trim()) qs.set("q", query.q.trim());
+  if (query.sort) qs.set("sort", query.sort);
+  if (query.direction) qs.set("direction", query.direction);
+  for (const source of query.sources ?? []) qs.append("source", source);
+  for (const kind of query.kinds ?? []) qs.append("kind", kind);
+  const path = `/inventory/assets/owners/unresolved?${qs.toString()}`;
+  return useQuery<UnresolvedOwnersPage>({
+    queryKey: [...OWNERS_KEY, "unresolved", path],
+    queryFn: () => api.get(path),
     enabled,
+    // The previous page stays shown while a filter or page change refetches, so the toolbar never remounts.
+    placeholderData: keepPreviousData,
     throwOnError: false,
     retry: 1,
   });
