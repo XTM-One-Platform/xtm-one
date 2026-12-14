@@ -5906,16 +5906,25 @@ def answered_as_person(uid: object, acting_as: str | None) -> bool:
 def accepts_as_person(correlation_key: object, *, from_card: bool, by_person: bool) -> bool:
     """Whether an answer may record a CTEM acceptance given by *by_person* (#5174, #5445). Pure.
 
-    The remediation decision accepts only on its web card, which asks the reason and the review
-    date; the dedicated ``ctem.accept_risk`` gate accepts on every channel that records the answer
-    as the person (inbox, chat card, decision link, ``record_decision_answer``), never as an agent.
+    Both accept gates (the remediation decision and ``ctem.accept_risk``, #5483) accept on the web
+    card and on every channel that records the answer as the person (inbox, chat card, decision link,
+    ``record_decision_answer``), never as an agent; what the channel did not ask (the reason, the
+    review date) is carried by ``ctem_gate_answer.option_acceptance``.
     """
     from app.services import ctem_gate_answer
 
     if from_card:
         return True
     found = ctem_gate_answer.gate_key(correlation_key)
-    return by_person and found is not None and found[0] == ctem_gate_answer.ACCEPT_RISK_GATE
+    return by_person and found is not None and found[0] in ctem_gate_answer.ACCEPT_GATES
+
+
+def accepts_risk_text(correlation_key: object, text: object) -> bool:
+    """Whether a free-text answer (no option) accepts the risk of a CTEM accept decision (#5483). Pure."""
+    from app.services import ctem_gate_answer
+
+    found = ctem_gate_answer.gate_key(correlation_key)
+    return found is not None and ctem_gate_answer.answer_accepts(found[0], None, None, text)
 
 
 async def answer_work_item(
@@ -6016,22 +6025,28 @@ async def answer_work_item(
                 # The option's answer is the typed value (#4794): never recorded without it.
                 raise ValueError(NEEDS_TEXT_MESSAGE)
             key, label = chosen["key"], chosen.get("label") or chosen["key"]
-        accepting = (
-            chosen is not None
-            and accepts_as_person(
-                item.correlation_key, from_card=from_card, by_person=answered_as_person(uid, acting_as)
-            )
-            and accepts_risk_option(item.correlation_key, chosen)
+        accepting = accepts_as_person(
+            item.correlation_key, from_card=from_card, by_person=answered_as_person(uid, acting_as)
+        ) and (
+            accepts_risk_option(item.correlation_key, chosen)
+            if chosen is not None
+            else accepts_risk_text(item.correlation_key, words)
         )
         accept_reason: str | None = None
-        if accepting and chosen is not None:
+        if accepting:
             from app.services.ctem_gate_answer import check_acceptance, gate_key, option_acceptance
 
             # Accepting the risk on the card records it (#5174): a reason and a review date, from a person;
-            # on the ctem.accept_risk gate the option carries what the person did not type (#5298).
+            # on the ctem.accept_risk gate the option carries what the person did not type (#5298); on the
+            # remediation decision, a channel that asks neither (or a free-text accept) carries them too (#5483).
             accept_gate = (gate_key(item.correlation_key) or ("", ""))[0]
             accept_reason, accepted_until = option_acceptance(
-                accept_gate, chosen, text=words, accepted_until=accepted_until, now=now
+                accept_gate,
+                chosen or {"key": ""},
+                text=words,
+                accepted_until=accepted_until,
+                now=now,
+                carried=not from_card or chosen is None,
             )
             check_acceptance(by=uid, reason=accept_reason, accepted_until=accepted_until)
         answer: dict[str, Any] = {"answered_at": now.isoformat()}
@@ -6316,6 +6331,7 @@ async def answer_work_item(
                     accepted_until=accepted_until if accepting else None,
                     from_card=accepting,
                     pending=case_events,
+                    text=words or None,
                 )
             unapplied = False
             if item.status == "open":
