@@ -195,6 +195,10 @@ _REGION_LOCALE = re.compile(r"^[a-z]{2,3}-(?:[a-z]{2}|[a-z]{4}|\d{3})$")
 #: a region tag or a version.
 _LOCALE = re.compile(r"^[a-z]{2,3}$")
 _TRAILING_GROUP = re.compile(r"^(.*\S)\s*\(([^()]*)\)$")
+#: A trailing platform suffix, spaced or as one underscore key: ``google chrome for linux``,
+#: ``litellm_for_mac`` (#5411). Only the last words: ``teams for work client`` keeps its ``for``.
+PLATFORM_WORDS: tuple[str, ...] = ("mac", "macos", "linux", "windows", "win", "android", "ios")
+_PLATFORM_SUFFIX = re.compile(r"^(.*[^\s_])[\s_]+for[\s_]+(?:" + "|".join(PLATFORM_WORDS) + r")$")
 
 
 def _trailing_qualifier(word: str) -> bool:
@@ -211,7 +215,7 @@ def _qualifier_group(content: str) -> bool:
 
 
 def product_match_key(product: str | None) -> str:
-    """A product folded without its trailing architecture, locale and version qualifiers (pure, #2748).
+    """A product folded without its trailing architecture, locale, version and platform qualifiers (pure, #2748).
 
     Device inventories put them in the product name, one product per variant:
     ``Mozilla Thunderbird (x64 fr)``, ``Mozilla Firefox (x64 en-US)``, ``Notepad++ (64-bit x64)``,
@@ -220,13 +224,19 @@ def product_match_key(product: str | None) -> str:
     architecture words, language tags and dotted versions (with at least one architecture,
     region tag or version), a bare architecture word or a dotted version. A bare integer stays (``Windows 11``, ``Office 2019``, ``Python 3``), an edition
     word stays (``Mozilla Thunderbird ESR`` is its own product), a word inside the name is never
-    touched (``Windows Defender``), and the fold never empties a name.
+    touched (``Windows Defender``), and the fold never empties a name. A trailing ``for <platform>``
+    is a qualifier too (#5411), spaced (``Google Chrome for Linux``) or in an underscore key
+    (``litellm_for_mac``).
     """
     key = _key(product)
     while key:
         group = _TRAILING_GROUP.match(key)
         if group and _qualifier_group(group.group(2)):
             key = group.group(1).rstrip(" -")
+            continue
+        platform = _PLATFORM_SUFFIX.match(key)
+        if platform:
+            key = platform.group(1).rstrip(" -")
             continue
         head, _, last = key.rpartition(" ")
         if head and (_trailing_qualifier(last) or last == "-"):

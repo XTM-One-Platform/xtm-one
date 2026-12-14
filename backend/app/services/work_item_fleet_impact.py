@@ -54,13 +54,6 @@ MAX_INSTRUCTIONS_CHARS = 4000
 #: Bound of the number of agents one item may impact.
 MAX_TARGETS = 20
 
-# TEMPORARY SHIM, remove after 2026-12-04: an item written before the
-# field existed declares its follow-through in a description section with this
-# heading; until the agents set ``fleet_impact`` themselves, such an item is
-# routed to its creator as a ``capability`` impact. Delete the constant, the
-# branch in :func:`effective_fleet_impact` and its test together.
-LEGACY_FOLLOW_THROUGH_HEADING = "FOLLOW-THROUGH (EA)"
-
 
 def normalize_fleet_impact(raw: Any) -> dict[str, Any] | None:
     """*raw* as the stored shape, ``None`` for no impact; ``ValueError`` with the reason when malformed.
@@ -143,14 +136,10 @@ def _field(item: Any, name: str) -> Any:
 
 
 def effective_fleet_impact(item: Any) -> dict[str, Any] | None:
-    """The impact the platform routes for *item* (a row or its serialized dict): its own field, else the temporary shim's."""
+    """The impact the platform routes for *item* (a row or its serialized dict): its own field."""
     stored = _field(item, "fleet_impact")
     if isinstance(stored, Mapping) and stored.get("targets"):
         return dict(stored)
-    creator = _field(item, "created_by_agent_id")
-    description = _field(item, "description") or ""
-    if creator is not None and LEGACY_FOLLOW_THROUGH_HEADING in description:
-        return {"targets": [str(creator)], "kind": "capability", "instructions": None, "inferred": True}
     return None
 
 

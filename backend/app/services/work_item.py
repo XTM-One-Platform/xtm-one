@@ -6287,9 +6287,13 @@ async def answer_work_item(
                 from app.services.work_item_answer_consumers import UNAPPLIED_KEY, has_answer_consumer
 
                 # Nothing enabled to apply it (#3127): recorded, flagged, replayed when one is enabled.
+                # The flag is written either way (#5416): an answer a consumer takes reads unapplied false,
+                # so the fleet health finding never mistakes it for one nothing applied.
                 unapplied = not await has_answer_consumer(db, item, previous_status=previous_status)
+                stamped = dict(item.payload or {})
+                stamped["answer"] = {**(stamped.get("answer") or answer), UNAPPLIED_KEY: unapplied}
+                item.payload = stamped
                 if unapplied:
-                    item.payload = {**payload, "answer": {**answer, UNAPPLIED_KEY: True}}
                     warn = stamped_note(UNAPPLIED_ANSWER_NOTE, now)
                     # The ANSWERED note stays the first line (#2891 reads it there); the warning follows it.
                     rest = item.description[len(note) :]
@@ -8627,7 +8631,13 @@ async def _complete_case_ask(
     # Its scenario's OpenAEV healthcheck, read as the item's user, keeps a broken run off the whole fleet (#5302).
     ask = await ctem_validation_scenario.complete_gate_ask(db, correlation_key, ask, payload=payload, user_id=user_id)
     # Every option the agent wrote stays on the card; a cleanup asks the person for a second click (#2976).
-    return ctem_gate_options.confirm_cleanups(ask)
+    ask = ctem_gate_options.confirm_cleanups(ask)
+    from app.services.decision_ask import is_attestation
+
+    if isinstance(ask, dict) and ask.get("kind") and is_attestation(ask) and ask.get("recommendation"):
+        # A composer never puts a recommendation back on an attestation: one click would attest a fact (#5396).
+        ask = {k: v for k, v in ask.items() if k != "recommendation"}
+    return ask
 
 
 def _ux_review_of(correlation_key: object, title: object) -> dict[str, Any] | None:

@@ -22,8 +22,9 @@ describe("CasesTicketingSync form standard", () => {
 
   it("gives every field an info bubble in edit mode", () => {
     const fields = SOURCE.match(/<Settings(?:Switch)?Field\b[\s\S]*?>/g) ?? [];
-    // case reopened, record type, priority (one per severity, one in the source), labels, two switches (#5149: no create on)
-    expect(fields.length).toBe(6);
+    // case reopened, record type, priority (one per severity, one in the source), labels, two switches (#5149: no create on),
+    // the lead after a breached SLA (#5410)
+    expect(fields.length).toBe(7);
     for (const field of fields) expect(field).toMatch(/info=\{info\("/);
   });
 
@@ -80,6 +81,18 @@ describe("CasesTicketingSync form standard", () => {
     expect(read).toMatch(/const wideTiles = \(\s*<>\s*\{jiraTarget && dueTile\}/);
     // The eligibility policy group (#4904) is a full-row group of its own, drawn after them.
     expect(grid).toMatch(/\{jiraTarget \? jiraFields\(false, wideTiles\) : wideTiles\}\s*<CasesTicketingPolicy [^>]*\/>\s*<\/SettingsReadGrid>/);
+  });
+
+  it("draws the breached lead as a one-column number field, as Devices seen within (#5418 UX r1 B1)", () => {
+    expect(SOURCE).toMatch(/\{sync\.due_date_from_sla && \([\s\S]*?<SettingsFieldGrid>\s*<SettingsField\s+id=\{`\$\{idPrefix\}-breached-lead`\}/);
+  });
+
+  it("keeps the typed breached lead, states its range and marks it invalid inline instead of clamping (#5418 UX r1 B2)", () => {
+    expect(SOURCE).toMatch(/value=\{leadText\}/);
+    expect(SOURCE).not.toMatch(/value=\{sync\.breached_lead_days\}/);
+    expect(SOURCE).toMatch(/t_i18n\("In business days, \{min\} to \{max\}, after the ticket is opened/);
+    expect(SOURCE).toMatch(/leadInvalid && \(leadLeft \|\| showErrors\)\s*\?\s*t_i18n\("Enter a whole number from \{min\} to \{max\}\."/);
+    expect(SOURCE).toMatch(/onInvalidChange\?\.\(leadInvalid\)/);
   });
 
   it("offers on_reopen off, reopening nothing (#4935)", () => {
