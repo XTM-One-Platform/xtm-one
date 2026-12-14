@@ -830,7 +830,6 @@ SOURCED_FIELDS: dict[str, tuple[str, str, int, tuple[str, ...]]] = {
     "assets": ("assets_exposure", "name", 5000, ("environment", "owner", "products", "group")),
     "asset_groups": ("asset_groups", "name", 500, ("environment", "owner", "products", "description")),
     "primary_assets": ("primary_assets", "name", 200, ("owner", "business_service", "asset_names")),
-    "software": ("software", "product", 500, ("vendor", "cpe", "version")),
 }
 #: Sections where a row of another source with the same name is a second record of the same thing:
 #: added beside it, never skipped; the canonical asset store merges the records (#1178, S3).
@@ -1681,22 +1680,6 @@ async def _read_opencti(
     return result
 
 
-async def pushed_primary_asset_ids(db: AsyncSession) -> set[str]:
-    """The OpenCRQ primary assets the outbound primary-asset syncs created (#5263): XTM One's, never imported."""
-    from sqlalchemy import select
-
-    from app.models.organization_profile import OrganizationContextSync
-
-    rows = await db.execute(
-        select(OrganizationContextSync.outbound_ids).where(
-            OrganizationContextSync.section == "primary_assets",
-            OrganizationContextSync.source == "opencrq",
-            OrganizationContextSync.direction == "outbound",
-        )
-    )
-    return {str(i) for ids in rows.scalars() for i in (ids or {}).values() if i}
-
-
 async def _read_opencrq(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
     """OpenCRQ PRIMARY assets as profile primary asset rows (#1591), every organization of the tenant.
 
@@ -1719,9 +1702,7 @@ async def _read_opencrq(db: AsyncSession, user_id: str, filters: dict[str, Any])
     if err:
         return ReadResult(error=f"OpenCRQ: {err}")
     level = str(filters.get("min_criticality") or "")
-    # #5263: a primary asset an outbound sync created is XTM One's own row, never read back (no echo loop).
-    pushed = await pushed_primary_asset_ids(db)
-    rows = [j for j in (opencrq_primary_asset(a, level) for a in primary if str(a.get("id")) not in pushed) if j]
+    rows = [j for j in (opencrq_primary_asset(a, level) for a in primary) if j]
     rows.sort(key=lambda j: ("critical", "high", "medium", "low").index(j.criticality))
     supporting, err = await _list_assets(base_url, headers, tenant or "")
     superseded = set() if err else {str(a.get("id")) for a in supporting if a.get("id")}
@@ -2363,51 +2344,22 @@ async def _openaev_options(db: AsyncSession, user_id: str, section: str) -> Filt
     return result
 
 
-#: The OpenCRQ lists a primary-asset push writes into (#5263): filter key -> (tRPC procedure, action).
-OPENCRQ_PRIMARY_ASSET_TARGETS: dict[str, tuple[str, str]] = {
-    "organization_id": ("organizations.getOrganizations", "list organizations"),
-    "business_value_category_id": (
-        "businessValueCategories.getBusinessValueCategories",
-        "list business value categories",
-    ),
-}
-
-
-async def _opencrq_options(db: AsyncSession, user_id: str, *, targets: bool = False) -> FilterOptions:
-    """OpenCRQ's levels and tenants; with *targets*, the organizations and business value categories of
-    the default tenant a primary-asset push writes into (#5263), unavailable when the tenant is not one."""
-    from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
+async def _opencrq_options(db: AsyncSession, user_id: str) -> FilterOptions:
+    from app.integrations.providers.opencrq._common import _trpc
     from app.services.inventory.opencrq_primary_assets import _opencrq_connection
 
     result = FilterOptions(options={"min_criticality": [_option(level) for level in OPENCRQ_LEVELS]})
     connection = await _opencrq_connection(db, user_id)
     if isinstance(connection, str):
         result.unavailable["tenant_id"] = "not_connected"
-        if targets:
-            result.unavailable.update(dict.fromkeys(OPENCRQ_PRIMARY_ASSET_TARGETS, "not_connected"))
         return result
     base_url, headers = connection
     tenants, err = await _trpc(base_url, headers, "tenants.getTenants", "list tenants")
     if err:
         logger.warning("Organization import: OpenCRQ tenants unreadable: %s", err)
         result.unavailable["tenant_id"] = "unreadable"
-        if targets:
-            result.unavailable.update(dict.fromkeys(OPENCRQ_PRIMARY_ASSET_TARGETS, "unreadable"))
         return result
     result.options["tenant_id"] = [_option(t["id"], t.get("name")) for t in (tenants or []) if t.get("id")]
-    if not targets:
-        return result
-    tenant, err = await _resolve_tenant(base_url, headers, "")
-    for key, (procedure, action) in OPENCRQ_PRIMARY_ASSET_TARGETS.items():
-        items, err_items = (
-            (None, err) if err else await _trpc(base_url, headers, procedure, action, tenant_id=tenant or "")
-        )
-        if err_items:
-            result.unavailable[key] = "unreadable"
-            continue
-        result.options[key] = [
-            _option(str(i["id"]), i.get("name")) for i in (items or []) if isinstance(i, dict) and i.get("id")
-        ][:1000]
     return result
 
 
@@ -2577,7 +2529,7 @@ async def filter_options(db: AsyncSession, *, user_id: uuid.UUID, section: str, 
             return _snyk_options()
         if source == "sentinelone":
             return _sentinelone_options()
-        options = await _opencrq_options(db, str(user_id), targets=section == "primary_assets")
+        options = await _opencrq_options(db, str(user_id))
         if section == "assets":
             # #4193: OpenCRQ's taxonomy is the profile's own (lower-case ids).
             taxonomy = taxonomy_options(upper=False)
@@ -2625,6 +2577,8 @@ async def preview_import(
         )
         if plan is not None:
             return plan, current.version
+    if section in SOFTWARE_SECTIONS:
+        return await _plan_on_software(db, source, read, sync_id=sync_id), (current.version if current else None)
     base = org_context.parse_profile(org_context.profile_json(current))
     plan = plan_import(base, section, source, read, remove_gone=remove_gone, excluded_ids=excluded_ids, sync_id=sync_id)
     return plan, (current.version if current else None)
@@ -2683,6 +2637,106 @@ async def _plan_on_records(
     )
 
 
+#: Sections whose rows are Software entities (#5261): never a profile row.
+SOFTWARE_SECTIONS: frozenset[str] = frozenset({"software"})
+
+
+def plan_software_import(
+    source: str, read: ReadResult, *, existing: set[tuple[str, str]], organization_id: uuid.UUID, sync_id: str = ""
+) -> ImportPlan:
+    """What importing *read* into the organization's Software entities does (no I/O, #5261).
+
+    A product no Software holds is planned in ``writes`` (a declared software,
+    ``origin`` ``manual``, its source *source*); one already held (same vendor
+    and product, or the product alone for a row with no vendor) is
+    ``unchanged``: the import never takes over a software another source or
+    an administrator owns. Nothing is removed: a declared software leaves by an
+    administrator's delete. *existing* holds the stored ``(vendor, product)``
+    keys (``software_store.software_keys``).
+    """
+    from app.services.inventory.rows import name_key
+
+    plan = ImportPlan(
+        section="software",
+        source=source,
+        source_total=read.total,
+        read=len(read.rows),
+        truncated=read.truncated,
+        error=read.error,
+        sync_id=sync_id[:64],
+        organization_id=organization_id,
+    )
+    held = set(existing)
+    products = {product for _vendor, product in existing}
+    for row in [] if read.error else read.rows:
+        value = row.model_dump(mode="json") if hasattr(row, "model_dump") else dict(row)
+        product = str(value.get("product") or "").strip()
+        if not product:
+            continue
+        vendor = str(value.get("vendor") or "").strip()
+        key = (name_key(vendor), name_key(product))
+        if key in held or (not vendor and key[1] in products):
+            plan.unchanged.append(product)
+            continue
+        held.add(key)
+        products.add(key[1])
+        plan.new.append(product)
+        plan.writes.append(
+            {
+                "vendor": vendor,
+                "product": product,
+                "cpe": str(value.get("cpe") or ""),
+                "version": str(value.get("version") or ""),
+            }
+        )
+    plan.sample = [
+        row.model_dump(mode="json") if hasattr(row, "model_dump") else row for row in read.rows[:SAMPLE_SIZE]
+    ]
+    return plan
+
+
+async def _plan_on_software(db: AsyncSession, source: str, read: ReadResult, *, sync_id: str) -> ImportPlan:
+    """The software plan of an import (#5261); refused until the organization exists."""
+    from app.services.inventory import asset_records as records
+    from app.services.inventory import software_store
+
+    org = await records.ensure_records(db)
+    if org is None:
+        return ImportPlan(
+            section="software",
+            source=source,
+            source_total=read.total,
+            read=len(read.rows),
+            error="save the organization profile first, then import its software",
+        )
+    existing = await software_store.software_keys(db, org)
+    return plan_software_import(source, read, existing=existing, organization_id=org, sync_id=sync_id)
+
+
+async def _apply_software_import(db: AsyncSession, plan: ImportPlan) -> int:
+    """Create the declared software of a software plan (#5261); a key taken since the preview is skipped."""
+    from app.services.inventory import software_store
+
+    assert plan.organization_id is not None  # noqa: S101 - checked by the caller
+    created = 0
+    for write in plan.writes:
+        try:
+            async with db.begin_nested():
+                await software_store.create_software(
+                    db,
+                    plan.organization_id,
+                    vendor=write["vendor"],
+                    product=write["product"],
+                    cpe=write["cpe"],
+                    version=write["version"],
+                    source=plan.source,
+                )
+            created += 1
+        except software_store.SoftwareError as exc:
+            logger.info("Software import of %s: %s skipped: %s", plan.source, write["product"], exc)
+    return created
+
+
 #: Rows one record write statement carries (#2629): a 10,000-row upsert timed out on a large inventory.
 RECORD_WRITE_BATCH = 1000
 
@@ -2698,6 +2752,8 @@ async def apply_record_import(db: AsyncSession, plan: ImportPlan, *, actor: str)
 
     if plan.organization_id is None or plan.error:
         return 0
+    if plan.section in SOFTWARE_SECTIONS:
+        return await _apply_software_import(db, plan)
     origin = f"sync:{plan.sync_id}" if plan.sync_id else "import"
     count = 0
     # #2629: statements small enough for the database's statement timeout on a large inventory.

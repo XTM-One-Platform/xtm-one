@@ -19,14 +19,13 @@ interface PrimaryAsset {
   business_service: string;
   owner: string;
   criticality: "low" | "medium" | "high" | "critical";
+  opencrq_asset_id: string;
   /** The assets and asset groups (by name) it runs on (#11543); absent when none is named. */
   asset_names?: string[];
   /** Where the row came from (#1134): manual, csv, api, agent:<id> or a platform. */
   source?: string;
   external_id?: string;
   sync_id?: string;
-  /** Every source the primary asset merges (#5263): one record per source, served read-only. */
-  sources?: string[];
 }
 
 interface SoftwareEntry {
@@ -784,7 +783,8 @@ export function useDeleteOrganizationSync() {
 /** One source of rows of the profile (#1276): a platform, an agent or partner, a CSV import, the API or a person. */
 export interface OrganizationSource {
   key: string;
-  kind: "platform" | "agent" | "csv" | "api" | "manual";
+  /** No `manual`: the rows a person entered are no source of the table (#5261). */
+  kind: "platform" | "agent" | "csv" | "api";
   display_name: string;
   /** Profile field -> rows of this source. */
   rows: Record<string, number>;

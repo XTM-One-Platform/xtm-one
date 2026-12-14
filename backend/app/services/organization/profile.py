@@ -212,29 +212,34 @@ def is_platform_source(source: str) -> bool:
     return bool(source) and source not in HAND_SOURCES and not source.startswith(AGENT_SOURCE_PREFIX)
 
 
-def _saved_platform_id(data: Any, saved_key: str, platform: str) -> Any:
-    """A row of a profile version saved before #5263 that names its *platform* row by *saved_key*.
+def _legacy_platform_id(data: Any, legacy_key: str, platform: str) -> Any:
+    """A row saved before #1134 with only *legacy_key* reads as a row of *platform* keyed on that id.
 
-    The key is never a field (#5263: a source is ``source`` plus ``external_id``): it is
-    dropped, and a row with no ``source`` and no ``external_id`` reads as the row of
-    *platform* keyed on it, so an old saved version still parses. The store never
-    serves the key.
+    Only a row with no ``source`` at all is such a row: a row a person typed
+    (``manual``, ``csv``, ``api``) or an agent wrote keeps its source and
+    carries *legacy_key* as a link only, so a link set by the OpenCRQ
+    reconcile never hands a typed row to a sync that may remove it (#1473).
     """
-    if not isinstance(data, dict) or saved_key not in data:
+    if not isinstance(data, dict):
+        return data
+    legacy = str(data.get(legacy_key) or "").strip()
+    if not legacy or str(data.get("external_id") or "").strip():
+        return data
+    if str(data.get("source") or "").strip():
         return data
     data = dict(data)
-    saved = str(data.pop(saved_key) or "").strip()
-    if saved and not str(data.get("external_id") or "").strip() and not str(data.get("source") or "").strip():
-        data["external_id"] = saved
-        data["source"] = platform
+    data["external_id"] = legacy
+    data["source"] = platform
     return data
 
 
 class PrimaryAsset(BaseModel):
     """A primary asset; ``source`` / ``external_id`` / ``sync_id`` say where it came from (#1134).
 
-    Every source, OpenCRQ included, is named by ``source`` and ``external_id`` alone (#5263);
-    ``sources`` lists every source holding a record of it.
+    ``opencrq_asset_id`` is the id before #1134, kept readable for one release:
+    a row carrying it with no ``source`` reads as an OpenCRQ row, an OpenCRQ
+    row keeps it equal to ``external_id``, and on a typed row it is the link
+    the OpenCRQ reconcile set, never a change of owner (#1473).
     """
 
     model_config = _Strict
@@ -243,33 +248,18 @@ class PrimaryAsset(BaseModel):
     business_service: str = Field(default="", max_length=200)
     owner: str = Field(default="", max_length=200)
     criticality: Literal["low", "medium", "high", "critical"] = "high"
+    opencrq_asset_id: str = Field(default="", max_length=100)
     #: The ``assets_exposure`` rows (assets or asset groups, by name) this primary asset runs on (#11543).
     asset_names: list[str] = Field(default_factory=list, max_length=200)
     source: str = Field(default="manual", max_length=80)
     external_id: str = Field(default="", max_length=200)
     #: The sync that last wrote the row (empty: typed, a one-off import or an agent).
     sync_id: str = Field(default="", max_length=64)
-    #: Every source holding a record of this primary asset (#5263), served by the store; ignored on a save.
-    sources: list[str] = Field(default_factory=list, max_length=50)
-    #: Each source's id of this primary asset (#5263), ``{source: external_id}``, served by the store so a
-    #: merged row whose lead is a typed record keeps every module id; ignored on a save.
-    external_ids: dict[str, str] = Field(default_factory=dict, max_length=50)
-
-    @property
-    def known_ids(self) -> list[str]:
-        """Every id a source gives this primary asset: its lead record's, then each source's (#5263)."""
-        return [i for i in dict.fromkeys([self.external_id, *self.external_ids.values()]) if i]
-
-    def id_in(self, source: str) -> str:
-        """The id *source* gives this primary asset, or ``""`` when it holds no record of it."""
-        if self.source == source and self.external_id:
-            return self.external_id
-        return self.external_ids.get(source, "")
 
     @model_validator(mode="before")
     @classmethod
-    def _saved_opencrq_id(cls, data: Any) -> Any:
-        return _saved_platform_id(data, "opencrq_asset_id", "opencrq")
+    def _legacy_opencrq(cls, data: Any) -> Any:
+        return _legacy_platform_id(data, "opencrq_asset_id", "opencrq")
 
     @field_validator("asset_names")
     @classmethod
@@ -277,8 +267,10 @@ class PrimaryAsset(BaseModel):
         return [name for name in dict.fromkeys(str(v).strip()[:200] for v in value) if name]
 
     @model_validator(mode="after")
-    def _source_lower(self) -> PrimaryAsset:
+    def _opencrq_id_follows(self) -> PrimaryAsset:
         self.source = self.source.strip().lower() or "manual"
+        if self.source == "opencrq" and self.external_id:
+            self.opencrq_asset_id = self.external_id[:100]
         return self
 
 
@@ -1829,11 +1821,9 @@ async def software_profile(
 
     The software the organization runs is the Software entities of the asset
     store (synced from Intune, Defender, OpenAEV and the SBOMs, or typed by an
-    administrator), plus the profile rows typed before the move that no entity
-    carries (``organization_software_store.matcher_entries``, the CVE matcher's
-    reading). Read-only: the answer is never saved, a writer reads
-    :func:`current_version`. Before the store holds any software the profile
-    rows are answered as they are.
+    administrator; ``organization_software_store.matcher_entries``, the CVE
+    matcher's reading), the one store of its software since #5261. Read-only:
+    the answer is never saved, a writer reads :func:`current_version`.
     """
     from app.services.inventory import software_store
 
@@ -1841,12 +1831,9 @@ async def software_profile(
     if row is None or row.organization_id is None:
         return row, profile
     software = await software_store.matcher_software(db, row.organization_id)
-    if not software:
-        return row, profile
-    typed = [{"vendor": e.vendor, "product": e.product, "cpe": e.cpe, "version": e.version} for e in profile.software]
     # Pure CPU over every software of the store (thousands on a large estate): built in a worker
     # thread so the web event loop keeps serving requests meanwhile.
-    entries = await asyncio.to_thread(_software_entries, software, typed)
+    entries = await asyncio.to_thread(_software_entries, software)
     # model_copy does not validate: the store may hold more software than a typed list may.
     return row, profile.model_copy(update={"software": entries})
 
@@ -1854,31 +1841,23 @@ async def software_profile(
 async def software_count(db: AsyncSession, row: OrganizationProfileRecord | None) -> int:
     """``len(software_profile(db)[1].software)`` for the saved *row*, without hydrating its assets (#3164).
 
-    The software of :func:`software_profile` reads only the typed rows of the
-    version and the Software store: the asset records and the PIR overlay
-    :func:`hydrated_profile` adds never change it, so the count skips them.
+    The software of :func:`software_profile` reads only the Software store: the
+    asset records and the PIR overlay :func:`hydrated_profile` adds never change
+    it, so the count skips them.
     """
     from app.services.inventory import software_store
 
-    if row is None:
+    if row is None or row.organization_id is None:
         return 0
-    # Parsed once per saved version on this worker (#3164): the setup screen reads it on every load.
-    profile = cached_profile(row)
-    if row.organization_id is None:
-        return len(profile.software)
-    if not profile.software:
-        # No typed row to fold in (#3164): one entry per stored software with a product, counted
-        # in the database (the store's vendor and product key is unique), never every row loaded.
-        counted = await software_store.software_with_product_count(db, row.organization_id)
-        if counted is not None:
-            return counted
-    # One entry per vendor and product (#3164): the count reads the two stored keys of each software,
-    # never its rows, versions or OS families (8,012 software rows took 10.6 s cold on ctem.one).
+    # One entry per stored software with a product, counted in the database (#3164: the store's
+    # vendor and product key is unique), never every row loaded.
+    counted = await software_store.software_with_product_count(db, row.organization_id)
+    if counted is not None:
+        return counted
+    # A vendor-less software may fold into its namesake (#3164): the count reads the two stored keys
+    # of each software, never its rows, versions or OS families (8,012 rows took 10.6 s cold on ctem.one).
     keys = await software_store.software_entry_keys(db, row.organization_id)
-    if not keys:
-        return len(profile.software)
-    typed = [{"vendor": e.vendor, "product": e.product} for e in profile.software]
-    return await asyncio.to_thread(software_store.entry_count, keys, typed)
+    return await asyncio.to_thread(software_store.entry_count, keys)
 
 
 async def context_missing_fields(
@@ -1891,7 +1870,7 @@ async def context_missing_fields(
     :func:`hydrated_profile` (up to 5,000 records validated) and the software
     matcher entries it rebuilt on every page load. Same answer: the PIR fields
     are overlaid as :func:`hydrated_profile` does, and ``software`` is filled
-    when a typed row or a Software entity with a product exists (what
+    when a Software entity with a product exists (what
     ``organization_software_store.matcher_entries`` keeps). ``(None, [])``
     when no version is saved.
     """
@@ -1920,8 +1899,8 @@ async def context_missing_fields(
     return row, missing
 
 
-def _software_entries(software: list[dict[str, Any]], typed: list[dict[str, Any]]) -> list[SoftwareEntry]:
-    """The profile's software rows for the store's *software* and the *typed* rows (pure)."""
+def _software_entries(software: list[dict[str, Any]]) -> list[SoftwareEntry]:
+    """The profile's software rows for the store's *software* (pure)."""
     from app.services.inventory import software_store
 
     return [
@@ -1932,7 +1911,7 @@ def _software_entries(software: list[dict[str, Any]], typed: list[dict[str, Any]
             version=entry["version"][:100],
             source="software",
         )
-        for entry in software_store.matcher_entries(software, typed)
+        for entry in software_store.matcher_entries(software)
     ]
 
 
@@ -2319,12 +2298,6 @@ def agent_dump(profile: OrganizationProfile) -> dict[str, Any]:
     for pa_row in dumped.get("primary_assets") or []:
         if not pa_row.get("asset_names"):
             pa_row.pop("asset_names", None)
-        # #5263: one source that is the row's own says nothing more than its provenance.
-        if pa_row.get("sources") in ([], [pa_row.get("source") or "manual"]):
-            pa_row.pop("sources", None)
-        own = {pa_row.get("source") or "manual": pa_row.get("external_id")} if pa_row.get("external_id") else {}
-        if pa_row.get("external_ids") in ({}, own):
-            pa_row.pop("external_ids", None)
     for entry in dumped.get("software") or []:
         if not entry.get("version"):
             entry.pop("version", None)

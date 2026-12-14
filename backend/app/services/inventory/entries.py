@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""The primary assets, software rows and shipped products of the inventory, in their own table (#5251 S4b).
+"""The primary assets and shipped products of the inventory, in their own table (#5251 S4b).
+
+The software is no entry since #5261: the Software entities (``software_store``) are its one
+store, and ``s5261soft01`` moved the rows of kind ``software`` there.
 
 The organization profile (``services/organization/profile.py``) held these three
 lists in its JSON. They belong to the inventory: ``models/inventory_entries.py``
@@ -10,11 +13,6 @@ reader of ``profile.primary_assets``, ``profile.software`` and
 profile when it is read (:func:`stored_lists`, joined to the settings fields by
 ``services/domain_settings.attach``) and a profile save writes them back
 (:func:`write_from_profile`); the profile JSON no longer stores them.
-
-Since #5263 S2 the primary assets are inventory entities with one record per source
-(``services/inventory/primary_asset_store.py``): this module routes the ``primary_assets``
-field there and no longer reads or writes ``inventory_entries`` rows of kind ``primary_asset``.
-``ENTRY_KINDS`` keeps the kind: it is the contract of the #5251 migration.
 """
 
 import logging
@@ -31,20 +29,17 @@ from app.models.inventory_entries import InventoryEntry
 logger = logging.getLogger(__name__)
 
 #: The profile list of each entry kind, and the key its name is read from.
-#: ``alembic/versions/s5251domset01_*`` moves the same.
+#: ``alembic/versions/s5251domset01_*`` moved the same, and ``software`` (gone since #5261).
 ENTRY_KINDS: dict[str, tuple[str, str]] = {
     "primary_assets": ("primary_asset", "name"),
-    "software": ("software", "product"),
     "shipped_products": ("shipped_product", "product"),
 }
 
-#: The profile fields the inventory table holds (the keys a stored profile JSON no longer carries).
-ENTRY_FIELDS: frozenset[str] = frozenset(ENTRY_KINDS)
+#: The profile fields a stored profile JSON never carries: the inventory table's, and ``software``,
+#: read from the Software entities (``organization.profile.software_profile``) and never saved (#5261).
+ENTRY_FIELDS: frozenset[str] = frozenset({*ENTRY_KINDS, "software"})
 
-#: The profile field whose rows the entity store holds (#5263 S2), never this table.
-STORE_FIELD = "primary_assets"
-
-_FIELD_OF_KIND: dict[str, str] = {kind: field for field, (kind, _name) in ENTRY_KINDS.items() if field != STORE_FIELD}
+_FIELD_OF_KIND: dict[str, str] = {kind: field for field, (kind, _name) in ENTRY_KINDS.items()}
 
 
 async def stored_lists(db: Any, organization_id: object) -> dict[str, list[dict[str, Any]]]:
@@ -73,11 +68,6 @@ async def stored_lists(db: Any, organization_id: object) -> dict[str, list[dict[
         field = _FIELD_OF_KIND.get(str(kind))
         if field is not None and isinstance(data, Mapping):
             held.setdefault(field, []).append(dict(data))
-    from app.services.inventory.primary_asset_store import stored_rows
-
-    primary_assets = await stored_rows(db, organization_id)
-    if primary_assets is not None:
-        held[STORE_FIELD] = primary_assets
     return held
 
 
@@ -102,12 +92,6 @@ async def write_from_profile(db: AsyncSession, organization_id: uuid.UUID, profi
     for field in present:
         rows = [dict(row) for row in dumped.get(field) or [] if isinstance(row, Mapping)]
         if stored.get(field, []) == rows:
-            continue
-        if field == STORE_FIELD:
-            from app.services.inventory.primary_asset_store import write_rows
-
-            if await write_rows(db, organization_id, rows):
-                changed.append(field)
             continue
         kind = ENTRY_KINDS[field][0]
         await db.execute(
