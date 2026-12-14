@@ -1970,24 +1970,62 @@ def passive_exposure_max_age_days() -> int:
     return max(0, int(getattr(settings, "ctem_passive_exposure_max_age_days", 7)))
 
 
-def passive_exposure_reason(observed: datetime | None, now: datetime, max_age_days: int) -> str | None:
-    """Why a passive exposure read proves nothing (#4303), or ``None`` when it is recent enough (pure).
+def passive_exposure_reason(
+    observed: datetime | None, now: datetime, max_age_days: int, *, passing: bool = False
+) -> str | None:
+    """Why a passive read proves nothing (#4303, #5508), or ``None`` when it is recent enough (pure).
 
-    A passive source (a cached banner) is only as fresh as its own observation: with no
-    observation date, or one older than *max_age_days*, the read is stored not conclusive.
+    A passive source (a cached banner, an inventory sync, a telemetry query) is only as fresh
+    as its own observation: with no observation date, or one older than *max_age_days*, the
+    read is stored not conclusive. *passing*: the read says the exposure is gone (#5508).
     """
+    what = "passive read" if passing else "passive exposure read"
+    proof = (
+        "an active check of the host proves the exposure gone"
+        if passing
+        else "an active scan of the host proves the exposure"
+    )
     if observed is None:
-        return (
-            "passive exposure read with no source observation date (observed_at): recorded as not conclusive; "
-            "an active scan of the host proves the exposure"
-        )
+        return f"{what} with no source observation date (observed_at): recorded as not conclusive; {proof}"
     age = now - observed
     if age <= timedelta(days=max_age_days):
         return None
     return (
-        f"passive exposure read observed {age.days} days ago, older than the {max_age_days}-day bound: "
-        "recorded as not conclusive; an active scan of the host proves the exposure"
+        f"{what} observed {age.days} days ago, older than the {max_age_days}-day bound: "
+        f"recorded as not conclusive; {proof}"
     )
+
+
+#: Words of a validation's provider, kind or reference that name an inventory or telemetry read (#5508):
+#: an EDR inventory sync, an advanced-hunting or vulnerability-management query, a connector sync.
+#: Such a read never ran against the host, so it is passive whatever the writer said.
+PASSIVE_READ_MARKERS: tuple[str, ...] = ("inventory", "telemetry", "hunting", "tvm")
+PASSIVE_READ_TOKENS: frozenset[str] = frozenset({"sync", "synced", "kql"})
+#: An ISO 8601 date and time inside a reference (#5508), e.g. ``inventory-edr-sync-2026-12-14T06:46:30Z``.
+_REF_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?")
+
+
+def passive_read_marker(provider: str | None, kind: str | None, ref: str | None) -> str | None:
+    """The inventory or telemetry word a validation's provider, kind or reference carries (#5508), else ``None``."""
+    text = f"{provider or ''} {kind or ''} {ref or ''}".lower()
+    for word in PASSIVE_READ_MARKERS:
+        if word in text:
+            return word
+    for token in re.split(r"[^a-z0-9]+", text):
+        if token in PASSIVE_READ_TOKENS:
+            return token
+    return None
+
+
+def observed_at_from_ref(ref: str | None) -> datetime | None:
+    """The ISO 8601 date and time a reference carries (#5508), as an aware datetime, else ``None`` (pure)."""
+    found = _REF_TIMESTAMP.search(ref or "")
+    if found is None:
+        return None
+    try:
+        return parse_observed_at(found.group(0))
+    except rules.CaseRuleError:
+        return None
 
 
 #: The most running versions one validation keeps (#2980), the cap of a signal's fix facts.
@@ -2133,6 +2171,10 @@ async def record_validation(
     than ``CTEM_PASSIVE_EXPOSURE_MAX_AGE_DAYS``, is stored ``conclusive: false`` with its
     ``not_conclusive_reason``, whatever the writer said: a cached banner never re-confirms an
     exposure. Its state effect is unchanged (a failed entry still reopens a resolved case).
+    #5508: the same bound holds for a passive pass (``passed`` / ``not_exposed``), stored
+    inconclusive so the case keeps its state; an ``active`` entry whose provider, kind or ref
+    names an inventory or telemetry read is stored ``passive`` with ``source_mode_corrected``;
+    with no ``observed_at``, an ISO 8601 time in the ref is taken (``observed_at_derived``).
 
     A pass that moves an open case into ``resolved`` or ``mitigated_watching`` closes
     it as a person's close does (#3337): its open ``ctem:`` items and armed timers are
@@ -2236,6 +2278,18 @@ async def record_validation(
     observed = parse_observed_at(observed_at)
     if observed is not None and observed > now + OBSERVED_AT_SKEW:
         raise rules.CaseRuleError("observed_at is in the future: give the source's own observation time")
+    derived = observed_at_from_ref(entry["ref"]) if observed is None else None
+    if derived is not None and derived <= now + OBSERVED_AT_SKEW:
+        # #5508: the reference names the source's own time; it is the observation date.
+        observed = derived
+        entry["observed_at_derived"] = "ref"
+    if mode == ACTIVE_SOURCE and (marker := passive_read_marker(entry["provider"], entry["kind"], entry["ref"])):
+        # #5508: an inventory or telemetry read never ran against the host: it is passive.
+        mode = PASSIVE_SOURCE
+        entry["source_mode_corrected"] = (
+            f"recorded passive, not active: the provider, kind or reference names a {marker} read; "
+            "active needs the run of an injector, scan or simulation"
+        )
     if mode:
         entry["source_mode"] = mode
     if observed is not None:
@@ -2246,13 +2300,15 @@ async def record_validation(
             "answered": control.get("answered") if isinstance(control.get("answered"), bool) else None,
             "source": str(control.get("source") or "profile")[:40],
         }
+    passing = result in rules.PASSING_RESULTS
     stale_reason = (
-        passive_exposure_reason(observed, now, passive_exposure_max_age_days())
-        if evidence_type == EXPOSURE_EVIDENCE and mode == PASSIVE_SOURCE
+        passive_exposure_reason(observed, now, passive_exposure_max_age_days(), passing=passing)
+        if mode == PASSIVE_SOURCE and (evidence_type == EXPOSURE_EVIDENCE or passing)
         else None
     )
     if stale_reason:
-        # A stale or undated passive read proves nothing, whatever the writer said (#4303).
+        # A stale or undated passive read proves nothing, whatever the writer said (#4303),
+        # and a passing one never resolves the case (#5508).
         conclusive = False
         entry["not_conclusive_reason"] = stale_reason[:300]
     if (case.remediation_kind or "") in VERSION_REMEDIATIONS:
@@ -2292,7 +2348,11 @@ async def record_validation(
     if mode or observed is not None:
         # The source of the evidence, named in the history with its validation (#4303).
         seen = f", observed {entry['observed_at']}" if observed is not None else ", no observation date"
+        if entry.get("observed_at_derived"):
+            seen += " (read from the reference)"
         reasons.append(f"source {mode or 'unstated'}{seen}")
+    if entry.get("source_mode_corrected"):
+        reasons.append(entry["source_mode_corrected"])
     if stale_reason:
         reasons.append(stale_reason)
     reason_text = "; ".join(r for r in reasons if r)
