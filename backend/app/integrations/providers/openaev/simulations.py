@@ -1449,10 +1449,22 @@ def register(
         resp, err = await _api(base_url, headers, "get", path, "read launch window")
         return resp.json() if not err and resp is not None else None
 
-    async def _declare_window(sim_id: str, requested_id: str, launched_id: str, sample: list[str]) -> None:
-        """#3620: declare the run's window (``ctem_case.validation_started``); never fails the launch."""
+    async def _declare_window(
+        sim_id: str,
+        requested_id: str,
+        launched_id: str,
+        sample: list[str],
+        case_id: str = "",
+        approved: list[str] | None = None,
+    ) -> str:
+        """#3620: declare the run's window (``ctem_case.validation_started``); never fails the launch.
+
+        #5529: a case launch passes its case and the approved inject set; the answer is the sentence the
+        launch note carries when no played set could be recorded, else empty.
+        """
         from app.services import ctem_validation_window
 
+        notes: list[str] = []
         await ctem_validation_window.declare(
             _read_json,
             simulation_id=sim_id,
@@ -1460,7 +1472,11 @@ def register(
             launched_scenario_id=launched_id,
             sample_asset_ids=sample,
             platform_url=aev_ui_url(base_url, "exercise", sim_id),
+            case_id=case_id,
+            approved_inject_ids=approved,
+            notes=notes,
         )
+        return " ".join(notes)
 
     async def _case_of_scenario(scenario_id: str) -> tuple[str, str]:
         """#4934: ``(case id, refusal)`` of a sample launch without ``case_id`` on a case's scenario.
@@ -1534,6 +1550,7 @@ def register(
             redisable: list[str] = []
             delays: dict[str, int] = {}
             expected: dict[str, bool] = {}
+            approved: list[str] | None = None
             if case_ref:
                 from app.services.ctem_copy_simulation import approved_injects, filed_activations
 
@@ -1617,11 +1634,15 @@ def register(
                 if isinstance(sim, dict):
                     name = name or sim.get("exercise_name")
                     status = status or sim.get("exercise_status")
-            await _declare_window(str(sim_id), requested_id, launched_id, sample)
-            return prefix + (
-                f"Launched scenario {scenario_id}. Running simulation created: "
-                f"{name or '(name not read)'} (id: {sim_id}, status: "
-                f"{status or 'not read'})."
+            unrecorded = await _declare_window(str(sim_id), requested_id, launched_id, sample, case_ref, approved)
+            return (
+                prefix
+                + (
+                    f"Launched scenario {scenario_id}. Running simulation created: "
+                    f"{name or '(name not read)'} (id: {sim_id}, status: "
+                    f"{status or 'not read'})."
+                )
+                + (f"\n{unrecorded}" if unrecorded else "")
             )
 
         if action == "schedule_recurrence":

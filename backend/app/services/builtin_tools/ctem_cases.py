@@ -1627,8 +1627,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     # #5432: the techniques of the launch this validation refers to (its simulation id).
                     partial = scenario_mod.partial_validation(history_before, ref)
                 if partial is not None:
-                    played = f"partial scenario: {partial['played']} of {partial['total']} techniques played"
-                    generated.append((f"{played}; not tested", partial["ids"]))
+                    played = (
+                        f"partial scenario: {partial['played']} of {partial['total']} techniques played; not tested"
+                        if partial["played"] is not None
+                        # #5529: the played set is unknown: never the scenario's playability as a played count.
+                        else f"partial scenario: played set unknown of {partial['total']} techniques; not playable"
+                    )
+                    generated.append((played, partial["ids"]))
                     if partial["conclusive"] is False and result in rules.PASSING_RESULTS:
                         conclusive = False
                 if checked is not None and checked["answered"] is False:

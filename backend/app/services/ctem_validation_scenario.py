@@ -1102,6 +1102,9 @@ def partial_validation(events: list[Any], ref: str | None = None) -> dict[str, A
     playable scenario played one technique. Without a launch record the note says the played set is
     unknown. ``None`` when the launch played every technique of the scenario (or, with no launch record,
     when the scenario plays every technique).
+
+    #5529: with the played set unknown, *played* is ``None`` and the note reads as unknown coverage (what
+    the scenario could play), never a played count: the scenario's playability is not what a launch ran.
     """
     found = scenario_of(events)
     if found is None or found.get("techniques_total") is None:
@@ -1113,15 +1116,15 @@ def partial_validation(events: list[Any], ref: str | None = None) -> dict[str, A
         return None
     gap = untested(found)
     note = (
-        "partial scenario: played set unknown (the launch recorded no injects); the scenario plays "
-        f"{found.get('techniques_playable')} of {found.get('techniques_total')} techniques; "
+        "partial scenario: played set unknown (the launch recorded no injects), coverage unknown; the scenario "
+        f"could play {found.get('techniques_playable')} of {found.get('techniques_total')} techniques; "
     )
-    note += f"not tested: {gap['text'] or gap['count']}."
+    note += f"not playable: {gap['text'] or gap['count']}."
     return {
         "note": note,
         "ids": gap["ids"],
         "conclusive": None if not gap["emulable"] else False,
-        "played": found.get("techniques_playable"),
+        "played": None,
         "total": found.get("techniques_total"),
     }
 
