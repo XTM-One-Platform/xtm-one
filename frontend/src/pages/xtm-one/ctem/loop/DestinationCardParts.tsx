@@ -58,7 +58,8 @@ function RunBars({ values, tone, testId }: { values: number[]; tone: string; tes
  * A KPI tile: the figure (compact, its exact value on hover: UX r1 B4 on #5279), its short label, an optional
  * explanation and the bars of the last runs. `value` null draws a dash. The "i" sits after the figure, never in the
  * label row, so a label keeps its whole width at 1728 (UX r1 B1 on #5516: "Withdrawn" was cut to make room); the
- * explanation names the bars only when the tile draws them, two runs or more (UX r1 B2 on #5516).
+ * explanation names the bars only when the tile draws them, two runs or more (UX r1 B2 on #5516). The figure row wraps,
+ * so a wide localized figure moves the "i" to the next line instead of past the tile's padding (UX r2 B3 on #5516).
  */
 export function StatTile({
   label,
@@ -87,8 +88,9 @@ export function StatTile({
     <div className={cn("flex min-w-0 flex-col gap-1 px-2.5 py-2", FACT_TILE_CLASS)} data-testid={testId} data-tone={tone}>
       {/* A cut label is named whole by the design system tooltip, never a native title (lab self-check on #5279: fr 81/63 px at 1728). */}
       <TruncatedText text={label} className="content-caption text-default-secondary" />
-      <div className="flex min-w-0 items-center gap-1">
-        <span className={cn("title-xs", tone === "error" && "text-feedback-error-primary")} data-testid={testId ? `${testId}-value` : undefined}>
+      {/* The row wraps: a wide compact figure (es "48,4 mil") moves the "i" under it, never past the tile (UX r2 B3 on #5516). */}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1">
+        <span className={cn("title-xs whitespace-nowrap", tone === "error" && "text-feedback-error-primary")} data-testid={testId ? `${testId}-value` : undefined}>
           {value === null ? "-" : <CompactFigure exact={n.exactCount(value)}>{n.count(value)}</CompactFigure>}
         </span>
         {tip && <InfoTip content={tip} label={infoLabel ?? label} className="[&_svg]:size-3.5" />}
