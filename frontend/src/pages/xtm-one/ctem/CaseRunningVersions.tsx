@@ -70,7 +70,6 @@ export function versionSourceName(raw: string | null | undefined): string {
   // A row served without its source never breaks the page (#3316).
   if (!raw) return "Unknown";
   if (raw.startsWith("agent:")) return "Agent";
-  // A module under a pre-rename key (openbas, opengrc) reads under its current name (#1357).
   const source = pivotModuleOf(raw) ?? raw;
   return CTEM_PRODUCT_INFO[source]?.name ?? INTEGRATION_PROVIDER_NAMES[source] ?? SOURCE_GLYPHS[source]?.label ?? source;
 }
