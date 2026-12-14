@@ -223,7 +223,7 @@ async def _locked_trigger_context(
         await db.execute(
             select(AssignmentRun.trigger_context)
             .where(AssignmentRun.id == run_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             .execution_options(autoflush=False)
         )
     ).scalars().all()

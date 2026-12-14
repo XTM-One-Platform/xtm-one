@@ -2450,7 +2450,7 @@ async def _locked_run(db, run_id: uuid.UUID):
         await db.execute(
             select(AssignmentRun)
             .where(AssignmentRun.id == run_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             # Or the identity map returns the copy loaded before the lock,
             # which a body naming the same run twice hits on its second pass.
             .execution_options(populate_existing=True)
@@ -3119,7 +3119,7 @@ async def answer_paused_run(
     result = await db.execute(
         select(AssignmentRun)
         .where(AssignmentRun.id == run_id)
-        .with_for_update()
+        .with_for_update(key_share=True)
     )
     run = result.scalar_one_or_none()
     if not run:
@@ -3272,7 +3272,7 @@ async def dismiss_run(
     result = await db.execute(
         select(AssignmentRun)
         .where(AssignmentRun.id == parse_path_id(run_id, not_found_detail="Run not found"))
-        .with_for_update()
+        .with_for_update(key_share=True)
     )
     run = result.scalar_one_or_none()
     if not run:

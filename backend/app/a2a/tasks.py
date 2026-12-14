@@ -1600,7 +1600,7 @@ async def _hand_back(task_id: uuid.UUID, run_id: uuid.UUID, checkpoint: Any, *, 
             # The task row before the run row, as every writer of the pair.
             await db.execute(select(A2ATask).where(A2ATask.id == task_id).with_for_update())
             run = (
-                await db.execute(select(AssignmentRun).where(AssignmentRun.id == run_id).with_for_update())
+                await db.execute(select(AssignmentRun).where(AssignmentRun.id == run_id).with_for_update(key_share=True))
             ).scalar_one_or_none()
             if run is None or run.status != "running":
                 return False

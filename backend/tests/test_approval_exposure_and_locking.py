@@ -199,7 +199,9 @@ def test_the_pause_is_read_under_a_row_lock(endpoint):
 
     source = inspect.getsource(getattr(mod, endpoint))
 
-    assert ".with_for_update()" in source or any(h in source for h in _LOCK_HELPERS), (
+    # Any row lock form counts: the run row is locked FOR NO KEY UPDATE
+    # (key_share=True) so FK inserts on file_attachments never wait on it.
+    assert ".with_for_update(" in source or any(h in source for h in _LOCK_HELPERS), (
         f"{endpoint} must lock the run row before deciding its status"
     )
 
