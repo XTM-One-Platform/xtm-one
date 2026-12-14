@@ -70,8 +70,10 @@ test.describe.serial('Integrations — CRUD', () => {
   });
 
   test('should select an enabled API-key provider and advance to the config step', async ({ page }) => {
-    await page.goto('/integrations/new');
+    // From the catalog itself: the redirect from /integrations/new has its own
+    // test above, and chaining it here made the card wait flaky (#5373).
     const intPage = new IntegrationPage(page);
+    await intPage.gotoCatalog();
 
     await intPage.selectProvider(providerDisplayName);
 
@@ -80,8 +82,8 @@ test.describe.serial('Integrations — CRUD', () => {
   });
 
   test('should create an enabled API-key integration with a fake API key', async ({ page }) => {
-    await page.goto('/integrations/new');
     const intPage = new IntegrationPage(page);
+    await intPage.gotoCatalog();
 
     await intPage.selectProvider(providerDisplayName);
     await intPage.fillName(integrationName);

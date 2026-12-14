@@ -1372,6 +1372,8 @@ async def get_ctem_case(
     body["detection_rules"] = view_of.detection_rules_of(gaps)
     # The techniques a simulated attack ran undetected, still unanswered: a why-now reason of the header (#5284).
     body["detection_gaps_open"] = view_of.open_detection_gap_count(gaps)
+    # The decisive PIR of the relevance panel, named, its empty policy fields flagged (#5355).
+    await view_of.with_scoping_pir(db, body)
     # Its place in the catch-up backlog, or its spent asks (#2811): what the loop waits on.
     async with view_of.timed("catch-up"):
         await case_routing.with_catch_up(db, [body])
