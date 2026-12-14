@@ -1,0 +1,191 @@
+import { test, expect, type Page } from '@playwright/test';
+import { ok, platformConfig, requireScriptedServer, withAdmin } from './helpers';
+import { marker, ScriptedModel, SCRIPTED_MODEL, SCRIPTED_PROVIDER } from './scripted-llm/client';
+import { ChatPage } from './model/chat.page';
+
+/**
+ * A tab return always reconciles the panel with the server (#5534).
+ *
+ * While the tab is hidden, the panel's own send stream (`POST
+ * /web/chat/messages`, SSE) goes half-open: no more bytes, no end, no error,
+ * what a dropped connection, a proxy cut or a frozen tab leaves. Before
+ * @filigran/chatbot 15.0.0 the turn then showed "running" forever on return
+ * and only a full reload showed the answer. On return the panel now hands the
+ * stream over to the conversation's event stream:
+ *
+ * - A: the turn ended while hidden: its answer is shown, no reload;
+ * - B: the turn still runs on return: it is followed live to its answer.
+ *
+ * The tab is hidden by emulation (`document.visibilityState` and a
+ * `visibilitychange` event) for longer than the package's 15 s threshold; the
+ * half-open stream is the page's own `fetch` withholding every byte of the
+ * send's body from the moment the tab hides. The twin unit tests live in the
+ * package (ChatPanelTabReturn.test.tsx, "half-open").
+ */
+
+const WEB_SESSIONS = '/api/v1/web/chat/sessions';
+const MESSAGES_PATH = '/api/v1/web/chat/messages';
+/** Past the package's EVENTS_HIDDEN_STALE_MS (15 s). */
+const HIDDEN_MS = 20_000;
+
+const conversations: string[] = [];
+const agents: string[] = [];
+
+/** Emulated visibility, and a send stream that goes half-open once the tab hides. */
+async function halfOpenWhileHidden(page: Page): Promise<void> {
+  await page.addInitScript((messagesPath) => {
+    const w = window as unknown as { __tabHidden: boolean; __sendCut: boolean };
+    w.__tabHidden = false;
+    w.__sendCut = false;
+    Object.defineProperty(Document.prototype, 'visibilityState', {
+      configurable: true,
+      get: () => (w.__tabHidden ? 'hidden' : 'visible'),
+    });
+    Object.defineProperty(Document.prototype, 'hidden', {
+      configurable: true,
+      get: () => w.__tabHidden,
+    });
+    const never = () => new Promise<void>(() => undefined);
+    const realFetch = window.fetch.bind(window);
+    window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : null;
+      const url = new URL(request ? request.url : String(input), window.location.href);
+      const method = (init?.method ?? request?.method ?? 'GET').toUpperCase();
+      const response = await realFetch(input, init);
+      if (method !== 'POST' || url.pathname !== messagesPath || !response.body) return response;
+      const reader = response.body.getReader();
+      const body = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          if (w.__sendCut) return never();
+          const { done, value } = await reader.read();
+          if (w.__sendCut) return never();
+          if (done) controller.close();
+          else controller.enqueue(value);
+        },
+      });
+      return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+    };
+  }, MESSAGES_PATH);
+}
+
+async function setHidden(page: Page, hidden: boolean): Promise<void> {
+  await page.evaluate((h) => {
+    const w = window as unknown as { __tabHidden: boolean; __sendCut: boolean };
+    w.__tabHidden = h;
+    if (h) w.__sendCut = true;
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+}
+
+async function createAgent(name: string): Promise<string> {
+  return withAdmin(async (apiCtx, headers) => {
+    const resp = await ok(
+      await apiCtx.post('/api/v1/agents', {
+        headers,
+        data: {
+          name,
+          persona: 'You follow the script.',
+          llm_provider: SCRIPTED_PROVIDER,
+          llm_model: SCRIPTED_MODEL,
+          builtin_tool_ids: ['web'],
+        },
+      }),
+      'create agent',
+    );
+    const id = (await resp.json()).id as string;
+    agents.push(id);
+    return id;
+  });
+}
+
+/** Open a new chat with *agentId* and send *text*. */
+async function startConversation(page: Page, agentId: string, agentName: string, text: string): Promise<void> {
+  const chat = new ChatPage(page);
+  const created = page.waitForResponse(
+    (r) => r.request().method() === 'POST' && new URL(r.url()).pathname === WEB_SESSIONS,
+  );
+  await page.goto(`/chat?agent=${agentId}`);
+  await chat.waitForComposer();
+  await chat.waitForAgent(agentName);
+  await chat.send(text);
+  conversations.push(((await (await created).json()) as { conversation_id: string }).conversation_id);
+}
+
+const stopButton = (page: Page) =>
+  page.getByTestId('filigran-chat-composer').getByRole('button', { name: 'Stop generating', exact: true });
+
+test.describe.serial('Chat - a tab return shows the turn as the server has it', () => {
+  test.describe.configure({ timeout: 180_000 });
+
+  let scripted: ScriptedModel;
+  let skipWhy = '';
+  let agentId = '';
+  let agentName = '';
+
+  test.beforeAll(async () => {
+    skipWhy = await requireScriptedServer();
+    if (!skipWhy && (await platformConfig()).chat_enabled === false) {
+      skipWhy = 'chat is not enabled on this deployment; the send would answer 403.';
+    }
+    if (skipWhy) return;
+    scripted = await ScriptedModel.connect();
+    agentName = `E2E tab return ${Date.now()}`;
+    agentId = await createAgent(agentName);
+  });
+
+  test.afterAll(async () => {
+    await withAdmin(async (apiCtx, headers) => {
+      for (const id of conversations) await apiCtx.delete(`/api/v1/chat/conversations/${id}`, { headers });
+      for (const id of agents) await apiCtx.delete(`/api/v1/agents/${id}`, { headers });
+    }).catch(() => undefined);
+    await scripted?.dispose();
+  });
+
+  test('A: the turn ends while the tab is hidden, its answer shows on return without a reload', async ({ page }) => {
+    test.skip(!!skipWhy, skipWhy);
+    const mark = marker('tab-ended');
+    await scripted.arm(mark, [
+      { tool: 'wait', arguments: { duration: 5, reason: 'e2e short turn' } },
+      { text: `Answered while hidden ${mark}` },
+    ]);
+    await halfOpenWhileHidden(page);
+    const chat = new ChatPage(page);
+    await startConversation(page, agentId, agentName, `${mark} go`);
+    await expect(stopButton(page)).toBeVisible({ timeout: 30_000 });
+
+    await setHidden(page, true);
+    await expect.poll(() => scripted.turnsServed(mark), { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
+    await page.waitForTimeout(HIDDEN_MS);
+    await setHidden(page, false);
+
+    await expect(chat.assistantMessages().filter({ hasText: `Answered while hidden ${mark}` })).toHaveCount(1, {
+      timeout: 30_000,
+    });
+    await expect(stopButton(page)).toBeHidden({ timeout: 30_000 });
+  });
+
+  test('B: the turn still runs on return, it is followed live to its answer', async ({ page }) => {
+    test.skip(!!skipWhy, skipWhy);
+    const mark = marker('tab-running');
+    await scripted.arm(mark, [
+      { tool: 'wait', arguments: { duration: 40, reason: 'e2e long turn' } },
+      { text: `Followed to the end ${mark}` },
+    ]);
+    await halfOpenWhileHidden(page);
+    const chat = new ChatPage(page);
+    await startConversation(page, agentId, agentName, `${mark} go`);
+    await expect(stopButton(page)).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => scripted.turnsServed(mark), { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
+
+    await setHidden(page, true);
+    await page.waitForTimeout(HIDDEN_MS);
+    await setHidden(page, false);
+
+    // Still running on return: the live state is kept, then the answer streams in.
+    await expect(stopButton(page)).toBeVisible({ timeout: 15_000 });
+    await expect(chat.assistantMessages().filter({ hasText: `Followed to the end ${mark}` })).toHaveCount(1, {
+      timeout: 90_000,
+    });
+    await expect(stopButton(page)).toBeHidden({ timeout: 30_000 });
+  });
+});
