@@ -3057,13 +3057,39 @@ async def delete_organization_sync(
 ) -> None:
     """Stop and remove a sync (#11913); *rows* says what becomes of the rows it wrote (#1276).
 
-    ``leave`` (the default) keeps them as they are, source and sync stamp included; ``purge``
-    removes only the rows this sync wrote, never a row a person or another source wrote. There is
+    ``purge`` removes only the rows this sync wrote, never a row a person or another source wrote. There is
     no ``release`` any more (#5308): a synced row never turns into a row entered by hand.
+
+    ``leave`` (the default) on an inbound sync of a platform never leaves rows no sync owns (#5395): a
+    repeating sync stops and stays listed with the schedule Once, its rows, filters and stamp kept, so the
+    source stays editable (Edit, Run now, Delete); a Once sync is deleted with its rows only (422 for
+    ``leave``). Any other sync (outbound, the global schedule) is removed, its rows kept as they are.
     """
     from app.services.audit import log_audit
+    from app.services.inventory import sync as osync
 
     row = await _sync_or_404(db, sync_id)
+    owns_rows = row.direction == "inbound" and bool(row.source) and row.section in osync.SYNCABLE_SECTIONS
+    if rows == "leave" and owns_rows:
+        if row.frequency == osync.ONCE:
+            raise HTTPException(
+                status_code=422,
+                detail="A sync that runs once is deleted with its rows (rows=purge): kept, its rows would have no sync.",
+            )
+        row.frequency = osync.ONCE
+        row.next_run_at = None
+        await log_audit(
+            db,
+            user=admin,
+            action="update",
+            entity_type="organization_context_sync",
+            entity_id=row.id,
+            entity_name=f"{row.section} from {row.source}",
+            summary=f"Organization sync of {row.section} stopped, kept as Once with its rows"[:500],
+            details={"rows": rows, "frequency": osync.ONCE},
+        )
+        await db.commit()
+        return
     plan_summary: dict[str, Any] | None = None
     if rows != "leave" and row.source:
         plan_summary = await _save_rows_plan(db, admin, source=row.source, mode=rows, sync=row)
@@ -3091,33 +3117,120 @@ async def delete_organization_sync(
 _ROWS_VERB = {"leave": "kept", "purge": "purged"}
 
 
+#: The purged profile fields the asset records hold (#1543), with the records' section: purged in the records.
+_RECORD_SECTIONS: dict[str, str] = {"assets_exposure": "assets", "asset_groups": "asset_groups"}
+
+
+async def _record_refs(db: AsyncSession, *, source: str, sync: Any = None) -> dict[str, list[tuple[str, str]]]:
+    """Per record-backed field, the ``(source, external_id)`` the purge removes, read in the records (#5395).
+
+    Empty while the records are not imported yet (the profile JSON still holds the lists).
+    """
+    from app.services.inventory import asset_records as records
+    from app.services.inventory import sources as osources
+    from app.services.organizations import get_primary
+
+    primary = await get_primary(db)
+    if primary is None or not await records.is_imported(db, primary.id):
+        return {}
+    fields = osources.sync_fields(sync.section) if sync is not None else tuple(osources.SOURCED_FIELDS)
+    out: dict[str, list[tuple[str, str]]] = {}
+    for attr, section in _RECORD_SECTIONS.items():
+        if attr not in fields:
+            continue
+        refs = await records.purge_refs(
+            db, primary.id, section, osources.source_key(source), sync_id=str(sync.id) if sync is not None else ""
+        )
+        if refs:
+            out[attr] = refs
+    return out
+
+
+def _with_record_counts(plan: dict[str, Any], refs: dict[str, list[tuple[str, str]]] | None) -> dict[str, Any]:
+    """The plan's counts with the record-backed fields counted in the records, past the profile's 5,000 cap."""
+    if refs is None:
+        return plan
+    counts = {k: v for k, v in dict(plan.get("counts") or {}).items() if k not in _RECORD_SECTIONS}
+    counts.update({attr: len(found) for attr, found in refs.items()})
+    return {**plan, "counts": counts, "count": sum(counts.values())}
+
+
 async def _save_rows_plan(
     db: AsyncSession, admin: User, *, source: str, mode: str, sync: Any = None
 ) -> dict[str, Any] | None:
-    """Purge a source's rows (one sync's when *sync* is given) as a new version; the caller commits."""
+    """Purge a source's rows (one sync's when *sync* is given); the caller commits.
+
+    #5395: the asset and group rows are deleted in the records themselves. A plan on the profile (capped at
+    5,000 assets) saved through ``save_version`` removed nothing past the cap, and nothing at all once the
+    stored JSON no longer held the lists: a purge answered and the rows stayed. The other fields (primary
+    assets) are purged as a new version, planned on the profile read after the records purge.
+    """
+    from app.services.inventory import asset_records as records
     from app.services.inventory import sources as osources
 
+    if osources.source_key(source) == osources.HAND_KEY:
+        raise HTTPException(status_code=422, detail="rows entered by hand are never purged; remove them in their table")
+    refs = await _record_refs(db, source=source, sync=sync)
+    removed: dict[str, int] = {}
+    from app.services.organizations import get_primary
+
+    # _record_refs answers rows only for an imported primary organization.
+    primary = await get_primary(db) if refs else None
+    if primary is not None:
+        for attr, found in refs.items():
+            gone = await records.remove_rows(
+                db, primary.id, _RECORD_SECTIONS[attr], found, origin="import", actor=f"purge:{admin.id}"[:120]
+            )
+            removed[attr] = len(gone)
+        # A purge never answers with rows of its source left (#5395, ctem.one 14 Dec 2026: 416 rows announced,
+        # the dialog closed, the row stayed): anything the records still hold fails it, nothing saved.
+        left = await _record_refs(db, source=source, sync=sync)
+        short = {attr: len(found) for attr, found in left.items() if found}
+        if short:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"The purge left {sum(short.values())} of {sum(len(f) for f in refs.values())} rows of "
+                    f"{osources.display_name(osources.source_key(source))}; nothing was removed. Purge again."
+                ),
+            )
     # The asset lists come from the records (#1543): a plan on the stored JSON would re-save stale lists.
     _current, base = await org_context.current_profile(db)
+    fields = osources.sync_fields(sync.section) if sync is not None else tuple(osources.SOURCED_FIELDS)
+    if refs or removed or await _records_imported(db):
+        fields = tuple(f for f in fields if f not in _RECORD_SECTIONS)
     try:
         plan = osources.plan_rows(
             base,
             source=source,
             mode=mode,
             sync_id=str(sync.id) if sync is not None else "",
-            fields=osources.sync_fields(sync.section) if sync is not None else None,
+            fields=fields,
         )
     except osources.SourceRefusedError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
+    summary = plan.as_dict()
+    if removed:
+        counts = {**summary["counts"], **removed}
+        summary = {**summary, "counts": counts, "count": sum(counts.values())}
     if not plan.count or plan.profile is None:
-        return plan.as_dict()
+        return summary
     label = f"sync {sync.section} from {osources.display_name(osources.source_key(source))}" if sync is not None else ""
     sources = {
         attr: {"source": plan.source, "basis": osources.plan_basis(plan, who=admin.email, sync_label=label)}
         for attr in plan.touched
     }
     saved = await org_context.save_version(db, plan.profile, source="import", author_user_id=admin.id, sources=sources)
-    return {**plan.as_dict(), "version": saved.version}
+    return {**summary, "version": saved.version}
+
+
+async def _records_imported(db: AsyncSession) -> bool:
+    """Whether the primary organization's asset rows live in the records (#1543)."""
+    from app.services.inventory import asset_records as records
+    from app.services.organizations import get_primary
+
+    primary = await get_primary(db)
+    return primary is not None and await records.is_imported(db, primary.id)
 
 
 class RowsPlanResponse(BaseModel):
@@ -3150,7 +3263,8 @@ async def preview_organization_sync_rows(
     plan = osources.plan_rows(
         base, source=row.source, mode=mode, sync_id=str(row.id), fields=osources.sync_fields(row.section)
     )
-    return RowsPlanResponse(**plan.as_dict())
+    refs = await _record_refs(db, source=row.source, sync=row) if await _records_imported(db) else None
+    return RowsPlanResponse(**_with_record_counts(plan.as_dict(), refs))
 
 
 class SyncHistoryEntry(BaseModel):
@@ -3225,7 +3339,8 @@ async def preview_organization_source_rows(
         plan = osources.plan_rows(base, source=source, mode=mode)
     except osources.SourceRefusedError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
-    return RowsPlanResponse(**plan.as_dict())
+    refs = await _record_refs(db, source=source) if await _records_imported(db) else None
+    return RowsPlanResponse(**_with_record_counts(plan.as_dict(), refs))
 
 
 class SourceRowsRequest(BaseModel):
@@ -3243,7 +3358,8 @@ async def apply_organization_source_rows(
     from app.services.audit import log_audit
 
     outcome = await _save_rows_plan(db, admin, source=source, mode=body.mode) or {}
-    if outcome.get("version") is not None:
+    # A records-only purge saves no version (#5395): it is audited all the same.
+    if outcome.get("version") is not None or outcome.get("count"):
         await log_audit(
             db,
             user=admin,
