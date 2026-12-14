@@ -24,12 +24,6 @@ Redis holds the hourly lease only. With no active administrator nothing is
 recorded, so the first one is told. A run whose lease cannot be taken (Redis
 unreachable) is skipped, and the next tick asks again.
 
-Upgrade from the earlier version, which remembered the notified findings in Redis
-(:data:`LEGACY_STATE_KEY`): while no row records a notification, each run
-imports that key first - every finding it held counts as notified - so the
-deploy announces nothing the administrators were already told. A run that
-cannot read it notifies nothing.
-
 A notification carries the finding titles only: the listings (names, emails)
 stay on the admin page. A run that finds nothing to notify logs at DEBUG.
 """
@@ -37,7 +31,6 @@ stay on the admin page. A run that finds nothing to notify logs at DEBUG.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
@@ -64,10 +57,6 @@ NOTIFY_INTERVAL_SECONDS = 3600
 #: Severity -> rank of the severities that are notified.
 NOTIFIED_SEVERITIES: Mapping[str, int] = {"critical": 2, "warning": 1}
 LEASE_KEY = "security_audit:notify_lease"
-#: The earlier Redis memory, read once at the upgrade.
-LEGACY_STATE_KEY = "security_audit:notified"
-#: What is left of it after the import, kept for a rollback.
-LEGACY_KEY_RETENTION_SECONDS = 7 * 86400
 NOTIFICATION_SOURCE = "security_audit"
 SOURCE_LABEL = "Security audit"
 AUDIT_PATH = "/settings/security"
@@ -75,28 +64,10 @@ _LISTED_TITLES = 10
 _LINKED_FINDINGS = 20
 #: The runs this process started, referenced until they end.
 _running: set[asyncio.Task] = set()
-#: Whether this process already knows the legacy Redis memory needs no import.
-_legacy_memory_settled = False
 
 
 def _rank(severity: object) -> int:
     return NOTIFIED_SEVERITIES.get(severity, 0) if isinstance(severity, str) else 0
-
-
-def legacy_notified(raw: str | None) -> dict[str, str]:
-    """``{finding id: severity}`` of every finding the earlier Redis memory held; unreadable reads as none."""
-    try:
-        state = json.loads(raw) if raw else {}
-    except ValueError:
-        return {}
-    findings = state.get("findings") if isinstance(state, dict) else None
-    if not isinstance(findings, dict):
-        return {}
-    return {
-        finding_id: entry["severity"]
-        for finding_id, entry in findings.items()
-        if finding_states.valid_finding_id(finding_id) and isinstance(entry, dict) and _rank(entry.get("severity"))
-    }
 
 
 def due_findings(
@@ -161,56 +132,26 @@ async def notify_new_findings_if_due() -> bool:
     except Exception as exc:
         logger.debug("Security audit notification lease not taken: %s", format_exception_message(exc))
         return False
-    task = asyncio.create_task(_notify_logged(redis), name="security-audit-notifications")
+    task = asyncio.create_task(_notify_logged(), name="security-audit-notifications")
     _running.add(task)
     task.add_done_callback(_running.discard)
     return True
 
 
-async def _notify_logged(redis: Any) -> None:
+async def _notify_logged() -> None:
     try:
-        await notify_new_findings(redis)
+        await notify_new_findings()
     except Exception as exc:
         logger.error("Security audit notification error: %s", format_exception_message(exc), exc_info=True)
 
 
-async def import_legacy_memory(db: AsyncSession, redis: Any, *, now: datetime) -> int:
-    """Carry the earlier Redis memory into PostgreSQL while no row records a notification; the count.
-
-    A Redis error propagates: the run then notifies nothing rather than every
-    finding the administrators were already told about. Checked once per
-    process: once the memory holds a row or the import ran, nothing writes the
-    legacy key any more.
-    """
-    global _legacy_memory_settled
-    if _legacy_memory_settled:
-        return 0
-    if not await finding_states.notification_memory_empty(db):
-        _legacy_memory_settled = True
-        return 0
-    notified = legacy_notified(await redis.get(LEGACY_STATE_KEY))
-    if not notified:
-        _legacy_memory_settled = True
-        return 0
-    await finding_states.record_notified(db, notified, now=now, only_if_unset=True)
-    await db.commit()
-    _legacy_memory_settled = True
-    logger.info("Security audit: %d finding(s) notified before the upgrade carried over from Redis", len(notified))
-    try:
-        await redis.expire(LEGACY_STATE_KEY, LEGACY_KEY_RETENTION_SECONDS)
-    except Exception as exc:
-        logger.debug("Security audit: legacy notification memory left as is: %s", format_exception_message(exc))
-    return len(notified)
-
-
-async def notify_new_findings(redis: Any) -> int:
+async def notify_new_findings() -> int:
     """Run the audit and notify every active administrator of the findings due. Returns their count."""
     from app.api.v1.security_audit import build_security_audit_report
 
     async with async_session() as db:
         report = await build_security_audit_report(db)
         now = datetime.now(UTC)
-        await import_legacy_memory(db, redis, now=now)
         # The report shows an escalated dismissal re-opened without writing it;
         # this run records it, so it is notified below and audited once.
         if await finding_states.persist_reopenings(db, report.findings, now=now):
