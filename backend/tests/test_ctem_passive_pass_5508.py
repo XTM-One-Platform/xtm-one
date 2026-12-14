@@ -22,7 +22,18 @@ import pytest
 
 from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_case_loop as loop
+from app.services import ctem_cases_store as store
 from tests.test_ctem_exposure_source_age_4303 import NOW, _case, _Session
+
+
+@pytest.fixture(autouse=True)
+def _no_close_work(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A resolving pass cancels the case's work (#3337): stubbed, the fake session holds no rows."""
+
+    async def _cancel(_db: Any, _case: Any, **_kw: Any) -> int:
+        return 0
+
+    monkeypatch.setattr(store, "cancel_on_close", _cancel)
 
 
 async def _pass(case: Any, session: _Session | None = None, **kwargs: Any) -> dict[str, Any]:
@@ -36,7 +47,8 @@ async def _pass(case: Any, session: _Session | None = None, **kwargs: Any) -> di
     }
     params.update(kwargs)
     await loop.record_validation(session or _Session(), case, **params)  # type: ignore[arg-type]
-    return case.validations[-1]
+    entry: dict[str, Any] = case.validations[-1]
+    return entry
 
 
 @pytest.mark.asyncio
@@ -71,7 +83,9 @@ async def test_a_fresh_passive_pass_still_resolves() -> None:
 async def test_an_inventory_read_labelled_active_is_recorded_passive_and_never_resolves_undated() -> None:
     case = _case()
     session = _Session()
-    entry = await _pass(case, session, ref="advanced-hunting-DeviceTvmSecureConfigurationAssessment", source_mode="active")
+    entry = await _pass(
+        case, session, ref="advanced-hunting-DeviceTvmSecureConfigurationAssessment", source_mode="active"
+    )
     assert entry["source_mode"] == "passive"
     assert "hunting" in entry["source_mode_corrected"]
     assert entry["conclusive"] is False
@@ -116,7 +130,8 @@ async def test_a_simulation_run_stays_active() -> None:
 def test_markers_and_ref_timestamps() -> None:
     assert loop.passive_read_marker("defender", "validation", "kql-query-1") == "kql"
     assert loop.passive_read_marker("openaev", "retest", "scan-42") is None
-    assert loop.observed_at_from_ref("x-2026-12-14T06:46Z").isoformat() == "2026-12-14T06:46:00+00:00"
+    found = loop.observed_at_from_ref("x-2026-12-14T06:46Z")
+    assert found is not None and found.isoformat() == "2026-12-14T06:46:00+00:00"
     assert loop.observed_at_from_ref("no-time-here") is None
 
 

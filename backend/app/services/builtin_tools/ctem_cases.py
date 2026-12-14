@@ -3528,10 +3528,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 "type": "object",
                 "properties": {
                     "case_id": {"type": "string"},
-                    "provider": {
-                        "type": "string",
-                        "description": "Provider key.",
-                    },
+                    "provider": {"type": "string"},
                     "ref": {"type": "string", "description": "Run/simulation id."},
                     "result": {"type": "string", "enum": ["passed", "not_exposed", "failed", "pending"]},
                     "kind": {"type": "string", "description": "retest (default) or validation."},
@@ -3555,11 +3552,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "type": "boolean",
                         "description": ("Proves its claim; stale passive reads never do."),
                     },
-                    "run_order": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "Test order.",
-                    },
+                    "run_order": {"type": "array", "items": {"type": "string"}},
                     "running_versions": {
                         "type": "array",
                         "items": {"type": "object"},
@@ -3573,9 +3566,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "source_mode": {
                         "type": "string",
                         "enum": ["active", "passive"],
-                        "description": "active: an injector, scan or simulation run; inventory or telemetry: passive",
+                        "description": "Inventory/telemetry: passive + observed_at",
                     },
-                    "observed_at": {"type": "string", "description": "Source's own ISO time; passive needs it"},
+                    "observed_at": {"type": "string"},
                     "weakness": {"type": "boolean", "description": "false: check found no weakness; failed refused"},
                 },
                 "required": ["case_id", "provider", "ref", "result"],

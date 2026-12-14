@@ -1986,9 +1986,7 @@ def passive_exposure_reason(
         else "an active scan of the host proves the exposure"
     )
     if observed is None:
-        return (
-            f"{what} with no source observation date (observed_at): recorded as not conclusive; {proof}"
-        )
+        return f"{what} with no source observation date (observed_at): recorded as not conclusive; {proof}"
     age = now - observed
     if age <= timedelta(days=max_age_days):
         return None
@@ -2280,11 +2278,11 @@ async def record_validation(
     observed = parse_observed_at(observed_at)
     if observed is not None and observed > now + OBSERVED_AT_SKEW:
         raise rules.CaseRuleError("observed_at is in the future: give the source's own observation time")
-    if observed is None and (derived := observed_at_from_ref(entry["ref"])) is not None:
+    derived = observed_at_from_ref(entry["ref"]) if observed is None else None
+    if derived is not None and derived <= now + OBSERVED_AT_SKEW:
         # #5508: the reference names the source's own time; it is the observation date.
-        if derived <= now + OBSERVED_AT_SKEW:
-            observed = derived
-            entry["observed_at_derived"] = "ref"
+        observed = derived
+        entry["observed_at_derived"] = "ref"
     if mode == ACTIVE_SOURCE and (marker := passive_read_marker(entry["provider"], entry["kind"], entry["ref"])):
         # #5508: an inventory or telemetry read never ran against the host: it is passive.
         mode = PASSIVE_SOURCE
