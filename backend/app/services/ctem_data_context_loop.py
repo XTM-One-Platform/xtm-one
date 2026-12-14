@@ -18,6 +18,12 @@ Two steps, never one:
 
 No data-security platform connected: :func:`suggest` answers ``no_provider`` and
 records nothing; the case and its manual inputs stay as they are.
+
+The platform reads step 1 itself (#5473): :func:`sweep`, a step of the case sweep
+(``ctem_case_loop.sweep``), suggests for the open cryptography migration cases a person
+owns, as that person (the data-security sources visible to them), and reads them again
+once :data:`REFRESH_SECONDS` have passed; a confirmed case is never read again. Step 2
+stays the owner's alone.
 """
 
 from __future__ import annotations
@@ -32,7 +38,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.ctem_case import CtemCase, CtemCaseEvent
+from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from app.services import ctem_cases as rules
 from app.services import ctem_data_context as dc
 
@@ -201,7 +207,7 @@ async def suggest(
         return {"status": "not_applicable", "reason": f"only a {APPLIES_TO} case prices harvest now, decrypt later"}
     found = list(providers) if providers is not None else await providers_for(db, user_id)
     if not found:
-        return {"status": "no_provider", "reason": "no data-security platform (Microsoft Purview) is connected"}
+        return {"status": "no_provider", "reason": "no data-security source is connected"}
     reads = [await p.read() for p in found]
     read = merge_reads(reads)
     if read.error and not read.stores and not read.labels:
@@ -433,6 +439,101 @@ async def confirm(
         case.risk_expected_loss = loss
         case.risk_currency = currency
     return {"status": "confirmed", "scenario_id": scenario, "inputs": inputs, "groups": confirmed, "priced": priced}
+
+
+# ── Sweep (#5473) ─────────────────────────────────────────────────────
+
+#: How long a recorded read stands before the sweep reads the case again: a week, so a new
+#: classification on a data store reaches an unconfirmed case within the week without one
+#: history line per case per day.
+REFRESH_SECONDS = 7 * 24 * 3600
+#: Most cases one sweep reads; the oldest reads go first.
+SWEEP_BATCH = 25
+#: Most candidate cases one sweep looks at (cases whose owner reads no source are skipped).
+SWEEP_CANDIDATES = 500
+
+
+class _OnceProvider:
+    """A provider read once per sweep: the cases of one owner share the same read."""
+
+    def __init__(self, provider: dc.DataContextProvider) -> None:
+        self.name = getattr(provider, "name", "provider")
+        self._provider = provider
+        self._read: dc.DataContextRead | None = None
+
+    async def read(self, *, limit: int = 500) -> dc.DataContextRead:
+        if self._read is None:
+            self._read = await self._provider.read(limit=limit)
+        return self._read
+
+
+async def sweep(
+    db: AsyncSession,
+    *,
+    vertical: str = "cyber",
+    now: datetime | None = None,
+    batch: int = SWEEP_BATCH,
+    deadline: float | None = None,
+) -> int:
+    """Suggest the data context of the open cryptography migration cases nobody confirmed; the caller commits.
+
+    A case is read as its owner (a person: a team-owned case waits for a person), when it was never
+    read or its newest read is older than :data:`REFRESH_SECONDS`. Each owner's sources are listed
+    and read once per sweep. An owner with no source records nothing, so the page shows nothing.
+    Stops before the next case past *deadline* (a ``time.monotonic()`` value). Answers the reads
+    recorded.
+    """
+    import logging
+    import time
+    from datetime import timedelta
+
+    from sqlalchemy import exists, func, or_
+
+    log = logging.getLogger(__name__)
+    now = now or datetime.now(UTC)
+    event = CtemCaseEvent
+    last_read = (
+        select(func.max(event.at)).where(event.case_id == CtemCase.id, event.kind == EVENT_KIND).scalar_subquery()
+    )
+    confirmed = exists().where(event.case_id == CtemCase.id, event.kind == EVENT_KIND, event.to_value == "confirmed")
+    rows = (
+        (
+            await db.execute(
+                select(CtemCase)
+                .where(
+                    CtemCase.remediation_kind == APPLIES_TO,
+                    CtemCase.vertical == vertical,
+                    CtemCase.state.in_(OPEN_STATES),
+                    CtemCase.demo.is_(False),
+                    CtemCase.owner_user_id.is_not(None),
+                    ~confirmed,
+                    or_(last_read.is_(None), last_read < now - timedelta(seconds=REFRESH_SECONDS)),
+                )
+                .order_by(last_read.asc().nulls_first(), CtemCase.created_at)
+                .limit(SWEEP_CANDIDATES)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    sources: dict[str, list[dc.DataContextProvider]] = {}
+    recorded = 0
+    for case in rows:
+        if recorded >= batch or (deadline is not None and time.monotonic() >= deadline):
+            break
+        owner = str(case.owner_user_id)
+        if owner not in sources:
+            sources[owner] = [_OnceProvider(p) for p in await providers_for(db, owner)]
+        if not sources[owner]:
+            continue
+        try:
+            out = await suggest(db, case, user_id=owner, actor=rules.SYSTEM_ACTOR, providers=sources[owner], now=now)
+        except Exception:
+            log.exception("CTEM data context: the read of case %s failed, the next sweep reads it again", case.id)
+            continue
+        if out.get("status") in ("suggested", "nothing_mapped"):
+            recorded += 1
+    return recorded
 
 
 def view_for(events: Sequence[CtemCaseEvent]) -> dict[str, Any] | None:
