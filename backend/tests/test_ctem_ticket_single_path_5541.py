@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 
+from app.services import ctem_gate_order
 from app.services import ctem_ticket_behaviors as tb
 from app.services import ctem_ticketing as tk
 from app.services import ctem_ticketing_targets as tt
@@ -113,6 +114,31 @@ async def test_move_is_idempotent_and_the_scheduled_pass_never_moves_it_back(
     again = await tk.move_case_ticket(db, case, _profile(), to="infra", by_person=True, now=NOW)  # type: ignore[arg-type]
     assert again.code == "already_linked" and len(wired["adapters"]["infra"].drafts) == 1
     # The asset still routes to the Default, yet the pinned ticket stays with infra, past the damping.
+    later = NOW + tk.MOVE_DAMPING + timedelta(hours=1)
+    await tk.sync_case_routed(db, case, _profile(), create=True, by_person=True, now=later)  # type: ignore[arg-type]
+    assert [tk.ticket_target(t) for t in tk.managed_tickets(case)] == ["infra"]
+    assert len(wired["adapters"]["default"].drafts) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_pin_survives_a_pull_and_a_push_between_two_routing_passes(
+    wired: dict[str, Any],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _no_gate(db: Any, case: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(ctem_gate_order, "waits_on_gate", _no_gate)
+    wired["facts"].append(tt.AssetFacts("hyperv.dev"))
+    db, case = FakeSession(), _case()
+    await tk.sync_case_routed(db, case, _profile(), create=True, by_person=True, now=NOW)  # type: ignore[arg-type]
+    await tk.move_case_ticket(db, case, _profile(), to="infra", by_person=True, now=NOW)  # type: ignore[arg-type]
+    infra = wired["adapters"]["infra"]
+    # The scheduled pull and push rebuild the sync record: the pin and its origin stay on it.
+    await tk.pull_ticket_status(db, case, infra, TicketingSync(), now=NOW, target="infra")  # type: ignore[arg-type]
+    await tk.push_case_state(db, case, infra, TicketingSync(), now=NOW, target="infra")  # type: ignore[arg-type]
+    sync = tk.managed_ticket(case, "infra")["sync"]  # type: ignore[index]
+    assert sync["pinned"] is True and sync["moved_from"] == "DEFAULT-1"
     later = NOW + tk.MOVE_DAMPING + timedelta(hours=1)
     await tk.sync_case_routed(db, case, _profile(), create=True, by_person=True, now=later)  # type: ignore[arg-type]
     assert [tk.ticket_target(t) for t in tk.managed_tickets(case)] == ["infra"]

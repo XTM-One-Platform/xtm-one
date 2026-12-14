@@ -1071,6 +1071,16 @@ def _target_extra(target: str) -> dict[str, str]:
     return {"target": target} if target and target != PROFILE_TICKET_TARGET else {}
 
 
+#: The keys a person's move or adopt (#5541) writes on a sync record, kept by every later pull and push.
+_PIN_KEYS = ("pinned", "moved_from", "adopted_from")
+
+
+def _pin_extra(ticket: dict[str, Any]) -> dict[str, Any]:
+    """The pin of *ticket* (#5541) a rebuilt sync record carries over, so routing never moves it back."""
+    sync = ticket.get("sync") or {}
+    return {key: sync[key] for key in _PIN_KEYS if sync.get(key)}
+
+
 def managed_tickets(case: CtemCase) -> list[dict[str, Any]]:
     """Every ticket the sync manages on *case*, one per target (#5153): the newest of each, oldest target first."""
     seen: dict[str, dict[str, Any]] = {}
@@ -1394,6 +1404,7 @@ async def push_case_state(
                     external_status=linked.external_status,
                     priority=linked.priority,
                     **_target_extra(ticket_target(ticket)),
+                    **_pin_extra(ticket),
                 ),
             )
             await _note_refused_fields(db, case, adapter, linked, now, comment=True)
@@ -1428,6 +1439,7 @@ async def push_case_state(
             priority=remote.priority,
             closed_by_case=bool(wanted) and not reopen,
             **_target_extra(ticket_target(ticket)),
+            **_pin_extra(ticket),
         ),
     )
     await _note_refused_fields(db, case, adapter, remote, now, comment=False)
@@ -1508,6 +1520,7 @@ async def pull_ticket_status(
             # #4935: a reopen ``on_reopen: off`` declined stays declined until a newer failed re-test.
             reopen_declined_at=(ticket.get("sync") or {}).get("reopen_declined_at"),
             **_target_extra(ticket_target(ticket)),
+            **_pin_extra(ticket),
         ),
     )
     outcome.updated = before != remote.status
