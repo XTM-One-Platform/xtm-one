@@ -379,29 +379,18 @@ async def partner_client_ids(db, integration) -> list[str]:
     before it had ever connected, and would make two A2A integrations on the
     same agent show each other's traffic.
 
-    Three sources, and the third only for federation:
+    Two sources:
 
     * **OAuth A2A** — the credentials minted for it, which carry
       ``a2a_integration_id``;
     * **a federated mechanism** (Entra or Google) — its derived identity
-      (:func:`partner_client_id`), under that mechanism's own prefix;
-    * **legacy exposures**, for federation ONLY. An exposure minted by the old
-      explicit toggle carries its own registration, and a federated partner
-      authenticating against that exposure still calls under it, so a Foundry
-      partner predating the integration model would otherwise lose its whole
-      history. Deliberately NOT extended to ``oauth_a2a``: a per-exposure
-      credential was never owned by an OAuth A2A integration — those always
-      carry ``a2a_integration_id`` — so claiming it would report a freshly
-      created partner as already active, exactly the misattribution this
-      function exists to avoid. The residual ambiguity is narrow and inherent
-      to the older shape: on a legacy exposure that ALSO had an OAuth partner,
-      those tasks are attributed here too, because the wire recorded one id for
-      both credential forms.
-    """
-    from sqlalchemy import Text, cast, select
+      (:func:`partner_client_id`), under that mechanism's own prefix.
 
-    from app.models.a2a import A2AExposure
-    from app.models.agent import Agent
+    The per-exposure registration of the old explicit toggle is gone (#5257,
+    no legacy), so no exposure-owned id is attributed to any partner.
+    """
+    from sqlalchemy import select
+
     from app.models.oauth_client import OAuthClient
 
     client_ids: list[str] = list(
@@ -421,28 +410,6 @@ async def partner_client_ids(db, integration) -> list[str]:
     if integration.provider in FEDERATED_A2A_PROVIDERS:
         client_ids.append(partner_client_id(integration.id, integration.provider))
 
-    if integration.provider == ENTRA_A2A_PROVIDER:
-        legacy = (
-            (
-                await db.execute(
-                    select(OAuthClient.client_id)
-                    .join(
-                        A2AExposure,
-                        A2AExposure.id == OAuthClient.a2a_exposure_id,
-                    )
-                    .join(Agent, Agent.id == A2AExposure.agent_id)
-                    .where(
-                        cast(Agent.integration_bindings, Text).contains(
-                            str(integration.id)
-                        )
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-        client_ids.extend(legacy)
-
     return client_ids
 
 
@@ -453,27 +420,23 @@ async def resolve_submitter_providers(
 
     Resolved ONCE, server-side, from what each registration is **owned by** —
     never from what its id looks like. That distinction is the whole reason this
-    exists. Both credential forms mint ``a2a-<random>`` ids, so a shape-based
-    guess is wrong for any federated caller on a legacy exposure, and wrong
-    *differently* on different pages: the same run then reads "Foundry A2A" on
+    exists. A shape-based guess is wrong for a run whose registration is gone,
+    and wrong *differently* on different pages: the same run then reads "Foundry A2A" on
     the integration that claims it and "OAuth A2A" in the agent's own activity
     log. One answer, computed here, is what makes every surface agree.
 
     Four cases, in descending order of certainty:
 
     1. ``a2a_provider`` stamped on the run — the credential form that actually
-       verified, recorded at submission. Exact, and the only exact answer for a
-       legacy registration.
+       verified, recorded at submission. Exact.
     2. A derived federated id (``a2a-entra-…`` / ``a2a-google-…``). Exact:
        nothing else mints those shapes, and the PREFIX names the mechanism —
        which is why the two federated mechanisms do not share one.
     3. A registration owned by an integration (``a2a_integration_id``). Exact —
        that column IS the ownership, so the integration's provider is the answer.
-    4. A per-exposure registration (``a2a_exposure_id``, the old explicit
-       toggle), or one whose row is gone because its exposure was revoked.
-       **Omitted from the result**, and that is the point: a legacy registration
-       genuinely served both credential forms, and no column records which was
-       presented. A key missing here means "unattributable", which callers
+    4. A registration whose row is gone (its integration was deleted, or it
+       was a per-exposure registration removed with #5257). **Omitted from the
+       result**: a key missing here means "unattributable", which callers
        should show as plain external work rather than resolving to a guess.
 
     Two batched queries at most, and none at all when every run is stamped —
