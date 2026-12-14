@@ -1396,6 +1396,30 @@ def register(
                 return "inject_id is required for action 'activation'."
             if enabled is None:
                 return "enabled (true/false) is required for action 'activation'."
+            if enabled and scope == "scenario":
+                from app.services.ctem_copy_simulation import launching_cases
+
+                cases = await launching_cases(parent_id)
+                if cases:
+                    # #5482: activation is persistent scenario state; enabling an inject of a case scenario would
+                    # outlive the approval and run it in every later run with no new gate.
+                    return (
+                        f"Refused: scenario {parent_id} is the validation scenario of CTEM case(s) "
+                        f"{', '.join(cases)}, and an enabled inject stays enabled for every later run. Launch "
+                        "with manage_openaev_scenario action 'launch', case_id and inject_ids: it enables the "
+                        "approved injects for that launch only and restores every activation after it (#5482). "
+                        f"Inject {inject_id} was not changed."
+                    )
+            if enabled:
+                # #5482: an inject retired by 'replace' (#5478) is never enabled again, on any scenario.
+                resp, rerr = await _api(base_url, headers, "get", f"{base}/injects/{inject_id}", "get inject")
+                successor = None if rerr or resp is None else superseded_by(resp.json())
+                if successor:
+                    return (
+                        f"Refused: inject {inject_id} was replaced by {successor[0]} on {successor[1]} (superseded) "
+                        f"and is never enabled again; enable or approve {successor[0]} instead. "
+                        f"Inject {inject_id} was not changed."
+                    )
             _, err = await _api(
                 base_url, headers, "put", f"{base}/injects/{inject_id}/activation",
                 "set inject activation", json={"inject_enabled": enabled},

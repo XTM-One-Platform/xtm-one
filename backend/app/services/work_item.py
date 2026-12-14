@@ -2466,6 +2466,10 @@ async def create_work_item(
         payload = await with_filed_for_version(db, key, payload)
         # A review decision records the threat package it asks a person to approve (#4177).
         payload = await with_filed_for_package(db, key, payload)
+        # A validation gate records its scenario's inject activations, the state its launch restores (#5482).
+        from app.services.ctem_validation_scenario import with_filed_activations
+
+        payload = await with_filed_activations(db, key, payload, user_uuid)
         # A Mobilize decision records the ticketing setting that refused the loop's create (#4421).
         from app.services.ctem_mobilize_premise import with_ticketing_premise
 
