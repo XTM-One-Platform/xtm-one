@@ -161,7 +161,8 @@ export function useFlow(
 /** The flow editor's warning on an agent node: the agent's deprecated handovers the flow's runs do not reach. */
 export function useFlowAgentDeprecatedHandovers(flowId: string | undefined, agentId: string | undefined) {
   return useQuery<RunProfileDeprecatedHandovers>({
-    queryKey: ["flow", flowId, "deprecated-handovers", agentId],
+    // Under `agents`: an agent write (Remove handover) refreshes it.
+    queryKey: ["agents", "deprecated-handovers", "flow", flowId, agentId],
     queryFn: () => api.get(`/flows/${flowId}/deprecated-handovers?agent_id=${encodeURIComponent(agentId ?? "")}`),
     enabled: !!flowId && !!agentId,
     ...notFoundIsOrdinary,

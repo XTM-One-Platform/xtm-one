@@ -66,7 +66,10 @@ describe("DeprecatedHandoversNotice", () => {
     expect(screen.getByRole("link", { name: "Triage" }).getAttribute("href")).toBe("/agents/a-2");
     expect(screen.getByText("An agent you cannot open")).toBeTruthy();
     expect(screen.getAllByRole("link")).toHaveLength(1);
-    expect(screen.getAllByRole("button", { name: "Remove handover" })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: /^Remove the handover to / })).toHaveLength(2);
+    // Each button names its target, or says the viewer cannot open it.
+    expect(screen.getByRole("button", { name: "Remove the handover to Triage" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove the handover to an agent you cannot open" })).toBeTruthy();
   });
 
   it("says a handover the exposure rule refuses apart, with its own remedy", () => {
@@ -118,10 +121,10 @@ describe("DeprecatedHandoversNotice, removing", () => {
         canManage
       />,
     );
-    fireEvent.click(screen.getAllByRole("button", { name: "Remove handover" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: /^Remove the handover to / })[0]);
     // The removed row is gone at once; the other is removed with the first still out.
-    expect(screen.getAllByRole("button", { name: "Remove handover" })).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "Remove handover" }));
+    expect(screen.getAllByRole("button", { name: /^Remove the handover to / })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: /^Remove the handover to / }));
     expect(saved.calls).toEqual([
       { id: "a-1", handover_agent_ids: ["a-3", "a-4"] },
       { id: "a-1", handover_agent_ids: ["a-4"] },
@@ -143,12 +146,12 @@ describe("DeprecatedHandoversNotice, removing", () => {
       </MemoryRouter>
     );
     const { rerender } = renderWithProviders(view(listed(["a-2", "a-3", "a-4"])));
-    fireEvent.click(screen.getAllByRole("button", { name: "Remove handover" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: /^Remove the handover to / })[0]);
     // The refetch, then Triage re-added on the Config tab: a new list.
     rerender(view(listed(["a-3", "a-4", "a-2"])));
-    expect(screen.getAllByRole("button", { name: "Remove handover" })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: /^Remove the handover to / })).toHaveLength(2);
     // Remove Intel (listed first): the re-added Triage stays in the save.
-    fireEvent.click(screen.getAllByRole("button", { name: "Remove handover" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: /^Remove the handover to / })[0]);
     expect(saved.calls[1]).toEqual({ id: "a-1", handover_agent_ids: ["a-4", "a-2"] });
   });
 });

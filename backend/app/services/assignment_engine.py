@@ -11028,6 +11028,13 @@ def _execution_identity(
     return triggered_by_user_id or assignment.run_as_user_id or assignment.user_id
 
 
+def scheduled_run_identity(assignment: Assignment, agent: Agent | None) -> _uuid.UUID | None:
+    """The ``user_id`` a run of *assignment* nobody started takes
+    (:func:`_execution_identity` with no trigger): its run-as user, else its
+    owner, and no person for a Platform Health fleet agent."""
+    return _execution_identity(assignment, None, agent)
+
+
 def _delegated_turn_identity(effective_user_id: Any) -> tuple[str, bool]:
     """Who a run's consult or transfer turn acts as: ``(user_id, for_no_one)``.
 

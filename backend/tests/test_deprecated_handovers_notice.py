@@ -16,7 +16,10 @@ def test_the_notice_counts_the_handovers_the_run_went_without() -> None:
     one = deprecated_handovers_notice(1, "markdown")
     several = deprecated_handovers_notice(3, "text")
     assert one.startswith("⚠️ Inactive handovers: One of this agent's handovers is deprecated")
-    assert "3 of this agent's handovers are deprecated" in several
+    assert several == (
+        "⚠️ Inactive handovers: 3 of this agent's handovers are deprecated: it no longer reaches their "
+        "targets, so this run went without them until the targets are shared back."
+    )
     assert "shared back" in one
 
 

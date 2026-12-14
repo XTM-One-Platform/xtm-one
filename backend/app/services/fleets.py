@@ -1836,10 +1836,12 @@ def deprecated_handovers_notice(count: int, output_format: str) -> str:
         return ""
     heading = "Inactive handovers"
     body = (
-        f"{count} of this agent's handovers are deprecated"
+        f"{count} of this agent's handovers are deprecated: it no longer reaches their targets, "
+        "so this run went without them until the targets are shared back."
         if count > 1
-        else "One of this agent's handovers is deprecated"
-    ) + ": it no longer reaches the target, so this run went without it until the target is shared back."
+        else "One of this agent's handovers is deprecated: it no longer reaches the target, "
+        "so this run went without it until the target is shared back."
+    )
     if output_format == "html":
         return f"<p><strong>{heading}:</strong> {body}</p>"
     return f"⚠️ {heading}: {body}"
@@ -1850,17 +1852,18 @@ async def unreached_deprecated_handovers(db: AsyncSession, agent: Agent, person_
     does not reach: a person who may open a target still reaches it
     (``handover_peer_clause``, no administrator bypass); every one for a run
     with no person."""
-    from app.api.v1.helpers import get_user_group_ids, user_visible_filter
+    from app.api.v1.helpers import get_user_group_ids
 
     configured = {t for t in _as_uuids(agent.handover_agent_ids) if t != agent.id}
     if not configured:
         return set()
     unreached = (await deprecated_handover_ids(db, agent.id)) & configured
-    if unreached and person_id is not None:
-        group_ids = await get_user_group_ids(db, person_id)
+    if unreached:
+        # The run's own peer load, the deprecated grant withheld.
+        group_ids = await get_user_group_ids(db, person_id) if person_id is not None else []
         opened = (
             await db.execute(
-                select(Agent.id).where(Agent.id.in_(unreached), user_visible_filter(Agent, person_id, group_ids))
+                select(Agent.id).where(Agent.id.in_(unreached), handover_peer_clause(person_id, group_ids, ()))
             )
         ).scalars().all()
         unreached -= set(opened)
@@ -2117,7 +2120,7 @@ async def deprecated_handover_targets(
     says whether the viewer's own turns still reach it."""
     from sqlalchemy import case, literal
 
-    from app.api.v1.helpers import get_user_group_ids, user_visible_filter, visible_to_user_column_clause
+    from app.api.v1.helpers import get_user_group_ids, visible_to_user_column_clause
 
     targets = [t for t in _as_uuids(agent.handover_agent_ids) if t != agent.id]
     if not targets:
@@ -2129,8 +2132,8 @@ async def deprecated_handover_targets(
                 Agent.id,
                 Agent.name,
                 visible_to_user_column_clause(Agent, literal(viewer_id)).label("seen"),
-                # The viewer's own turns reach it (the run's peer filter, no administrator bypass).
-                case((user_visible_filter(Agent, viewer_id, group_ids), True), else_=False).label("reached"),
+                # The viewer's own turns reach it: the run's peer load, the deprecated grant withheld.
+                case((handover_peer_clause(viewer_id, group_ids, ()), True), else_=False).label("reached"),
             ).where(Agent.id.in_(targets))
         )
     ).all()

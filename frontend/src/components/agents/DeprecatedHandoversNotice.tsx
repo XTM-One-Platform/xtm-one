@@ -90,7 +90,13 @@ export function DeprecatedHandoversNotice({
             <span className="truncate">{t_i18n("An agent you cannot open")}</span>
           )}
           <AiDisabledTip>
-            <AlertButton priority="secondary" size="sm" disabled={updateAgent.isPending || aiOff} onClick={() => removeHandover(target.id)}>
+            <AlertButton
+              priority="secondary"
+              size="sm"
+              aria-label={t_i18n("Remove the handover to {target}", { target: target.name ?? t_i18n("an agent you cannot open") })}
+              disabled={updateAgent.isPending || aiOff}
+              onClick={() => removeHandover(target.id)}
+            >
               {t_i18n("Remove handover")}
             </AlertButton>
           </AiDisabledTip>

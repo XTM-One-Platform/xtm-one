@@ -2203,7 +2203,6 @@ export type BudgetLimitKey =
   | "max_duration_seconds";
 
 // Agents
-/** An agent the reader may edit that holds deprecated handovers (GET /agents/deprecated-handovers). */
 /** An agent's deprecated handovers its runs do not reach, for the profile an assignment or flow runs as. */
 export interface RunProfileDeprecatedHandovers {
   profile_id: string | null;
@@ -2211,6 +2210,7 @@ export interface RunProfileDeprecatedHandovers {
   count: number;
 }
 
+/** An agent the reader may edit that holds deprecated handovers (GET /agents/deprecated-handovers). */
 export interface DeprecatedHandoverAgent {
   id: string;
   name: string;

@@ -58,7 +58,8 @@ export type ExecutionRunSort = RunSort | "status_desc" | "agent" | "agent_desc" 
 /** The assignment page's warning: the deprecated handovers its runs, acting as their profile, do not reach. */
 export function useAssignmentDeprecatedHandovers(id: string) {
   return useQuery<RunProfileDeprecatedHandovers>({
-    queryKey: ["assignment", id, "deprecated-handovers"],
+    // Under `agents`: an agent write (Remove handover) refreshes it.
+    queryKey: ["agents", "deprecated-handovers", "assignment", id],
     queryFn: () => api.get(`/assignments/${id}/deprecated-handovers`),
     enabled: !!id,
     ...notFoundIsOrdinary,

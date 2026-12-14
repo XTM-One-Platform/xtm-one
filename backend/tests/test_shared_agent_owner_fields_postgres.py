@@ -1048,3 +1048,43 @@ async def test_the_assignment_and_flow_pages_warn_for_the_profile_their_runs_act
         # Sam may not see the agent: neither page answers him.
         async with _client(sessions, sam) as client:
             assert (await client.get(f"/api/v1/assignments/{ids['assignment']}/deprecated-handovers")).status_code == 404
+
+
+async def test_the_assignment_page_judges_the_run_as_user_and_no_one_for_a_platform_health_agent() -> None:
+    from app.models.assignment import Assignment
+
+    async with _database() as sessions:
+        async with sessions() as db:
+            sam = await _user(db, "Sam")
+            alice = await _user(db, "Alice")
+            bob = await _user(db, "Bob")
+            admin = await _user(db, "Admin", admin=True)
+            # Alice may open the target, Bob (the run-as user) may not.
+            target = _agent(sam, "Intel", shared_user_ids=[str(alice.id)], shared_user_permissions={str(alice.id): "read_only"})
+            db.add(target)
+            await db.flush()
+            desk = _pointing_at(alice, "Alice desk", target)
+            health = _pointing_at(admin, "Health desk", target, is_company_managed=True, health_role="orchestrator")
+            db.add_all([desk, health])
+            await db.flush()
+            desk.deprecated_handover_agent_ids = [str(target.id)]
+            health.deprecated_handover_agent_ids = [str(target.id)]
+            run_as = Assignment(
+                id=uuid.uuid4(), agent_id=desk.id, user_id=alice.id, run_as_user_id=bob.id,
+                name="Nightly", trigger_type="manual", prompt="go",
+            )
+            healthy = Assignment(
+                id=uuid.uuid4(), agent_id=health.id, user_id=admin.id, name="Sweep", trigger_type="manual", prompt="go"
+            )
+            db.add_all([run_as, healthy])
+            await db.commit()
+            ids = {"run_as": run_as.id, "health": healthy.id, "bob": str(bob.id)}
+
+        async with _client(sessions, admin) as client:
+            on_run_as = (await client.get(f"/api/v1/assignments/{ids['run_as']}/deprecated-handovers")).json()
+            # Judged for Bob, whom the runs act as, though Alice owns the assignment and may open the target.
+            assert on_run_as == {"profile_id": ids["bob"], "profile_name": "Bob", "count": 1}
+            on_health = (await client.get(f"/api/v1/assignments/{ids['health']}/deprecated-handovers")).json()
+            # A Platform Health run nobody started acts as no person.
+            assert on_health == {"profile_id": None, "profile_name": None, "count": 1}
+
