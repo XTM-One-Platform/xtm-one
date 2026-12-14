@@ -4472,6 +4472,7 @@ async def sweep(
         "repaired": 0,
         "evidence_waits": 0,
         "deadline_risks": 0,
+        "data_context_read": 0,
         "demo_cards_expired": 0,
     }
     postgres = _is_postgres(db)
