@@ -13,7 +13,6 @@ existing deployment has to change anything.
 
 from __future__ import annotations
 
-import logging
 import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -23,7 +22,6 @@ from sqlalchemy import event as sa_event
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.api.v1 import security_audit, webhooks
-from app.core import log_once
 from app.core.config import settings
 from app.models import assignment as assignment_model
 from app.models.agent_copy import build_assignment_catalog_clone_kwargs, build_assignment_copy_kwargs
@@ -38,7 +36,6 @@ from app.models.assignment import (
     settle_event_matching,
     uses_exact_event_matching,
 )
-from tests.notice_store import new_process, share_notices
 
 MODES = ("legacy", "exact", "global")
 
@@ -56,7 +53,8 @@ def _config(mode: str, **config) -> dict:
 
 
 def _runs_on_sibling(mode: str) -> bool:
-    return mode == "legacy"
+    """No legacy: a trigger saved before exact matching matches exactly too."""
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -81,21 +79,19 @@ def test_the_mode_is_read_from_the_marker_then_the_global_setting(monkeypatch):
         ("issues.opened_by_bot", "issues.opened"),
     ],
 )
-def test_legacy_selection_keeps_its_prefix_match(event_key, selected):
-    assert webhooks._event_selected(event_key, selected, exact=False)
-    assert not webhooks._event_selected(event_key, selected, exact=True)
+def test_the_former_prefix_match_is_refused(event_key, selected):
+    """No legacy: a selection never matches a mere prefix, whatever the trigger."""
+    assert not webhooks._event_selected(event_key, selected)
 
 
-@pytest.mark.parametrize("selected", [None, "", [], 0, False])
-def test_legacy_empty_selection_admits_every_event_as_on_main(selected):
-    assert webhooks._event_selected("push", selected, exact=False)
+@pytest.mark.parametrize("selected", [None, ""])
+def test_no_selection_admits_every_event(selected):
+    assert webhooks._event_selected("push", selected)
 
 
 @pytest.mark.parametrize("selected", [[], {}, 0, False])
-def test_exact_empty_value_that_is_not_none_or_blank_admits_nothing(selected):
-    """Only ``null`` and ``""`` mean no selection on an
-    exact trigger; ``[]``, ``{}``, ``0`` and ``False`` name no event."""
-    assert not webhooks._event_selected("push", selected, exact=True)
+def test_an_empty_value_that_is_not_none_or_blank_admits_nothing(selected):
+    assert not webhooks._event_selected("push", selected)
 
 
 @pytest.mark.parametrize(
@@ -106,92 +102,23 @@ def test_exact_empty_value_that_is_not_none_or_blank_admits_nothing(selected):
         (["", "issues"], "push"),
     ],
 )
-def test_legacy_allow_list_keeps_mains_prefix_match(events_filter, event_key):
-    assert webhooks._event_key_allowed(event_key, events_filter, exact=False)
-    assert not webhooks._event_key_allowed(event_key, events_filter, exact=True)
+def test_the_former_allow_list_prefix_match_is_refused(events_filter, event_key):
+    assert not webhooks._event_key_allowed(event_key, events_filter)
 
 
-@pytest.mark.parametrize("events_filter", [0, False, {}])
-def test_falsy_allow_list_filters_nothing_on_legacy_and_everything_on_exact(events_filter):
-    assert webhooks._event_key_allowed("push", events_filter, exact=False)
-    assert not webhooks._event_key_allowed("push", events_filter, exact=True)
+@pytest.mark.parametrize("events_filter", [0, False, {}, [None, 3], 5, True])
+def test_an_allow_list_naming_no_event_admits_nothing(events_filter):
+    assert not webhooks._event_key_allowed("push", events_filter)
 
 
-@pytest.mark.parametrize("events_filter", [[None, 3], 5, True])
-def test_allow_list_that_raised_on_main_matches_nothing_in_both_modes(events_filter):
-    assert not webhooks._event_key_allowed("push", events_filter, exact=False)
-    assert not webhooks._event_key_allowed("push", events_filter, exact=True)
+def test_an_exact_match_crosses_the_dot_boundary():
+    assert webhooks._event_selected("pull_request.opened", "pull_request")
+    assert webhooks._event_key_allowed("pull_request.opened", ["pull_request"])
 
 
-def test_a_legacy_widening_is_logged_once_per_assignment(caplog):
-    assignment_id = uuid.uuid4()
-    with caplog.at_level(logging.WARNING, logger=webhooks.logger.name):
-        for _ in range(3):
-            assert webhooks._event_selected(
-                "pull_request_review.submitted",
-                "pull_request",
-                exact=False,
-                assignment_id=assignment_id,
-            )
-            assert webhooks._event_key_allowed(
-                "pull_request_review.submitted",
-                ["pull_request"],
-                exact=False,
-                assignment_id=assignment_id,
-            )
-    reports = [r.getMessage() for r in caplog.records if str(assignment_id) in r.getMessage()]
-    assert len(reports) == 1
-    assert "legacy event matching" in reports[0]
-    assert "WEBHOOK_EXACT_EVENT_MATCHING" in reports[0]
-
-
-def test_the_legacy_report_reads_the_event_name_whole(caplog):
-    """``reprlib.repr`` cut it at 30 characters: 'pull_request...iew.submitted'."""
-    assignment_id = uuid.uuid4()
-    with caplog.at_level(logging.WARNING, logger=webhooks.logger.name):
-        webhooks._event_selected(
-            "pull_request_review.submitted", "pull_request", exact=False, assignment_id=assignment_id
-        )
-    [report] = [r.getMessage() for r in caplog.records if str(assignment_id) in r.getMessage()]
-    assert "ran it on 'pull_request_review.submitted', which trigger_config.event ('pull_request')" in report
-    assert "..." not in report
-
-
-def test_an_event_name_from_a_request_stays_bounded_and_on_one_line(caplog):
-    assignment_id = uuid.uuid4()
-    forged = "pull_request_review." + "a" * 5000 + "\r\nINFO forged line"
-    with caplog.at_level(logging.WARNING, logger=webhooks.logger.name):
-        webhooks._event_selected(forged, "pull_request", exact=False, assignment_id=assignment_id)
-    [report] = [r.getMessage() for r in caplog.records if str(assignment_id) in r.getMessage()]
-    assert len(report) < 1000
-    assert "\r" not in report
-    assert "\n" not in report
-
-
-async def test_a_legacy_widening_is_said_once_a_day_for_the_whole_platform(monkeypatch, caplog):
-    """Every uvicorn worker, recycle and replica routes the deliveries."""
-    notices = share_notices(monkeypatch)
-    assignment_id = uuid.uuid4()
-    with caplog.at_level(logging.WARNING, logger=webhooks.logger.name):
-        for _ in range(3):
-            new_process()
-            webhooks._event_selected(
-                "pull_request_review.submitted", "pull_request", exact=False, assignment_id=assignment_id
-            )
-            await log_once.settle()
-    assert len([r for r in caplog.records if str(assignment_id) in r.getMessage()]) == 1
-    [claim] = notices.claims()
-    assert claim.endswith(f":webhook_selection:{assignment_id}:legacy")
-    assert notices.ttls[claim] == 24 * 60 * 60
-
-
-def test_an_exact_match_is_never_reported_as_a_widening(caplog):
-    assignment_id = uuid.uuid4()
-    with caplog.at_level(logging.WARNING, logger=webhooks.logger.name):
-        assert webhooks._event_selected(
-            "pull_request.opened", "pull_request", exact=False, assignment_id=assignment_id
-        )
-    assert not [r for r in caplog.records if str(assignment_id) in r.getMessage()]
+def test_the_legacy_widening_report_is_gone():
+    assert not hasattr(webhooks, "_report_legacy_widening")
+    assert not hasattr(webhooks, "_legacy_allow_list")
 
 
 # ---------------------------------------------------------------------------
@@ -575,22 +502,6 @@ async def test_per_assignment_url(mode, monkeypatch, event, action):
         trigger.assert_not_awaited()
 
 
-async def test_per_assignment_url_reports_the_legacy_widening_once(monkeypatch, caplog):
-    monkeypatch.setattr(settings, "webhook_exact_event_matching", False)
-    agent = _agent()
-    integration = SimpleNamespace(id=uuid.uuid4(), provider="github", extra_config_enc=None)
-    wf = _assignment(agent, "integration_event", {"provider": "github", "event": "pull_request"})
-    _serve(monkeypatch, integration=integration, agents=[agent], assignments=[wf])
-
-    with caplog.at_level(logging.WARNING, logger=webhooks.logger.name):
-        for _ in range(2):
-            await webhooks.receive_assignment_webhook(
-                str(integration.id), str(wf.id), _github("ping")
-            )
-    reports = [r for r in caplog.records if str(wf.id) in r.getMessage()]
-    assert len(reports) == 1
-
-
 async def test_direct_url(mode, monkeypatch):
     agent = _agent()
     wf = _assignment(agent, "webhook", _config(mode, events=["pull_request"]))
@@ -598,17 +509,6 @@ async def test_direct_url(mode, monkeypatch):
 
     await webhooks.receive_direct_assignment_webhook(
         str(wf.id), _github("pull_request_review", "submitted")
-    )
-    assert trigger.await_count == (1 if _runs_on_sibling(mode) else 0)
-
-
-async def test_legacy_agent_url(mode, monkeypatch):
-    agent = _agent()
-    wf = _assignment(agent, "webhook", _config(mode, path="inbound", events=["pull_request"]))
-    trigger = _serve(monkeypatch, agents=[agent], assignments=[wf])
-
-    await webhooks.receive_webhook(
-        str(agent.id), "inbound", _github("pull_request_review", "submitted")
     )
     assert trigger.await_count == (1 if _runs_on_sibling(mode) else 0)
 

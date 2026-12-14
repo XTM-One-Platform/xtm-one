@@ -10,11 +10,9 @@ import type { ReactNode } from "react";
 import { InfoPopover } from "@/components/ui/info-popover";
 import type { CtemCaseExposureRead } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
-import { BUTTON_ROLE_FOCUS_RING } from "@/lib/button-role";
 import { formatShortDateTimeIntl } from "@/lib/relative-time";
-import { cn } from "@/lib/utils";
 import { CaseIcon } from "./case-icons";
-import { FACT_TILE_CLASS } from "./fact-tile";
+import { CLICKABLE_FACT_TILE_CLASS } from "./fact-tile";
 
 /** The tile, a button opening the panel; its face is drawn by the caller. */
 export function CaseExposureTile({ read, label, children }: { read: CtemCaseExposureRead | null | undefined; label: string; children: ReactNode }) {
@@ -45,11 +43,7 @@ export function CaseExposureTile({ read, label, children }: { read: CtemCaseExpo
       headingAside={read?.at ? <span className="content-caption text-default-secondary">{when(read.at)}</span> : undefined}
       width={360}
       align="start"
-      triggerClassName={cn(
-        "flex min-w-0 items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-elevation-hover",
-        FACT_TILE_CLASS,
-        BUTTON_ROLE_FOCUS_RING,
-      )}
+      triggerClassName={CLICKABLE_FACT_TILE_CLASS}
       popoverClassName="p-3"
       triggerTestId="ctem-case-exposure-read"
       popoverTestId="ctem-case-exposure-read-panel"
