@@ -527,7 +527,6 @@ async def build_agent_export_bundle(
                 ASSIGNMENT_INTEGRATION_OVERRIDE_KEY: export_integration_override(
                     wf.integration_bindings
                 ),
-                "use_knowledge_bases": wf.use_knowledge_bases,
                 "ai_label": wf.ai_label,
                 "ai_label_prompt": wf.ai_label_prompt,
                 "notify_on_complete": wf.notify_on_complete,
@@ -554,7 +553,6 @@ async def build_agent_export_bundle(
                 "enabled": wf.enabled,
                 "read_knowledge_base_ids": wf.read_knowledge_base_ids,
                 "write_knowledge_base_ids": wf.write_knowledge_base_ids,
-                "write_knowledge_base_enabled": wf.write_knowledge_base_enabled,
                 # Tri-state runner refinement (null = inherit, [] = none, subset
                 # = refine). Preserved so an assignment's machine scope survives
                 # a round-trip instead of collapsing to inherit-all on import.

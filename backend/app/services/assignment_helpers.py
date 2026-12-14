@@ -1372,10 +1372,6 @@ def resolve_assignment_kb_access(
       * ``None`` → inherit ALL of the agent's writable KBs.
       * ``[ids]`` → that subset, intersected with the agent's writable KBs.
       * ``[]`` → none.
-
-    The deprecated ``use_knowledge_bases`` / ``write_knowledge_base_enabled`` /
-    ``target_knowledge_base_id`` fields are no longer consulted — the migration
-    backfills the new fields so legacy behavior is preserved.
     """
     agent_kb_ids = [str(k) for k in (agent.knowledge_base_ids or [])]
     agent_kb_set = set(agent_kb_ids)
