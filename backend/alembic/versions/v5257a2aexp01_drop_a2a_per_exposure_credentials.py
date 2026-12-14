@@ -18,7 +18,7 @@ registrations are not restored (a partner re-registers through its
 ``oauth_a2a`` integration).
 
 Revision ID: v5257a2aexp01
-Revises: v5308once01
+Revises: o5350bltnovr01
 Create Date: 2026-12-14 03:40:00.000000
 """
 
@@ -36,7 +36,7 @@ from app.core.migration_ddl import DEFAULT_LOCK_TIMEOUT, set_lock_timeout, termi
 revision: str = "v5257a2aexp01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "v5308once01"
+down_revision: str | Sequence[str] | None = "o5350bltnovr01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
