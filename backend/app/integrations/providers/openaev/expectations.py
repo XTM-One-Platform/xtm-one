@@ -164,6 +164,32 @@ def _collector_sources(row: dict[str, Any]) -> list[tuple[str, str]]:
     return sources
 
 
+#: The expectation types a collector scores (``AbstractTechnicalBehavior``).
+_TECHNICAL_TYPES = frozenset({"DETECTION", "PREVENTION"})
+
+
+def _scored_through_leaves(row: dict[str, Any]) -> bool:
+    """Whether a stored row's collector results live on other rows (#5538).
+
+    In OpenAEV an asset or asset-group technical expectation is a parent:
+    collectors write their result on the agent leaves and the parent score is
+    recomputed from them, so the stored parent row carries no collector result
+    of its own. The same holds for a scored technical row with no result at
+    all. A leaf whose own results are all manual, media pressure or
+    vulnerability manager is NOT such a row: nothing uploads traces for it.
+    """
+    etype = str(row.get("inject_expectation_type") or "").strip().upper()
+    if etype and etype not in _TECHNICAL_TYPES:
+        return False
+    is_parent = not row.get("inject_expectation_agent") and bool(
+        row.get("inject_expectation_asset") or row.get("inject_expectation_asset_group")
+    )
+    if is_parent:
+        return True
+    own_results = [r for r in row.get("inject_expectation_results") or [] if isinstance(r, dict)]
+    return not own_results and row.get("inject_expectation_score") is not None
+
+
 def _traces_bad_request(err: str, expectation_id: str, source_id: str) -> str:
     """Name the parameters behind a 400 of the traces endpoint.
 
@@ -303,19 +329,26 @@ async def _traces_answer(
         )
         if err:
             return err
-        if row is not None:
-            sources = _collector_sources(row)
-        else:
+        sources = _collector_sources(row) if row is not None else []
+        # A row not located, or a located row whose collector results live on
+        # its agent leaves (an asset or asset-group row read through
+        # exercise_id), is read against every platform-bound collector: the
+        # traces endpoint rolls a parent row up to its agent expectations.
+        if row is None or (not sources and _scored_through_leaves(row)):
             probed, err = await _probe_collectors(base_url, headers)
             if err:
                 return err
             sources = probed or []
             if len(sources) > _MAX_PROBED_COLLECTORS:
+                locators = (
+                    "or locate the row with inject_id + target_id + target_type"
+                    if row is not None
+                    else "or locate the row with inject_id + target_id + target_type, or exercise_id"
+                )
                 return (
                     f"{len(sources)} collectors could hold traces for expectation "
                     f"{expectation_id}. Pass source_id (the collector id a "
-                    "target_results row lists), or locate the row with inject_id + "
-                    "target_id + target_type, or exercise_id."
+                    f"target_results row lists), {locators}."
                 )
         if not sources:
             return _NO_COLLECTOR_SOURCE.format(expectation_id=expectation_id)
