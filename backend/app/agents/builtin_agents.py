@@ -36,7 +36,7 @@ from app.agents.openaev_detection_desk import DETECTION_DESK_AGENTS, DETECTION_D
 from app.agents.opencrq_risk_budget_desk import RISK_BUDGET_DESK_AGENTS, RISK_BUDGET_DESK_ASSIGNMENTS
 from app.agents.opencti_pir_desk import PIR_DESK_AGENTS, PIR_DESK_ASSIGNMENTS
 from app.agents.output_schema import NlqOutputSchema, cti_stix_transformer_schema
-from app.agents.retest_end_of_run import RETEST_END_OF_RUN_RULE
+from app.agents.retest_end_of_run import RETEST_END_OF_RUN_RULE, RETEST_RETIRED_INJECT_RULE
 from app.core.config import settings
 from app.core.feature_flags import FeatureFlag
 from app.models.agent_skill import INTERNAL_SKILL_TAG
@@ -3404,6 +3404,8 @@ CTEM_F2_ASSIGNMENTS: list[dict] = [
             "else the default scope first and recommended, a sample of "
             "the group second, each with its asset count; your recommendation) and end the run: the 'Gate "
             "answered' assignment launches it on approval. "
+            + RETEST_RETIRED_INJECT_RULE
+            + " "
             + CTEM_RETEST_GATE_BLOCK_RULE
             + " When the gate runs, launch it now on the "
             "default scope (the case's assets on a bounded case) and write the gate on the case. "
@@ -3710,8 +3712,18 @@ CTEM_SIDE_FINDING_COVERAGE_RULE = (
 )
 
 
+#: A case event names its case (#5481): the caseless close of a declared OpenAEV window
+#: (``ctem_case.validation_finished`` with ``case_id`` null, ``ctem_validation_window.caseless_data``)
+#: is for the CTEM readers only, never a case loop run with no case to act on.
+CTEM_CASE_PRESENT_FILTER: dict[str, Any] = {CTEM_CASE_ORDERING_KEY: {"exists": True}}
+
+
 def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: dict[str, Any]) -> dict[str, Any]:
-    """The "Case opened or reopened" listener; *owner_filter* is its whole payload filter on ``owner_fleet``."""
+    """The "Case opened or reopened" listener; *owner_filter* is its payload filter on ``owner_fleet``.
+
+    The seeded filter also requires a ``case_id`` (#5481); the seed rewrites the trigger of an
+    existing install at the next boot, so no migration carries it.
+    """
     return {
         **common,
         "name": CTEM_CASE_ASSIGNMENT_NAME,
@@ -3723,7 +3735,7 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
         "trigger_type": "platform_event",
         "trigger_config": {
             "event": list(_CASE_EVENT_NAMES),
-            "filter": owner_filter,
+            "filter": {"all": [CTEM_CASE_PRESENT_FILTER, owner_filter]},
             "scope": "all",
             # Named here, so the seed keeps it over the one-run event default and
             # rewrites it on the row of an existing install at the next boot.
@@ -4219,6 +4231,8 @@ CTEM_F1_ASSIGNMENTS: list[dict] = [
             "scope choice, else the default scope first and recommended, a "
             "sample of the group second, each with its asset count; your recommendation) "
             "and end the run: the 'Gate answered' assignment launches it on approval. "
+            + RETEST_RETIRED_INJECT_RULE
+            + " "
             + CTEM_RETEST_GATE_BLOCK_RULE
             + " When the gate runs, "
             "launch it now on the default scope (the case's assets on a bounded case) and write the gate on the case. "

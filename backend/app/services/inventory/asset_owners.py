@@ -44,6 +44,8 @@ FROM_DEFAULT = "default"
 #: Who set an owner row.
 BY_PERSON = "person"
 BY_SUGGESTION = "suggestion"
+#: A suggestion an administrator dismissed (#5393): kept out of the list until its source suggests another text.
+BY_DISMISSED = "dismissed"
 #: Record sources whose ``owner`` is the device user (endpoint managers, EDRs): never an owner.
 DEVICE_USER_SOURCES: frozenset[str] = frozenset({"intune", "tanium", "defender", "crowdstrike", "sentinelone"})
 #: Record sources a person writes: their owner text is set from the inventory, never suggested.
@@ -267,6 +269,9 @@ async def suggest_owners(
     for key, (text, source) in todo.items():
         owner = match_text(text, users, groups)
         row = existing.get(key)
+        if row is not None and row.origin == BY_DISMISSED and owner is None and _key(row.unresolved) == _key(text):
+            # A dismissal holds while the source suggests the same text (#5393); another text, or a match, lifts it.
+            continue
         if row is None:
             row = OrganizationAssetOwner(organization_id=organization_id, subject_kind=kind, subject_key=key)
             db.add(row)
@@ -522,63 +527,303 @@ async def effective_owners(
     return out
 
 
-async def unresolved_owners(db: AsyncSession, organization_id: uuid.UUID, *, limit: int = 200) -> list[dict[str, Any]]:
-    """The suggested owner texts no user or group matched, for an administrator to map.
+#: The orders the unresolved owners list takes (the table's sortable columns).
+UNRESOLVED_SORTS: tuple[str, ...] = ("text", "subject", "source", "kind")
+#: The most rows one page of the unresolved owners list answers.
+UNRESOLVED_MAX_PAGE = 200
 
-    Each row names its subject (#5152): ``subject_id`` (the asset's or the group's id, what the inventory
-    opens and what the owner write takes) and ``subject_name``; both ``None`` when the subject is gone.
+
+def _like(term: str) -> str:
+    escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def _unresolved_query(
+    organization_id: uuid.UUID,
+    *,
+    q: str = "",
+    sources: Sequence[str] = (),
+    kinds: Sequence[str] = (),
+    dismissed: bool = False,
+) -> tuple[Any, Any, Any, Any]:
+    """The unresolved suggestions of live subjects, searched then filtered (#5393).
+
+    Answers ``(filtered, searched, subject_id, subject_name)``: the select of every match, the same before the source
+    and kind filters (the facets count it), and the subject id and name columns. *dismissed* lists the dismissed
+    suggestions instead of the open ones.
     """
+    from sqlalchemy import String, and_, cast, or_
+
     from app.models.organization_asset import OrganizationAsset
     from app.models.organization_asset_record import OrganizationAssetGroup
 
-    rows = list(
-        (
-            await db.execute(
-                select(OrganizationAssetOwner)
-                .where(
-                    OrganizationAssetOwner.organization_id == organization_id, OrganizationAssetOwner.unresolved != ""
-                )
-                .order_by(OrganizationAssetOwner.unresolved, OrganizationAssetOwner.subject_key)
-                .limit(limit)
-            )
-        ).scalars()
-    )
-    asset_keys = [r.subject_key for r in rows if r.subject_kind == "asset"]
-    group_ids = [_uuid(r.subject_key) for r in rows if r.subject_kind == "asset_group"]
-    names: dict[tuple[str, str], tuple[str, str]] = {}
-    if asset_keys:
-        for key, asset_id, name in await db.execute(
-            select(OrganizationAsset.canonical_key, OrganizationAsset.id, OrganizationAsset.name).where(
-                OrganizationAsset.organization_id == organization_id, OrganizationAsset.canonical_key.in_(asset_keys)
-            )
-        ):
-            names[("asset", str(key))] = (str(asset_id), str(name))
-    if any(group_ids):
-        for group_id, name in await db.execute(
-            select(OrganizationAssetGroup.id, OrganizationAssetGroup.name).where(
-                OrganizationAssetGroup.organization_id == organization_id,
-                OrganizationAssetGroup.id.in_([g for g in group_ids if g is not None]),
-            )
-        ):
-            names[("asset_group", str(group_id))] = (str(group_id), str(name))
-    out: list[dict[str, Any]] = []
-    for r in rows:
-        subject_id, subject_name = names.get((r.subject_kind, r.subject_key), (None, None))
-        out.append(
-            {
-                "subject_kind": r.subject_kind,
-                "subject_key": r.subject_key,
-                "subject_id": subject_id,
-                "subject_name": subject_name,
-                "text": r.unresolved,
-                "suggested_by": r.suggested_by,
-            }
+    owner = OrganizationAssetOwner
+    asset_id = OrganizationAsset.id
+    group_key = cast(OrganizationAssetGroup.id, String)
+    subject_id = func.coalesce(cast(asset_id, String), group_key)
+    subject_name = func.coalesce(OrganizationAsset.name, OrganizationAssetGroup.name)
+    joined = (
+        select(owner)
+        # Explicit, so the counts and the page keep the owner table as the left side of the joins.
+        .select_from(owner)
+        .outerjoin(
+            OrganizationAsset,
+            and_(
+                owner.subject_kind == "asset",
+                OrganizationAsset.organization_id == organization_id,
+                OrganizationAsset.canonical_key == owner.subject_key,
+            ),
         )
-    return out
+        .outerjoin(
+            OrganizationAssetGroup,
+            and_(
+                owner.subject_kind == FROM_GROUP,
+                OrganizationAssetGroup.organization_id == organization_id,
+                group_key == owner.subject_key,
+            ),
+        )
+        .where(
+            owner.organization_id == organization_id,
+            owner.unresolved != "",
+            owner.origin == BY_DISMISSED if dismissed else owner.origin != BY_DISMISSED,
+            or_(asset_id.is_not(None), OrganizationAssetGroup.id.is_not(None)),
+        )
+    )
+    term = " ".join(str(q or "").split())
+    if term:
+        pattern = _like(term)
+        joined = joined.where(
+            or_(owner.unresolved.ilike(pattern, escape="\\"), subject_name.ilike(pattern, escape="\\"))
+        )
+    searched = joined
+    if sources:
+        joined = joined.where(owner.suggested_by.in_(list(sources)))
+    if kinds:
+        joined = joined.where(owner.subject_kind.in_(list(kinds)))
+    return joined, searched, subject_id, subject_name
 
 
-def _uuid(value: str) -> uuid.UUID | None:
-    try:
-        return uuid.UUID(value)
-    except ValueError:
-        return None
+async def unresolved_owners(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    *,
+    offset: int = 0,
+    limit: int = 50,
+    q: str = "",
+    sort: str = "text",
+    direction: str = "asc",
+    sources: Sequence[str] = (),
+    kinds: Sequence[str] = (),
+    dismissed: bool = False,
+) -> dict[str, Any]:
+    """One page of the suggested owner texts no user or group matched, for an administrator to map (#5393).
+
+    Only the suggestions whose asset or asset group still exists are listed: a suggestion of a subject that is gone
+    has nothing to map. The page is searched (the text and the subject's name), filtered by source
+    (``suggested_by``) and by subject kind, sorted by *sort* (:data:`UNRESOLVED_SORTS`) and paged on the server;
+    ``total`` counts every match and ``facets`` the matches of the search per source and per kind, so the table's
+    filters offer what is there. Each row names its subject (#5152): ``subject_id`` (what the inventory opens and the
+    owner write takes) and ``subject_name``. A dismissed suggestion is listed only with *dismissed* (the "Show
+    dismissed" view); ``dismissed_total`` counts them all, whatever the search.
+    """
+    owner = OrganizationAssetOwner
+    joined, searched, subject_id, subject_name = _unresolved_query(
+        organization_id, q=q, sources=sources, kinds=kinds, dismissed=dismissed
+    )
+    total = int((await db.execute(select(func.count()).select_from(joined.subquery()))).scalar_one())
+    every_dismissed, _, _, _ = _unresolved_query(organization_id, dismissed=True)
+    dismissed_total = int(
+        (await db.execute(select(func.count()).select_from(every_dismissed.subquery()))).scalar_one()
+    )
+    facets: dict[str, dict[str, int]] = {"source": {}, "kind": {}}
+    for column, name in ((owner.suggested_by, "source"), (owner.subject_kind, "kind")):
+        rows = await db.execute(searched.with_only_columns(column, func.count()).group_by(column))
+        facets[name] = {str(value): int(count) for value, count in rows.all()}
+
+    order_column = {
+        "text": func.lower(owner.unresolved),
+        "subject": func.lower(subject_name),
+        "source": owner.suggested_by,
+        "kind": owner.subject_kind,
+    }.get(sort if sort in UNRESOLVED_SORTS else "text", func.lower(owner.unresolved))
+    ordered = order_column.desc() if direction == "desc" else order_column.asc()
+    page = await db.execute(
+        joined.with_only_columns(
+            owner.subject_kind, owner.subject_key, subject_id, subject_name, owner.unresolved, owner.suggested_by
+        )
+        .order_by(ordered, owner.subject_kind, owner.subject_key)
+        .offset(max(0, int(offset)))
+        .limit(max(1, min(int(limit), UNRESOLVED_MAX_PAGE)))
+    )
+    items = [
+        {
+            "subject_kind": kind,
+            "subject_key": key,
+            "subject_id": str(sid),
+            "subject_name": str(name or ""),
+            "text": text,
+            "suggested_by": source,
+        }
+        for kind, key, sid, name, text, source in page.all()
+    ]
+    return {"items": items, "total": total, "facets": facets, "dismissed_total": dismissed_total}
+
+
+#: The most suggestions one bulk write names one by one (a selection past it is sent as "every match").
+UNRESOLVED_MAX_BULK = 1000
+
+
+async def unresolved_subjects(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    *,
+    subjects: Sequence[tuple[str, str]] | None = None,
+    q: str = "",
+    sources: Sequence[str] = (),
+    kinds: Sequence[str] = (),
+    dismissed: bool = False,
+) -> list[tuple[str, str]]:
+    """The ``(subject_kind, subject_key)`` of the suggestions a bulk action covers (#5393).
+
+    *subjects* names them (a selection), kept only when they are listed now; ``None`` takes every match of the
+    search and the filters, as the table shows them. Open suggestions, or the dismissed ones with *dismissed*.
+    """
+    from sqlalchemy import tuple_
+
+    owner = OrganizationAssetOwner
+    joined, _, _, _ = _unresolved_query(
+        organization_id,
+        q="" if subjects is not None else q,
+        sources=() if subjects is not None else sources,
+        kinds=() if subjects is not None else kinds,
+        dismissed=dismissed,
+    )
+    if subjects is not None:
+        wanted = list(dict.fromkeys((str(k), str(s)) for k, s in subjects))[:UNRESOLVED_MAX_BULK]
+        if not wanted:
+            return []
+        joined = joined.where(tuple_(owner.subject_kind, owner.subject_key).in_(wanted))
+    rows = await db.execute(joined.with_only_columns(owner.subject_kind, owner.subject_key))
+    return [(str(kind), str(key)) for kind, key in rows.all()]
+
+
+async def dismiss_unresolved(
+    db: AsyncSession, organization_id: uuid.UUID, subjects: Sequence[tuple[str, str]], *, actor: str, reason: str = ""
+) -> int:
+    """Dismiss the open suggestions of *subjects* (#5393): they leave the list, the text kept; answer how many.
+
+    The dismissal holds until the source suggests another text for the subject, or a text that matches an account or
+    a team (:func:`suggest_owners`); :func:`restore_unresolved` brings it back. *reason* is kept in ``set_by``.
+    """
+    return await _move_unresolved(
+        db, organization_id, subjects, BY_SUGGESTION, BY_DISMISSED, (f"{actor}: {reason}" if reason else actor)
+    )
+
+
+async def restore_unresolved(
+    db: AsyncSession, organization_id: uuid.UUID, subjects: Sequence[tuple[str, str]], *, actor: str
+) -> int:
+    """Put dismissed suggestions of *subjects* back in the list (#5393); answer how many."""
+    return await _move_unresolved(db, organization_id, subjects, BY_DISMISSED, BY_SUGGESTION, actor)
+
+
+async def _move_unresolved(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    subjects: Sequence[tuple[str, str]],
+    before: str,
+    after: str,
+    set_by: str,
+) -> int:
+    from sqlalchemy import tuple_, update
+
+    owner = OrganizationAssetOwner
+    wanted = list(dict.fromkeys((str(k), str(s)) for k, s in subjects))
+    moved = 0
+    for start in range(0, len(wanted), UNRESOLVED_MAX_BULK):
+        chunk = wanted[start : start + UNRESOLVED_MAX_BULK]
+        result = await db.execute(
+            update(owner)
+            .where(
+                owner.organization_id == organization_id,
+                owner.origin == before,
+                owner.unresolved != "",
+                tuple_(owner.subject_kind, owner.subject_key).in_(chunk),
+            )
+            .values(origin=after, set_by=set_by[:120], updated_at=func.now())
+            .execution_options(synchronize_session=False)
+        )
+        moved += int(getattr(result, "rowcount", 0) or 0)
+    return moved
+
+
+async def set_owners(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    subjects: Sequence[tuple[str, str]],
+    owner: OwnerRef,
+    *,
+    actor: str,
+) -> int:
+    """A person sets one owner on several assets and groups at once (#5393, the bulk Set owner); answer how many."""
+    count = 0
+    for kind, key in dict.fromkeys((str(k), str(s)) for k, s in subjects):
+        await set_owner(db, organization_id, kind, key, owner, actor=actor)
+        count += 1
+    return count
+
+
+async def drop_gone_subjects(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    *,
+    asset_keys: Iterable[str] | None = None,
+    group_keys: Iterable[str] | None = None,
+) -> int:
+    """Delete the owner rows of assets and asset groups that no longer exist (#5393); answer how many.
+
+    Owner rows carry no foreign key to their subject (an asset's ``canonical_key``, a group's id): when a re-match
+    folds an asset into another, a sync removes it, or a group is deleted, its row would stay behind and its
+    suggestion would be listed for nobody to map. *asset_keys* and *group_keys* scope the check to the subjects a
+    write may have removed; ``None`` checks every row of that kind of the organization, an empty list none.
+    An asset's owner a person set is kept (a rebuild gives the asset back its key); a suggestion (dismissed or not)
+    and every owner of a deleted group go.
+    """
+    from sqlalchemy import String, cast, delete, exists
+
+    from app.models.organization_asset import OrganizationAsset
+    from app.models.organization_asset_record import OrganizationAssetGroup
+
+    owner = OrganizationAssetOwner
+    removed = 0
+    scopes: list[tuple[str, list[str] | None]] = [
+        ("asset", None if asset_keys is None else sorted({str(k) for k in asset_keys if k})),
+        (FROM_GROUP, None if group_keys is None else sorted({str(k) for k in group_keys if k})),
+    ]
+    for kind, keys in scopes:
+        if keys is not None and not keys:
+            continue
+        if kind == "asset":
+            alive = exists().where(
+                OrganizationAsset.organization_id == organization_id,
+                OrganizationAsset.canonical_key == owner.subject_key,
+            )
+            extra = [owner.origin != BY_PERSON]
+        else:
+            alive = exists().where(
+                OrganizationAssetGroup.organization_id == organization_id,
+                cast(OrganizationAssetGroup.id, String) == owner.subject_key,
+            )
+            extra = []
+        chunks: list[list[str] | None] = (
+            [None] if keys is None else [keys[start : start + 1000] for start in range(0, len(keys), 1000)]
+        )
+        for chunk in chunks:
+            statement = delete(owner).where(
+                owner.organization_id == organization_id, owner.subject_kind == kind, ~alive, *extra
+            )
+            if chunk is not None:
+                statement = statement.where(owner.subject_key.in_(chunk))
+            result = await db.execute(statement.execution_options(synchronize_session=False))
+            removed += int(getattr(result, "rowcount", 0) or 0)
+    return removed

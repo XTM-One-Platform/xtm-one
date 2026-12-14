@@ -230,6 +230,183 @@ async def test_tool_failure_brake_forces_wind_down():
     )
 
 
+def _build_failing_executor_with_timer(armed: list[dict]) -> tuple[list[ToolDefinition], CompositeToolExecutor]:
+    """``run_sql`` always fails, ``list_tables`` works, ``arm_timer`` records each call in *armed*."""
+
+    async def _always_fails(q: str = "") -> str:
+        raise RuntimeError("SQL syntax error near SELECT")
+
+    async def _works(q: str = "") -> str:
+        return f"tables: users, orders ({q})"
+
+    async def _arm(correlation_key: str = "", due_at: str = "") -> str:
+        armed.append({"correlation_key": correlation_key, "due_at": due_at})
+        return f"timer armed: {correlation_key}"
+
+    callable_exec = CallableToolExecutor()
+    callable_exec.register("run_sql", _always_fails)
+    callable_exec.register("list_tables", _works)
+    callable_exec.register("arm_timer", _arm)
+    definitions = [
+        ToolDefinition(name="run_sql", description="Run a SQL query"),
+        ToolDefinition(name="list_tables", description="List the tables"),
+        ToolDefinition(name="arm_timer", description="Arm a timer"),
+    ]
+    composite = CompositeToolExecutor()
+    composite.add_tools(definitions, callable_exec)
+    return definitions, composite
+
+
+class _ClosingLLM(_BatchThenRetryLLM):
+    """``_BatchThenRetryLLM`` that arms its recovery timer when ``arm_timer`` is the only tool left."""
+
+    def __init__(self, calls_per_turn: int, run_sql_turns: int, *, closes: bool) -> None:
+        super().__init__(calls_per_turn, run_sql_turns)
+        self._closes = closes
+
+    async def chat(self, messages, tools=None, model=None, **kwargs):
+        names = sorted(t.name for t in tools or [])
+        if names == ["arm_timer"] and self._closes:
+            self.chat_calls += 1
+            self.offered.append(names)
+            return ChatResponse(
+                content="",
+                model=model or "stub",
+                tool_calls=[
+                    ToolCall(
+                        id=f"tc-{self.chat_calls}",
+                        name="arm_timer",
+                        arguments={"correlation_key": "report-retry", "due_at": "2026-12-15T09:00:00Z"},
+                    )
+                ],
+                stop_reason="tool_use",
+            )
+        return await super().chat(messages, tools=tools, model=model, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_tool_failure_brake_keeps_the_closing_tools_for_one_iteration():
+    """#5470: once the brake engages the next iteration offers the closing tools
+    alone (arm_timer here, never the failing run_sql nor list_tables), the timer
+    call runs, the iteration after offers no tool, the answer is produced and the
+    turn still reads as wound down by the brake."""
+    armed: list[dict] = []
+    definitions, composite = _build_failing_executor_with_timer(armed)
+    llm = _ClosingLLM(calls_per_turn=4, run_sql_turns=10, closes=True)
+
+    messages = [ChatMessage(role="user", content="run the report, or arm a retry timer")]
+    response = await al.run_agent_loop(
+        llm=llm, messages=messages, tools=definitions, executor=composite, max_iterations=20, progressive_tools=False
+    )
+
+    assert llm.run_sql_turns == al._TOOL_FAILURE_BRAKE_THRESHOLD
+    assert llm.offered[-2] == ["arm_timer"], "the closing iteration offers the closing tool alone"
+    assert llm.offered[-1] == [], "the iteration after the closing one is tool-free"
+    assert armed == [{"correlation_key": "report-retry", "due_at": "2026-12-15T09:00:00Z"}]
+    assert "could not get run_sql working" in (response.content or "")
+    stops = [
+        m.content for m in messages if m.role == "system" and "repeated tool failure, stopping" in (m.content or "")
+    ]
+    assert len(stops) == 1
+    assert "Before your final answer, record the next step" in stops[0]
+    assert "do not call 'run_sql' again" in stops[0]
+    assert al.turn_wound_down(response, messages) == "tool_failure_brake"
+
+
+@pytest.mark.asyncio
+async def test_tool_failure_brake_without_a_closing_call_winds_down_in_the_same_bound():
+    """#5470: a model that answers at the closing iteration instead of closing ends
+    there: one request after the fourth failed turn, as before the closing set."""
+    armed: list[dict] = []
+    definitions, composite = _build_failing_executor_with_timer(armed)
+    llm = _ClosingLLM(calls_per_turn=4, run_sql_turns=10, closes=False)
+
+    messages = [ChatMessage(role="user", content="run the report")]
+    response = await al.run_agent_loop(
+        llm=llm, messages=messages, tools=definitions, executor=composite, max_iterations=20, progressive_tools=False
+    )
+
+    assert llm.offered[-1] == ["arm_timer"], "the answer came at the closing iteration"
+    assert "run_sql" not in llm.offered[-1]
+    assert armed == []
+    assert "could not get run_sql working" in (response.content or "")
+    assert al.turn_wound_down(response, messages) == "tool_failure_brake"
+
+
+@pytest.mark.asyncio
+async def test_the_failing_tool_is_never_part_of_the_closing_set():
+    """#5470: a closing tool that is itself the failing tool is withdrawn like any
+    other; the rest of the closing set (update_work_item here) stays offered."""
+
+    async def _always_fails(correlation_key: str = "") -> str:
+        raise RuntimeError("timer store unavailable")
+
+    async def _works(q: str = "") -> str:
+        return f"ok ({q})"
+
+    callable_exec = CallableToolExecutor()
+    callable_exec.register("arm_timer", _always_fails)
+    callable_exec.register("list_tables", _works)
+    callable_exec.register("update_work_item", _works)
+    definitions = [
+        ToolDefinition(name="arm_timer", description="Arm a timer"),
+        ToolDefinition(name="list_tables", description="List the tables"),
+        ToolDefinition(name="update_work_item", description="Note a work item"),
+    ]
+    composite = CompositeToolExecutor()
+    composite.add_tools(definitions, callable_exec)
+
+    class _ArmingLLM(BaseLLMProvider):
+        provider_name = "stub"
+        context_window = 100_000
+
+        def __init__(self) -> None:
+            self.calls = 0
+            self.offered: list[list[str]] = []
+
+        async def chat(self, messages, tools=None, model=None, **kwargs):
+            self.calls += 1
+            names = sorted(t.name for t in tools or [])
+            self.offered.append(names)
+            for name in ("arm_timer", "list_tables"):
+                if name in names:
+                    return ChatResponse(
+                        content="",
+                        model=model or "stub",
+                        tool_calls=[
+                            ToolCall(
+                                id=f"tc-{self.calls}",
+                                name=name,
+                                arguments={"q": str(self.calls)}
+                                if name == "list_tables"
+                                else {"correlation_key": f"k{self.calls}"},
+                            )
+                        ],
+                        stop_reason="tool_use",
+                    )
+            return ChatResponse(content="Could not arm the timer.", model=model or "stub")
+
+        async def chat_stream(self, messages, **kwargs):
+            yield ""
+
+        async def embed(self, text, model=None):
+            return [0.0]
+
+        async def list_models(self):
+            return []
+
+    llm = _ArmingLLM()
+    messages = [ChatMessage(role="user", content="arm the timer")]
+    await al.run_agent_loop(
+        llm=llm, messages=messages, tools=definitions, executor=composite, max_iterations=30, progressive_tools=False
+    )
+    stops = [
+        m.content for m in messages if m.role == "system" and "repeated tool failure, stopping" in (m.content or "")
+    ]
+    assert len(stops) == 1 and "do not call 'arm_timer' again" in stops[0]
+    assert llm.offered[-1] == ["update_work_item"], "the failing closing tool is not re-offered"
+
+
 @pytest.mark.asyncio
 async def test_brake_not_engaged_below_threshold():
     """Fewer consecutive failures than the threshold must NOT strip tools —
