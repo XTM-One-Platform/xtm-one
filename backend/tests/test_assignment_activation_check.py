@@ -594,8 +594,11 @@ async def test_the_builder_creates_and_clears_a_check(monkeypatch):
     added: list = []
     monkeypatch.setattr(database, "async_session", lambda: _CreateSession(added))
 
-    async def _gate(_db, _uid, _agent_uuid, *, action="modify", assignment_write=False):
-        return SimpleNamespace(id=_agent_uuid, name="Desk", user_id=uid, is_company_managed=False), None
+    async def _gate(_db, _uid, _agent_uuid, *, action="modify", assignment_write=False, allow_builtin=False):
+        return (
+            SimpleNamespace(id=_agent_uuid, name="Desk", user_id=uid, is_company_managed=False, is_builtin=False),
+            None,
+        )
 
     monkeypatch.setattr(builtin_tools_module, "_load_writable_agent_for_builder", _gate)
     _, executor = builtin_tools_module.build_agent_builder_tool(_SharedSession(), user_id)

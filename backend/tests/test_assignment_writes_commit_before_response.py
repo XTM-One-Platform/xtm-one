@@ -106,6 +106,7 @@ async def test_create_assignment_commits_before_responding(monkeypatch):
         id=uuid.uuid4(),
         user_id=user.id,
         is_company_managed=False,
+        is_builtin=False,
         name="Agent",
         builtin_tool_ids=[],
     )

@@ -2413,14 +2413,16 @@ def assert_writable_agent(
     user_group_ids: list[str] | None = None,
     *,
     action: str = "modify",
+    allow_builtin: bool = False,
 ) -> None:
     """Raise 403 if *user* may not mutate *agent* (or its assignments).
 
     Thin HTTPException wrapper around :func:`writable_agent_error` so API
     routes can keep their existing ``raise HTTPException`` style while
     tools and other non-API call sites reuse the same gate logic.
+    ``allow_builtin`` drops the built-in gate only, as there.
     """
-    err = writable_agent_error(agent, user, user_group_ids, action=action)
+    err = writable_agent_error(agent, user, user_group_ids, action=action, allow_builtin=allow_builtin)
     if err is not None:
         raise HTTPException(status_code=403, detail=err)
 

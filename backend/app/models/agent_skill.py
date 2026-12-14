@@ -134,6 +134,12 @@ class AgentSkill(Base):
     # Cached content – the full markdown body (instructions) fetched from the URL
     content: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    #: Organization notes on a BUILT-IN skill (#5350): the operator's addendum,
+    #: appended after the seeded body when the skill is loaded
+    #: (``services.builtin_overrides.skill_content_with_notes``). The seed never
+    #: writes it, so it survives every boot and product update. NULL elsewhere.
+    customer_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
     # When the content was last successfully fetched from the URL
     fetched_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True

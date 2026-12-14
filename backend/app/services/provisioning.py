@@ -86,6 +86,14 @@ async def provision_builtin_content(
         if seeded_asgmts:
             logger.info("Provisioned %d pre-packaged assignment(s)", seeded_asgmts)
 
+    # The operator's overrides of built-in assignments (#5350), laid back over the
+    # rows the seed just rewrote, so they survive every boot and product update.
+    if seed_mode in ("xtm_one", "dev"):
+        from app.services.builtin_overrides import reapply_builtin_assignment_overrides
+
+        async with async_session() as db:
+            await reapply_builtin_assignment_overrides(db)
+
     # Seed pre-packaged skills (XTM One only)
     async with async_session() as db:
         seeded_skills = await seed_builtin_skills(

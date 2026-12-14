@@ -663,6 +663,10 @@ ASSIGNMENT_COPY_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
         "paused_reason": "Pause provenance describes the source's pause, not the copy's.",
         "paused_by_user_id": "Pause provenance describes the source's pause, not the copy's.",
         "paused_by_label": "Pause provenance describes the source's pause, not the copy's.",
+        "operator_added": (
+            "Marks an operator's assignment on a built-in agent (#5350); a copy is a "
+            "personal agent, whose assignments are its own anyway."
+        ),
         "paused_details": "Pause provenance describes the source's pause, not the copy's.",
         "last_paused_at": (
             "Streak boundary over the source's run history; the copy "
@@ -1015,6 +1019,10 @@ ASSIGNMENT_CATALOG_CLONE_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
         "paused_reason": "Pause provenance describes the source's pause, not the clone's.",
         "paused_by_user_id": "Pause provenance describes the source's pause, not the clone's.",
         "paused_by_label": "Pause provenance describes the source's pause, not the clone's.",
+        "operator_added": (
+            "Marks an operator's assignment on a built-in agent (#5350); a clone is a "
+            "personal agent, whose assignments are its own anyway."
+        ),
         "paused_details": "Pause provenance describes the source's pause, not the clone's.",
         "last_paused_at": (
             "Streak boundary over the source's run history; the clone "
