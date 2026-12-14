@@ -44,6 +44,12 @@ class _CapturingResult:
     def scalar_one_or_none(self):
         return None
 
+    def scalars(self):
+        return self
+
+    def all(self):
+        return []
+
 
 class _CapturingDB:
     """Records the statement it was handed, so the SQL itself can be asserted."""
@@ -72,9 +78,16 @@ class TestExternalResolutionRequiresAnActiveUser:
         assert "a2a_exposures.revoked_at IS NULL" in sql
         assert "a2a_exposures.card_token" in sql
 
-    async def test_token_endpoint_lookup_uses_the_same_predicate(self):
+    async def test_token_endpoint_lookup_uses_the_same_predicate(self, monkeypatch):
+        class _Agent:
+            id = uuid.uuid4()
+
+        async def _binding(_db, _integration_id, _provider):
+            return [_Agent()]
+
+        monkeypatch.setattr("app.a2a.providers.agents_binding", _binding)
         db = _CapturingDB()
-        await expo.get_resolvable_exposure(db, uuid.uuid4())
+        await expo.resolvable_exposures_for_integration(db, uuid.uuid4(), "oauth_a2a")
         sql = db.compiled()
         assert "JOIN users" in sql
         assert "users.is_active IS true" in sql
@@ -93,7 +106,10 @@ class TestExternalResolutionRequiresAnActiveUser:
         mintable credential addressing a dead surface, or the reverse."""
         import inspect as pyi
 
-        for fn in (expo.get_exposure_by_token, expo.get_resolvable_exposure):
+        for fn in (
+            expo.get_exposure_by_token,
+            expo.resolvable_exposures_for_integration,
+        ):
             src = pyi.getsource(fn)
             assert "_resolvable_exposures()" in src
             # Neither may hand-roll the conditions the builder owns.
