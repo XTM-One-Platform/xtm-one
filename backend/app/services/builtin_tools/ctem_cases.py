@@ -101,6 +101,44 @@ _GAP_ROOT_CAUSES: tuple[str, ...] = (
 _DETECTION_ABSENT_CAUSES: tuple[str, ...] = ("no_rule", "no_log", "broken_collector")
 #: The option of a gap card that accepts its missing controls as residual risk (#5025).
 GAP_ACCEPT_UNMET = "accept_unmet"
+#: #5530: a no_response gap whose detection rule a member holds is one production change on that
+#: rule: the response action is added under the gate ctem.production_change, never a person's fix.
+PRODUCTION_CHANGE_GATE = "ctem.production_change"
+#: The option of that decision: the change is applied through the gate, read back, then re-tested.
+GAP_APPLY = "apply"
+#: The key of the decision of one rule: every technique and case needing a change on the rule joins it.
+PRODUCTION_CHANGE_RULE_PREFIX = "ctem:production-change:rule:"
+#: How many changes one rule decision lists in its payload.
+_RULE_CHANGES_CAP = 50
+
+
+def production_change_rule_key(rule_id: object) -> str:
+    """The decision key of the production change on one detection rule (#5530), ``""`` without a rule. Pure."""
+    rule = "-".join(str(rule_id or "").strip().lower().split())[:150]
+    return f"{PRODUCTION_CHANGE_RULE_PREFIX}{rule}" if rule else ""
+
+
+def merge_rule_changes(stored: object, change: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
+    """The changes of one rule decision with *change* reconciled in (#5530), and whether it was new. Pure.
+
+    One entry per case and gap: the same gap seen again replaces its entry (its newest action and
+    simulation), another technique or case on the same rule is appended.
+    """
+    kept = [dict(c) for c in (stored if isinstance(stored, list) else []) if isinstance(c, dict)]
+    same = next(
+        (
+            i
+            for i, c in enumerate(kept)
+            if (c.get("case_id"), c.get("gap")) == (change.get("case_id"), change.get("gap"))
+        ),
+        None,
+    )
+    if same is not None:
+        kept[same] = {**kept[same], **change}
+        return kept, False
+    return [*kept, change][-_RULE_CHANGES_CAP:], True
+
+
 #: Every case state, read from the model so a new state reaches the counts and the enum (#857).
 _STATES: tuple[str, ...] = CASE_STATES
 #: The ``signal_type`` values of ``list_ctem_cases`` (#4208): the REST list's, a trigger path or
@@ -2098,8 +2136,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             logger.warning("Risk figures access check failed", exc_info=True)
             return False
 
-    async def _gate_state(db: AsyncSession, case: Any) -> tuple[bool, str, str | None]:
-        """Whether ``ctem.remediation.decision`` waits on *case*, what decides it, and the level.
+    async def _gate_state(db: AsyncSession, case: Any, gate_key: str = "") -> tuple[bool, str, str | None]:
+        """Whether *gate_key* (``ctem.remediation.decision`` by default) waits on *case*, what decides it, and the level.
 
         The autonomy is the one of the fleet that owns the case (its trigger path, #3611), never the
         caller's: a caller in a looser fleet cannot pass a gate the owner holds. The caller's home
@@ -2129,7 +2167,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         if not found:
             return True, f"no fleet catalog read, {source}", None
         level, gates = found
-        gate = next((g for g in gates if g.get("key") == decision_rules.GATE_KEY), None)
+        wanted = gate_key or decision_rules.GATE_KEY
+        gate = next((g for g in gates if g.get("key") == wanted), None)
         if gate is None:
             return True, f"gate not declared, {source}", None
         pin = gate.get("pin")
@@ -2629,11 +2668,15 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         by: str = "",
         missing: list[str] | None = None,
         until: str = "",
+        rule_id: str = "",
+        response_action: str = "",
     ) -> str:
         """#2393: a detection gap of the desk proposed on the case its simulation validates, or its answer.
 
         #4384: ``accept`` records the controls a person accepted as unmet on the case (a residual
         risk); a later ``propose`` whose every missing control is accepted files no decision item.
+        #5530: a ``no_response`` gap naming the existing detection rule and the response action to
+        add is a production change on that rule (:func:`_propose_rule_change`), never a person's fix.
         """
         from app.core.database import async_session
         from app.models.ctem_case import CtemCaseEvent as CtemCaseEventRow
@@ -2807,6 +2850,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     )
                     await db.commit()
                     return _dump(_residual_answer(str(case.id), gap_key, accepted))
+                rule, response = str(rule_id or "").strip(), str(response_action or "").strip()
+                if root_cause == "no_response" and rule and response:
+                    item_key = _desk_gap_item_key(str(decision_key).strip(), gap_key, str(case.id))
+                    return await _propose_rule_change(db, case, gap_key, item_key, remediation, detail, rule, response)
                 # #3333: the case event is written first, then the decision item, then the commit,
                 # so a decision item never exists that its case does not record.
                 event = CtemCaseEventRow(
@@ -2859,6 +2906,214 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             logger.warning("CTEM case detection gap failed", exc_info=True)
             answer = await _write_failed(exc, wanted, "the detection gap could not be recorded")
             return answer + await _withdraw_desk_gap(filed)
+
+    async def _propose_rule_change(
+        db: AsyncSession,
+        case: Any,
+        gap_key: str,
+        item_key: str,
+        remediation: str,
+        detail: dict[str, Any],
+        rule_id: str,
+        response_action: str,
+    ) -> str:
+        """A ``no_response`` gap as one production change on its detection rule (#5530).
+
+        The detection fired; the fix is one bounded change on the existing rule (add the response
+        action), so it goes through the gate ``ctem.production_change`` of the fleet that owns the
+        case, never a per-technique card a person fixes. When the gate does not wait, nothing is
+        filed: the answer says to apply the change now. When it waits, one decision per rule
+        (:func:`production_change_rule_key`) lists every case and technique needing a change on that
+        rule: a second gap on the same rule, from another technique or another case, joins it.
+        """
+        from app.models.ctem_case import CtemCaseEvent as CtemCaseEventRow
+        from app.services import ctem_case_loop as case_loop
+        from app.services import ctem_cases_view as view_of
+
+        rule_key = production_change_rule_key(rule_id)
+        action = response_action[:300]
+        detail = {**detail, "rule_id": rule_id[:200], "response_action": action, "production_change_key": rule_key}
+        change: dict[str, Any] = {
+            "case_id": str(case.id),
+            "case_title": str(case.title or "")[:200],
+            "gap": gap_key,
+            "gap_item_key": item_key,
+            "asset_id": detail.get("asset_id"),
+            "technique": detail.get("technique"),
+            "inject_id": detail.get("inject_id"),
+            "simulation_id": detail.get("simulation_id"),
+            "missing": list(detail.get("missing") or []),
+            "response_action": action,
+        }
+        event = CtemCaseEventRow(
+            case_id=case.id,
+            actor=agent_id,
+            kind=view_of.DETECTION_GAP_KIND,
+            at=datetime.now(UTC),
+            from_value=gap_key,
+            to_value="no_response",
+            reason=str(remediation or "").strip()[:1000] or None,
+            evidence=json.dumps(detail, ensure_ascii=False),
+        )
+        db.add(event)
+        await db.flush()
+        waits, by, _level = await _gate_state(db, case, PRODUCTION_CHANGE_GATE)
+        answer: dict[str, Any] = {
+            "case_id": str(case.id),
+            "gap": gap_key,
+            "decision_key": item_key,
+            "recorded": "detection_gap",
+            "gate": PRODUCTION_CHANGE_GATE,
+            "production_change_key": rule_key,
+            "rule_id": rule_id,
+            "response_action": action,
+        }
+        if not waits:
+            case_loop.record_gate(
+                db,
+                case,
+                key=PRODUCTION_CHANGE_GATE,
+                outcome="passed_automatically",
+                by=by,
+                option=GAP_APPLY,
+                actor=agent_id,
+            )
+            await db.commit()
+            answer.update(
+                decision_item_id=None,
+                apply_now=True,
+                note="The gate does not wait: apply the response action on the rule now through the member "
+                "holding its platform, read it back, note the rollback on the case and create the re-test item. "
+                "No person card.",
+            )
+            return _dump(answer)
+        try:
+            filed = await _file_rule_change(rule_key, rule_id, change, case, remediation)
+        except ValueError as exc:
+            logger.info("CTEM case detection gap: production change decision refused: %s", exc)
+            return (
+                f"Error: the rule's production change decision was refused ({exc}). Nothing was changed; "
+                "the same arguments fail again: fix them first."
+            )
+        item_id = str(filed.get("id") or "")
+        detail["item_id"] = item_id or None
+        event.evidence = json.dumps(detail, ensure_ascii=False)
+        # The case is not parked on this decision: one rule decision may serve several cases, and the
+        # gap card it replaces parked none either; the gap event names the decision item.
+        await db.commit()
+        answer["decision_item_id"] = item_id
+        if filed.get("deduplicated"):
+            # #5530: the rule already waits on its change: this gap joined that one decision.
+            answer["deduplicated"] = True
+            answer["joined"] = bool(filed.get("joined"))
+        return _dump(answer)
+
+    async def _file_rule_change(
+        rule_key: str, rule_id: str, change: dict[str, Any], case: Any, remediation: str
+    ) -> dict[str, Any]:
+        """The one ``ctem.production_change`` decision of a detection rule, created or joined (#5530).
+
+        ``ValueError`` when the item is refused as written. A rule that already waits on its change
+        gets this gap reconciled into the decision's ``changes`` (one entry per case and gap) and a
+        note, never a second card.
+        """
+        from app.services.company_managed_writes import agent_writer
+        from app.services.work_item import create_work_item, update_work_item
+
+        writer = agent_writer(is_company_managed=False, agent_id=agent_id)
+        action = str(change.get("response_action") or "")
+        options = [
+            {
+                "key": GAP_APPLY,
+                "label": "Apply the change",
+                "effect": "The response action is added to the existing detection rule through its security "
+                "platform, read back with its rollback, then the gap is re-tested.",
+            }
+        ]
+        controls = list(change.get("missing") or [])
+        if controls:
+            options.append(
+                {
+                    "key": GAP_ACCEPT_UNMET,
+                    "label": "Accept as residual risk",
+                    "effect": f"Accept the missing {' and '.join(controls)} as residual risk; recorded on the case, "
+                    "no re-test.",
+                }
+            )
+        options.append(
+            {"key": "declined", "label": "Declined", "effect": "The rule is not changed; the gap stays open."}
+        )
+        ask = {
+            "question": "Apply the response action to the existing detection rule?",
+            "context": gap_ask_context(
+                case.title,
+                f"Production change on one detection rule that fired without a response: add {action}. "
+                + str(remediation or ""),
+            ),
+            "options": options,
+            "recommendation": GAP_APPLY,
+        }
+        payload: dict[str, Any] = {
+            "gate": PRODUCTION_CHANGE_GATE,
+            "rule_id": rule_id,
+            "response_action": action,
+            "root_cause": "no_response",
+            "ctem_case_id": change["case_id"],
+            "simulation_id": change.get("simulation_id"),
+            "asset_id": change.get("asset_id"),
+            "technique": change.get("technique"),
+            "inject_id": change.get("inject_id"),
+            "changes": [change],
+        }
+        body = [
+            f"Production change on detection rule {rule_id}: add {action}.",
+            f"CTEM case {change['case_id']}, gap {change['gap']}.",
+            str(remediation or "").strip(),
+        ]
+        item = dict(
+            await create_work_item(
+                user_id=str(scope),
+                title=f"Production change on a detection rule: add {action}"[:200],
+                description="\n\n".join(b for b in body if b),
+                owner_agent_id=agent_id,
+                created_by_agent_id=agent_id,
+                priority="high",
+                correlation_key=rule_key,
+                payload=payload,
+                needs_human=True,
+                ask=ask,
+                dedupe=True,
+                dedupe_by="key",
+                writer=writer,
+            )
+            or {}
+        )
+        if not item.get("deduplicated"):
+            return item
+        stored = dict(item.get("payload") or {})
+        changes, new = merge_rule_changes(stored.get("changes"), change)
+        lines = [
+            f"{'Joined' if new else 'Seen again'}: case {change['case_id']}, gap {change['gap']}, "
+            f"simulation {change.get('simulation_id') or 'unknown'}, response action {action}."
+        ]
+        if stored.get("response_action") and stored.get("response_action") != action:
+            lines.append(
+                f"This gap asks {action}, the decision asked {stored['response_action']}: "
+                "the change applies both on the rule."
+            )
+        try:
+            await update_work_item(
+                str(item["id"]),
+                user_id=str(scope),
+                payload={**stored, "changes": changes},
+                note="\n".join(lines),
+                stamp_note=True,
+                writer=writer,
+            )
+        except Exception:
+            logger.warning("CTEM rule change: decision %s not reconciled", item.get("id"), exc_info=True)
+        item["joined"] = new
+        return item
 
     def _incoherent_cause(root_cause: str, controls: list[str]) -> str:
         """Why the root cause contradicts the missing controls (#5025), empty when it does not.
@@ -3847,8 +4102,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="record_ctem_case_detection_gap",
             description=(
-                "CTEM case detection gap (case_id, or validation_provider+simulation_id): propose files it "
-                "under decision_key, answer records the answer, accept the controls a person accepted unmet."
+                "CTEM case detection gap: propose, answer (outcome done, declined, deferred) or accept unmet "
+                "controls; no_response+rule_id: one production change per rule."
             ),
             input_schema={
                 "type": "object",
@@ -3867,10 +4122,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "rule_draft": {"type": "string"},
                     "rule_language": {"type": "string"},
                     "recommendation": {"type": "string", "enum": ["done", GAP_ACCEPT_UNMET, "declined"]},
-                    "outcome": {"type": "string", "description": "done, declined or deferred."},
+                    "outcome": {"type": "string"},
                     "by": {"type": "string"},
                     "missing": {"type": "array"},
                     "until": {"type": "string"},
+                    "rule_id": {"type": "string"},
+                    "response_action": {"type": "string"},
                 },
                 "required": ["asset_id"],
             },
