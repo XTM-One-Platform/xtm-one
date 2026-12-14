@@ -222,31 +222,15 @@ def test_a_canvas_holds_still_when_its_two_shots_barely_differ():
     assert not node_locate.still(None, shot)
 
 
-# ── The recorder: the hook for one more release, the contact sheet ────────
+# ── The recorder: the node by its label, the contact sheet ────────
 
 
-class _HookPage:
-    """A page that still exposes the old demo hook: it answers the node's centre."""
+async def test_a_page_that_still_exposes_the_old_demo_hook_is_read_by_its_label_too(monkeypatch):
+    """#5257: the old ``window.__xtmDemoLocate`` hook is never called; every node is found by its label."""
 
-    async def evaluate(self, _script, args):
-        return {"hook": True, "found": {"x": 400.0, "y": 300.0, "width": 40.0, "height": 40.0}}
-
-
-async def test_a_page_that_still_has_the_hook_is_read_through_it_and_the_log_says_so():
-    target = await pointer.locate_node(_HookPage(), type("N", (), {"label": "B"})(), viewport=(1600, 900), wait=1.0)
-    assert target.point == (400.0, 300.0) and target.logged == {"node": "B"}
-    assert target.located == {
-        "by": "hook",
-        "point": {"x": 400.0, "y": 300.0},
-        "said": "located through the application's hook",
-    }
-    assert target.names == ("B",)
-
-
-async def test_a_page_without_the_hook_reads_the_node_by_its_label(monkeypatch):
     class Page:
         async def evaluate(self, _script, _args):
-            return {"hook": False}
+            raise AssertionError("the recorder asked the page for a hook")
 
     asked = {}
 
@@ -257,6 +241,7 @@ async def test_a_page_without_the_hook_reads_the_node_by_its_label(monkeypatch):
     monkeypatch.setattr(node_locate, "locate", locate)
     target = await pointer.locate_node(Page(), type("N", (), {"label": "Paris"})(), viewport=(1600, 900), wait=3.0)
     assert target.located == {"by": "ocr"} and asked == {"label": "Paris", "viewport": (1600, 900), "wait": 3.0}
+    assert not hasattr(pointer, "LOCATE_HOOK") and not hasattr(pointer, "HOOK_SAID")
 
 
 def _png(colour: int) -> bytes:
