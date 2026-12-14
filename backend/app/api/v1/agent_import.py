@@ -207,7 +207,10 @@ _UNCHECKED_TEXT_COLUMNS: dict[Any, dict[str, str]] = {
             "The investigation designation is set on the server, never imported.",
         ),
     },
-    AgentSkill: {"source_ref": "Not imported."},
+    AgentSkill: {
+        "source_ref": "Not imported.",
+        "customer_notes": "The organization notes of a built-in skill on this instance (#5350), never imported.",
+    },
     Assignment: {
         "prompt": "A Text column the assignment loop's entry reader type-checks.",
         "paused_reason": "Written by the server.",
