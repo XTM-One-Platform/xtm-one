@@ -38,6 +38,21 @@ register_run_scope_key(DRAFT_HEADER)
 #: not a key: every key of that dict is sent as an HTTP header.
 REVOKED_DRAFT_ATTR = "revoked_opencti_draft"
 
+#: Attribute counting the mutations sent into a draft (#5450): the draft gate
+#: names the draft on a result only when the call staged something there.
+DRAFT_WRITES_ATTR = "opencti_draft_writes"
+
+
+def count_draft_write(headers: Any) -> None:
+    """Count one mutation sent into a draft on *headers* (a plain dict holds no count)."""
+    if hasattr(headers, "__dict__"):
+        setattr(headers, DRAFT_WRITES_ATTR, draft_writes(headers) + 1)
+
+
+def draft_writes(headers: Any) -> int:
+    """How many mutations this build sent into a draft so far."""
+    return int(getattr(headers, DRAFT_WRITES_ATTR, 0) or 0)
+
 
 class DraftScopedHeaders(RefreshableHeaders):
     """Request headers whose draft header is mirrored into the run's scope.

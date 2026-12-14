@@ -37,12 +37,13 @@ def _sync_read(assets: list[dict[str, Any]], min_level: str = "high") -> imp.Rea
     return imp.ReadResult(rows=rows, total=len(rows))
 
 
-def test_a_link_keeps_a_typed_row_typed() -> None:
+def test_a_saved_opencrq_key_keeps_a_typed_row_typed() -> None:
     profile = oc.parse_profile(
         {"primary_assets": [{**_typed("ERP", "medium"), "source": "manual", "opencrq_asset_id": "a-1"}]}
     )
     pa_row = profile.primary_assets[0]
-    assert (pa_row.source, pa_row.external_id, pa_row.opencrq_asset_id) == ("manual", "", "a-1")
+    assert (pa_row.source, pa_row.external_id) == ("manual", "")
+    assert "opencrq_asset_id" not in pa_row.model_dump()
 
 
 def test_a_row_saved_before_provenance_still_reads_as_an_opencrq_row() -> None:
@@ -57,7 +58,8 @@ def test_three_typed_primary_assets_survive_the_reconcile_then_the_sync() -> Non
     )
     assets = _assets({"Core": "high", "Billing": "high", "Wiki": "high"})
     reconcile = plan_sync(profile, assets)
-    assert sorted(j for j, _ in reconcile.linked) == ["Billing", "Core", "Wiki"]
+    # #5263: a same-name row IS the OpenCRQ primary asset: nothing linked, nothing pulled.
+    assert reconcile.linked == [] and reconcile.pulled == []
     # Saved then read back, as the next request does.
     saved = oc.parse_profile(reconcile.profile.model_dump(mode="json"))
     assert {j.source for j in saved.primary_assets} == {"manual"}

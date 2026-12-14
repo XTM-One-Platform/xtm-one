@@ -346,12 +346,6 @@ class Assignment(Base):
     #           tools even if the agent has runners).
     runner_ids: Mapped[list | None] = mapped_column(JSON, nullable=True, default=None)
 
-    # DEPRECATED — superseded by the ``read_knowledge_base_ids`` semantics
-    # below. Read has no "none" state (NULL / [] both mean "inherit all agent
-    # KBs"), so this flag can no longer be honored and is no longer consulted
-    # during execution; it is kept only so legacy rows still deserialize.
-    use_knowledge_bases: Mapped[bool] = mapped_column(Boolean, default=True)
-
     # KB IDs the assignment may READ (RAG search), as a non-destructive
     # refinement of the agent's bound knowledge bases (mirrors integration/tool
     # scoping). Read is bulletproof: it never resolves to "no search" while the
@@ -372,18 +366,6 @@ class Assignment(Base):
     #             agent could).
     write_knowledge_base_ids: Mapped[list | None] = mapped_column(
         JSON, nullable=True
-    )
-
-    # DEPRECATED — write access is now driven by the agent's per-KB
-    # ``knowledge_base_permissions`` plus the assignment's
-    # ``write_knowledge_base_ids`` refinement. These two columns are retained
-    # for backward-compatible deserialization and are backfilled into the new
-    # model by migration; they are no longer consulted at execution time.
-    write_knowledge_base_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
-    target_knowledge_base_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("knowledge_bases.id", ondelete="SET NULL"),
-        nullable=True,
     )
 
     # --- Output behavior ---

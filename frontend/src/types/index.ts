@@ -2957,18 +2957,12 @@ export interface Assignment {
   integration_element_enforcement?: string[] | null;
   /** Channel/bot config. NULL = inherit from agent, {} = no channels, {...} = custom. */
   channel_config: ChannelConfig | null;
-  /** @deprecated superseded by read_knowledge_base_ids (null = inherit all agent KBs). */
-  use_knowledge_bases: boolean;
   /** Read scope (RAG). null/[] = inherit ALL agent KBs (no "none" state); [ids] = subset. */
   read_knowledge_base_ids: string[] | null;
   /** Write scope (store_knowledge), refined from the agent's writable KBs. null = inherit all writable; [ids] = subset; [] = none. */
   write_knowledge_base_ids: string[] | null;
   /** Runner refinement (native OS-control). null = inherit the agent's runners; [ids] = subset; [] = none. */
   runner_ids: string[] | null;
-  /** @deprecated superseded by the agent KB permission model + write_knowledge_base_ids. */
-  write_knowledge_base_enabled: boolean;
-  /** @deprecated superseded by write_knowledge_base_ids. */
-  target_knowledge_base_id: string | null;
   ai_label: boolean;
   ai_label_prompt: string | null;
   notify_on_complete: boolean;
@@ -3056,12 +3050,9 @@ export interface CreateAssignmentRequest {
   integration_element_bindings?: Record<string, IntegrationElement[]> | null;
   integration_element_enforcement?: string[] | null;
   channel_config?: ChannelConfig | null;
-  use_knowledge_bases?: boolean;
   read_knowledge_base_ids?: string[] | null;
   write_knowledge_base_ids?: string[] | null;
   runner_ids?: string[] | null;
-  write_knowledge_base_enabled?: boolean;
-  target_knowledge_base_id?: string | null;
   ai_label?: boolean;
   ai_label_prompt?: string | null;
   notify_on_complete?: boolean;

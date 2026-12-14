@@ -24,7 +24,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -52,7 +52,14 @@ class TrackedService(BaseModel):
     direction: Literal["supplies", "consumes"] = "supplies"
     #: Names of the primary's primary assets this service supports.
     primary_assets: list[str] = Field(default_factory=list, max_length=50)
-    opencrq_asset_id: str = Field(default="", max_length=100)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _saved_opencrq_id(cls, data: Any) -> Any:
+        """A service saved before #5263 named an OpenCRQ asset no reader used: the key is dropped."""
+        if isinstance(data, dict) and "opencrq_asset_id" in data:
+            data = {k: v for k, v in data.items() if k != "opencrq_asset_id"}
+        return data
 
 
 class TrackedOrganizationProfile(BaseModel):

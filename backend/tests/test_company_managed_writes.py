@@ -300,6 +300,8 @@ _NOT_WRITER_GATED = {
         # The same sweep narrowed to the waiters of an item its caller's
         # gated write just finished (#11711).
         "release_dependants_of",
+        # The scheduler tick's kept-answer backstop (#5447): a system sweep that gives a card back.
+        "restore_expired_kept_answers",
         # The atomic claim statement on its caller's session: ``claim_work_item``
         # gates it with its writer first, the scheduled-item dispatcher
         # is the platform claiming items no company-managed rule applies to.

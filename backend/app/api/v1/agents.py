@@ -943,12 +943,6 @@ async def create_agent(
                 # NULL = inherit all integration bindings from the parent agent
                 integration_bindings=None,
                 ai_label=wf_data.get("ai_label", True),
-                use_knowledge_bases=wf_data.get("use_knowledge_bases", True),
-                # Write KB: default OFF, but templates can enable it (user still
-                # needs to select the target KB in the assignment settings).
-                write_knowledge_base_enabled=wf_data.get(
-                    "write_knowledge_base_enabled", False
-                ),
                 notify_on_complete=wf_data.get("notify_on_complete", False),
                 show_in_digest=wf_data.get("show_in_digest", False),
                 human_in_the_loop=wf_data.get("human_in_the_loop", True),

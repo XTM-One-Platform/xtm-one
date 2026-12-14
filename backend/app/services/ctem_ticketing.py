@@ -2222,14 +2222,34 @@ async def write_sync_cursor(case_id: uuid.UUID | None) -> None:
 
 
 async def _sync_batch(db: AsyncSession, organization_id: Any, after: uuid.UUID | None) -> list[CtemCase]:
-    """The cases one pass walks (#5415): by id from the case after *after*, wrapping to the first ones."""
-    from sqlalchemy import select
+    """The cases one pass walks (#5415): by id from the case after *after*, wrapping to the first ones.
+
+    #5456: only the cases holding at least one ticket entry are read, so the walk scales with the
+    ticketed cases, not with every case of the organization; :func:`has_sync_work` then sets aside,
+    without a routing read or an adapter, the ones with nothing to sync (a retired or detached ticket
+    only, a pending creation whose back-off has not run out).
+    """
+    from sqlalchemy import case as sql_case
+    from sqlalchemy import func, select
+
+    # ``json_typeof`` and ``json_array_length`` read the stored text without de-escaping it, so a row
+    # PostgreSQL cannot parse never fails the walk (``core/json_sql.py``); the CASE keeps the length off a
+    # non-array value.
+    has_entries = sql_case(
+        (func.json_typeof(CtemCase.tickets) == "array", func.json_array_length(CtemCase.tickets) > 0),
+        else_=False,
+    )
 
     def _query(*conditions: Any) -> Any:
         return (
             select(CtemCase)
             # A demo case never opens or syncs an external ticket (#3475).
-            .where(CtemCase.organization_id == organization_id, CtemCase.demo.is_(False), *conditions)
+            .where(
+                CtemCase.organization_id == organization_id,
+                CtemCase.demo.is_(False),
+                has_entries,
+                *conditions,
+            )
             .order_by(CtemCase.id)
             .limit(SYNC_BATCH)
         )
@@ -2274,6 +2294,7 @@ async def sync_cases(
     from app.services.organization import profile as oc
 
     now = now or datetime.now(UTC)
+    started = time.monotonic()
     counts = {"created": 0, "pulled": 0, "pushed": 0, "retest": 0, "errors": 0, "deferred": 0, "not_connected": 0}
     row = await oc.current_version(db)
     if row is None:
@@ -2291,14 +2312,28 @@ async def sync_cases(
         return counts
     sync = default.sync if default is not None else None
     integration = default.integration if default is not None else ""
+    # #5456: each behaviour's adapter (integration row, credential, Jira site) is resolved once per pass.
+    adapters: dict[tuple[str, str], TicketingAdapter | str] = {}
+    if default is not None:
+        adapters[(default.id, "")] = adapter
+    counts.update(walked=0, skipped_no_ticket=0)
     cases = await _sync_batch(db, row.organization_id, await read_sync_cursor() if commit_each else None)
     for index, case in enumerate(cases):
         if deadline is not None and _monotonic() >= deadline:
             counts["deferred"] = len(cases) - index
             break
+        counts["walked"] += 1
+        if not has_sync_work(case, now, adopt=not routed):
+            # #5456: a retired or detached ticket only, or a creation retry not due yet: no routing, no adapter.
+            counts["skipped_no_ticket"] += 1
+            if commit_each:
+                await write_sync_cursor(case.id)
+            continue
         if routed:
             # #5153: one ticket per (case, target) across the named targets.
-            outcome = await sync_case_routed(db, case, behaviors, base_url=base_url, events=events, now=now)
+            outcome = await sync_case_routed(
+                db, case, behaviors, base_url=base_url, events=events, now=now, adapters=adapters
+            )
         else:
             outcome = await sync_case(
                 db,
@@ -2323,7 +2358,31 @@ async def sync_cases(
             await db.commit()
             await case_loop.publish_pending(events)
             await write_sync_cursor(case.id)
+    # #5456: a batch shorter than SYNC_BATCH walked to its end holds every ticketed case: one pass made the lap.
+    counts["lap_complete"] = int(len(cases) < SYNC_BATCH and not counts["deferred"])
+    counts["pass_ms"] = int((time.monotonic() - started) * 1000)
     return counts
+
+
+def has_sync_work(case: CtemCase, now: datetime, *, adopt: bool = False) -> bool:
+    """Whether the scheduled pass has anything to do on *case* (#5456), read from ``case.tickets`` alone.
+
+    A managed ticket neither retired nor detached (pull, push, move), a pending creation whose
+    retry is due or whose case left the open states (dropped), and with *adopt* (the single-target
+    sync, #3112) a ticket recorded by hand that the sync may link. Anything else (no ticket, a
+    retired or detached ticket only, a retry still in its back-off) needs no routing read and no adapter.
+    """
+    if managed_tickets(case):
+        return True
+    for ticket in case.tickets or []:
+        if not isinstance(ticket, dict):
+            continue
+        if is_pending_creation(ticket):
+            if case.state not in OPEN_STATES or retry_due(ticket, now):
+                return True
+        elif adopt and not ticket.get("sync") and str(ticket.get("key") or "").strip():
+            return True
+    return False
 
 
 def stale_after() -> timedelta:
@@ -2801,8 +2860,13 @@ async def sync_case_routed(
     by_person: bool = False,
     preconditions: Sequence[str] = (),
     steps: Sequence[str] = (),
+    adapters: dict[tuple[str, str], TicketingAdapter | str] | None = None,
 ) -> SyncOutcome:
     """One sync step on *case* across its ticket behaviours (#5153, #5258). The caller commits.
+
+    #5456: without *create*, a case holding no managed ticket and no pending creation is answered
+    before any routing read; *adapters* (the scheduled pass's) keeps each behaviour's adapter,
+    keyed by behaviour id and repository, for every case of the pass.
 
     The case's assets are routed (:func:`ctem_ticketing_targets.route`): one ticket per
     (case, target), never per asset, listing the assets routed to it grouped by owner
@@ -2818,6 +2882,13 @@ async def sync_case_routed(
 
     now = now or datetime.now(UTC)
     outcome = SyncOutcome()
+    if not create and not managed_tickets(case) and pending_creation(case) is None:
+        outcome.notes.append(
+            "no ticket yet: propose one through the Mobilize gate, or a person opens it from the case"
+            if case.state in OPEN_STATES
+            else "no ticket for this case"
+        )
+        return outcome
     routed = tt.route(behaviors, await tt.case_asset_facts(db, case))
     if not routed:
         outcome.notes.append("no ticket behavior takes this case")
@@ -2827,7 +2898,14 @@ async def sync_case_routed(
     new_links: list[str] = []
     for part in routed:
         target = part.target
-        adapter = await adapter_for(db, target=target, repository=tt.repository_of(part))
+        repository = tt.repository_of(part)
+        cache_key = (target.id, repository)
+        if adapters is not None and cache_key in adapters:
+            adapter = adapters[cache_key]
+        else:
+            adapter = await adapter_for(db, target=target, repository=repository)
+            if adapters is not None:
+                adapters[cache_key] = adapter
         if isinstance(adapter, str):
             outcome.notes.append(f"{target.id}: {adapter}")
             continue

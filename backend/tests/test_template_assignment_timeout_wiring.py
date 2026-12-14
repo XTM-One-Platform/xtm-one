@@ -125,9 +125,8 @@ def test_linkedin_caption_assignment_inherits_kb_write_access():
 
     Runtime write access is resolved by ``resolve_assignment_kb_access``:
     an unset ``write_knowledge_base_ids`` (NULL) inherits ALL of the agent's
-    writable KBs, while ``[]`` is an explicit opt-out. The deprecated
-    ``write_knowledge_base_enabled`` flag is no longer consulted at run time,
-    so built-in templates must not reintroduce it.
+    writable KBs, while ``[]`` is an explicit opt-out. The first model's
+    ``write_knowledge_base_enabled`` key is refused since #5257.
     """
     assignment = _linkedin_caption_assignment()
     assert assignment.get("write_knowledge_base_ids") != [], (
@@ -136,7 +135,7 @@ def test_linkedin_caption_assignment_inherits_kb_write_access():
         "store_knowledge tool, inherited from the agent's KB write permissions."
     )
     assert "write_knowledge_base_enabled" not in assignment, (
-        "write_knowledge_base_enabled is deprecated and ignored at run time — "
+        "write_knowledge_base_enabled is refused since #5257 — "
         "do not reintroduce it in built-in templates; write access is derived "
         "from the agent's knowledge_base_permissions via "
         "write_knowledge_base_ids inheritance."

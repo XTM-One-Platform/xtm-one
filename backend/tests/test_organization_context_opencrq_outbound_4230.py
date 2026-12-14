@@ -36,8 +36,8 @@ FROM_CRQ: dict[str, Any] = {"name": "erp", "criticality": "very_high", "source":
 def test_assets_can_sync_outbound_to_opencrq() -> None:
     assert outbound.supports("assets", "opencrq", outbound.OUTBOUND)
     assert outbound.directions("assets", "opencrq")[1] == ""
-    # The primary assets stay read only (#1591).
-    assert not outbound.supports("primary_assets", "opencrq", outbound.OUTBOUND)
+    # The primary assets sync both ways with OpenCRQ since #5263.
+    assert outbound.supports("primary_assets", "opencrq", outbound.OUTBOUND)
 
 
 def test_push_body_maps_the_merged_asset_and_never_states_unknown() -> None:
