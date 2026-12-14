@@ -22,7 +22,7 @@ import pytest
 from sqlalchemy.dialects import postgresql
 from starlette.datastructures import Headers
 
-from app.api.v1 import helpers
+from app.api.v1 import helpers, mcp_transport
 from app.api.v1.helpers import (
     assignment_visible_filter,
     caller_visible_filter,
@@ -300,10 +300,27 @@ def _mcp_gates(monkeypatch, seen: list):
 
 
 class _Request:
-    headers = Headers()
+    """A ``tools/list`` request of the current revision (no handshake, no legacy form)."""
+
+    headers = Headers(
+        {
+            mcp_transport.PROTOCOL_VERSION_HEADER: mcp_transport.LATEST_PROTOCOL_VERSION,
+            mcp_transport.METHOD_HEADER: "tools/list",
+        }
+    )
 
     async def json(self):
-        return {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+        return {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/list",
+            "params": {
+                "_meta": {
+                    mcp_transport.META_PROTOCOL_VERSION: mcp_transport.LATEST_PROTOCOL_VERSION,
+                    mcp_transport.META_CLIENT_CAPABILITIES: {},
+                }
+            },
+        }
 
 
 async def _no_agents(*_args, **_kwargs):

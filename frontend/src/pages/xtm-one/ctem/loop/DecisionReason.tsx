@@ -364,6 +364,50 @@ export interface GateStep {
 }
 
 /**
+ * What a reconcile confidence means, in plain words (#5355): the level the gate gave from the
+ * independent views that report the subject and whether anything proves it (`_confidence` in
+ * backend/app/services/ctem_scope_gate.py). @i18n-keys
+ */
+const CONFIDENCE_SENTENCE = {
+  high: "Confidence high: proven on your side (a validation, an exploitation flag) or reported by three independent views",
+  medium: "Confidence medium: reported by two independent views, nothing proves it on your side yet",
+  low: "Confidence low: reported by one view only, nothing proves it on your side yet",
+} as const;
+const CONFIDENCE_SENTENCES: Readonly<Record<string, string>> = CONFIDENCE_SENTENCE;
+
+/**
+ * Why a case is in scope when no asset matched (#5355): the threat path that opened it, by the
+ * scope gate's reason code (`PIR_DESK_HUNT_CODE` in ctem_scope_gate.py, `JOINED_OPEN_CASE_CODE` in
+ * ctem_case_loop.py). `joined_open_case` carries two joins: PIR desk hits joining their threat's case
+ * (`join_threat_hits`, #5178, no asset match needed) and a held dependency signal joining the upgrade
+ * case covering its fix (`join_held_signal`, #4840: it matched, only an admission threshold held it),
+ * told apart by `reason_params.held_on`, an admission hold code on the second only. @i18n-keys
+ */
+const IN_SCOPE_NO_ASSET = {
+  pir_desk_hunt: "In scope with no asset matched: an analyst hunts this threat for a PIR, so the case opened on the threat itself",
+  joined_open_case: "In scope with no asset matched: hits on a threat hunted for a PIR join that threat's open case",
+} as const;
+const IN_SCOPE_NO_ASSETS: Readonly<Record<string, string>> = IN_SCOPE_NO_ASSET;
+/** `ADMISSION_HOLD_CODES` in ctem_case_loop.py: the holds a covering open case overrides (#4840). */
+const ADMISSION_HOLDS: ReadonlySet<string> = new Set(["score_missing", "score_below_policy", "dev_dependency"]);
+
+/** The in-scope sentence of a passed scope gate (#5355), empty when the code has none. */
+function inScopeReason(
+  decision: CtemDecisionRecord | null | undefined,
+  t_i18n: Translate,
+  formatDay: (iso: string) => string,
+): string {
+  const code = decision?.reason_code ?? "";
+  const heldOn = String((decision?.reason_params as Record<string, unknown> | undefined)?.held_on ?? "");
+  if (code === "joined_open_case" && ADMISSION_HOLDS.has(heldOn)) {
+    return t_i18n("In scope: it joined the open case already covering the same fix, so its admission threshold was not applied");
+  }
+  const noAsset = IN_SCOPE_NO_ASSETS[code];
+  if (noAsset) return t_i18n(noAsset);
+  return code === "in_scope" ? decisionSentence(decision, t_i18n, formatDay) : "";
+}
+
+/**
  * The decision of the reconcile gate (`stage` "reconcile") or of the scope gate
  * (`stage` "scope") for a signal, read from its state and decision record (#874 S2,
  * dev-docs/ctem-loop-visibility.md section 3: the trace lists the gates as labelled
@@ -391,18 +435,16 @@ export function gateStep(
   }
   if (status !== "passed") return null;
   if (stage === "reconcile") {
-    const confidence = decision?.reconcile?.confidence;
+    const confidence = String(decision?.reconcile?.confidence ?? "");
+    const sentence = CONFIDENCE_SENTENCES[confidence];
     return {
       decision: t_i18n(SIGNAL_STATE_LABEL.confirmed),
-      reason: confidence ? t_i18n("Confidence {confidence}", { confidence: levelLabel(confidence, t_i18n) }) : "",
+      reason: sentence ? t_i18n(sentence) : confidence ? t_i18n("Confidence {confidence}", { confidence: levelLabel(confidence, t_i18n) }) : "",
       next: null,
     };
   }
-  return {
-    decision: t_i18n("In scope"),
-    reason: decision?.reason_code === "in_scope" ? decisionSentence(decision, t_i18n, formatDay) : "",
-    next: null,
-  };
+  // In scope with no asset matched (#5355): the threat path that opened the case is the why, never a bare "In scope".
+  return { decision: t_i18n("In scope"), reason: inScopeReason(decision, t_i18n, formatDay), next: null };
 }
 
 /** One input of the trace: a value on one line, or several lines drawn whole (the primary asset chains). */

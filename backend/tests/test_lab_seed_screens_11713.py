@@ -329,7 +329,11 @@ def test_the_screens_scope_puts_every_fixable_issue_on_a_critical_asset(monkeypa
     sample = _sample()
     module = _lab_asgi(monkeypatch)
     stack = {e["product"] for e in sample.SCREENS_TECH_STACK}
-    assets = [AssetEntry.model_validate(row) for row in sample.SCREENS_ASSETS]
+    # The rows are asset records (#5371: ``software`` carries the installed versions); keep the profile fields.
+    assets = [
+        AssetEntry.model_validate({k: v for k, v in row.items() if k in AssetEntry.model_fields})
+        for row in sample.SCREENS_ASSETS
+    ]
     threshold = CRITICALITY_ORDER.index("high")
     grouping = ctem_cases.group_issues(module.screens_source_issues(datetime(2026, 11, 14, tzinfo=UTC)))
     products = {i.product for members in grouping.groups.values() for i in members if i.product}

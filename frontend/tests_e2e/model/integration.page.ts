@@ -8,6 +8,23 @@ export class IntegrationPage {
     await this.page.getByRole('heading', { name: /Integration/i }).waitFor({ state: 'visible' });
   }
 
+  /**
+   * Open the catalog (/integrations) and wait until it has what its cards are
+   * drawn from: the provider catalog and the viewer's own integrations. The
+   * card wait that follows then measures the render alone, never a navigation,
+   * a lazy chunk or a redirect (#5373).
+   */
+  async gotoCatalog(): Promise<void> {
+    const read = (path: string) => this.page.waitForResponse(
+      (response) => new URL(response.url()).pathname === path && response.ok(),
+    );
+    await Promise.all([
+      read('/api/v1/integrations/catalog'),
+      read('/api/v1/integrations'),
+      this.page.goto('/integrations'),
+    ]);
+  }
+
   /** Switch the list page between the catalog grid and the instance table. */
   async setViewMode(mode: 'grid' | 'list'): Promise<void> {
     await this.page.getByRole('button', { name: mode === 'grid' ? 'Grid view' : 'List view' }).click();
@@ -17,13 +34,15 @@ export class IntegrationPage {
    * Pick a provider by display name on the catalog, landing on the creation
    * form.
    *
-   * The catalog is /integrations itself; /integrations/new without a provider
-   * redirects there, so a caller may start from either. A provider the viewer
-   * already runs opens what they have rather than a blank form, so creating
-   * another one goes through that card's own "Add another".
+   * Call it after gotoCatalog(): starting from /integrations/new without a
+   * provider adds a lazy page, a catalog read and a redirect before the first
+   * card, which a loaded merge-queue shard did not fit in the card wait below
+   * (#5373). A provider the viewer already runs opens what they have rather
+   * than a blank form, so creating another one goes through that card's own
+   * "Add another".
    */
   async selectProvider(displayName: string): Promise<void> {
-    // Wait until the catalog has rendered at least one provider card.
+    // The catalog's data is in (gotoCatalog); wait for its first card to render.
     await this.page.getByTestId('provider-card').first().waitFor({ state: 'visible', timeout: 10_000 });
 
     const searchInput = this.page.getByPlaceholder(/[Ss]earch (the marketplace|integrations)/i);
@@ -42,7 +61,9 @@ export class IntegrationPage {
     if (await addAnother.count() > 0) await addAnother.click();
     else await card.click();
 
-    // Wait for the config form step to appear.
+    // The click navigates to the creation form of that provider; wait for the
+    // navigation first, then for the form step to render.
+    await this.page.waitForURL(/\/integrations\/new\?provider=/);
     await this.page.getByPlaceholder(/e\.g\. My/i).waitFor({ state: 'visible', timeout: 10_000 });
   }
 
