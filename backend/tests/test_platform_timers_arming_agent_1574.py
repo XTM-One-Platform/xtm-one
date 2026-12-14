@@ -105,7 +105,6 @@ async def test_the_arm_tool_promises_a_run_only_from_the_agents_own_listeners(mo
 def test_the_ctem_loop_seeds_its_own_reminder_listener():
     from app.agents.builtin_agents import (
         CTEM_F1_ASSIGNMENTS,
-        CTEM_LOOP_LEGACY_TIMER_PREFIXES,
         CTEM_LOOP_REMINDER,
         CTEM_LOOP_REMINDER_PREFIX,
     )
@@ -116,8 +115,7 @@ def test_the_ctem_loop_seeds_its_own_reminder_listener():
     assert listener["trigger_type"] == "platform_event"
     assert config["event"] == TIMER_DUE_EVENT and config["scope"] == "own"
     prefixes = config["filter"]["correlation_key"]["starts_with"]
-    assert prefixes[0] == CTEM_LOOP_REMINDER_PREFIX == "ctem-loop-reminder:"
-    assert set(CTEM_LOOP_LEGACY_TIMER_PREFIXES) <= set(prefixes)
+    assert prefixes == [CTEM_LOOP_REMINDER_PREFIX] and CTEM_LOOP_REMINDER_PREFIX == "ctem-loop-reminder:"
     assert listener[INHERIT_SWITCH_FROM_KEY] == "Case opened or reopened"
     persona = (
         pathlib.Path(__file__).resolve().parents[1]

@@ -702,7 +702,7 @@ def test_a_fleet_machine_is_not_the_local_one(monkeypatch):
     owner = uuid.uuid4()
     server = _runner(owner, name="build-box")
     _wire(monkeypatch, [server], result={"status": "completed", "result": {"entries": []}, "result_file_id": None})
-    _, frames = _call(owner, server, "list_dir", pinned=False, path="/srv")
+    _, frames = _call(owner, server, "runner_list_dir", pinned=False, path="/srv")
     assert frames[-1]["command"]["local"] is False
     assert frames[-1]["command"]["runner_name"] == "build-box"
 
@@ -734,7 +734,7 @@ def test_a_busy_machine_is_a_card(monkeypatch):
     owner = uuid.uuid4()
     laptop = _runner(owner)
     _wire(monkeypatch, [laptop], dispatch_status="busy")
-    result, frames = _call(owner, laptop, "read_file", path="C:\\a.txt")
+    result, frames = _call(owner, laptop, "runner_read_file", path="C:\\a.txt")
     assert _statuses(frames) == ["busy"]
     assert "concurrent-command limit" in result.content
 
