@@ -630,7 +630,8 @@ async def _ticketing_sync(deadline: float) -> None:
         )
         await db.commit()
         await ctem_case_loop.publish_pending(pending)
-        if any(v for k, v in counts.items() if k != "not_connected"):
+        if not counts.get("not_connected"):
+            # #5456: the throughput of every pass (walked, skipped_no_ticket, deferred, lap_complete, pass_ms).
             logger.info("CTEM ticketing sync: %s", counts)
     # #4421: a Mobilize decision filed under a ticketing setting that changed since is acted on.
     from app.services import ctem_mobilize_premise
