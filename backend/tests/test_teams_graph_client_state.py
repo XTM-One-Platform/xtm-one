@@ -8,13 +8,16 @@ a team id could make the platform fetch and act on channel messages.
 
 A notification proves its subscription with a record, the record's subscription
 id, and the clientState that record says was issued: a random one stored
-Fernet-encrypted, a random one stored in plaintext by earlier releases, or -
-only for a record written before random values existed - the legacy derivable
-one. By default a notification earlier releases acted on is still acted on,
-with a rate-limited warning and a Security Audit finding; with "Require
-verified Teams channel notifications" on (strict), only a proven one is, and the
-renewal pass replaces the subscriptions whose clientState is derivable or can
-no longer be read. Either way the pass encrypts the plaintext records.
+Fernet-encrypted, or a random one stored in plaintext by earlier releases. The
+derivable ``copilot_{team_id}`` value is never a proof and never compatible
+(#5257, no legacy): without a record, or with a record that records no
+clientState, a notification is refused. By default a notification that carries
+its channel's clientState under another subscription id or tenant is still
+acted on, with a rate-limited warning and a Security Audit finding; with
+"Require verified Teams channel notifications" on (strict), only a proven one
+is, and the renewal pass replaces the subscriptions whose clientState is not
+recorded or can no longer be read. Either way the pass encrypts the plaintext
+records.
 
 The Graph fake keeps the rules Microsoft documents, because the migration
 depends on them: one subscription per app and channel (a second is refused), a
@@ -492,18 +495,39 @@ async def test_without_a_record_the_legacy_value_is_refused_when_verification_is
     assert reads == []
 
 
+@pytest.mark.parametrize(
+    "raw",
+    [
+        pytest.param(None, id="no-record"),
+        pytest.param("not json", id="unreadable-record"),
+        pytest.param(_record(), id="record-without-client-state"),
+    ],
+)
+async def test_by_default_the_derivable_value_is_refused_too(client, redis, reads, raw):
+    """#5257, no legacy: ``copilot_{team_id}`` proves nothing and is not acted on, whatever the record."""
+    if raw is not None:
+        redis.values[SUB_KEY] = raw
+    response = await _deliver(client, {"value": [_notification(f"copilot_{TEAM}")]})
+    assert response.status_code == 202
+    assert reads == []
+    assert teams.UNVERIFIED_NOTIFICATIONS_KEY not in redis.hashes
+    assert not hasattr(teams_graph_verdict, "_LEGACY_CLIENT_STATE_PREFIX")
+
+
 async def test_by_default_what_earlier_releases_acted_on_is_acted_on_and_reported(client, redis, reads, caplog):
-    """No record: earlier releases compared the clientState with the legacy value. It still works, said once."""
-    await _deliver(client, {"value": [_notification(f"copilot_{TEAM}")]})
-    await _deliver(client, {"value": [_notification(f"copilot_{TEAM}", message="m-2")]})
+    """The channel's clientState under another subscription id: earlier releases compared the clientState
+    alone. It still works by default, said once."""
+    redis.values[SUB_KEY] = _record(client_state_enc=encrypt_value("random-state"))
+    await _deliver(client, {"value": [_notification("random-state", "sub-other")]})
+    await _deliver(client, {"value": [_notification("random-state", "sub-other", message="m-2")]})
     assert reads == ["graph-credentials", "graph-credentials"]
     warnings = [r.getMessage() for r in caplog.records if "without proof of its subscription" in r.getMessage()]
     assert len(warnings) == 1  # rate-limited: once per reason and process every 15 minutes
     assert "INTEGRATION_NOTIFICATIONS_REQUIRE_VERIFICATION=true" in warnings[0]
     assert TEAM not in warnings[0]  # neither the team nor the payload
-    assert f"copilot_{TEAM}" not in warnings[0]  # never the payload
+    assert "random-state" not in warnings[0]  # never the payload
     marker = redis.hashes[teams.UNVERIFIED_NOTIFICATIONS_KEY]
-    assert marker["count"] == "2" and marker["last_reason"] == "no_record"
+    assert marker["count"] == "2" and marker["last_reason"] == "subscription_not_matched"
     # Anything else is refused, as it always was.
     await _deliver(client, {"value": [_notification("anything-else", message="m-3")]})
     assert reads == ["graph-credentials", "graph-credentials"]
@@ -562,23 +586,16 @@ async def test_a_plaintext_client_state_from_an_earlier_release_is_still_accepte
     assert reads == ["graph-credentials"]
 
 
-async def test_a_legacy_record_accepts_the_value_it_was_issued_and_nothing_else(client, redis, reads, strict):
-    """Written before 2026-07-02: no clientState key, created with ``copilot_{team_id}``."""
+@pytest.mark.parametrize("mode", ["default", "strict"])
+async def test_a_record_without_a_client_state_accepts_nothing(client, redis, reads, monkeypatch, mode):
+    """Written before 2026-07-02 (no clientState key): its derivable value is refused (#5257)."""
+    if mode == "strict":
+        monkeypatch.setattr(config_module.settings, "integration_notifications_require_verification", True)
     redis.values[SUB_KEY] = _record()
     await _deliver(client, {"value": [_notification(f"copilot_{TEAM}")]})
-    assert reads == ["graph-credentials"]
     await _deliver(client, {"value": [_notification(f"copilot_{TEAM}", "sub-forged", message="m-2")]})
     await _deliver(client, {"value": [_notification("anything-else", message="m-3")]})
-    assert reads == ["graph-credentials"]
-
-
-async def test_by_default_a_legacy_record_acts_on_the_legacy_value_under_any_subscription_id(client, redis, reads):
-    redis.values[SUB_KEY] = _record()
-    await _deliver(client, {"value": [_notification(f"copilot_{TEAM}", "sub-forged")]})
-    assert reads == ["graph-credentials"]
-    assert redis.hashes[teams.UNVERIFIED_NOTIFICATIONS_KEY]["last_reason"] == "derivable_client_state"
-    await _deliver(client, {"value": [_notification("anything-else", message="m-3")]})
-    assert reads == ["graph-credentials"]
+    assert reads == []
 
 
 _UNPROVABLE_RECORDS = [
@@ -589,6 +606,7 @@ _UNPROVABLE_RECORDS = [
     pytest.param("not json", id="unreadable-record"),
     pytest.param(json.dumps(["x"]), id="not-an-object"),
     pytest.param(_record(subscription_id=None), id="no-subscription-id"),
+    pytest.param(_record(), id="no-client-state"),
 ]
 
 
@@ -602,12 +620,12 @@ async def test_a_record_that_cannot_say_what_was_issued_authenticates_nothing(cl
 @pytest.mark.parametrize(
     ("raw", "acted_on"),
     [
-        # Earlier releases fell back to the legacy value for all of these...
-        pytest.param(_record(client_state=""), ["m-1"], id="empty-plaintext"),
-        pytest.param(_record(client_state_enc=""), ["m-1"], id="empty-encrypted"),
-        pytest.param("not json", ["m-1"], id="unreadable-record"),
-        pytest.param(json.dumps(["x"]), ["m-1"], id="not-an-object"),
-        pytest.param(_record(subscription_id=None), ["m-1"], id="no-subscription-id"),
+        # Earlier releases fell back to the derivable value for all of these: refused (#5257)...
+        pytest.param(_record(client_state=""), [], id="empty-plaintext"),
+        pytest.param(_record(client_state_enc=""), [], id="empty-encrypted"),
+        pytest.param("not json", [], id="unreadable-record"),
+        pytest.param(json.dumps(["x"]), [], id="not-an-object"),
+        pytest.param(_record(subscription_id=None), [], id="no-subscription-id"),
         # ...could compare a non-text value with nothing...
         pytest.param(_record(client_state=["x"]), [], id="not-a-string"),
         # ...and read a random value this release encrypts: a SECRET_KEY change leaves
@@ -751,7 +769,8 @@ async def test_a_refused_batch_on_a_channel_that_lost_its_record_marks_the_gap_o
 
 async def test_by_default_what_earlier_releases_acted_on_is_queued_and_reported_once(client, redis, reads, spawned):
     """Decided in the route, reported by the task alone: the audit counts it once."""
-    await _deliver(client, {"value": [_notification(f"copilot_{TEAM}")]})
+    redis.values[SUB_KEY] = _record(client_state_enc=encrypt_value("random-state"))
+    await _deliver(client, {"value": [_notification("random-state", "sub-other")]})
     assert spawned == ["teams-graph-notification"]
     assert reads == ["graph-credentials"]
     assert redis.hashes[teams.UNVERIFIED_NOTIFICATIONS_KEY]["count"] == "1"
@@ -808,7 +827,8 @@ async def test_a_message_named_twice_in_one_batch_is_queued_and_read_once(client
 
 
 async def test_by_default_an_unverified_message_named_many_times_is_queued_once(client, redis, reads, spawned):
-    await _deliver(client, {"value": [_notification(f"copilot_{TEAM}")] * 500})
+    redis.values[SUB_KEY] = _record(client_state_enc=encrypt_value("random-state"))
+    await _deliver(client, {"value": [_notification("random-state", "sub-other")] * 500})
     assert spawned == ["teams-graph-notification"] and reads == ["graph-credentials"]
     assert redis.hashes[teams.UNVERIFIED_NOTIFICATIONS_KEY]["count"] == "1"
 
@@ -1271,7 +1291,7 @@ def _renewal_setup(redis, record: str | None) -> None:
 @pytest.mark.parametrize(
     "fields",
     [
-        pytest.param({}, id="legacy"),
+        pytest.param({}, id="no-client-state"),
         pytest.param(
             {"client_state_enc": Fernet(Fernet.generate_key()).encrypt(b"random-state").decode()},
             id="encrypted-under-another-secret-key",
@@ -1304,8 +1324,10 @@ async def test_the_renewal_pass_replaces_a_legacy_subscription_by_deleting_it_fi
     assert decrypt_value(record["client_state_enc"]) == graph.subscriptions["sub-new-1"]["clientState"]
 
 
-async def test_the_replaced_legacy_subscription_is_accepted_only_for_a_grace_period(client, redis, graph, strict):
-    """Its notifications on their way, and Graph's retries of those it could not deliver, are not lost."""
+async def test_a_replaced_subscription_without_a_recorded_client_state_gets_no_grace_period(
+    client, redis, graph, strict
+):
+    """Nothing recorded can prove its in-flight notifications: the derivable value is refused (#5257)."""
     graph.add("sub-1", f"copilot_{TEAM}")
     _renewal_setup(redis, _record())
     await teams.renew_private_channel_subscriptions()
@@ -1314,19 +1336,8 @@ async def test_the_replaced_legacy_subscription_is_accepted_only_for_a_grace_per
 
     await _deliver(client, {"value": [_notification(new_state, "sub-new-1", message="m-new")]})
     await _deliver(client, {"value": [_notification(f"copilot_{TEAM}", "sub-1", message="m-in-flight")]})
-    assert _fetched(graph) == ["m-new", "m-in-flight"]
-
-    # Graph retries a delivery that failed (the platform was restarting) for up to four hours.
-    [entry] = json.loads(redis.values[SUB_KEY])["replaced_subscriptions"]
-    grace = datetime.fromisoformat(entry["accept_until"]) - datetime.now(UTC)
-    assert timedelta(hours=3, minutes=59) < grace <= timedelta(hours=4)
-
-    record = json.loads(redis.values[SUB_KEY])
-    for entry in record["replaced_subscriptions"]:
-        entry["accept_until"] = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
-    redis.values[SUB_KEY] = json.dumps(record)
-    await _deliver(client, {"value": [_notification(f"copilot_{TEAM}", "sub-1", message="m-late")]})
-    assert _fetched(graph) == ["m-new", "m-in-flight"]
+    assert _fetched(graph) == ["m-new"]
+    assert "replaced_subscriptions" not in json.loads(redis.values[SUB_KEY])
 
 
 async def test_a_legacy_subscription_that_cannot_be_deleted_is_kept_and_renewed(client, redis, reads, graph, strict):
@@ -1430,15 +1441,16 @@ async def test_a_missing_record_is_recreated_even_when_its_subscription_is_still
 async def test_by_default_a_missing_record_waits_for_an_earlier_release_s_subscription_to_expire(
     client, redis, graph
 ):
-    """Its notifications are acted on meanwhile, as before; the pass creates one once Graph has room."""
+    """Its notifications prove nothing meanwhile (#5257); the pass creates one once Graph has room."""
     graph.add("sub-orphan", f"copilot_{TEAM}")
     graph.messages["m-1"] = {"id": "m-1", "body": {"content": ""}}
     _renewal_setup(redis, None)
     await teams.renew_private_channel_subscriptions()
     assert graph.methods() == ["POST", "GET"]
     assert list(graph.subscriptions) == ["sub-orphan"]
+    graph.calls.clear()
     await _deliver(client, {"value": [_notification(f"copilot_{TEAM}", "sub-orphan")]})
-    assert _fetched(graph) == ["m-1"]
+    assert _fetched(graph) == []
 
     del graph.subscriptions["sub-orphan"]  # expired
     graph.calls.clear()
@@ -1571,7 +1583,9 @@ def _accepting(redis, proof: str) -> str:
     if proof == "proven":
         redis.values[SUB_KEY] = _record(client_state_enc=encrypt_value("random-state"))
         return "random-state"
-    return f"copilot_{TEAM}"  # no record: what earlier releases acted on
+    # The channel's clientState under another subscription id: what earlier releases acted on.
+    redis.values[SUB_KEY] = _record(subscription_id="sub-other", client_state_enc=encrypt_value("random-state"))
+    return "random-state"
 
 
 def _message(message_id: str, reply_to: str | None, text: str, sender: dict | None = None) -> dict:
@@ -1886,9 +1900,9 @@ async def test_a_reply_posted_while_a_legacy_subscription_is_replaced_is_caught_
     new_state = graph.subscriptions["sub-new-1"]["clientState"]
     # A late notification of the same reply is not processed a second time...
     await _deliver(client, {"value": [_reply_notification(new_state, "sub-new-1", "r-gap")]})
-    # ...while the old subscription's last delivery, within its grace period, still is.
+    # ...and the old subscription's last delivery proves nothing: no clientState was recorded (#5257).
     await _deliver(client, {"value": [_reply_notification(f"copilot_{TEAM}", "sub-1", "r-before")]})
-    assert routed == ["r-gap", "r-before"]
+    assert routed == ["r-gap"]
 
 
 async def test_a_reply_notified_before_the_catch_up_is_not_processed_again(client, redis, graph, routed):
@@ -2125,7 +2139,7 @@ class _TeamsBotsDb:
 
 def _audit_channels(redis) -> None:
     channels = {
-        "team-legacy:c": _record(),
+        "team-no-state:c": _record(),
         "team-key:c": _record(client_state_enc=Fernet(Fernet.generate_key()).encrypt(b"x").decode()),
         "team-missing:c": None,
         "team-current:c": _record(client_state_enc=encrypt_value("random-state")),
@@ -2156,7 +2170,8 @@ async def test_the_audit_warns_by_default_and_counts_what_cannot_be_proven(clien
     from app.core.security_options import where_to_set
 
     _audit_channels(redis)
-    await _deliver(client, {"value": [_notification(f"copilot_{TEAM}")]})
+    redis.values[SUB_KEY] = _record(client_state_enc=encrypt_value("random-state"))
+    await _deliver(client, {"value": [_notification("random-state", "sub-other")]})
     [finding] = await _audit(redis)
     assert (finding.id, finding.severity, finding.category) == (
         "channels.teams_graph_notifications_unverified",
@@ -2165,8 +2180,8 @@ async def test_the_audit_warns_by_default_and_counts_what_cannot_be_proven(clien
     )
     assert finding.control == "integrations.notifications_require_verification"
     assert "4 private or shared channel(s) are monitored" in finding.description
-    assert "1 subscription(s) still use the derivable clientState" in finding.description
-    assert "1 record(s) cannot be read or decrypted" in finding.description
+    assert "derivable" not in finding.description and "copilot_" not in finding.description
+    assert "2 record(s) cannot be read, record no clientState or cannot be decrypted" in finding.description
     assert "1 channel(s) have no subscription record" in finding.description
     assert "1 notification(s) were acted on without proving their subscription" in finding.description
     assert where_to_set("integration_notifications_require_verification", "true") in finding.recommendation

@@ -34,6 +34,7 @@ from typing import Any
 from app.core.security import decrypt_value, timing_safe_str_eq
 from app.integrations.providers.graph_path import _validate_path_segment
 
+
 def _subscription_key(team_id: str, channel_id: str) -> str:
     return f"teams:priv_ch_sub:{team_id}:{channel_id}"
 
