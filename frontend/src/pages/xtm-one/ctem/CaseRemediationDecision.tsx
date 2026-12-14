@@ -142,8 +142,9 @@ export function CaseRemediationDecision({
           </p>
         )}
         {/* Still open and no decision card to answer it on: the options read as cards. A closed gate (answered,
-            passed, expired, cancelled) never lists them, on the card or behind Details: its line says the outcome. */}
-        {options.length > 0 && !closed && !(waiting && item && !applying.applying) && <RemediationOptionCards options={options} />}
+            passed, expired, cancelled) never lists them, on the card or behind Details: its line says the outcome.
+            An answered gate the loop is applying never lists them either: the record line names the choice (#5434). */}
+        {options.length > 0 && !closed && !applying.applying && !(waiting && item) && <RemediationOptionCards options={options} />}
         {children}
     </div>
   );

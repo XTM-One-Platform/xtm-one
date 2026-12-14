@@ -34,7 +34,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * the answer (`onAnswer`) through the endpoint it already uses.
  */
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Icon, Textarea } from "@filigran/design-system";
+import { Icon, Spinner, Textarea } from "@filigran/design-system";
 
 import { ChatMarkdown } from "@/components/chat/ChatMarkdown";
 import { Badge } from "@/components/ui/badge";
@@ -291,6 +291,7 @@ export function DecisionCard({
   textActions,
   answerError = null,
   onAnswerErrorSeen,
+  sending = null,
 }: {
   view: DecisionView;
   canAnswer: boolean;
@@ -312,6 +313,11 @@ export function DecisionCard({
   answerError?: string | null;
   /** The person changed a value after the refusal: the source clears `answerError`. */
   onAnswerErrorSeen?: () => void;
+  /**
+   * An answer is on its way (#5434): from the click, the options and the free text give way to one line naming the
+   * answer sent (`label`, null for a free-text answer). The source clears it on a refusal, so the options come back.
+   */
+  sending?: { label: string | null } | null;
 }) {
   const { t_i18n, intl } = useFormatter();
   const [text, setText] = useState("");
@@ -593,7 +599,17 @@ export function DecisionCard({
         </div>
       )}
 
-      {view.answered ? (
+      {sending ? (
+        // Clicked: the option list never stays on screen while the answer travels (#5434, Sam 14 Dec 2026).
+        <p className="flex items-center gap-1.5 content-compact text-default-secondary" role="status" data-testid={`${testId}-sending`}>
+          <Spinner size="sm" label={t_i18n("Loading")} />
+          <span className="min-w-0 break-words">
+            {sending.label
+              ? t_i18n("Sending your answer: {option}.", { option: withoutRecommendedMark(sending.label) })
+              : t_i18n("Sending your answer.")}
+          </span>
+        </p>
+      ) : view.answered ? (
         // A recorded answer that keeps the decision open (#2500): the options are folded, one click away.
         canAnswer && (
           <details data-testid={`${testId}-change`}>

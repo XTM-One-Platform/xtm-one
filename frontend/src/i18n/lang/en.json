@@ -15969,6 +15969,8 @@
   "Answer by {date}": "Answer by {date}",
   "Answer differently": "Answer differently",
   "Answer sent": "Answer sent",
+  "Sending your answer: {option}.": "Sending your answer: {option}.",
+  "Sending your answer.": "Sending your answer.",
   "The work item is back with its agent, with your answer.": "The work item is back with its agent, with your answer.",
   "Failed to send the answer": "Failed to send the answer",
   "Try again, or reload the item if it changed.": "Try again, or reload the item if it changed.",

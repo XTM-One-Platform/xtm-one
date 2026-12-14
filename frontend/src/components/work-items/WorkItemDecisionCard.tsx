@@ -239,10 +239,14 @@ export function WorkItemDecisionCard({
   const [round, setRound] = useState(0);
   // Why the server refused the last answer, shown in the option's panel (#5174, UX r1 B2).
   const [answerError, setAnswerError] = useState<string | null>(null);
+  // The answer on its way, from the click (#5434): the card shows it in one line, never the option list.
+  const [sending, setSending] = useState<{ label: string | null } | null>(null);
 
   const send = async ({ option, text, date }: DecisionAnswer) => {
     if (!option && !text) return;
     setAnswerError(null);
+    const label = (option && item.ask?.options?.find((o) => o.key === option)?.label) || null;
+    setSending({ label: option ? (label ?? option) : null });
     try {
       // An accepted risk's review date goes as the end of that day in UTC, as the case page sends it (#5174).
       const acceptedUntil = date ? acceptanceEndOfDay(date) : undefined;
@@ -270,14 +274,17 @@ export function WorkItemDecisionCard({
             },
       );
       // The card stays on a kept answer, so the person sees it recorded.
-      if (!keeps) {
-        const label = (option && item.ask?.options?.find((o) => o.key === option)?.label) || null;
+      if (keeps) {
+        setSending(null);
+      } else {
         onAnswerSent?.({ option: option ?? null, label });
         onAnswered?.();
       }
     } catch (e) {
       // The backend detail is untranslated: log it, show a translated hint.
       console.error("work item answer failed", e);
+      // Refused or failed: the options come back with the error, the decision is never lost.
+      setSending(null);
       // A refused acceptance says why in the panel, where the person fixes it; never only the generic toast.
       const refusal = date ? acceptanceRefusal(e instanceof Error ? e.message : String(e), t_i18n) : null;
       if (refusal) {
@@ -301,6 +308,7 @@ export function WorkItemDecisionCard({
       onAnswer={(a) => void send(a)}
       answerError={answerError}
       onAnswerErrorSeen={() => setAnswerError(null)}
+      sending={sending}
       readOnlyNote={readOnlyNote ?? t_i18n("Only an administrator can answer a company-managed work item.")}
       testId="work-item-decision"
     >
