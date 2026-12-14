@@ -205,8 +205,7 @@ def _resolved_name(db_value: str | None) -> str:
 def _safe_logo_value(value: str | None) -> str | None:
     if not value:
         return None
-    # ``platform_logo_url`` is the deprecated absolute-URL fallback; only
-    # data URLs need MIME filtering here.
+    # An absolute logo URL passes as is; only data URLs need MIME filtering.
     if not value.startswith("data:"):
         return value
     return _safe_branding_data_url(value, BRANDING_IMAGE_MAX_BYTES["logo"])
@@ -233,11 +232,7 @@ def _from_row(ps: PlatformSettings | None) -> Branding:
         return _env_default_branding()
     return Branding(
         name=_resolved_name(ps.platform_name),
-        # Prefer the new base64 column; fall back to the deprecated URL column;
-        # then to the env-var override.
-        logo=_safe_logo_value(ps.platform_logo)
-        or _safe_logo_value(ps.platform_logo_url)
-        or _env_logo(),
+        logo=_safe_logo_value(ps.platform_logo) or _env_logo(),
         description=ps.platform_description,
         theme_color=ps.platform_theme_color,
         accent_color=ps.platform_accent_color,

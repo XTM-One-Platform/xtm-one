@@ -53,12 +53,9 @@ _OPS = {
     "eq": lambda a, b: a == b,
 }
 
-# The headline columns plus the retired `overall_score` and `speed_score`,
-# still stored, so a saved filter on them keeps matching the runs it was written for.
+# The headline columns, the judge's score and the retired F1.
 _SCORE_FIELDS = {
     "score",
-    "speed_score",
-    "overall_score",
     "f1_score",
     "quality_score",
     "performance_score",

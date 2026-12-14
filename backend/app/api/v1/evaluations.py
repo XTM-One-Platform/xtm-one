@@ -922,8 +922,6 @@ async def _build_run_response(
         "status": run.status,
         "trigger_reason": run.trigger_reason,
         "score": run.score,
-        "speed_score": run.speed_score,
-        "overall_score": run.overall_score,
         "f1_score": run.f1_score,
         # Headline metrics, passed through as persisted: `None` stays
         # `None` so the UI renders "N/A", never a measured zero.
@@ -1157,8 +1155,6 @@ async def _build_evaluation_export_bundle(
                     "sub_scores": result.sub_scores or {},
                     "evaluator_reasoning": result.evaluator_reasoning,
                     "duration_seconds": result.duration_seconds,
-                    "speed_score": result.speed_score,
-                    "overall_score": result.overall_score,
                     "f1_score": result.f1_score,
                     # The result's classification, without which the package
                     # cannot be scored the way the original was:
@@ -1213,8 +1209,6 @@ async def _build_evaluation_export_bundle(
                 # What its judge headline is computed from on import.
                 "scorer_selection": run.scorer_selection,
                 "score": run.score,
-                "speed_score": run.speed_score,
-                "overall_score": run.overall_score,
                 "f1_score": run.f1_score,
                 "duration_seconds": run.duration_seconds,
                 "completed_entries": run.completed_entries,
@@ -1766,8 +1760,6 @@ async def search_runs(
                 model_id=run.model_id,
                 status=run.status,
                 score=run.score,
-                speed_score=run.speed_score,
-                overall_score=run.overall_score,
                 f1_score=run.f1_score,
                 quality_score=run.quality_score,
                 performance_score=run.performance_score,
@@ -1998,8 +1990,6 @@ async def get_run(
             "trace_ids": trace_ids_by_result.get(r.id, []),
             "score": r.score,
             "duration_seconds": r.duration_seconds,
-            "speed_score": r.speed_score,
-            "overall_score": r.overall_score,
             "f1_score": r.f1_score,
             "sub_scores": r.sub_scores or {},
             "evaluator_reasoning": r.evaluator_reasoning,
@@ -4040,8 +4030,6 @@ async def import_evaluation(
                 agent_config_versions=run_bundle.agent_config_versions,
                 skill_versions=run_bundle.skill_versions,
                 score=run_bundle.score,
-                speed_score=run_bundle.speed_score,
-                overall_score=run_bundle.overall_score,
                 f1_score=run_bundle.f1_score,
                 duration_seconds=run_bundle.duration_seconds,
                 completed_entries=run_bundle.completed_entries or 0,
@@ -4118,8 +4106,6 @@ async def import_evaluation(
                     sub_scores=result_bundle.sub_scores or {},
                     evaluator_reasoning=result_bundle.evaluator_reasoning,
                     duration_seconds=result_bundle.duration_seconds,
-                    speed_score=result_bundle.speed_score,
-                    overall_score=result_bundle.overall_score,
                     f1_score=result_bundle.f1_score,
                     # Optional: a package without these imports every
                     # result as valid. An import reproduces what was exported, so

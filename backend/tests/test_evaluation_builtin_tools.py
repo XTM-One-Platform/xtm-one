@@ -360,7 +360,7 @@ def _tool_run(evaluation_id, agent_id, **fields):
     base = {
         "id": uuid.uuid4(), "evaluation_id": evaluation_id, "agent_id": agent_id, "flow_id": None, "model_id": "m",
         "status": "completed", "trigger_reason": "manual", "score": 80.0, "quality_score": None,
-        "performance_score": None, "f1_score": None, "speed_score": None, "overall_score": None, "completed_entries": 3, "total_entries": 3,
+        "performance_score": None, "f1_score": None, "headline_details": None, "completed_entries": 3, "total_entries": 3,
         "error": None, "started_at": None, "completed_at": None, "created_at": datetime.now(UTC),
         "apply_prompt_guards": None,
         "require_tool_approval": None,
@@ -546,11 +546,13 @@ async def _compare_on_postgres(
 async def test_comparing_two_runs_reads_the_headlines_not_the_retired_scores(monkeypatch):
     """``compare_evaluation_runs`` compares Overall Quality and Overall Performance,
     then the judge's score, and each run's summary carries the two headlines.
-    The retired speed and overall scores, which a new run never writes, are
-    neither compared nor served, even on a run that holds them."""
+    The retired speed and overall scores a historical run keeps under
+    ``legacy_scores`` are neither compared nor served."""
     scores = (
-        {"quality_score": 70.0, "performance_score": 50.0, "score": 80.0, "speed_score": 40.0},
-        {"quality_score": 62.0, "performance_score": 51.0, "score": 85.0, "speed_score": 90.0},
+        {"quality_score": 70.0, "performance_score": 50.0, "score": 80.0,
+         "headline_details": {"legacy_scores": {"speed_score": 40.0}}},
+        {"quality_score": 62.0, "performance_score": 51.0, "score": 85.0,
+         "headline_details": {"legacy_scores": {"speed_score": 90.0}}},
     )
     compared = await _compare_on_postgres(monkeypatch, *scores)
 
@@ -638,8 +640,12 @@ async def test_a_run_and_its_results_are_read_without_the_retired_f1(monkeypatch
 
 
 _HEADLINES = {"quality_score": 70.0, "performance_score": 50.0, "score": 80.0}
-#: A run scored before the headlines: the retired scores, no headline.
-_PREDATING = {"score": 80.0, "speed_score": 40.0, "overall_score": 64.0}
+#: A run scored before the headlines: the retired scores (kept under
+#: ``legacy_scores`` since #5257), no headline.
+_PREDATING = {
+    "score": 80.0,
+    "headline_details": {"legacy_scores": {"speed_score": 40.0, "overall_score": 64.0}},
+}
 
 
 @pytest.mark.integration

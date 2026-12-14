@@ -30,7 +30,6 @@ class _PSStub:
         defaults = dict(
             platform_name=None,
             platform_logo=None,
-            platform_logo_url=None,
             platform_description=None,
             platform_login_message=None,
             platform_theme_color=None,
@@ -60,28 +59,20 @@ class _DBStub:
         return _ResultStub(self.row)
 
 
-# ── logo priority: base64 > legacy URL > None ────────────────────────────────
+# ── logo: the stored value (base64 or absolute URL), else None ────────
 
 @pytest.mark.parametrize(
-    ("platform_logo", "platform_logo_url", "expected"),
+    ("platform_logo", "expected"),
     [
-        (
-            "data:image/png;base64,AAA",
-            "https://example.com/logo.png",
-            "data:image/png;base64,AAA",
-        ),
-        (None, "https://example.com/logo.png", "https://example.com/logo.png"),
-        (None, None, None),
+        ("data:image/png;base64,AAA", "data:image/png;base64,AAA"),
+        ("https://example.com/logo.png", "https://example.com/logo.png"),
+        (None, None),
     ],
-    ids=["base64_wins", "url_fallback", "no_logo"],
+    ids=["base64", "absolute_url", "no_logo"],
 )
-def test_from_row_logo_priority(platform_logo, platform_logo_url, expected, env_branding):
+def test_from_row_logo_priority(platform_logo, expected, env_branding):
     env_branding()
-    ps = _PSStub(
-        platform_name="Acme",
-        platform_logo=platform_logo,
-        platform_logo_url=platform_logo_url,
-    )
+    ps = _PSStub(platform_name="Acme", platform_logo=platform_logo)
     assert _from_row(ps).logo == expected
 
 
@@ -360,43 +351,32 @@ def test_name_precedence(env_branding, db_name, env_name, expected):
 
 
 @pytest.mark.parametrize(
-    ("db_logo", "db_logo_url", "env_logo", "expected"),
+    ("db_logo", "env_logo", "expected"),
     [
-        (
-            "data:image/png;base64,DB",
-            None,
-            "data:image/png;base64,ENV",
-            "data:image/png;base64,DB",
-        ),
-        (None, "https://x/y.png", "data:image/png;base64,ENV", "https://x/y.png"),
-        (None, None, "data:image/png;base64,ENV", "data:image/png;base64,ENV"),
-        (None, None, "   ", None),
-        (None, None, "", None),
+        ("data:image/png;base64,DB", "data:image/png;base64,ENV", "data:image/png;base64,DB"),
+        ("https://x/y.png", "data:image/png;base64,ENV", "https://x/y.png"),
+        (None, "data:image/png;base64,ENV", "data:image/png;base64,ENV"),
+        (None, "   ", None),
+        (None, "", None),
     ],
     ids=[
         "db_base64_wins",
-        "legacy_url_wins",
+        "db_url_wins",
         "env_fills",
         "whitespace_env_ignored",
         "no_logo",
     ],
 )
-def test_logo_precedence(env_branding, db_logo, db_logo_url, env_logo, expected):
+def test_logo_precedence(env_branding, db_logo, env_logo, expected):
     env_branding(logo=env_logo)
-    resolved = _from_row(
-        _PSStub(platform_logo=db_logo, platform_logo_url=db_logo_url)
-    ).logo
+    resolved = _from_row(_PSStub(platform_logo=db_logo)).logo
     assert resolved == expected
 
-def test_from_row_falls_back_to_legacy_logo_url_when_stored_logo_is_svg():
-    resolved = _from_row(
-        _PSStub(
-            platform_logo="data:image/svg+xml;base64,PHN2Zy8+",
-            platform_logo_url="https://cdn.example.com/logo.png",
-        )
-    )
+def test_from_row_drops_a_stored_svg_logo(env_branding):
+    env_branding()
+    resolved = _from_row(_PSStub(platform_logo="data:image/svg+xml;base64,PHN2Zy8+"))
 
-    assert resolved.logo == "https://cdn.example.com/logo.png"
+    assert resolved.logo is None
 
 def test_env_overrides_apply_when_no_db_row(env_branding):
     env_branding(name="Env Brand", logo="data:image/png;base64,ENV")

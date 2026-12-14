@@ -669,11 +669,6 @@ class EvaluationRunResponse(BaseModel):
     status: str
     trigger_reason: str
     score: float | None = None
-    # Retired: `speed_score` and `overall_score` are `null` on new runs and
-    # kept for historical ones. `speed_score` is a display fallback only, used when
-    # `performance_score` is N/A; no run shows both.
-    speed_score: float | None = None
-    overall_score: float | None = None
     f1_score: float | None = None
     # Headline metrics. `None` (JSON `null`, shown "N/A") when nothing
     # contributed, never coerced to `0`: "not measured" and "measured zero" are
@@ -880,8 +875,6 @@ class EvaluationResultResponse(BaseModel):
     execution_details: dict | None = None
     score: float
     duration_seconds: float | None = None
-    speed_score: float | None = None
-    overall_score: float | None = None
     f1_score: float | None = None
     sub_scores: dict = {}
     evaluator_reasoning: str | None = None
@@ -1130,8 +1123,6 @@ class PackagedResult(BaseModel):
     sub_scores: dict | None = None
     evaluator_reasoning: str | None = None
     duration_seconds: FiniteFloat | None = None
-    speed_score: FiniteFloat | None = None
-    overall_score: FiniteFloat | None = None
     f1_score: FiniteFloat | None = None
     is_judge_failure: object = False
     execution_anomaly_kind: str | None = None
@@ -1169,8 +1160,6 @@ class PackagedRun(BaseModel):
     agent_config_versions: dict | None = None
     skill_versions: dict | None = None
     score: FiniteFloat | None = None
-    speed_score: FiniteFloat | None = None
-    overall_score: FiniteFloat | None = None
     f1_score: FiniteFloat | None = None
     duration_seconds: FiniteFloat | None = None
     completed_entries: PackageInt | None = None
@@ -1448,13 +1437,9 @@ class RunSearchMetricFilter(BaseModel):
 
 
 class RunSearchScoreFilter(BaseModel):
-    # A new filter uses the two headline fields. `overall_score` and
-    # `speed_score` read their legacy columns so saved filters on historical runs
-    # keep working; they are `null` on runs scored since.
+    # A new filter uses the two headline fields.
     field: Literal[
         "score",
-        "speed_score",
-        "overall_score",
         "f1_score",
         "quality_score",
         "performance_score",
@@ -1485,8 +1470,6 @@ class RunSearchResultItem(BaseModel):
     model_id: str
     status: str
     score: float | None = None
-    speed_score: float | None = None
-    overall_score: float | None = None
     f1_score: float | None = None
     # Headline metrics. `None` = N/A, never `0`.
     quality_score: float | None = None

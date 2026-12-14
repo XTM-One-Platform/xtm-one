@@ -443,7 +443,7 @@ class GeneralAssistantConfig(Base):
     )
 
     # NOTE: mcp_exposed_agent_ids, mcp_global_api_key_*, platform_name,
-    # platform_logo_url, all AI adoption fields, enterprise_license, and
+    # the platform logo, all AI adoption fields, enterprise_license, and
     # quota_config have moved to PlatformSettings.
 
     created_at: Mapped[datetime] = mapped_column(

@@ -153,8 +153,6 @@ def _run_response(run):
         "status": run.status,
         "trigger_reason": run.trigger_reason,
         "score": None,
-        "speed_score": None,
-        "overall_score": None,
         "f1_score": None,
         "quality_source": "judge",
         "duration_seconds": None,

@@ -895,8 +895,6 @@ def test_evaluation_run_detail_skips_a_malformed_stored_file_id(monkeypatch):
         agent_output="answer",
         score=1.0,
         duration_seconds=None,
-        speed_score=None,
-        overall_score=None,
         f1_score=None,
         sub_scores={},
         evaluator_reasoning=None,

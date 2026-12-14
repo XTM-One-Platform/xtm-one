@@ -5109,8 +5109,7 @@ async def _compute_run_headlines(
         # Anomalies are counted separately so they stay visible.
         entries = [e for e in all_entries if counts_in_headlines(e)]
         scores = [e.score for e in entries if e.score is not None]
-        # Run-level `speed_score` / `overall_score` are not written, nor the
-        # retired `f1_score`: recomputing it would move a historical run's F1
+        # The retired `f1_score` is not written: recomputing it would move a historical run's F1
         # with today's exclusions and penalty factor.
         # None (N/A) when nothing gradeable remains, never a fabricated 0.
         # None too when the judge never ran: a judge-off

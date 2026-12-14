@@ -566,9 +566,8 @@ class PlatformConfigResponse(BaseModel):
     platform_name: str
     # Resolved branding logo — the binary asset endpoint path
     # (``/api/v1/platform/branding/asset/logo``) when an image has been
-    # uploaded, a bundled static asset path, or the legacy
-    # ``platform_logo_url`` string for pre-migration installs. Never a raw
-    # base64 data URL — see ``platform_logo_hash``.
+    # uploaded, a bundled static asset path, or an absolute logo URL. Never a
+    # raw base64 data URL — see ``platform_logo_hash``.
     platform_logo: str | None = None
     # Short content hash for the uploaded logo, or ``None`` when unset /
     # not a data-URL upload. The frontend appends this as a ``?v=`` query
@@ -1608,9 +1607,9 @@ async def get_branding_asset(
     the browser cache them across navigations.
 
     ``kind`` must be one of ``logo``, ``favicon``, ``og-image``.  Returns
-    404 when the field is unset or holds a non-data-URL value (legacy
-    ``platform_logo_url`` or an absolute OG image URL — clients should
-    consume those from ``/platform/config`` directly).
+    404 when the field is unset or holds a non-data-URL value (an absolute
+    logo or OG image URL — clients should consume those from
+    ``/platform/config`` directly).
     """
     branding = await get_branding(db)
     asset = resolve_branding_asset(branding, kind)
