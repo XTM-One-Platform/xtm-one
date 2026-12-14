@@ -347,6 +347,7 @@ ee:
   - frontend/src/pages/integration-detail/EventTriggersCard.tsx
   - frontend/src/pages/integration-detail/KBsUsingCard.tsx
   - frontend/src/pages/integration-detail/NovaRulesTab.tsx
+  - frontend/src/pages/xtm-one/DeprecatedHandoversAlert*.tsx
   - frontend/src/pages/xtm-one/KBHealthWarnings.tsx
   - frontend/src/components/auth/DesktopSignIn.tsx
   - frontend/src/components/feedback/ReactionFeedbackSettings.tsx
@@ -380,6 +381,7 @@ ee:
   - frontend/src/lib/channel-bindings.ts
   - frontend/src/lib/coordination-access.ts
   - frontend/src/lib/deck-revision.ts
+  - frontend/src/lib/deprecated-handovers*.ts
   - frontend/src/lib/desktop.ts
   - frontend/src/lib/element-scope.ts
   - frontend/src/lib/emergency-procedure.ts

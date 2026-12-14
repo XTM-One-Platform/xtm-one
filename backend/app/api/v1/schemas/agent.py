@@ -346,6 +346,26 @@ class AgentFleetRef(BaseModel):
     is_exposed: bool = False
 
 
+class RunProfileDeprecatedHandovers(BaseModel):
+    """The deprecated handovers an agent's runs do not reach, for the profile
+    an assignment or a flow runs as: counted, never named (the viewer may
+    not be allowed to open them)."""
+
+    #: The profile the runs act as; None for a run with no person.
+    profile_id: str | None = None
+    profile_name: str | None = None
+    count: int
+
+
+class DeprecatedHandoverAgent(BaseModel):
+    """An agent the caller may edit that holds deprecated handovers: the home page's notice."""
+
+    id: str
+    name: str
+    #: How many of its handovers are deprecated.
+    count: int
+
+
 class AgentResponse(BaseModel):
     id: str
     user_id: str | None = None

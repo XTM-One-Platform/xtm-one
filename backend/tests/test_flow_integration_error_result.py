@@ -72,6 +72,7 @@ async def test_an_answered_error_completes_and_passes_the_text_on(monkeypatch):
     assert result.error is None
     assert result.outputs["result"] == _NOT_FOUND
     assert result.warning == _NOT_FOUND
+    assert result.warning_kind == "error_answer"
 
 
 @pytest.mark.asyncio

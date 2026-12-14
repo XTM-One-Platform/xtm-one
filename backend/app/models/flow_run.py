@@ -231,6 +231,9 @@ class FlowRunStep(Base):
     # answering 404 on a node that did not opt in to failing on it): shown in
     # the journal, never a failure.
     warning: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # What the warning is: ``error_answer`` (an integration operation answered
+    # with an error it returns as its result), NULL for any other warning.
+    warning_kind: Mapped[str | None] = mapped_column(String(30), nullable=True)
 
     started_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False

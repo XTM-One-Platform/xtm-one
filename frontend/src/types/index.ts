@@ -2203,6 +2203,21 @@ export type BudgetLimitKey =
   | "max_duration_seconds";
 
 // Agents
+/** An agent's deprecated handovers its runs do not reach, for the profile an assignment or flow runs as. */
+export interface RunProfileDeprecatedHandovers {
+  profile_id: string | null;
+  profile_name: string | null;
+  count: number;
+}
+
+/** An agent the reader may edit that holds deprecated handovers (GET /agents/deprecated-handovers). */
+export interface DeprecatedHandoverAgent {
+  id: string;
+  name: string;
+  /** How many of its handovers are deprecated. */
+  count: number;
+}
+
 export interface Agent {
   id: string;
   user_id: string | null;
@@ -2265,8 +2280,8 @@ export interface Agent {
   orphaned_integrations?: { id: string; name: string; provider: string }[] | null;
   /** Its handover targets that grant nothing (deprecated, or refused by the
    *  fleet exposure rule), named only when the viewer may open them. Sent by
-   *  GET /agents/{id} to a viewer who may edit it. */
-  deprecated_handovers?: { id: string; name: string | null; reason?: "deprecated" | "not_exposed" }[] | null;
+   *  GET /agents/{id}. */
+  deprecated_handovers?: { id: string; name: string | null; reason?: "deprecated" | "not_exposed"; reached?: boolean }[] | null;
   integration_template_bindings: string[] | null;
   mcp_server_ids: string[] | null;
   custom_tool_ids: string[] | null;
@@ -13689,6 +13704,8 @@ export interface FlowRunStep {
   error: string | null;
   /** A completed step whose answer read as an error (not a failure). */
   warning?: string | null;
+  /** `error_answer`: an integration operation answered with an error; absent otherwise. */
+  warning_kind?: "error_answer" | null;
   started_at: string;
   completed_at: string | null;
 }

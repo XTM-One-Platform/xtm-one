@@ -24,6 +24,7 @@ import { exceedsRunAgentFilter, runAgentIdsParam } from "@/lib/run-agent-filter"
 import type { PlatformEventSpec } from "@/lib/platform-events";
 import type { BuiltinOverrideView } from "@/lib/builtin-overrides";
 import type {
+  RunProfileDeprecatedHandovers,
   PendingApprovals,
   ApprovalDecision,
   BatchApprovalDecision,
@@ -54,6 +55,17 @@ export type RunSort = "newest" | "oldest" | "status";
 export type ExecutionRunSort = RunSort | "status_desc" | "agent" | "agent_desc" | "longest" | "shortest";
 
 // --- Assignments ---
+/** The assignment page's warning: the deprecated handovers its runs, acting as their profile, do not reach. */
+export function useAssignmentDeprecatedHandovers(id: string) {
+  return useQuery<RunProfileDeprecatedHandovers>({
+    // Under `agents`: an agent write (Remove handover) refreshes it.
+    queryKey: ["agents", "deprecated-handovers", "assignment", id],
+    queryFn: () => api.get(`/assignments/${id}/deprecated-handovers`),
+    enabled: !!id,
+    ...notFoundIsOrdinary,
+  });
+}
+
 export function useAssignment(
   id: string,
   options: {

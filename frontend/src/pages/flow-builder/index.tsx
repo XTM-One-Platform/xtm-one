@@ -1856,6 +1856,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
             kindsById={kindsById}
             outputShapes={outputShapes}
             issues={selectedIssues}
+            flowId={flow.id}
             readOnly={readOnly}
             onClose={() => setSelectedNodeId(null)}
             onChangeLabel={(label) =>

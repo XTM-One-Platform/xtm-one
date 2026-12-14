@@ -425,7 +425,10 @@ function RunTraceStep({ step }: { step: FlowRunStep }) {
         )}
         {!step.error && step.warning && (
           <p className="line-clamp-2 content-caption text-feedback-warning-primary">
-            {t_i18n("Completed, but the operation answered with an error:")} {step.warning}
+            {step.warning_kind === "error_answer"
+              ? t_i18n("Completed, but the operation answered with an error:")
+              : t_i18n("Completed with a warning:")}{" "}
+            {step.warning}
           </p>
         )}
         {/* Troubleshooting detail: what the node computed WITH (rendered
