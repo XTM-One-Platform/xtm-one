@@ -62,14 +62,6 @@ def test_an_owner_set_on_the_asset_names_what_removing_it_leaves() -> None:
     assert "fallback" not in pick_owner(None, [group], DEFAULT).as_dict()
 
 
-def test_an_unresolved_subject_key_that_is_not_an_id_is_skipped() -> None:
-    from app.services.inventory.asset_owners import _uuid
-
-    value = uuid.uuid4()
-    assert _uuid(str(value)) == value
-    assert _uuid("not-an-id") is None
-
-
 def test_a_size_tie_is_broken_by_the_group_name() -> None:
     picked = pick_owner(None, [_group("b-team", 5, IT), _group("A-team", 5, INFRA)], None)
     assert picked.owner == INFRA

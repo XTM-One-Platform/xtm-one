@@ -1471,6 +1471,10 @@ async def delete_group(
     )
     await db.delete(group)
     await db.flush()
+    # The group's owner (set or suggested) leaves with it (#5393).
+    from app.services.inventory import asset_owners as owners
+
+    await owners.drop_gone_subjects(db, organization_id, asset_keys=[], group_keys=[str(group_id)])
     if members:
         await refresh_clusters(db, organization_id, [r.id for r in members])
 
@@ -1634,7 +1638,17 @@ async def refresh_clusters(
     written = await _write_things(db, organization_id, records, known)
     await _refresh_possible_matches(db, organization_id, written)
     await _sync_software(db, organization_id)
+    await _drop_gone_owners(db, organization_id, known)
     return len(written)
+
+
+async def _drop_gone_owners(db: AsyncSession, organization_id: uuid.UUID, known: Mapping[str, uuid.UUID]) -> None:
+    """The owner suggestions of the canonical keys a re-match no longer writes leave with their asset (#5393)."""
+    if not known:
+        return
+    from app.services.inventory import asset_owners as owners
+
+    await owners.drop_gone_subjects(db, organization_id, asset_keys=list(known), group_keys=[])
 
 
 async def _write_things(
@@ -1837,6 +1851,10 @@ async def rebuild_from_records(db: AsyncSession, organization_id: uuid.UUID, *, 
     written = await _write_things(db, organization_id, records, known)
     await _refresh_possible_matches(db, organization_id, written)
     await _sync_software(db, organization_id)
+    # A rebuild checks every owner row of the organization: the orphans an older release left go too.
+    from app.services.inventory import asset_owners as owners
+
+    await owners.drop_gone_subjects(db, organization_id)
     return len(written)
 
 
@@ -2115,6 +2133,23 @@ async def remove_rows(
     for group_id in ids:
         await delete_group(db, organization_id, group_id, origin=origin, actor=actor)
     return ids
+
+
+async def purge_refs(
+    db: AsyncSession, organization_id: uuid.UUID, section: str, source: str, *, sync_id: str = ""
+) -> list[tuple[str, str]]:
+    """The ``(source, external_id)`` of the rows of *section* that *source* wrote, read in the records (#5395).
+
+    With *sync_id*, only the rows that sync wrote and the rows of that source no live sync stamped (empty stamp).
+    The source is compared lower-cased, as :func:`app.services.inventory.sources.source_key` keys it.
+    """
+    model, _ = _section_model(section)
+    query = select(model.source, model.external_id).where(
+        model.organization_id == organization_id, func.lower(model.source) == source.strip().lower()
+    )
+    if sync_id:
+        query = query.where(or_(model.sync_id == sync_id, model.sync_id == ""))
+    return [(str(s), str(e)) for s, e in (await db.execute(query)).all()]
 
 
 # ── Reads ─────────────────────────────────────────────────────────────

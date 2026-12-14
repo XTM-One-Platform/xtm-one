@@ -289,14 +289,16 @@ describe("InventoryImportDialog (#11780)", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("opens the import step on its default Once schedule, no Keep in sync switch (#5308), Remove the rows off", async () => {
+  it("opens the import step on Daily, kept in sync by default (#5395), no Keep in sync switch (#5308), Remove the rows off", async () => {
     open();
     await toSave();
     expect(screen.queryByRole("switch", { name: "Keep in sync" })).toBeNull();
     expect(screen.getByTestId("org-import-sync.schedule")).toBeTruthy();
     expect((document.getElementById("org-import-remove-gone") as HTMLElement).getAttribute("aria-checked")).toBe("false");
-    expect(screen.getByText("Runs now, then stays listed: edit it later to repeat it.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Import" })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Frequency" }).textContent).toContain("Daily");
+    expect(screen.queryByText("Runs now, then stays listed: edit it later to repeat it.")).toBeNull();
+    expect(screen.getByText("How often the platform is read again.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Import and keep in sync" })).toBeTruthy();
   });
 
   it("starts the import in the background and closes at once, the removal policy picked, once Keep in sync is switched off (#5216)", async () => {

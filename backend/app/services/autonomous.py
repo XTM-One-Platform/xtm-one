@@ -2064,6 +2064,16 @@ async def _run_autonomous_tick_inner() -> int:
                 logger.info("Reopened %d work item(s) whose blockers are done", reopened)
         except Exception as e:
             logger.error("Work-item dependency release error: %s", format_exception_message(e), exc_info=True)
+        # An execution fault answered route before the routing shipped: routed now, repair item filed (#5474).
+        _tick_clock.mark("3a-quater unrouted faults")
+        try:
+            from app.services.ctem_execution_failure_link import route_unrouted_answers
+
+            routed = await route_unrouted_answers()
+            if routed:
+                logger.info("Routed %d execution fault(s) answered route with no repair item", routed)
+        except Exception as e:
+            logger.error("Execution-fault routing sweep error: %s", format_exception_message(e), exc_info=True)
         # A kept answer no agent followed up within its days: the card is back on the person's lists (#5447).
         _tick_clock.mark("3a-quater kept answers")
         try:

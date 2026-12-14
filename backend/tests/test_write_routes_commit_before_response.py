@@ -98,6 +98,12 @@ EXEMPTIONS: dict[str, tuple[frozenset[str], str]] = {
         "plan_rows edits a model_copy of the OrganizationProfile current_profile answers "
         "(a pydantic model, not an ORM row); the preview saves nothing",
     ),
+    # The suggested owners table (#5393) pages, counts and facets the owner rows of live subjects.
+    "GET /api/v1/inventory/assets/owners/unresolved": (
+        frozenset({"app.services.inventory.asset_owners.unresolved_owners"}),
+        "unresolved_owners executes the facet and page queries as with_only_columns() of the SELECT "
+        "_unresolved_query builds (the analysis does not track that value); the table writes nothing",
+    ),
     # The import filter picker (#11886) lists the platform's values with the same read.
     "GET /api/v1/inventory/import/options": (
         frozenset(

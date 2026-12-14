@@ -50,10 +50,11 @@ import logging
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import cast, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.openaev_detection_desk import (
@@ -63,6 +64,7 @@ from app.agents.openaev_detection_desk import (
     EXECUTION_FAILURE_ROUTE,
 )
 from app.core.config import settings
+from app.core.json_sql import when_json_parseable
 from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
 
 logger = logging.getLogger(__name__)
@@ -462,6 +464,47 @@ async def _open_repair(db: AsyncSession, failure: Any) -> Any:
     return repair if repair is not None and repair.status in WORK_ITEM_OPEN_STATUSES else None
 
 
+def _route_option(ask: object) -> Mapping[str, Any] | None:
+    if not isinstance(ask, Mapping):
+        return None
+    for option in ask.get("options") or []:
+        if isinstance(option, Mapping) and str(option.get("key") or "").casefold() == EXECUTION_FAILURE_ROUTE:
+            return option
+    return None
+
+
+def repair_brief(failure: Any) -> str:
+    """What the repair item asks, worded from the fault's own card (#5474). Pure.
+
+    The fault's fix is not always the implant or the EDR integration (an inject
+    refused for a missing asset group is fixed in the scenario's targeting): the
+    brief repeats the card's question, its context and the ``route`` option's
+    label and effect, never a fixed sentence.
+    """
+    ask = failure.ask if isinstance(failure.ask, Mapping) else {}
+    option = _route_option(ask) or {}
+    parts = [
+        f"The execution fault {failure.id} ({failure.title}) was answered {EXECUTION_FAILURE_ROUTE}.",
+    ]
+    question = str(ask.get("question") or "").strip()
+    if question:
+        parts.append(f"The card asked: {question}")
+    context = str(ask.get("context") or "").strip()
+    if context:
+        parts.append(f"Its context: {context}")
+    chosen = "; ".join(
+        s for s in (str(option.get("label") or "").strip(), str(option.get("effect") or "").strip()) if s
+    )
+    if chosen:
+        parts.append(f"The answer chosen: {chosen}")
+    parts.append(
+        "Repair what the fault names with its owner, then complete this item. The fault's card comes back "
+        f"when this item ends, to answer {EXECUTION_FAILURE_FIXED} or {EXECUTION_FAILURE_ACCEPT}; "
+        "the case's re-run waits until then."
+    )
+    return "\n\n".join(parts)
+
+
 async def route_on_answer(db: AsyncSession, failure: Any, *, option: object, now: datetime) -> Any:
     """A fault answered ``route`` files its repair item and waits on it (#5447); the repair item, else ``None``.
 
@@ -490,10 +533,7 @@ async def route_on_answer(db: AsyncSession, failure: Any, *, option: object, now
             created_by_agent_id=failure.owner_agent_id,
             title=f"Repair the execution of {injector}{about}"[:500],
             description=(
-                f"The execution fault {failure.id} ({failure.title}) was answered {EXECUTION_FAILURE_ROUTE}: "
-                "repair the implant payload or EDR integration with its owner, then complete this item. "
-                "The fault's card comes back when this item ends, to answer "
-                f"{EXECUTION_FAILURE_FIXED} or {EXECUTION_FAILURE_ACCEPT}; the case's re-run waits until then."
+                f"{repair_brief(failure)}"
                 f"\n\nThe fault, as filed:\n{str(failure.description or '')[-_REPAIR_BRIEF_CHARS:]}"
             ),
             payload={
@@ -518,6 +558,62 @@ async def route_on_answer(db: AsyncSession, failure: Any, *, option: object, now
     failure.last_activity_at = now
     _prepend(failure, f"Routed: repair item {repair.id} filed; {line}")
     return repair
+
+
+def routed_without_repair(item: Any) -> bool:
+    """Whether an open fault holds a ``route`` answer and names no repair item (#5474). Pure.
+
+    A fault answered ``route`` before :func:`route_on_answer` existed kept its
+    answer with nothing routed; the tick sweep routes it.
+    """
+    if not str(getattr(item, "correlation_key", None) or "").startswith(EXECUTION_FAILURE_PREFIX):
+        return False
+    if getattr(item, "status", None) not in WORK_ITEM_OPEN_STATUSES:
+        return False
+    payload = item.payload if isinstance(item.payload, Mapping) else {}
+    answer = payload.get("answer")
+    if not isinstance(answer, Mapping) or str(answer.get("option") or "").casefold() != EXECUTION_FAILURE_ROUTE:
+        return False
+    return not payload.get(REPAIR_ITEM_KEY)
+
+
+async def route_unrouted_answers(*, now: datetime | None = None, limit: int = 50) -> int:
+    """The tick sweep: route every fault answered ``route`` that has no repair item (#5474); how many.
+
+    The faults answered before the routing shipped are routed as an answer
+    given now would be (:func:`route_on_answer`); a fault routed once names its
+    repair and is never routed again here. Run by the scheduler tick before the
+    kept-answer backstop. A system write.
+    """
+    from app.core.database import async_session
+
+    now = now or datetime.now(UTC)
+    routed = 0
+    async with async_session() as db:
+        option = cast(WorkItem.payload, JSONB)["answer"]["option"].astext
+        rows = (
+            (
+                await db.execute(
+                    select(WorkItem)
+                    .where(
+                        WorkItem.correlation_key.startswith(EXECUTION_FAILURE_PREFIX, autoescape=True),
+                        WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
+                        when_json_parseable(WorkItem.payload, option == EXECUTION_FAILURE_ROUTE),
+                    )
+                    .order_by(WorkItem.created_at.asc())
+                    .limit(max(int(limit), 1))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for item in rows:
+            if not routed_without_repair(item):
+                continue
+            if await route_on_answer(db, item, option=EXECUTION_FAILURE_ROUTE, now=now) is not None:
+                routed += 1
+        await db.commit()
+    return routed
 
 
 async def restore_after_repair(db: AsyncSession, item_id: uuid.UUID, *, note: str, now: datetime) -> bool:
@@ -583,10 +679,13 @@ __all__ = [
     "parked_reason",
     "recommendation_at_create",
     "release_on_answer",
+    "repair_brief",
     "repair_key",
     "restore_after_repair",
     "restore_parked",
     "route_on_answer",
+    "route_unrouted_answers",
+    "routed_without_repair",
     "same_case",
     "scoped_key",
 ]
