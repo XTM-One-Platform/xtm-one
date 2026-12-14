@@ -286,8 +286,10 @@ def build_organization_context_write_tools(
                     from app.services.inventory.asset_store import ensure_built
 
                     org = await ensure_built(db)
-                    if org is not None:  # no profile yet: the profile path below creates the organization
-                        return await _software_rows(db, person, org, mode, source, rows, rows_format, apply)
+                    if org is None:
+                        # #5261: the software is only ever a Software entity, never a profile row.
+                        raise org_rows.RowError("save the organization profile first, then write its software")
+                    return await _software_rows(db, person, org, mode, source, rows, rows_format, apply)
                 current = await org_context.current_version(db)
                 base = org_context.parse_profile(org_context.profile_json(current))
                 if mode == "upsert":
