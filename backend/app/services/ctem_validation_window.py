@@ -102,16 +102,21 @@ async def ran_injects(read: Read, simulation_id: str) -> list[dict[str, Any]] | 
     disabled injects for the launch and re-enabled them after is recorded as it ran, never as the
     scenario stands now. A contract given by id is read once per contract.
     """
-    from app.integrations.providers.openaev._common import inject_technique_ids
-
     body = await read(f"/api/exercises/{simulation_id}/injects")
     listed = body.get("content") if isinstance(body, Mapping) else body
     if not isinstance(listed, list):
         return None
+    return await _inject_facts(read, [row for row in _rows(body) if row.get("inject_enabled") is not False])
+
+
+async def _inject_facts(read: Read, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``{id, techniques}`` of each inject row, its ATT&CK ids upper-cased; a contract given by id is read once."""
+    from app.integrations.providers.openaev._common import inject_technique_ids
+
     contracts: dict[str, Any] = {}
     out: list[dict[str, Any]] = []
-    for row in _rows(body):
-        if not row.get("inject_id") or row.get("inject_enabled") is False:
+    for row in rows:
+        if not row.get("inject_id"):
             continue
         raw = row.get("inject_injector_contract")
         contract = None
@@ -122,6 +127,16 @@ async def ran_injects(read: Read, simulation_id: str) -> list[dict[str, Any]] | 
         techniques = [t.upper() for t in inject_technique_ids(row, contract)]
         out.append({"id": str(row["inject_id"]), "techniques": list(dict.fromkeys(techniques))})
     return out[:MAX_INJECTS]
+
+
+async def approved_facts(read: Read, approved: list[str], injects: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """#5529: the injects of *approved* as the launched scenario's *injects* carry them, in approval order.
+
+    The set a case launch bound to its validation gate's approval runs, known at launch without the
+    post-launch read of the simulation. An approved id the scenario does not list is left out.
+    """
+    by_id = {str(row.get("inject_id")): row for row in injects if row.get("inject_id")}
+    return await _inject_facts(read, [by_id[i] for i in dict.fromkeys(approved) if i in by_id])
 
 
 def _inline_techniques(row: Mapping[str, Any]) -> list[str]:
@@ -215,11 +230,21 @@ def window_reason(window: Mapping[str, Any]) -> str:
 
 
 async def write_history(
-    window: Mapping[str, Any], resource_ids: list[str], *, sessions: Callable[[], Any] | None = None
+    window: Mapping[str, Any],
+    resource_ids: list[str],
+    *,
+    sessions: Callable[[], Any] | None = None,
+    case_ids: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """One history entry per case waiting on *resource_ids*, committed; their event payloads."""
+    """One history entry per case waiting on *resource_ids*, committed; their event payloads.
+
+    #5529: *case_ids* are the cases the launch was made for (an in-place case launch): their window is
+    written whether or not they reference the scenario or the simulation yet.
+    """
+    import uuid
+
     from app.core.database import async_session
-    from app.models.ctem_case import CtemCaseEvent
+    from app.models.ctem_case import CtemCase, CtemCaseEvent
     from app.services.ctem_case_loop import case_data
     from app.services.ctem_cases import SYSTEM_ACTOR
     from app.services.ctem_openaev_events import PROVIDER, matching_cases
@@ -228,6 +253,14 @@ async def write_history(
     async with (sessions or async_session)() as db:
         seen: set[str] = set()
         cases = []
+        for case_id in case_ids or []:
+            try:
+                own = await db.get(CtemCase, uuid.UUID(str(case_id)))
+            except ValueError:
+                own = None
+            if own is not None and str(own.id) not in seen:
+                seen.add(str(own.id))
+                cases.append(own)
         for resource_id in resource_ids:
             for case in await matching_cases(db, resource_id):
                 if str(case.id) not in seen:
@@ -238,7 +271,7 @@ async def write_history(
         actor = str((window.get("launched_by") or {}).get("agent_id") or SYSTEM_ACTOR)[:64]
         evidence = json.dumps(
             {k: window.get(k) for k in ("simulation_id", "scenario_id", "assets", "started_at", "planned_end")}
-            | {k: window[k] for k in ("injects", "techniques", "plan_techniques") if k in window}
+            | {k: window[k] for k in ("injects", "techniques", "plan_techniques", "played_source") if k in window}
         )
         for case in cases:
             db.add(
@@ -269,12 +302,20 @@ async def declare(
     platform_url: str,
     now: datetime | None = None,
     sessions: Callable[[], Any] | None = None,
+    case_id: str = "",
+    approved_inject_ids: list[str] | None = None,
+    notes: list[str] | None = None,
 ) -> int:
     """Declare the window of a launched simulation; how many ``validation_started`` events were raised.
 
     *read* answers an OpenAEV GET path with its JSON body, ``None`` when it
     cannot be read. *scenario_id* is the scenario a case references (the
     original of a sample copy), *launched_scenario_id* the one OpenAEV ran.
+
+    #5529: *case_id* is the case of an in-place case launch (its window is written on it), and
+    *approved_inject_ids* the set its validation gate approved: recorded as the played set when the
+    simulation's injects cannot be read, the simulation read refining it when it answers. A sentence
+    is added to *notes* when no played set could be recorded.
     """
     from app.core.config import settings
 
@@ -289,6 +330,15 @@ async def declare(
         except Exception:
             logger.warning("Injects run by simulation %s not read", simulation_id, exc_info=True)
             ran = None
+        if not ran:
+            # #5529: no list, or an empty one (the simulation's injects not yet materialised when read right
+            # after its creation): a launched simulation runs at least one inject, so it is not read.
+            logger.warning("Injects run by simulation %s not read (answer: %s)", simulation_id, ran)
+            ran = None
+        source = "simulation"
+        if ran is None and approved_inject_ids:
+            ran = await approved_facts(read, approved_inject_ids, injects) or None
+            source = "approved"
         window: dict[str, Any] = {
             "simulation_id": simulation_id,
             "scenario_id": scenario_id,
@@ -307,10 +357,22 @@ async def declare(
             window["techniques"] = sorted({t for inject in ran for t in inject["techniques"]})
             # The scenario's own techniques as its injects carry them (the plan), enabled or not.
             window["plan_techniques"] = sorted({t.upper() for row in injects for t in _inline_techniques(row)})
+            # #5529: where the played set comes from (the simulation read, else the gate's approved set).
+            window["played_source"] = source
+        else:
+            logger.warning("Played set of simulation %s not recorded on its launch window", simulation_id)
+            if notes is not None:
+                notes.append(
+                    "The played set of this launch could not be recorded (the simulation's injects were not "
+                    "read): a validation of it reports its coverage as unknown."
+                )
         await _keep_window(window)
         resources = list(dict.fromkeys(r for r in (scenario_id, launched_scenario_id, simulation_id) if r))
         try:
-            cased = await write_history(window, resources, sessions=sessions)
+            if case_id:
+                cased = await write_history(window, resources, sessions=sessions, case_ids=[case_id])
+            else:
+                cased = await write_history(window, resources, sessions=sessions)
         except Exception:
             logger.warning("CTEM validation window of %s not written on its cases", simulation_id, exc_info=True)
             cased = []
