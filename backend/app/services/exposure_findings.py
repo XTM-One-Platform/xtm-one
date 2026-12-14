@@ -407,7 +407,8 @@ def from_signal_fields(fields: Mapping[str, Any], *, asset_key: str, trigger_pat
     if kind == "secret":
         # Only a fingerprint of what the source names the secret by; a value in the evidence is never read.
         secret = fingerprint(str(fields.get("external_id") or key))
-    fixed = _text(evidence.get("fixed_version") or evidence.get("recommended_update"), _MAX["version"])
+    # #5380: a fixed version is a version (or a KB id); an update named in words (Defender) never is one.
+    fixed = _text(evidence.get("fixed_version"), _MAX["version"])
     fix_flag = _bool(evidence.get("fix_available"))
     identity = tuple(dict.fromkeys(_text(a, 300) for a in (evidence.get("assets") or []) if _text(a, 300)))
     return FindingRow(
