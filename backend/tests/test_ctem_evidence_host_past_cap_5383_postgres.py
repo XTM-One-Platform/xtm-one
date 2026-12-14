@@ -53,6 +53,13 @@ async def test_the_evidence_hosts_are_read_by_name_hostname_and_address() -> Non
                         "ip": ["10.0.0.7"],
                     },
                     {"name": "unrelated", "category": "host", "source": "intune", "external_id": "i-9"},
+                    {
+                        "name": "Laptop 5",
+                        "category": "host",
+                        "source": "intune",
+                        "external_id": "edr-5",
+                        "mac": ["AA:BB:CC:00:11:22"],
+                    },
                 ],
                 origin="sync:test",
                 actor="sync:test",
@@ -63,7 +70,12 @@ async def test_the_evidence_hosts_are_read_by_name_hostname_and_address() -> Non
             by_host = await store._evidence_inventory_rows(session, org.id, ["WS-0007"])
             by_ip = await store._evidence_inventory_rows(session, org.id, ["10.0.0.7"])
             none = await store._evidence_inventory_rows(session, org.id, ["ghost-1"])
+            # #5387 review: the identity evidence of #3509, a MAC or an external reference.
+            by_mac = await store._evidence_inventory_rows(session, org.id, [], macs=["aa:bb:cc:00:11:22"])
+            by_ref = await store._evidence_inventory_rows(session, org.id, [], references=["edr-5"])
     assert [a.name for a in by_name] == ["WS-0042"]
     assert [a.name for a in by_host] == ["Workstation 7"]
     assert [a.name for a in by_ip] == ["Workstation 7"]
     assert none == []
+    assert [a.name for a in by_mac] == ["Laptop 5"]
+    assert [a.name for a in by_ref] == ["Laptop 5"]

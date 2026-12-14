@@ -1404,22 +1404,45 @@ async def _with_evidence_inventory(
     if not gate.profile_assets_capped(profile):
         return facts
     values = gate.evidence_hosts_past_cap(profile, facts)
-    if not values:
+    # #5387 review: the MACs and external references (#3509) no profile asset carries are read too.
+    macs, refs = gate.evidence_identities_past_cap(profile, facts)
+    if not values and not macs and not refs:
         return replace(facts, evidence_inventory=())
     # A value past this bound reads as unmatched here; _drop_inventory_held then takes off what the inventory holds.
     values = values[:EVIDENCE_INVENTORY_VALUES_MAX]
+    macs = macs[:EVIDENCE_INVENTORY_VALUES_MAX]
+    refs = refs[:EVIDENCE_INVENTORY_VALUES_MAX]
     org = row.organization_id
-    key = ("evidence-inventory", org, tuple(sorted(gate.stable_key(v) for v in values)))
+    key = (
+        "evidence-inventory",
+        org,
+        tuple(sorted(gate.stable_key(v) for v in values)),
+        tuple(sorted(macs)),
+        tuple(sorted(gate.stable_key(v) for v in refs)),
+    )
     try:
-        found = await _session_cached(db, key, lambda: _evidence_inventory_rows(db, org, values))
+        found = await _session_cached(
+            db, key, lambda: _evidence_inventory_rows(db, org, values, macs=macs, references=refs)
+        )
     except Exception:
         logger.warning("CTEM gate: evidence hosts of %s not read from the inventory", row.id, exc_info=True)
         return facts
     return replace(facts, evidence_inventory=tuple(found))
 
 
-async def _evidence_inventory_rows(db: AsyncSession, organization_id: uuid.UUID, values: list[str]) -> list[Any]:
-    """#5383: the asset records *values* name (name key, or a hostname, FQDN or IP identifier), as profile rows."""
+async def _evidence_inventory_rows(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    values: list[str],
+    *,
+    macs: list[str] | tuple[str, ...] = (),
+    references: list[str] | tuple[str, ...] = (),
+) -> list[Any]:
+    """#5383: the asset records *values* name (name key, or a hostname, FQDN or IP identifier), as profile rows.
+
+    #5387 review: also the records *macs* (normalised, a ``mac`` identifier) or *references* (the record's
+    external id) identify, the identity evidence the gate matches in-profile (#3509).
+    """
     from sqlalchemy import or_, tuple_
 
     from app.models.organization_asset_record import OrganizationAssetIdentifier, OrganizationAssetRecord
@@ -1436,6 +1459,8 @@ async def _evidence_inventory_rows(db: AsyncSession, organization_id: uuid.UUID,
             if (key := normalize_identifier(kind, gate.stable_key(v) or v))
         )
     )
+    pairs += [("mac", m) for m in dict.fromkeys(macs) if m and ("mac", m) not in pairs]
+    external_ids = list(dict.fromkeys(v for r in references for v in (str(r).strip(), gate.stable_key(r)) if v))
     record = OrganizationAssetRecord
     ident = OrganizationAssetIdentifier
     named: list[Any] = [record.name_key.in_(names)] if names else []
@@ -1444,6 +1469,8 @@ async def _evidence_inventory_rows(db: AsyncSession, organization_id: uuid.UUID,
             ident.organization_id == organization_id, tuple_(ident.kind, ident.value).in_(pairs)
         )
         named.append(record.id.in_(held))
+    if external_ids:
+        named.append(record.external_id.in_(external_ids))
     if not named:
         return []
     async with db.begin_nested():

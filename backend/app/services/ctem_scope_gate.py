@@ -1093,10 +1093,13 @@ def resolve(
     listed = {_asset_bucket(a) for a in out.assets}
     for asset in facts.evidence_inventory or ():
         names = inventory_asset_names(asset)
-        if names & wanted and _asset_bucket(asset) not in listed:
+        # #5387 review: a record past the cap named by its MAC or external reference, as in-profile (#3509).
+        by_identity = bool(identity_keys & asset_identity_keys(asset)) if identity_keys else False
+        if (names & wanted or by_identity) and _asset_bucket(asset) not in listed:
             listed.add(_asset_bucket(asset))
             out.assets.append(asset)
-            narrow = narrow or bool(names & evidence_keys)
+            narrow = narrow or bool(names & evidence_keys) or by_identity
+            identified = identified or by_identity
     for group in profile.asset_groups:
         names = {stable_key(group.name), stable_key(group.external_id)} - {""}
         if names & wanted:
@@ -1310,6 +1313,31 @@ def evidence_hosts_past_cap(profile: OrganizationProfile, facts: SignalFacts) ->
         if key and key not in known:
             out.setdefault(key, value)
     return list(out.values())
+
+
+def evidence_identities_past_cap(profile: OrganizationProfile, facts: SignalFacts) -> tuple[list[str], list[str]]:
+    """#5387 review: the evidence MACs and external references the store reads from the inventory records (pure).
+
+    The identity evidence of #3509 (``macs``, ``external_references``) no profile asset carries, only when the
+    profile's asset list is capped: the normalised MACs and the references in the evidence's own spelling, each
+    once. Empty below the cap.
+    """
+    if not profile_assets_capped(profile):
+        return [], []
+    from app.services.inventory.asset_identity import normalize_identifier
+
+    held = profile_keys(profile).by_identity
+    macs = [
+        m
+        for m in dict.fromkeys(normalize_identifier("mac", v) for v in _evidence_list(facts.evidence, "macs"))
+        if m and f"mac:{m}" not in held
+    ]
+    refs: dict[str, str] = {}
+    for value in _evidence_list(facts.evidence, "external_references"):
+        key = stable_key(value)
+        if key and key not in held:
+            refs.setdefault(key, value)
+    return macs, list(refs.values())
 
 
 def _unmatched_evidence_assets(
