@@ -1185,6 +1185,32 @@ jobs:
           python -m alembic -c alembic/alembic.ini upgrade head
           echo "Downgrade round-trip complete"
 
+      - name: Seeded replay from the previous release (rows in every table, asyncpg, up, down, up)
+        working-directory: backend
+        env:
+          DATABASE_URL: "postgresql+asyncpg://copilot:copilot_ci@localhost:5432/copilot"
+          MIGRATION_REPLAY_DATABASE_URL: "postgresql+asyncpg://copilot:copilot_ci@localhost:5432/copilot"
+          SECRET_KEY: "ci-test-secret-key-not-for-production"
+        # The steps above upgrade EMPTY tables, where a data migration copies
+        # nothing: a statement asyncpg cannot prepare on real rows passes them
+        # and stops production at startup. This step upgrades the database of
+        # the latest release tag with one row in every table (profiles filled
+        # field by field) to head, down to the release and up again
+        # (tests/test_migration_replay_seeded.py). The release's migration
+        # files are read off its tag; without a tag the replay starts a fixed
+        # depth under head.
+        run: |
+          set -eo pipefail
+          LIST="$RUNNER_TEMP/released-migrations.txt"
+          TAG=$(git ls-remote --tags --refs origin '1.*' | awk -F/ '{print $3}' | sort -V | tail -n 1)
+          if [ -n "$TAG" ] && git fetch --no-tags --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"; then
+            git ls-tree --name-only "refs/tags/$TAG" alembic/versions/ > "$LIST"
+            echo "Replay from release $TAG ($(wc -l < "$LIST") migration files)"
+          else
+            echo "No release tag read: the replay starts a fixed depth under head"
+          fi
+          MIGRATION_REPLAY_RELEASED_FILES="$LIST" python -m pytest tests/test_migration_replay_seeded.py -m integration -v -s --tb=long
+
       - name: Stop the merge group at its first red job
         if: failure() && github.event_name == 'merge_group'
         uses: ./.github/actions/fail-fast
