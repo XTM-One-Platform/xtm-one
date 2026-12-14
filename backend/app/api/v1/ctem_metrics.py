@@ -1675,8 +1675,40 @@ def _artifact_stale(
     return is_stale(generated_at)
 
 
+def _run_degraded_unassessed(run: Any, parsed: dict[str, Any]) -> bool:
+    """Whether *run* hit an integration auth failure (401 or 403) and its result could
+    not assess the stage (``score_read`` ``unknown``) (#5518).
+
+    Such a refresh never replaces an earlier valid artifact of the vertical: a
+    member with partial module rights would otherwise lose a real assessment to
+    a blank one on every refresh.
+    """
+    if not getattr(run, "integration_auth_failures", None):
+        return False
+    return str(parsed.get("score_read") or "").strip().lower() == "unknown"
+
+
+def refresh_failed_hint(skipped: list[tuple[Any, dict[str, Any]]]) -> dict[str, Any] | None:
+    """Why the newest refresh did not replace the artifact shown, from the runs
+    :func:`_recent_vertical_artifacts` passed over; ``None`` when none was (#5518)."""
+    if not skipped:
+        return None
+    run, _parsed = skipped[0]
+    created_at = getattr(run, "created_at", None)
+    return {
+        "at": created_at.isoformat() if created_at else None,
+        "reason": "integration_access",
+        "integration_auth_failures": list(getattr(run, "integration_auth_failures", None) or []),
+    }
+
+
 async def _recent_vertical_artifacts(
-    db: AsyncSession, agent_id: Any, user_id: Any, vertical: str, limit: int = 1
+    db: AsyncSession,
+    agent_id: Any,
+    user_id: Any,
+    vertical: str,
+    limit: int = 1,
+    skipped: list[tuple[Any, dict[str, Any]]] | None = None,
 ) -> list[tuple[Any, dict[str, Any]]]:
     """The user's *limit* most recent completed runs for *agent_id* whose AUTHORED
     vertical matches *vertical*, newest first, each as ``(run, parsed)``.
@@ -1689,6 +1721,11 @@ async def _recent_vertical_artifacts(
     forced regeneration). Legacy runs with no ``vertical`` tag are used only as a
     fallback when nothing matches. The history read of the agents' stage
     assessment tool asks for more than one (#2936).
+
+    A run degraded by an integration auth failure whose result could not assess
+    the stage is passed over while an earlier valid one exists, and used only
+    when nothing else is there (#5518); *skipped*, when given, receives the
+    runs passed over that are newer than the first artifact returned.
     """
     rows = (
         await db.execute(
@@ -1707,6 +1744,8 @@ async def _recent_vertical_artifacts(
     wanted = max(1, int(limit))
     matched: list[tuple[Any, dict[str, Any]]] = []
     legacy: list[tuple[Any, dict[str, Any]]] = []
+    degraded: list[tuple[Any, dict[str, Any]]] = []
+    degraded_legacy: list[tuple[Any, dict[str, Any]]] = []
     for r in rows:
         # A run that could read none of its integrations is never an
         # artifact: its headline and score were written blind (#1589).
@@ -1718,22 +1757,46 @@ async def _recent_vertical_artifacts(
         rv = parsed.get("vertical")
         if rv:
             if normalize_vertical(rv) == vertical:
+                if _run_degraded_unassessed(r, parsed):
+                    # Kept aside: never in front of an earlier valid one (#5518).
+                    degraded.append((r, parsed))
+                    continue
                 matched.append((r, parsed))
                 if len(matched) >= wanted:
                     break
+        elif _run_degraded_unassessed(r, parsed):
+            degraded_legacy.append((r, parsed))
         elif len(legacy) < wanted:
             legacy.append((r, parsed))
-    return matched or legacy
+    if matched:
+        chosen, passed_over = matched, degraded
+    elif legacy:
+        chosen, passed_over = legacy, degraded + degraded_legacy
+    else:
+        # Nothing valid: a degraded artifact is still better than none.
+        chosen, passed_over = (degraded or degraded_legacy)[:wanted], []
+    if skipped is not None and chosen:
+        newest = getattr(chosen[0][0], "created_at", None)
+        skipped.extend(
+            p
+            for p in passed_over
+            if newest is None or getattr(p[0], "created_at", None) is None or p[0].created_at > newest
+        )
+    return chosen
 
 
 async def _latest_vertical_artifact(
-    db: AsyncSession, agent_id: Any, user_id: Any, vertical: str
+    db: AsyncSession,
+    agent_id: Any,
+    user_id: Any,
+    vertical: str,
+    skipped: list[tuple[Any, dict[str, Any]]] | None = None,
 ) -> tuple[Any | None, dict[str, Any] | None]:
     """The user's most recent completed run for *agent_id* authored for *vertical*,
     as ``(run, parsed)``; ``(None, None)`` when there is none
     (:func:`_recent_vertical_artifacts`).
     """
-    found = await _recent_vertical_artifacts(db, agent_id, user_id, vertical, 1)
+    found = await _recent_vertical_artifacts(db, agent_id, user_id, vertical, 1, skipped)
     return found[0] if found else (None, None)
 
 
@@ -1962,7 +2025,8 @@ async def ctem_stage_assessment(
 
     # The latest run AUTHORED for this vertical (each vertical keeps its own cached
     # assessment - switching back never discards it).
-    run, assessment = await _latest_vertical_artifact(db, agent.id, user.id, vertical)
+    passed_over: list[tuple[Any, dict[str, Any]]] = []
+    run, assessment = await _latest_vertical_artifact(db, agent.id, user.id, vertical, passed_over)
     generating = await _user_has_active_briefing_run(db, agent.id, user.id, vertical)
     not_assessable = await _latest_run_not_assessable(db, agent.id, user.id, vertical)
     no_module_account = await _latest_run_no_module_account(db, agent.id, user.id, vertical)
@@ -1992,10 +2056,16 @@ async def ctem_stage_assessment(
         # The newest run was skipped before any model call: the modules the
         # member must sign in to once (#2042). ``None`` otherwise.
         "no_module_account": no_module_account,
+        # A newer run hit an integration 401 / 403 and could not assess the
+        # stage: the earlier assessment stays, and this says why the refresh
+        # did not replace it (#5518). ``None`` otherwise.
+        "refresh_failed": refresh_failed_hint(passed_over),
         # Past the weekly window: the stage page regenerates it on visit and
         # marks it stale meanwhile (#12002).
-        # Never while the newest run was unreadable (#1589) or skipped (#2042).
-        "stale": _artifact_stale(
+        # Never while the newest run was unreadable (#1589) or skipped (#2042),
+        # nor while a newer refresh failed on module access (#5518).
+        "stale": not passed_over
+        and _artifact_stale(
             artifact=assessment,
             generated_at=generated_at,
             not_assessable=not_assessable,
