@@ -34,7 +34,6 @@ import app.models.arcade
 import app.models.assignment
 import app.models.audit_log
 import app.models.browser_profile
-import app.models.builtin_override
 import app.models.channel_bot
 import app.models.chat
 import app.models.chat_artifact_share
@@ -149,6 +148,7 @@ import app.models.sub_agent_task
 import app.models.support_code
 import app.models.task
 import app.models.template_container
+import app.models.ticket_behaviors
 import app.models.tool_approval
 import app.models.training
 import app.models.user
