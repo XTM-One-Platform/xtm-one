@@ -487,24 +487,6 @@ def _usage_key(
     return f"{_USAGE_PREFIX}{user_id}:{usage_type}:{model_seg}:{period_key}:{agent_seg}"
 
 
-def _legacy_usage_key(
-    user_id: str | uuid.UUID,
-    usage_type: str,
-    model: str | None,
-    period_key: str,
-) -> str:
-    """Pre-agent-attribution 4-segment key format.
-
-    Kept only for the rolling-deploy transition window: counters written by
-    an older replica must keep being enforced and must not be lost. Reads sum
-    both shapes (see ``_get_user_count``) and increments fold the legacy key
-    into its 5-segment successor (see ``_merge_legacy_usage_key``), so legacy
-    keys disappear organically; the 35-day key TTL bounds the window.
-    """
-    model_seg = model or "_total"
-    return f"{_USAGE_PREFIX}{user_id}:{usage_type}:{model_seg}:{period_key}"
-
-
 def _global_usage_key(usage_type: str, period_key: str) -> str:
     return f"{_USAGE_PREFIX}{_GLOBAL_USER}:{usage_type}:_total:{period_key}"
 
@@ -1738,49 +1720,10 @@ async def _get_user_count(
     model: str | None,
     period_key: str,
 ) -> int:
-    """Current-period per-user counter, summing new + legacy key shapes.
-
-    A counter written before the agent-attribution deploy lives under the
-    4-segment legacy key; post-deploy increments live under the 5-segment
-    ``_all`` key (the legacy value is folded in on the first increment, see
-    ``_merge_legacy_usage_key``). Summing both shapes keeps enforcement
-    correct across rolling deploys — the two keys never hold overlapping
-    usage, so the sum can never double-count.
-    """
-    new_count = await _get_count(
+    """Current-period per-user counter (the ``_all`` agent key)."""
+    return await _get_count(
         redis, _usage_key(user_id, usage_type, model, period_key)
     )
-    legacy_count = await _get_count(
-        redis, _legacy_usage_key(user_id, usage_type, model, period_key)
-    )
-    return new_count + legacy_count
-
-
-async def _merge_legacy_usage_key(
-    redis: Redis,
-    user_id: str | uuid.UUID,
-    usage_type: str,
-    model: str | None,
-    period_key: str,
-) -> None:
-    """Fold a legacy 4-segment counter into its 5-segment successor.
-
-    ``GETDEL`` is atomic, so concurrent increments cannot fold the same
-    legacy value twice; a failure between GETDEL and INCRBY could at worst
-    lose the not-yet-flushed Redis delta for one legacy key, the same
-    exposure any Redis-buffered counter already has.
-    """
-    legacy_key = _legacy_usage_key(user_id, usage_type, model, period_key)
-    try:
-        val = await redis.getdel(legacy_key)
-    except AttributeError:
-        # Very old Redis client without GETDEL support — leave the legacy
-        # key alone; reads still sum both shapes.
-        return
-    if val:
-        key = _usage_key(user_id, usage_type, model, period_key)
-        await redis.incrby(key, int(val))
-        await redis.expire(key, _USAGE_KEY_TTL)
 
 
 # How long reading a platform-wide counter's saved mark waits for a write of the
@@ -2326,11 +2269,9 @@ async def increment_llm_proxy_usage(
             platform_period = platform_cfg.get("period", "monthly")
     period_key = _current_period_key(period)
     await _count_global(redis, "llm_proxy", {period, platform_period or period})
-    await _merge_legacy_usage_key(redis, user_id, "llm_proxy", None, period_key)
     total_key = _usage_key(user_id, "llm_proxy", None, period_key)
     await _increment(redis, total_key)
     if model:
-        await _merge_legacy_usage_key(redis, user_id, "llm_proxy", model, period_key)
         model_key = _usage_key(user_id, "llm_proxy", model, period_key)
         await _increment(redis, model_key)
 
@@ -2440,7 +2381,6 @@ async def increment_agentic_usage(
     await _count_global(redis, "agentic", {period, *extra_global_periods})
     period_key = _current_period_key(period)
     if user_id is not None:
-        await _merge_legacy_usage_key(redis, user_id, "agentic", None, period_key)
         key = _usage_key(user_id, "agentic", None, period_key)
         await _increment(redis, key)
         if agent_id is not None:
@@ -2537,9 +2477,6 @@ async def increment_sandbox_usage(
       to), but the *global* counter(s) below are always written regardless
       — they're what ``check_agentic_quota``'s platform-wide hard cap reads,
       and that cap is the only gate left for this scenario (FR-015/FR-016).
-
-    No legacy-key merge (unlike its siblings): ``"sandbox"`` is a brand-new
-    usage_type with no prior 4-segment key shape to fold in.
 
     Respects ``settings.disable_sandbox_quota_usage`` (default ``False`` —
     counting is on by default; set ``True``, e.g. for self-hosted/on-prem
@@ -4949,23 +4886,15 @@ async def get_platform_quota_monitoring(
         # Supplement with Redis for any not-yet-flushed increments.
         # Per user: take MAX(db, redis) since the flush replaces DB with Redis.
         redis_user_totals: dict[str, int] = {}
-        # Scan both the 5-segment ":_all" aggregate keys and the legacy
-        # 4-segment keys (pre-agent-attribution) — counters written before the
-        # deploy live under the legacy shape until the first post-deploy
-        # increment folds them in, and the two shapes never overlap, so the
-        # per-user sum across patterns cannot double-count.
+        # Scan the 5-segment ":_all" per-user aggregate keys.
         scan_patterns: list[str] = [
             f"{_USAGE_PREFIX}*:{qt}:_total:{period_key}:_all",
-            f"{_USAGE_PREFIX}*:{qt}:_total:{period_key}",
         ]
         if period == "monthly":
             scan_patterns.append(f"{_USAGE_PREFIX}*:{qt}:_total:{period_key}-??:_all")
-            scan_patterns.append(f"{_USAGE_PREFIX}*:{qt}:_total:{period_key}-??")
         elif period == "yearly":
             scan_patterns.append(f"{_USAGE_PREFIX}*:{qt}:_total:{period_key}-??-??:_all")
             scan_patterns.append(f"{_USAGE_PREFIX}*:{qt}:_total:{period_key}-??:_all")
-            scan_patterns.append(f"{_USAGE_PREFIX}*:{qt}:_total:{period_key}-??-??")
-            scan_patterns.append(f"{_USAGE_PREFIX}*:{qt}:_total:{period_key}-??")
 
         for pattern in scan_patterns:
             async for key in redis.scan_iter(match=pattern, count=500):

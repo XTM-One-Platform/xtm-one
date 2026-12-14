@@ -89,7 +89,6 @@ class TestPeriod:
             quota_module, "_resolve_agentic_periods", AsyncMock(return_value=("daily", []))
         )
         monkeypatch.setattr(quota_module, "_count_global", AsyncMock())
-        monkeypatch.setattr(quota_module, "_merge_legacy_usage_key", AsyncMock())
         monkeypatch.setattr(quota_module, "_increment", AsyncMock(return_value=1))
 
         class _FrozenClock(datetime):
