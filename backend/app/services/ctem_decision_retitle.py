@@ -33,8 +33,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
-#: The ask fields that may name the case; the options and the recommendation are never rewritten.
-_ASK_TEXT_FIELDS: tuple[str, ...] = ("question", "context")
+#: The ask fields that may name the case (its "Full context" too, #5531).
+#: The options and the recommendation are never rewritten.
+_ASK_TEXT_FIELDS: tuple[str, ...] = ("question", "context", "context_full")
 #: The longest item title (the filing writes ``[:200]``).
 _TITLE_CHARS = 200
 

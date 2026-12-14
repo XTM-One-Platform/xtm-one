@@ -506,27 +506,69 @@ async def _write_failed(exc: BaseException, case_id: object, what: str) -> str:
     return f"Error: {what} right now ({kind}). Say so; nothing was changed."
 
 
-def gap_ask_context(title: object, remediation: object) -> str:
-    """The decision card context of a detection gap: the case and its remediation, in readable sentences (#3333).
+#: The card room of a detection gap's context: the case and the opening of its remediation (#3333).
+GAP_CONTEXT_CHARS = 400
 
-    The remediation is the desk's free text and often names a simulation, an
-    inject or a rule by id, which the card refuses (``normalize_ask``). Each
-    sentence holding such a token is left out of the card; the whole text stays
-    in the item's description, where ids belong.
+#: What stands in place of a remediation sentence left off the card for an id it holds (#5531).
+GAP_ID_SENTENCE = "(Detail with its id in the item description.)"
+
+
+def _gap_ask_texts(title: object, remediation: object) -> tuple[str, str]:
+    """The card context of a detection gap and its whole readable text, in whole sentences (#3333, #5531). Pure.
+
+    A sentence holding an id is replaced in place by :data:`GAP_ID_SENTENCE` (consecutive
+    ones by a single mark), so the sentences around it are never joined into one. The
+    card keeps whole sentences within :data:`GAP_CONTEXT_CHARS` and ends with
+    ``CUT_MARK`` when some are left out; a first sentence too long alone is cut on a
+    word boundary by ``fit``, marked too. The second text is the whole readable
+    remediation, kept as the card's "Full context".
     """
-    from app.services.decision_ask import unreadable_reasons
+    from app.services.decision_ask import CUT_MARK, fit, unreadable_reasons
 
     head = f"CTEM case {str(title or '').strip()}"
     if unreadable_reasons(head):
         head = "This CTEM case"
     text = " ".join(str(remediation or "").split())
-    kept = [s for s in re.split(r"(?<=[.!?;])\s+", text) if s and not unreadable_reasons(s)]
-    body = " ".join(kept)[:400].strip()
-    if kept and len(kept) < len([s for s in re.split(r"(?<=[.!?;])\s+", text) if s]):
-        body = f"{body} The ids are in the item description.".strip()
-    elif not kept and text:
-        body = "The remediation and its ids are in the item description."
-    return f"{head}: {body}" if body else head
+    sentences = [s for s in re.split(r"(?<=[.!?;])\s+", text) if s]
+    readable: list[str] = []
+    for sentence in sentences:
+        if not unreadable_reasons(sentence):
+            readable.append(sentence)
+        elif not readable or readable[-1] != GAP_ID_SENTENCE:
+            readable.append(GAP_ID_SENTENCE)
+    if sentences and all(s == GAP_ID_SENTENCE for s in readable):
+        readable = ["The remediation and its ids are in the item description."]
+    full = f"{head}: {' '.join(readable)}" if readable else head
+    if len(full) <= GAP_CONTEXT_CHARS:
+        return full, full
+    shown = f"{head}:"
+    for sentence in readable:
+        if len(f"{shown} {sentence} {CUT_MARK}") > GAP_CONTEXT_CHARS:
+            break
+        shown = f"{shown} {sentence}"
+    if shown == f"{head}:":
+        return fit(f"{head}: {readable[0]}", GAP_CONTEXT_CHARS), full
+    return f"{shown} {CUT_MARK}", full
+
+
+def gap_ask_context(title: object, remediation: object) -> str:
+    """The decision card context of a detection gap: the case and its remediation, in readable sentences (#3333).
+
+    The remediation is the desk's free text and often names a simulation, an
+    inject or a rule by id, which the card refuses (``normalize_ask``). Each
+    sentence holding such a token is replaced in place by a pointer to the item's
+    description, where ids belong; a remediation past the card room ends on a whole
+    sentence and the cut mark (#5531).
+    """
+    return _gap_ask_texts(title, remediation)[0]
+
+
+def gap_ask(title: object, remediation: object, base: dict[str, Any]) -> dict[str, Any]:
+    """*base* with the gap's card context, and its whole readable text as ``context_full`` when cut (#5531). Pure."""
+    from app.services.decision_ask import with_full_context
+
+    context, full = _gap_ask_texts(title, remediation)
+    return with_full_context({**base, "context": context}, full)
 
 
 #: What a case read answers on a failure that is not a pool timeout.
@@ -3153,12 +3195,16 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             )
         options.append({"key": "declined", "label": "Declined", "effect": "The gap stays open on the case, recorded."})
         keys = [o["key"] for o in options]
-        ask = {
-            "question": fix,
-            "context": gap_ask_context(case.title, remediation),
-            "options": options,
-            "recommendation": recommendation if recommendation in keys else "done",
-        }
+        # #5531: whole sentences on the card, the whole readable remediation under "Full context".
+        ask = gap_ask(
+            case.title,
+            remediation,
+            {
+                "question": fix,
+                "options": options,
+                "recommendation": recommendation if recommendation in keys else "done",
+            },
+        )
         body = [f"CTEM case {case.id}.", f"Root cause: {root_cause}.", str(remediation or "").strip()]
         if detail.get("rule_draft"):
             body.append(f"Drafted rule ({detail.get('rule_language') or 'rule'}):\n{detail['rule_draft']}")
