@@ -525,7 +525,7 @@ async def test_mcp_servers_descriptor_lists_all_providers(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_mcp_servers_descriptor_does_not_read_the_former_openbas_identifier(monkeypatch):
+async def test_mcp_servers_descriptor_maps_legacy_openbas(monkeypatch):
     from app.api.v1 import platform as platform_api
     from app.api.v1 import platform_settings_helpers
 
@@ -547,9 +547,9 @@ async def test_mcp_servers_descriptor_does_not_read_the_former_openbas_identifie
 
     assert out.enabled is False
     oaev = next(s for s in out.servers if s.provider == "openaev")
-    # A former identifier is not read as OpenAEV any more (#5257).
-    assert oaev.connected is False
-    assert oaev.platform_title is None
+    assert oaev.connected is True
+    assert oaev.healthy is False
+    assert oaev.platform_title == "Legacy OpenBAS"
 
 
 @pytest.mark.asyncio

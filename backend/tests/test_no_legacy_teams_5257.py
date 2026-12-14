@@ -42,8 +42,7 @@ def test_the_downgrade_puts_an_empty_tenant_credential_back_in_two_parts():
     assert m.to_former_form("cid||secret") is None
 
 
-def test_the_migration_revises_one_parent():
-    # The parent is not pinned: the chain re-points it; test_single_head covers the order.
+def test_the_migration_is_the_single_head_successor():
     m = _migration()
     assert m.revision == "u5257teamscred01"
-    assert isinstance(m.down_revision, str) and m.down_revision
+    assert m.down_revision == "f5293soft01"
