@@ -20121,6 +20121,7 @@
   "Done asks for the re-test": "Done asks for the re-test",
   "Case reopened": "Case reopened",
   "Due date from the SLA": "Due date from the SLA",
+  "Lead after a breached SLA": "Lead after a breached SLA",
   "The Jira issue type or the ServiceNow table. Empty: {value}.": "The Jira issue type or the ServiceNow table. Empty: {value}.",
   "The ServiceNow table each ticket is created in. Empty: {value}.": "The ServiceNow table each ticket is created in. Empty: {value}.",
   "Priority for {severity} cases": "Priority for {severity} cases",
@@ -24846,5 +24847,8 @@
   "Set by your organization": "Set by your organization",
   "{min} to {max} at a time": "{min} to {max} at a time",
   "In seconds, {min} to {max}; 0 = no limit": "In seconds, {min} to {max}; 0 = no limit",
-  "{min} to {max}, empty = inherited": "{min} to {max}, empty = inherited"
+  "{min} to {max}, empty = inherited": "{min} to {max}, empty = inherited",
+  "In business days, {min} to {max}, after the ticket is opened, when the case's SLA is already past.": "In business days, {min} to {max}, after the ticket is opened, when the case's SLA is already past.",
+  "On, {count, plural, one {# business day} other {# business days}} after a breached SLA": "On, {count, plural, one {# business day} other {# business days}} after a breached SLA",
+  "The due date of a ticket opened once its case's SLA is already past, in business days after the ticket is opened. Example: 2 gives a ticket opened on a Thursday a due date on the next Monday, and its description keeps the original SLA date marked breached. Used by the CTEM case sync on create; an update never moves the due date. 0: due the day it is opened.": "The due date of a ticket opened once its case's SLA is already past, in business days after the ticket is opened. Example: 2 gives a ticket opened on a Thursday a due date on the next Monday, and its description keeps the original SLA date marked breached. Used by the CTEM case sync on create; an update never moves the due date. 0: due the day it is opened."
 }
