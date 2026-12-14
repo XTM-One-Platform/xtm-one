@@ -2377,6 +2377,21 @@ unanswered) gives the card back through the dependency sweep
 gate as a decision the case waits on, like a grouped one. Tests:
 `tests/test_ctem_execution_failure_link.py`.
 
+A `route` answer routes (#5447): the option keeps its card (`keeps_waiting`),
+and `answer_work_item` calls `route_on_answer`, which files the repair item
+(key `openaev:detection-desk:execution-repair:<fault id>`, owned by the
+fault's owner, payload `execution_failure_item_id`, `case_id`, `injector_id`;
+an open one is reused) and blocks the fault on it: `blocked_on` the repair,
+`blocked_reason` opening with `WAITS_REPAIR_LEAD`, the repair's title in the
+ask context and its link in the ask links, the payload naming it
+(`execution_repair_item_id`). The card shows "Still waiting for 1 other step
+to finish" with that line. When the repair ends, the dependency sweep
+(`restore_after_repair`) moves the kept answer to `routed_answer` and the card
+is back on the person's lists asking `fixed`, `accept` or `route` again. The
+case's re-run gate stays parked throughout. A fault answered `route` before
+this change has no repair item: the kept-answer backstop of
+`human-gates.md` gives its card back after 3 days without change.
+
 The weekly report checks each open gap against its live work items (#3764):
 the Coverage Reporter holds the work-item reads only (`builtin_allowed_tools`
 `work_items: [list_work_items, get_work_item]`, `REPORTER_WORK_ITEM_READS`),
