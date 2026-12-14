@@ -838,7 +838,9 @@ def _recorded_validation(case: Any, provider: str, ref: str) -> dict[str, Any] |
                     "conclusive",
                     "evidence_type",
                     "source_mode",
+                    "source_mode_corrected",
                     "observed_at",
+                    "observed_at_derived",
                     "not_conclusive_reason",
                     "at",
                 )
@@ -1712,8 +1714,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     answer["note_kept_characters"] = composed["kept"]
                     answer["note_total_characters"] = composed["total"]
                 if newest.get("not_conclusive_reason"):
-                    # A stale or undated passive exposure read (#4303): why it proves nothing.
+                    # A stale or undated passive read (#4303, #5508): why it proves nothing.
                     answer["not_conclusive"] = newest["not_conclusive_reason"]
+                if newest.get("source_mode_corrected"):
+                    # #5508: an inventory or telemetry read labelled active is recorded passive.
+                    answer["source_mode_corrected"] = newest["source_mode_corrected"]
+                if newest.get("observed_at_derived"):
+                    # #5508: no observed_at given, the reference's own timestamp is the observation date.
+                    answer["observed_at_derived"] = (
+                        f"observed_at {newest.get('observed_at')} read from the reference; pass observed_at "
+                        "when the source states it"
+                    )
                 from app.services.ctem_execution_failure_link import open_failure_ids
 
                 try:
@@ -3559,8 +3570,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "description": "{kind: case_assets|default|sample|custom, assets, label}",
                     },
                     "control": {"type": "object", "description": "Port check {target, answered, source}"},
-                    "source_mode": {"type": "string", "enum": ["active", "passive"]},
-                    "observed_at": {"type": "string"},
+                    "source_mode": {
+                        "type": "string",
+                        "enum": ["active", "passive"],
+                        "description": "active: an injector, scan or simulation run; inventory or telemetry: passive",
+                    },
+                    "observed_at": {"type": "string", "description": "Source's own ISO time; passive needs it"},
                     "weakness": {"type": "boolean", "description": "false: check found no weakness; failed refused"},
                 },
                 "required": ["case_id", "provider", "ref", "result"],
