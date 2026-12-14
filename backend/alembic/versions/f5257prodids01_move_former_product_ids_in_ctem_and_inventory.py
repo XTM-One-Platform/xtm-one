@@ -20,7 +20,7 @@ values cannot be told apart from the ones written under the current ids, and
 every release since the renames reads the current ids.
 
 Revision ID: f5257prodids01
-Revises: p5263pasrc01
+Revises: w5395orphsync01
 Create Date: 2026-12-14 12:00:00.000000
 """
 # ruff: noqa: S608 - only this module's own table and column names are interpolated.
@@ -38,7 +38,7 @@ from app.core.migration_ddl import set_lock_timeout
 revision: str = "f5257prodids01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "p5263pasrc01"
+down_revision: str | Sequence[str] | None = "w5395orphsync01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
