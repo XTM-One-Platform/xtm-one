@@ -3,14 +3,9 @@
 import base64
 import io
 
-import pytest
 from PIL import Image
 
-from app.llm.anthropic_provider import AnthropicProvider
 from app.llm.base import (
-    IMAGE_UNAVAILABLE_TEXT,
-    ChatMessage,
-    build_openai_messages,
     prepare_base64_image_for_llm,
     prepare_image_bytes_for_llm,
 )
@@ -75,41 +70,6 @@ def test_prepare_base64_image_accepts_valid_data_url():
     assert isinstance(optimized, str)
     assert optimized
     assert mime.startswith("image/")
-
-
-def test_build_openai_messages_replaces_invalid_images_with_placeholder():
-    messages = [ChatMessage(role="user", content="hello", images=[""])]
-
-    converted = build_openai_messages(messages)
-
-    assert converted[0]["role"] == "user"
-    # Reference the shared ``IMAGE_UNAVAILABLE_TEXT`` constant exported
-    # from ``app.llm.base`` so a future wording change only requires
-    # updating the constant, not every test that asserts on the
-    # placeholder.
-    assert converted[0]["content"] == [
-        {"type": "text", "text": "hello"},
-        {"type": "text", "text": IMAGE_UNAVAILABLE_TEXT},
-    ]
-
-
-@pytest.mark.asyncio
-async def test_anthropic_builder_replaces_invalid_images_with_placeholder():
-    provider = AnthropicProvider(api_key="test-key")
-    messages = [ChatMessage(role="user", content="hello", images=[""])]
-
-    system_msg, conversation = await provider._build_anthropic_messages(messages)
-
-    assert system_msg is None
-    assert conversation == [
-        {
-            "role": "user",
-            "content": [
-                {"type": "text", "text": IMAGE_UNAVAILABLE_TEXT},
-                {"type": "text", "text": "hello"},
-            ],
-        }
-    ]
 
 
 def _make_padded_png_base64() -> str:

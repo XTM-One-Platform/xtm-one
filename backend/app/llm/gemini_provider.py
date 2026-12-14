@@ -25,7 +25,6 @@ from app.llm.base import (
     BaseLLMProvider,
     ChatMessage,
     ChatResponse,
-    prepare_base64_image_for_llm_async,
     prepare_image_bytes_for_llm_async,
     reads_reasoning,
     register_provider_extra_counter,
@@ -448,34 +447,6 @@ class GeminiProvider(BaseLLMProvider):
 
             elif msg.role == "user":
                 user_parts: list[types.Part] = [types.Part.from_text(text=msg.content)]
-                if msg.images:
-                    import base64
-
-                    for i, img in enumerate(msg.images):
-                        if img.startswith(("http://", "https://")):
-                            user_parts.append(
-                                types.Part.from_uri(
-                                    file_uri=img,
-                                    mime_type="image/jpeg",
-                                )
-                            )
-                        else:
-                            prepared = await prepare_base64_image_for_llm_async(
-                                img,
-                                source=f"gemini:user_message_image:{i}",
-                            )
-                            if prepared is None:
-                                user_parts.append(
-                                    types.Part.from_text(text=IMAGE_UNAVAILABLE_TEXT)
-                                )
-                                continue
-                            optimized, mime = prepared
-                            user_parts.append(
-                                types.Part.from_bytes(
-                                    data=base64.b64decode(optimized),
-                                    mime_type=mime,
-                                )
-                            )
                 if msg.files:
                     for f_idx, file_ref in enumerate(msg.files):
                         resolved = file_plan.get(m_idx, f_idx)
