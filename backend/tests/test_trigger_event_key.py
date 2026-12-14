@@ -73,7 +73,7 @@ def test_a_legacy_key_naming_no_event_matches_nothing_rather_than_everything():
     listed = {"provider": "github", "event_type": ["issues", "pull_request"]}
     normalized = normalize_trigger_event_key("integration_event", listed)
     assert normalized == {"provider": "github", "event": ["issues", "pull_request"]}
-    assert not webhooks._event_selected("issues.opened", normalized["event"], exact=False)
+    assert not webhooks._event_selected("issues.opened", normalized["event"])
     # An ``event`` that names none gives way to a legacy value that does...
     assert normalize_trigger_event_key(
         "integration_event", {"event": "  ", "event_type": "pull_request"}
