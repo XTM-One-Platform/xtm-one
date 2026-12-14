@@ -189,6 +189,45 @@ async def test_add_notion_comment_returns_actionable_missing_scope_error():
 
 
 @pytest.mark.asyncio
+async def test_add_notion_comment_on_a_block_posts_with_a_block_parent():
+    executor = _SafeIntegrationExecutor()
+    build_tools("dummy-token", executor)
+
+    with patch("app.integrations.providers.notion._common.AutoRefreshClient.post", new_callable=AsyncMock) as mock_post:
+        mock_post.return_value = httpx.Response(200, json={"id": "comment-1"})
+
+        result = await executor.execute_tool(
+            ToolCall(
+                id="call-comment-block",
+                name="add_notion_comment",
+                arguments={"block_id": "block-123", "text": "About this topic"},
+            )
+        )
+
+    assert not result.is_error
+    assert "block block-123" in result.content
+    assert mock_post.await_args.kwargs["json"]["parent"] == {"block_id": "block-123"}
+
+
+@pytest.mark.asyncio
+async def test_add_notion_comment_refuses_two_targets():
+    executor = _SafeIntegrationExecutor()
+    build_tools("dummy-token", executor)
+
+    with patch("app.integrations.providers.notion._common.AutoRefreshClient.post", new_callable=AsyncMock) as mock_post:
+        result = await executor.execute_tool(
+            ToolCall(
+                id="call-comment-two-targets",
+                name="add_notion_comment",
+                arguments={"page_id": "page-123", "block_id": "block-123", "text": "x"},
+            )
+        )
+
+    assert result.is_error
+    assert mock_post.await_count == 0
+
+
+@pytest.mark.asyncio
 async def test_list_notion_comments_missing_scope_error_with_unknown_error_code():
     """403 with an unrecognised Notion error code must still trigger the capability message.
 
