@@ -131,7 +131,7 @@ export default function AssignmentDetail() {
   if (!assignment) return <RouteNotFound />;
 
   const hasManageRights = agent ? canManageEntity(agent, user?.id, isAdmin) : false;
-  const { canManage, canToggle, canChooseRunAs, canRunNow } = assignmentEditRights({
+  const { canManage, canToggle, canChooseRunAs, canRunNow, canOverrideExecution } = assignmentEditRights({
     agentIsBuiltin: !!agent?.is_builtin,
     isXtmOne,
     hasManageRights,
@@ -292,6 +292,7 @@ export default function AssignmentDetail() {
           agent={agent}
           canManage={canManage}
           canChooseRunAs={canChooseRunAs}
+          canOverrideExecution={canOverrideExecution}
           onUpdate={refetchAssignment}
         />
       )}

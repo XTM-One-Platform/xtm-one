@@ -34,6 +34,7 @@ import app.models.arcade
 import app.models.assignment
 import app.models.audit_log
 import app.models.browser_profile
+import app.models.builtin_override
 import app.models.channel_bot
 import app.models.chat
 import app.models.chat_artifact_share

@@ -831,7 +831,8 @@ async def seed_builtin_assignments(
     # agents we seed assignments for; built-in agents are read-only for
     # non-admins, so this won't touch user-authored automations elsewhere.
     # A fleet orchestrator's weekly health check (#11700) and its answer listener (#1406) are not seed rows:
-    # the fleet service owns it, so it is never removed as stale here.
+    # the fleet service owns it, so it is never removed as stale here. Nor is an operator's
+    # own assignment on a built-in agent (#5350, ``Assignment.operator_added``).
     from app.services.fleets import FLEET_HEALTH_ASSIGNMENT_NAMES
 
     removed = 0
@@ -845,6 +846,7 @@ async def seed_builtin_assignments(
             select(Assignment).where(
                 Assignment.agent_id == agent.id,
                 Assignment.name.notin_(names),
+                Assignment.operator_added.is_not(True),
             )
         )
         for stale in stale_res.scalars().all():

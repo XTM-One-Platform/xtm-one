@@ -829,6 +829,7 @@ async def _load_writable_assignment_for_builder(
     *,
     action: str = "modify",
     written: frozenset[str] = frozenset(),
+    trigger_config: object = None,
 ):
     """Load an assignment + parent agent and verify the caller can mutate it.
 
@@ -886,6 +887,7 @@ async def _load_writable_assignment_for_builder(
         return None, None, f"Assignment `{assignment_uuid}` not found."
 
     from app.agents.builtin_agents import builtin_assignment_write_allowed
+    from app.services.builtin_overrides import is_operator_assignment
 
     err = writable_assignment_error(
         assignment_row,
@@ -893,7 +895,9 @@ async def _load_writable_assignment_for_builder(
         user,
         group_ids,
         action=action,
-        allow_builtin=builtin_assignment_write_allowed(agent_row, assignment_row, written),
+        # An operator's own assignment on a built-in agent is theirs, its delete included (#5350).
+        allow_builtin=is_operator_assignment(agent_row, assignment_row)
+        or builtin_assignment_write_allowed(agent_row, assignment_row, written, trigger_config=trigger_config),
     )
     if err is not None:
         return None, None, err
@@ -4583,7 +4587,16 @@ def build_agent_builder_tool(
                     agent_uuid,
                     action="add an assignment to",
                     assignment_write=True,
+                    # A built-in agent takes the operator's own assignments (#5350):
+                    # marked ``operator_added`` below, never under a seeded name.
+                    allow_builtin=True,
                 )
+                operator_added = bool(agent is not None and agent.is_builtin)
+                if operator_added:
+                    from app.services.builtin_overrides import operator_assignment_name_error
+
+                    if _name_err := operator_assignment_name_error(agent, name):
+                        return f"{_name_err} Nothing was saved."
                 if check_value is not None:
                     from app.services.fleets import gate_fleet_refusal
 
@@ -4742,6 +4755,7 @@ def build_agent_builder_tool(
                     # ``agent.user_id`` cannot be abused.
                     user_id=agent.user_id,
                     is_company_managed=agent.is_company_managed,
+                    operator_added=operator_added,
                     agent_id=agent.id,
                     name=name,
                     description=(description or "").strip() or None,
@@ -8347,14 +8361,23 @@ def build_agent_builder_tool(
             ) | (frozenset({"mode"}) if text_mode != "replace" else frozenset())
             if assignment_uuid is None:  # _id_arg answered no error
                 return f"Assignment `{assignment_id}` not found or you don't have permission to edit it."
+            # The trigger as sent, for the built-in override gate (#5350): a config
+            # that changes only an override key is an operator setting.
+            _gate_config = _parse_trigger_config_arg(trigger_config)[0] if trigger_config else None
             assignment, _agent, perm_err = await _load_writable_assignment_for_builder(
-                _db, uid, assignment_uuid, action="edit", written=_written
+                _db, uid, assignment_uuid, action="edit", written=_written, trigger_config=_gate_config
             )
             if perm_err is not None or assignment is None:
                 return perm_err or (
                     f"Assignment `{assignment_id}` not found or you don't have "
                     "permission to edit it."
                 )
+            from app.services.builtin_overrides import is_seeded_assignment as _is_seeded_assignment
+
+            _override_target = _agent is not None and _is_seeded_assignment(_agent, assignment)
+            _stored_trigger_before = (
+                dict(assignment.trigger_config) if isinstance(assignment.trigger_config, dict) else {}
+            )
 
             updated: list[str] = []
             text_read_back = ""
@@ -8518,7 +8541,11 @@ def build_agent_builder_tool(
                     if "work_items" not in _bt_ids:
                         _agent.builtin_tool_ids = [*_bt_ids, "work_items"]
             if parsed_config is not None:
-                assignment.trigger_config = parsed_config
+                # A seeded built-in assignment keeps its seeded trigger whole: the
+                # gate let through only override keys, merged over it (#5350).
+                assignment.trigger_config = (
+                    {**_stored_trigger_before, **parsed_config} if _override_target else parsed_config
+                )
                 updated.append("trigger_config")
             # Mirror the REST API's ``update_assignment``: a trigger edit that
             # leaves a webhook assignment without a secret gets one generated
@@ -8672,6 +8699,56 @@ def build_agent_builder_tool(
 
             if not updated:
                 return "No fields to update. Provide at least one field."
+
+            # A seeded assignment of a built-in agent: the execution settings just
+            # written are the operator's overrides, stored apart so a boot keeps them (#5350).
+            if _override_target:
+                from app.services.builtin_overrides import (
+                    ASSIGNMENT_OVERRIDE_FIELDS as _OVR_FIELDS,
+                )
+                from app.services.builtin_overrides import (
+                    OverrideError as _OverrideError,
+                )
+                from app.services.builtin_overrides import (
+                    normalize_overrides as _normalize_overrides,
+                )
+                from app.services.builtin_overrides import (
+                    override_only_trigger_change as _override_only_trigger_change,
+                )
+                from app.services.builtin_overrides import (
+                    write_override as _write_override,
+                )
+
+                _raw_ovr = {f: getattr(assignment, f) for f in _OVR_FIELDS if f in updated}
+                if "trigger_config" in updated:
+                    _raw_ovr.update(_override_only_trigger_change(_stored_trigger_before, parsed_config) or {})
+                if _raw_ovr:
+                    try:
+                        _ovr_values = _normalize_overrides(_raw_ovr, trigger_type=assignment.trigger_type)
+                    except _OverrideError as exc:
+                        await _db.rollback()
+                        return f"Invalid override: {exc} Nothing was saved."
+                    _stored_ovr = await _write_override(
+                        _db, agent=_agent, assignment=assignment, values=_ovr_values, user_id=uid
+                    )
+                    from app.models.user import User as _OvrUser
+                    from app.services.audit import log_audit as _ovr_log_audit
+
+                    _ovr_user = (await _db.execute(sa_select(_OvrUser).where(_OvrUser.id == uid))).scalar_one_or_none()
+                    if _ovr_user is not None:
+                        await _ovr_log_audit(
+                            _db,
+                            user=_ovr_user,
+                            action="override",
+                            entity_type="assignment",
+                            entity_id=assignment.id,
+                            entity_name=assignment.name,
+                            summary=(
+                                f"Overrode built-in assignment '{assignment.name}': {', '.join(sorted(_ovr_values))}"
+                            ),
+                            details={"agent_slug": _agent.slug, "set": _ovr_values, "stored": _stored_ovr},
+                        )
+                    updated.append("built-in override kept across boots: " + ", ".join(sorted(_ovr_values)))
 
             # Pause provenance. Stamp WHO/WHEN/WHY on a pause performed
             # by an agent, and audit it as the user the agent is acting as —
@@ -10749,6 +10826,7 @@ def build_agent_builder_tool(
         tags: str = "",
         enabled: str = "",
         hide_from_chat: str = "",
+        customer_notes: str = "",
         mode: str = "replace",
         section: str = "",
         edits: list[dict[str, object]] | None = None,
@@ -10820,8 +10898,58 @@ def build_agent_builder_tool(
             )
             if perm_err is not None or skill is None:
                 return perm_err or f"Skill `{skill_id}` not found."
-            if skill.tags and "builtin" in skill.tags:
-                return "Built-in skills cannot be modified."
+            from app.services.builtin_overrides import (
+                OverrideError,
+                builtin_skill_refusal,
+                is_builtin_skill,
+                normalize_skill_notes,
+            )
+
+            notes_sent = isinstance(customer_notes, str) and bool(customer_notes.strip())
+            if is_builtin_skill(skill):
+                # A built-in skill takes the organization's notes and its switches
+                # (#5350, slice 2); everything else is rewritten by each release.
+                other = {
+                    "name": name,
+                    "content": content,
+                    "url": url,
+                    "description": description,
+                    "compatibility": compatibility,
+                    "tags": tags,
+                    "section": section,
+                    "owner": owner,
+                    "users": users,
+                    "shared_group_ids": shared_group_ids,
+                    "edits": edits,
+                }
+                locked = sorted(k for k, v in other.items() if v not in (None, "", [], {}))
+                if locked:
+                    return builtin_skill_refusal(locked) + " Nothing was changed."
+                changed: list[str] = []
+                if notes_sent:
+                    raw = customer_notes.strip()
+                    try:
+                        skill.customer_notes = normalize_skill_notes(None if raw.lower() in ("none", "clear") else raw)
+                    except OverrideError as exc:
+                        return f"Error: {exc} Nothing was changed."
+                    changed.append("customer_notes")
+                for field, raw_flag in (("enabled", enabled), ("hide_from_chat", hide_from_chat)):
+                    flag = (raw_flag or "").strip().lower() if isinstance(raw_flag, str) else ""
+                    if flag in ("true", "false"):
+                        setattr(skill, field, flag == "true")
+                        changed.append(field)
+                if not changed:
+                    return builtin_skill_refusal([]) + " Nothing was changed."
+                await _db.commit()
+                return (
+                    f"Built-in skill **{skill.name}** updated: {', '.join(changed)}. "
+                    "The seeded body is unchanged; organization notes are appended to it when loaded."
+                )
+            if notes_sent:
+                return (
+                    "Error: customer_notes applies to built-in skills only: edit this skill's "
+                    "content instead. Nothing was changed."
+                )
 
             previous_content = getattr(skill, "content", None)
             detail = ""
@@ -16618,10 +16746,10 @@ def build_agent_builder_tool(
         ToolDefinition(
             name="update_skill",
             description=(
-                "Update a skill; only the fields given change. 'content' replaces "
-                "the body and detaches any URL; 'url' re-fetches a SKILL.md (not "
-                "both). Change part of a long skill by mode, never resend it whole. "
-                "Every content change writes a skill version. Creator or admin only."
+                "Update a skill; only given fields change. 'content' replaces "
+                "the body, drops any URL; 'url' re-fetches SKILL.md (not "
+                "both). Edit long skills by mode, never resend. "
+                "Content edits write a version. Creator or admin only."
                 + _CATALOG_ACCESS_DESCRIPTION
             ),
             input_schema={
@@ -16649,6 +16777,11 @@ def build_agent_builder_tool(
                     "hide_from_chat": {
                         "type": "string",
                         "description": "'true' or 'false'",
+                        "default": "",
+                    },
+                    "customer_notes": {
+                        "type": "string",
+                        "description": "Built-in skill notes; 'none' clears.",
                         "default": "",
                     },
                     "mode": {
