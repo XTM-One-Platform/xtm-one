@@ -62,7 +62,7 @@ from app.integrations.providers.microsoft._message_type import message_type
 from app.integrations.providers.odoo import events as odoo_events
 from app.integrations.providers.quotapath import events as quotapath_events
 from app.models.agent import Agent
-from app.models.assignment import Assignment, event_read_from_legacy_key
+from app.models.assignment import Assignment
 from app.models.integration import Integration
 from app.services import (
     dealhub_events,
@@ -514,31 +514,6 @@ async def _dispatch_poll_page(
         await _restore_cursor(redis, cursor_key, cursor_after)
         cursor_pending = False
 
-    # A row the agent builder stored with ``event_type`` is read through
-    # that key only once its trigger is switched to exact matching
-    # (``read_trigger_config``): it was never polled before, so it has no cursor
-    # and its first poll returns the provider's latest page. It starts from now:
-    # that page is marked seen, nothing runs on it. The row counts as seeded only
-    # once the provider established its cursor: a failed request returns [] and
-    # writes none, and the next poll must seed rather than run the page.
-    seeded_key = f"event_legacy_seeded:{wf.id}"
-    if cursor_before is None and event_read_from_legacy_key(wf) and not await redis.get(seeded_key):
-        if cursor_pending:
-            await _restore_cursor(redis, cursor_key, cursor_after)
-        for event_payload in events:
-            msg_id = event_payload.get("message_id", "")
-            if msg_id:
-                await claim_seen(redis, wf.id, msg_id)
-        if await redis.get(cursor_key):
-            await redis.set(seeded_key, "1", ex=_CURSOR_TTL_SECONDS)
-        logger.info(
-            "Integration-event assignment %s selects its event through the "
-            "legacy event_type key: its first poll marked %d existing event(s) "
-            "seen without running them",
-            wf.id,
-            len(events),
-        )
-        return 0, "seeded"
 
     filter_config = trigger_filter(getattr(wf, "trigger_config", None))
     mailbox: set[str] | None = None

@@ -51,7 +51,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import functools
 import json
 import keyword
 import logging
@@ -552,9 +551,8 @@ async def execute_js_tool(
 # Docker-sandboxed execution
 #
 # Controlled by the CUSTOM_TOOL_SANDBOX setting (auto|docker|subprocess,
-# default "auto" — see core/config.py). The legacy CUSTOM_TOOL_DOCKER=true
-# env var is honoured as "docker" (deprecated) only when CUSTOM_TOOL_SANDBOX
-# is not explicitly configured.
+# default "auto" — see core/config.py). The former CUSTOM_TOOL_DOCKER env
+# var is not read (#5257).
 #
 # When the Docker sandbox is used, custom tools run inside a disposable
 # Docker container (`node:24-slim` / `python:3.14-slim`) with:
@@ -701,18 +699,6 @@ async def _resolve_node_permission_flags() -> tuple[str, ...]:
         return _node_permission_flags
 
 
-def _legacy_docker_env_enabled() -> bool:
-    """Whether the deprecated CUSTOM_TOOL_DOCKER env var requests Docker."""
-    return _os.environ.get("CUSTOM_TOOL_DOCKER", "").lower() in ("true", "1", "yes")
-
-
-@functools.cache
-def _warn_legacy_env_once() -> None:
-    """Log a one-time deprecation warning for CUSTOM_TOOL_DOCKER."""
-    logger.warning(
-        "CUSTOM_TOOL_DOCKER is deprecated; use CUSTOM_TOOL_SANDBOX=docker "
-        "instead. Treating it as CUSTOM_TOOL_SANDBOX=docker."
-    )
 
 
 async def node_permission_active() -> bool:
@@ -810,25 +796,12 @@ async def _warn_subprocess_isolation_once() -> None:
 
 
 def _resolve_sandbox_mode() -> str:
-    """Resolve the configured sandbox mode (auto|docker|subprocess|opensandbox).
-
-    The legacy ``CUSTOM_TOOL_DOCKER=true`` env var is honoured as ``docker``
-    only when ``CUSTOM_TOOL_SANDBOX`` was not provided at all; an explicitly
-    configured mode — including an explicit ``auto`` — always wins, so an
-    operator can opt back into auto-detection without unsetting the legacy
-    env var.
-    """
+    """Resolve the configured sandbox mode (auto|docker|subprocess|opensandbox)."""
     from app.core.config import settings
 
     mode = (getattr(settings, "custom_tool_sandbox", "auto") or "auto").strip().lower()
     if mode not in _SANDBOX_MODES:
         mode = "auto"
-
-    explicitly_configured = "custom_tool_sandbox" in settings.model_fields_set
-    if mode == "auto" and not explicitly_configured and _legacy_docker_env_enabled():
-        _warn_legacy_env_once()
-        mode = "docker"
-
     return mode
 
 
@@ -1160,8 +1133,7 @@ async def execute_js_tool_auto(
 
     When ``use_docker`` is True, runs in Docker. When False, uses subprocess.
     When None, resolves the CUSTOM_TOOL_SANDBOX setting
-    (auto|docker|subprocess|opensandbox, legacy CUSTOM_TOOL_DOCKER=true is
-    honoured as docker when the setting is unset).
+    (auto|docker|subprocess|opensandbox).
 
     *user_id*/*db*, when provided, are forwarded to the ``opensandbox``
     branch only for per-user sandbox usage recording (spec
@@ -1995,8 +1967,7 @@ async def execute_tool_auto(
     """Execute a custom tool in the appropriate language sandbox.
 
     When ``use_docker`` is None, resolves the CUSTOM_TOOL_SANDBOX setting
-    (auto|docker|subprocess|opensandbox, legacy CUSTOM_TOOL_DOCKER=true
-    honoured as docker when the setting is unset).
+    (auto|docker|subprocess|opensandbox).
 
     *user_id*/*quota_user_id*/*db*, when provided, are forwarded to the
     ``opensandbox`` branches only for the combined quota check and per-user

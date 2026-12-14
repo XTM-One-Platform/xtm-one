@@ -12,9 +12,7 @@ user-defined custom tools are isolated:
     when unavailable (no silent fallback).
   - ``subprocess``: always run in a plain subprocess (the same WARNING).
 
-The legacy ``CUSTOM_TOOL_DOCKER=true`` env var is honoured as ``docker``
-only when the new setting is not explicitly configured; an explicit value
-(including an explicit ``auto``) always wins.
+The former ``CUSTOM_TOOL_DOCKER`` env var is not read (#5257).
 """
 
 from __future__ import annotations
@@ -40,8 +38,6 @@ def _reset_sandbox_state(monkeypatch):
     # and found no support, so no real `node` subprocess is spawned. Tests
     # that exercise the resolver reset the cache to None themselves.
     monkeypatch.setattr(cte, "_node_permission_flags", ())
-    cte._warn_legacy_env_once.cache_clear()
-    monkeypatch.delenv("CUSTOM_TOOL_DOCKER", raising=False)
     monkeypatch.setattr(settings, "custom_tool_sandbox", "auto")
     monkeypatch.setattr(settings, "disable_custom_tools", False)
     # Pydantic marks fields assigned via setattr as explicitly set; the
@@ -224,66 +220,21 @@ async def test_subprocess_mode_warns_and_runs_subprocess(monkeypatch, caplog):
 
 
 # ---------------------------------------------------------------------------
-# legacy CUSTOM_TOOL_DOCKER env var
+# the former CUSTOM_TOOL_DOCKER env var is refused (not read)
 # ---------------------------------------------------------------------------
 
 
-async def test_legacy_env_is_honoured_as_docker_mode(monkeypatch, caplog):
-    """CUSTOM_TOOL_DOCKER=true + default setting -> docker mode + deprecation log."""
-    monkeypatch.setenv("CUSTOM_TOOL_DOCKER", "true")
-    _set_probe(monkeypatch, True)
-    calls = _record_executions(monkeypatch)
-
-    with caplog.at_level(logging.WARNING, logger="app.services.custom_tool_executor"):
-        result = await cte.execute_js_tool_auto("console.log('hi');", {})
-
-    assert result == "docker-ok"
-    assert calls == ["docker"]
-    assert any("deprecated" in r.getMessage() for r in caplog.records)
-
-
-async def test_legacy_env_requires_docker_no_fallback(monkeypatch):
-    """CUSTOM_TOOL_DOCKER=true behaves like docker mode: no silent fallback."""
+async def test_former_docker_env_is_not_read(monkeypatch):
+    """CUSTOM_TOOL_DOCKER=true no longer selects docker: auto falls back as it would without it."""
     monkeypatch.setenv("CUSTOM_TOOL_DOCKER", "true")
     _set_probe(monkeypatch, False)
-    calls = _record_executions(monkeypatch)
-
-    with pytest.raises(RuntimeError, match=r"Docker is not.*available"):
-        await cte.execute_js_tool_auto("console.log('hi');", {})
-
-    assert calls == []
-
-
-async def test_explicit_setting_wins_over_legacy_env(monkeypatch):
-    """An explicit CUSTOM_TOOL_SANDBOX=subprocess overrides the legacy env."""
-    monkeypatch.setenv("CUSTOM_TOOL_DOCKER", "true")
-    monkeypatch.setattr(settings, "custom_tool_sandbox", "subprocess")
     calls = _record_executions(monkeypatch)
 
     result = await cte.execute_js_tool_auto("console.log('hi');", {})
 
     assert result == "subprocess-ok"
     assert calls == ["subprocess"]
-
-
-async def test_explicit_auto_wins_over_legacy_env(monkeypatch):
-    """An explicit CUSTOM_TOOL_SANDBOX=auto overrides the legacy env var.
-
-    Regression test: the legacy CUSTOM_TOOL_DOCKER=true must not force
-    docker mode (no fallback) when the operator explicitly opted back into
-    auto-detection -- auto + Docker unavailable falls back to subprocess
-    instead of failing.
-    """
-    monkeypatch.setenv("CUSTOM_TOOL_DOCKER", "true")
-    # setattr marks the field as explicitly set in settings.model_fields_set
-    monkeypatch.setattr(settings, "custom_tool_sandbox", "auto")
-    _set_probe(monkeypatch, False)
-    calls = _record_executions(monkeypatch)
-
-    result = await cte.execute_js_tool_auto("console.log('hi');", {})
-
-    assert result == "subprocess-ok"
-    assert calls == ["subprocess"], "Explicit auto must not be upgraded to docker"
+    assert not hasattr(cte, "_legacy_docker_env_enabled")
 
 
 # ---------------------------------------------------------------------------
