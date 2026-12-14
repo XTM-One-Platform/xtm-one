@@ -250,7 +250,7 @@ def _fake_assignment(max_iterations):
 
 async def _invoke_update_assignment(monkeypatch, assignment, body):
     agent = SimpleNamespace(
-        id=assignment.agent_id, is_company_managed=False, name="Agent"
+        id=assignment.agent_id, is_builtin=False, is_company_managed=False, name="Agent"
     )
     user = SimpleNamespace(id=uuid.uuid4(), is_admin=True, role="admin")
 

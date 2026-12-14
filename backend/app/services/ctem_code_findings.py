@@ -32,10 +32,12 @@ an administrator who takes it off the path stops it. Nothing is written to Defen
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -116,9 +118,19 @@ def defender_signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
         "severity": str(finding.get("severity") or ""),
         "exploitability": str(finding.get("exploitability") or ""),
         "recommended_update": str(finding.get("recommended_update") or ""),
+        # #5380: a KB id or a version only; Defender's advisory text stays in recommended_update.
+        "fixed_version": str(finding.get("fixed_version") or ""),
         "first_seen": str(finding.get("first_seen") or ""),
     }
     evidence.update({k: v for k, v in facts.items() if v and v.lower() != "unknown"})
+    # #5380: the export's CVSS and update flag, and the KEV and EPSS the reader added for the CVE.
+    for key in ("fix_available", "kev"):
+        if isinstance(finding.get(key), bool):
+            evidence[key] = finding[key]
+    for key in ("cvss", "epss"):
+        value = finding.get(key)
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            evidence[key] = float(value)
     if product:
         evidence["software"] = [product]
     assets = [device, str(finding.get("device_id") or ""), *(str(k) for k in finding.get("identity_keys") or [])]
@@ -222,6 +234,39 @@ async def _commit_batch(
     return ctem_case_loop.PendingEvents()
 
 
+async def _routed_since(db: AsyncSession, organization_id: uuid.UUID, provider: str, since: datetime) -> set[str]:
+    """#5382: the finding keys a sync of *provider* already routed since *since* (their signal seen at or after it).
+
+    A read cut mid-routing (a rollout, a worker taken back) committed its first batches: each of their signals moved
+    ``last_seen_at`` to that read. The next read skips them, so a cut read continues instead of restarting.
+    """
+    from app.models.ctem_signal import CtemSignal
+    from app.services.ctem_signals import SYSTEM_ACTOR
+
+    rows = await db.execute(
+        select(CtemSignal.source_external_id).where(
+            CtemSignal.organization_id == organization_id,
+            CtemSignal.source_provider == provider,
+            CtemSignal.recorded_by == SYSTEM_ACTOR,
+            CtemSignal.last_seen_at >= since,
+        )
+    )
+    return {key for key in rows.scalars().all() if key}
+
+
+def _bulk_gate(enabled: bool) -> contextlib.AbstractContextManager[Any]:
+    """#5382: a large read's record-time gate, as the signal inbox runs it (#4152, #4280): the organization's reads
+    shared across the batches, and no OpenCTI read per finding (a new CVE signal is decided by ``drain_new``)."""
+    if not enabled:
+        return contextlib.nullcontext()
+    from app.services.ctem_scope_gate_store import local_record_time_gate, shared_reads
+
+    stack = contextlib.ExitStack()
+    stack.enter_context(shared_reads())
+    stack.enter_context(local_record_time_gate())
+    return stack
+
+
 async def _still_pinned(
     db: AsyncSession, organization_id: uuid.UUID, provider: str, key: str, rows: list[dict[str, Any]]
 ) -> tuple[str, dict[str, Any]] | None:
@@ -261,6 +306,7 @@ async def record_findings(
     layer_committed: bool = False,
     batch_size: int = 0,
     on_batch: Callable[[int], Awaitable[None]] | None = None,
+    resume_after: datetime | None = None,
 ) -> dict[str, Any]:
     """Record the findings of a sync (per project or device id, each read whole) and close the gone ones.
 
@@ -281,13 +327,19 @@ async def record_findings(
     the findings routed so far; memory is bounded by the batch, not the read, and the batches committed survive a
     worker killed later in the run. The gone findings are closed only once every finding was routed; the counts
     carry ``routed``. Without it, one transaction as before and the caller commits.
+
+    #5382: with *batch_size*, the routing runs under the bulk gate (:func:`_bulk_gate`: shared organization reads,
+    no OpenCTI read per finding, a new CVE signal left ``new`` for the scope gate's bulk pass), so a read of
+    150,000 findings is no longer about 0.5 s a finding. *resume_after* (the start of a read that was cut): the
+    findings whose signal was already seen since then are not routed again (counted ``resumed``), still counted as
+    current, so a cut read continues where it stopped and the gone findings close as for a whole read.
     """
     from app.core.config import settings
 
     counts: dict[str, Any] = {"recorded": 0, "closed": 0}
     if settings.is_copilot_like or not findings:
         return counts
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
+    from app.services import ctem_case_loop, ctem_scope_gate_store
     from app.services.organizations import get_primary
 
     try:
@@ -323,7 +375,7 @@ async def record_findings(
         if spec.layer_only:
             return counts
         if spec.source_kind:
-            from app.services.ctem_signal_sources import excluded_sources, is_excluded, source_key
+            from app.services.ctem_signal_sources import excluded_sources, is_excluded
 
             excluded = await excluded_sources(db, organization_id)
             if is_excluded(excluded, spec.trigger_path, spec.provider, spec.source_kind):
@@ -331,52 +383,30 @@ async def record_findings(
         pending = ctem_case_loop.PendingEvents()
         current: set[str] = set()
         in_batch: list[str] = []
-        routed = 0
-        for items in findings.values():
-            for finding in items:
-                fields = spec.fields(finding)
-                if fields is None:
-                    continue
-                current.add(fields["external_id"])
-                if spec.source_kind:
-                    # #2436: the source that recorded it, so the signal sources view counts it apart.
-                    fields["evidence"][ctem_signals.SOURCE_KEY_EVIDENCE] = source_key(spec.provider, spec.source_kind)
-                async with db.begin_nested():
-                    signal, created = await ctem_signals.record_signal(
-                        db,
-                        organization_id=organization_id,
-                        signal=ctem_signals.SignalInput(
-                            trigger_path=spec.trigger_path,
-                            lens=spec.lens,
-                            source_provider=spec.provider,
-                            source_external_id=fields["external_id"],
-                            subject_kind=spec.subject_kind,
-                            subject_ref=fields["ref"],
-                            subject_label=fields["label"],
-                            evidence=fields["evidence"],
-                        ),
-                        recorded_via="listener",
-                        recorded_by=ctem_signals.SYSTEM_ACTOR,
-                    )
-                found = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=created)
-                pending.items.extend(found.items)
-                pending.verticals |= found.verticals
-                pending.frames.extend(found.frames)
-                counts["recorded"] += int(created)
-                if batch_size > 0:
-                    in_batch.append(fields["external_id"])
-                    if len(in_batch) >= batch_size:
-                        routed += len(in_batch)
-                        pending = await _commit_batch(db, organization_id, spec.provider, layer_keys, in_batch, pending)
-                        in_batch = []
-                        if on_batch is not None:
-                            await on_batch(routed)
+        done_before: set[str] = set()
+        if batch_size > 0 and resume_after is not None:
+            done_before = await _routed_since(db, organization_id, spec.provider, resume_after)
+            counts["resumed"] = 0
+        with _bulk_gate(batch_size > 0):
+            if batch_size > 0:
+                # #4172: the profile, link index and OpenCRQ reads built once for the whole read, never per finding.
+                await ctem_scope_gate_store.prepare_shared_reads(db, organization_id)
+            routed = await _route(
+                db,
+                findings,
+                organization_id=organization_id,
+                spec=spec,
+                layer_keys=layer_keys,
+                current=current,
+                in_batch=in_batch,
+                done_before=done_before,
+                counts=counts,
+                batch_size=batch_size,
+                on_batch=on_batch,
+                pending=pending,
+            )
+        pending = counts.pop("_pending")
         if batch_size > 0:
-            if in_batch:
-                routed += len(in_batch)
-                pending = await _commit_batch(db, organization_id, spec.provider, layer_keys, in_batch, pending)
-                if on_batch is not None:
-                    await on_batch(routed)
             counts["routed"] = routed
         else:
             # #4642: the findings this path routed are in use: the retention keeps them.
@@ -408,5 +438,86 @@ async def record_findings(
         _publish_after_commit(db, pending)
     except Exception as exc:
         logger.warning("CTEM %s sync findings not recorded", spec.provider, exc_info=True)
+        counts.pop("_pending", None)
         counts["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
     return counts
+
+
+async def _route(
+    db: AsyncSession,
+    findings: Mapping[str, list[dict[str, Any]]],
+    *,
+    organization_id: uuid.UUID,
+    spec: FindingSpec,
+    layer_keys: Mapping[str, str],
+    current: set[str],
+    in_batch: list[str],
+    done_before: set[str],
+    counts: dict[str, Any],
+    batch_size: int,
+    on_batch: Callable[[int], Awaitable[None]] | None,
+    pending: Any,
+) -> int:
+    """The routing loop of :func:`record_findings`: one signal per finding, committed by batches; the findings routed.
+
+    The case events still held at the end are left in ``counts["_pending"]`` for the caller's gone-finding step.
+    """
+    from app.services import ctem_scope_gate_store, ctem_signals
+
+    source = ""
+    if spec.source_kind:
+        from app.services.ctem_signal_sources import source_key
+
+        source = source_key(spec.provider, spec.source_kind)
+    routed = 0
+    for items in findings.values():
+        for finding in items:
+            fields = spec.fields(finding)
+            if fields is None:
+                continue
+            current.add(fields["external_id"])
+            if fields["external_id"] in done_before:
+                # #5382: routed by the read that was cut; this read continues after it.
+                counts["resumed"] += 1
+                continue
+            if source:
+                # #2436: the source that recorded it, so the signal sources view counts it apart.
+                fields["evidence"][ctem_signals.SOURCE_KEY_EVIDENCE] = source
+            async with db.begin_nested():
+                signal, created = await ctem_signals.record_signal(
+                    db,
+                    organization_id=organization_id,
+                    signal=ctem_signals.SignalInput(
+                        trigger_path=spec.trigger_path,
+                        lens=spec.lens,
+                        source_provider=spec.provider,
+                        source_external_id=fields["external_id"],
+                        subject_kind=spec.subject_kind,
+                        subject_ref=fields["ref"],
+                        subject_label=fields["label"],
+                        evidence=fields["evidence"],
+                    ),
+                    recorded_via="listener",
+                    recorded_by=ctem_signals.SYSTEM_ACTOR,
+                )
+            found = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=created)
+            pending.items.extend(found.items)
+            pending.verticals |= found.verticals
+            pending.frames.extend(found.frames)
+            counts["recorded"] += int(created)
+            if batch_size > 0:
+                in_batch.append(fields["external_id"])
+                if len(in_batch) >= batch_size:
+                    routed += len(in_batch)
+                    pending = await _commit_batch(db, organization_id, spec.provider, layer_keys, in_batch, pending)
+                    in_batch.clear()
+                    if on_batch is not None:
+                        await on_batch(routed)
+    if batch_size > 0 and in_batch:
+        routed += len(in_batch)
+        pending = await _commit_batch(db, organization_id, spec.provider, layer_keys, in_batch, pending)
+        in_batch.clear()
+        if on_batch is not None:
+            await on_batch(routed)
+    counts["_pending"] = pending
+    return routed

@@ -4353,19 +4353,42 @@ def is_admin_opt_in_builtin_assignment(agent, assignment) -> bool:
 BUILTIN_ASSIGNMENT_SWITCH_FIELDS: frozenset[str] = frozenset({"enabled"})
 
 
-def builtin_assignment_write_allowed(agent: Any, assignment: Any, written: Any) -> bool:
+def builtin_assignment_write_allowed(agent: Any, assignment: Any, written: Any, *, trigger_config: Any = None) -> bool:
     """Whether writing the fields *written* lifts the built-in gate on *assignment*.
 
-    True for the switch alone on any assignment of a built-in agent, and for
-    ``ADMIN_OPT_IN_WRITABLE_FIELDS`` on a seeded opt-in one. An empty write
-    never lifts it. The company-managed and manage gates still apply.
+    True for the switch alone on any assignment of a built-in agent, for
+    ``ADMIN_OPT_IN_WRITABLE_FIELDS`` on a seeded opt-in one, and for the
+    operator overrides of a seeded one (#5350: the switch plus
+    ``builtin_overrides.ASSIGNMENT_OVERRIDE_FIELDS``, and a ``trigger_config``
+    *trigger_config* that changes only ``TRIGGER_OVERRIDE_KEYS``), which are
+    stored apart and survive boots. An empty write never lifts it. The
+    company-managed and manage gates still apply.
     """
     fields = frozenset(written or ())
     if not fields or not bool(getattr(agent, "is_builtin", False)):
         return False
     if fields <= BUILTIN_ASSIGNMENT_SWITCH_FIELDS:
         return True
-    return is_admin_opt_in_builtin_assignment(agent, assignment) and fields <= ADMIN_OPT_IN_WRITABLE_FIELDS
+    if is_admin_opt_in_builtin_assignment(agent, assignment) and fields <= ADMIN_OPT_IN_WRITABLE_FIELDS:
+        return True
+    from app.services.builtin_overrides import (
+        ASSIGNMENT_OVERRIDE_FIELDS,
+        is_operator_assignment,
+        is_seeded_assignment,
+        override_only_trigger_change,
+    )
+
+    if is_operator_assignment(agent, assignment):
+        # An operator's own assignment on the built-in (#5350, slice 3): theirs to edit
+        # (a rename onto a seeded name is refused by the write path).
+        return True
+    if not is_seeded_assignment(agent, assignment):
+        return False
+    if not fields <= BUILTIN_ASSIGNMENT_SWITCH_FIELDS | ASSIGNMENT_OVERRIDE_FIELDS | {"trigger_config"}:
+        return False
+    if "trigger_config" in fields:
+        return override_only_trigger_change(getattr(assignment, "trigger_config", None), trigger_config) is not None
+    return True
 
 
 #: The seeded fleet automations (``SEEDED_FLEET_OPT_IN``): the opt-in ones

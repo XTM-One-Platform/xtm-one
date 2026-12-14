@@ -1777,6 +1777,28 @@ class DispatchInterceptor(Protocol):
     ) -> ToolResult: ...
 
 
+#: The names of the tool calls the running turn made, one entry per call, while its
+#: pipeline FINALIZE step runs (#5381): a finalize tool checks the answer's claims of
+#: what was read against what the turn really called. ``None`` outside a finalize
+#: step: the calls are unknown, and a finalize tool checks nothing against them.
+_finalize_turn_calls: ContextVar[tuple[str, ...] | None] = ContextVar("finalize_turn_calls", default=None)
+
+
+def finalize_turn_calls() -> tuple[str, ...] | None:
+    """The tool call names of the turn a FINALIZE step runs after, ``None`` when unknown (#5381)."""
+    return _finalize_turn_calls.get()
+
+
+@contextmanager
+def finalizing_after(names: Iterable[str]) -> Iterator[None]:
+    """Expose *names* (the turn's tool calls, one entry per call) to the FINALIZE step run inside (#5381)."""
+    token = _finalize_turn_calls.set(tuple(n for n in names if isinstance(n, str) and n))
+    try:
+        yield
+    finally:
+        _finalize_turn_calls.reset(token)
+
+
 #: The interceptor of the running turn, if any. A ``ContextVar`` so a nested
 #: turn (a consulted agent, a flow's agent node) and the calls of a parallel
 #: batch inherit it, and nothing outside the turn sees it.

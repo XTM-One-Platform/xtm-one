@@ -381,6 +381,10 @@ async def test_a_failing_benchmark_seed_never_fails_the_boot(monkeypatch, caplog
     from app.services import capabilities
 
     monkeypatch.setattr(capabilities, "seed_builtin_roles", nothing)
+    # The operator's built-in assignment overrides (#5350) are laid back on every boot.
+    from app.services import builtin_overrides
+
+    monkeypatch.setattr(builtin_overrides, "reapply_builtin_assignment_overrides", nothing)
     monkeypatch.setattr(template_container_seed, "seed_builtin_template_containers", nothing)
     monkeypatch.setattr(template_asset_seed, "seed_builtin_template_assets", nothing)
     monkeypatch.setattr(evaluation_seed, "seed_builtin_datasets", fails)

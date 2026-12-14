@@ -313,7 +313,13 @@ cut export records and closes nothing. Tenable is the first reader (the
 plugin, versions from the plugin output). The `scanner sync` pass of the CTEM
 tick starts each scanner's export once a day, detached from the pass budget,
 with a one-hour backoff after a read that did not complete, on the platform's
-connected integrations; never on copilot. It is the source `tenable:sync` of
+connected integrations; never on copilot. A large read routes in committed
+batches (#5314) under the signal inbox's record-time gate (#5382: the
+organization's reads built once for the whole read, no OpenCTI read per
+finding, a new CVE signal left `new` for the scope gate's bulk pass), and a
+read cut mid-routing is continued by the next one: the run keeps its start
+(`resume_from`, two days at most) and the findings whose signal was seen since
+are not routed again, still counted current for the close step. It is the source `tenable:sync` of
 path 1 (kind `sync`, on by default: it mirrors `defender:sync`, a measured
 version on an inventory asset). Read-only: nothing is written to the scanner.
 Qualys (slice 2b) reads every page of `/api/2.0/fo/asset/host/vm/detection/`

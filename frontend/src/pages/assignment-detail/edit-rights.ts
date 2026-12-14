@@ -24,6 +24,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  *   nothing else (the backend's `ADMIN_OPT_IN_WRITABLE_FIELDS`);
  * - starting a run, which is not editing the built-in: the backend lets an
  *   administrator trigger any assignment they can see (`manual_trigger_refusal`).
+ * And one for whoever may manage the built-in agent: the execution settings of
+ * a seeded assignment, kept apart from the seed as operator overrides (#5350,
+ * `builtin_assignment_write_allowed`).
  */
 interface AssignmentEditRights {
   /** Full edit: prompt, trigger, channels, delete. */
@@ -34,6 +37,8 @@ interface AssignmentEditRights {
   canChooseRunAs: boolean;
   /** Run Now. */
   canRunNow: boolean;
+  /** The execution settings of a built-in's seeded assignment, as overrides (#5350). */
+  canOverrideExecution: boolean;
 }
 
 export function assignmentEditRights({
@@ -57,5 +62,6 @@ export function assignmentEditRights({
     canToggle: canManage || adminOptIn,
     canChooseRunAs: adminOptIn,
     canRunNow: canManage || (readOnlyBuiltin && isAdmin),
+    canOverrideExecution: readOnlyBuiltin && hasManageRights,
   };
 }
