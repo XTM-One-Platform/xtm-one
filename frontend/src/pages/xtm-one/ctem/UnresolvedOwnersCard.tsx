@@ -410,6 +410,7 @@ export function UnresolvedOwnersCard() {
         rowTestId="ctem-inventory.unresolved-owners.row"
       />
       <ConfirmDialog
+        variant="default"
         open={pending !== null}
         onOpenChange={(open) => {
           if (!open) setPending(null);
