@@ -288,5 +288,6 @@ async def test_the_boot_repair_leaves_declines_agents_and_later_closes(writes: l
 
 
 def test_the_repair_version_is_bumped() -> None:
-    assert answer.UPGRADE_REPAIR_VERSION == "5445"
-    assert answer.UPGRADE_MARKER_KEY.endswith(":5445")
+    # At least this rule's version, so a later bump does not break the test.
+    assert int(answer.UPGRADE_REPAIR_VERSION) >= 5445
+    assert answer.UPGRADE_MARKER_KEY.endswith(f":{answer.UPGRADE_REPAIR_VERSION}")
