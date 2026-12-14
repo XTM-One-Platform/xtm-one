@@ -615,7 +615,8 @@ async def _software_named(
     The read fetches every row the match could accept (#5411): the record's shown name, as
     :func:`_resolve_software` (``get_software``) reads it, and the product behind the label's
     publisher words (``Google Chrome`` reads the record of vendor ``google`` product ``chrome``),
-    so a name and its short product answer the same software.
+    so a name and its short product answer the same software. A record behind a trailing
+    ``for <platform>`` (``litellm_for_mac``, ``Google Chrome for Linux``) is the same product too.
     """
     soft = OrganizationSoftware
     where: list[Any] = [soft.organization_id == organization_id]
@@ -640,6 +641,11 @@ async def _software_named(
         for tail in tails
         for clause in (soft.product_key == tail, soft.product_key.like(_like_escape(tail) + " %", escape="\\"))
     ]
+    # A platform suffix in an underscore key (``litellm_for_mac``, ``chrome_for_linux``): the spaced
+    # form (``google chrome for linux``) is already read above; keys_match strips both (#5411).
+    platform_keyed = [
+        soft.product_key.like(_like_escape(name) + "\\_for\\_%", escape="\\") for name in [key, *tails] if name
+    ]
     rows = (
         await db.execute(
             select(soft.id, soft.name, soft.vendor, soft.product_key, soft.name_key)
@@ -652,6 +658,7 @@ async def _software_named(
                     soft.product_key.like("% " + needle, escape="\\"),
                     soft.product_key.like("% " + needle + " %", escape="\\"),
                     *behind_publisher,
+                    *platform_keyed,
                 ),
             )
             .order_by(soft.name_key, soft.id)
