@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.agents.builtin_agents import BUILTIN_SKILLS, RENAMED_BUILTIN_SKILL_SLUGS
+from app.agents.builtin_agents import BUILTIN_SKILLS
 from app.models.agent_skill import INTERNAL_SKILL_TAG, is_internal_skill
 from app.services.health import check_reports
 from app.services.health.check_reports import MODULE_CHECKS_SKILL_SLUG, module_playbook
@@ -18,12 +18,6 @@ def test_health_ships_one_module_checks_skill_and_hides_the_specialists_skills()
     # The fleet orchestrators' skills stay in the catalogue.
     for slug in ("fleet-health-advisory", "fleet-design-practices", MODULE_CHECKS_SKILL_SLUG):
         assert INTERNAL_SKILL_TAG not in _BY_SLUG[slug]["tags"], slug
-
-
-def test_the_opencti_playbook_row_becomes_the_module_checks_skill() -> None:
-    assert RENAMED_BUILTIN_SKILL_SLUGS["health-opencti-checks"] == MODULE_CHECKS_SKILL_SLUG
-    assert "health-openaev-checks" not in RENAMED_BUILTIN_SKILL_SLUGS
-    assert "health-opencrq-checks" not in RENAMED_BUILTIN_SKILL_SLUGS
 
 
 def test_each_module_playbook_is_the_shared_rules_and_its_own_section() -> None:

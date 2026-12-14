@@ -178,23 +178,17 @@ def test_the_catalog_names_the_filter_keys():
     assert "fleet_impact.targets" in keys and "fleet_impact.kind" in keys
 
 
-# -- Temporary shim (remove with LEGACY_FOLLOW_THROUGH_HEADING) -----------------------
-
-
-def test_a_follow_through_section_routes_to_the_creator_until_the_field_is_set():
-    item = _item(description=f"Brief\n\n{fi.LEGACY_FOLLOW_THROUGH_HEADING}: apply it", owner_agent_id=OWNER)
-    impact = fi.effective_fleet_impact(item)
-    assert impact == {"targets": [str(CREATOR)], "kind": "capability", "instructions": None, "inferred": True}
-    explicit = {"targets": [str(TARGET)], "kind": "skill", "instructions": None}
-    assert fi.effective_fleet_impact(_item(description=item.description, fleet_impact=explicit)) == explicit
+def test_a_description_section_routes_nothing():
+    """#5257: the follow-through sections were stored as ``fleet_impact`` by ``n5257legacy01``."""
+    assert not hasattr(fi, "LEGACY_FOLLOW_THROUGH_HEADING")
+    item = _item(description="Brief\n\nFOLLOW-THROUGH (EA): apply it", owner_agent_id=OWNER)
+    assert fi.effective_fleet_impact(item) is None
 
 
 def test_the_impact_reads_from_a_serialized_item_too():
     """The Operations context reads the serialized dict, not the row."""
     explicit = {"targets": [str(TARGET)], "kind": "skill", "instructions": None}
     assert fi.effective_fleet_impact({"fleet_impact": explicit, "created_by_agent_id": str(CREATOR)}) == explicit
-    legacy = {"fleet_impact": None, "created_by_agent_id": str(CREATOR), "description": f"{fi.LEGACY_FOLLOW_THROUGH_HEADING}: x"}
-    assert fi.impacted_agent_ids(legacy) == [str(CREATOR)]
     assert fi.effective_fleet_impact({"fleet_impact": None, "description": "Brief"}) is None
 
 
