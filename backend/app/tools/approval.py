@@ -672,19 +672,13 @@ SET_BY_ADMIN = "admin"
 NUDGE_DECLARED = "declared"
 NUDGE_OBSERVED = "observed"
 
-# ``openbas`` is OpenAEV's legacy identifier. It appears as a registration
-# identifier on older installs, as an integration provider, and as the
-# ``X-Platform-Product`` header value, and the three do not always agree — a
-# registration made under the old name creates its integration under the new
-# one. Kept in one place so every consumer resolves the pair identically.
-_PLATFORM_IDENTIFIER_ALIASES = {
-    "openbas": {"openaev"},
-    "openaev": {"openbas"},
-}
-
 
 def platform_identifiers(identifier: str) -> set[str]:
-    """Every name this platform is known by, including ``identifier`` itself.
+    """The name this platform is known by: ``identifier`` normalised.
+
+    A former product id (``openbas``) is no alias of its current one (#5257):
+    stored registrations moved with revision ``s5257nolegacy01`` and a
+    registration under a former id is refused.
 
     Lower-cased, because a registration stores the identifier verbatim from the
     request body while integration providers are canonical keys. A platform
@@ -694,7 +688,7 @@ def platform_identifiers(identifier: str) -> set[str]:
     The capability-update path normalises for the same reason.
     """
     key = (identifier or "").strip().lower()
-    return {key} | _PLATFORM_IDENTIFIER_ALIASES.get(key, set())
+    return {key}
 
 
 def platform_gates_tools(

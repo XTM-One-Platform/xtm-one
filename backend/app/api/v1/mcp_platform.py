@@ -519,20 +519,10 @@ async def _platform_mcp_enabled(db: AsyncSession) -> bool:
 async def _get_active_registration(
     db: AsyncSession, provider: str
 ) -> PlatformRegistration | None:
-    """Return the active registration for *provider* (with linked integration).
-
-    ``platform_identifier`` also accepts the legacy identifier a platform
-    registered under before its product was renamed — ``openbas`` for
-    OpenAEV, ``opengrc`` for OpenCRQ.
-    """
-    identifiers = [provider]
-    if provider == "openaev":
-        identifiers.append("openbas")
-    if provider == "opencrq":
-        identifiers.append("opengrc")
+    """Return the active registration for *provider* (with linked integration)."""
     result = await db.execute(
         select(PlatformRegistration).where(
-            PlatformRegistration.platform_identifier.in_(identifiers),
+            PlatformRegistration.platform_identifier == provider,
             PlatformRegistration.status == "active",
             PlatformRegistration.integration_id.isnot(None),
         )

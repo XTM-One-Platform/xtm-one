@@ -1017,11 +1017,9 @@ async def platform_approval_by_provider(
 def _platform_providers(identifier: str) -> set[str]:
     """Integration providers one registration speaks for.
 
-    Registration under OpenAEV's legacy ``openbas`` identifier creates the
-    integration under the canonical key, so such a registration governs both —
-    otherwise it silently keeps gating. The pair itself lives in
-    :func:`app.tools.approval.platform_identifiers`, shared with the chat path
-    so a platform is resolved the same way wherever it is named.
+    The normalisation lives in :func:`app.tools.approval.platform_identifiers`,
+    shared with the chat path so a platform is resolved the same way wherever
+    it is named.
     """
     from app.tools.approval import platform_identifiers
 

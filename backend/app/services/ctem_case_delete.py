@@ -187,7 +187,7 @@ async def _events(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[uuid.UUID
 
 
 #: The providers whose validation references name a simulation (#4802).
-SIMULATION_PROVIDERS = frozenset({"openaev", "openbas"})
+SIMULATION_PROVIDERS = frozenset({"openaev"})
 #: An entry field that names its simulation explicitly, whatever the entry's provider or kind (#4802).
 SIMULATION_FIELD = "simulation"
 #: Validation kinds that read an inventory or a source, never a simulation (#4802).

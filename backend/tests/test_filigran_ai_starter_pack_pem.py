@@ -186,8 +186,9 @@ async def test_call_api_no_files_is_tool_error(monkeypatch, caplog):
         ("opencti", "X-OpenCTI-Certificate"),
         ("OpenCTI", "X-OpenCTI-Certificate"),
         ("openaev", "X-OpenAEV-Certificate"),
-        ("obas", "X-OpenAEV-Certificate"),
-        ("openbas", "X-OpenAEV-Certificate"),
+        # #5257: a former product id is no alias of OpenAEV any more.
+        ("obas", "X-XTMOne-Certificate"),
+        ("openbas", "X-XTMOne-Certificate"),
         ("xtm", "X-XTMOne-Certificate"),  # unknown product -> XTM One fallback
         ("", "X-XTMOne-Certificate"),  # no product OID -> XTM One fallback
     ],

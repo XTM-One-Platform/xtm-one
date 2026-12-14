@@ -76,7 +76,7 @@ def supported_range_line(module: str, version: str | None, *, quote: bool = True
     ``quote=False`` judges without repeating the version (a provider that
     quarantines its live answer).
     """
-    key = "openaev" if module.lower() == "openbas" else module.lower()
+    key = module.lower()
     floor = SUPPORTED_MINIMUM.get(key)
     floor_parts = parse_version(floor)
     if floor is None or floor_parts is None:
@@ -307,8 +307,7 @@ async def registered_modules(db: AsyncSession) -> list[dict[str, object]]:
         registered = _row_version(row, now)
         modules.append(
             {
-                # OpenAEV registered under its former identifier is one module (as the chips read it).
-                "module": "openaev" if row.platform_identifier == "openbas" else row.platform_identifier,
+                "module": row.platform_identifier,
                 "title": row.platform_title,
                 "version": registered.version,
                 "commit": registered.commit,
