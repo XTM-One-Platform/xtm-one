@@ -39,6 +39,7 @@ from app.integrations.http import (
 )
 from app.integrations.providers.opencti.cvss import opencti_cvss_lines
 from app.integrations.providers.opencti.draft_scope import REVOKED_DRAFT_ATTR as _REVOKED_DRAFT_ATTR
+from app.integrations.providers.opencti.draft_scope import count_draft_write
 
 logger = logging.getLogger(__name__)
 
@@ -1412,6 +1413,9 @@ async def _graphql(
     draft_id = None if live else headers.get(_DRAFT_HEADER)
     if not configuration and (refusal := _revoked_draft_refusal(headers, draft_id, query)):
         return {}, refusal
+    if draft_id and _MUTATION_RE.match(query):
+        # Staged in a draft, whatever OpenCTI answers: the draft gate names it (#5450).
+        count_draft_write(headers)
     body: dict[str, Any] = {"query": query}
     if variables:
         body["variables"] = variables
