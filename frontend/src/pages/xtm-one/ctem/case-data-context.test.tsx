@@ -107,6 +107,16 @@ describe("CaseDataContext", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  it("explains the cause and the fix when only data stores not mapped are found", () => {
+    const onlyNotMapped: CtemCaseDataContext = { suggestion: { provider: "purview", groups: {}, not_mapped: [{ store: "orphan-bucket", labels: [] }] }, confirmation: null };
+    renderWithProviders(<CaseDataContext caseId="c1" remediationKind="migrate_cryptography" dataContext={onlyNotMapped} />);
+    expect(screen.getByTestId("ctem-case-data-context-not-mapped-help").textContent).toContain("asset inventory");
+    expect(screen.getByTestId("ctem-case-data-context-not-mapped").textContent).toContain("orphan-bucket");
+    cleanup();
+    renderWithProviders(<CaseDataContext caseId="c1" remediationKind="migrate_cryptography" dataContext={CONTEXT} />);
+    expect(screen.queryByTestId("ctem-case-data-context-not-mapped-help")).toBeNull();
+  });
+
   it("has no manual read on the page: the platform reads the sources itself", () => {
     renderWithProviders(<CaseDataContext caseId="c1" remediationKind="migrate_cryptography" dataContext={CONTEXT} />);
     expect(screen.queryByTestId("ctem-case-data-context-suggest")).toBeNull();

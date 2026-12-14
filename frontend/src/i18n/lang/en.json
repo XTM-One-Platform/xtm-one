@@ -23214,6 +23214,7 @@
   "Confirmed on {date}: OpenCRQ prices {lifetime} of sensitivity against a decryption horizon of {horizon}.": "Confirmed on {date}: OpenCRQ prices {lifetime} of sensitivity against a decryption horizon of {horizon}.",
   "Confirmed: OpenCRQ prices {lifetime} of sensitivity against a decryption horizon of {horizon}.": "Confirmed: OpenCRQ prices {lifetime} of sensitivity against a decryption horizon of {horizon}.",
   "{count, plural, one {# data store not mapped} other {# data stores not mapped}}": "{count, plural, one {# data store not mapped} other {# data stores not mapped}}",
+  "These data stores match no asset of this case. Add them to the asset inventory, or rename the matching asset, and the next read maps them.": "These data stores match no asset of this case. Add them to the asset inventory, or rename the matching asset, and the next read maps them.",
   "Recorded the data context": "Recorded the data context",
   "Single-turn": "Single-turn",
   "Agent trajectories": "Agent trajectories",

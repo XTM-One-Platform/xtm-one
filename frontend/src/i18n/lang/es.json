@@ -23214,6 +23214,7 @@
   "Confirmed on {date}: OpenCRQ prices {lifetime} of sensitivity against a decryption horizon of {horizon}.": "Confirmado el {date}: OpenCRQ cuantifica {lifetime} de confidencialidad frente a un horizonte de descifrado de {horizon}.",
   "Confirmed: OpenCRQ prices {lifetime} of sensitivity against a decryption horizon of {horizon}.": "Confirmado: OpenCRQ cuantifica {lifetime} de confidencialidad frente a un horizonte de descifrado de {horizon}.",
   "{count, plural, one {# data store not mapped} other {# data stores not mapped}}": "{count, plural, one {# almacén de datos sin correspondencia} other {# almacenes de datos sin correspondencia}}",
+  "These data stores match no asset of this case. Add them to the asset inventory, or rename the matching asset, and the next read maps them.": "Estos almacenes de datos no corresponden a ningún activo de este caso. Añádalos al inventario de activos o cambie el nombre del activo correspondiente, y la próxima lectura los asociará.",
   "Recorded the data context": "Registró el contexto de datos",
   "Single-turn": "Turno único",
   "Agent trajectories": "Trayectorias de agente",

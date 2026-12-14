@@ -305,6 +305,12 @@ export function CaseDataContext({ caseId, remediationKind, dataContext }: { case
           </p>
         )}
 
+        {!confirmation && groupCount === 0 && suggestion && suggestion.not_mapped.length > 0 && (
+          <p className="text-default-secondary" data-testid="ctem-case-data-context-not-mapped-help">
+            {t_i18n("These data stores match no asset of this case. Add them to the asset inventory, or rename the matching asset, and the next read maps them.")}
+          </p>
+        )}
+
         {suggestion && groupCount > 0 && <SuggestionForm key={suggestion.at ?? suggestion.read_at ?? "suggestion"} caseId={caseId} suggestion={suggestion} />}
 
         {suggestion && suggestion.not_mapped.length > 0 && (
